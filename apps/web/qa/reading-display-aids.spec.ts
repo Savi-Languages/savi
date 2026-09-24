@@ -13,7 +13,9 @@ test("Reader display settings visibly control furigana, translations, and word c
   await expect(colors).toBeChecked();
 
   await translations.check();
-  await page.getByRole("button", { name: "Close Reader settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Close Reader settings", exact: true })
+    .click();
 
   const firstPassage = page.locator('[data-sentence="0"]');
   await expect(firstPassage.locator("rt")).toHaveText(["あめ", "やんだ"]);
@@ -25,4 +27,49 @@ test("Reader display settings visibly control furigana, translations, and word c
   await colors.uncheck();
   await page.getByRole("button", { name: "Close Reader settings", exact: true }).click();
   await expect(firstPassage.locator(".word-known")).toHaveCount(0);
+});
+
+test("a colored Reader word can be marked known and becomes neutral white", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?colorStates=1");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+
+  await page
+    .getByRole("button", { name: "Reader settings", exact: true })
+    .click();
+  const key = page.getByRole("list", { name: "Word color key" });
+  await expect(key).toContainText("Blue · Learning");
+  await expect(key).toContainText("Dark blue · Seen before");
+  await expect(key).toContainText("Orange · New or not yet tracked");
+  await expect(key).toContainText("White · Known or neutral text");
+  await page
+    .getByRole("button", { name: "Close Reader settings", exact: true })
+    .click();
+
+  const firstPassage = page.locator('[data-sentence="0"]');
+  const learningWord = firstPassage.locator(".word-studied", {
+    hasText: "止んだ",
+  });
+  await expect(learningWord).toHaveCount(1);
+  await learningWord.click();
+  await page.getByRole("button", { name: "Already know this word" }).click();
+
+  await expect(
+    firstPassage.locator(".word-studied", { hasText: "止んだ" }),
+  ).toHaveCount(0);
+  const knownWord = firstPassage.locator(".word-known", { hasText: "止んだ" });
+  await expect(knownWord).toHaveCount(1);
+  await expect
+    .poll(() =>
+      knownWord.evaluate(
+        (word) =>
+          getComputedStyle(word).color ===
+          getComputedStyle(word.closest(".reading-reader")!).color,
+      ),
+    )
+    .toBe(true);
+  await expect(page.getByRole("status")).toContainText(
+    "Marked known in your Savi vocabulary.",
+  );
 });

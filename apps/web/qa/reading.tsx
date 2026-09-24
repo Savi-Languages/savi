@@ -29,51 +29,12 @@ if (new URLSearchParams(location.search).has("ankiFilePreview")) {
   });
 }
 const showFixture = new URLSearchParams(location.search).has("shows");
-const showLanguage =
-  new URLSearchParams(location.search).get("showLanguage") ?? "ja";
-const showEpisodes = [1, 2, 10].map((n) => ({
-  id: `QA Show/S01E${String(n).padStart(2, "0")}`,
-  title: `S01E${String(n).padStart(2, "0")} · A walk after rain`,
-  show: "QA Show",
-  showId: "qa-show",
-  captureId: `qa-capture-${n}`,
-  lang: showLanguage,
-  lineCount: 2,
-  durationMs: 12000,
-  takeCount: 1,
-}));
-const cueText = (n: number) =>
-  `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
-const showSidecar = {
-  title: "QA episode",
-  source: "fixture",
-  lang: "ja",
-  spans: [],
-  lines: [
-    {
-      index: 0,
-      text: cueText(0),
-      sourceStartMs: 10000,
-      startMs: 0,
-      endMs: 3000,
-    },
-    {
-      index: 2,
-      text: cueText(2),
-      sourceStartMs: 18000,
-      startMs: 4000,
-      endMs: 7000,
-    },
-  ],
-};
-const showSubtitles =
-  "WEBVTT\n\n" +
-  Array.from({ length: 60 }, (_, i) => {
-    const time = (t: number) =>
-      `00:${String(Math.floor(t / 60)).padStart(2, "0")}:` +
-      `${String(t % 60).padStart(2, "0")}.000`;
-    return `${time(10 + i * 4)} --> ${time(13 + i * 4)}\n${cueText(i)}`;
-  }).join("\n\n");
+const colorStates = new URLSearchParams(location.search).has("colorStates");
+const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
+const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
+const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
+const showSidecar={title:'QA episode',source:'fixture',lang:'ja',spans:[],lines:[{index:0,text:cueText(0),sourceStartMs:10000,startMs:0,endMs:3000},{index:2,text:cueText(2),sourceStartMs:18000,startMs:4000,endMs:7000}]};
+const showSubtitles='WEBVTT\n\n'+Array.from({length:60},(_,i)=>{const time=(t:number)=>`00:${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}.000`;return `${time(10+i*4)} --> ${time(13+i*4)}\n${cueText(i)}`;}).join('\n\n');
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {
@@ -299,21 +260,49 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond({
         sentences: record.document.sentences
           .slice(offset, offset + count)
-          .map((s, i) => ({
-            index: offset + i,
-            tokens: s.words?.length
-              ? [
-                  {
-                    text: s.words[0].text,
-                    lemma: s.words[0].text,
-                    reading: s.words[0].reading,
-                    status: "known",
-                    reportable: true,
-                  },
-                  { text: s.text.slice(s.words[0].text.length) },
-                ]
-              : [{ text: s.text }],
-          })),
+          .map((s, i) => {
+            const sentenceIndex = offset + i;
+            return {
+              index: sentenceIndex,
+              tokens:
+                colorStates && sentenceIndex === 0
+                  ? [
+                      {
+                        text: "雨",
+                        lemma: "雨",
+                        reading: "あめ",
+                        status: "known",
+                        reportable: true,
+                      },
+                      {
+                        text: "が",
+                        lemma: "が",
+                        status: "encountered",
+                        reportable: true,
+                      },
+                      {
+                        text: "止んだ",
+                        lemma: "止む",
+                        reading: "やんだ",
+                        status: "studied",
+                        reportable: true,
+                      },
+                      { text: "。" },
+                    ]
+                  : s.words?.length
+                    ? [
+                        {
+                          text: s.words[0].text,
+                          lemma: s.words[0].text,
+                          reading: s.words[0].reading,
+                          status: "known",
+                          reportable: true,
+                        },
+                        { text: s.text.slice(s.words[0].text.length) },
+                      ]
+                    : [{ text: s.text }],
+            };
+          }),
         baseline: "recorded_history_complete",
         ankiObservedAtMs: Date.now(),
       });

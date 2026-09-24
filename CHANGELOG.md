@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.7 — Reader word-color controls
+
+- Let readers mark a highlighted word known and immediately return every matching word to neutral white, with an accessible color key in Reader Settings.
+
 ## 0.77.6 — Reader display aids
 
 - Show English translations beneath visible Reading passages, restore furigana and learning-status analysis for local episode readings, and add a persistent word-color control to Reader settings.
