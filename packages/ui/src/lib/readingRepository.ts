@@ -9,6 +9,7 @@ import {
   type ReadingProgress,
   type ReadingSummary,
 } from "./reading";
+import { getTranscriptSync } from "./transcriptSyncSettings";
 
 export interface ReadingCache {
   has?(key: string): Promise<boolean>;
@@ -330,6 +331,10 @@ export class ReadingRepository {
   private async flush(c: Cached): Promise<Cached> {
     if (!c.pending) return c;
     let record = c.record;
+    // Captured-show readings contain subtitle text. With transcript sync off
+    // (the default, and the state used when settings cannot load), keep the
+    // exact same local pending record used offline and make no cloud request.
+    if (record.document.source && !getTranscriptSync().enabled) return c;
     try {
       if (record.document.source) {
         const capabilities = await this.requestFn<{ capabilities?: string[] }>(

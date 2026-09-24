@@ -12,6 +12,7 @@ import ScenePracticeSection from "./ScenePracticeSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
+import { updateTranscriptSync, useTranscriptSync } from "../lib/transcriptSyncSettings";
 
 interface Props {
   mobileCapture?: import("react").ReactNode;
@@ -45,6 +46,8 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
   const condensedPlayback = useCondensedPlayback();
+  const wordTools = useWordToolsPreference();
+  const transcriptSync = useTranscriptSync();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
   // selectable instead of silently snapping to another language.
   const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
@@ -238,12 +241,26 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
       {/* Below the card that says "Recording options … appear below". */}
       {mobileCapture}
 
-      <section
-        className={
-          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
-          "border border-border bg-surface p-4"
-        }
-      >
+      <section className="rounded-card border border-border bg-surface p-4 space-y-2">
+        <h2 className="font-medium">Transcript privacy</h2>
+        <label className="flex items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={transcriptSync.enabled}
+            onChange={(event) => {
+              const enabled = event.currentTarget.checked;
+              setStatus("Saving transcript sync preference…");
+              void updateTranscriptSync(api, enabled)
+                .then(() => setStatus(enabled ? "Captured show readings can sync across devices." : "Captured show readings stay on this device."))
+                .catch(() => setStatus("Transcript sync preference could not be saved. Captured show readings remain local."));
+            }}
+          />
+          <span><span className="block text-text">Sync captured show transcript text</span>Off by default. When off—or while Savi is offline—show readings and their progress stay only on this device.</span>
+        </label>
+      </section>
+
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
         <span className="text-[15px]">
           {retained > 0 && <span className="block text-sm">{retained} older or other-account events remain safely stored on this device. Their ownership must be established before syncing.</span>}
           {queued} event{queued === 1 ? "" : "s"} queued offline

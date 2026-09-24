@@ -1,18 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
-import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
-import {
-  loadCaptureConsent,
-  resetCaptureConsent,
-  useConsentState,
-} from "../lib/captureConsent";
-import {
-  loadCondensedPlayback,
-  resetCondensedPlayback,
-} from "../lib/condensedPlayback";
-import { loadAppLang, resetAppLang } from "../lib/appLang";
-import { api, positions } from "../lib/instances";
-import { resetRoute, setRouteSalt } from "../lib/navigation";
+import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadTranscriptSync, resetTranscriptSync } from "../lib/transcriptSyncSettings";
+import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
+import { loadCondensedPlayback } from "../lib/condensedPlayback";
+import { loadWordToolsPreference, resetWordToolsPreference } from "../lib/wordToolsPreference";
+import { loadAppLang } from "../lib/appLang";
+import { api } from "../lib/instances";
 import { useSession } from "./useSession";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
@@ -59,16 +53,8 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Signing out clears the record so the next account is asked on its own
       // terms rather than inheriting this one's answer.
       resetCaptureConsent();
-      resetAudioSync();
-      if (configuredAccount !== null) resetAppLang();
-      resetCondensedPlayback();
-      setPreferences("loading");
-      setAdmitted(false);
-      setSignOutError(false);
-      // Here and not in <App>'s unmount: App also unmounts for a consent
-      // re-check or a StrictMode remount, and resetting there threw away
-      // the URL the user was on.
-      if (hadTokenRef.current) resetRoute();
+      resetWordToolsPreference();
+      resetTranscriptSync();
     }
     // URL tokens are keyed by the user, so the next account's links (and its
     // back stack) don't resolve to this one's shows. Stable per user, so a
@@ -85,11 +71,14 @@ export default function AuthGate({ client, signedIn }: Props) {
     // back to defaults on a fresh device (sync looked "off" until re-enabled).
     // Re-runs on token refresh, so a change made on another device propagates.
     if (token) {
-      void loadPreferences().then((result) => {
-        if (!isCurrent()) return;
-        setPreferences(result === "loaded" ? "ready" : "error");
-        if (result === "loaded") setAdmitted(true);
-      });
+      void loadAudioSync(api);
+      void loadTranscriptSync(api);
+      // The roaming target language, shared with the browser extension (SV-8).
+      void loadAppLang(api);
+      // Play-time condensation toggle (skip gaps between dialogue).
+      void loadCondensedPlayback(api);
+      // Word annotation is on by default; this loads an explicit opt-out.
+      void loadWordToolsPreference(api);
       // Whether this account has been told what Savi listens to (SV-37).
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
     }
