@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.2 — Mobile player viewport fix
+
+- Keep the full-screen episode player inside the native safe-area viewport so the play button and transport row remain fully visible above Android gesture navigation.
+
 ## 0.77.1 — Playback and Reader recovery
 
 - Keep imported Reader audio in account-scoped native app storage so an in-place mobile update cannot remove the learner's audiobook.
