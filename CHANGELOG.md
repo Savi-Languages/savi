@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.79.0 — Immersion extension redesign
+
+- Coordinate the global Savi release identity with the redesigned browser-extension immersion controls.
+- Keep the extension redesign separate from the target-mining contract release so each can ship and roll back independently.
+
 ## 0.78.0 — Credential-safe target mining
 
 - Keep target eligibility checks in the authenticated extension while the local daemon receives only the eligibility decision.
