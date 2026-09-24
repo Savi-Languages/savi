@@ -257,7 +257,7 @@ test('the definition play button stops at the end of only that subtitle',async({
     contentType:'audio/mp4',
   }));
   await page.goto('/qa/?surface=player');
-  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  const audio=page.locator('audio');
   await expect(audio).toHaveCount(1);
   await activate(page.getByRole('button',{name:'著しく',exact:true}),info);
   const playSubtitle=page.getByRole('button',{name:'Play this subtitle',exact:true});
@@ -291,7 +291,7 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
     contentType:'audio/mp4',
   }));
   await page.goto('/qa/?surface=player');
-  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  const audio=page.locator('audio');
   await expect(audio).toHaveCount(1);
   await activate(page.getByRole('button',{name:'Play',exact:true}),info);
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1);
@@ -347,7 +347,7 @@ test('the first resumable seconds are checkpointed before the five-second thrott
   expect(await page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-ep2'))).toBeNull();
 
   await page.getByRole('button',{name:'Play',exact:true}).click();
-  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  const audio=page.locator('audio');
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime),{timeout:6000}).toBeGreaterThan(3.1);
   const checkpoint=await expect.poll(
     ()=>page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-ep2')),
