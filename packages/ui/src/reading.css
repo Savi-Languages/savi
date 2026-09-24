@@ -1185,17 +1185,47 @@ button.reading-primary,
   width: 44px;
 }
 .reading-line-tools .reading-passage-action {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 44px;
   height: 44px;
   min-height: 44px;
   border-radius: 999px;
-  background: var(--surface-2, #20262f);
+  background: transparent;
   color: var(--muted, #98a0ab);
+}
+.reading-line-tools .reading-passage-action::before {
+  content: "";
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, var(--border, #2d3440) 76%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-2, #20262f) 84%, transparent);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    transform 0.12s;
+}
+.reading-line-tools .reading-passage-action > svg {
+  position: relative;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
 }
 .reading-line-tools .reading-passage-action:hover,
 .reading-line-tools .reading-passage-action:focus-visible {
   color: var(--text, #e8eaed);
-  background: color-mix(in srgb, var(--surface-2, #20262f) 78%, var(--accent, #4cc2ff));
+  background: transparent;
+}
+.reading-line-tools .reading-passage-action:hover::before,
+.reading-line-tools .reading-passage-action:focus-visible::before {
+  border-color: color-mix(in srgb, var(--accent, #4cc2ff) 44%, transparent);
+  background: color-mix(in srgb, var(--surface-2, #20262f) 82%, var(--accent, #4cc2ff));
+}
+.reading-line-tools .reading-passage-action:active::before {
+  transform: scale(0.92);
 }
 .reading-passage.is-active {
   background: color-mix(in srgb, var(--accent, #4cc2ff) 9%, transparent);
@@ -1206,6 +1236,10 @@ button.reading-primary,
 }
 .reading-passage.is-active .reading-passage-action {
   color: var(--accent-ink, #06222e);
+  background: transparent;
+}
+.reading-passage.is-active .reading-passage-action::before {
+  border-color: transparent;
   background: var(--accent, #4cc2ff);
 }
 .reading-load-more {

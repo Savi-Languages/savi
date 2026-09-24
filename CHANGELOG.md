@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.4 — Reading passage controls
+
+- Reduce the visible Reading passage play controls while preserving full-size touch targets and clearer active, focus, and pressed feedback.
+
 ## 0.77.3 — Reading playback layout
 
 - Hide and pause the retained episode mini-player while an open Reading document owns the bottom playback toolbar, then restore the episode card after leaving the reader.
