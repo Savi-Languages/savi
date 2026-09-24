@@ -36,15 +36,14 @@ it('shows one generation action when the prompt editor is visible',async()=>{
 });
 
 it('clears a parent generation error when prompt regeneration succeeds',async()=>{
- mocks.load.mockResolvedValueOnce(dictionary).mockRejectedValueOnce(Error('Provider unavailable'));
- mocks.regenerate.mockResolvedValueOnce(enriched);
+ mocks.load.mockResolvedValueOnce(dictionary).mockRejectedValueOnce(Error('Provider unavailable')).mockResolvedValueOnce(enriched);
  const {rerender}=render(<ReviewCardDetails item={item} display={{...readCardDisplay(),context:false}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Generate AI details'}));
  await screen.findByRole('alert');
  rerender(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
  const quick=await screen.findByRole('button',{name:'Generate explanation with AI'});
  fireEvent.click(quick);
- await screen.findByText(/Explanation updated/);
+ await screen.findByText(/Explanation generated/);
  expect(screen.queryByRole('alert')).toBeNull();
 });
 it.each(['rejection','unenriched'])('allows explicit retry after %s without automatic retries',async failure=>{
