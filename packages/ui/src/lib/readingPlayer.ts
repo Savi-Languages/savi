@@ -39,12 +39,18 @@ export class ReadingPlayer {
   private restoreRate: number | null = null;
   private release: (() => void) | undefined;
   private handlers: [string, EventListener][] = [];
+  private readonly catalogDurationMs: number;
   constructor(
     readonly audio: ReaderAudio,
     readonly sentences: ReadingSentence[],
     private hold: () => () => void = () => () => {},
     private onEpisodeEnded?: () => void,
   ) {
+    this.catalogDurationMs = sentences.reduce(
+      (duration, sentence) => Math.max(duration, sentence.endMs ?? 0),
+      0,
+    );
+    this.state.durationMs = this.catalogDurationMs;
     audio.preservesPitch = true;
     const listen = (name: string, fn: () => void) => {
       audio.addEventListener(name, fn);
@@ -162,9 +168,9 @@ export class ReadingPlayer {
     }
     this.update({
       timeMs: Math.max(0, Math.round(this.audio.currentTime * 1000)),
-      durationMs: Number.isFinite(this.audio.duration)
+      durationMs: Number.isFinite(this.audio.duration) && this.audio.duration > 0
         ? Math.round(this.audio.duration * 1000)
-        : 0,
+        : this.catalogDurationMs,
       playing: !this.audio.paused && !this.audio.ended,
       active: this.state.waiting
         ? this.waitingAfter

@@ -18,8 +18,20 @@ public class SaviPlayback extends Plugin {
     getActivity()
         .runOnUiThread(
             () -> {
-              getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
-              waitService(call, 0);
+              PlaybackService service = PlaybackService.instance;
+              if (service != null) {
+                service.load(call);
+                return;
+              }
+              try {
+                getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
+                waitService(call, 0);
+              } catch (IllegalStateException | SecurityException error) {
+                call.reject(
+                    "Open Savi before starting playback",
+                    "PLAYER_START_NOT_ALLOWED",
+                    error);
+              }
             });
   }
 

@@ -447,9 +447,10 @@ public class PlaybackService extends Service {
 
   private JSObject snapshot(String error) {
     JSObject data = new JSObject();
+    long engineDuration=player != null && ready ? player.getDuration() : C.TIME_UNSET;
     data.put("id", id);
     data.put("position", player != null && ready ? player.getCurrentPosition() / 1000d : 0);
-    data.put("duration", player != null && ready ? PlaybackDuration.milliseconds(player.getDuration(), catalogDurationMs) / 1000d : 0);
+    data.put("duration", PlaybackDuration.milliseconds(engineDuration, catalogDurationMs) / 1000d);
     data.put("playing", player != null && ready && player.isPlaying());
     data.put("ended", ended);
     data.put("ready", ready);
