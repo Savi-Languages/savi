@@ -5,6 +5,7 @@ import {
   driveLibraryEpisode,
   driveFileIdsOf,
   mergeLibrary,
+  loadDriveLibrary,
   trashDriveEpisode,
   type DriveEpisode,
   type LibraryEpisode,
@@ -79,6 +80,36 @@ describe("assembleDriveEpisodes", () => {
     expect(eps[0]).toMatchObject({ captureId: fullCaptureId, episodeId: fullEpisodeId });
   });
 
+  it("recovers a fitted legacy episode path from its Drive folder and filename", () => {
+    const eps = assembleDriveEpisodes([
+      file({
+        id: "audio-legacy",
+        name: "完全版.m4a",
+        parentName: "番組完全版",
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: "capture:長~deadbeef",
+          saviEpisodeId: "番組/話~cafebabe",
+          saviLang: "ja",
+        },
+      }),
+      file({
+        id: "sidecar-legacy",
+        name: "完全版.sidecar.json",
+        parentName: "番組完全版",
+        appProperties: {
+          saviV: "1",
+          saviType: "sidecar",
+          saviCaptureId: "capture:長~deadbeef",
+          saviEpisodeId: "番組/話~cafebabe",
+        },
+      }),
+    ]);
+
+    expect(eps[0].episodeId).toBe("番組完全版/完全版");
+  });
+
   it("omits an episode missing audio or sidecar (mid-upload window)", () => {
     const sidecarOnly = [
       file({ id: "s", appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" } }),
@@ -107,6 +138,76 @@ describe("assembleDriveEpisodes", () => {
   it("ignores files without savi appProperties", () => {
     expect(assembleDriveEpisodes([file({ appProperties: {} })])).toHaveLength(0);
   });
+});
+
+it("backfills recovered legacy episode paths into Drive descriptions", async () => {
+  const files = [
+    file({
+      id: "legacy-audio",
+      name: "完全版.m4a",
+      parentName: "番組完全版",
+      appProperties: {
+        saviV: "1",
+        saviType: "audio",
+        saviCaptureId: "capture:長~deadbeef",
+        saviEpisodeId: "番組/話~cafebabe",
+        saviLang: "ja",
+      },
+    }),
+    file({
+      id: "legacy-sidecar",
+      name: "完全版.sidecar.json",
+      parentName: "番組完全版",
+      appProperties: {
+        saviV: "1",
+        saviType: "sidecar",
+        saviCaptureId: "capture:長~deadbeef",
+        saviEpisodeId: "番組/話~cafebabe",
+      },
+    }),
+  ];
+  const updates: Array<{ id: string; description?: string }> = [];
+
+  const episodes = await loadDriveLibrary({
+    listSaviFiles: async () => files,
+    updateMetadata: async (id, metadata) => {
+      updates.push({ id, description: metadata.description });
+    },
+  });
+
+  expect(episodes[0].episodeId).toBe("番組完全版/完全版");
+  expect(updates).toEqual([
+    {
+      id: "legacy-audio",
+      description: JSON.stringify({ saviEpisodeId: "番組完全版/完全版" }),
+    },
+    {
+      id: "legacy-sidecar",
+      description: JSON.stringify({ saviEpisodeId: "番組完全版/完全版" }),
+    },
+  ]);
+});
+
+it("still restores a legacy episode when metadata repair is unavailable", async () => {
+  const files = [
+    file({
+      id: "legacy-audio",
+      name: "完全版.m4a",
+      parentName: "番組完全版",
+      appProperties: { saviV: "1", saviType: "audio", saviCaptureId: "c~1", saviEpisodeId: "番組/話~1", saviLang: "ja" },
+    }),
+    file({
+      id: "legacy-sidecar",
+      name: "完全版.sidecar.json",
+      parentName: "番組完全版",
+      appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c~1", saviEpisodeId: "番組/話~1" },
+    }),
+  ];
+  const episodes = await loadDriveLibrary({
+    listSaviFiles: async () => files,
+    updateMetadata: async () => { throw Error("Drive write unavailable"); },
+  });
+  expect(episodes.map((episode) => episode.episodeId)).toEqual(["番組完全版/完全版"]);
 });
 
 describe("mergeLibrary", () => {

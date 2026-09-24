@@ -668,6 +668,7 @@ pub fn run() {
                 // NSWindow does not come back on app activation by itself —
                 // without this, the Dock icon is a dead button and the tray
                 // menu is the only way back in.
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
                     if let Some(w) = app.get_webview_window("main") {
                         let _ = w.unminimize();

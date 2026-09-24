@@ -59,6 +59,36 @@ function fullIdentity(file: DriveFile): FullIdentity {
   }
 }
 
+function artifactStem(file: DriveFile): string | null {
+  const kind = file.appProperties?.saviType;
+  const suffix =
+    kind === "sidecar"
+      ? ".sidecar.json"
+      : kind === "recap"
+        ? ".recap.m4a"
+        : kind === "audio"
+          ? ".m4a"
+          : kind === "subtitles"
+            ? file.name.match(/\.[^.]+$/)?.[0]
+            : null;
+  return suffix && file.name.endsWith(suffix)
+    ? file.name.slice(0, -suffix.length)
+    : null;
+}
+
+/** Recover the full display-path identity written by the original uploader.
+ * Only fitted ids need this fallback. The file name is the episode component;
+ * a slash in the fitted property proves that its direct parent is the show. */
+export function legacyEpisodeId(file: DriveFile): string | null {
+  const fitted = file.appProperties?.saviEpisodeId;
+  if (!fitted?.includes("~")) return null;
+  const episode = artifactStem(file);
+  if (!episode) return null;
+  return fitted.includes("/") && file.parentName
+    ? `${file.parentName}/${episode}`
+    : episode;
+}
+
 /**
  * Build the episode list from a flat Drive file listing. An episode is
  * included only when BOTH its audio and sidecar files exist (the mid-upload
@@ -89,7 +119,8 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
     const props = audio.appProperties ?? {};
     const identity = fullIdentity(audio);
     const fullCaptureId = identity.saviCaptureId ?? captureId;
-    const fullEpisodeId = identity.saviEpisodeId ?? props.saviEpisodeId ?? captureId;
+    const fullEpisodeId =
+      identity.saviEpisodeId ?? legacyEpisodeId(audio) ?? props.saviEpisodeId ?? captureId;
     episodes.push({
       captureId: fullCaptureId,
       episodeId: fullEpisodeId,
@@ -111,8 +142,27 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
 }
 
 /** Fetch + assemble in one call. */
-export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">): Promise<DriveEpisode[]> {
-  return assembleDriveEpisodes(await drive.listSaviFiles());
+export async function loadDriveLibrary(
+  drive: Pick<DriveClient, "listSaviFiles" | "updateMetadata">,
+): Promise<DriveEpisode[]> {
+  const files = await drive.listSaviFiles();
+  // Restoration already works from the reconstructed legacy identity. The
+  // metadata repair is best-effort: a transient Drive write failure must not
+  // hide an otherwise readable episode from the library.
+  await Promise.allSettled(
+    files.flatMap((file) => {
+      if (file.description) return [];
+      const episodeId = legacyEpisodeId(file);
+      return episodeId
+        ? [
+            drive.updateMetadata(file.id, {
+              description: JSON.stringify({ saviEpisodeId: episodeId }),
+            }),
+          ]
+        : [];
+    }),
+  );
+  return assembleDriveEpisodes(files);
 }
 
 /** A library item — an EpisodeSummary tagged with where its audio lives. The

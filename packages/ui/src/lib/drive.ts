@@ -58,6 +58,11 @@ export interface DriveFile {
   appProperties?: Partial<SaviAppProperties>;
   createdTime?: string;
   modifiedTime?: string;
+  /** Direct Drive parent ids. Included so fitted legacy episode ids can be
+   * repaired from the folder/file layout that originally created them. */
+  parents?: string[];
+  /** Resolved direct-parent display name for legacy identity recovery. */
+  parentName?: string;
 }
 
 /** 403 reasons that genuinely mean "slow down and retry". Everything else a
@@ -230,7 +235,7 @@ export class DriveClient {
   async listSaviFiles(): Promise<DriveFile[]> {
     const q =
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`;
-    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime)";
+    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -245,7 +250,30 @@ export class DriveClient {
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
-    return files;
+    const legacyParentIds = new Set(
+      files
+        .filter(
+          (file) =>
+            !file.description &&
+            file.appProperties?.saviEpisodeId?.includes("~") &&
+            file.appProperties.saviEpisodeId.includes("/"),
+        )
+        .flatMap((file) => file.parents?.slice(0, 1) ?? []),
+    );
+    const parentNames = new Map<string, string>();
+    await Promise.all(
+      [...legacyParentIds].map(async (id) => {
+        const folder = await this.json<{ name?: string }>(
+          `${DRIVE_API}/files/${encodeURIComponent(id)}?fields=name`,
+          { method: "GET" },
+        );
+        if (folder.name) parentNames.set(id, folder.name);
+      }),
+    );
+    return files.map((file) => ({
+      ...file,
+      parentName: file.parents?.[0] ? parentNames.get(file.parents[0]) : undefined,
+    }));
   }
 
   // ── Upload (resumable) ─────────────────────────────────────────────────────
