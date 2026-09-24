@@ -1,4 +1,5 @@
 import { api } from "./instances";
+import { ApiError } from "./api";
 import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingWord } from "./reading";
@@ -30,10 +31,37 @@ export function readingEvidence(
     `/v2/reading/${id}/evidence?offset=${offset}&count=${count}`,
   );
 }
-/**
- * Imported word timings may cover part of a sentence. Never invent timings for
- * uncovered text.
- */
+export async function readingEvidenceForDocument(
+  document: ReadingDocument,
+  offset: number,
+  count: number,
+  load: (
+    id: string,
+    offset: number,
+    count: number,
+  ) => Promise<ReadingEvidence> = readingEvidence,
+): Promise<ReadingEvidence> {
+  try {
+    return await load(document.id, offset, count);
+  } catch (error) {
+    // Captured transcripts intentionally remain local while transcript sync is
+    // disabled. A missing cloud record must not disable lookup, and opening the
+    // Reader must never become an implicit transcript upload.
+    if (!(document.source && error instanceof ApiError && error.status === 404))
+      throw error;
+    return {
+      sentences: document.sentences
+        .slice(offset, offset + count)
+        .map((sentence, index) => ({
+          index: offset + index,
+          tokens: readingTokens(sentence.text, sentence.words, undefined),
+        })),
+      baseline: "local_transcript",
+      ankiObservedAtMs: null,
+    };
+  }
+}
+/** Imported word timings may cover part of a sentence. Never invent timings for uncovered text. */
 export function readingTokens(
   text: string,
   words: ReadingWord[] | undefined,

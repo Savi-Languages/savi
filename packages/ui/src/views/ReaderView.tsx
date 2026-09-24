@@ -34,7 +34,7 @@ import {
 import { ReadingPlayer, type ReadingPlayback } from "../lib/readingPlayer";
 import { useReadingPreferences } from "../lib/readingPreferences";
 import {
-  readingEvidence,
+  readingEvidenceForDocument,
   readingTokens,
   readingReviewItem,
   readingStudyApi,
@@ -324,6 +324,8 @@ export function ReaderSession({
     setAudioStatus("Looking for audio…");
     const resolve = async () => {
       if (doc.source) return resolveEpisodeReadingAudio(repository, record);
+      const durable = await repository.audioSource(doc.id);
+      if (durable) return { url: durable.url };
       const blob = await loadReadingAudio(repository, record);
       if (!blob) return null;
       const url = URL.createObjectURL(blob);
@@ -489,7 +491,7 @@ export function ReaderSession({
   useEffect(() => {
     let alive = true;
     setEvidenceError("");
-    readingEvidence(doc.id, page * PAGE_SIZE, PAGE_SIZE)
+    readingEvidenceForDocument(doc, page * PAGE_SIZE, PAGE_SIZE)
       .then((r) => {
         if (alive)
           setEvidence((previous) => ({

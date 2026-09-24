@@ -185,12 +185,35 @@ export interface StoredReadingAudio {
   bytes: ArrayBuffer;
   type: string;
 }
+export interface ReadingAudioSource {
+  url: string;
+  type: string;
+}
+export interface ReadingAudioStorage {
+  has(scope: string, id: string): Promise<boolean>;
+  read(scope: string, id: string): Promise<Blob | undefined>;
+  write(
+    scope: string,
+    id: string,
+    audio: Blob | StoredReadingAudio,
+  ): Promise<void>;
+  remove(scope: string, id: string): Promise<void>;
+  source?(scope: string, id: string): Promise<ReadingAudioSource | undefined>;
+}
+let configuredAudioStorage: ReadingAudioStorage | undefined;
+/** Native hosts install persistent app-files storage before rendering. */
+export function configureReadingAudioStorage(
+  storage: ReadingAudioStorage | undefined,
+): void {
+  configuredAudioStorage = storage;
+}
 export class ReadingRepository {
   private prefix: string;
   constructor(
     readonly scope = readingAccountScope(),
     readonly cache: ReadingCache = new IndexedReadingCache(),
     private readonly requestFn = readingRequest,
+    private readonly audioStorage = configuredAudioStorage,
   ) {
     this.prefix = `account:${scope}:`;
   }
@@ -477,7 +500,7 @@ export class ReadingRepository {
         [400, 413, 422].includes(e.status)
       ) {
         await this.cache.delete?.(this.key(record.document.id));
-        await this.cache.delete?.(this.prefix + "audio:" + record.document.id);
+        await this.removeAudio(record.document.id);
       }
       if (!unavailable(e)) throw e;
       return (
@@ -518,12 +541,14 @@ export class ReadingRepository {
   }
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
+    if (this.audioStorage && await this.audioStorage.has(this.scope, id))
+      return true;
     // IndexedDB checks the key without materializing hundreds of MB of audio.
     return this.cache.has
       ? this.cache.has(key)
       : (await this.cache.get(key)) !== undefined;
   }
-  async audio(id: string): Promise<Blob | undefined> {
+  private async legacyAudio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<
       Blob | { bytes: ArrayBuffer; type: string }
     >(this.prefix + "audio:" + id);
@@ -533,13 +558,48 @@ export class ReadingRepository {
         ? new Blob([saved.bytes], { type: saved.type })
         : undefined;
   }
+  /** Move an old WebView-owned blob only after the native copy can be read. */
+  private async migrateAudio(id: string): Promise<Blob | undefined> {
+    const legacy = await this.legacyAudio(id);
+    if (!legacy || !this.audioStorage) return legacy;
+    await this.audioStorage.write(this.scope, id, legacy);
+    if (!(await this.audioStorage.has(this.scope, id)))
+      throw Error("The persistent audiobook copy could not be verified.");
+    await this.cache.delete?.(this.prefix + "audio:" + id);
+    return legacy;
+  }
+  async audio(id: string): Promise<Blob | undefined> {
+    if (!this.audioStorage) return this.legacyAudio(id);
+    const durable = await this.audioStorage.read(this.scope, id);
+    if (durable) return durable;
+    const migrated = await this.migrateAudio(id);
+    return migrated ? (await this.audioStorage.read(this.scope, id)) ?? migrated : undefined;
+  }
+  async audioSource(id: string): Promise<ReadingAudioSource | undefined> {
+    if (!this.audioStorage?.source) return undefined;
+    if (await this.audioStorage.has(this.scope, id))
+      return this.audioStorage.source(this.scope, id);
+    if (!(await this.migrateAudio(id))) return undefined;
+    return this.audioStorage.source(this.scope, id);
+  }
   async setAudio(id: string, audio: Blob | StoredReadingAudio): Promise<void> {
+    if (this.audioStorage) {
+      await this.audioStorage.write(this.scope, id, audio);
+      if (!(await this.audioStorage.has(this.scope, id)))
+        throw Error("The persistent audiobook copy could not be verified.");
+      await this.cache.delete?.(this.prefix + "audio:" + id);
+      return;
+    }
     await this.cache.put(
       this.prefix + "audio:" + id,
       audio instanceof Blob
         ? { bytes: await audio.arrayBuffer(), type: audio.type }
         : audio,
     );
+  }
+  async removeAudio(id: string): Promise<void> {
+    await this.audioStorage?.remove(this.scope, id);
+    await this.cache.delete?.(this.prefix + "audio:" + id);
   }
 }
 async function readingRequest<T>(

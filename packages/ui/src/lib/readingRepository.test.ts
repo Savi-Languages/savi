@@ -6,7 +6,11 @@ import {
 afterEach(resetTranscriptSync);
 type Request = NonNullable<ConstructorParameters<typeof ReadingRepository>[2]>;
 import { ApiError } from "./api";
-import { ReadingRepository, type ReadingCache } from "./readingRepository";
+import {
+  ReadingRepository,
+  type ReadingAudioStorage,
+  type ReadingCache,
+} from "./readingRepository";
 import {
   emptyReadingProgress,
   type ReadingDocument,
@@ -323,6 +327,82 @@ it(
     ]);
   },
 );
+
+it("moves legacy IndexedDB audio into verified native storage before deleting it", async () => {
+  const cache = new Cache();
+  const key = "account:durable:audio:" + doc.id;
+  await cache.put(key, {
+    bytes: await new Blob(["legacy-audio"], { type: "audio/m4a" }).arrayBuffer(),
+    type: "audio/m4a",
+  });
+  const files = new Map<string, Blob>();
+  const storage: ReadingAudioStorage = {
+    has: async (scope, id) => files.has(scope + id),
+    read: async (scope, id) => files.get(scope + id),
+    write: async (scope, id, audio) => {
+      files.set(
+        scope + id,
+        audio instanceof Blob
+          ? audio
+          : new Blob([audio.bytes], { type: audio.type }),
+      );
+    },
+    remove: async (scope, id) => {
+      files.delete(scope + id);
+    },
+    source: async (scope, id) =>
+      files.has(scope + id)
+        ? {
+            url: "capacitor://reading/" + id,
+            type: files.get(scope + id)!.type,
+          }
+        : undefined,
+  };
+  const repository = new ReadingRepository(
+    "durable",
+    cache,
+    async () => {
+      throw new ApiError(0, "offline");
+    },
+    storage,
+  );
+
+  expect(await repository.audioSource(doc.id)).toEqual({
+    url: "capacitor://reading/" + doc.id,
+    type: "audio/m4a",
+  });
+  expect(await files.get("durable" + doc.id)!.text()).toBe("legacy-audio");
+  expect(await cache.get(key)).toBeUndefined();
+});
+
+it("keeps the legacy copy when durable audio verification fails", async () => {
+  const cache = new Cache();
+  const key = "account:durable-failure:audio:" + doc.id;
+  await cache.put(key, {
+    bytes: await new Blob(["legacy-audio"]).arrayBuffer(),
+    type: "audio/m4a",
+  });
+  const storage: ReadingAudioStorage = {
+    has: async () => false,
+    read: async () => undefined,
+    write: async () => {
+      throw Error("disk full");
+    },
+    remove: async () => {},
+    source: async () => undefined,
+  };
+  const repository = new ReadingRepository(
+    "durable-failure",
+    cache,
+    async () => {
+      throw new ApiError(0, "offline");
+    },
+    storage,
+  );
+
+  await expect(repository.audioSource(doc.id)).rejects.toThrow("disk full");
+  expect(await cache.get(key)).toBeDefined();
+});
 
 it.each([false, true])(
   "keeps a local checkpoint written during slow sync (network failure: %s)",

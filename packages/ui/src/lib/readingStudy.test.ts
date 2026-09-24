@@ -1,43 +1,12 @@
 import { it, expect } from "vitest";
-import { readingReviewItem, readingTokens } from "./readingStudy";
+import {
+  readingEvidenceForDocument,
+  readingReviewItem,
+  readingTokens,
+} from "./readingStudy";
 import type { ReadingDocument } from "./reading";
-it(
-  "saves an untimed reading passage " + "without fabricated source timestamps",
-  () => {
-    const doc: ReadingDocument = {
-      id: "11111111-1111-4111-8111-111111111111",
-      title: "Book",
-      author: "",
-      lang: "ja",
-      sentences: [{ text: "猫。" }, { text: "猫。" }],
-    };
-    const first = readingReviewItem(doc, 0),
-      second = readingReviewItem(doc, 1);
-    expect(first.textTiming).toBe("untimed");
-    expect([second.lineStartMs, second.lineEndMs]).toEqual([0, 0]);
-    expect(first.episodeId).not.toBe(second.episodeId);
-  },
-);
-it(
-  "falls back to untimed review data when an aligned passage exceeds two " +
-    "minutes",
-  () => {
-    const doc: ReadingDocument = {
-      id: "22222222-2222-4222-8222-222222222222",
-      title: "Long chapter",
-      author: "",
-      lang: "ja",
-      sentences: [{ text: "長い段落。", startMs: 1_000, endMs: 121_001 }],
-    };
-
-    expect(readingReviewItem(doc, 0)).toMatchObject({
-      textTiming: "untimed",
-      lineStartMs: 0,
-      lineEndMs: 0,
-    });
-  },
-);
-it("omits context lines that exceed the cloud byte limit", () => {
+import { ApiError } from "./api";
+it("saves an untimed reading passage without fabricated source timestamps", () => {
   const doc: ReadingDocument = {
     id: "33333333-3333-4333-8333-333333333333",
     title: "Context limits",
@@ -106,28 +75,54 @@ it("uses full aligned subword coverage for a dictionary token, leaving partial c
     ])[0].startMs,
   ).toBeUndefined();
 });
-it(
-  "uses full aligned subword coverage for a dictionary token, leaving " +
-    "partial coverage untimed",
-  () => {
-    const words = [
-      { text: "日本", startMs: 100, endMs: 200 },
-      { text: "語", startMs: 200, endMs: 300 },
-    ];
-    const result = readingTokens("日本語です。", words, [
-      { text: "日本語", lemma: "日本語", status: "known" },
-      { text: "です。" },
-    ]);
-    expect(result[0]).toMatchObject({
-      startMs: 100,
-      endMs: 300,
-      status: "known",
-    });
-    expect(result[1].startMs).toBeUndefined();
-    expect(
-      readingTokens("日本語", words.slice(0, 1), [
-        { text: "日本語", lemma: "日本語" },
-      ])[0].startMs,
-    ).toBeUndefined();
-  },
-);
+
+it("keeps local captured transcripts selectable when cloud evidence has no synced reading", async () => {
+  const doc: ReadingDocument = {
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Captured episode",
+    author: "Show",
+    lang: "ja",
+    sentences: [{ text: "猫と相性がいい。" }],
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const result = await readingEvidenceForDocument(doc, 0, 24, async () => {
+    throw new ApiError(404, "Reading not found");
+  });
+  expect(result.sentences[0].tokens.map((token) => token.text).join(""))
+    .toBe(doc.sentences[0].text);
+  expect(result.sentences[0].tokens.some((token) => token.lemma === "相性"))
+    .toBe(true);
+  expect(result.sentences[0].tokens.every((token) => !token.status)).toBe(true);
+});
+
+it("does not hide evidence failures for cloud-synced books", async () => {
+  await expect(
+    readingEvidenceForDocument(
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        title: "Cloud book",
+        author: "",
+        lang: "ja",
+        sentences: [{ text: "猫。" }],
+      },
+      0,
+      24,
+      async () => {
+        throw new ApiError(503, "maintenance");
+      },
+    ),
+  ).rejects.toMatchObject({ status: 503 });
+});

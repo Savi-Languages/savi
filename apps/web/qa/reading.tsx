@@ -474,5 +474,9 @@ function App() {
 if (showFixture) daemonApi.audioUrl = () => URL.createObjectURL(wav());
 const repository = new ReadingRepository();
 void repository
-  .setAudio(ID, wav())
+  // Seed the fixture once. Replacing it on every QA launch would hide the
+  // exact upgrade regression this surface is meant to catch: native audio
+  // must survive an install -r and be reopened from the existing Data file.
+  .hasAudio(ID)
+  .then((saved) => (saved ? undefined : repository.setAudio(ID, wav())))
   .then(() => createRoot(document.getElementById("root")!).render(<App />));

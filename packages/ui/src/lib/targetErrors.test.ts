@@ -2,24 +2,24 @@ import { expect, it } from "vitest";
 import { ApiError } from "./api";
 import { targetPreparationError } from "./targetErrors";
 
-it(
-  "gives the two actionable failures their own codes, and keeps backend " +
-    "text out of the summary",
-  () => {
-    // The summary comes from the dictionary, so a provider's own words can
-    // never end up in the line the learner reads — or in the analytics pipe.
-    const missing = targetPreparationError(new ApiError(412, "Missing key"));
-    expect(missing.code).toBe("opensubs_key_missing");
-    expect(missing.summary).toContain("OpenSubtitles API key in Settings");
-
-    const quota = targetPreparationError(new ApiError(429, "Quota"));
-    expect(quota.code).toBe("quota_exhausted");
-    expect(quota.summary).toContain("midnight UTC");
-
-    // Anything else keeps its own text as detail — on screen, never
-    // transmitted.
-    const other = targetPreparationError(new Error("Offline"));
-    expect(other.code).toBe("load_failed");
-    expect(other.detail).toContain("Offline");
-  },
-);
+it("explains the missing key and exhausted quota without exposing backend details", () => {
+  expect(targetPreparationError(new ApiError(412, "Missing key"))).toContain("OpenSubtitles API key in Settings");
+  expect(targetPreparationError(new ApiError(429, "Quota"))).toContain("midnight UTC");
+  expect(
+    targetPreparationError(
+      new ApiError(
+        404,
+        "No public subtitles found for this episode",
+        "https://savi.tianxiaocao.com/v2/episodes/1/1/1/targets",
+      ),
+    ),
+  ).toBe(
+    "No public subtitles were found for this episode. Check the episode match or try another subtitle source.",
+  );
+  expect(
+    targetPreparationError(new ApiError(404, "No subtitle cues available")),
+  ).toBe(
+    "The matched subtitle file has no usable dialogue. Check the episode match or try another subtitle source.",
+  );
+  expect(targetPreparationError(new Error("Offline"))).toContain("Offline");
+});

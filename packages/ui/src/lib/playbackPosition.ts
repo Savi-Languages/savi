@@ -74,18 +74,20 @@ export function playbackCheckpointDue(
     nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS;
 }
 
-/** At most one cloud write per episode per this interval while playing. Flush
- *  moments (pause, hide, freeze, close, finish) bypass it. */
-export const REMOTE_INTERVAL_MS = 30_000;
-
-/** The longest cloud writes for an episode wait on its read. A read that
- *  hangs (no answer, no error) must not stop this device ever syncing. */
-export const REMOTE_HOLD_MAX_MS = 20_000;
-
-/** A cloud answer that arrives late is still followed while the listener is
- *  within this of where playback started — a quick Play during a slow read
- *  is not a choice of position; listening on past it is. */
-export const LATE_ANSWER_WINDOW_MS = 10_000;
+/** A retained native service can report an older position before React reads
+ * and applies the local resume point. Do not let that state arm a write which
+ * can replace the newer saved checkpoint. */
+export function nativeCheckpointMayStart(
+  restoreEvaluated: boolean,
+  nativeAdvancedAway: boolean,
+  restoredTargetMs: number | null,
+  readyState: number,
+): boolean {
+  return restoreEvaluated &&
+    !nativeAdvancedAway &&
+    restoredTargetMs === null &&
+    readyState >= 1;
+}
 
 export interface PositionStore {
   getItem(key: string): string | null;

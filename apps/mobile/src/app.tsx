@@ -52,10 +52,13 @@ import {
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
-import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
+import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
+import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
+configureReadingAudioStorage(mobileReadingAudioStorage);
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);

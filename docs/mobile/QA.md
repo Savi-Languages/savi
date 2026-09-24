@@ -1,5 +1,31 @@
 # Native mobile acceptance
 
+## Playback and Reader recovery — 0.77.1
+
+The Android QA build passed the complete Reader flow, sentence-boundary flow
+and background-boundary flow on `Savi_Mobile_Small_QA`. A 384,044-byte Reader
+WAV retained SHA-256
+`19867511108618fccbf27a85d1a6f2b905aec34f7e8c9f5a440b37fb5f49b379`
+before and after an in-place APK update. The updated app reopened that same
+private Data file and played it; the QA launch no longer reseeds the fixture and
+therefore cannot hide a persistence failure.
+
+The normal 0.77.1 APK was installed in place on a physical Pixel 8 over 0.77.0.
+The authenticated library remained available. After a forced cold start,
+Antihero S01E04 restored paused at 34.381 seconds. Playing Tagusari Bros. S01E02
+inside Reading temporarily acquired the native player; leaving Reading restored
+Antihero, still paused at exactly 34.381 seconds. This acceptance advanced the
+personal Tagusari S01E02 reading progress from 0% to 1%. No transcript upload,
+release, merge or production deployment was performed.
+
+Regression coverage includes native-file publication/migration failure,
+transient playback ownership and queue preservation, stale native checkpoint
+ordering, asynchronous Reader source listener lifetime, local-only transcript
+evidence fallback and truthful target-subtitle failures. All 920 shared UI tests,
+90 mobile tests, affected typechecks, Android normal/QA builds and version
+consistency checks pass. Evidence is under
+`.test-runtime/mobile-parity-evidence/0771-playback/`.
+
 ## iOS device-audio implementation — 0.73.0
 
 Implemented a ReplayKit broadcast extension and shared local storage. Seventeen

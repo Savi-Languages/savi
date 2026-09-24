@@ -41,6 +41,28 @@ const player = registerPlugin<Player>("SaviPlayback");
 // service keeps speaking. Hold its bridge object here so a later visit to the
 // same (or another) player can adopt it instead of tearing the service down.
 let retainedEpisodeAudio: NativeAudio | null = null;
+let suspendedEpisode: { audio: NativeAudio; positionMs: number } | null = null;
+const transientAudios = new Set<NativeAudio>();
+
+function acquireTransient(audio: NativeAudio): Promise<void> {
+  transientAudios.add(audio);
+  if (suspendedEpisode || !retainedEpisodeAudio?.src) return Promise.resolve();
+  const episode = retainedEpisodeAudio;
+  suspendedEpisode = {
+    audio: episode,
+    positionMs: Math.max(0, episode.currentTime * 1000),
+  };
+  return episode.suspendForTransient();
+}
+
+function releaseTransient(audio: NativeAudio): void {
+  transientAudios.delete(audio);
+  if (transientAudios.size || !suspendedEpisode) return;
+  const suspended = suspendedEpisode;
+  suspendedEpisode = null;
+  if (retainedEpisodeAudio === suspended.audio)
+    suspended.audio.restoreAfterTransient(suspended.positionMs);
+}
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
 class NativeAudio extends EventTarget {
@@ -76,7 +98,11 @@ class NativeAudio extends EventTarget {
     source: { url: string; dispose(): Promise<void> };
     info: PlaybackMediaInfo;
   } | null = null;
-  constructor(src: string, options: AudioOptions = {}) {
+  constructor(
+    src: string,
+    options: AudioOptions = {},
+    private activation: Promise<void> = Promise.resolve(),
+  ) {
     super();
     this.src = src;
     this.options = options;
@@ -160,12 +186,12 @@ class NativeAudio extends EventTarget {
     this.update(state);
   }
   private materialized: { dispose(): Promise<void> } | null = null;
-  load(resumeMs?: number) {
+  load(resumeMs?: number, preserveQueue = false) {
     const gen = ++this.generation;
     this.playIntent++;
     this.queueIntent++;
-    const oldQueued = this.queued;
-    this.queued = null;
+    const oldQueued = preserveQueue ? null : this.queued;
+    if (!preserveQueue) this.queued = null;
     void oldQueued?.source.dispose();
     this.rejectReady?.(new Error("Playback source changed"));
     this.readiness = new Promise<void>((resolve, reject) => {
@@ -187,6 +213,8 @@ class NativeAudio extends EventTarget {
     this.error = null;
     this.loading = this.listener
       .then(async () => {
+        await this.activation;
+        this.activation = Promise.resolve();
         if (gen !== this.generation) return;
         const source = await materializeAudio(
           this.src,
@@ -211,6 +239,12 @@ class NativeAudio extends EventTarget {
         await oldFile?.dispose();
         if (this.mediaInfo)
           await player.info({ id: this.id, ...this.mediaInfo });
+        if (preserveQueue && this.queued)
+          await player.queue({
+            id: this.id,
+            url: this.queued.source.url,
+            ...this.queued.info,
+          });
         await player.rate({ id: this.id, value: this.speed });
         if (this.sleepDeadline !== null)
           await player.sleep({ id: this.id, deadline: this.sleepDeadline });
@@ -305,9 +339,21 @@ class NativeAudio extends EventTarget {
         await file?.dispose();
         await queued?.source.dispose();
       })
-      .catch((error) => {});
+      .catch(() => {})
+      .finally(() => releaseTransient(this));
     void this.listener.then((h) => h.remove());
-    if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;
+    if (retainedEpisodeAudio === this) {
+      retainedEpisodeAudio = null;
+      if (suspendedEpisode?.audio === this) suspendedEpisode = null;
+    }
+  }
+  suspendForTransient(): Promise<void> {
+    this.playIntent++;
+    return player.pause({ id: this.id }).catch(() => {});
+  }
+  restoreAfterTransient(positionMs: number) {
+    if (!this.src) return;
+    this.load(positionMs, true);
   }
   setPlaybackBoundary(endMs: number | null) {
     this.boundary = endMs;
@@ -335,7 +381,12 @@ export function nativeAudio(
   if (options?.keepAlive && retainedEpisodeAudio) {
     return retainedEpisodeAudio as unknown as HTMLAudioElement;
   }
-  const audio = new NativeAudio(src, options);
+  let resolveActivation!: (value?: void | PromiseLike<void>) => void;
+  const activation = options?.keepAlive
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => (resolveActivation = resolve));
+  const audio = new NativeAudio(src, options, activation);
   if (options?.keepAlive) retainedEpisodeAudio = audio;
+  else void acquireTransient(audio).then(() => resolveActivation());
   return audio as unknown as HTMLAudioElement;
 }
