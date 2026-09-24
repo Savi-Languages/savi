@@ -247,7 +247,7 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
         .write(true)
         .open(dir.join("worker.log"))
         .map_err(io)?;
-    let child = std::process::Command::new(python(&s))
+    let child = crate::proc::tool_path(python(&s))
         .arg(dir.join("worker.py"))
         .arg("--job-dir")
         .arg(&dir)

@@ -125,15 +125,20 @@ export function readingReviewItem(
   token?: ReadingToken,
 ): WatchReviewItem {
   const s = doc.sentences[index];
+  const timed =
+    s.startMs !== undefined &&
+    s.endMs !== undefined &&
+    s.endMs > s.startMs &&
+    s.endMs - s.startMs <= 120_000;
   return {
     id: `reading-${doc.id}-${index}-${token?.lemma ?? ""}`,
     lang: doc.lang,
     episodeId: `reading:${doc.id}:${index}`,
     show: doc.author || "Reading",
     episodeTitle: doc.title,
-    lineStartMs: s.startMs ?? 0,
-    lineEndMs: s.endMs ?? 0,
-    textTiming: s.startMs === undefined ? "untimed" : "timed",
+    lineStartMs: timed ? s.startMs! : 0,
+    lineEndMs: timed ? s.endMs! : 0,
+    textTiming: timed ? "timed" : "untimed",
     lineText: s.text,
     focus: token?.lemma ?? token?.text ?? "",
     meaning: "",
@@ -145,7 +150,11 @@ export function readingReviewItem(
     dismissed: false,
     context: doc.sentences
       .slice(Math.max(0, index - 3), index)
-      .map((s) => s.text),
+      .map((s) => s.text)
+      // The cloud contract counts UTF-8 bytes, not JavaScript characters.
+      // Omitting one oversized context line is safer than cutting a sentence
+      // mid-codepoint and still preserves the surrounding lines that fit.
+      .filter((text) => new TextEncoder().encode(text).byteLength <= 4_000),
   };
 }
 export async function saveReadingTarget(

@@ -15,6 +15,36 @@ it("saves an untimed reading passage without fabricated source timestamps", () =
   expect([second.lineStartMs, second.lineEndMs]).toEqual([0, 0]);
   expect(first.episodeId).not.toBe(second.episodeId);
 });
+it("falls back to untimed review data when an aligned passage exceeds two minutes", () => {
+  const doc: ReadingDocument = {
+    id: "22222222-2222-4222-8222-222222222222",
+    title: "Long chapter",
+    author: "",
+    lang: "ja",
+    sentences: [{ text: "長い段落。", startMs: 1_000, endMs: 121_001 }],
+  };
+
+  expect(readingReviewItem(doc, 0)).toMatchObject({
+    textTiming: "untimed",
+    lineStartMs: 0,
+    lineEndMs: 0,
+  });
+});
+it("omits context lines that exceed the cloud byte limit", () => {
+  const doc: ReadingDocument = {
+    id: "33333333-3333-4333-8333-333333333333",
+    title: "Context limits",
+    author: "",
+    lang: "ja",
+    sentences: [
+      { text: "界".repeat(1_334) },
+      { text: "kept" },
+      { text: "target" },
+    ],
+  };
+
+  expect(readingReviewItem(doc, 2).context).toEqual(["kept"]);
+});
 it("uses full aligned subword coverage for a dictionary token, leaving partial coverage untimed", () => {
   const words = [
     { text: "日本", startMs: 100, endMs: 200 },
