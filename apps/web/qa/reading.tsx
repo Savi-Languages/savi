@@ -27,6 +27,7 @@ if (new URLSearchParams(location.search).has("ankiFilePreview")) {
   });
 }
 const showFixture = new URLSearchParams(location.search).has("shows");
+const colorStates = new URLSearchParams(location.search).has("colorStates");
 const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
 const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
 const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
@@ -167,21 +168,49 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond({
         sentences: record.document.sentences
           .slice(offset, offset + count)
-          .map((s, i) => ({
-            index: offset + i,
-            tokens: s.words?.length
-              ? [
-                  {
-                    text: s.words[0].text,
-                    lemma: s.words[0].text,
-                    reading: s.words[0].reading,
-                    status: "known",
-                    reportable: true,
-                  },
-                  { text: s.text.slice(s.words[0].text.length) },
-                ]
-              : [{ text: s.text }],
-          })),
+          .map((s, i) => {
+            const sentenceIndex = offset + i;
+            return {
+              index: sentenceIndex,
+              tokens:
+                colorStates && sentenceIndex === 0
+                  ? [
+                      {
+                        text: "雨",
+                        lemma: "雨",
+                        reading: "あめ",
+                        status: "known",
+                        reportable: true,
+                      },
+                      {
+                        text: "が",
+                        lemma: "が",
+                        status: "encountered",
+                        reportable: true,
+                      },
+                      {
+                        text: "止んだ",
+                        lemma: "止む",
+                        reading: "やんだ",
+                        status: "studied",
+                        reportable: true,
+                      },
+                      { text: "。" },
+                    ]
+                  : s.words?.length
+                    ? [
+                        {
+                          text: s.words[0].text,
+                          lemma: s.words[0].text,
+                          reading: s.words[0].reading,
+                          status: "known",
+                          reportable: true,
+                        },
+                        { text: s.text.slice(s.words[0].text.length) },
+                      ]
+                    : [{ text: s.text }],
+            };
+          }),
         baseline: "recorded_history_complete",
         ankiObservedAtMs: Date.now(),
       });

@@ -232,6 +232,9 @@ export function ReaderSession({
   const [evidence, setEvidence] = useState<ReadingEvidence | null>(null),
     [evidenceError, setEvidenceError] = useState(""),
     [evidenceRevision, setEvidenceRevision] = useState(0);
+  const [knownLemmas, setKnownLemmas] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [audioUrl, setAudioUrl] = useState(""),
     [audioStatus, setAudioStatus] = useState("Looking for audio…"),
     [audioRevision, setAudioRevision] = useState(0),
@@ -705,8 +708,18 @@ export function ReaderSession({
     });
   }, []);
   const evidenceByIndex = useMemo(
-    () => new Map(evidence?.sentences.map((s) => [s.index, s.tokens])),
-    [evidence],
+    () =>
+      new Map(
+        evidence?.sentences.map((sentence) => [
+          sentence.index,
+          sentence.tokens.map((token) =>
+            token.lemma && knownLemmas.has(token.lemma)
+              ? { ...token, status: "known" as const }
+              : token,
+          ),
+        ]),
+      ),
+    [evidence, knownLemmas],
   );
   const chaptersByIndex = useMemo(
     () => new Map(doc.chapters?.map((c) => [c.sentence, c.title])),
@@ -731,10 +744,9 @@ export function ReaderSession({
     playback.timeMs,
   ]);
   const rendered = doc.sentences.slice(range.start, range.end),
-    known =
-      evidence?.sentences
-        .flatMap((s) => s.tokens)
-        .filter((t) => t.reportable) ?? [],
+    known = Array.from(evidenceByIndex.values())
+      .flatMap((tokens) => tokens)
+      .filter((t) => t.reportable),
     knownPercent = known.length
       ? Math.round(
           (known.filter((t) => t.status === "known").length / known.length) *
@@ -1132,6 +1144,9 @@ export function ReaderSession({
             setEvidenceRevision((n) => n + 1);
           }}
           onSaved={setNotice}
+          onMarkedKnown={(lemma) =>
+            setKnownLemmas((current) => new Set(current).add(lemma))
+          }
         />
       )}
       {exportQueue && (
@@ -1191,10 +1206,40 @@ export function ReaderSession({
               <span>
                 Color words by learning status
                 <small>
-                  New, learning, encountered, and known words use distinct colors
+                  Highlight words that may still need your attention
                 </small>
               </span>
             </label>
+            <ul className="reading-color-key" aria-label="Word color key">
+              <li>
+                <span
+                  className="reading-color-swatch is-learning"
+                  aria-hidden="true"
+                />
+                Blue · Learning
+              </li>
+              <li>
+                <span
+                  className="reading-color-swatch is-seen"
+                  aria-hidden="true"
+                />
+                Dark blue · Seen before
+              </li>
+              <li>
+                <span
+                  className="reading-color-swatch is-new"
+                  aria-hidden="true"
+                />
+                Orange · New or not yet tracked
+              </li>
+              <li>
+                <span
+                  className="reading-color-swatch is-known"
+                  aria-hidden="true"
+                />
+                White · Known or neutral text
+              </li>
+            </ul>
             <label>
               <input
                 type="checkbox"
@@ -1449,6 +1494,7 @@ function ReadingDictionary({
   onPreferences,
   onClose,
   onSaved,
+  onMarkedKnown,
 }: {
   repository: ReadingRepository;
   preferences: ReadingPreferences;
@@ -1463,6 +1509,7 @@ function ReadingDictionary({
   player: ReadingPlayer | null;
   onClose: () => void;
   onSaved: (message: string) => void;
+  onMarkedKnown: (lemma: string) => void;
 }) {
   const { index, token } = selection,
     sentence = doc.sentences[index],
@@ -1668,6 +1715,7 @@ function ReadingDictionary({
               onClick={() =>
                 void run(async () => {
                   await markReadingKnown(item);
+                  onMarkedKnown(token.lemma ?? token.text);
                   onSaved("Marked known in your Savi vocabulary.");
                   onClose();
                 })

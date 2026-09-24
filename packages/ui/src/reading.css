@@ -331,7 +331,7 @@ button.reading-primary,
   text-decoration-thickness: 1px;
 }
 .reading-word.word-known {
-  color: var(--color-word-known, #2e9e5b);
+  color: var(--text, #e8eaed);
 }
 .reading-word.word-encountered {
   color: var(--color-word-seen, #2f6f92);
@@ -656,6 +656,41 @@ button.reading-primary,
   color: var(--muted, #98a0ab);
   font-size: 11px;
   line-height: 1.35;
+}
+.reading-color-key {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: -2px 0 8px 30px;
+  padding: 0;
+  color: var(--muted, #98a0ab);
+  font-size: 11px;
+  line-height: 1.35;
+  list-style: none;
+}
+.reading-color-key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.reading-color-swatch {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.reading-color-swatch.is-learning {
+  color: var(--color-word-learning, #4cc2ff);
+}
+.reading-color-swatch.is-seen {
+  color: var(--color-word-seen, #2f6f92);
+}
+.reading-color-swatch.is-new {
+  color: var(--color-flag, #ffb454);
+}
+.reading-color-swatch.is-known {
+  color: var(--text, #e8eaed);
 }
 .reading-settings-section {
   border-top: 1px solid var(--border, #2a313c);
