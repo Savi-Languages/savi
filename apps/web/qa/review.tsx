@@ -17,6 +17,7 @@ import NetflixImportPreview from '../../../packages/ui/src/views/NetflixImportPr
 import TargetWordsPanel from '../../../packages/ui/src/views/TargetWordsPanel';
 import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
 import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
+import { configureHostAudio } from '../../../packages/ui/src/lib/audioSource';
 
 const spotifyQa = new URLSearchParams(location.search).get('surface') === 'spotify';
 const continuousQa = new URLSearchParams(location.search).get('surface') === 'continuous-audio';
@@ -119,6 +120,24 @@ const sampleFetch:typeof fetch=async(input,init)=>{
 api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
 api.setToken(`x.${btoa(JSON.stringify({sub:'qa-account'}))}.x`);
 api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
+const playerAudioUrl=new URL('../../mobile/public/qa-audio.m4a',import.meta.url).href;
+configureHostAudio({
+  audio:async(episode)=>({url:`${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`}),
+  sidecar:async(episode)=>({
+    title:episode.title,
+    source:'sample',
+    lang:'ja',
+    spans:[],
+    lines:episode.id==='sample-current'
+      ? Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))
+      : episode.id.startsWith('continuous-')
+        ? [{index:0,startMs:0,endMs:30000,sourceStartMs:0,text:line}]
+        : [
+            {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+            {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+          ],
+  }),
+});
 function ImportPreviewSample(){
   const [rows,setRows]=useState<NetflixPreviewRow[]>([1,2].map(n=>({row:{title:`Antihero: Season 1: Episode ${n}`,date:'2026-09-01',ordinal:0,line:n+1},identity:{...identity,episode:n,runtimeMinutes:null},status:'needs-runtime'})));
   return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
