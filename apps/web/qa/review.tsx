@@ -167,6 +167,19 @@ function PlayerSample(){
     }}
   />;
 }
+function ReaderPlayerOwnershipSample(){
+  return <div className="screen">
+    <PlayerView
+      episode={playerEpisode}
+      minimized
+      hideCompactControls
+      onBack={()=>{}}
+      onSynthesis={()=>{}}
+    />
+    <main className="transcript">Reading document owns this surface.</main>
+    <footer className="reading-audio-bar" data-testid="reading-audio-owner">Reading playback</footer>
+  </div>;
+}
 const currentEpisode:LibraryEpisode={...playerEpisode,id:'sample-current',title:'The episode that stays',durationMs:30261,takeCount:1};
 const currentAudioSeed=new URLSearchParams(location.search).get('seed');
 if(surface==='current-audio'&&currentAudioSeed!==null){
@@ -186,6 +199,8 @@ if(surface==='continuous-audio'&&new URLSearchParams(location.search).has('seed'
 createRoot(document.getElementById('root')!).render(
   surface==='current-audio'||surface==='continuous-audio'
     ? <SaviApp accountId="qa-account"/>
+    : surface==='reader-player-ownership'
+      ? <ReaderPlayerOwnershipSample/>
     : surface==='player'
       ? <PlayerSample/>
       : <AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>

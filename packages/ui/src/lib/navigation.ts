@@ -69,6 +69,14 @@ export function isEpisodeView(route: Route): route is Extract<Route, { episode: 
   return route.page === "relisten" && "episode" in route;
 }
 
+/** An open reading document owns the full-screen reading surface and its
+ * playback footer. Other Reading routes still use the ordinary app shell. */
+export function isReadingDocument(
+  route: Route,
+): route is Extract<Route, { page: "reading" }> & { bookId: string } {
+  return route.page === "reading" && Boolean(route.bookId);
+}
+
 /** Adjacent episodes in the ordered queue that opened the player.
  *
  * The queue is oldest-to-newest, so `previous` is the episode immediately to
