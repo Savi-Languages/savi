@@ -242,7 +242,7 @@ export default function App({
 
   return (
     <div
-      className={fullBleed ? "app" : undefined}
+      className={fullBleed ? "app" : "app-shell-host"}
       style={fullBleed ? undefined : { display: "contents" }}
     >
       {(!shellVisible || ownerOnScreen) && player}

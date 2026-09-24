@@ -23,6 +23,14 @@ body,
   min-height: 0;
   height: auto;
 }
+/* App keeps this wrapper as display: contents so its shell participates in
+   the root flex layout. Target the nested shell explicitly; otherwise its
+   web 100dvh starts below Android's status inset and clips the bottom nav. */
+#root > .app-shell-host > div.h-\[100dvh\] {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
 /* Full-screen readers and episode players already live inside the native
    root's safe-area box. Reusing their web 100dvh height here adds the status
    bar inset a second time and pushes the transport controls below the screen. */

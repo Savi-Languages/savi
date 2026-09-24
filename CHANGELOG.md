@@ -3,6 +3,7 @@
 ## 0.77.2 — Mobile player viewport fix
 
 - Keep the full-screen episode player inside the native safe-area viewport so the play button and transport row remain fully visible above Android gesture navigation.
+- Constrain the mobile app shell to that same viewport so every bottom-navigation icon and label stays above the gesture handle.
 
 ## 0.77.1 — Playback and Reader recovery
 
