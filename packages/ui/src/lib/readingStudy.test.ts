@@ -1,6 +1,11 @@
 import { it, expect } from "vitest";
-import { readingReviewItem, readingTokens } from "./readingStudy";
+import {
+  readingEvidenceForDocument,
+  readingReviewItem,
+  readingTokens,
+} from "./readingStudy";
 import type { ReadingDocument } from "./reading";
+import { ApiError } from "./api";
 it("saves an untimed reading passage without fabricated source timestamps", () => {
   const doc: ReadingDocument = {
     id: "11111111-1111-4111-8111-111111111111",
@@ -65,4 +70,55 @@ it("uses full aligned subword coverage for a dictionary token, leaving partial c
       { text: "日本語", lemma: "日本語" },
     ])[0].startMs,
   ).toBeUndefined();
+});
+
+it("keeps local captured transcripts selectable when cloud evidence has no synced reading", async () => {
+  const doc: ReadingDocument = {
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Captured episode",
+    author: "Show",
+    lang: "ja",
+    sentences: [{ text: "猫と相性がいい。" }],
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const result = await readingEvidenceForDocument(doc, 0, 24, async () => {
+    throw new ApiError(404, "Reading not found");
+  });
+  expect(result.sentences[0].tokens.map((token) => token.text).join(""))
+    .toBe(doc.sentences[0].text);
+  expect(result.sentences[0].tokens.some((token) => token.lemma === "相性"))
+    .toBe(true);
+  expect(result.sentences[0].tokens.every((token) => !token.status)).toBe(true);
+});
+
+it("does not hide evidence failures for cloud-synced books", async () => {
+  await expect(
+    readingEvidenceForDocument(
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        title: "Cloud book",
+        author: "",
+        lang: "ja",
+        sentences: [{ text: "猫。" }],
+      },
+      0,
+      24,
+      async () => {
+        throw new ApiError(503, "maintenance");
+      },
+    ),
+  ).rejects.toMatchObject({ status: 503 });
 });

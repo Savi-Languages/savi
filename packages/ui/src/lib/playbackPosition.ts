@@ -32,6 +32,21 @@ export function playbackCheckpointDue(
     nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS;
 }
 
+/** A retained native service can report an older position before React reads
+ * and applies the local resume point. Do not let that state arm a write which
+ * can replace the newer saved checkpoint. */
+export function nativeCheckpointMayStart(
+  restoreEvaluated: boolean,
+  nativeAdvancedAway: boolean,
+  restoredTargetMs: number | null,
+  readyState: number,
+): boolean {
+  return restoreEvaluated &&
+    !nativeAdvancedAway &&
+    restoredTargetMs === null &&
+    readyState >= 1;
+}
+
 export interface PositionStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

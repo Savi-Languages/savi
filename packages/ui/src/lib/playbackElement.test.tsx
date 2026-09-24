@@ -5,6 +5,7 @@ import { configurePlaybackElement, PlaybackElement } from "./playbackElement";
 
 type NativeAudio = HTMLAudioElement & {
   refresh: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
 };
 
 function retainedAudio(src: string, paused: boolean): NativeAudio {
@@ -17,7 +18,9 @@ function retainedAudio(src: string, paused: boolean): NativeAudio {
     readyState: { configurable: true, value: 4 },
   });
   audio.refresh = vi.fn().mockResolvedValue(undefined);
+  audio.dispose = vi.fn();
   vi.spyOn(audio, "load").mockImplementation(() => {});
+  vi.spyOn(audio, "pause").mockImplementation(() => {});
   return audio;
 }
 
@@ -69,5 +72,22 @@ describe("retained native playback", () => {
     expect(onPlay).toHaveBeenCalledOnce();
     expect(onTimeUpdate).toHaveBeenCalledOnce();
     expect(audio.load).not.toHaveBeenCalled();
+  });
+});
+
+describe("transient native playback", () => {
+  it("keeps the native listener alive when an async source arrives", () => {
+    const audio = retainedAudio("", true);
+    configurePlaybackElement(() => audio);
+    const view = render(<PlaybackElement />);
+
+    view.rerender(<PlaybackElement src="file:///reading-audio/book.wav" />);
+
+    expect(audio.src).toBe("file:///reading-audio/book.wav");
+    expect(audio.load).toHaveBeenCalledOnce();
+    expect(audio.dispose).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(audio.dispose).toHaveBeenCalledOnce();
   });
 });

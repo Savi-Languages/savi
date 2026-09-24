@@ -11,9 +11,12 @@ import {nativeSpeech} from './nativeSpeech';
 configureFileExport(nativeFileExport);configureSpeechHost(nativeSpeech);
 // QA-only reuse of the reading task's original local fixture and real views.
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
+import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
 import { nativeAudio } from "./nativeAudio";
+import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
+configureReadingAudioStorage(mobileReadingAudioStorage);
 const { installNativeBack } = await import("./nativeBack");
 void installNativeBack();
 await import("../../web/qa/reading");

@@ -3,6 +3,7 @@ import {
   END_GUARD_MS,
   MIN_RESUME_MS,
   PlaybackPositions,
+  nativeCheckpointMayStart,
   playbackCheckpointDue,
   type PositionStore,
   resumePositionMs,
@@ -90,6 +91,14 @@ describe("PlaybackPositions store", () => {
     expect(positions.load("ep", "stable-account")).toBe(12_000);
     expect(positions.load("ep")).toBeNull();
   });
+});
+
+it("does not arm native checkpoints until the saved resume point was evaluated", () => {
+  expect(nativeCheckpointMayStart(false, false, null, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, null, 4)).toBe(true);
+  expect(nativeCheckpointMayStart(true, true, null, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, 60_000, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, null, 0)).toBe(false);
 });
 
 describe("resumePositionMs", () => {

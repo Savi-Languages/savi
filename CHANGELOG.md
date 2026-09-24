@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.77.1 — Playback and Reader recovery
+
+- Keep imported Reader audio in account-scoped native app storage so an in-place mobile update cannot remove the learner's audiobook.
+- Pause the retained episode while Reader audio owns the native player, then restore the same episode, queue and exact paused position when the Reader closes.
+- Protect a saved episode checkpoint from older native state during cold-start restoration, and keep the native Reader listener alive while its persistent file URI resolves.
+- Preserve local captured-transcript word lookup when its optional cloud evidence record is absent, without uploading transcript text.
+- Distinguish a missing public subtitle track from authentication, quota and malformed-subtitle failures when target-word preparation cannot continue.
+
 ## 0.77.0 — Persistent, continuous listening
 
 - Keep the current episode and account-scoped progress across navigation, app restarts, desktop/mobile handoffs, and the homepage player dock without covering content.

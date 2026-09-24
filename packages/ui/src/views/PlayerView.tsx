@@ -16,6 +16,7 @@ import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import {
+  nativeCheckpointMayStart,
   playbackCheckpointDue,
   resumePositionMs,
 } from "../lib/playbackPosition";
@@ -945,10 +946,13 @@ export default function PlayerView({
         const audio = event.currentTarget;
         if (
           hasNativePlayback() &&
-          !nativeAdvancedAwayRef.current &&
           !checkpointReadyRef.current &&
-          restoredTargetRef.current === null &&
-          audio.readyState >= 1
+          nativeCheckpointMayStart(
+            restoredRef.current,
+            nativeAdvancedAwayRef.current,
+            restoredTargetRef.current,
+            audio.readyState,
+          )
         ) {
           checkpointReadyRef.current = true;
         }
@@ -987,10 +991,13 @@ export default function PlayerView({
         const audio = audioRef.current;
         if (
           hasNativePlayback() &&
-          !nativeAdvancedAwayRef.current &&
           !checkpointReadyRef.current &&
-          restoredTargetRef.current === null &&
-          audio?.readyState && audio.readyState >= 1
+          nativeCheckpointMayStart(
+            restoredRef.current,
+            nativeAdvancedAwayRef.current,
+            restoredTargetRef.current,
+            audio?.readyState ?? 0,
+          )
         ) {
           checkpointReadyRef.current = true;
         }

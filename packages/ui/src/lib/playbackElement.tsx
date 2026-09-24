@@ -76,25 +76,30 @@ const NativeElement = forwardRef<
       audio.addEventListener(event, listener);
       return () => audio.removeEventListener(event, listener);
     });
+    return () => {
+      clean.forEach((c) => c());
+      if (!keepAlive) disposePlaybackAudio(audio);
+    };
+    // Source changes are handled by the effect below. Rebinding this lifecycle
+    // to `requestedSrc` used to dispose a Reader audio object when its async
+    // native file URI replaced the initial empty src, removing the very state
+    // listener that `play()` was waiting on.
+  }, [audio, keepAlive]);
+  useEffect(() => {
     // A retained native player may already be playing when the learner
     // navigates back to its transcript. Adopt it only when it still owns this
     // recording: refreshing a previous episode before the source-change
     // effect runs would leak its position and playing state into the new one.
     const nativeAudio = audio as HTMLAudioElement & { refresh?: () => Promise<void> };
-    if (requestedSrc && audio.src === requestedSrc) {
-      // Pull once as well as listening for events. Android keeps playback alive
-      // outside the WebView, so the `play` event can have happened before this
-      // screen remounted. `refresh` emits the regular media events afterwards.
-      void nativeAudio.refresh?.();
-      if (!audio.paused) {
-        callbacks.current.onPlay?.({ currentTarget: audio, target: audio } as never);
-        callbacks.current.onTimeUpdate?.({ currentTarget: audio, target: audio } as never);
-      }
+    if (!requestedSrc || audio.src !== requestedSrc) return;
+    // Pull once as well as listening for events. Android keeps playback alive
+    // outside the WebView, so the `play` event can have happened before this
+    // screen remounted. `refresh` emits the regular media events afterwards.
+    void nativeAudio.refresh?.();
+    if (!audio.paused) {
+      callbacks.current.onPlay?.({ currentTarget: audio, target: audio } as never);
+      callbacks.current.onTimeUpdate?.({ currentTarget: audio, target: audio } as never);
     }
-    return () => {
-      clean.forEach((c) => c());
-      if (!keepAlive) disposePlaybackAudio(audio);
-    };
   }, [audio, requestedSrc]);
   useEffect(() => {
     // A retained native player already owns this recording after the learner

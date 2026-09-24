@@ -31,6 +31,58 @@ it("retains an episode player for a transcript remount", () => {
   expect(remounted).toBe(first);
   (first as any).dispose();
 });
+it("restores the retained episode paused at its exact position after Reader audio closes", async () => {
+  const episode = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
+  episode.setMediaInfo({
+    title: "Episode 4",
+    episodeId: "episode-4",
+    lineStartsMs: [0, 20_000],
+  });
+  episode.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const episodeId = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({
+    id: episodeId,
+    episodeId: "episode-4",
+    position: 47.125,
+    duration: 300,
+    ready: true,
+    playing: false,
+    ended: false,
+  });
+
+  const reader = nativeAudio("file:///reader.m4a") as any;
+  expect(mock.pause).toHaveBeenLastCalledWith({ id: episodeId });
+  reader.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const readerId = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({
+    id: readerId,
+    position: 3,
+    duration: 30,
+    ready: true,
+    playing: false,
+    ended: false,
+  });
+  reader.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const restored = mock.load.mock.calls.at(-1)![0];
+  expect(restored).toMatchObject({
+    url: "file:///episode.m4a",
+    startMs: 47_125,
+  });
+  expect(mock.info).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      id: restored.id,
+      title: "Episode 4",
+      episodeId: "episode-4",
+    }),
+  );
+  expect(mock.play).not.toHaveBeenCalledWith({ id: restored.id });
+  episode.dispose();
+});
 it("reconciles a remounted player with the native service's live state", async () => {
   const audio = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
   const playing = vi.fn();
