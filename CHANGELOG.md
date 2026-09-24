@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.3 — Reading playback layout
+
+- Hide and pause the retained episode mini-player while an open Reading document owns the bottom playback toolbar, then restore the episode card after leaving the reader.
+
 ## 0.77.2 — Mobile player viewport fix
 
 - Keep the full-screen episode player inside the native safe-area viewport so the play button and transport row remain fully visible above Android gesture navigation.

@@ -12,8 +12,8 @@ android {
         manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 77002
-        versionName "0.77.2"
+        versionCode 77003
+        versionName "0.77.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

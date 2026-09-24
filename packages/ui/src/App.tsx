@@ -17,6 +17,7 @@ import {
   episodeNeighbors,
   goBack,
   isEpisodeView,
+  isReadingDocument,
   navigate,
   resetRoute,
   useRoute,
@@ -122,8 +123,9 @@ export default function App({
     routeOwner !== null &&
     routeOwner.episode.id === owner.episode.id &&
     routeOwner.episode.source === owner.episode.source;
-  const fullBleed = routeEpisode !== null || (route.page === "reading" && Boolean(route.bookId));
-  const shellVisible = routeEpisode === null && !(route.page === "reading" && route.bookId);
+  const readingDocumentOnScreen = isReadingDocument(route);
+  const fullBleed = routeEpisode !== null || readingDocumentOnScreen;
+  const shellVisible = routeEpisode === null && !readingDocumentOnScreen;
 
   const libraryContainsOwner = owner !== null && continuousQueue.some((candidate) =>
     candidate.id === owner.episode.id && candidate.source === owner.episode.source,
@@ -183,6 +185,7 @@ export default function App({
       accountId={accountId}
       autoPlay={owner.autoPlay === true}
       minimized={!ownerOnScreen}
+      hideCompactControls={readingDocumentOnScreen}
       withSidebar={shellVisible}
       onBack={goBack}
       onExpand={() =>

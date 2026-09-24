@@ -464,6 +464,15 @@ test('the player draws its controls as icons, not glyphs',async({page},info)=>{
   await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
 });
 
+test('an open reading document exclusively owns the bottom playback chrome',async({page})=>{
+  await page.goto('/qa/?surface=reader-player-ownership');
+  await expect(page.getByTestId('reading-audio-owner')).toBeVisible();
+  await expect(page.getByLabel('Open the player')).toHaveCount(0);
+  // The retained episode audio stays mounted so its identity and checkpoint
+  // survive; only its competing compact controls are hidden.
+  await expect(page.locator('audio')).toHaveCount(1);
+});
+
 test('the player moves left and right through neighboring episodes',async({page},info)=>{
   await page.goto('/qa/?surface=player');
   await expect(page.getByRole('heading',{name:'S01E02 Episode 2'})).toBeVisible();

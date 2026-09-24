@@ -111,6 +111,8 @@ interface Props {
   autoPlay?: boolean;
   /** Keep the real player mounted but render its compact control above the app shell. */
   minimized?: boolean;
+  /** Keep retained audio mounted, but let another full-screen player own the bottom chrome. */
+  hideCompactControls?: boolean;
   /** Render the compact control in the app shell's reserved dock. */
   withSidebar?: boolean;
   onBack(): void;
@@ -136,6 +138,7 @@ export default function PlayerView({
   accountId,
   autoPlay = false,
   minimized = false,
+  hideCompactControls = false,
   withSidebar = false,
   onBack,
   onExpand,
@@ -205,6 +208,9 @@ export default function PlayerView({
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (hideCompactControls) audioRef.current?.pause();
+  }, [hideCompactControls]);
   const appLang = useAppLang();
   const reportedLang = episode.lang ?? sidecar?.lang;
   const sourceLang = reportedLang && reportedLang !== "und" ? reportedLang : appLang;
@@ -1677,6 +1683,8 @@ export default function PlayerView({
       }}
     />
   );
+
+  if (minimized && hideCompactControls) return playbackElement;
 
   if (minimized) {
     return (

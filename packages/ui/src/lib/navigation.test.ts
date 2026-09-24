@@ -5,6 +5,7 @@ import {
   getRoute,
   goBack,
   isEpisodeView,
+  isReadingDocument,
   navigate,
   PAGE_LABELS,
   PAGES,
@@ -127,6 +128,15 @@ describe("isEpisodeView", () => {
     expect(isEpisodeView({ page: "relisten" })).toBe(false);
     expect(isEpisodeView({ page: "relisten", showKey: "s1" })).toBe(false);
     expect(isEpisodeView({ page: "stats" })).toBe(false);
+  });
+});
+
+describe("isReadingDocument", () => {
+  it("reserves playback chrome only for an open reading document", () => {
+    expect(isReadingDocument({ page: "reading", bookId: "antihero-s01e01" })).toBe(true);
+    expect(isReadingDocument({ page: "reading" })).toBe(false);
+    expect(isReadingDocument({ page: "reading", shows: true })).toBe(false);
+    expect(isReadingDocument({ page: "relisten" })).toBe(false);
   });
 });
 
