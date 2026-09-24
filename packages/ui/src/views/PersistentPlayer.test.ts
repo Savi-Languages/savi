@@ -1,12 +1,23 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { dismissPlayer, relistenClockEnabled } from "./PlayerView";
+import { dismissPlayer, pauseForCompetingReview, relistenClockEnabled } from "./PlayerView";
 
 describe("persistent player coordination", () => {
-  it("yields foreground engagement while minimized but counts hidden playback", () => {
+  it("yields foreground engagement only to visible Review", () => {
+    expect(relistenClockEnabled(false, "visible")).toBe(true);
     expect(relistenClockEnabled(true, "visible")).toBe(false);
     expect(relistenClockEnabled(true, "hidden")).toBe(true);
-    expect(relistenClockEnabled(false, "visible")).toBe(true);
+  });
+
+  it("pauses the persistent owner when Review takes audio focus", () => {
+    const playing = { paused: false, pause: vi.fn() };
+    const paused = { paused: true, pause: vi.fn() };
+
+    expect(pauseForCompetingReview(playing, true)).toBe(true);
+    expect(playing.pause).toHaveBeenCalledOnce();
+    expect(pauseForCompetingReview(paused, true)).toBe(false);
+    expect(paused.pause).not.toHaveBeenCalled();
+    expect(pauseForCompetingReview(playing, false)).toBe(false);
   });
 
   it("saves the exact position before pausing and dismissing", () => {

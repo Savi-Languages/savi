@@ -33,8 +33,17 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
-export function relistenClockEnabled(minimized: boolean, visibilityState: DocumentVisibilityState) {
-  return !minimized || visibilityState !== "visible";
+export function relistenClockEnabled(reviewActive: boolean, visibilityState: DocumentVisibilityState) {
+  return !reviewActive || visibilityState !== "visible";
+}
+
+export function pauseForCompetingReview(
+  audio: Pick<HTMLAudioElement, "paused" | "pause"> | null,
+  reviewActive: boolean,
+): boolean {
+  if (!reviewActive || audio === null || audio.paused) return false;
+  audio.pause();
+  return true;
 }
 
 export function dismissPlayer(
@@ -74,6 +83,8 @@ interface Props {
    *  mounted either way — that persistence is the whole feature: leaving the
    *  player no longer stops the audio, it shrinks it. */
   minimized?: boolean;
+  /** Review owns foreground audio and engagement while its page is visible. */
+  reviewActive?: boolean;
   onBack(): void;
   /** Mini bar tap → reopen the full player view. */
   onExpand?(): void;
@@ -86,6 +97,7 @@ interface Props {
 export default function PlayerView({
   episode,
   minimized = false,
+  reviewActive = false,
   onBack,
   onExpand,
   onDismiss,
@@ -115,6 +127,9 @@ export default function PlayerView({
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    pauseForCompetingReview(audioRef.current, reviewActive);
+  }, [reviewActive]);
   const appLang = useAppLang();
   // This player IS Savi making noise, so ambient capture must not transcribe
   // it back in as ambient exposure — it is already counted as `relisten`.
@@ -149,10 +164,10 @@ export default function PlayerView({
     // Condensed audio has no translation aid — the transcript annotations are
     // readings/colors, not glosses — so the environment is honestly "bare".
     glossMode: "bare",
-    // When the mini player shares a visible page with another activity (most
-    // importantly ReviewView), that foreground surface owns the engagement
-    // clock. Hidden/background playback remains relisten time.
-    enabled: () => relistenClockEnabled(minimized, document.visibilityState),
+    // Visible Review owns the foreground engagement clock. A mini player on
+    // any other page remains relistening, and hidden playback remains
+    // relistening if the user started it before opening Review.
+    enabled: () => relistenClockEnabled(reviewActive, document.visibilityState),
     playing: () => {
       const a = audioRef.current;
       return a !== null && !a.paused && !a.ended && a.readyState >= 2;
@@ -701,10 +716,11 @@ export default function PlayerView({
           <button
             type="button"
             onClick={togglePlay}
+            disabled={reviewActive}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm text-accent-ink"
-            aria-label={playing ? "Pause" : "Play"}
+            aria-label={reviewActive ? "Playback paused during Review" : playing ? "Pause" : "Play"}
           >
-            {playing ? "❚❚" : "▶"}
+            <Icon name={playing ? "pause" : "play"} size={18} />
           </button>
           <button
             type="button"
@@ -717,7 +733,7 @@ export default function PlayerView({
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
             aria-label="Close the player"
           >
-            ✕
+            <Icon name="x" size={18} />
           </button>
           <span
             aria-hidden
