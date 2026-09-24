@@ -50,6 +50,10 @@ export function pauseForCompetingReview(
   return true;
 }
 
+export function previewStartPositionMs(savedMs: number | null, durationMs: number): number {
+  return resumePositionMs(savedMs, durationMs);
+}
+
 export function dismissPlayer(
   audio: Pick<HTMLAudioElement, "currentTime" | "ended" | "pause"> | null,
   episodeId: string,
@@ -145,7 +149,9 @@ export default function PlayerView({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
-  const [currentMs, setCurrentMs] = useState(0);
+  const [currentMs, setCurrentMs] = useState(() =>
+    preview ? previewStartPositionMs(positions.load(episode.id), episode.durationMs) : 0,
+  );
   const [durationMs, setDurationMs] = useState(episode.durationMs);
   const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
