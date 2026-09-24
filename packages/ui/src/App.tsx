@@ -5,6 +5,7 @@ import {
 } from "./lib/ankiKnowledge";
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
+import { resetTranscriptSync } from "./lib/transcriptSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
@@ -61,6 +62,7 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
+      resetTranscriptSync();
       resetRoute();
     };
   }, []);

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadTranscriptSync, resetTranscriptSync } from "../lib/transcriptSyncSettings";
 import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
 import { loadCondensedPlayback } from "../lib/condensedPlayback";
 import { loadWordToolsPreference, resetWordToolsPreference } from "../lib/wordToolsPreference";
@@ -37,6 +38,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       // terms rather than inheriting this one's answer.
       resetCaptureConsent();
       resetWordToolsPreference();
+      resetTranscriptSync();
     }
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects
@@ -45,6 +47,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     // Re-runs on token refresh, so a change made on another device propagates.
     if (token) {
       void loadAudioSync(api);
+      void loadTranscriptSync(api);
       // The roaming target language, shared with the browser extension (SV-8).
       void loadAppLang(api);
       // Play-time condensation toggle (skip gaps between dialogue).
