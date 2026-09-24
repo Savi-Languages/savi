@@ -1,6 +1,9 @@
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp
+- extendedWaitUntil:
+    visible: "native"
+    timeout: 30000
 - tapOn: "native"
 - scrollUntilVisible:
     element: "Play sleep sample"
