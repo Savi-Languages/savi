@@ -100,13 +100,23 @@ export async function readingEvidenceForDocument(
       return {
         sentences: annotated.lines.map((line) => ({
           index: line.index,
-          tokens: line.tokens.map((token) => ({
-            text: token.text,
-            reading: token.reading,
-            lemma: token.lemma,
-            status: token.lemma ? statusForBucket(token.bucket) : undefined,
-            reportable: !!token.lemma,
-          })),
+          tokens: line.tokens.map((token) => {
+            // A dictionary lookup may merge function words (まし + た) and
+            // invent a lookup lemma. Only analyzer content is vocabulary evidence.
+            const reportable = token.reportable ??
+              (token.parts?.length
+                ? token.parts.some((part) => !!part.lemma)
+                : !!token.lemma);
+            return {
+              text: token.text,
+              reading: token.reading,
+              lemma: token.lemma,
+              status: reportable
+                ? (token.status ?? statusForBucket(token.bucket))
+                : undefined,
+              reportable,
+            };
+          }),
         })),
         baseline: "account_history",
         ankiObservedAtMs: null,
@@ -153,6 +163,7 @@ export function readingTokens(
       return [
         {
           ...token,
+          status: token.reportable === false ? undefined : token.status,
           ...(complete
             ? {
                 reading:

@@ -337,7 +337,7 @@ button.reading-primary,
   color: var(--color-word-seen, #2f6f92);
 }
 .reading-word.word-no_evidence {
-  color: var(--color-flag, #ffb454);
+  color: var(--text, #e8eaed);
 }
 .reading-word.word-speaking {
   background: var(--accent, #4cc2ff) !important;

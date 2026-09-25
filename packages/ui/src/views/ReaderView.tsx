@@ -1241,14 +1241,14 @@ export function ReaderSession({
                   className="reading-color-swatch is-new"
                   aria-hidden="true"
                 />
-                Orange · New or not yet tracked
+                Orange · New to your recorded history
               </li>
               <li>
                 <span
                   className="reading-color-swatch is-known"
                   aria-hidden="true"
                 />
-                White · Known or neutral text
+                White · Known, grammar, or unassessed
               </li>
             </ul>
             <label>

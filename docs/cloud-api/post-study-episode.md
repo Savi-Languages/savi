@@ -15,7 +15,15 @@ it is not a filesystem path or authorization handle.
 
 Response: `{annotated: {lang, lines: [{index, tokens, flagLemmas}]}, synthesis}`.
 Token surfaces reproduce the source text exactly. Tokens include optional
-reading, lemma, knowledge bucket and raw compound parts. `flagLemmas` uses the
+reading, lemma, knowledge bucket and raw compound parts. Optional `status` and
+`reportable` provide the Reader's combined, account-scoped Anki + Savi evidence,
+using the same classifier as Reading evidence. Fresh (at most 30 days old),
+reviewed, unsuspended Anki targets with an interval of at least 21 days are known;
+whole sentence cards do not confer knowledge on their constituent words.
+Grammar-only compounds retain their lookup lemma but have `reportable: false`
+and `status: null`. Missing evidence is unassessed, not proof of ignorance.
+Existing `bucket`, synthesis and `flagLemmas` semantics remain unchanged for
+older clients. `flagLemmas` uses the
 same pre-compound analyzer identities and Known shield as desktop flagging.
 Synthesis matches the existing desktop report, including occurrence counts and
 source line indexes. Clients create immutable UUID actions only when the user

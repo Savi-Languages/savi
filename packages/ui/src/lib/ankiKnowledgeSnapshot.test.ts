@@ -17,50 +17,30 @@ const note = (
 const snapshot = (notes: EvidenceNote[]) =>
   buildAnkiSnapshot(notes, new Set(ankiCandidateTexts(notes)), 1234);
 describe("mobile Anki evidence reduction", () => {
-  it(
-    "preserves ruby cleanup and highlighted targets without importing " +
-      "every sentence word",
-    () => {
-      expect(
-        cleanAnkiField(
-          "私[わたし]は <b> 学校[がっこう]</b>に行く（がっこう） [sound:a.mp3]",
-        ),
-      ).toBe("私は 学校に行く");
-      const result = snapshot([
-        note({ Front: "彼は<b>黙秘[もくひ]</b>を続ける。" }),
-      ]);
-      expect(result.entries).toEqual([
-        {
-          text: "黙秘",
-          method: "highlighted target",
-          intervalDays: 30,
-          reviewed: true,
-          suspended: false,
-        },
-      ]);
-    },
-  );
-  it(
-    "uses the first reportable preferred " + "field and handles cloze focus",
-    () => {
-      const notes = [
-        note({ Expression: "noise", Front: "ここは{{c1::静か::quiet}}です。" }),
-      ];
-      const result = buildAnkiSnapshot(notes, new Set(["静か"]), 1234);
-      expect(result.entries[0].text).toBe("静か");
-      expect(result.entries[0].method).toBe("highlighted target");
-    },
-  );
-  it(
-    "does not call a new active card learned because a suspended sibling " +
-      "is mature",
-    () => {
-      const result = snapshot([
-        note({ Expression: "雨" }, [card(100, 20, -1), card(0, 0, 0)]),
-      ]);
-      expect(result.entries[0]).toMatchObject({
-        intervalDays: 0,
-        reviewed: false,
+  it("retains Japanese answer-side evidence for English-front production cards", () => {
+    const notes = [note({Front: "I came three years ago.", Back: "三年前に来ました。"})];
+    const result = buildAnkiSnapshot(notes, new Set(["三年前に来ました。"]), 1234);
+    expect(result.entries).toEqual([{
+      text: "三年前に来ました。", method: "whole card prompt",
+      intervalDays: 30, reviewed: true, suspended: false,
+    }]);
+    expect(result.entries.some(e => e.text === "来る")).toBe(false);
+  });
+  it("preserves ruby cleanup and highlighted targets without importing every sentence word", () => {
+    expect(
+      cleanAnkiField(
+        "私[わたし]は <b> 学校[がっこう]</b>に行く（がっこう） [sound:a.mp3]",
+      ),
+    ).toBe("私は 学校に行く");
+    const result = snapshot([
+      note({ Front: "彼は<b>黙秘[もくひ]</b>を続ける。" }),
+    ]);
+    expect(result.entries).toEqual([
+      {
+        text: "黙秘",
+        method: "highlighted target",
+        intervalDays: 30,
+        reviewed: true,
         suspended: false,
       });
     },

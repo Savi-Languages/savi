@@ -41,8 +41,8 @@ test("a colored Reader word can be marked known and becomes neutral white", asyn
   const key = page.getByRole("list", { name: "Word color key" });
   await expect(key).toContainText("Blue · Learning");
   await expect(key).toContainText("Dark blue · Seen before");
-  await expect(key).toContainText("Orange · New or not yet tracked");
-  await expect(key).toContainText("White · Known or neutral text");
+  await expect(key).toContainText("Orange · New to your recorded history");
+  await expect(key).toContainText("White · Known, grammar, or unassessed");
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
@@ -51,6 +51,8 @@ test("a colored Reader word can be marked known and becomes neutral white", asyn
   const learningWord = firstPassage.locator(".word-studied", {
     hasText: "止んだ",
   });
+  const grammar = firstPassage.locator(".reading-word", { hasText: /^が$/ });
+  await expect(grammar).not.toHaveClass(/word-encountered/);
   await expect(learningWord).toHaveCount(1);
   await learningWord.click();
   await page.getByRole("button", { name: "Already know this word" }).click();
