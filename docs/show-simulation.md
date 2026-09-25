@@ -121,8 +121,8 @@ Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
   savi already calls Known). Subtracting the counterfactual removes words
   your reviews would have matured anyway, so two shows can be compared on
   what *they* contribute. Each gain carries its governing-sense end
-  stability; the cloud tags gains with frequency band and supersense
-  (Spanish only) for the distribution panel.
+  stability; the cloud tags gains with a frequency band when the language has
+  one and with a supersense when a language-specific map exists.
 - **`seeded`** — the pipeline-entry companion number: corpus lemmas with no
   prior card at all (exclusions filtered) — the new words the show
   introduces into the review queue, of which `gained` is the subset predicted

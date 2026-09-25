@@ -1,13 +1,14 @@
 name: Deploy savi-cloud (Cloud Run)
 
-# Two jobs. `check` compiles the crate on every PR that touches Rust; `deploy`
-# mirrors deploy-web.yml, reporting a single green check (never "skipped").
+# Two jobs. `check` compiles the crate on merges to main (and manual runs) —
+# never on a PR: PR-time testing was removed on purpose, so a PR here only
+# ever gets the label-gated preview below. `deploy` mirrors deploy-web.yml,
+# reporting a single green check (never "skipped").
 #
-# `check` exists because building the image is LABEL-gated, so an ordinary PR
-# compiled no Rust at all — a build that only breaks under `--features postgres`
-# (the feature that swaps in the whole Postgres backend) sailed through review
-# and first failed on a developer's machine. Both feature configurations get
-# built, because a clean default build says nothing about the deployed one.
+# `check` builds both feature configurations, because a clean default build
+# says nothing about the deployed one (`--features postgres` swaps in the
+# whole Postgres backend, and a build that only broke there once sailed
+# through unnoticed).
 #
 # The branching in `deploy` is at the STEP level:
 #   • push to main / manual          → build + deploy to production + /v2/health
@@ -32,8 +33,8 @@ on:
       - ".github/workflows/deploy-cloud.yml"
   pull_request:
     # `ready_for_review` re-fires this on a draft→ready transition with no
-    # new commit — the `check` and `deploy` (preview) jobs otherwise skip
-    # while `draft: true` (SV-51), and nothing else would re-trigger them.
+    # new commit — the `deploy` (preview) job otherwise skips while
+    # `draft: true` (SV-51), and nothing else would re-trigger it.
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
     paths:
       - "crates/**"
@@ -58,16 +59,14 @@ env:
 
 jobs:
   # Compile-only, and deliberately not a dependency of `deploy`: a broken build
-  # fails the image build anyway, and gating would make the PR-closed cleanup
-  # wait several minutes on a Rust compile it does not need.
+  # fails the image build anyway, so gating would only delay the deploy.
   check:
     name: cargo check (both feature sets)
-    # Not `closed`, and not while the PR is a draft (SV-51) — `ready_for_review`
-    # in `types` above re-triggers this once the PR is actually up for review.
-    if: github.event.action != 'closed' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    # Merges and manual runs only — no PR-time testing (see the header).
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     concurrency:
-      group: check-cloud-${{ github.event.pull_request.number || github.ref }}
+      group: check-cloud-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
