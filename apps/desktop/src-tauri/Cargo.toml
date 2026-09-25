@@ -40,6 +40,11 @@ ureq = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
+# The cloud sync loop's clock + nudge (savi#40): the schedule must live in the
+# SHELL, because webview timers suspend with the hidden window. `time`/`sync`
+# on top of the workspace features; the HTTP client is tauri-plugin-http's
+# re-exported reqwest, so no second HTTP stack.
+tokio = { workspace = true, features = ["time", "sync"] }
 
 # Metal decode for ambient transcription. Cargo unions features across target
 # sections, so an Apple build gets `whisper-metal` and any other target keeps
@@ -61,3 +66,5 @@ savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper-metal
 [dev-dependencies]
 # Only the run-marker tests, which need a scratch config dir.
 tempfile = "3.27.0"
+# Mock daemon + cloud servers for the drain-cycle tests (cloud_sync.rs).
+axum = { workspace = true }

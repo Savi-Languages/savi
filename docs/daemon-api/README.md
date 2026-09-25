@@ -39,6 +39,7 @@ Which id each endpoint expects (request) or returns (response):
 | Endpoint | id in request | id in response |
 | --- | --- | --- |
 | `POST /v2/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `GET /v2/capture/state` | — | **captureId** (`captureId`) + **platform id** (`episodeId`), per open session |
 | `POST /v2/capture/playback-state` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/chunk` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/subtitles` | **captureId** (`captureId`) | — |
@@ -92,6 +93,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
 | POST | `/v2/ingest/youtube` | YouTube ingest: fetch timeline-true audio + the real caption track, then condense. | [post-ingest-youtube.md](post-ingest-youtube.md) |
 | POST | `/v2/capture/start` | Start (or resume) an extension capture session (+ arm daemon audio, SV-18). | [post-capture-start.md](post-capture-start.md) |
+| GET | `/v2/capture/state` | The capture sessions the daemon currently has open (read-only, pollable). | [get-capture-state.md](get-capture-state.md) |
 | POST | `/v2/capture/playback-state` | Segment cuts slicing the daemon's own tap recording (SV-18). | [post-capture-playback-state.md](post-capture-playback-state.md) |
 | POST | `/v2/capture/chunk` | LEGACY: append an extension-recorded audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
 | POST | `/v2/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |

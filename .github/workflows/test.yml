@@ -1,17 +1,16 @@
 name: Tests
 
-# Every pull request, whatever it targets.
-#
-# Deliberately NOT `branches: [main]`. Feature work here stacks — a PR onto
-# another PR's branch is normal (see the misc/asbplayer pairing), and a filter
-# on `main` silently skips exactly those, which is the moment the checks are
-# most wanted: the stacked branch is the one nobody has run locally.
+# Merges into main, and manual runs. NOT pull requests: PR-time testing was
+# removed on purpose — PRs get only their preview deploys (deploy-web.yml,
+# and deploy-cloud.yml behind the `backend preview` label), and the suite
+# below runs once the change lands. A failure here therefore shows up on main,
+# after the merge; run the checks locally (or *Run workflow* on the branch)
+# before merging anything where that matters.
 #
 # Two tiers (SV-51). A private repo is billed 10× for macOS minutes and 2× for
-# Windows, and before the split every push cost ~65 billed minutes — the free
-# 2,000 were gone by mid-month. Now:
+# Windows. Now:
 #
-#   • `rust (ubuntu)`, `typescript`, `mobile-review` run on EVERY push, all on
+#   • `rust (ubuntu)`, `typescript`, `mobile-review` run on EVERY merge, all on
 #     1× runners: savi-core (with its perf guard), savi-cloud, the version and
 #     script checks, plus a cross-check of savi-daemon for
 #     x86_64-pc-windows-gnu so it — and every `cfg(windows)` arm — keeps
@@ -19,28 +18,14 @@ name: Tests
 #   • `rust (macos-latest)` / `rust (windows-latest)` — savi-core and
 #     savi-daemon tests on the two shipping hosts — run only when `gate` says
 #     the change could behave differently per host: a platform-sensitive
-#     path, a file with a platform `cfg` on either side of the diff, the
-#     `platform tests` label, or a manual run. The rule is
-#     .github/scripts/platform-gate.sh, and it applies to merges into main as
-#     well as to PRs — a merge whose diff never touched platform code does not
-#     pay for both hosts either.
+#     path, a file with a platform `cfg` on either side of the merge's diff,
+#     or a manual run. The rule is .github/scripts/platform-gate.sh.
 #
-# The trade named in docs/ci-cd.md: on an ordinary push the daemon is
+# The trade named in docs/ci-cd.md: on an ordinary merge the daemon is
 # compiled but its tests are not run, and a change OUTSIDE the gate's paths
 # that breaks only on a real macOS or Windows host is found at release time
-# (the release workflow compiles both) rather than at review time. Label the
-# PR `platform tests` and re-run the workflow when that is a risk worth paying
-# ~55 billed minutes to rule out.
-#
-# Nothing here runs while a PR is a draft (the `if` on each job below) — a
-# draft is explicitly "not ready for review," and CI minutes spent on WIP
-# commits are the same 10×/2× cost as any other push. `ready_for_review` is
-# added to `types` so marking a PR ready re-triggers the workflow even with
-# no new commits — without it, that transition fires no `pull_request` event
-# at all and a draft-opened PR would stay unchecked until its next push.
+# (the release workflow compiles both). *Run workflow* forces both hosts.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch: {}
@@ -58,8 +43,6 @@ permissions:
 jobs:
   mobile-review:
     name: mobile review (Chromium + WebKit)
-    # Not while the PR is a draft — see the header comment.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -98,8 +81,6 @@ jobs:
     # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
     # leg — the wrong host at ten times the price.
     name: rust (ubuntu)
-    # Not while the PR is a draft — see the header comment.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -172,60 +153,29 @@ jobs:
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
     name: platform gate
-    # Not while the PR is a draft — see the header comment. `rust-platforms`
-    # below needs this job, so skipping it here also skips that one: its
-    # own `if` reads `needs.gate.outputs.platforms`, which is empty (not
-    # `'true'`) whenever `gate` didn't run.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read # the live label list
     outputs:
       platforms: ${{ steps.decide.outputs.platforms }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history: the gate diffs against the merge-base with the PR's
-          # base branch (or the pre-push commit on main) — a shallow checkout
-          # has neither. The repo is small; this is seconds.
+          # Full history: the gate diffs against the pre-push commit on main,
+          # which a shallow checkout does not have. The repo is small; this is seconds.
           fetch-depth: 0
 
       - name: Gate self-test
         run: bash .github/scripts/platform-gate.test.sh
 
-      # Read LIVE, not from the trigger payload, so "add the label, then
-      # re-run the workflow" works — the payload would still show the old
-      # labels. No `labeled` trigger on purpose: it would re-run the whole
-      # cheap tier for every label anyone adds.
-      - name: Current PR labels
-        id: labels
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUM: ${{ github.event.pull_request.number }}
-        run: |
-          # A failed lookup must not fail the gate: warn, and decide on the
-          # diff alone — the label is an override, not the only route in.
-          labels="$(gh pr view "$PR_NUM" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')" \
-            || { echo "::warning title=Platform gate::could not read PR labels; deciding on the diff alone."; labels=""; }
-          {
-            echo 'labels<<EOF'
-            echo "$labels"
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-
       - name: Do the shipping hosts need to run?
         id: decide
         env:
           GATE_EVENT: ${{ github.event_name }}
-          GATE_LABELS: ${{ steps.labels.outputs.labels }}
-          # PR: the base branch tip and the PR head (the script takes their
-          # merge-base). Push: the commit before the push and the pushed one.
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The commit before the push and the pushed one. (A manual run has
+          # no `before`, but the script short-circuits to `true` for it.)
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
         run: |
           bash .github/scripts/platform-gate.sh "$BASE" "$HEAD"
           echo "::notice title=Platform gate::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
@@ -308,8 +258,6 @@ jobs:
     # package with a `test` or `typecheck` script is picked up with no edit
     # here, which is exactly how packages/ui went years without CI coverage.
     name: typescript
-    # Not while the PR is a draft — see the header comment.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
