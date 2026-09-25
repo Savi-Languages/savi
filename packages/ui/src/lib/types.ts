@@ -730,8 +730,8 @@ export interface GainSupersense {
 
 /** Full detail (`GET /v2/shows/simulations/{id}` / the simulate response). */
 export interface ShowSimulationDetail extends ShowSimulationSummary {
-  /** False for languages without frequency data (Japanese) — hide the
-   *  distribution panel, core metrics still stand. */
+  /** False for languages without frequency data — hide the distribution
+   *  panel, while core metrics still stand. */
   distributionAvailable: boolean;
   gainBands: GainBand[];
   gainOffList: number;

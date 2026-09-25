@@ -82,6 +82,7 @@ Captures made before an id existed for their platform keep `showId: null` and ar
 
 ## Related
 
+- [`GET /v2/capture/state`](./get-capture-state.md) — which sessions the daemon still has open (it can end them on its own)
 - [`POST /v2/capture/playback-state`](./post-capture-playback-state.md) — segment cuts for daemon-side recording
 - [`POST /v2/capture/chunk`](./post-capture-chunk.md) — legacy extension-recorded segment bytes
 - [`POST /v2/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track

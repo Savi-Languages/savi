@@ -2,13 +2,13 @@
 import { describe, expect, it } from "vitest";
 import { blocksPlayerShortcut } from "./PlayerView";
 
-describe("player keyboard shortcuts", () => {
-  it("keeps ordinary player buttons eligible for Space", () => {
+describe("player keyboard shortcut target guard", () => {
+  it("keeps arrows and Space active after ordinary player buttons are clicked", () => {
     const button = document.createElement("button");
     expect(blocksPlayerShortcut(button)).toBe(false);
   });
 
-  it("does not hijack keys inside the sleep timer or editors", () => {
+  it("leaves sleep-timer controls and text entry elements alone", () => {
     const timer = document.createElement("div");
     timer.className = "sleep-timer";
     const timerButton = document.createElement("button");

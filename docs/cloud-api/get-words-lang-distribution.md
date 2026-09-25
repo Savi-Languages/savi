@@ -122,16 +122,21 @@ Each window is one comparison per lemma against a stored **bucket-entry instant*
   requires evidence. Nothing is mutated either way: this is a read-time
   projection, so retuning the threshold reinterprets history rather than
   rewriting it.
-- **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
+- **Every frequency list is filtered/reduced at runtime** by the same analyzer that lemmatizes the user's encounters. Spanish, French and German start from surface lists; Japanese's Leeds source is already lemma-ranked. Running both through the current reportability policy keeps the coverage denominator aligned with learner words. The reduction runs once per process (`OnceLock`) and production warms it on a blocking startup thread before serving traffic.
 - **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
 - **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.
 - **Domains are computed over the same bucket map as the bands**, so the two charts on the page describe one vocabulary rather than two.
 - **One domain per lemma.** A polysemous lemma belongs to several synsets and therefore several domains; the build keeps the most frequent. An approximation — *banco* is both furniture and finance — but a distribution only reads if the parts sum to the whole.
 - **The domain map is a committed build artifact**, unlike the frequency list. A word's domain is recoverable only from a 16 MB join of Spanish WordNet against English WordNet's lexicographer assignments, so the join runs offline (`scripts/build-supersenses.mjs`). The cost is the risk the frequency bands avoid: OMW's lemma spelling and our analyzer's output can disagree. Measured coverage of the commonest 3,000 content words is **88%**, and a test fails the build below 70%.
-- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question. Japanese WordNet exists and is a separate import.
+- **Frequency bands ship for Spanish, French, German and Japanese.** Spanish,
+  French and German use subtitle-frequency lists; Japanese uses the Leeds
+  253-million-token web-corpus lemma list. Every list is reduced through that
+  language's analyzer at runtime. Semantic-domain data remains language
+  specific; a missing WordNet map yields an empty `supersenses` array, not a
+  missing distribution.
 
 ## Related
 
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
-- `crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
+- `crates/savi-core/data/FREQUENCY-*-ATTRIBUTION.md` — frequency corpora and licences
 - `crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md` — WordNet sources, licences, and how the join is built
