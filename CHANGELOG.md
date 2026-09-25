@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.80.0 — Native persistent playback
+
+- Keep the active episode playing across navigation with a non-covering mini player and coordinated Review audio and engagement.
+- Preserve saved resume progress when a transcript preview takes over playback.
+- Add the versioned iOS companion shell and lock-screen metadata polish.
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.

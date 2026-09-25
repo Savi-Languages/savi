@@ -1,7 +1,7 @@
 {
   "name": "@savi/mobile",
   "private": true,
-  "version": "0.76.2",
+  "version": "0.80.0",
   "type": "module",
   "scripts": {
     "build:web": "node ../../scripts/with-env.mjs VITE_SAVI_API_URL=https://savi-languages-prod.web.app -- pnpm --filter @savi/web exec vite build --outDir ../mobile/webdist --emptyOutDir",
