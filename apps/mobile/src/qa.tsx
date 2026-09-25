@@ -921,9 +921,12 @@ function PlayerSample(){
  const [synthesis,setSynthesis]=useState(false);
  const [index,setIndex]=useState(1);
  const episode=sampleEpisodes[index];
+ const nextEpisode=index<sampleEpisodes.length-1?sampleEpisodes[index+1]:undefined;
  return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
    key={episode.id}
    episode={episode}
+   nextEpisode={nextEpisode}
+   onEnded={nextEpisode?()=>setIndex(index+1):undefined}
    onBack={()=>location.reload()}
    onSynthesis={()=>setSynthesis(true)}
    episodeNavigation={{

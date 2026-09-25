@@ -988,6 +988,7 @@ export default function PlayerView({
       }}
       onPlay={() => {
         sentencePreviewRef.current?.observePlay();
+        subtitleBoundaryRef.current.observePlay();
         setPlaying(true);
         startClock();
         holdAudible();

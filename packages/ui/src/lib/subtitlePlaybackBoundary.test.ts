@@ -28,7 +28,7 @@ describe("SubtitlePlaybackBoundary", () => {
     expect(element.setPlaybackBoundary).toHaveBeenNthCalledWith(2, null);
   });
 
-  it("reserves a native ended event for the clip instead of episode completion", () => {
+  it("reserves repeated native ended events for the clip until playback resumes", () => {
     const clip = new SubtitlePlaybackBoundary();
     const element = audio({ currentTime: 1.2, ended: true });
     clip.arm(element, 1200);
@@ -39,6 +39,11 @@ describe("SubtitlePlaybackBoundary", () => {
     expect(clip.finishEnded(element)).toBe(1200);
     expect(element.setPlaybackBoundary).toHaveBeenLastCalledWith(null);
     expect(element.currentTime).toBe(1.2);
+    // Android can publish the same ended=true boundary snapshot more than
+    // once. Every copy still belongs to the subtitle boundary, not the episode.
+    expect(clip.finishEnded(element)).toBe(1200);
+
+    clip.observePlay();
     expect(clip.finishEnded(element)).toBeNull();
   });
 

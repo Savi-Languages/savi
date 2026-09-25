@@ -13,6 +13,10 @@ export type BoundaryAudio = Pick<
  */
 export class SubtitlePlaybackBoundary {
   private endMs: number | null = null;
+  // Native bridges may publish the same ended=true boundary state more than
+  // once. Retain the completed boundary until real playback resumes so every
+  // copy is consumed as a subtitle stop instead of episode completion.
+  private stoppedAtMs: number | null = null;
 
   arm(audio: BoundaryAudio, endMs: number): void {
     this.clear(audio);
@@ -22,9 +26,14 @@ export class SubtitlePlaybackBoundary {
   }
 
   clear(audio: BoundaryAudio): void {
-    if (this.endMs === null) return;
-    audio.setPlaybackBoundary?.(null);
+    if (this.endMs !== null) audio.setPlaybackBoundary?.(null);
     this.endMs = null;
+    this.stoppedAtMs = null;
+  }
+
+  /** A confirmed play transition starts a new playback intent. */
+  observePlay(): void {
+    if (this.endMs === null) this.stoppedAtMs = null;
   }
 
   /** Returns the exact line end when this sample reaches the active boundary. */
@@ -39,15 +48,19 @@ export class SubtitlePlaybackBoundary {
     // Do not seek a progressive HTML response after pausing: WebKit and
     // Chromium can reset a non-range response to zero. The sample loop runs
     // every animation frame, so its natural stop is already at the boundary.
-    this.clear(audio);
+    audio.setPlaybackBoundary?.(null);
+    this.endMs = null;
+    this.stoppedAtMs = endMs;
     return endMs;
   }
 
   /** Consume a native `ended` event without completing or advancing the episode. */
   finishEnded(audio: BoundaryAudio): number | null {
-    if (this.endMs === null) return null;
+    if (this.endMs === null) return this.stoppedAtMs;
     const endMs = this.endMs;
-    this.clear(audio);
+    audio.setPlaybackBoundary?.(null);
+    this.endMs = null;
+    this.stoppedAtMs = endMs;
     // Seeking clears the native element's ended state, so the next ordinary
     // Play continues from this subtitle instead of restarting the episode.
     audio.currentTime = endMs / 1000;
