@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 pub const PROFILE_VERSION: &str = "targets-profile-1";
-pub const SCORER_VERSION: &str = "targets-score-2";
+pub const SCORER_VERSION: &str = "targets-score-3";
 pub const CANDIDATE_LIMIT: usize = 40;
 pub const TARGET_LIMIT: usize = 12;
 pub const SEASON_DECAY: f64 = 0.7;
