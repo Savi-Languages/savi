@@ -1,5 +1,31 @@
 # Native mobile acceptance
 
+## Reader layout and knowledge cues — 0.77.8
+
+The normal 0.77.8 APK was installed in place on a physical Pixel 8, preserving
+the authenticated library and account-scoped Reading state. The full-screen
+player and bottom navigation stay above Android's gesture area. Reading no
+longer overlaps the retained episode mini-player, uses compact passage play
+controls with full touch targets, and leaves visible backdrop around the word
+dialog for tap-to-dismiss. Furigana, passage translations and the word-color key
+remain visible at their enabled settings.
+
+The real Tagusari Bros. S01E02 reading now renders `来ました` entirely neutral:
+the analyzer reports `来る` as known while the grammar-only `ました` compound
+remains unassessed instead of being colored as a new word. Marking a highlighted
+word known returns every matching occurrence to neutral white immediately. The
+color key and token labels also expose learning state without relying on color
+alone. The isolated Android QA app independently verified a learning word moving
+from blue to white while known and grammar-only tokens remained white.
+
+Validation passes 927 shared UI tests, 93 mobile tests, 12 targeted cloud tests
+and four Android/desktop Reader viewport checks. The Pixel AnkiDroid refresh
+updated the account's compact evidence snapshot from 2,227 to 2,401 entries
+without changing Anki cards, schedules or ratings. The shared Anki + Savi cloud
+classifier is tested but is **not production-live** until this branch is merged
+and deployed through the repository workflow; the client-side grammar and
+unassessed-token fixes are already present in the installed 0.77.8 app.
+
 ## Playback and Reader recovery — 0.77.1
 
 The Android QA build passed the complete Reader flow, sentence-boundary flow
