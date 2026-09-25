@@ -22,6 +22,13 @@ test("Reader display settings visibly control furigana, translations, and word c
   await expect(firstPassage.locator(".word-known")).toContainText("雨");
   await expect(firstPassage.locator(".reading-passage-translation"))
     .toHaveText("The rain stopped.");
+  await expect
+    .poll(() =>
+      firstPassage
+        .locator(".reading-passage-translation")
+        .evaluate((translation) => Number.parseFloat(getComputedStyle(translation).fontSize)),
+    )
+    .toBeGreaterThanOrEqual(16);
 
   await page.getByRole("button", { name: "Reader settings", exact: true }).click();
   await colors.uncheck();
@@ -54,6 +61,7 @@ test("a colored Reader word can be marked known and becomes neutral white", asyn
   const grammar = firstPassage.locator(".reading-word", { hasText: /^が$/ });
   await expect(grammar).not.toHaveClass(/word-encountered/);
   await expect(learningWord).toHaveCount(1);
+  await expect(learningWord).toHaveAccessibleName(/止んだ.*learning.*look up/i);
   await learningWord.click();
   await page.getByRole("button", { name: "Already know this word" }).click();
 

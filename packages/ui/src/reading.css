@@ -334,7 +334,10 @@ button.reading-primary,
   color: var(--text, #e8eaed);
 }
 .reading-word.word-encountered {
-  color: var(--color-word-seen, #2f6f92);
+  color: var(--color-word-seen, #69a7ca);
+  text-decoration: underline dotted;
+  text-underline-offset: 0.25em;
+  text-decoration-thickness: 1px;
 }
 .reading-word.word-no_evidence {
   color: var(--text, #e8eaed);
@@ -1230,7 +1233,7 @@ button.reading-primary,
   flex: 0 0 calc(100% - 44px);
   margin: -2px 0 5px 44px;
   color: var(--muted, #98a0ab);
-  font-size: 0.78rem;
+  font-size: max(1rem, calc(var(--reading-font) * 0.8));
   line-height: 1.45;
 }
 .reading-passage-translation button {

@@ -64,6 +64,16 @@ import ReadingWordButton from "./ReadingWordButton";
 import ReviewCardDetails from "./ReviewCardDetails";
 import "../reading.css";
 const PAGE_SIZE = 24;
+const readingStatusLabel: Record<
+  NonNullable<ReadingToken["status"]>,
+  string
+> = {
+  known: "known",
+  studied: "learning",
+  encountered: "seen before",
+  new_to_baseline: "new to your recorded history",
+  no_evidence: "unassessed",
+};
 const blankPlayback: ReadingPlayback = {
   timeMs: 0,
   durationMs: 0,
@@ -2178,7 +2188,7 @@ const ReadingPassage = memo(function ReadingPassage({
                       .reduce((n, t) => n + t.text.length, 0),
                   })
                 }
-                aria-label={`${token.text}${reading ? ` (${reading})` : ""}: look up`}
+                aria-label={`${token.text}${reading ? ` (${reading})` : ""}${wordColor && token.status ? `, ${readingStatusLabel[token.status]}` : ""}: look up`}
               >
                 {text}
               </ReadingWordButton>
