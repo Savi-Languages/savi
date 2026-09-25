@@ -16,14 +16,17 @@
 | `simulation_id` | TEXT | no | `REFERENCES show_simulations(id) ON DELETE CASCADE`. |
 | `lemma` | TEXT | no | Analyzer lemma. |
 | `end_stability_days` | DOUBLE PRECISION | no | Governing (lowest presentable) comprehension-sense stability at the end of the combined run — how firmly the word lands. |
-| `band` | INT | yes | 1-based frequency band (1000-lemma bands, `frequency::bands_for`). NULL = off-list, **or** a language with no frequency data (Japanese). |
+| `band` | INT | yes | 1-based frequency band (1000-rank bands, `frequency::bands_for`). NULL = off-list, or a language with no frequency data. |
 | `supersense` | TEXT | yes | WordNet lexicographer domain (`noun.food`). NULL = unmapped or no supersense data for the language. |
 
 PRIMARY KEY `(simulation_id, lemma)`.
 
 ## Semantics
 
-- Band and supersense are stamped **at simulation time** with the then-current data — consistent with the stored metrics, which are also a snapshot. A re-run re-tags.
+- Band and supersense are stamped **at simulation time**. On detail reads, band
+  is re-derived from the stored lemma and current frequency list so simulations
+  created before a language gained bands (or before a list correction) remain
+  coherent without rewriting historical rows. Supersense remains a snapshot.
 - The gain predicate and the counterfactual subtraction are specified in [`../show-simulation.md`](../show-simulation.md).
 
 ## Related

@@ -84,8 +84,8 @@ export default function CoverageBands() {
   if (state === "unavailable") {
     return (
       <Note>
-        Frequency bands aren't available for this language yet — they need a word-frequency
-        list, and only Spanish ships one so far.
+        Frequency bands aren't available for this language yet. Use Browse all words below to
+        open your tracked vocabulary.
       </Note>
     );
   }
@@ -112,9 +112,9 @@ export default function CoverageBands() {
         <span
           className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
           title={
-            "Each bin covers 1000 ranks of a Spanish subtitle frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
-            "Inflections collapse: es/son/era/fue/ser are five of the commonest words and one lemma, counted once at its best rank. " +
-            "And function words (de, que, no, la…) are dropped everywhere in Savi, so they never enter a bin. " +
+            "Each bin covers 1000 ranks of a frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
+            "Inflected surface forms collapse onto one dictionary lemma, counted once at its best rank. " +
+            "And function words such as particles, auxiliaries, articles and pronouns are dropped everywhere in Savi, so they never enter a bin. " +
             "What's left is the distinct content words you could actually learn, which is the only honest denominator for a coverage claim."
           }
         >
@@ -143,9 +143,9 @@ export default function CoverageBands() {
 
       {data.offList.known + data.offList.wordBox + data.offList.new > 0 && (
         <p className="text-xs text-muted">
-          Plus {data.offList.known + data.offList.wordBox + data.offList.new} word
-          {data.offList.known + data.offList.wordBox + data.offList.new === 1 ? "" : "s"} rarer
-          than the top {data.bands.length * 1000} — names, jargon, and the genuinely obscure.
+          Plus {data.offList.known + data.offList.wordBox + data.offList.new} tracked word
+          {data.offList.known + data.offList.wordBox + data.offList.new === 1 ? "" : "s"} outside
+          this ranked list.
         </p>
       )}
     </section>
