@@ -379,8 +379,9 @@ pub struct ShowSimulationRow {
 pub struct SimGainRow {
     pub lemma: String,
     pub end_stability_days: f64,
-    /// Frequency band (1-based, 1000-lemma bands); None = off-list, or a
-    /// language with no frequency data.
+    /// Frequency band snapshot (1-based, 1000-rank bands); None = off-list, or
+    /// a language with no frequency data. Detail reads refresh this derived
+    /// field from the current list so historical rows stay coherent.
     pub band: Option<i32>,
     pub supersense: Option<String>,
 }

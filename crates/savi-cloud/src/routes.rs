@@ -660,9 +660,8 @@ pub struct DomainCoverage {
 /// hit on every gloss decision, and this would force the frequency table into
 /// each of those calls for data no glosser needs.
 ///
-/// Answers `501` for a language with no shipped frequency list (currently
-/// anything but Spanish), which the UI renders as "not available for this
-/// language" rather than an error.
+/// Answers `501` for a language with no shipped frequency list, which the UI
+/// renders as "not available for this language" rather than an error.
 pub async fn get_words_distribution(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,

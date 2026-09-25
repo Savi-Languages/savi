@@ -398,9 +398,8 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
       )}
       {detail.gainOffList > 0 && (
         <p className="text-xs text-muted">
-          Plus {detail.gainOffList} word{detail.gainOffList === 1 ? "" : "s"}{" "}
-          rarer than the top {bins.length * 1000 || 1000} — names, jargon, and
-          the genuinely obscure.
+          Plus {detail.gainOffList} gained word{detail.gainOffList === 1 ? "" : "s"}{" "}
+          outside this ranked list.
         </p>
       )}
       {detail.gainSupersenses.length > 0 && (
