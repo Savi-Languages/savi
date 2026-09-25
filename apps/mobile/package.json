@@ -1,7 +1,7 @@
 {
   "name": "@savi/mobile",
   "private": true,
-  "version": "0.75.2",
+  "version": "0.77.2",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5196",
