@@ -98,15 +98,32 @@ pub struct StoreLock {
 struct StoreLockState {
     holder: Option<std::thread::ThreadId>,
     depth: usize,
-    waiters: usize,
+    pending_finishes: usize,
 }
 
 impl StoreLock {
     fn new() -> Self {
         StoreLock {
-            state: Mutex::new(StoreLockState { holder: None, depth: 0, waiters: 0 }),
+            state: Mutex::new(StoreLockState {
+                holder: None,
+                depth: 0,
+                pending_finishes: 0,
+            }),
             free: Condvar::new(),
         }
+    }
+
+    /// Register a capture finish before it leaves the manager. Unlike
+    /// `waiters`, this counts only finishes that still need the shared capture
+    /// directory; an edit/delete/import waiting on the store lock must not
+    /// keep that directory alive for the orphan sweeper to replay later.
+    pub(crate) fn register_finish(self: &Arc<Self>) -> PendingFinish {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes += 1;
+        PendingFinish { lock: Arc::clone(self) }
+    }
+
+    pub(crate) fn pending_finishes(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes
     }
 
     /// Block until this thread owns the store. A thread that already owns it
@@ -114,26 +131,28 @@ impl StoreLock {
     pub fn lock(&self) -> StoreGuard<'_> {
         let me = std::thread::current().id();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let queued = state.depth > 0 && state.holder != Some(me);
-        if queued {
-            state.waiters += 1;
-        }
         while state.depth > 0 && state.holder != Some(me) {
             state = self.free.wait(state).unwrap_or_else(|e| e.into_inner());
-        }
-        if queued {
-            state.waiters -= 1;
         }
         state.holder = Some(me);
         state.depth += 1;
         StoreGuard { lock: self, _not_send: std::marker::PhantomData }
     }
 
-    /// Whether another finish has already committed to using this episode's
-    /// working files. The current owner must not reclaim them in that case;
-    /// the final queued finish becomes responsible for cleanup.
-    pub(crate) fn has_waiters(&self) -> bool {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).waiters > 0
+}
+
+/// Exact lifetime of one finish that may still read the capture working dir.
+/// Dropping the permit on every exit path (success, fallback, join error or
+/// panic unwind) makes cleanup accounting fail-safe without conflating other
+/// store-lock users with queued finishes.
+pub struct PendingFinish {
+    lock: Arc<StoreLock>,
+}
+
+impl Drop for PendingFinish {
+    fn drop(&mut self) {
+        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending_finishes = state.pending_finishes.saturating_sub(1);
     }
 }
 

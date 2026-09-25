@@ -3245,7 +3245,7 @@ async fn finish_capture_session(
     // Close any open wav segment (reporting its size) before the stitcher
     // measures the files.
     state.audio_engine.stop(capture_id);
-    let session = manager.take(capture_id)?;
+    let (session, finish_permit) = manager.take_for_finish(capture_id)?;
 
     // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
     // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
@@ -3286,6 +3286,9 @@ async fn finish_capture_session(
     let state = state.clone();
     let owned_id = capture_id.to_string();
     tokio::spawn(async move {
+        // Keep the exact pending-finish count alive through transcript fallback
+        // and cleanup, not merely through the audio stitch attempt.
+        let _finish_permit = finish_permit;
         let capture_id: &str = &owned_id;
         let manager = capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
@@ -3414,17 +3417,19 @@ async fn finish_capture_session(
                 };
                 let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
                 let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+                let working_dir = session_dir.clone();
+                let finish_id = owned_id.clone();
                 tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                     std::fs::create_dir_all(&dir)?;
                     std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                    // File deletion is blocking too, so keep the complete
+                    // transcript-only write/reclaim path off the async worker.
+                    capture::reclaim_working_dir(&manager, &finish_id, &working_dir);
                     Ok(())
                 })
                 .await
                 .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
                 .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
-                // Same guard as the audio path: a transcript-only finish must not
-                // delete a directory a restarted capture is already recording into.
-                capture::reclaim_working_dir(&manager, capture_id, &session_dir);
                 eprintln!(
                     "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
                     if audio_requested { " (audio was requested and none was recorded)" } else { "" }

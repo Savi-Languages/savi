@@ -755,6 +755,23 @@ impl CaptureManager {
             .ok_or(CaptureError::UnknownSession)
     }
 
+    /// Atomically remove a session for finishing and register that its working
+    /// directory is still in use. The permit must live through audio fallback
+    /// and cleanup; its drop makes every exit path release the count.
+    pub fn take_for_finish(
+        &self,
+        capture_id: &str,
+    ) -> Result<(CaptureSession, crate::episode_store::PendingFinish), CaptureError> {
+        self.activity.lock().unwrap().remove(capture_id);
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .remove(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
+        let permit = crate::episode_store::store_lock(capture_id).register_finish();
+        drop(sessions);
+        Ok((session, permit))
+    }
+
     /// Whether a capture session is currently open for `capture_id`. Guards
     /// destructive episode operations (audio-sync delete) against racing an
     /// in-flight capture.
@@ -819,8 +836,10 @@ pub fn record_finish_failure(dir: &Path, why: &str) {
 /// recording nothing at all.
 pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Path) {
     let lock = crate::episode_store::store_lock(capture_id);
-    let _serialized = lock.lock();
-    if manager.is_active(capture_id) || lock.has_waiters() {
+    // `pending_finishes` includes the caller's permit. More than one means a
+    // queued finish still needs these source files. Ordinary edit/delete/import
+    // waiters do not count and therefore cannot create a future zombie finish.
+    if manager.is_active(capture_id) || lock.pending_finishes() > 1 {
         return;
     }
     if let Err(e) = std::fs::remove_dir_all(dir) {
@@ -851,10 +870,21 @@ pub fn finish_session_and_reclaim(
     let capture_id = session.capture_id.clone();
     let dir = session.dir.clone();
     let lock = crate::episode_store::store_lock(&capture_id);
-    let _serialized = lock.lock();
-    let result = finish_session(session, library_dir);
-    if result.is_ok() {
-        reclaim_working_dir(manager, &capture_id, &dir);
+    let result = {
+        let _serialized = lock.lock();
+        let result = finish_session(session, library_dir);
+        if result.is_ok() {
+            reclaim_working_dir(manager, &capture_id, &dir);
+        }
+        result
+    };
+    // Never acquire a sibling episode's lock while this episode is held. Two
+    // same-show finishes otherwise take A->B and B->A while propagating their
+    // display names and deadlock permanently.
+    if let Ok(output) = &result {
+        if let (Some(show_id), Some(show)) = (output.show_id.as_deref(), output.show.as_deref()) {
+            crate::episode_store::EpisodeStore::refresh_show_name(library_dir, show_id, show);
+        }
     }
     result
 }
@@ -1173,6 +1203,8 @@ pub struct FinishOutput {
     /// how much was actually watched-and-taped, before condensing. What
     /// [`suspicious_condense`] measures the kept audio against.
     pub covered_ms: i64,
+    show_id: Option<String>,
+    show: Option<String>,
 }
 
 /// The sanity check a 42 KB "episode" sailed straight past: a session that
@@ -1343,13 +1375,6 @@ pub fn finish_session(
         let output = rebuild_deliverable(&store, library_dir)?;
         (output, store.library_id().to_string(), steps, covered_ms)
     };
-    // This capture read the show's CURRENT display name — propagate it to the
-    // show's other episodes so the library doesn't mix naming eras after a
-    // profile-language switch.
-    if let (Some(show_id), Some(show)) = (session.show_id.as_deref(), session.show.as_deref()) {
-        EpisodeStore::refresh_show_name(library_dir, show_id, show);
-    }
-
     // Distinct segments that contributed at least one clip to THIS take (a
     // fully-replaced take contributes none; a split take still counts once).
     let segments_stitched = steps
@@ -1365,6 +1390,8 @@ pub fn finish_session(
         segments_stitched,
         library_id,
         covered_ms,
+        show_id: session.show_id,
+        show: session.show,
     })
 }
 
@@ -1799,8 +1826,6 @@ mod tests {
 
     #[test]
     fn finishing_leaves_working_files_for_an_already_queued_finish() {
-        use std::sync::{mpsc, Arc};
-
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
@@ -1811,25 +1836,16 @@ mod tests {
         let dir = mgr.root().join(capture_id);
         std::fs::create_dir_all(&dir).unwrap();
         let lock = crate::episode_store::store_lock(capture_id);
-        let owner = lock.lock();
-        let (started_tx, started_rx) = mpsc::channel();
-        let waiter_lock = Arc::clone(&lock);
-        let waiter = std::thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            let _guard = waiter_lock.lock();
-        });
-        started_rx.recv().unwrap();
-        while !lock.has_waiters() {
-            std::thread::yield_now();
-        }
+        let first = lock.register_finish();
+        let final_finish = lock.register_finish();
 
         reclaim_working_dir(&mgr, capture_id, &dir);
         assert!(dir.exists(), "the queued finish still needs its source files");
 
-        drop(owner);
-        waiter.join().unwrap();
+        drop(first);
         reclaim_working_dir(&mgr, capture_id, &dir);
         assert!(!dir.exists(), "the final finish owns cleanup");
+        drop(final_finish);
     }
 
     fn ffmpeg_available() -> bool {
@@ -1838,6 +1854,108 @@ mod tests {
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
+    }
+
+    #[test]
+    fn concurrent_same_show_finishes_do_not_deadlock_while_refreshing_names() {
+        use std::sync::{mpsc, Arc, Barrier};
+
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let library = tmp.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        let manager = Arc::new(CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        });
+
+        // Seed both sibling records so each name refresh must visit the other
+        // episode. The old implementation held its own episode lock while
+        // doing that, so the two finishes acquired A->B and B->A forever.
+        for (capture_id, show) in [("deadlock-a", "Show A"), ("deadlock-b", "Show B")] {
+            crate::episode_store::EpisodeStore::open_or_create(
+                &library,
+                capture_id,
+                capture_id,
+                Some(show.into()),
+                Some("shared-show".into()),
+                Some(capture_id.into()),
+                Some("ja".into()),
+                "srt",
+            )
+            .unwrap();
+        }
+
+        let tone = tmp.path().join("tone.wav");
+        let generated = crate::proc::tool("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1:sample_rate=48000",
+                "-y",
+            ])
+            .arg(&tone)
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+
+        let barrier = Arc::new(Barrier::new(2));
+        let (done_tx, done_rx) = mpsc::channel();
+        for (capture_id, show) in [("deadlock-a", "Show A"), ("deadlock-b", "Show B")] {
+            let dir = manager.root().join(capture_id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let input = dir.join("segment.wav");
+            std::fs::copy(&tone, &input).unwrap();
+            let session = CaptureSession {
+                capture_id: capture_id.into(),
+                episode_id: capture_id.into(),
+                show: Some(show.into()),
+                show_id: Some("shared-show".into()),
+                title: Some(capture_id.into()),
+                lang: Some("ja".into()),
+                dir,
+                segments: vec![SegmentMeta {
+                    segment_id: "segment".into(),
+                    media_time_ms: 0,
+                    rate: 1.0,
+                    path: input,
+                    bytes: 0,
+                }],
+                subtitles: Some((
+                    "1\n00:00:00,000 --> 00:00:00,800\nhello\n".into(),
+                    "srt".into(),
+                )),
+                audio: None,
+                browser: None,
+                segment_generation: 0,
+            };
+            let manager = Arc::clone(&manager);
+            let library = library.clone();
+            let barrier = Arc::clone(&barrier);
+            let done_tx = done_tx.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                done_tx
+                    .send(finish_session_and_reclaim(session, &library, &manager).is_ok())
+                    .unwrap();
+            });
+        }
+        drop(done_tx);
+
+        for _ in 0..2 {
+            assert_eq!(
+                done_rx.recv_timeout(std::time::Duration::from_secs(20)),
+                Ok(true),
+                "same-show finishes deadlocked while refreshing sibling metadata",
+            );
+        }
     }
 
     #[test]
