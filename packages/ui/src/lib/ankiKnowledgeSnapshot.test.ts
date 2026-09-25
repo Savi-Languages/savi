@@ -17,6 +17,15 @@ const note = (
 const snapshot = (notes: EvidenceNote[]) =>
   buildAnkiSnapshot(notes, new Set(ankiCandidateTexts(notes)), 1234);
 describe("mobile Anki evidence reduction", () => {
+  it("retains Japanese answer-side evidence for English-front production cards", () => {
+    const notes = [note({Front: "I came three years ago.", Back: "三年前に来ました。"})];
+    const result = buildAnkiSnapshot(notes, new Set(["三年前に来ました。"]), 1234);
+    expect(result.entries).toEqual([{
+      text: "三年前に来ました。", method: "whole card prompt",
+      intervalDays: 30, reviewed: true, suspended: false,
+    }]);
+    expect(result.entries.some(e => e.text === "来る")).toBe(false);
+  });
   it("preserves ruby cleanup and highlighted targets without importing every sentence word", () => {
     expect(
       cleanAnkiField(

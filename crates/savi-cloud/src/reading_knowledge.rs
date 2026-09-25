@@ -1,0 +1,86 @@
+//! Shared read-only evidence for books and captured transcripts. Lookup identity
+//! is deliberately separate from vocabulary reportability.
+use crate::{
+    deck_cache::Projections,
+    error::{ApiError, ApiResult},
+    watch_selection::{self, KnowledgeSnapshot},
+    AppState,
+};
+use savi_core::{
+    review::{self, Direction},
+    vocab::Bucket,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+pub(crate) struct ReadingKnowledge {
+    projection: Arc<Projections>,
+    mature: HashSet<String>,
+    anki: HashMap<String, bool>,
+    pub baseline: &'static str,
+    pub observed_at_ms: Option<i64>,
+}
+impl ReadingKnowledge {
+    pub async fn load(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Self> {
+        let projection = crate::routes::projections(s, user, lang).await?;
+        let snapshot = s
+            .store
+            .watch_context_get(user, &format!("anki:{lang}"))
+            .await?
+            .map(|raw| serde_json::from_str::<KnowledgeSnapshot>(&raw))
+            .transpose()
+            .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
+        let now = savi_core::event::now_ms();
+        let mut anki = HashMap::new();
+        if let Some(snapshot) = snapshot.as_ref().filter(|v| {
+            v.lang == lang && v.observed_at_ms <= now && now - v.observed_at_ms <= 30 * 86400000
+        }) {
+            for entry in &snapshot.entries {
+                let known = entry.reviewed
+                    && !entry.suspended
+                    && entry.interval_days >= savi_core::vocab::MATURE_INTERVAL_DAYS;
+                anki.entry(entry.text.clone())
+                    .and_modify(|v| *v |= known)
+                    .or_insert(known);
+            }
+        }
+        Ok(Self {
+            mature: review::known_lemmas(&projection.deck, Direction::Comprehension),
+            projection,
+            anki,
+            baseline: watch_selection::knowledge_baseline(s, user).await?,
+            observed_at_ms: snapshot.map(|v| v.observed_at_ms),
+        })
+    }
+    pub fn status(&self, lemma: &str, surface: &str, reportable: bool) -> Option<&'static str> {
+        if !reportable {
+            return None;
+        }
+        let agg = self.projection.aggs.get(lemma);
+        let reviewed = self
+            .projection
+            .deck
+            .cards
+            .get(&(lemma.to_owned(), Direction::Comprehension))
+            .is_some_and(|c| c.senses.values().any(|v| v.reviews > 0));
+        let matching = [self.anki.get(lemma), self.anki.get(surface)];
+        Some(
+            if matching.iter().any(|v| v.is_some_and(|v| *v))
+                || agg.and_then(|a| a.bucket()) == Some(Bucket::Known)
+                || (reviewed && self.mature.contains(lemma))
+            {
+                "known"
+            } else if reviewed || matching.iter().any(|v| v.is_some()) {
+                "studied"
+            } else if agg.is_some() {
+                "encountered"
+            } else if self.baseline == "recorded_history_complete" {
+                "new_to_baseline"
+            } else {
+                "no_evidence"
+            },
+        )
+    }
+}

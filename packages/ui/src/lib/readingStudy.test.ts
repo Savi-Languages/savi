@@ -6,6 +6,35 @@ import {
 } from "./readingStudy";
 import type { ReadingDocument } from "./reading";
 import { ApiError } from "./api";
+it("keeps dictionary-merged grammar neutral even when it has a lookup lemma", async () => {
+  const result = await readingEvidenceForDocument({
+    id: "local", title: "Episode", author: "", lang: "ja",
+    sentences: [{ text: "来ました" }],
+    source: { episodeId: "ep" } as ReadingDocument["source"],
+  }, 0, 24, {
+    load: async () => { throw new ApiError(404, "Missing"); },
+    enhanceLocalEpisode: true,
+    analyze: async () => ({lang: "ja", lines: [{index: 0, tokens: [
+      {text: "来", lemma: "来る", bucket: "known"},
+      {text: "ました", lemma: "ました", parts: [
+        {text: "まし", lemma: null}, {text: "た", lemma: null},
+      ]},
+    ]}]}),
+  });
+  expect(result.sentences[0].tokens[0].status).toBe("known");
+  expect(result.sentences[0].tokens[1]).toMatchObject({
+    lemma: "ました", reportable: false,
+  });
+  expect(result.sentences[0].tokens[1].status).toBeUndefined();
+});
+it("ignores legacy vocabulary statuses on explicitly nonreportable tokens", () => {
+  const tokens = readingTokens("来ました", undefined, [
+    {text: "来", lemma: "来る", reportable: true, status: "known"},
+    {text: "まし", lemma: "ます", reportable: false, status: "no_evidence"},
+    {text: "た", lemma: "た", reportable: false, status: "studied"},
+  ]);
+  expect(tokens.map(t => t.status)).toEqual(["known", undefined, undefined]);
+});
 it("saves an untimed reading passage without fabricated source timestamps", () => {
   const doc: ReadingDocument = {
     id: "11111111-1111-4111-8111-111111111111",

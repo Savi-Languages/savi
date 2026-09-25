@@ -201,6 +201,9 @@ async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events()
         tokens.iter().find(|t| t["text"] == "猫").unwrap()["status"],
         "known"
     );
+    let particle = tokens.iter().find(|t| t["text"] == "が").unwrap();
+    assert_eq!(particle["reportable"], false);
+    assert!(particle["status"].is_null());
     assert_eq!(
         store.event_watermark("evidence", "ja").await.unwrap().0,
         None

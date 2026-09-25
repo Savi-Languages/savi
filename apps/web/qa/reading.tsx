@@ -186,7 +186,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
                         text: "が",
                         lemma: "が",
                         status: "encountered",
-                        reportable: true,
+                        reportable: false,
                       },
                       {
                         text: "止んだ",
