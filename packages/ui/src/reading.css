@@ -320,6 +320,7 @@ button.reading-primary,
   color: var(--color-flag, #ffb454);
   text-decoration: underline;
   text-decoration-color: #cc9d57;
+  text-decoration-style: double;
   text-underline-offset: 0.25em;
   text-decoration-thickness: 1px;
 }
@@ -687,7 +688,7 @@ button.reading-primary,
   color: var(--color-word-learning, #4cc2ff);
 }
 .reading-color-swatch.is-seen {
-  color: var(--color-word-seen, #2f6f92);
+  color: var(--color-word-seen, #69a7ca);
 }
 .reading-color-swatch.is-new {
   color: var(--color-flag, #ffb454);
