@@ -1,14 +1,15 @@
 # CI/CD
 
-Four GitHub Actions workflows. One runs the tests; two deploy the always-on
-services and handle both production (merge to `main`) and PR previews; the
-fourth ships the desktop app, which is downloaded rather than deployed and so
-only runs on a merge.
+Five GitHub Actions workflows. One runs the tests — **on merge only; nothing
+tests a PR**; two deploy the always-on services and handle both production
+(merge to `main`) and PR previews; one ships the desktop app, which is
+downloaded rather than deployed and so only runs on a merge; and
+`request-review.yml` asks Leon to review Khalifa's PRs once they are ready.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | **automatic:** the cheap tier on every push; the platform tier when the gate says so, or on the `platform tests` label |
-| [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
+| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [No tests on PRs](#no-tests-on-prs) |
+| [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
 
@@ -41,7 +42,7 @@ about 65 billed minutes per push, and the month's allowance was gone by the
 
 | Tier | Jobs | Runs | Billed |
 |---|---|---|---|
-| cheap | `rust (ubuntu)`, `typescript`, `mobile review` | every push, every merge | ~10–15 min |
+| cheap | `rust (ubuntu)`, `typescript`, `mobile review` | every merge | ~10–15 min |
 | platform | `rust (macos-latest)`, `rust (windows-latest)` | when the `platform gate` job says so | ~55 min |
 
 **The cheap tier** is `savi-core` (with its `--release` perf guard),
@@ -49,7 +50,7 @@ about 65 billed minutes per push, and the month's allowance was gone by the
 host for it — it used to run on macOS at 10×), `version:check`,
 `test:scripts`, and a `cargo check` of `savi-daemon` for
 `x86_64-pc-windows-gnu`. That last one is the daemon's only appearance on an
-ordinary push: **the daemon's tests do not run on Linux** — it does not even
+ordinary merge: **the daemon's tests do not run on Linux** — it does not even
 compile there ([`ambient.rs`](../crates/savi-daemon/src/ambient.rs) gates
 `host_tz_offset_min` on `cfg(unix)` while `libc` is a macOS-only dependency;
 found by SV-51 and left alone, since Linux is not a daemon target). The
@@ -71,38 +72,44 @@ gate job itself), and it says yes when any of these hold:
   the change — `#[cfg(windows)]`, `#[cfg(target_os = "macos")]`,
   `cfg!(unix)`, `#[cfg_attr(windows, …)]` — found by content, so a new
   `cfg(windows)` in a file nobody listed still counts;
-- the PR carries the **`platform tests`** label (read live — add the label,
-  then *Re-run all jobs*; no need to push);
 - the run was started by hand (*Run workflow*).
 
-It diffs against the merge-base with the PR's base branch, so a platform
-change that landed on `main` after the PR forked does not bill the PR. The
-same rule applies to merges into `main`: a merge whose diff never touched
-platform code does not pay for both hosts either.
+It diffs the merge against the previous tip of `main`, so a merge whose diff
+never touched platform code does not pay for both hosts.
 
-**The trade, stated plainly.** On an ordinary push the daemon is compiled but
+**The trade, stated plainly.** On an ordinary merge the daemon is compiled but
 its tests are not run, and a change *outside* those paths that breaks only on
 a real macOS or Windows host is found at release time — the release workflow
-compiles both — rather than at review time. When a PR is the kind where that
-risk is worth ~55 billed minutes to rule out — daemon logic with no `cfg` in
-it, say — label it `platform tests`. If that turns out to be most daemon PRs,
+compiles both. When a change is the kind where that risk is worth ~55 billed
+minutes to rule out — daemon logic with no `cfg` in it, say — start the
+workflow by hand (*Run workflow*). If that turns out to be most daemon changes,
 adding `crates/savi-daemon/**` to the gate's path list is a one-line change;
 it was left out because it would fire on most weeks' work.
 
 Everything else in CI is already ubuntu and cheap: the web preview and the
-cloud `cargo check` are 1–2 real minutes each per push. Every job has a
+cloud `cargo check` are 1–2 real minutes each per run. Every job has a
 `timeout-minutes` so a hung runner cannot spend an hour of 10× time.
 
-**Draft PRs run nothing** (`test.yml`, `deploy-cloud.yml`, `deploy-web.yml` —
-SV-51). A draft is explicitly "not ready for review," and a WIP push there
-costs the same 10×/2× minutes as any other. Every job that would otherwise
-run on a `pull_request` event checks `github.event.pull_request.draft ==
-false`; `deploy-cloud`'s backend preview additionally requires it in
-`IS_PREVIEW`, so a PR labeled `backend preview` while still a draft does not
-get one built until it's marked ready. All three workflows add
-`ready_for_review` to `types` so marking a PR ready re-triggers them even
+**Draft PRs get no previews** (`deploy-cloud.yml`, `deploy-web.yml` — SV-51).
+A draft is explicitly "not ready for review," and a WIP push there costs the
+same minutes as any other. The web preview job checks
+`github.event.pull_request.draft == false`, and `deploy-cloud`'s backend
+preview requires it in `IS_PREVIEW`, so a PR labeled `backend preview` while
+still a draft does not get one built until it's marked ready. Both workflows
+add `ready_for_review` to `types` so marking a PR ready re-triggers them even
 with no new commit — without it, that transition fires no `pull_request`
-event at all, and a draft-opened PR would sit unchecked until its next push.
+event at all, and a draft-opened PR would sit without a preview until its next
+push.
+
+### No tests on PRs
+
+PRs run no tests at all — not `test.yml`, and not `deploy-cloud.yml`'s
+`cargo check` either. A PR gets only its preview deploys (the web preview
+always, the backend preview behind its label). The whole suite runs once the
+change lands on `main`, so a breakage is found **after** the merge, as a red
+run on `main`. Before merging anything risky, run the checks locally, or use
+*Run workflow* on the branch — that runs every tier, both shipping hosts
+included.
 
 ## Backend previews
 
@@ -183,8 +190,8 @@ A full build is whisper.cpp compiled from source, twice — it is the most
 expensive thing in this repo's CI by a wide margin, and it would run on every
 push to every PR. The tradeoff is real and worth naming: a change that breaks
 *only* the bundling step (an icon, a capability entry, a `tauri.conf.json`
-field) is found at release time rather than at review time. Everything that
-breaks the *code* is still caught earlier by `cargo test` and, for the Windows
+field) is found at release time rather than at merge time. Everything that
+breaks the *code* is still caught earlier, on merge, by `cargo test` and, for the Windows
 half specifically, by `cargo check --target x86_64-pc-windows-gnu` (see
 [windows.md](windows.md)). If bundle-level breakage ever actually happens,
 adding a `pull_request` trigger with a `paths` filter on `apps/desktop/**` is a
