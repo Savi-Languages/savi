@@ -80,6 +80,31 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("returns cached summaries without waiting for the network", async () => {
+    const cache = new Cache();
+    const cached: ReadingRecord = {
+      document: doc,
+      progress: { ...emptyReadingProgress(), sentence: 1 },
+      version: 1,
+      updatedAtMs: 1,
+    };
+    await cache.put("account:quick:book:" + doc.id, {
+      record: cached,
+      pending: false,
+    });
+    let requested = false;
+    const repository = new ReadingRepository("quick", cache, async <T>() => {
+      requested = true;
+      return new Promise<T>(() => {});
+    });
+
+    const result = await repository.listCached();
+
+    expect(result.books).toHaveLength(1);
+    expect(result.books[0].progress.sentence).toBe(1);
+    expect(requested).toBe(false);
+  });
+
   it("recovers an offline import, audio and latest progress after reload, within one account", async () => {
     const cache = new Cache(),
       s = server();

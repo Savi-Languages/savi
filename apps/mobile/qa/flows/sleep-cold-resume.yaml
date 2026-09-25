@@ -1,0 +1,17 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "native"
+    timeout: 30000
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Load saved background sample"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Load saved background sample"
+- extendedWaitUntil:
+    visible: "Background position: (9|10)\\..*"
+    timeout: 30000
+- takeScreenshot: native-sleep-cold-resume

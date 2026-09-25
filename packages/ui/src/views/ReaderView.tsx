@@ -228,6 +228,36 @@ export function ReaderSession({
     [settings, setSettings] = useState(false),
     [exportQueue, setExportQueue] = useState(false),
     [contents, setContents] = useState(false);
+  useEffect(() => {
+    if (!showEnglishSubtitle || doc.lang.toLowerCase() === "en") return;
+    let cancelled = false;
+    const start = page * PAGE_SIZE;
+    const texts = Array.from(
+      new Set(
+        doc.sentences
+          .slice(start, Math.min(doc.sentences.length, start + PAGE_SIZE + 8))
+          .map((sentence) => sentence.text.trim())
+          .filter(Boolean),
+      ),
+    );
+    const warm = async () => {
+      for (const text of texts) {
+        if (cancelled || document.hidden) return;
+        await translationLoader.prefetch(doc.lang, "en", text);
+      }
+    };
+    const idle = window.requestIdleCallback?.(() => void warm(), {
+      timeout: 1_500,
+    });
+    const timer = idle === undefined
+      ? window.setTimeout(() => void warm(), 250)
+      : undefined;
+    return () => {
+      cancelled = true;
+      if (idle !== undefined) window.cancelIdleCallback?.(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [doc.id, doc.lang, doc.sentences, page, showEnglishSubtitle, translationLoader]);
   const [selection, setSelection] = useState<{
       index: number;
       token?: ReadingToken;

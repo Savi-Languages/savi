@@ -20,7 +20,13 @@ interface Player {
     url: string;
     startMs: number;
     endMs?: number;
+    owner?: string;
+    episodeId?: string;
   }): Promise<void>;
+  checkpoint(options: {
+    owner: string;
+    episodeId: string;
+  }): Promise<{ found: boolean; positionMs: number }>;
   info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
   queue(options: PlaybackMediaInfo & { id: string; url: string }): Promise<void>;
   play(options: { id: string }): Promise<void>;
@@ -75,6 +81,7 @@ class NativeAudio extends EventTarget {
     void player.info({ id: this.id, ...info }).catch(() => {});
   }
   private position = 0;
+  private loadedCheckpointMs: number | null = null;
   private speed = 1;
   private boundary: number | null = null;
   private sleepDeadline: number | null = null;
@@ -107,6 +114,20 @@ class NativeAudio extends EventTarget {
     this.src = src;
     this.options = options;
     this.listener = player.addListener("state", (s) => this.update(s));
+  }
+  setResumeIdentity(owner?: string, episodeId?: string) {
+    const changed =
+      this.options.resumeOwner !== owner ||
+      this.options.resumeEpisodeId !== episodeId;
+    this.options.resumeOwner = owner;
+    this.options.resumeEpisodeId = episodeId;
+    // A retained player can outlive an auth-tree remount. Even if two accounts
+    // reference the same recording URL, the next NativeElement source effect
+    // must reload it under the new account's checkpoint namespace.
+    if (changed && this.generation > 0) this.src = "";
+  }
+  resumeCheckpointMs() {
+    return this.loadedCheckpointMs;
   }
   get currentTime() {
     return this.position;
@@ -211,11 +232,32 @@ class NativeAudio extends EventTarget {
     this.ended = false;
     this.readyState = 0;
     this.error = null;
+    this.loadedCheckpointMs = null;
     this.loading = this.listener
       .then(async () => {
         await this.activation;
         this.activation = Promise.resolve();
         if (gen !== this.generation) return;
+        let initialMs = resumeMs ?? this.options.startMs ?? 0;
+        if (
+          resumeMs === undefined &&
+          this.options.resumeOwner &&
+          this.options.resumeEpisodeId
+        ) {
+          try {
+            const saved = await player.checkpoint({
+              owner: this.options.resumeOwner,
+              episodeId: this.options.resumeEpisodeId,
+            });
+            if (gen !== this.generation) return;
+            if (saved.found && Number.isFinite(saved.positionMs)) {
+              this.loadedCheckpointMs = Math.max(0, saved.positionMs);
+              initialMs = this.loadedCheckpointMs;
+            }
+          } catch {
+            // Older/native-unavailable builds fall back to the WebView store.
+          }
+        }
         const source = await materializeAudio(
           this.src,
           () => gen === this.generation,
@@ -228,8 +270,12 @@ class NativeAudio extends EventTarget {
         await player.load({
           id: this.id,
           url: source.url,
-          startMs: resumeMs ?? this.options.startMs ?? 0,
+          startMs: initialMs,
           endMs: this.boundary ?? this.options.endMs,
+          ...(this.options.resumeOwner ? { owner: this.options.resumeOwner } : {}),
+          ...(this.options.resumeEpisodeId
+            ? { episodeId: this.options.resumeEpisodeId }
+            : {}),
         });
         // Loading a new id already releases the service's previous ExoPlayer.
         // Do not stop the foreground service first: stopSelf() races the next

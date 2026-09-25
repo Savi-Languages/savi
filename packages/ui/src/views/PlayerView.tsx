@@ -1,4 +1,8 @@
-import {setNextPlayback, setPlaybackMediaInfo} from '../lib/playbackElement';
+import {
+  playbackResumeCheckpoint,
+  setNextPlayback,
+  setPlaybackMediaInfo,
+} from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +22,8 @@ import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/c
 import {
   nativeCheckpointMayStart,
   playbackCheckpointDue,
-  resumePositionMs,
+  playbackDisplayDurationMs,
+  resolveResumePositionMs,
 } from "../lib/playbackPosition";
 import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
@@ -147,6 +152,16 @@ export default function PlayerView({
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(episode.durationMs);
+  const transcriptDurationMs = useMemo(
+    () => sidecar?.lines.reduce((maximum, line) => Math.max(maximum, line.endMs), 0) ?? 0,
+    [sidecar],
+  );
+  const knownDurationMs = playbackDisplayDurationMs(
+    durationMs,
+    episode.durationMs,
+    transcriptDurationMs,
+  );
+  const displayedDurationMs = playbackDisplayDurationMs(knownDurationMs, currentMs);
   // Lock-screen artwork. Same key the grid memoises on (`showGroups.keyFor`
   // prefers the stable showId), so opening an episode reuses the lookup the
   // grid already made rather than asking the cloud again. Artwork is
@@ -714,8 +729,8 @@ export default function PlayerView({
   }, [goPrev, goNext, togglePlay, minimized]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
-  },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs,artworkUrl]);
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.id,knownDurationMs,artworkUrl]);
 
   useEffect(() => {
     if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
@@ -943,6 +958,8 @@ export default function PlayerView({
       ref={audioRef}
       src={audioSrc ?? undefined}
       keepAlive={hasNativePlayback()}
+      resumeOwner={accountId}
+      resumeEpisodeId={episode.id}
       preload="metadata"
       onError={() => {
         const me = audioRef.current?.error;
@@ -1076,8 +1093,11 @@ export default function PlayerView({
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         const reported = audio.duration * 1000;
-        const durMs =
-          Number.isFinite(reported) && reported > 0 ? reported : episode.durationMs;
+        const durMs = playbackDisplayDurationMs(
+          reported,
+          episode.durationMs,
+          transcriptDurationMs,
+        );
         setDurationMs(durMs);
         audio.playbackRate = speed;
         if (pendingSeekRef.current !== null) {
@@ -1100,7 +1120,15 @@ export default function PlayerView({
           });
         } else if (!restoredRef.current) {
           restoredRef.current = true;
-          const target = resumePositionMs(positions.load(episode.id, accountId), durMs);
+          const nativeCheckpoint = playbackResumeCheckpoint(audio);
+          const target = resolveResumePositionMs(
+            nativeCheckpoint,
+            positions.load(episode.id, accountId),
+            durMs,
+          );
+          if (nativeCheckpoint !== null) {
+            positions.save(episode.id, target, accountId);
+          }
           if (target > 0) {
             restoredTargetRef.current = target;
             audio.currentTime = target / 1000;
@@ -1541,12 +1569,12 @@ export default function PlayerView({
           <input
             type="range"
             min={0}
-            max={Math.max(1, Math.round(durationMs))}
-            value={Math.min(Math.round(currentMs), Math.round(durationMs))}
+            max={Math.max(1, Math.round(displayedDurationMs))}
+            value={Math.min(Math.round(currentMs), Math.round(displayedDurationMs))}
             onChange={(e) => seekToMs(Number(e.currentTarget.value))}
             aria-label="Seek"
           />
-          <span>{formatDuration(durationMs)}</span>
+          <span>{formatDuration(displayedDurationMs)}</span>
         </div>
         <div className="buttons-row">
           <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">

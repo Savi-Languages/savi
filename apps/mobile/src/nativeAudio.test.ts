@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   info: vi.fn().mockResolvedValue(undefined),
   queue: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
+  checkpoint: vi.fn().mockResolvedValue({ found: false, positionMs: 0 }),
   status: vi.fn(),
   remove: vi.fn(),
 }));
@@ -25,6 +26,46 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+
+it("loads an account-scoped native checkpoint after a cold app start", async () => {
+  mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 300_359 });
+  const audio = nativeAudio("file:///episode.m4a", {
+    keepAlive: true,
+    resumeOwner: "account-a",
+    resumeEpisodeId: "episode-4",
+  }) as any;
+
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(mock.checkpoint).toHaveBeenCalledWith({
+    owner: "account-a",
+    episodeId: "episode-4",
+  });
+  expect(mock.load).toHaveBeenCalledWith(
+    expect.objectContaining({
+      url: "file:///episode.m4a",
+      startMs: 300_359,
+      owner: "account-a",
+      episodeId: "episode-4",
+    }),
+  );
+  expect(audio.resumeCheckpointMs()).toBe(300_359);
+  audio.dispose();
+});
+it("reloads a retained recording when its account checkpoint owner changes", () => {
+  const audio = nativeAudio("file:///episode.m4a", {
+    keepAlive: true,
+    resumeOwner: "account-a",
+    resumeEpisodeId: "episode-4",
+  }) as any;
+  audio.load();
+
+  audio.setResumeIdentity("account-b", "episode-4");
+
+  expect(audio.src).toBe("");
+  audio.dispose();
+});
 it("retains an episode player for a transcript remount", () => {
   const first = nativeAudio("file:///episode.m4a", { keepAlive: true });
   const remounted = nativeAudio("", { keepAlive: true });

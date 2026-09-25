@@ -15,6 +15,22 @@ export function continuousShowKey(
 }
 
 /**
+ * The current show's slice of the cross-show autoplay queue. The player uses
+ * this for its visible position and manual previous/next controls, while
+ * completion still advances through the full Re-listen queue.
+ */
+export function currentShowPlaybackQueue(
+  episodes: readonly LibraryEpisode[],
+  current: LibraryEpisode,
+): LibraryEpisode[] {
+  const groups = showGroups([...episodes]);
+  const keyFor = (episode: LibraryEpisode) =>
+    groups.keyFor(episode) ?? `episode:${episode.id}`;
+  const currentKey = keyFor(current);
+  return episodes.filter((episode) => keyFor(episode) === currentKey);
+}
+
+/**
  * The endless Re-listen order: show cards use the same newest-first order as
  * the library screen, while episodes inside each show advance chronologically.
  * Standalone recordings remain one-item shows in their library-card position.

@@ -219,6 +219,23 @@ export class ReadingRepository {
     return withReadingLock(this.key(id), fn);
   }
 
+  /** Return only device state so a library can paint before cloud refresh. */
+  async listCached(): Promise<{
+    books: ReadingSummary[];
+    pending: number;
+  }> {
+    const cached = await this.cache.all<Cached>(this.prefix + "book:");
+    const index =
+      (await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ?? [];
+    const map = new Map(index.map((book) => [book.id, book]));
+    for (const item of cached)
+      map.set(item.record.document.id, readingSummary(item.record));
+    return {
+      books: [...map.values()],
+      pending: cached.filter((item) => item.pending).length,
+    };
+  }
+
   async list(): Promise<{
     books: ReadingSummary[];
     offline: boolean;

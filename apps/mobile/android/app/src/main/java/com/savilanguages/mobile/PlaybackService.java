@@ -1,7 +1,9 @@
 package com.savilanguages.mobile;
 
 import android.app.*;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.media.*;
 import android.media.session.*;
 import android.os.*;
@@ -25,7 +27,9 @@ public class PlaybackService extends Service {
   private MediaSession session;
   private boolean ready = false, ended = false;
   private long endMs = -1, sleepDeadline = -1;
+  private long lastCheckpointAt = -1;
   private float speed = 1;
+  private String owner="";
   private String title="Savi";
   private String artist="Savi";
   /** The library route to restore when the learner taps Android's Now Playing
@@ -72,6 +76,38 @@ public class PlaybackService extends Service {
           pause();
         }
       };
+
+  private SharedPreferences checkpoints() {
+    return getSharedPreferences(PlaybackCheckpoint.PREFERENCES, Context.MODE_PRIVATE);
+  }
+
+  private void saveCheckpoint(boolean force) {
+    if (player == null || !ready || !PlaybackCheckpoint.validIdentity(owner, episodeId)) return;
+    long now = SystemClock.elapsedRealtime();
+    if (!force && lastCheckpointAt >= 0 && now - lastCheckpointAt < 5_000) return;
+    long duration = PlaybackDuration.milliseconds(player.getDuration(), catalogDurationMs);
+    long position = PlaybackCheckpoint.position(
+        player.getCurrentPosition(),
+        duration,
+        player.getPlaybackState() == Player.STATE_ENDED);
+    SharedPreferences.Editor edit = checkpoints().edit()
+        .putLong(PlaybackCheckpoint.key(owner, episodeId), position);
+    if (force) edit.commit(); else edit.apply();
+    lastCheckpointAt = now;
+  }
+
+  JSObject checkpoint(String wantedOwner, String wantedEpisode) {
+    wantedOwner = wantedOwner == null ? "" : wantedOwner;
+    wantedEpisode = wantedEpisode == null ? "" : wantedEpisode;
+    if (wantedOwner.equals(owner) && wantedEpisode.equals(episodeId) && player != null && ready)
+      saveCheckpoint(true);
+    SharedPreferences saved = checkpoints();
+    String key = PlaybackCheckpoint.key(wantedOwner, wantedEpisode);
+    JSObject result = new JSObject();
+    result.put("found", saved.contains(key));
+    result.put("positionMs", saved.getLong(key, 0));
+    return result;
+  }
 
   @Override
   public void onCreate() {
@@ -244,7 +280,10 @@ public class PlaybackService extends Service {
             }
             // Paused positions do not change. Keep the native deadline check,
             // but do not force the WebView/React tree to update 20 times/sec.
-            if (wasPlaying) publish(null);
+            if (wasPlaying) {
+              saveCheckpoint(false);
+              publish(null);
+            }
           }
           timer.postDelayed(this, 50);
         }
@@ -281,7 +320,10 @@ public class PlaybackService extends Service {
         if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
           ready = true;
           metadata();
-          if (state == Player.STATE_ENDED) ended = true;
+          if (state == Player.STATE_ENDED) {
+            ended = true;
+            saveCheckpoint(true);
+          }
           publish(null);
         }
       }
@@ -290,7 +332,10 @@ public class PlaybackService extends Service {
       }
       @Override public void onPositionDiscontinuity(
           Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
-        if (player == candidate && ready) publish(null);
+        if (player == candidate && ready) {
+          saveCheckpoint(true);
+          publish(null);
+        }
       }
       @Override public void onPlayerError(PlaybackException error) {
         if (player != candidate) return;
@@ -330,7 +375,12 @@ public class PlaybackService extends Service {
       queued=null;advancingQueued=false;
       releasePlayer();
       id = next;
-      title="Savi";artist="Savi";episodeId="";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
+      owner=call.getString("owner","");
+      episodeId=call.getString("episodeId","");
+      if(owner==null)owner="";
+      if(episodeId==null)episodeId="";
+      lastCheckpointAt=-1;
+      title="Savi";artist="Savi";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -363,6 +413,7 @@ public class PlaybackService extends Service {
     // A seek can buffer while playWhenReady is still true. Pause must also
     // cancel that pending playback when audio focus/headphones are lost.
     if (player != null) player.pause();
+    saveCheckpoint(true);
     publish(null);
   }
 
@@ -488,6 +539,7 @@ public class PlaybackService extends Service {
   }
 
   private void releasePlayer() {
+    saveCheckpoint(true);
     ready = false;
     sleepDeadline = -1;
     if (player != null) {

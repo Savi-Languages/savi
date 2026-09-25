@@ -642,6 +642,8 @@ function NativeChecks() {
     nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
       startMs: 0,
       endMs: 30000,
+      resumeOwner: "dev:mobile-qa",
+      resumeEpisodeId: "native-background-sleep",
     }),
   );
   const [backgroundPosition, setBackgroundPosition] = useState(0);
@@ -805,6 +807,9 @@ function NativeChecks() {
       <p aria-label={"Background position: " + backgroundPosition.toFixed(1)}>
         Background position: {backgroundPosition.toFixed(1)}
       </p>
+      <button onClick={() => backgroundAudio.load()}>
+        Load saved background sample
+      </button>
       <button
         onClick={() => {
           (backgroundAudio as any).setPlaybackBoundary(12000);
@@ -925,6 +930,7 @@ function PlayerSample(){
  return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
    key={episode.id}
    episode={episode}
+   accountId="dev:mobile-qa"
    nextEpisode={nextEpisode}
    onEnded={nextEpisode?()=>setIndex(index+1):undefined}
    onBack={()=>location.reload()}

@@ -184,7 +184,7 @@ it("keeps a previously verified snapshot during a temporary metadata outage", as
 
 import { configureEpisodeDownloads } from "./episodeDownloads";
 import { driveLibraryEpisode } from "./driveLibrary";
-import { loadReadingCatalog } from "./episodeReadingLibrary";
+import { loadCachedReadingCatalog, loadReadingCatalog } from "./episodeReadingLibrary";
 afterEach(() => configureEpisodeDownloads(null));
 it("includes saved native shows with Drive disabled", async () => {
   const remote = {captureId:"saved",episodeId:"Saved/one",title:"S01E01",lang:"ja",show:"Saved",showId:"saved",lineCount:1,durationMs:1000,audioFileId:"audio",sidecarFileId:"sidecar",subtitlesFileId:null,recapFileId:null,audioRevision:state.md5,sidecarRevision:state.md5};
@@ -192,6 +192,16 @@ it("includes saved native shows with Drive disabled", async () => {
   state.episodes=[];
   const catalog=await loadReadingCatalog(repository);
   expect(catalog.episodes.map(e=>e.captureId)).toEqual(["saved"]);
+});
+it("returns a saved show catalog without refreshing its sources", async () => {
+  cache.set("account:test:show-catalog", [ep]);
+  state.episodes = [];
+
+  const catalog = await loadCachedReadingCatalog(repository);
+
+  expect(catalog.episodes).toEqual([ep]);
+  expect(catalog.shows).toHaveLength(1);
+  expect(state.episodes).toEqual([]);
 });
 it("uses the verified saved native audio revision without a Drive connection", async () => {
   const remote = {captureId:"cap",episodeId:ep.id,title:ep.title,lang:"ja",show:"Show",showId:"show",lineCount:1,durationMs:1000,audioFileId:"audio",sidecarFileId:"sidecar",subtitlesFileId:null,recapFileId:null,audioRevision:state.md5,sidecarRevision:state.md5};

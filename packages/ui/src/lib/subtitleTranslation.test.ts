@@ -94,4 +94,55 @@ describe("SubtitleTranslationLoader", () => {
     );
     expect(cache.saveTranslation).not.toHaveBeenCalled();
   });
+
+  it("keeps one translation slot free for text the learner can already see", async () => {
+    const cache = {
+      translation: vi.fn().mockResolvedValue(undefined),
+      saveTranslation: vi.fn().mockResolvedValue(true),
+    };
+    const background = deferred<{ text: string }>();
+    const foreground = deferred<{ text: string }>();
+    const translate = vi.fn((text: string) =>
+      text === "ahead" ? background.promise : foreground.promise,
+    );
+    const loader = new SubtitleTranslationLoader(cache, translate, 2);
+
+    void loader.prefetch("ja", "en", "ahead");
+    void loader.prefetch("ja", "en", "far ahead");
+    await vi.waitFor(() => expect(translate).toHaveBeenCalledTimes(1));
+
+    const visible = loader.load("ja", "en", "visible now");
+    await vi.waitFor(() =>
+      expect(translate).toHaveBeenCalledWith("visible now", "en", "ja"),
+    );
+    foreground.resolve({ text: "Visible now." });
+    await expect(visible).resolves.toBe("Visible now.");
+
+    background.resolve({ text: "Ahead." });
+  });
+
+  it("promotes a queued prefetch when the same text becomes visible", async () => {
+    const cache = {
+      translation: vi.fn().mockResolvedValue(undefined),
+      saveTranslation: vi.fn().mockResolvedValue(true),
+    };
+    const first = deferred<{ text: string }>();
+    const promoted = deferred<{ text: string }>();
+    const translate = vi.fn((text: string) =>
+      text === "first" ? first.promise : promoted.promise,
+    );
+    const loader = new SubtitleTranslationLoader(cache, translate, 1);
+
+    void loader.prefetch("ja", "en", "first");
+    void loader.prefetch("ja", "en", "promote me");
+    const visible = loader.load("ja", "en", "promote me");
+    first.resolve({ text: "First." });
+    await vi.waitFor(() =>
+      expect(translate).toHaveBeenNthCalledWith(2, "promote me", "en", "ja"),
+    );
+    promoted.resolve({ text: "Promoted." });
+
+    await expect(visible).resolves.toBe("Promoted.");
+    expect(translate).toHaveBeenCalledTimes(2);
+  });
 });

@@ -4,7 +4,7 @@ import {cleanup,render,screen,waitFor,act} from '@testing-library/react';
 vi.mock('./instances',()=>({daemonApi:{hasBaseUrl:false},drive:{listSaviFiles:vi.fn()}}));
 vi.mock('./audioSyncSettings',()=>({useAudioSync:()=>({enabled:false})}));
 vi.mock('./appLang',()=>({useAppLang:()=> 'ja'}));
-import {useShowLibrary} from './showLibrary';
+import {ShowLibraryProvider,useShowLibrary} from './showLibrary';
 import {configureEpisodeDownloads} from './episodeDownloads';
 import {bumpLibrary} from './libraryRevision';
 import type {DriveEpisode} from './driveLibrary';
@@ -22,4 +22,11 @@ it('ignores a saved-list response after its library view unmounts',async()=>{
   const first=render(<Library/>);await waitFor(()=>expect(finish).toBeTypeOf('function'));first.unmount();
   configureEpisodeDownloads({list:async()=>[],has:async()=>false,download:async()=>{},remove:async()=>{}});
   render(<Library/>);await screen.findByText('Empty');await act(async()=>finish([ep]));expect(screen.queryByText('Downloaded recording')).toBeNull();
+});
+it('shares one library refresh across every page-level consumer',async()=>{
+  const list=vi.fn().mockResolvedValue([ep]);
+  configureEpisodeDownloads({list,has:async()=>true,download:async()=>{},remove:async()=>{}});
+  render(<ShowLibraryProvider><Library/><Library/></ShowLibraryProvider>);
+  expect(await screen.findAllByText('Downloaded recording')).toHaveLength(2);
+  expect(list).toHaveBeenCalledTimes(1);
 });

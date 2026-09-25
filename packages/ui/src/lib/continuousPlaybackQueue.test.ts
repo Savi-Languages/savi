@@ -3,6 +3,7 @@ import type { LibraryEpisode } from "./driveLibrary";
 import {
   buildContinuousPlaybackQueue,
   continuousShowKey,
+  currentShowPlaybackQueue,
   nextContinuousEpisode,
 } from "./continuousPlaybackQueue";
 
@@ -38,6 +39,29 @@ describe("continuous playback queue", () => {
       "Newer/S01E02",
       "Older/S01E01",
       "Older/S01E02",
+    ]);
+  });
+
+  it("scopes visible episode navigation to the current show", () => {
+    const firstShow = [
+      episode("First/S01E01", { show: "First", showId: "first", createdAtMs: 10 }),
+      episode("First/S01E02", { show: "First", showId: "first", createdAtMs: 20 }),
+    ];
+    const secondShow = [
+      episode("Second/S01E01", { show: "Second", showId: "second", createdAtMs: 30 }),
+      episode("Second/S01E02", { show: "Second", showId: "second", createdAtMs: 40 }),
+      episode("Second/S01E03", { show: "Second", showId: "second", createdAtMs: 50 }),
+    ];
+    const queue = buildContinuousPlaybackQueue([...firstShow, ...secondShow]);
+
+    expect(currentShowPlaybackQueue(queue, secondShow[1]).map((ep) => ep.id)).toEqual([
+      "Second/S01E01",
+      "Second/S01E02",
+      "Second/S01E03",
+    ]);
+    expect(currentShowPlaybackQueue(queue, firstShow[0]).map((ep) => ep.id)).toEqual([
+      "First/S01E01",
+      "First/S01E02",
     ]);
   });
 

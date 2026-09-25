@@ -15,6 +15,18 @@ export const MIN_RESUME_MS = 3000;
 export const END_GUARD_MS = 3000;
 const CHECKPOINT_INTERVAL_MS = 5000;
 
+/** The total shown to the user must honor every trustworthy duration signal.
+ * Catalog metadata can lag a rebuilt capture, while the transcript and live
+ * playback clock can already prove that the recording extends farther. */
+export function playbackDisplayDurationMs(...candidates: number[]): number {
+  return candidates.reduce(
+    (maximum, candidate) => Number.isFinite(candidate) && candidate > maximum
+      ? candidate
+      : maximum,
+    0,
+  );
+}
+
 /**
  * Whether a periodic checkpoint should be written now. Positions below the
  * resume threshold deliberately do not consume the throttle window: on fast
@@ -129,4 +141,15 @@ export function resumePositionMs(savedMs: number | null, durationMs: number): nu
     return 0;
   }
   return savedMs;
+}
+
+/** Prefer Android's durable native checkpoint when one exists. A native zero
+ * is meaningful: it is a restart/completion tombstone and must not revive an
+ * older WebView checkpoint. */
+export function resolveResumePositionMs(
+  nativeMs: number | null,
+  webMs: number | null,
+  durationMs: number,
+): number {
+  return resumePositionMs(nativeMs === null ? webMs : nativeMs, durationMs);
 }

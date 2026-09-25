@@ -6,6 +6,10 @@
 - Use one Anki + Savi evidence classifier for books and captured-show reading after the cloud update; preserve lookup, timestamps, and account isolation.
 - Include Japanese answer-side evidence from English-front Anki cards without inferring mastery of every word in a sentence.
 - Announce learning status to screen readers, distinguish seen words without color alone, and keep passage translations readable at every Reader text size.
+- Persist Android's exact account-scoped episode position in the native playback service, so a sleep-timer pause survives service retirement and cold launch instead of falling back to an older WebView checkpoint.
+- Refresh saved episode metadata without restarting playback, keep the displayed total at or beyond the transcript and live clock, and label the cross-show Re-listen queue explicitly.
+- Warm enabled Reader translations in the background, prioritize visible passages, and reuse the account-scoped device cache without repeatedly reopening its full translation index.
+- Paint cached Reading libraries before cloud refresh and share one show-library refresh loop across the app shell, Re-listen, Review, Media, and Stats.
 
 ## 0.77.7 — Reader word-color controls
 

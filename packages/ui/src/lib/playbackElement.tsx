@@ -24,7 +24,17 @@ export async function setNextPlayback(
     queueNext?: (src: string, info: PlaybackMediaInfo) => Promise<void>;
   }) | null)?.queueNext?.(src, info);
 }
-export type AudioOptions = { startMs?: number; endMs?: number; keepAlive?: boolean };
+export function playbackResumeCheckpoint(audio: HTMLAudioElement | null): number | null {
+  return (audio as (HTMLAudioElement & { resumeCheckpointMs?: () => number | null }) | null)
+    ?.resumeCheckpointMs?.() ?? null;
+}
+export type AudioOptions = {
+  startMs?: number;
+  endMs?: number;
+  keepAlive?: boolean;
+  resumeOwner?: string;
+  resumeEpisodeId?: string;
+};
 type Factory = (src: string, options?: AudioOptions) => HTMLAudioElement;
 let factory: Factory | null = null;
 /** Mobile supplies a native media-session-backed element. Other hosts retain HTML audio. */
@@ -44,13 +54,22 @@ export function disposePlaybackAudio(audio: HTMLAudioElement | null): void {
 }
 type PlaybackProps = AudioHTMLAttributes<HTMLAudioElement> & {
   keepAlive?: boolean;
+  resumeOwner?: string;
+  resumeEpisodeId?: string;
   onTrackChange?(): void;
 };
 const NativeElement = forwardRef<
   HTMLAudioElement,
   PlaybackProps
->(function NativeElement({ keepAlive = false, ...props }, ref) {
-  const [audio] = useState(() => factory!("", { keepAlive }));
+>(function NativeElement({ keepAlive = false, resumeOwner, resumeEpisodeId, ...props }, ref) {
+  const [audio] = useState(() => factory!("", {
+    keepAlive,
+    resumeOwner,
+    resumeEpisodeId,
+  }));
+  (audio as HTMLAudioElement & {
+    setResumeIdentity?: (owner?: string, episodeId?: string) => void;
+  }).setResumeIdentity?.(resumeOwner, resumeEpisodeId);
   const requestedSrc = props.src ? String(props.src) : "";
   const callbacks = useRef(props);
   const [state, setState] = useState({playing:false,position:0,duration:0,error:false});
@@ -125,9 +144,16 @@ export const PlaybackElement = forwardRef<
   HTMLAudioElement,
   PlaybackProps
 >(function PlaybackElement(props, ref) {
-  const { keepAlive, onTrackChange, ...audioProps } = props;
+  const { keepAlive, resumeOwner, resumeEpisodeId, onTrackChange, ...audioProps } = props;
   return factory ? (
-    <NativeElement {...audioProps} keepAlive={keepAlive} onTrackChange={onTrackChange} ref={ref} />
+    <NativeElement
+      {...audioProps}
+      keepAlive={keepAlive}
+      resumeOwner={resumeOwner}
+      resumeEpisodeId={resumeEpisodeId}
+      onTrackChange={onTrackChange}
+      ref={ref}
+    />
   ) : (
     <audio {...audioProps} ref={ref} />
   );

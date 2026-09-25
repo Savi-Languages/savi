@@ -90,4 +90,29 @@ describe("NowPlayingStore", () => {
     expect(store.get("account-a")?.showKey).toBe("show-2");
     unsubscribe();
   });
+
+  it("refreshes changed metadata without replacing an unchanged episode", () => {
+    const storage = new MemoryStorage();
+    const store = new NowPlayingStore(storage);
+    const first = ep("a");
+    const next = ep("b");
+    store.set("account-a", first, {
+      showKey: "show-1",
+      episodeQueue: [first, next],
+    });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    const refreshed = { ...first, durationMs: 90_000, lineCount: 18 };
+    const refreshedNext = { ...next, durationMs: 120_000 };
+    store.set("account-a", refreshed, {
+      showKey: "show-1",
+      episodeQueue: [refreshed, refreshedNext],
+    });
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.get("account-a")?.episode).toEqual(refreshed);
+    expect(store.get("account-a")?.episodeQueue).toEqual([refreshed, refreshedNext]);
+    expect(new NowPlayingStore(storage).get("account-a")?.episode.durationMs).toBe(90_000);
+  });
 });

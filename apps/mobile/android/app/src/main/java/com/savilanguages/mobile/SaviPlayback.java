@@ -63,6 +63,27 @@ public class SaviPlayback extends Plugin {
 
   @PluginMethod public void info(PluginCall call) {action(call,"info");}
   @PluginMethod public void queue(PluginCall call) {action(call,"queue");}
+  @PluginMethod public void checkpoint(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      String owner = call.getString("owner", "");
+      String episodeId = call.getString("episodeId", "");
+      owner = owner == null ? "" : owner;
+      episodeId = episodeId == null ? "" : episodeId;
+      PlaybackService service = PlaybackService.instance;
+      if (service != null) {
+        call.resolve(service.checkpoint(owner, episodeId));
+        return;
+      }
+      android.content.SharedPreferences saved = getContext().getSharedPreferences(
+          PlaybackCheckpoint.PREFERENCES,
+          android.content.Context.MODE_PRIVATE);
+      String key = PlaybackCheckpoint.key(owner, episodeId);
+      JSObject result = new JSObject();
+      result.put("found", saved.contains(key));
+      result.put("positionMs", saved.getLong(key, 0));
+      call.resolve(result);
+    });
+  }
   @PluginMethod public void status(PluginCall call) {
     getActivity().runOnUiThread(() -> {
       PlaybackService s = PlaybackService.instance;
