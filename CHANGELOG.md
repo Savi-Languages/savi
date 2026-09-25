@@ -1,9 +1,14 @@
 # Changelog
 
-## 0.60.0
+## Unreleased — Spotify review sources
 
 - Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
 
+## 0.76.0 — Japanese frequency bands
+
+- Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
+- Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
+- Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
 
 ## 0.58.1 — Relevant Anki evidence
 

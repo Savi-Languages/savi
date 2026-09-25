@@ -868,10 +868,37 @@ async fn distribution_agrees_with_the_words_report_about_buckets() {
 }
 
 #[tokio::test]
+async fn japanese_distribution_uses_real_frequency_bands() {
+    let app = app();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "ja-frequency-1", "lang": "ja", "surface": "手術",
+                    "reading": null, "pos": null, "source": null,
+                    "occurredAtMs": T0 + 1, "createdAtMs": T0 + 1
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (status, body) = send(&app, get("/v2/words/ja/distribution")).await;
+    assert_eq!(status, StatusCode::OK);
+    let bands = body["bands"].as_array().expect("bands array");
+    assert!(!bands.is_empty(), "Japanese ships a frequency list");
+    assert!(bands[0]["total"].as_u64().unwrap_or_default() > 0);
+    let banded_new: u64 = bands.iter().map(|band| band["new"].as_u64().unwrap_or_default()).sum();
+    assert_eq!(banded_new, 1, "the tracked Japanese lemma lands in a real frequency band");
+    assert_eq!(body["offList"]["new"], 0);
+}
+
+#[tokio::test]
 async fn distribution_is_501_for_a_language_with_no_frequency_list() {
-    // Japanese has an analyzer but no shipped list — surface-form frequency is
-    // noisy there, and JLPT levels are the right analogue.
-    let (status, _) = send(&app(), get("/v2/words/ja/distribution")).await;
+    // English has an analyzer but no shipped coverage denominator.
+    let (status, _) = send(&app(), get("/v2/words/en/distribution")).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -1137,6 +1164,72 @@ async fn deliberate_apps_get_their_thinking_gaps_credited() {
     // Spotify keeps only its audible 4 minutes — gaps in a playlist are
     // just the music being off.
     assert_eq!(report["totals"]["ambientMs"], 240_000);
+}
+
+/// SV-49: naming an app must not re-fetch every session in the window. The
+/// bridging read used to call the raw `sessions` and filter in the handler —
+/// ~100 stats reads/day × ~1,050 rows was ~24 MB/day of egress the response
+/// never contained. The response body cannot show the fix (fetch-everything
+/// answers identically), so the store counts the rows it serves.
+#[tokio::test]
+async fn gap_bridging_transfers_only_the_named_apps_rows() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    let t0 = 1_753_189_200_000i64;
+    let session = |id: String, source: &str, start: i64, end: i64| {
+        serde_json::json!({
+            "id": id, "kind": "ambient", "lang": "es", "source": source,
+            "engagedMs": end - start, "startedAtMs": start, "endedAtMs": end,
+            "tzOffsetMin": 0, "createdAtMs": end
+        })
+    };
+    // Two Rosetta runs around a bridgeable 4-minute think, drowned in forty
+    // Spotify rows — the shape of a real day, where ambient noise dominates.
+    let mut sessions = vec![
+        session("r1".into(), "ambient:com.rosettastone.Learn", t0, t0 + 120_000),
+        session("r2".into(), "ambient:com.rosettastone.Learn", t0 + 360_000, t0 + 480_000),
+    ];
+    for i in 0..40i64 {
+        let start = t0 + i * 60_000;
+        sessions.push(session(
+            format!("noise{i}"),
+            "ambient:com.spotify.client",
+            start,
+            start + 30_000,
+        ));
+    }
+    send(&app, post("/v2/events", serde_json::json!({ "sessions": sessions }))).await;
+    let (status, _) = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/v2/settings/engagement.deliberateApps")
+            .header(header::AUTHORIZATION, "Bearer dev:leon")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "value": "com.rosettastone", "updatedAtMs": t0 }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let window = format!("/v2/stats/engagement?fromMs={}&toMs={}", t0 - 1, t0 + 7_200_000);
+    let (_, report) = send(&app, get(&window)).await;
+
+    // The answer is unchanged from the fetch-everything implementation…
+    assert_eq!(report["totals"]["flashcardMs"], 480_000, "audio + bridged think");
+    assert_eq!(report["totals"]["ambientMs"], 1_200_000, "the noise stays ambient");
+
+    // …but the transfer is not. Served rows: the rollup returns one group per
+    // (bucket, kind, lang, source) — Spotify's forty rows span three 15-minute
+    // buckets and Rosetta's two share one, so 4 — and the bridging read adds
+    // ONLY Rosetta's 2 raw rows, where it used to add all 42.
+    assert_eq!(
+        store.session_rows_served(),
+        6,
+        "the stats read must not transfer sessions the bridge discards"
+    );
 }
 
 #[tokio::test]
@@ -2469,6 +2562,125 @@ async fn a_cold_start_restores_the_fold_instead_of_replaying_the_log() {
         cold.1.deck_cache.full_folds("leon", "es"),
         0,
         "the cold instance must RESTORE, not replay the history"
+    );
+}
+
+/// The persisted cursor for `(leon, es)`, once the background persist lands —
+/// polled, because persisting is deliberately off the request path.
+async fn wait_for_persisted_cursor(
+    store: &InMemoryStore,
+    changed_from: Option<i64>,
+) -> savi_cloud::store::PersistedProjection {
+    for _ in 0..200 {
+        if let Some(saved) = savi_cloud::store::Store::lemma_state_load(
+            store,
+            "leon",
+            "es",
+            savi_cloud::lemma_state::PROJECTION_VERSION,
+        )
+        .await
+        .unwrap()
+        {
+            if changed_from != Some(saved.folded_rows) {
+                return saved;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the background persist never landed");
+}
+
+/// SV-49: a delta CAN persist — the durable cursor must not be able to fall
+/// permanently behind. `persist` used to run only on full folds, and a
+/// successful restore + delta is exactly what keeps a full fold from ever
+/// running again: one production cursor sat at 500 folded rows while the log
+/// grew past 40,000, so every cold start re-fetched the whole backlog (~8 MB)
+/// as a "delta", forever. A delta at or over `PERSIST_DELTA_ROWS` now
+/// re-persists, capping what the next cold start can be asked to re-fetch.
+#[tokio::test]
+async fn a_large_delta_advances_the_persisted_cursor() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, state) = app_sharing(store.clone());
+
+    // A first fold persists the baseline cursor (the full-fold path).
+    let seed = serde_json::json!({
+        "encounters": [{"id":"seed","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1_000,"createdAtMs": T0 + 1_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", seed)).await;
+    send(&app, get("/v2/words/es/report")).await;
+    let baseline = wait_for_persisted_cursor(&store, None).await;
+    assert_eq!(baseline.folded_rows, 1);
+
+    // A capture backlog the size of the threshold lands…
+    let n = savi_cloud::routes::PERSIST_DELTA_ROWS;
+    let encounters: Vec<serde_json::Value> = (0..n)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("d{i}"), "lang": "es", "surface": "nube",
+                "reading": null, "pos": null, "source": null,
+                "occurredAtMs": T0 + 2_000 + i, "createdAtMs": T0 + 2_000 + i
+            })
+        })
+        .collect();
+    send(&app, post("/v2/events", serde_json::json!({"encounters": encounters, "actions": []})))
+        .await;
+
+    // …the next read folds it as a DELTA, not a replay…
+    let folds_before = state.deck_cache.full_folds("leon", "es");
+    send(&app, get("/v2/words/es/report")).await;
+    assert_eq!(
+        state.deck_cache.full_folds("leon", "es"),
+        folds_before,
+        "an in-order, complete batch must take the delta path"
+    );
+
+    // …and the durable cursor still advances to cover it.
+    let saved = wait_for_persisted_cursor(&store, Some(baseline.folded_rows)).await;
+    assert_eq!(saved.folded_rows, 1 + n, "the persisted cursor must cover the whole backlog");
+}
+
+/// The flip side of [`a_large_delta_advances_the_persisted_cursor`]: during
+/// watching a drain lands every ~30 s, and re-persisting tens of thousands of
+/// `lemma_state` rows to move the cursor a handful of events is the churn the
+/// full-fold-only rule was protecting against. Small deltas still skip it.
+#[tokio::test]
+async fn a_small_delta_leaves_the_persisted_cursor_alone() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+
+    let seed = serde_json::json!({
+        "encounters": [{"id":"seed","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1_000,"createdAtMs": T0 + 1_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", seed)).await;
+    send(&app, get("/v2/words/es/report")).await;
+    let baseline = wait_for_persisted_cursor(&store, None).await;
+
+    // One more encounter — a watching drain, not a backlog.
+    let drip = serde_json::json!({
+        "encounters": [{"id":"drip","lang":"es","surface":"gris","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2_000,"createdAtMs": T0 + 2_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", drip)).await;
+    send(&app, get("/v2/words/es/report")).await;
+
+    // Persisting is a background spawn; on the in-memory store it lands in
+    // microseconds when it happens at all, so a generous pause makes its
+    // absence observable rather than merely unobserved.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let saved = savi_cloud::store::Store::lemma_state_load(
+        store.as_ref(),
+        "leon",
+        "es",
+        savi_cloud::lemma_state::PROJECTION_VERSION,
+    )
+    .await
+    .unwrap()
+    .expect("the baseline persist is still there");
+    assert_eq!(
+        saved.folded_rows, baseline.folded_rows,
+        "a one-event delta must not rewrite the persisted projection"
     );
 }
 
