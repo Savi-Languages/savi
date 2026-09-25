@@ -7,9 +7,10 @@
 //!
 //! ## Lemmatized at runtime, on purpose
 //!
-//! The shipped list is upstream's **surface forms** in rank order. They are
-//! reduced to lemmas here, lazily, by the *same* analyzer that lemmatizes the
-//! user's encounters — rather than pre-reduced into a committed lemma file.
+//! The shipped lists are rank ordered. Spanish, French and German contain
+//! upstream surface forms; Japanese's source is already a lemma list. Every
+//! entry is still filtered/reduced here by the *same* analyzer that lemmatizes
+//! the user's encounters.
 //!
 //! That is what makes the two sides comparable by construction. A pre-built
 //! map would be keyed by whatever the lemmatizer said on the day it was
@@ -28,7 +29,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use savi_core::analyzer::Analyzer;
+use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
 
 /// Words per band. Band 1 = ranks 1–1000, band 2 = 1001–2000, and so on.
 pub const BAND_SIZE: usize = 1000;
@@ -67,7 +68,7 @@ impl FrequencyBands {
         self.band_sizes.len()
     }
 
-    /// Reduce a rank-ordered surface list to lemma → band.
+    /// Reduce a rank-ordered list to lemma → band.
     ///
     /// A lemma keeps its BEST (lowest) band: "hablar" is as common as its
     /// commonest inflection, and taking a later rank would understate it.
@@ -83,11 +84,10 @@ impl FrequencyBands {
             let band = (index / BAND_SIZE) as u32 + 1;
             // Function words and other noise are filtered out here, by the
             // same policy that governs exposure counting.
-            let Some(token) = analyzer.reportable_lemmas(word).into_iter().next() else {
-                continue;
-            };
-            by_lemma.entry(token.lemma).or_insert(band);
-            max_band = max_band.max(band);
+            for token in analyzer.reportable_lemmas(word) {
+                by_lemma.entry(token.lemma).or_insert(band);
+                max_band = max_band.max(band);
+            }
         }
 
         let mut band_sizes = vec![0u32; max_band as usize];
@@ -100,11 +100,9 @@ impl FrequencyBands {
 
 /// Bands for `lang`, or `None` where no list is shipped.
 ///
-/// Spanish, French and German — the languages savi vendors a frequency list
-/// for. Japanese frequency by surface form is noisy; the useful analogue there
-/// is JLPT level, which is a different data source and a separate design
-/// question. `None` is what makes the distribution endpoint answer 501 rather
-/// than an empty-but-confident chart.
+/// Spanish, French, German and Japanese — the languages savi vendors a
+/// frequency list for. `None` makes the distribution endpoint answer
+/// 501 rather than an empty-but-confident chart for every other language.
 ///
 /// Built once per language: the reduction lemmatizes ~20k lines through the
 /// analyzer, which is far too expensive to repeat per request.
@@ -112,10 +110,12 @@ pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static Frequen
     static ES: OnceLock<FrequencyBands> = OnceLock::new();
     static FR: OnceLock<FrequencyBands> = OnceLock::new();
     static DE: OnceLock<FrequencyBands> = OnceLock::new();
+    static JA: OnceLock<FrequencyBands> = OnceLock::new();
     let cell = match lang {
         "es" => &ES,
         "fr" => &FR,
         "de" => &DE,
+        "ja" => &JA,
         _ => return None,
     };
     // The list and the analyzer must agree on the language, or the bands would
@@ -123,6 +123,21 @@ pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static Frequen
     debug_assert_eq!(analyzer.lang(), lang, "bands_for was handed the wrong analyzer");
     let words = savi_core::frequency::list_for(lang)?;
     Some(cell.get_or_init(|| FrequencyBands::build(words, analyzer)))
+}
+
+/// Build every shipped band's table before the server accepts traffic.
+/// Japanese reduction loads IPADIC and is CPU-heavy, so production calls this
+/// from `spawn_blocking` rather than making the first user request pay for it
+/// on a Tokio worker.
+pub fn warm_all(analyzers: &AnalyzerRegistry) -> anyhow::Result<()> {
+    for lang in ["es", "fr", "de", "ja"] {
+        let analyzer = analyzers
+            .get(lang)
+            .ok_or_else(|| anyhow::anyhow!("frequency list has no {lang} analyzer"))?;
+        bands_for(lang, analyzer.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("frequency bands unavailable for shipped language {lang}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -203,11 +218,38 @@ mod tests {
     }
 
     #[test]
-    fn an_unshipped_language_has_no_bands() {
+    fn japanese_has_frequency_bands() {
         let registry = AnalyzerRegistry::new();
-        if let Some(ja) = registry.get("ja") {
-            assert!(bands_for("ja", ja.as_ref()).is_none());
+        let ja = registry.get("ja").expect("japanese analyzer");
+        let bands = bands_for("ja", ja.as_ref()).expect("japanese bands");
+        assert!(bands.band_count() > 0);
+        assert_eq!(bands.band_of("人"), Some(1), "a common Japanese noun belongs in band 1");
+        assert!(
+            bands.band_of("畜産").is_some_and(|band| band >= 9),
+            "a rare Japanese noun must stay well below the common vocabulary"
+        );
+    }
+
+    #[test]
+    fn every_reportable_lemma_on_a_source_line_is_banded() {
+        struct MultiLemma;
+        impl Analyzer for MultiLemma {
+            fn lang(&self) -> &'static str { "xx" }
+
+            fn analyze(&self, text: &str) -> Vec<savi_core::analyzer::AnalyzedToken> {
+                ["first", "second"].into_iter().map(|lemma| savi_core::analyzer::AnalyzedToken {
+                    surface: text.to_string(),
+                    lemma: lemma.to_string(),
+                    pos: "content".to_string(),
+                    pos_sub: "content".to_string(),
+                    reading: None,
+                }).collect()
+            }
         }
+
+        let bands = FrequencyBands::build("joined", &MultiLemma);
+        assert_eq!(bands.band_of("first"), Some(1));
+        assert_eq!(bands.band_of("second"), Some(1));
     }
 
     fn analyzer(lang: &str) -> std::sync::Arc<dyn Analyzer> {
@@ -215,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn french_and_german_band_like_spanish_does() {
+    fn every_shipped_language_bands_like_spanish_does() {
         // Each new language must reproduce the three properties the Spanish
         // tests above pin, or its coverage chart is measuring something else:
         // common words land in early bands, inflections collapse onto their
@@ -223,6 +265,7 @@ mod tests {
         for (lang, common, inflected, base, stops) in [
             ("fr", "maison", "maisons", "maison", ["le", "de", "que", "et", "les"]),
             ("de", "haus", "häuser", "haus", ["der", "die", "und", "nicht", "ist"]),
+            ("ja", "人", "行った", "行く", ["の", "に", "は", "を", "が"]),
         ] {
             let a = analyzer(lang);
             let bands = bands_for(lang, a.as_ref()).unwrap_or_else(|| panic!("{lang} bands"));
@@ -239,7 +282,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{lang}: {inflected} is reportable"))
                 .lemma;
             assert_eq!(lemma, base, "{lang}: {inflected} must fold onto {base}");
-            assert!(bands.band_of(&lemma).is_some(), "{lang}: {lemma} must be banded");
+            let lemma_band = bands.band_of(&lemma)
+                .unwrap_or_else(|| panic!("{lang}: {lemma} must be banded"));
+            assert!(lemma_band <= 3, "{lang}: common lemma {lemma} landed in band {lemma_band}");
 
             for stop in stops {
                 assert_eq!(bands.band_of(stop), None, "{lang}: {stop} must not be banded");
@@ -253,6 +298,16 @@ mod tests {
                 "{lang}: band 1 held {first} lemmas"
             );
         }
+    }
+
+    #[test]
+    fn an_unshipped_language_has_no_bands() {
+        assert!(bands_for("xx", analyzer("es").as_ref()).is_none());
+    }
+
+    #[test]
+    fn every_shipped_language_can_be_warmed() {
+        warm_all(&AnalyzerRegistry::new()).expect("all shipped band tables build");
     }
 
     #[test]

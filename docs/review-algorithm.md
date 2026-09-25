@@ -204,7 +204,7 @@ word for having a large gain; multiplication zeroes correctly on both sides.
   Counting days rather than occurrences is the standard document-frequency
   correction — one episode saying a character's name forty times is one day of
   evidence. A language with no list passes a flat `q` and the formula degenerates
-  to a Lidstone-smoothed empirical rate, so Japanese needs no special case.
+  to a Lidstone-smoothed empirical rate; Japanese uses its lemma-ranked list.
 - **Both branches carry the passive exposure the word gets anyway.** This is the
   term a conventional SRS has no need for: here, listening moves memory, so
   skipping a review is not "no reinforcement". The branches differ only in

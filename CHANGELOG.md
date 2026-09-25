@@ -1,11 +1,17 @@
 # Changelog
 
-## 0.60.0 — Re-listen sleep timer
+## 0.77.0 — Re-listen sleep timer
 
 - Choose 5, 15, 30, 45, 60, or 90 minutes from the moon button beside the re-listen playback controls. See the remaining time, restart with a different duration, or cancel without pausing.
 - Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
 - Native mobile playback adapters receive the same deadline, including cancellation and cleanup, so their native audio engines can stop while the WebView is suspended.
 - Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
+
+## 0.76.0 — Japanese frequency bands
+
+- Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
+- Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
+- Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
 
 ## 0.58.1 — Relevant Anki evidence
 
