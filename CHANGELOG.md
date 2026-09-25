@@ -5,6 +5,7 @@
 - Keep grammar-only dictionary compounds such as ました neutral, and stop treating missing knowledge evidence as proof that a word is new.
 - Use one Anki + Savi evidence classifier for books and captured-show reading after the cloud update; preserve lookup, timestamps, and account isolation.
 - Include Japanese answer-side evidence from English-front Anki cards without inferring mastery of every word in a sentence.
+- Announce learning status to screen readers, distinguish seen words without color alone, and keep passage translations readable at every Reader text size.
 
 ## 0.77.7 — Reader word-color controls
 
