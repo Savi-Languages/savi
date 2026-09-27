@@ -12,6 +12,7 @@ type State = {
   playing: boolean;
   ended: boolean;
   ready: boolean;
+  resumePositionMs?: number;
   error?: string;
 };
 interface Player {
@@ -153,6 +154,7 @@ class NativeAudio extends EventTarget {
   }
   private update(s: State) {
     if (s.id !== this.id) return;
+    if (s.resumePositionMs !== undefined) this.loadedCheckpointMs = s.resumePositionMs;
     let adoptedTrack = false;
     if (
       s.episodeId &&

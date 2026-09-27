@@ -8,6 +8,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SaviPlayback")
 public class SaviPlayback extends Plugin {
+  @PluginMethod public void selectOwner(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      PlaybackService.selectOwner(getContext(), call.getString("owner", ""));
+      call.resolve();
+    });
+  }
   @Override
   public void load() {
     PlaybackService.events = value -> notifyListeners("state", value);
@@ -53,6 +59,16 @@ public class SaviPlayback extends Plugin {
             () -> {
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
+              else if (s == null && "stop".equals(action)) {
+                android.content.SharedPreferences prefs=getContext().getSharedPreferences(PlaybackResume.PREFERENCES, 0);
+                PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
+                    prefs.getString(PlaybackResume.OWNER, ""));
+                if (saved != null && saved.id.equals(call.getString("id"))) {
+                  prefs.edit().remove(PlaybackResume.TRACK).commit();
+                  getContext().getSystemService(android.app.NotificationManager.class).cancel(4031);
+                }
+                call.resolve();
+              }
               else if (s == null && "play".equals(action))
                 call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
               else if ("play".equals(action))

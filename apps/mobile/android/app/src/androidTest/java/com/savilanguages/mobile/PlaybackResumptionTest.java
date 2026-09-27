@@ -1,0 +1,195 @@
+package com.savilanguages.mobile;
+
+import static org.junit.Assert.*;
+import android.app.NotificationManager;
+import android.content.*;
+import android.media.browse.MediaBrowser;
+import android.media.session.*;
+import android.os.*;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import org.junit.*;
+import org.junit.runner.RunWith;
+
+/** Runs only in the separate synthetic QA app. No personal account data. */
+@RunWith(AndroidJUnit4.class)
+public class PlaybackResumptionTest {
+  private Context context;
+  private MediaBrowser browser;
+  private MediaController controller;
+  private List<MediaBrowser.MediaItem> children;
+
+  @Before public void setup() {
+    context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+    assertTrue("Never seed a personal app", context.getPackageName().endsWith(".qa"));
+  }
+  private void main(Runnable action) { InstrumentationRegistry.getInstrumentation().runOnMainSync(action); }
+  private void waitFor(String message, BooleanSupplier condition) throws Exception {
+    long end=SystemClock.elapsedRealtime()+10_000;
+    while (SystemClock.elapsedRealtime()<end) { if (condition.getAsBoolean()) return; Thread.sleep(50); }
+    fail(message);
+  }
+  private void seed() {
+    main(() -> PlaybackService.selectOwner(context, "qa-resume-owner"));
+    PlaybackResume saved=new PlaybackResume("qa-resume-owner", "qa-episode-8", "qa-native",
+        "asset:///public/qa-audio.m4a", "Resumption test episode", "Savi QA", "", 11_000, 1.25f,
+        new long[] {0, 3000, 7000});
+    context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).edit()
+        .putString(PlaybackResume.TRACK, saved.encode()).commit();
+    context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0).edit()
+        .putLong(PlaybackCheckpoint.key(saved.owner, saved.episodeId), 4000).commit();
+  }
+  private void connect() throws Exception {
+    CountDownLatch connected=new CountDownLatch(1), loaded=new CountDownLatch(1);
+    main(() -> {
+      browser=new MediaBrowser(context, new ComponentName(context, PlaybackService.class),
+          new MediaBrowser.ConnectionCallback() {
+            @Override public void onConnected() { connected.countDown(); }
+          }, null);
+      browser.connect();
+    });
+    assertTrue("Browser must connect", connected.await(10, TimeUnit.SECONDS));
+    main(() -> {
+      controller=new MediaController(context, browser.getSessionToken());
+      browser.subscribe(browser.getRoot(), new MediaBrowser.SubscriptionCallback() {
+        @Override public void onChildrenLoaded(String root, List<MediaBrowser.MediaItem> items) {
+          children=items; loaded.countDown();
+        }
+      });
+    });
+    assertTrue("Recent item must load", loaded.await(10, TimeUnit.SECONDS));
+  }
+  private void foregroundApp() throws Exception {
+    context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    Thread.sleep(1000);
+  }
+  private void playAndPause() throws Exception {
+    controller.getTransportControls().play();
+    waitFor("Native engine must play", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    assertTrue(controller.getPlaybackState().getPosition()>=3900);
+    controller.getTransportControls().pause();
+    waitFor("Pause must settle", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    Thread.sleep(300); // Native playback-thread acknowledgement and durable checkpoint.
+  }
+  private PluginCall call(String method, JSObject data) {
+    return new PluginCall(null, "SaviPlayback", "test", method, data) {
+      @Override public void resolve() {}
+      @Override public void resolve(JSObject value) {}
+      @Override public void reject(String message) { throw new AssertionError(message); }
+    };
+  }
+
+  @Test public void browseIsSilentAndPlayRestoresCheckpoint() throws Exception {
+    seed(); connect();
+    assertEquals(1, children.size());
+    assertEquals("qa-episode-8", children.get(0).getMediaId());
+    assertEquals(PlaybackState.STATE_PAUSED, controller.getPlaybackState().getState());
+    assertEquals(4000, controller.getPlaybackState().getPosition());
+    assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+    foregroundApp(); playAndPause();
+    long position=controller.getPlaybackState().getPosition();
+    assertEquals(position, context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0)
+        .getLong(PlaybackCheckpoint.key("qa-resume-owner", "qa-episode-8"), -1));
+    assertEquals(0, controller.getPlaybackState().getPlaybackSpeed(), 0);
+  }
+
+  @Test public void explicitDismissAndAccountChangeRemoveRecent() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    controller.getTransportControls().stop();
+    waitFor("Dismiss clears descriptor", () -> !context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).contains(PlaybackResume.TRACK));
+    seed();
+    main(() -> PlaybackService.selectOwner(context, "different-account"));
+    assertFalse(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).contains(PlaybackResume.TRACK));
+    assertNull(PlaybackResume.decode(new PlaybackResume("old", "e", "i", "file:///a", "t", "", "", 10, 1, new long[0]).encode(), "different-account"));
+  }
+
+  @Test public void missingFileIsNotOffered() throws Exception {
+    seed();
+    PlaybackResume missing=new PlaybackResume("qa-resume-owner", "missing", "id",
+        new java.io.File(context.getFilesDir(), "does-not-exist.m4a").toURI().toString(), "Missing", "", "", 10, 1, new long[0]);
+    context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).edit().putString(PlaybackResume.TRACK, missing.encode()).commit();
+    connect(); assertTrue(children.isEmpty());
+  }
+
+  @Test public void sleepPauseKeepsRecentAndCanResume() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", System.currentTimeMillis()+1000))));
+    // Actual elapsed deadline while the activity is backgrounded, not a fake clock.
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    waitFor("Sleep deadline must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    Thread.sleep(300);
+    assertTrue(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).contains(PlaybackResume.TRACK));
+    long position=controller.getPlaybackState().getPosition();
+    assertTrue(position>=5000 && position<7000);
+    Thread.sleep(500);
+    assertEquals(position, controller.getPlaybackState().getPosition());
+    foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Explicit resume after sleep", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    Thread.sleep(300);
+    assertEquals(PlaybackState.STATE_PLAYING, controller.getPlaybackState().getState());
+  }
+
+  @Test public void webviewAdoptsResumedEngineWithoutRewind() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    long before=controller.getPlaybackState().getPosition();
+    main(() -> PlaybackService.instance.load(call("load", new JSObject()
+        .put("url", "https://localhost/qa-audio.m4a").put("id", "new-webview-id")
+        .put("owner", "qa-resume-owner").put("episodeId", "qa-episode-8").put("startMs", 0))));
+    assertEquals(before, controller.getPlaybackState().getPosition());
+    assertEquals("new-webview-id", PlaybackService.instance.id);
+  }
+
+  /** Invoke separately with -e resumePhase seed, then terminate/reboot the app,
+   * then -e resumePhase restore. No in-memory player survives those runs. */
+  @Test public void externalProcessRestart() throws Exception {
+    String phase=InstrumentationRegistry.getArguments().getString("resumePhase", "");
+    Assume.assumeTrue(!phase.isEmpty());
+    if (phase.equals("seed")) {
+      seed(); connect(); foregroundApp(); playAndPause();
+    } else {
+      assertNull("No prior in-memory service", PlaybackService.instance);
+      connect();
+      assertEquals(1, children.size());
+      long saved=context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0)
+          .getLong(PlaybackCheckpoint.key("qa-resume-owner", "qa-episode-8"), -1);
+      assertEquals(saved, controller.getPlaybackState().getPosition());
+      assertEquals(PlaybackState.STATE_PAUSED, controller.getPlaybackState().getState());
+      foregroundApp(); playAndPause();
+    }
+  }
+
+  @Test public void normalLoadPersistsEpisodeButPreviewDoesNotReplaceIt() throws Exception {
+    seed(); connect(); foregroundApp();
+    main(() -> {
+      PlaybackService.instance.load(call("load", new JSObject()
+          .put("url", "https://localhost/qa-audio.m4a").put("id", "actual-load")
+          .put("owner", "qa-resume-owner").put("episodeId", "episode-9").put("startMs", 4000)));
+      PlaybackService.instance.action("info", call("info", new JSObject()
+          .put("title", "Episode 9").put("artist", "Savi QA").put("episodeId", "episode-9")
+          .put("durationMs", 11000)));
+    });
+    String saved=context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).getString(PlaybackResume.TRACK, "");
+    assertEquals("episode-9", PlaybackResume.decode(saved, "qa-resume-owner").episodeId);
+    main(() -> PlaybackService.instance.load(call("load", new JSObject()
+        .put("url", "https://localhost/qa-audio.m4a").put("id", "preview")
+        .put("startMs", 1000).put("endMs", 2000))));
+    assertEquals(saved, context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).getString(PlaybackResume.TRACK, ""));
+    main(() -> PlaybackService.instance.action("stop", call("stop", new JSObject())));
+    assertEquals(saved, context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).getString(PlaybackResume.TRACK, ""));
+  }
+
+  @After public void cleanup() throws Exception {
+    if (controller != null) controller.getTransportControls().pause();
+    main(() -> { if (browser != null) browser.disconnect(); });
+    context.stopService(new Intent(context, PlaybackService.class));
+    waitFor("Service released", () -> PlaybackService.instance==null);
+  }
+}

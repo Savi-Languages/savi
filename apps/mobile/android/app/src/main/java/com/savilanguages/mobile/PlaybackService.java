@@ -7,6 +7,9 @@ import android.content.SharedPreferences;
 import android.media.*;
 import android.media.session.*;
 import android.os.*;
+import android.service.media.MediaBrowserService;
+import android.media.browse.MediaBrowser;
+import android.content.pm.PackageManager;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -19,7 +22,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
 @androidx.annotation.OptIn(markerClass = UnstableApi.class)
-public class PlaybackService extends Service {
+public class PlaybackService extends MediaBrowserService {
   public static PlaybackService instance;
   public static Consumer<JSObject> events;
   public String id = "";
@@ -69,6 +72,91 @@ public class PlaybackService extends Service {
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
+  private android.net.Uri currentUri;
+  private boolean restoredFromSystem = false, foreground = false;
+  private Long adoptedResumePositionMs;
+  private long idleSince = -1;
+  private static final long IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+
+  private SharedPreferences resumePreferences() {
+    return getSharedPreferences(PlaybackResume.PREFERENCES, Context.MODE_PRIVATE);
+  }
+
+  /** Called on actual account changes, not Activity teardown or backgrounding. */
+  static void selectOwner(Context context, String selected) {
+    SharedPreferences prefs=context.getSharedPreferences(PlaybackResume.PREFERENCES, Context.MODE_PRIVATE);
+    if (selected.equals(prefs.getString(PlaybackResume.OWNER, ""))) return;
+    PlaybackService active=instance;
+    if (active != null) active.stopPlayback(false, false);
+    prefs.edit().putString(PlaybackResume.OWNER, selected).remove(PlaybackResume.TRACK).commit();
+    if (active != null) active.notifyChildrenChanged(PlaybackResume.ROOT);
+  }
+
+  private PlaybackResume resumable() {
+    SharedPreferences prefs=resumePreferences();
+    PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
+        prefs.getString(PlaybackResume.OWNER, ""));
+    if (saved == null) return null;
+    try {
+      android.net.Uri uri=playbackUri(saved.uri);
+      if ("file".equals(uri.getScheme()) && !new java.io.File(uri.getPath()).isFile()) return null;
+      return saved;
+    } catch (Exception unavailable) { return null; }
+  }
+
+  private void saveResume() {
+    if (currentUri == null || !owner.equals(resumePreferences().getString(PlaybackResume.OWNER, ""))) return;
+    PlaybackResume saved=new PlaybackResume(owner, episodeId, id, currentUri.toString(), title,
+        artist, artworkUri, catalogDurationMs, speed, lineStarts);
+    if (!saved.valid()) return; // Dictionary/preview clips must never replace the episode.
+    resumePreferences().edit().putString(PlaybackResume.TRACK, saved.encode()).commit();
+    notifyChildrenChanged(PlaybackResume.ROOT);
+  }
+
+  private void restoreMetadata(PlaybackResume saved) {
+    owner=saved.owner; episodeId=saved.episodeId; id=saved.id;
+    title=saved.title; artist=saved.artist; artworkUri=saved.artwork;
+    catalogDurationMs=saved.duration; speed=saved.speed; lineStarts=saved.lineStarts;
+  }
+
+  private void ensureForeground() {
+    startForeground(4031, notification());
+    foreground=true; idleSince=-1;
+  }
+
+  private boolean foregroundForPlay() {
+    try {
+      // Android 15+ grants audio focus only to a top app or a foreground
+      // service. SystemUI cold Play must promote BEFORE requesting focus.
+      startForegroundService(new Intent(this, PlaybackService.class).setAction("resume"));
+      ensureForeground(); session.setActive(true);
+      if (getSystemService(AudioManager.class).requestAudioFocus(focus)
+          == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true;
+      stopForeground(STOP_FOREGROUND_DETACH); foreground=false; stopSelf();
+    } catch (IllegalStateException | SecurityException unavailable) {
+      publish("Open Savi to resume playback");
+    }
+    return false;
+  }
+
+  private void stopPlayback(boolean dismiss) {
+    stopPlayback(dismiss, true);
+  }
+
+  private void stopPlayback(boolean dismiss, boolean stopService) {
+    if (dismiss && PlaybackCheckpoint.validIdentity(owner, episodeId)) {
+      resumePreferences().edit().remove(PlaybackResume.TRACK).commit();
+      notifyChildrenChanged(PlaybackResume.ROOT);
+    }
+    releasePlayer(); currentUri=null; restoredFromSystem=false;
+    queued=null; advancingQueued=false;
+    session.setActive(false);
+    stopForeground(STOP_FOREGROUND_REMOVE); foreground=false;
+    getSystemService(NotificationManager.class).cancel(4031);
+    // An account switch can immediately load another source. Do not queue a
+    // service destruction behind that new load; explicit dismissal still stops.
+    if (stopService) stopSelf();
+  }
   private final android.content.BroadcastReceiver noisy =
       new android.content.BroadcastReceiver() {
         @Override
@@ -139,7 +227,16 @@ public class PlaybackService extends Service {
           public void onPlay() {
             play();
           }
+          @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
+            PlaybackResume saved=resumable();
+            if (saved != null && saved.episodeId.equals(mediaId)) {
+              if (!owner.equals(saved.owner) || !episodeId.equals(mediaId)) releasePlayer();
+              play();
+            }
+          }
+          @Override public void onStop() { stopPlayback(true); }
         });
+    setSessionToken(session.getSessionToken());
     session.setActive(true);
     AudioAttributes attributes =
         new AudioAttributes.Builder()
@@ -154,7 +251,17 @@ public class PlaybackService extends Service {
                   if (change < 0) pause();
                 })
             .build();
-    startForeground(4031, notification());
+    // SystemUI binds at boot to browse recents. This must neither autoplay nor
+    // start a foreground service (background starts may be prohibited).
+    PlaybackResume saved=resumable();
+    if (saved != null) {
+      restoreMetadata(saved);
+      metadata();
+      session.setPlaybackState(new PlaybackState.Builder()
+          .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
+          .setState(PlaybackState.STATE_PAUSED, checkpoints().getLong(
+              PlaybackCheckpoint.key(owner, episodeId), 0), 0).build());
+    }
     timer.post(tick);
   }
 
@@ -204,7 +311,7 @@ public class PlaybackService extends Service {
   // Media-session notifications are exempt from POST_NOTIFICATIONS on Android13+.
   // https://developer.android.com/develop/ui/views/notifications/notification-permission#exemptions
   @android.annotation.SuppressLint("NotificationPermission")
-  private void updateNotification(){getSystemService(NotificationManager.class).notify(4031,notification());}
+  private void updateNotification(){if (player != null || foreground) getSystemService(NotificationManager.class).notify(4031,notification());}
   private PendingIntent command(int request,String action) {
     return PendingIntent.getService(this,request,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   }
@@ -221,6 +328,8 @@ public class PlaybackService extends Service {
   /** The lock screen names the show, and falls back to the catalog duration
    *  the library already knows when the engine cannot read one. */
   private void metadata() {
+    session.setSessionActivity(PendingIntent.getActivity(this, 1, openPlayerIntent(),
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
     long engine=player!=null&&ready?player.getDuration():C.TIME_UNSET;
     long duration=PlaybackDuration.milliseconds(engine,catalogDurationMs);
     MediaMetadata.Builder meta=new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
@@ -284,8 +393,16 @@ public class PlaybackService extends Service {
               saveCheckpoint(false);
               publish(null);
             }
+            if (player.isPlaying()) idleSince=-1;
+            else if (idleSince < 0) idleSince=SystemClock.elapsedRealtime();
+            else if (foreground && SystemClock.elapsedRealtime()-idleSince >= IDLE_TIMEOUT_MS) {
+              saveCheckpoint(true);
+              stopForeground(STOP_FOREGROUND_DETACH); foreground=false;
+              // Android may reclaim us now; the browser descriptor remains resumable.
+              stopSelf();
+            }
           }
-          timer.postDelayed(this, 50);
+          timer.postDelayed(this, player != null && player.isPlaying() ? 50 : 1000);
         }
       };
 
@@ -298,12 +415,14 @@ public class PlaybackService extends Service {
       return android.net.Uri.fromFile(AudioSandbox.resolve(getApplicationInfo().dataDir, path));
     }
     if (getPackageName().endsWith(".qa")
-        && "/qa-audio.m4a".equals(android.net.Uri.parse(raw).getPath()))
+        && ("/qa-audio.m4a".equals(android.net.Uri.parse(raw).getPath())
+            || "asset:///public/qa-audio.m4a".equals(raw)))
       return android.net.Uri.parse("asset:///public/qa-audio.m4a");
     throw new Exception();
   }
 
   private ExoPlayer prepare(android.net.Uri uri,long start,boolean autoPlay) {
+    currentUri=uri;
     final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
     player = candidate;
     candidate.setWakeMode(C.WAKE_MODE_LOCAL);
@@ -366,14 +485,28 @@ public class PlaybackService extends Service {
     metadata();updateNotification();
     getSystemService(AudioManager.class).requestAudioFocus(focus);
     prepare(next.uri,0,true);
+    saveResume();
   }
 
   public void load(PluginCall call) {
     try {
       String raw = call.getString("url"), next = call.getString("id");
       if (raw == null || next == null) throw new Exception();
+      String requestedOwner=call.getString("owner", "");
+      String requestedEpisode=call.getString("episodeId", "");
+      if (!requestedOwner.isEmpty() && !requestedOwner.equals(resumePreferences().getString(PlaybackResume.OWNER, "")))
+        { call.reject("Account changed"); return; }
+      // A notification can resume audio before the WebView exists. Adopt the
+      // live clock instead of resetting or pausing it when the app opens.
+      if (restoredFromSystem && player != null && owner.equals(requestedOwner)
+          && episodeId.equals(requestedEpisode)) {
+        adoptedResumePositionMs=player.getCurrentPosition();
+        id=next; restoredFromSystem=false; saveResume();
+        call.resolve(); publish(null); return;
+      }
       queued=null;advancingQueued=false;
       releasePlayer();
+      adoptedResumePositionMs=null;
       id = next;
       owner=call.getString("owner","");
       episodeId=call.getString("episodeId","");
@@ -385,6 +518,8 @@ public class PlaybackService extends Service {
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
       prepare(playbackUri(raw),start,false);
+      restoredFromSystem=false;
+      session.setActive(true);
       call.resolve();
     } catch (Exception e) {
       if (getPackageName().endsWith(".qa"))
@@ -398,9 +533,22 @@ public class PlaybackService extends Service {
   }
 
   private void play() {
-    if (player == null || !ready) return;
-    if (getSystemService(AudioManager.class).requestAudioFocus(focus)
-        != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
+    if (player == null) {
+      PlaybackResume saved=resumable();
+      if (saved == null) return;
+      try {
+        restoreMetadata(saved);
+        if (!foregroundForPlay()) return;
+        ended=false; endMs=-1; sleepDeadline=-1; restoredFromSystem=true;
+        prepare(playbackUri(saved.uri), checkpoints().getLong(PlaybackCheckpoint.key(owner, episodeId), 0), true);
+        metadata();
+      } catch (Exception unavailable) {
+        stopPlayback(false);
+      }
+      return;
+    }
+    if (!ready) return;
+    if (!foregroundForPlay()) return;
     if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(0);
     ended = false;
     player.setPlaybackSpeed(speed);
@@ -415,6 +563,15 @@ public class PlaybackService extends Service {
     if (player != null) player.pause();
     saveCheckpoint(true);
     publish(null);
+    // ExoPlayer's playback thread can acknowledge the final clock just after
+    // pause() returns. Keep the immediate durable save for process death, then
+    // checkpoint the settled clock without touching a replaced/resumed player.
+    ExoPlayer paused=player;
+    timer.postDelayed(() -> {
+      if (paused != null && player == paused && !paused.getPlayWhenReady()) {
+        saveCheckpoint(true); publish(null);
+      }
+    }, 200);
   }
 
   public void action(String action, PluginCall call) {
@@ -437,7 +594,7 @@ public class PlaybackService extends Service {
             if(Double.isFinite(value)&&value>=0)clean.add((long)value);
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
-          metadata();updateNotification();publish(null);
+          metadata();updateNotification();publish(null);saveResume();
           break;
         case "queue":
           String raw=call.getString("url","");
@@ -475,6 +632,7 @@ public class PlaybackService extends Service {
         case "rate":
           speed = call.getDouble("value", 1d).floatValue();
           if (player != null) player.setPlaybackSpeed(speed);
+          saveResume();
           break;
         case "boundary":
           endMs = call.getDouble("endMs", -1d).longValue();
@@ -485,9 +643,7 @@ public class PlaybackService extends Service {
           sleepDeadline = PlaybackDeadline.read(call.getData().opt("deadline"));
           break;
         case "stop":
-          releasePlayer();
-          stopForeground(STOP_FOREGROUND_REMOVE);
-          stopSelf();
+          stopPlayback(true);
           break;
       }
       call.resolve();
@@ -506,6 +662,7 @@ public class PlaybackService extends Service {
     data.put("ended", ended);
     data.put("ready", ready);
     data.put("episodeId", episodeId);
+    if (adoptedResumePositionMs != null) data.put("resumePositionMs", adoptedResumePositionMs);
     if (error != null) data.put("error", error);
     return data;
   }
@@ -533,7 +690,7 @@ public class PlaybackService extends Service {
                       ? PlaybackState.STATE_PLAYING
                       : PlaybackState.STATE_PAUSED,
                   player != null && ready ? player.getCurrentPosition() : 0,
-                  speed)
+                  playing ? speed : 0)
               .build());
     }
   }
@@ -553,6 +710,7 @@ public class PlaybackService extends Service {
   public int onStartCommand(Intent intent, int flags, int startId) {
     if(intent!=null) {
       String action=intent.getAction();
+      if (action == null || "resume".equals(action)) ensureForeground();
       if("pause".equals(action))pause();else if("play".equals(action))play();
       else if("next".equals(action))navigate(true);else if("previous".equals(action))navigate(false);
     }
@@ -570,8 +728,32 @@ public class PlaybackService extends Service {
     super.onDestroy();
   }
 
-  @Override
-  public IBinder onBind(Intent intent) {
-    return null;
+  @Override public BrowserRoot onGetRoot(String clientPackage, int clientUid, Bundle hints) {
+    // The manifest also restricts this exported service to media-control
+    // permission holders. Verify callers before exposing even episode titles.
+    if (clientUid != android.os.Process.myUid()
+        && getPackageManager().checkSignatures(clientUid, android.os.Process.SYSTEM_UID)
+            != PackageManager.SIGNATURE_MATCH) return null;
+    Bundle extras=new Bundle(); extras.putBoolean(BrowserRoot.EXTRA_RECENT, true);
+    return new BrowserRoot(PlaybackResume.ROOT, extras);
+  }
+
+  @Override public void onLoadChildren(String parentId, Result<java.util.List<MediaBrowser.MediaItem>> result) {
+    PlaybackResume saved=PlaybackResume.ROOT.equals(parentId) ? resumable() : null;
+    if (saved == null) { result.sendResult(java.util.Collections.emptyList()); return; }
+    MediaDescription.Builder description=new MediaDescription.Builder().setMediaId(saved.episodeId)
+        .setTitle(saved.title).setSubtitle(saved.artist);
+    if (!saved.artwork.isEmpty()) description.setIconUri(android.net.Uri.parse(saved.artwork));
+    result.sendResult(java.util.Collections.singletonList(new MediaBrowser.MediaItem(
+        description.build(), MediaBrowser.MediaItem.FLAG_PLAYABLE)));
+  }
+
+  @Override public void onTaskRemoved(Intent rootIntent) {
+    if (player == null || !player.getPlayWhenReady()) {
+      saveCheckpoint(true);
+      stopForeground(STOP_FOREGROUND_DETACH); foreground=false;
+      stopSelf();
+    }
+    super.onTaskRemoved(rootIntent);
   }
 }

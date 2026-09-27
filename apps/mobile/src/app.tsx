@@ -52,6 +52,7 @@ import {
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
+import { selectPlaybackAccount } from "./playbackAccount";
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
@@ -79,6 +80,12 @@ const auth =
         detectSessionInUrl: false,
       })
     : null;
+
+// Auth removal (including expiry) invalidates resumable controls even if the
+// player service is not alive. Do not tie this to an Activity cleanup effect.
+auth?.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") void selectPlaybackAccount("");
+});
 
 function AccountApp({
   owner,
@@ -139,7 +146,7 @@ function AccountApp({
   useEffect(() => {
     let live = true;
     setReady(false);
-    void selectAccountCache(owner)
+    void selectPlaybackAccount(owner).then(() => selectAccountCache(owner))
       .then(() => {
         if (live) setReady(true);
       })
@@ -164,7 +171,9 @@ function AccountApp({
       accountId={owner}
       mobile
       mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
-      onSignOut={signOut}
+      onSignOut={() => {
+        void selectPlaybackAccount("").then(signOut).catch(() => setError(true));
+      }}
       openExternal={(url) => void Browser.open({ url })}
     />
   </>);

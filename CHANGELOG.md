@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.78.0 — Android media resumption
+
+- Let Android discover and resume the last local episode after the player service exits, without opening the app first. Restore saved position and speed without automatic playback on boot.
+- Preserve resumable episodes across sleep-timer pauses; clear system resumption on explicit dismissal or sign-out, and keep temporary word previews out of the recent episode slot.
+- Adopt system-resumed audio when the app reopens without rewinding, and checkpoint the native clock again after a pause settles.
+- Let inactive foreground playback retire after ten minutes. Android controls media-card visibility; missing cached audio requires reopening the episode in Savi.
+
 ## 0.77.8 — Evidence-aware Reader colors
 
 - Keep grammar-only dictionary compounds such as ました neutral, and stop treating missing knowledge evidence as proof that a word is new.

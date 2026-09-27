@@ -27,6 +27,22 @@ vi.mock("@capacitor/core", () => ({
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
 
+it("uses the live system-resumed clock before dispatching loadedmetadata", async () => {
+  mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 4000 });
+  const audio = nativeAudio("file:///episode.m4a", {
+    keepAlive: true, resumeOwner: "account-a", resumeEpisodeId: "episode-4",
+  }) as any;
+  let checkpoint: number | null = null;
+  audio.addEventListener("loadedmetadata", () => { checkpoint=audio.resumeCheckpointMs(); });
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  mock.callback!({ id: audio.id, position: 6.125, duration: 60, playing: true,
+    ready: true, ended: false, resumePositionMs: 6125 });
+  expect(checkpoint).toBe(6125);
+  expect(audio.paused).toBe(false);
+  audio.dispose();
+});
+
 it("loads an account-scoped native checkpoint after a cold app start", async () => {
   mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 300_359 });
   const audio = nativeAudio("file:///episode.m4a", {

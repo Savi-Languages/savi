@@ -1,5 +1,47 @@
 # Native mobile acceptance
 
+## Android media resumption — 0.78.0 (September 27)
+
+Implemented on `codex/reader-playback-polish-077-integrated`. Production is not
+deployed and the physical Pixel was absent from `adb devices` throughout this
+verification. The normal and separate QA APKs both build successfully.
+
+On Android 16 `Savi_Mobile_Small_QA` (`emulator-5556`), six instrumentation
+scenarios pass: silent recent-media browsing, checkpoint playback/pause,
+WebView adoption without rewind, an actual one-second sleep deadline while
+backgrounded followed by deliberate resume, missing-file suppression, and
+normal-load/preview isolation plus explicit dismissal/account change. The
+runner also discovers a seventh two-phase test, skipped in the ordinary suite.
+That test was run separately in seed and restore phases with an actual emulator
+reboot between them: both phases passed, and the restored descriptor/position
+matched without an in-memory player.
+
+Android SystemUI independently discovered the browser service after reboot,
+retained a `resumption=true` entry, and displayed the paused recent-episode card
+in expanded Quick Settings. A real tap on its Play button (without opening Savi)
+created a foreground service and a native PLAYING session at 1.25x. Screenshots
+captured the resumable and playing cards. The small-screen emulator's existing
+720x1280/360dpi overrides were temporarily changed to 1080x2400/420dpi to inspect
+the entire expanded Quick Settings card, then restored. Synthetic audio was
+paused afterward; personal app data was not touched.
+
+All 98 mobile JavaScript tests, nine shared playback/preview/boundary regression
+tests, mobile TypeScript checks, Android JVM tests, and version consistency
+checks pass. The emulator adoption test initially exposed a 8–94ms difference
+between the immediate pause clock and ExoPlayer's settled clock; a guarded
+follow-up native checkpoint now captures the settled pause position.
+
+Not verified: the physical Pixel, an overnight/low-battery retention period,
+the actual ten-minute idle timeout, Bluetooth cold-start media buttons, or
+locked-phone sleep-timer expiry. Android controls card visibility; force-stop,
+explicit system dismissal, disabled media resumption, and evicted audio are not
+promised to retain a working card. Claude CLI critique was attempted but timed
+out without findings; direct source review and runtime checks were used instead.
+
+No server changes, database writes, production deployment, or PR merge were
+performed for this Android feature. Earlier uncommitted shared dictionary work
+was preserved separately and is not part of this feature's verification claim.
+
 ## Reader layout and knowledge cues — 0.77.8
 
 The normal 0.77.8 APK was installed in place on a physical Pixel 8, preserving
