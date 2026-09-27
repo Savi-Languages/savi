@@ -268,6 +268,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
+  if (path === "/v2/watch-review" && init?.method === "POST") {
+    const saved = { ...base, ...body, id: body.id ?? crypto.randomUUID() } as WatchReviewItem;
+    items = [...items.filter(item => item.id !== saved.id), saved];
+    localStorage.setItem("native-qa-items", JSON.stringify(items));
+    return respond(saved);
+  }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
