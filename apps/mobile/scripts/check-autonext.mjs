@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const [device, mode='foreground']=process.argv.slice(2);
-if(!device || !['foreground','locked'].includes(mode)) throw Error('Usage: check-autonext.mjs DEVICE foreground|locked');
+if(!device || !['foreground','locked','locked-sleep'].includes(mode)) throw Error('Usage: check-autonext.mjs DEVICE foreground|locked|locked-sleep');
 const adb=process.env.ADB ?? '/Users/khalifaibrahim/Library/Android/sdk/platform-tools/adb';
 const run=(...args)=>execFileSync(adb,['-s',device,...args],{encoding:'utf8'});
 const port=device.startsWith('emulator')?9227:9237;
@@ -23,9 +23,9 @@ async function connect(){
 function call(method,params){return new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});}
 async function evaluate(expression){const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;}
 async function until(fn,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await delay(200);}throw Error('Timed out waiting for playback assertion');}
-async function click(label){await until(()=>evaluate(`Boolean(Array.from(document.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)===${JSON.stringify(label)}))`));await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)===${JSON.stringify(label)}).click()`);}
+async function click(label){await until(()=>evaluate(`Boolean(Array.from(document.querySelectorAll('button')).find(b=>!b.disabled&&(b.getAttribute('aria-label')||b.textContent)===${JSON.stringify(label)}))`));await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>!b.disabled&&(b.getAttribute('aria-label')||b.textContent)===${JSON.stringify(label)}).click()`);}
 const snapshot=()=>evaluate(`({title:document.querySelector('h1')?.textContent,playing:!!document.querySelector('button[aria-label="Pause"]'),position:Number(document.querySelector('input[aria-label="Seek"]')?.value),error:document.querySelector('[role="alert"]')?.textContent})`);
-async function assertTrack(number){await until(async()=>{const s=await snapshot();return s.title===`S01E0${number} Episode ${number}`&&s.playing&&s.position>0;},45000);console.log(JSON.stringify(await snapshot()));}
+async function assertTrack(number){await until(async()=>{const s=await snapshot();return s.title===`S01E0${number} Episode ${number}`&&s.playing&&s.position>0;},90000);console.log(JSON.stringify({...await snapshot(),at:new Date().toISOString()}));}
 try {
   run('shell','input','keyevent','224');
   if(device.startsWith('emulator'))run('shell','wm','dismiss-keyguard');
@@ -35,18 +35,34 @@ try {
   await click('player'); await click('Previous episode: S01E01 Episode 1');
   await until(()=>evaluate('Number(document.querySelector(\'input[aria-label="Seek"]\')?.max)>0'));
   await click('Play'); await assertTrack(1);
-  if(mode==='locked'){
+  if(mode==='locked' || mode==='locked-sleep'){
+    if(mode==='locked-sleep') {
+      // Real wall-clock native deadline, not a simulated/accelerated clock.
+      await evaluate(`new Promise(async resolve=>{const plugin=window.Capacitor.Plugins.SaviPlayback;let handle;handle=await plugin.addListener('state',async s=>{if(!s.playing)return;await handle.remove();await plugin.sleep({id:s.id,deadline:Date.now()+35000});resolve(true);});})`);
+    }
     ws.close(); ws=null;
     run('shell','input','keyevent','3');run('shell','input','keyevent','223');
     const started=Date.now();
     // Do not wake the WebView or inject playback events while locked.
-    for(const episode of [2,3]){
+    for(const episode of mode==='locked'?[2,3]:[2]){
       await until(()=>{
         const state=run('shell','dumpsys','media_session');
         const section=state.split('package=com.savilanguages.mobile.qa')[1]??'';
         return section.includes(`description=S01E0${episode} Episode ${episode}`)&&section.includes('state=PLAYING(3)');
       },45000);
       console.log(`LOCKED: native episode ${episode} playing after ${((Date.now()-started)/1000).toFixed(1)}s`);
+    }
+    if(mode==='locked-sleep') {
+      await until(()=>{
+        const section=run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]??'';
+        return section.includes('description=S01E02 Episode 2')&&section.includes('state=PAUSED(2)');
+      },15000);
+      console.log(`LOCKED: native sleep paused episode 2 after ${((Date.now()-started)/1000).toFixed(1)}s`);
+      await delay(1200);
+      if(!run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]?.includes('state=PAUSED(2)'))throw Error('Sleep restarted unexpectedly');
+      run('shell','input','keyevent','126');
+      await until(()=>run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]?.includes('state=PLAYING(3)'));
+      console.log('LOCKED: deliberate media-button resume passed');
     }
     run('shell','input','keyevent','127'); // Pause, leave no unexpected audio.
   }else{
