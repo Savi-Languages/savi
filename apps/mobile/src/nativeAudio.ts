@@ -412,6 +412,9 @@ class NativeAudio extends EventTarget {
     this.sleepDeadline = epochMs;
     void player.sleep({ id: this.id, deadline: epochMs ?? -1 }).catch(() => {});
   }
+  retainedSleepDeadline(): number | null | undefined {
+    return this.options.keepAlive ? this.sleepDeadline : undefined;
+  }
   pause() {
     this.playIntent++;
     void player.pause({ id: this.id }).catch(() => {});

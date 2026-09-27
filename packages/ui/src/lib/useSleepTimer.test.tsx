@@ -16,6 +16,26 @@ function setup() {
 }
 
 describe("sleep timer", () => {
+  it("hands a retained native deadline to the successor view without clearing or extending it", () => {
+    const audio=document.createElement("audio");
+    let nativeDeadline: number|null=null;
+    const setSleepDeadline=vi.fn((value:number|null)=>{nativeDeadline=value;});
+    Object.assign(audio,{setSleepDeadline,retainedSleepDeadline:()=>nativeDeadline});
+    const pause=vi.spyOn(audio,"pause").mockImplementation(()=>{});
+    const ref={current:audio};
+    const first=renderHook(()=>useSleepTimer(ref));
+    act(()=>first.result.current.start(5));
+    act(()=>vi.advanceTimersByTime(60_000));
+    first.unmount();
+    expect(nativeDeadline).toBe(1_300_000);
+    const successor=renderHook(()=>useSleepTimer(ref));
+    expect(successor.result.current.active).toBe(true);
+    expect(successor.result.current.remainingSeconds).toBe(240);
+    act(()=>vi.advanceTimersByTime(240_000));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(nativeDeadline).toBeNull();
+    expect(successor.result.current.active).toBe(false);
+  });
   it("arms, replaces and clears native deadlines so the OS can pause while JS is suspended", () => {
     const { result, audio, unmount } = setup();
     const setSleepDeadline = vi.fn();
