@@ -30,7 +30,9 @@ try {
   await expect(mainPlay).toHaveAttribute('aria-label', 'Pause');
   await expect(mainPlay).toHaveAttribute('aria-label', 'Play', { timeout: 15000 });
   const before = Number(await seek.inputValue());
-  if (before < 2000) throw Error(`Sentence preview did not reach its boundary: ${before}`);
+  // The group spans 2,000–5,000 ms; the first cue ends at 3,300 ms.
+  // Stopping at the earlier tapped cue is a regression, not a passing replay.
+  if (before < 4900 || before > 5300) throw Error(`Sentence preview missed its complete group boundary: ${before}`);
   await dialog.getByRole('button', { name: 'Close 秩序', exact: true }).click();
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
