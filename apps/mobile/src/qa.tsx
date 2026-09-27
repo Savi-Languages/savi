@@ -923,16 +923,21 @@ function ImportPreviewSample() {
 }
 const sampleEpisodes=[1,2,3].map(number=>({id:`sample-synced-${number}`,title:`S01E0${number} Episode ${number}`,lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:`qa-only-${number}`,drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode));
 function PlayerSample(){
+ const [accountReady,setAccountReady]=useState(false);
+ useEffect(()=>{void import('./playbackAccount').then(m=>m.selectPlaybackAccount('dev:mobile-qa')).then(()=>setAccountReady(true));},[]);
  const [synthesis,setSynthesis]=useState(false);
  const [index,setIndex]=useState(1);
+ const [autoPlay,setAutoPlay]=useState(false);
  const episode=sampleEpisodes[index];
  const nextEpisode=index<sampleEpisodes.length-1?sampleEpisodes[index+1]:undefined;
+ if(!accountReady)return <p>Preparing isolated playback…</p>;
  return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
    key={episode.id}
    episode={episode}
    accountId="dev:mobile-qa"
    nextEpisode={nextEpisode}
-   onEnded={nextEpisode?()=>setIndex(index+1):undefined}
+   autoPlay={autoPlay}
+   onEnded={nextEpisode?()=>{setAutoPlay(true);setIndex(index+1);}:undefined}
    onBack={()=>location.reload()}
    onSynthesis={()=>setSynthesis(true)}
    episodeNavigation={{

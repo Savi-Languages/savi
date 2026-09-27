@@ -431,16 +431,18 @@ public class PlaybackService extends MediaBrowserService {
     candidate.addListener(new Player.Listener() {
       @Override public void onPlaybackStateChanged(int state) {
         if (player != candidate) return;
-        if (state == Player.STATE_ENDED && queued != null && !advancingQueued) {
-          advancingQueued=true;
-          timer.post(() -> advanceQueued(candidate));
-          return;
-        }
+        if (state == Player.STATE_ENDED && scheduleAdvance(candidate)) return;
         if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
           ready = true;
           metadata();
           if (state == Player.STATE_ENDED) {
-            ended = true;
+            // An expired timer/user pause must never become a JS autoplay
+            // signal, even when it races the final decoder callback.
+            if (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
+              sleepDeadline=-1;
+              candidate.pause();
+            }
+            ended = endMs >= 0 || candidate.getPlayWhenReady();
             saveCheckpoint(true);
           }
           publish(null);
@@ -474,10 +476,30 @@ public class PlaybackService extends MediaBrowserService {
     return candidate;
   }
 
+  private boolean canAdvance(ExoPlayer completed) {
+    return player == completed && completed != null && queued != null
+        && completed.getPlaybackState() == Player.STATE_ENDED
+        && completed.getPlayWhenReady() && endMs < 0
+        && (sleepDeadline < 0 || System.currentTimeMillis() < sleepDeadline);
+  }
+
+  private boolean scheduleAdvance(ExoPlayer completed) {
+    if (!canAdvance(completed)) return false;
+    if (!advancingQueued) {
+      advancingQueued=true;
+      timer.post(() -> advanceQueued(completed));
+    }
+    return true;
+  }
+
   private void advanceQueued(ExoPlayer completed) {
-    if(player!=completed||queued==null){advancingQueued=false;return;}
+    // Re-check intent on the posted turn: pause, a preview or a sleep deadline
+    // may have won after STATE_ENDED was received.
+    if(!canAdvance(completed)){advancingQueued=false;return;}
     QueuedTrack next=queued;queued=null;
+    long remainingSleepDeadline=sleepDeadline;
     releasePlayer();
+    sleepDeadline=remainingSleepDeadline;
     title=next.title;artist=next.artist;episodeId=next.episodeId;
     artworkUri=next.artworkUri;art=null;artUri="";
     catalogDurationMs=next.durationMs;lineStarts=next.lineStarts;
@@ -614,6 +636,9 @@ public class PlaybackService extends MediaBrowserService {
               playbackUri(raw),queuedTitle,queuedArtist,queuedEpisode,queuedArtwork,
               queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
               queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray());
+          // A slow download can finish after the decoder's one-shot ENDED
+          // callback. Resume the handoff only while play intent is still live.
+          scheduleAdvance(player);
           break;
         case "next":navigate(true);break;
         case "previous":navigate(false);break;

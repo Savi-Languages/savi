@@ -57,6 +57,7 @@ type PlaybackProps = AudioHTMLAttributes<HTMLAudioElement> & {
   resumeOwner?: string;
   resumeEpisodeId?: string;
   onTrackChange?(): void;
+  onNativeAdopt?(audio: HTMLAudioElement): void;
 };
 const NativeElement = forwardRef<
   HTMLAudioElement,
@@ -111,10 +112,13 @@ const NativeElement = forwardRef<
     // effect runs would leak its position and playing state into the new one.
     const nativeAudio = audio as HTMLAudioElement & { refresh?: () => Promise<void> };
     if (!requestedSrc || audio.src !== requestedSrc) return;
+    // Metadata may have arrived before this keyed view mounted. Tell it to
+    // adopt the clock without replaying an autoplay/restore seek from zero.
+    if (audio.readyState > 0) callbacks.current.onNativeAdopt?.(audio);
     // Pull once as well as listening for events. Android keeps playback alive
     // outside the WebView, so the `play` event can have happened before this
     // screen remounted. `refresh` emits the regular media events afterwards.
-    void nativeAudio.refresh?.();
+    void nativeAudio.refresh?.().catch(() => {});
     if (!audio.paused) {
       callbacks.current.onPlay?.({ currentTarget: audio, target: audio } as never);
       callbacks.current.onTimeUpdate?.({ currentTarget: audio, target: audio } as never);
@@ -144,7 +148,7 @@ export const PlaybackElement = forwardRef<
   HTMLAudioElement,
   PlaybackProps
 >(function PlaybackElement(props, ref) {
-  const { keepAlive, resumeOwner, resumeEpisodeId, onTrackChange, ...audioProps } = props;
+  const { keepAlive, resumeOwner, resumeEpisodeId, onTrackChange, onNativeAdopt, ...audioProps } = props;
   return factory ? (
     <NativeElement
       {...audioProps}
@@ -152,6 +156,7 @@ export const PlaybackElement = forwardRef<
       resumeOwner={resumeOwner}
       resumeEpisodeId={resumeEpisodeId}
       onTrackChange={onTrackChange}
+      onNativeAdopt={onNativeAdopt}
       ref={ref}
     />
   ) : (

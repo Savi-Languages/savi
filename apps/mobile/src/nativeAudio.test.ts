@@ -250,7 +250,9 @@ it("replaces an ended episode without stopping the foreground service between lo
   (audio as any).dispose();
 });
 it("adopts a successor advanced by the native service while the WebView was frozen", async () => {
-  const audio = nativeAudio("file:///first.m4a") as any;
+  const audio = nativeAudio("file:///first.m4a", {
+    keepAlive: true, resumeOwner: "account-a", resumeEpisodeId: "episode-1",
+  }) as any;
   audio.setMediaInfo({ title: "Episode 1", episodeId: "episode-1", lineStartsMs: [] });
   audio.load();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -296,6 +298,14 @@ it("adopts a successor advanced by the native service while the WebView was froz
   expect(changedAt).toBe(1);
   expect(audio.src).toBe("file:///second.m4a");
   expect(audio.currentTime).toBe(1);
+  // The keyed React view now adopts the successor. This must not invalidate
+  // the source, restart it at zero, or leave it paused waiting for metadata.
+  audio.setResumeIdentity("account-a", "episode-2");
+  expect(audio.src).toBe("file:///second.m4a");
+  expect(audio.paused).toBe(false);
+  expect(mock.load).toHaveBeenCalledTimes(1);
+  audio.setResumeIdentity("account-b", "episode-2");
+  expect(audio.src).toBe("");
   audio.dispose();
 });
 it("cannot start a pending load after the view has unmounted", async () => {

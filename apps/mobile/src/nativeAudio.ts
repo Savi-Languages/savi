@@ -165,6 +165,10 @@ class NativeAudio extends EventTarget {
       this.src = this.queued.src;
       this.materialized = this.queued.source;
       this.mediaInfo = this.queued.info;
+      // The successor already belongs to this account and is owned by native
+      // playback. The keyed React view must adopt it, not invalidate/reload it.
+      this.options.resumeEpisodeId = s.episodeId;
+      this.loadedCheckpointMs = null;
       this.queued = null;
       void previous?.dispose();
       adoptedTrack = true;

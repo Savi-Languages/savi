@@ -84,6 +84,78 @@ public class PlaybackResumptionTest {
     };
   }
 
+  private void queueSuccessor() {
+    main(() -> PlaybackService.instance.action("queue", call("queue", new JSObject()
+        .put("url", "asset:///public/qa-audio.m4a").put("title", "Next episode")
+        .put("episodeId", "qa-next").put("durationMs", 30260))));
+  }
+  private String savedEpisode() {
+    PlaybackResume saved=PlaybackResume.decode(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0)
+        .getString(PlaybackResume.TRACK, ""), "qa-resume-owner");
+    return saved==null?"":saved.episodeId;
+  }
+  private JSObject nativeState() {
+    java.util.concurrent.atomic.AtomicReference<JSObject> state=new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> PlaybackService.instance.status(new PluginCall(null,"SaviPlayback","test","status",new JSObject()) {
+      @Override public void resolve(JSObject value) { state.set(value); }
+    }));
+    return state.get();
+  }
+
+  @Test public void lateQueueContinuesAnEpisodeThatAlreadyEnded() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    controller.getTransportControls().seekTo(29900);
+    waitFor("Completed", () -> nativeState().optBoolean("ended"));
+    queueSuccessor();
+    waitFor("Late successor must play", () -> savedEpisode().equals("qa-next")
+        && controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+  }
+
+  @Test public void sleepDeadlineSurvivesAutomaticEpisodeTransition() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    queueSuccessor();
+    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", System.currentTimeMillis()+2500))));
+    controller.getTransportControls().seekTo(29900);
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    waitFor("Successor starts", () -> savedEpisode().equals("qa-next")
+        && controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    waitFor("Original sleep deadline stops successor", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    Thread.sleep(500);
+    assertEquals(PlaybackState.STATE_PAUSED, controller.getPlaybackState().getState());
+    assertTrue(controller.getPlaybackState().getPosition()<3500);
+  }
+
+  @Test public void lateQueueDoesNotOverrideExplicitPause() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    controller.getTransportControls().seekTo(29900);
+    waitFor("Completed", () -> nativeState().optBoolean("ended"));
+    controller.getTransportControls().pause();
+    Thread.sleep(200);
+    queueSuccessor();
+    Thread.sleep(700);
+    assertEquals("qa-episode-8", savedEpisode());
+    assertFalse(nativeState().optBoolean("playing"));
+  }
+
+  @Test public void sentencePreviewAtFileEndDoesNotAdvance() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    queueSuccessor();
+    main(() -> PlaybackService.instance.action("boundary", call("boundary", new JSObject().put("endMs", 31000))));
+    controller.getTransportControls().seekTo(29900);
+    waitFor("Preview completed", () -> nativeState().optBoolean("ended"));
+    Thread.sleep(500);
+    assertEquals("qa-episode-8", savedEpisode());
+    assertFalse(nativeState().optBoolean("playing"));
+  }
+
   @Test public void browseIsSilentAndPlayRestoresCheckpoint() throws Exception {
     seed(); connect();
     assertEquals(1, children.size());

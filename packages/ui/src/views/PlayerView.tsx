@@ -7,6 +7,7 @@ import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { prepareSuccessor } from "../lib/prepareSuccessor";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
@@ -734,29 +735,22 @@ export default function PlayerView({
 
   useEffect(() => {
     if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
-    let cancelled = false;
-    let revoke: (() => void) | undefined;
-    void resolveAudioUrl(nextEpisode)
-      .then(async (resolved) => {
-        revoke = resolved.revoke;
-        if (cancelled) return;
-        await setNextPlayback(audioRef.current, resolved.url, {
+    return prepareSuccessor(
+      () => resolveAudioUrl(nextEpisode),
+      async (url) => {
+        await setNextPlayback(audioRef.current, url, {
           title: nextEpisode.title,
           artist: nextEpisode.show || undefined,
           durationMs: nextEpisode.durationMs,
           lineStartsMs: [],
           episodeId: nextEpisode.id,
         });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
+      },
+      (error: unknown) => {
         const detail = error instanceof Error ? error.message : String(error);
         setError(`Couldn't prepare continuous playback — ${detail}`);
-      });
-    return () => {
-      cancelled = true;
-      revoke?.();
-    };
+      },
+    );
   }, [audioSrc, nextEpisode?.id, nextEpisode?.source, nextEpisode?.drive?.audioRevision]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
@@ -1145,6 +1139,18 @@ export default function PlayerView({
           setDurationMs(seconds * 1000);
           updatePositionState();
         }
+      }}
+      onNativeAdopt={(audio) => {
+        // Native already crossed the episode boundary (or retained this
+        // recording while its view was away). Never restart a playing track,
+        // or override a sleep/user pause that happened before React caught up.
+        restoredRef.current = true;
+        restoredTargetRef.current = null;
+        checkpointReadyRef.current = true;
+        autoStartedRef.current = true;
+        setDurationMs(playbackDisplayDurationMs(audio.duration * 1000, episode.durationMs, transcriptDurationMs));
+        setCurrentMs(audio.currentTime * 1000);
+        updatePositionState();
       }}
     />
   );
