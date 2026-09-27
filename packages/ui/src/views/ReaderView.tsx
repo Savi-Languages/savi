@@ -1164,7 +1164,6 @@ export function ReaderSession({
           player={controller.current}
           repository={repository}
           preferences={prefs}
-          showEnglishSubtitle={showEnglishSubtitle}
           onPreferences={preferences}
           onClose={() => {
             setSelection(null);
@@ -1219,8 +1218,20 @@ export function ReaderSession({
               <span>
                 Show English translations
                 <small>
-                  Below each passage and in the word dialog for this episode
+                  Below each passage for this episode
                 </small>
+              </span>
+            </label>
+            <label>
+              <input
+                aria-label="Sentence translation in word dialogs"
+                type="checkbox"
+                checked={prefs.sentenceTranslation}
+                onChange={(e) => preferences({ sentenceTranslation: e.target.checked })}
+              />
+              <span>
+                Sentence translation in word dialogs
+                <small>Show the full sentence in English in Reading and Re-listen</small>
               </span>
             </label>
             <label>

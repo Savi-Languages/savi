@@ -31,7 +31,6 @@ export default function WordStudyDialog({
   player,
   repository,
   preferences,
-  showEnglishSubtitle,
   onPreferences,
   onClose,
   onSaved,
@@ -41,7 +40,6 @@ export default function WordStudyDialog({
 }: {
   repository: ReadingRepository;
   preferences: ReadingPreferences;
-  showEnglishSubtitle: boolean;
   onPreferences: (patch: Partial<ReadingPreferences>) => void;
   doc: ReadingRecord["document"];
   selection: { index: number; token?: ReadingToken };
@@ -56,6 +54,7 @@ export default function WordStudyDialog({
   onSaved: (message: string) => void;
   onMarkedKnown: (lemma: string) => void;
 }) {
+  const showEnglishSubtitle = preferences.sentenceTranslation;
   const { index, token } = selection,
     sentence = doc.sentences[index],
     item = useMemo(

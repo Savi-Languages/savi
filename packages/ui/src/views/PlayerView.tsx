@@ -1440,6 +1440,19 @@ export default function PlayerView({
                     </button>
                   </div>
                 )}
+                <label className="player-setting-toggle">
+                  <span>
+                    <strong>Sentence translation in word dialogs</strong>
+                    <small>Show the full sentence in English in Reading and Re-listen.</small>
+                  </span>
+                  <input
+                    aria-label="Sentence translation in word dialogs"
+                    role="switch"
+                    type="checkbox"
+                    checked={studyPreferences.preferences.sentenceTranslation}
+                    onChange={(event) => studyPreferences.update({ sentenceTranslation: event.target.checked })}
+                  />
+                </label>
                 {studyError && <p className="player-settings-note" role="status">{studyError} <button className="linklike" onClick={() => setStudyRevision((n) => n + 1)}>Retry word tools</button></p>}
               </section>
 
@@ -1475,7 +1488,6 @@ export default function PlayerView({
           repository={studyRepository}
           preferences={studyPreferences.preferences}
           onPreferences={studyPreferences.update}
-          showEnglishSubtitle={showTranslations}
           createItem={(doc, index, token) => episodeWordReviewItem(episode, doc, index, token)}
           player={audioSrc ? { clip: (startMs, endMs) => playSentencePreview({ ...definition.line, startMs, endMs }) } : null}
           loadAudio={async () => {
