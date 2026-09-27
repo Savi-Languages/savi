@@ -2,7 +2,7 @@
 // Usage: node apps/web/e2e/native-word-study.mjs http://127.0.0.1:9227 /tmp/qa-output
 import { chromium, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-const [endpoint, output] = process.argv.slice(2);
+const [endpoint, output, screenshotMode] = process.argv.slice(2);
 if (!endpoint || !output) throw Error('Supply a forwarded QA CDP endpoint and screenshot directory.');
 mkdirSync(output, { recursive: true });
 const browser = await chromium.connectOverCDP(endpoint);
@@ -23,7 +23,7 @@ try {
   await dialog.getByRole('button', { name: 'Learn this word', exact: true }).click();
   await expect(dialog.getByText('Added to Savi review.', { exact: true })).toBeVisible();
   console.log('PASS: real shared Save and Learn actions');
-  await page.screenshot({ path: `${output}/relisten-dictionary.png` });
+  if (screenshotMode !== '--no-screenshots') await page.screenshot({ path: `${output}/relisten-dictionary.png` });
   await dialog.getByRole('button', { name: 'Play sentence', exact: true }).click();
   const mainPlay = page.locator('.controls .play-btn');
   const seek = page.locator('.controls input[aria-label="Seek"]');
@@ -45,13 +45,21 @@ try {
   await word.click();
   await dialog.getByText('Export to Anki', { exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: 'Original sentence audio on the back' })).toBeChecked();
-  await page.screenshot({ path: `${output}/relisten-anki-options.png` });
+  if (screenshotMode !== '--no-screenshots') await page.screenshot({ path: `${output}/relisten-anki-options.png` });
+  const previousExports = await page.evaluate(async () => {
+    const r = await window.Capacitor.nativePromise('Filesystem', 'readdir', { directory: 'CACHE', path: 'exports' }).catch(() => ({ files: [] }));
+    return r.files.map(file => file.name);
+  });
   await dialog.getByRole('button', { name: 'Create Anki deck file', exact: true }).click();
   // Native chooser verification is performed with ADB/Maestro after this script;
   // an export error stays in the dialog and makes this assertion fail.
-  await expect.poll(async () => page.evaluate(async () => {
+  await expect.poll(async () => page.evaluate(async (previous) => {
     const r = await window.Capacitor.nativePromise('Filesystem', 'readdir', { directory: 'CACHE', path: 'exports' }).catch(() => ({ files: [] }));
-    return r.files.length;
-  }), { timeout: 30000 }).toBeGreaterThan(0);
+    for (const file of r.files.filter(file => !previous.includes(file.name))) {
+      const result = await window.Capacitor.nativePromise('Filesystem', 'stat', { directory: 'CACHE', path: `exports/${file.name}/Savi-card.apkg` }).catch(() => null);
+      if (result?.size > 0) return true;
+    }
+    return false;
+  }, previousExports), { timeout: 30000 }).toBe(true);
   console.log('PASS: original-audio Anki package generated in the native export cache');
 } finally { await browser.close(); }

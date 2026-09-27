@@ -76,6 +76,13 @@ export function blocksPlayerShortcut(target: EventTarget | null) {
   ));
 }
 
+export function playPlayerSentence(preview: SentencePreview, boundary: SubtitlePlaybackBoundary, startMs: number, endMs: number) {
+  // Replay owns the grouped sentence boundary now. A delayed native clock
+  // from before its seek must not trigger the earlier tap-to-define stop.
+  boundary.clear(preview.audio);
+  return preview.play(startMs, endMs);
+}
+
 function storedSpeed(): number {
   try {
     const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
@@ -691,7 +698,7 @@ export default function PlayerView({
       setCurrentMs(line.startMs);
       setActiveIndex(position);
       requestAnimationFrame(() => scrollToLine(position));
-      return preview.play(line.startMs, line.endMs).catch((e: unknown) => {
+      return playPlayerSentence(preview, subtitleBoundaryRef.current, line.startMs, line.endMs).catch((e: unknown) => {
         const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
         setError(`Playback failed — ${detail}`);
         throw e;
