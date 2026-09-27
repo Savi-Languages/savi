@@ -134,6 +134,10 @@ const netflixFixtureKey = (await identitySettingKey(netflixFixtureSource)).split
 const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
+  if (path === "/qa-audio.m4a") {
+    const local = (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch;
+    return local.call(globalThis, input, init);
+  }
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
   if(path==='/v2/watch-review/knowledge'){
     if(init?.method==='PUT'){qaAnkiSnapshot=body;return respond({saved:true});}
@@ -366,7 +370,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => path.endsWith("/" + i.id));
+    const old = items.find((i) => decodeURIComponent(path).endsWith("/" + i.id));
     if (old) {
       const updated = {
         ...old,

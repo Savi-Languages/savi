@@ -26,3 +26,7 @@ appId: com.savilanguages.mobile.qa
 - tapOn: "Play"
 - assertVisible: "Pause"
 - tapOn: "Pause"
+- tapOn: "(?s).*秩序.*"
+- tapOn: "Already know this word"
+- assertVisible: "Marked known in your Savi vocabulary."
+- takeScreenshot: relisten-word-marked-known
