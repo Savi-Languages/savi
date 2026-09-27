@@ -24,7 +24,8 @@
 - Regular installed Mac app restored the existing signed-in session and showed Re-listen instead of the stuck settings error.
 - The first recovery-only build exposed the second blocker as a generic Google rate limit. Source inspection found character-based metadata truncation and all HTTP 403 responses classified as rate limits.
 - The first pending Japanese-titled recording's `saviEpisodeId` key-plus-value was 162 UTF-8 bytes; another was 209. [Google's documented limit is 124 UTF-8 bytes including the key](https://developers.google.com/workspace/drive/api/guides/properties). Display fields now truncate by complete code points; durable identities fail safely rather than being truncated into collisions.
-- With the complete fix installed, Settings showed `Syncing…` and live Drive reads confirmed complete episodes increased from 71 to 73, including the previously blocked recording and Grand Maison Tokyo episode 2. Episode 1's existing cloud copy was also updated.
+- With the complete fix installed, the upload batch finished and Settings confirmed `Library synced to your Drive`. Live Drive reads confirmed complete audio-plus-sidecar episodes increased from **71 to 84**, with no partial pairs. Newly uploaded/updated recordings include Grand Maison Tokyo episodes 1–11, Tagusari episodes 9–10, the previously blocked MrFuji recording, COTEN RADIO and GATE24. This verifies cloud availability, not that every recording covers a complete watched episode.
+- Re-listen was left open and visibly showed Grand Maison Tokyo with 11 episodes. The sync completion message correctly retained one local episode whose disabled-take preference lives only on this computer; no cleanup was forced.
 
 ## Boundaries
 
