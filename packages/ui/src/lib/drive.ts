@@ -62,8 +62,9 @@ export class DriveError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly reason?: string,
   ) {
-    super(message);
+    super(reason ? `${message} (${reason})` : message);
     this.name = "DriveError";
   }
   /** The Drive access token was rejected — the caller should re-mint. */
@@ -72,8 +73,21 @@ export class DriveError extends Error {
   }
   /** Google rate limit — back off (403 userRateLimitExceeded / 429). */
   get rateLimited(): boolean {
-    return this.status === 429 || this.status === 403;
+    return this.status === 429 || (this.status === 403 &&
+      (this.reason === "rateLimitExceeded" || this.reason === "userRateLimitExceeded"));
   }
+}
+
+async function responseError(res: Response, operation: string): Promise<DriveError> {
+  let reason: string | undefined;
+  try {
+    const body = await res.json();
+    const code: unknown = body?.error?.errors?.[0]?.reason;
+    // Preserve the diagnostic code, not Google's message (which may contain
+    // private filenames). Unknown/non-JSON errors still retain their status.
+    if (typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code)) reason = code;
+  } catch { /* non-JSON error */ }
+  return new DriveError(res.status, `Drive ${operation} ${res.status}`, reason);
 }
 
 export interface DriveClientOptions {
@@ -148,7 +162,7 @@ export class DriveClient {
 
   private async json<T>(url: string, init: RequestInit): Promise<T> {
     const res = await this.driveFetch(url, init);
-    if (!res.ok) throw new DriveError(res.status, `Drive ${init.method ?? "GET"} ${res.status}`);
+    if (!res.ok) throw await responseError(res, init.method ?? "GET");
     return (await res.json()) as T;
   }
 
@@ -247,7 +261,7 @@ export class DriveClient {
       headers: { "content-type": "application/json; charset=UTF-8" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive resumable init ${res.status}`);
+    if (!res.ok) throw await responseError(res, "resumable init");
     const location = res.headers.get("location");
     if (!location) throw new DriveError(res.status, "Drive resumable init returned no session URL");
     return location;
@@ -264,7 +278,7 @@ export class DriveClient {
       headers: { "content-type": mimeType },
       body: body as BodyInit,
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive upload ${res.status}`);
+    if (!res.ok) throw await responseError(res, "upload");
     const meta = (await res.json()) as DriveFile;
     return { ...meta, size: meta.size !== undefined ? Number(meta.size) : undefined };
   }
@@ -293,7 +307,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+    if (!res.ok) throw await responseError(res, "metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
@@ -302,7 +316,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ trashed: true }),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
+    if (!res.ok) throw await responseError(res, "trash");
   }
 
   /** Is the vault folder still present (not trashed)? A trashed vault hides the
@@ -313,7 +327,7 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok) throw await responseError(res, "folder check");
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

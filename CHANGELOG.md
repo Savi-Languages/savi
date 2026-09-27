@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.78.1 — Recover stalled settings and sync
+
+- Retry failed account-settings loads automatically with capped backoff and on reconnect, focus, or credential refresh. Reload sync preferences before retrying consent verification so a failed boot does not leave uploads disabled.
+- Keep consent required until a valid response arrives, cancel recovery on account changes/sign-out, and leave accepted playback sessions mounted during token refresh.
+- Replace the unstyled settings-error line with a compact recovery card, visible retry/sign-out buttons, and a clear explanation that sync is paused while local recordings remain on the device.
+- Fit Japanese display metadata within Drive's UTF-8 key-plus-value limit, distinguish permanent Drive failures from real rate limits, and continue syncing other recordings when one fails.
+
 ## 0.78.0 — Android media resumption
 
 - Let Android discover and resume the last local episode after the player service exits, without opening the app first. Restore saved position and speed without automatic playback on boot.

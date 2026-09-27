@@ -19,6 +19,7 @@ import {
   api,
   bytesToBase64,
   drive as driveSingleton,
+  DriveError,
   getAudioSync,
   openEpisodeIds,
   setDriveSyncStatus,
@@ -214,10 +215,18 @@ function bytesPath(id: string, kind: SyncFileKind): string {
   }
 }
 
-function truncate(s: string, maxBytes: number): string {
-  // appProperties values are byte-capped; keep it simple (chars ≈ bytes for the
-  // Latin metadata we stamp, and Drive tolerates a little slack).
-  return s.length > maxBytes ? s.slice(0, maxBytes) : s;
+function propertyValue(key: string, value: string): string {
+  // Drive caps the UTF-8 KEY + VALUE, not JavaScript's UTF-16 character count.
+  const encoder = new TextEncoder();
+  let remaining = 124 - encoder.encode(key).length;
+  let result = "";
+  for (const character of value) {
+    const size = encoder.encode(character).length;
+    if (size > remaining) break;
+    result += character;
+    remaining -= size;
+  }
+  return result;
 }
 
 /** One index key per (episode identity, artifact kind). */
@@ -493,6 +502,9 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         break; // abort the cycle; resume next tick after backoff
       }
       result.failed += 1;
+      result.note ??= e instanceof DriveError
+        ? `A recording could not sync: ${e.message}. Its local files were kept.`
+        : "A recording could not sync. Its local files were kept; other recordings will still be tried.";
     }
   }
 
@@ -524,20 +536,26 @@ function appProps(
   const props: SaviAppProperties = {
     saviV: "1",
     saviType: kind,
-    saviCaptureId: truncate(captureId, 120),
-    saviEpisodeId: truncate(manifest.episodeId, 120),
+    saviCaptureId: captureId,
+    saviEpisodeId: propertyValue("saviEpisodeId", manifest.episodeId),
     saviLang: lang,
   };
   const title = manifest.title ?? episode.title;
-  if (title) props.saviTitle = truncate(title, 100);
+  if (propertyValue("saviCaptureId", captureId) !== captureId) {
+    throw new Error("Capture identity exceeds Drive metadata capacity");
+  }
+  if (title) props.saviTitle = propertyValue("saviTitle", title);
   if (kind === "subtitles" && manifest.subtitlesFormat) props.saviFmt = manifest.subtitlesFormat;
   if (kind === "audio") {
     props.saviDurationMs = String(episode.durationMs);
     props.saviLineCount = String(episode.lineCount);
     // Show identity (audio is the file the library listing reads): keeps
     // Drive rows grouped with their show across display-language renames.
-    if (episode.show) props.saviShow = truncate(episode.show, 100);
-    if (episode.showId) props.saviShowId = truncate(episode.showId, 120);
+    if (episode.show) props.saviShow = propertyValue("saviShow", episode.show);
+    if (episode.showId) {
+      if (propertyValue("saviShowId", episode.showId) !== episode.showId) throw new Error("Show identity exceeds Drive metadata capacity");
+      props.saviShowId = episode.showId;
+    }
   }
   return props;
 }

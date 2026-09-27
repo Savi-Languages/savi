@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DriveClient,
+  DriveError,
   escapeQueryValue,
   vaultSegments,
   type MintedToken,
@@ -47,6 +48,21 @@ function jsonRes(body: unknown, status = 200, headers: Record<string, string> = 
 const freshToken = (): MintedToken => ({
   accessToken: "tok-1",
   expiresAtMs: Date.now() + 3600_000,
+});
+
+it("preserves Drive error reasons and only backs off actual rate limits", async () => {
+  for (const reason of ["userRateLimitExceeded", "rateLimitExceeded", "storageQuotaExceeded", "insufficientFilePermissions", "appPropertiesLimitExceeded"]) {
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn: scriptedFetch([
+      () => jsonRes({ error: { message: "Private file name must not leak", errors: [{ reason }] } }, 403),
+    ]).fetchFn });
+    const error = await drive.listSaviFiles().catch(e => e);
+    expect(error).toBeInstanceOf(DriveError);
+    expect(error.reason).toBe(reason);
+    expect(error.rateLimited).toBe(["userRateLimitExceeded", "rateLimitExceeded"].includes(reason));
+    expect(error.message).not.toContain("Private file");
+  }
+  expect(new DriveError(429, "busy").rateLimited).toBe(true);
+  expect(new DriveError(403, "forbidden").rateLimited).toBe(false);
 });
 
 describe("query helpers", () => {
