@@ -384,7 +384,9 @@ public class PlaybackService extends MediaBrowserService {
               pause();
             }
             if (endMs >= 0 && player.isPlaying() && player.getCurrentPosition() >= endMs) {
-              ended = true;
+              // A sentence boundary is a pause, not EOF. Repeated state events
+              // must never make the WebView's next Play seek to episode zero.
+              ended = false;
               player.pause();
             }
             // Paused positions do not change. Keep the native deadline check,

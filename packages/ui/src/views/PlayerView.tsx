@@ -12,7 +12,7 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { api, drainSoon, positions, queue } from "../lib/instances";
+import { api, daemonApi, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
@@ -30,7 +30,9 @@ import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
-import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import { episodeWordStudy, episodeWordReviewItem } from "../lib/episodeWordStudy";
+import { useReadingPreferences } from "../lib/readingPreferences";
+import WordStudyDialog from "./WordStudyDialog";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import { SentencePreview } from "../lib/sentencePreview";
 import {
@@ -44,14 +46,11 @@ import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
   AnnotatedToken,
-  DictEntry,
-  DictResponse,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
 
 import { studyEpisode } from "../lib/episodeStudy";
-import { studyApi } from "../lib/studyApi";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -73,7 +72,7 @@ type TranslationState =
 
 export function blocksPlayerShortcut(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest(
-    '.sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+    '[role="dialog"], dialog, .sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
   ));
 }
 
@@ -192,17 +191,11 @@ export default function PlayerView({
   const [translations, setTranslations] = useState<ReadonlyMap<string, TranslationState>>(
     new Map(),
   );
-  // Tap-to-define popup: the looked-up term + its dictionary entries.
-  const [definition, setDefinition] = useState<{
-    term: string;
-    line: SidecarLine;
-    sentence: SidecarLine;
-    loading: boolean;
-    entries: DictEntry[];
-    metadata?: DictResponse["metadata"];
-    offline?: boolean;
-    error?:boolean;
-  } | null>(null);
+  const [definition, setDefinition] = useState<(ReturnType<typeof episodeWordStudy> & { line: SidecarLine }) | null>(null);
+  const [studyNotice, setStudyNotice] = useState("");
+  const [knownLemmas, setKnownLemmas] = useState<ReadonlySet<string>>(new Set());
+  const studyRepository = useMemo(() => new ReadingRepository(), [accountId]);
+  const studyPreferences = useReadingPreferences(studyRepository.scope);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
@@ -288,8 +281,8 @@ export default function PlayerView({
   translationsRef.current = translations;
   const translationRevisionRef = useRef(0);
   const translationCache = useMemo(
-    () => new ReadingStudyCache(new ReadingRepository()),
-    [],
+    () => new ReadingStudyCache(studyRepository),
+    [studyRepository],
   );
   const translationLoader = useMemo(
     () =>
@@ -687,7 +680,7 @@ export default function PlayerView({
   const playSentencePreview = useCallback(
     (line: SidecarLine) => {
       const audio = audioRef.current;
-      if (!audio) return;
+      if (!audio) return Promise.reject(Error("Audio is not ready yet."));
       let preview = sentencePreviewRef.current;
       if (!preview || preview.audio !== audio) {
         preview?.cancel();
@@ -698,9 +691,10 @@ export default function PlayerView({
       setCurrentMs(line.startMs);
       setActiveIndex(position);
       requestAnimationFrame(() => scrollToLine(position));
-      void preview.play(line.startMs, line.endMs).catch((e: unknown) => {
+      return preview.play(line.startMs, line.endMs).catch((e: unknown) => {
         const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
         setError(`Playback failed — ${detail}`);
+        throw e;
       });
     },
     [scrollToLine],
@@ -820,47 +814,22 @@ export default function PlayerView({
     setDefinition(null);
   };
 
-  // Tap a content word → look up its definition (the lemma, or the surface for
-  // function words) and open the popup.
-  const define = (
-    token: AnnotatedToken,
-    line: SidecarLine,
-    group: TranscriptGroup,
-  ) => {
-    if (!(episode.lang ?? sidecar?.lang)) {
+  const define = (tokenIndex: number, line: SidecarLine, group: TranscriptGroup) => {
+    if (!sidecar) return;
+    let study: ReturnType<typeof episodeWordStudy>;
+    try {
+      study = episodeWordStudy(episode, sourceLang, sidecar.lines, group, annotated, line.index, tokenIndex);
+    } catch (error) {
+      setStudyNotice(error instanceof Error ? error.message : "Tap the word again.");
       return;
     }
-    const term = token.lemma ?? token.text;
-    const lang = episode.lang ?? sidecar!.lang;
     const audio = audioRef.current;
     if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
-    const sentence = {
-      ...line,
-      text: transcriptGroupText(group.lines),
-      startMs: group.startMs,
-      endMs: group.endMs,
-    };
-    setDefinition({ term, line, sentence, loading: true, entries: [] });
-    ensureTranslation(sentence.text);
-    void (async () => {
-      // Match Reading's useful offline-first behavior. The local JMdict pack
-      // makes familiar Japanese definitions work on a train or weak network;
-      // the cloud response then refreshes it when available.
-      const offline = await offlineReadingDictionary.lookup(lang, term).catch(() => null);
-      if (offline?.entries.length) {
-        setDefinition((current) => current?.term === term && current.line.index === line.index
-          ? { ...current, loading: false, entries: offline.entries, metadata: offline.metadata, offline: true }
-          : current);
-      }
-      const response = await studyApi().getDict(lang, term);
-      setDefinition((current) => current?.term === term && current.line.index === line.index
-        ? { ...current, loading: false, entries: response.entries, metadata: response.metadata, offline: false }
-        : current);
-    })().catch(() =>
-      setDefinition((current) => current?.term === term && current.line.index === line.index
-        ? { ...current, loading: false, error: current.entries.length === 0 }
-        : current),
-    );
+    setStudyNotice("");
+    setDefinition({
+      ...study,
+      line,
+    });
   };
 
   // Render a line as plain text, or — when the daemon annotated it — as
@@ -870,7 +839,7 @@ export default function PlayerView({
     const tokens = annotated.get(line.index);
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
-      const cls = wordColor ? wordClass(t) : undefined;
+      const cls = wordColor ? wordClass(t.lemma && knownLemmas.has(t.lemma) ? { ...t, bucket: "known" } : t) : undefined;
       const surface = t.parts?.length ? t.parts.map((part, index) =>
         <span key={index} className={part.lemma && targetLemmas.has(part.lemma) ? "tok target" : undefined}>{part.text}</span>
       ) : t.text;
@@ -889,7 +858,7 @@ export default function PlayerView({
             key={i}
             type="button"
             className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
-            onClick={() => define(t, line, group)}
+            onClick={() => define(i, line, group)}
           >
             {body}
           </button>
@@ -1484,89 +1453,37 @@ export default function PlayerView({
         </>
       )}
 
+      {studyNotice && <div role="status" className="reading-notice">{studyNotice}
+        <button aria-label="Dismiss message" onClick={() => setStudyNotice("")}>×</button>
+      </div>}
       {definition && (
-        <div className="def-backdrop" onClick={closeDefinition}>
-          <div className="def-sheet" role="dialog" aria-modal="true" aria-label={`Definition of ${definition.term}`} onClick={(e) => e.stopPropagation()}>
-            <div className="def-head">
-              <span className="def-term">{definition.term}</span>
-              <button autoFocus className="icon-btn" aria-label="Close" onClick={closeDefinition}>
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="def-quote-card">
-              <div className="def-quote-copy">
-                <p lang={sourceLang}>{definition.sentence.text}</p>
-                {translationTarget && (() => {
-                  const translation = translations.get(definition.sentence.text);
-                  if (translation?.status === "ready") {
-                    return <p className="def-translation" lang="en">{translation.text}</p>;
-                  }
-                  if (translation?.status === "error") {
-                    return (
-                      <button
-                        type="button"
-                        className="def-translation-retry"
-                        onClick={() => ensureTranslation(definition.sentence.text, true)}
-                      >
-                        Translation unavailable · Retry
-                      </button>
-                    );
-                  }
-                  return (
-                    <p className="def-translation loading" role="status">
-                      Translating sentence…
-                    </p>
-                  );
-                })()}
-              </div>
-              <button
-                type="button"
-                className="def-quote-play"
-                aria-label="Play this subtitle"
-                onClick={() => playSentencePreview(definition.line)}
-              >
-                <Icon name="play" size={20} />
-              </button>
-            </div>
-            {definition.loading && <p className="def-status">Looking up…</p>}
-            {definition.error && <p role="alert">Dictionary unavailable. Close this sheet and tap the word to retry.</p>}
-            {!definition.loading && !definition.error && definition.entries.length === 0 && (
-              <p className="def-status">No dictionary entry.</p>
-            )}
-            {definition.entries.map((entry, ei) => (
-              <div key={ei} className="def-entry">
-                <div className="def-forms">
-                  {entry.kanji.length > 0 && <span className="def-kanji">{entry.kanji.join("、")}</span>}
-                  {entry.readings.length > 0 && (
-                    <span className="def-reading">{entry.readings.join("、")}</span>
-                  )}
-                </div>
-                <ol className="def-senses">
-                  {entry.senses.map((sense, si) => (
-                    <li key={si}>
-                      {sense.pos.length > 0 && <span className="def-pos">{sense.pos.join(", ")}</span>}
-                      {sense.glosses.join("; ")}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-            {definition.offline && (
-              <p className="def-source" role="status">From your offline Japanese dictionary · JMdict / EDRDG</p>
-            )}
-            {definition.metadata && (
-              <div className="def-metadata">
-                {definition.metadata.common && <p>Common word · JMdict</p>}
-                {definition.metadata.frequencyBand && (
-                  <p>Newspaper frequency band: {definition.metadata.frequencyBand.min.toLocaleString()}–{definition.metadata.frequencyBand.max.toLocaleString()}</p>
-                )}
-                {definition.metadata.kanjiLevels.length > 0 && (
-                  <p>Unofficial kanji JLPT: {definition.metadata.kanjiLevels.map((level) => `${level.kanji} N${level.level}`).join(" · ")}</p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <WordStudyDialog
+          key={`${definition.line.index}:${definition.token.text}:${definition.token.textOffset}`}
+          doc={definition.doc}
+          selection={{ index: definition.index, token: definition.token }}
+          tokens={definition.tokens}
+          onSelect={(token) => setDefinition(current => current ? { ...current, token } : null)}
+          bookmarked={false}
+          onBookmark={() => {}}
+          repository={studyRepository}
+          preferences={studyPreferences.preferences}
+          onPreferences={studyPreferences.update}
+          showEnglishSubtitle={showTranslations}
+          createItem={(doc, index, token) => episodeWordReviewItem(episode, doc, index, token)}
+          player={audioSrc ? { clip: (startMs, endMs) => playSentencePreview({ ...definition.line, startMs, endMs }) } : null}
+          loadAudio={async () => {
+            if (!audioSrc) return undefined;
+            const localFetch = (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch;
+            const response = daemonApi.hasBaseUrl && audioSrc.startsWith(daemonApi.baseUrl + "/")
+              ? await daemonApi.fetchRaw(audioSrc)
+              : await (audioSrc.startsWith("blob:") ? localFetch.call(globalThis, audioSrc) : fetch(audioSrc));
+            if (!response.ok) throw Error("Original episode audio is unavailable.");
+            return response.blob();
+          }}
+          onClose={() => { closeDefinition(); setStudyRevision(n => n + 1); }}
+          onSaved={setStudyNotice}
+          onMarkedKnown={(lemma) => setKnownLemmas(current => new Set(current).add(lemma))}
+        />
       )}
 
       <footer className="controls">

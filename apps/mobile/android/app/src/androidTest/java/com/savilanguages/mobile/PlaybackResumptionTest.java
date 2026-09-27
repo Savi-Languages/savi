@@ -89,6 +89,22 @@ public class PlaybackResumptionTest {
         .put("url", "asset:///public/qa-audio.m4a").put("title", "Next episode")
         .put("episodeId", "qa-next").put("durationMs", 30260))));
   }
+
+  @Test public void subtitleBoundaryIsAPauseAndResumesWithoutRewinding() throws Exception {
+    foregroundApp(); seed(); connect(); playAndPause();
+    long before=controller.getPlaybackState().getPosition();
+    main(() -> PlaybackService.instance.action("boundary", call("boundary",
+        new JSObject().put("endMs", (double)(before+700)))));
+    controller.getTransportControls().play();
+    waitFor("Subtitle must start", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    waitFor("Subtitle must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    assertFalse("A subtitle pause must not advertise whole-episode completion", nativeState().optBoolean("ended"));
+    long stopped=controller.getPlaybackState().getPosition();
+    main(() -> PlaybackService.instance.action("boundary", call("boundary", new JSObject().put("endMs", -1))));
+    controller.getTransportControls().play();
+    waitFor("Explicit Play must resume", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    assertTrue("Resume must not rewind", controller.getPlaybackState().getPosition()>=stopped-100);
+  }
   private String savedEpisode() {
     PlaybackResume saved=PlaybackResume.decode(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0)
         .getString(PlaybackResume.TRACK, ""), "qa-resume-owner");

@@ -8,6 +8,13 @@ describe("player keyboard shortcuts", () => {
     expect(blocksPlayerShortcut(button)).toBe(false);
   });
 
+  it("does not trigger playback shortcuts from the word study dialog", () => {
+    const dialog = document.createElement("dialog");
+    const button = document.createElement("button");
+    dialog.append(button);
+    expect(blocksPlayerShortcut(button)).toBe(true);
+  });
+
   it("does not hijack keys inside the sleep timer or editors", () => {
     const timer = document.createElement("div");
     timer.className = "sleep-timer";
