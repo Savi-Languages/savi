@@ -26,8 +26,12 @@ describe("full-screen player viewport", () => {
       new URL("../../../packages/ui/src/App.tsx", import.meta.url),
       "utf8",
     );
+    const qaSource = readFileSync(new URL("./qa.tsx", import.meta.url), "utf8");
 
     expect(appSource).toContain('className={fullBleed ? "app" : "app-shell-host"}');
+    // QA must exercise the production full-screen shell, not AppShell's
+    // already width-constrained content pane, which masked this regression.
+    expect(qaSource).toContain('tab === "player" ? <div className="app"><PlayerSample/></div>');
     expect(mobileStyles).toContain(
       "#root > .app-shell-host > div.h-\\[100dvh\\]",
     );

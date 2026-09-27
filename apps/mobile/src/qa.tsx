@@ -970,8 +970,8 @@ function QAShell() {
           </button>
         ))}
       </div>
-      <AppShell route={{ page: "review" }}>
-        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "player" ? <PlayerSample/> : tab === "native" ? (
+      {tab === "player" ? <div className="app"><PlayerSample/></div> : <AppShell route={{ page: "review" }}>
+        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "native" ? (
           <NativeChecks />
         ) : tab === "import" ? (
           <div className="p-3">
@@ -988,7 +988,7 @@ function QAShell() {
         ) : (
           <WatchingReview onBack={() => location.reload()} />
         )}
-      </AppShell>
+      </AppShell>}
     </>
   );
 }
