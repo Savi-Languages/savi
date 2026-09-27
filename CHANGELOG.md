@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.78.2
+
+- Group legacy Netflix recordings for Tagusari Bros. / 田鎖ブラザーズ and Black Forceps / ブラックペアン under their verified series identities, across Re-listen, Reading and episode navigation. Matching is offline, exact and source-scoped; stored files, recording IDs and progress are unchanged.
+- Keep ambiguous legacy folders separate when multiple explicit show identities share the same name instead of selecting whichever identity appeared last.
+
 ## 0.78.1 — Recover stalled settings and sync
 
 - Retry failed account-settings loads automatically with capped backoff and on reconnect, focus, or credential refresh. Reload sync preferences before retrying consent verification so a failed boot does not leave uploads disabled.
