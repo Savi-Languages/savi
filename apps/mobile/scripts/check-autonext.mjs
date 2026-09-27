@@ -7,6 +7,9 @@ const [device, mode='foreground']=process.argv.slice(2);
 if(!device || !['foreground','locked','locked-sleep'].includes(mode)) throw Error('Usage: check-autonext.mjs DEVICE foreground|locked|locked-sleep');
 const adb=process.env.ADB ?? '/Users/khalifaibrahim/Library/Android/sdk/platform-tools/adb';
 const run=(...args)=>execFileSync(adb,['-s',device,...args],{encoding:'utf8'});
+// Other Savi variants can have their own paused session. Never let their state
+// satisfy a QA assertion merely because they appear later in dumpsys output.
+const qaSession=()=>run('shell','dumpsys','media_session').match(/package=com\.savilanguages\.mobile\.qa\n[\s\S]*?(?=\n {4}\S|\n\S|$)/)?.[0]??'';
 const port=device.startsWith('emulator')?9227:9237;
 let ws, sequence=0;
 const pending=new Map();
@@ -46,23 +49,26 @@ try {
     // Do not wake the WebView or inject playback events while locked.
     for(const episode of mode==='locked'?[2,3]:[2]){
       await until(()=>{
-        const state=run('shell','dumpsys','media_session');
-        const section=state.split('package=com.savilanguages.mobile.qa')[1]??'';
+        const section=qaSession();
         return section.includes(`description=S01E0${episode} Episode ${episode}`)&&section.includes('state=PLAYING(3)');
       },45000);
       console.log(`LOCKED: native episode ${episode} playing after ${((Date.now()-started)/1000).toFixed(1)}s`);
     }
     if(mode==='locked-sleep') {
       await until(()=>{
-        const section=run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]??'';
+        const section=qaSession();
         return section.includes('description=S01E02 Episode 2')&&section.includes('state=PAUSED(2)');
       },15000);
       console.log(`LOCKED: native sleep paused episode 2 after ${((Date.now()-started)/1000).toFixed(1)}s`);
+      if(Date.now()-started<33000)throw Error('Sleep paused before its real deadline');
+      const stoppedPosition=Number(qaSession().match(/\bposition=(\d+)/)?.[1]);
       await delay(1200);
-      if(!run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]?.includes('state=PAUSED(2)'))throw Error('Sleep restarted unexpectedly');
+      if(!qaSession().includes('state=PAUSED(2)'))throw Error('Sleep restarted unexpectedly');
       run('shell','input','keyevent','126');
-      await until(()=>run('shell','dumpsys','media_session').split('package=com.savilanguages.mobile.qa')[1]?.includes('state=PLAYING(3)'));
-      console.log('LOCKED: deliberate media-button resume passed');
+      await until(()=>qaSession().includes('state=PLAYING(3)'));
+      const resumedPosition=Number(qaSession().match(/\bposition=(\d+)/)?.[1]);
+      if(!Number.isFinite(stoppedPosition)||!Number.isFinite(resumedPosition)||resumedPosition<stoppedPosition)throw Error('Sleep resume lost its checkpoint');
+      console.log(`LOCKED: deliberate media-button resume passed (${stoppedPosition}ms → ${resumedPosition}ms)`);
     }
     run('shell','input','keyevent','127'); // Pause, leave no unexpected audio.
   }else{

@@ -43,7 +43,7 @@ fixes only; no backend/API/schema change, production deployment or merge.
   emulator shut down afterwards. Screenshot: `/tmp/savi-autonext-emulator-5556/foreground.png`.
 
 Native instrumentation runs in `com.savilanguages.mobile.qa`, never the personal
-account. `apps/mobile/scripts/check-autonext.mjs DEVICE foreground|locked` uses
+account. `apps/mobile/scripts/check-autonext.mjs DEVICE foreground|locked|locked-sleep` uses
 synthetic 30-second recordings. The locked mode detaches from the WebView and
 checks Android's media session without waking the screen. Foreground mode also
 checks that a five-minute UI timer survives both transitions, then cancels it.
@@ -77,8 +77,26 @@ data is not cleared. The normal 0.78.3 / 78003 APK was installed with `adb insta
   physical phone exposed an early disabled-button tap). A fresh uninterrupted
   run passed; installation and UI test activity must not be interleaved.
 
-Regular-app signed-in library/resume smoke check and the additional locked sleep
-test are pending unlocking the Pixel at this checkpoint.
+- Regular signed-in app smoke after unlocking: library loaded with 18 shows,
+  including all 10 Tagusari episodes. The current dock was episode 9 at 0:00,
+  different from the earlier pre-install episode-10 checkpoint; no inference is
+  made about the cause of that selection change. Brief playback paused at
+  2,443 ms and reopening the player showed 2,490 ms, still paused. The test then
+  restored the observed starting position (episode 9 at 0:00). Backgrounding and
+  reopening retained that paused dock. This is an in-process resume smoke,
+  not proof of restoring the earlier episode-10 checkpoint after a process kill.
+- Additional locked sleep acceptance at 18:33 UTC: an actual 35-second native
+  deadline crossed episode 1 → 2 at 30.1 seconds, then paused episode 2 after
+  34.6 seconds measured from screen locking (deadline was set before locking).
+  It remained paused; deliberate media-button resume progressed from 3,753 ms
+  to 3,950 ms without rewinding. Playback was paused afterwards and the isolated
+  QA app stopped. The regular app's native session remained paused at 0:00.
+- The initial extra sleep run was invalidated: the test parser included a later
+  regular-app paused media session, allowing a premature sleep assertion. The
+  parser now isolates the QA session, rejects early expiry, and checks resumed
+  position. The corrected full locked-sleep run above passed; a parser isolation
+  assertion, script syntax check and diff whitespace check also passed. No
+  runtime APK change was needed for this test-harness correction.
 
 ## Limits
 
