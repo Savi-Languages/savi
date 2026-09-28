@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 it("translates the entire sentence independently of the transcript toggle", async () => {
-  const translate = vi.spyOn(api, "translate").mockResolvedValue({ text: "It is raining." });
+  const translate = vi.spyOn(api, "translate").mockResolvedValue({ text: "It is raining.", provider: "llm:qa" });
   mount(true);
   await screen.findByText("It is raining.");
   expect(translate).toHaveBeenCalledExactlyOnceWith("雨です。", "en", "ja");
