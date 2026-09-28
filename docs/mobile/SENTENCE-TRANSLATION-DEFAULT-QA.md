@@ -55,5 +55,20 @@ Incomplete; do not treat the APK builds or unit tests as a device pass.
 - The QA AVD still has temporary `540x1200` / `210` display overrides. Reset
   with `adb -s emulator-5556 shell wm size reset` and `wm density reset`
   during the next usable emulator session. No personal emulator data was reset.
-- Pixel remains disconnected. The regular phone app has not been replaced.
-- Desktop build/install verification is still pending.
+- Pixel reconnected on 2026-09-28 (`37221FDJH0045P`, authorized). The regular
+  phone app has not been replaced: installed version is still 0.78.3, last
+  updated 2026-09-27 13:19:41. Emulator-first gate remains in effect.
+- Desktop release build finished successfully after 41m 57s. Installed the
+  normal app at `/Applications/Savi.app` on 2026-09-28, preserving the backup
+  above and all account/library data. Installed executable SHA-256:
+  `28893d7636b064475954b5396802e563a1995fc86321487aa833ae2b2745f9ee`.
+  This matches the built artifact; its embedded source revision is `27e0bf9f2`.
+  Confirmed the launched process used `/Applications/Savi.app/Contents/MacOS/savi`.
+  Window inspection repeatedly timed out under host load (load average reached
+  79), so desktop feature interaction remains unverified. Closed only Savi
+  before another isolated emulator attempt; no Aside processes were changed.
+- The 2026-09-28 isolated emulator retry had no Android activity service after
+  6m 38s, with no desktop/compiler competing. Requested 1536 MB, but the Android
+  image enforces a 2048 MB minimum. Stopped the emulator without resetting its
+  data. Asked whether isolated QA on the connected Pixel may replace the
+  emulator-first gate; no mobile install performed while awaiting that choice.
