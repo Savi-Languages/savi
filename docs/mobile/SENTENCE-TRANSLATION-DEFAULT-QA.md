@@ -72,3 +72,10 @@ Incomplete; do not treat the APK builds or unit tests as a device pass.
   image enforces a 2048 MB minimum. Stopped the emulator without resetting its
   data. Asked whether isolated QA on the connected Pixel may replace the
   emulator-first gate; no mobile install performed while awaiting that choice.
+- Subsequent emulator-only retry on 2026-09-28 reduced the AVD's boot-time
+  physical display to 540x1200 at 210 dpi (same logical size), with 2048 MB,
+  four cores, no window/audio/snapshots, and software rendering. Host load
+  average was 171 at start. ADB remained offline after several minutes; no
+  application assertions could run. Stopped only this emulator and restored
+  the AVD config's original 1080x2400 / 420 values. The earlier Android `wm`
+  overrides remain to be reset in a future usable session. Aside was untouched.
