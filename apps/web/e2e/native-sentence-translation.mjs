@@ -6,6 +6,9 @@ try {
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(30000);
   await expect(page.getByText('Savi QA', { exact: true })).toBeVisible();
+  // Recover a drawer left open by an interrupted device run.
+  await page.reload();
+  await expect(page.getByText('Savi QA', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'player', exact: true }).click();
   const word = page.locator('.line-text button.tok').filter({ hasText: '秩序' });
   const setting = page.getByRole('switch', { name: 'Sentence translation in word dialogs', exact: true });
