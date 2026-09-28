@@ -1,6 +1,9 @@
 // Installed Android QA WebView; never run synthetic checks in the personal app.
 // Usage: node apps/web/e2e/native-sentence-translation.mjs http://127.0.0.1:9227
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
+// Android can be heavily throttled by host memory pressure; keep assertions
+// intact while allowing the installed WebView time to finish rendering.
+const expect = baseExpect.configure({ timeout: 30000 });
 const browser = await chromium.connectOverCDP(process.argv[2]);
 try {
   const page = browser.contexts()[0].pages()[0];
