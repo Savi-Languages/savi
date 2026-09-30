@@ -1,0 +1,131 @@
+# Background vocabulary preparation
+
+Opt-in Japanese review path. `saviBackgroundReview=true` selects it; existing
+accounts keep the legacy path until deliberately enabled. Preparation sends
+subtitle text to the cloud only after this preference is enabled. It never sends
+audio, and never creates a review until a deliberate paused hover is recorded.
+
+## Data flow
+
+1. Opening a captured episode or the episode review library enqueues its captured
+   subtitle lines in batches of 100. Each request persists work before returning.
+2. A bounded worker claims one job with `FOR UPDATE SKIP LOCKED`, a unique lease
+   token, and a four-minute lease. Restarted instances reclaim expired work;
+   superseded workers cannot publish their analysis. Five failed attempts produce
+   an explicit failed state, with a user retry action.
+3. Lindera/IPADIC identifies lexical candidates; JMdict supplies sense identities,
+   spellings and meanings. Phrase candidates must begin with content vocabulary
+   and cannot end with auxiliary/particle chains. This prevents まし+た from being
+   misinterpreted as the homophonic noun 真下.
+4. The strong model selects dictionary-bound contextual senses using relevant
+   Savi baseline records. Provider-constrained JSON is validated again against
+   supplied identities and exact source quotes. Possible re-teaching conflicts
+   receive a second assessment. There is no numeric model-confidence gate.
+5. Hover reuses the prepared cue. Admission checks current explicit knowledge
+   inside the same account transaction lock used by review feedback. Repeated
+   hovers reuse the learning point; they never reset its schedule.
+6. `already_known` writes Savi coverage atomically with the immutable action.
+   Conjugations share the dictionary identity; explicit family confirmations
+   enter as scoped baseline evidence. Meaning coverage does not suppress a
+   separate listening exercise.
+
+New targets respect `saviAutoAdmit` and `saviDailyAdmissions` (0–20). Overflow
+remains candidate-only and is retried after the UTC daily boundary. A saved
+candidate or bookmark is never ready practice. Errors, disabled processing and
+completed zero-target analyses remain distinct states.
+
+## API
+
+All routes require the normal account JWT. Jobs and vocabulary are account-scoped.
+
+- `POST /v2/watch-review/prepare`: `{lines: SaveItem[]}`; 1–100 Japanese cues.
+  Returns analysis IDs immediately. Does not register interest.
+- Existing `POST /v2/watch-review` with `kind: "hover"`: when enabled, returns
+  `{decision: "pending" | "saved" | "skipped", analysisId, items}`. Pending work
+  is durable; clients do not need to hold the request open for AI.
+- `GET /v2/watch-review/analysis/{id}`: state, attempts and reason code.
+- `POST /v2/watch-review/analysis/{id}`: retry the account's failed/retry job.
+- `PUT /v2/watch-review/baseline`: `{records: Knowledge[]}`; atomic one-time
+  import (8 MiB request limit). A second import reports `imported:false`; it cannot overwrite later
+  confirmations. Source entries contain forms, scoped meaning and provenance
+  category (`confirmed` or `established_prior_study`). Context-only, malformed,
+  unreviewed and sentence-only entries are not promoted into word mastery.
+- `GET /v2/watch-review`: includes the latest 100 background job summaries.
+
+`scripts/prepare_review_baseline.py` converts an existing frozen baseline and
+optional family confirmations without contacting Anki, the network or a database.
+It produces a private import payload for the intended account/environment. The
+original baseline remains the detailed provenance artifact. Importing sets
+`saviVocabularyBootstrapped`; recurring Anki snapshots are then rejected even if
+background processing is subsequently disabled.
+
+## Storage and operating boundary
+
+Migration 0026 adds jobs, an import marker and an indexed vocabulary projection.
+No private learner data is checked into this repository. Analysis results include
+model identity and verification state. Knowledge writes and publication share
+advisory-lock namespace 42 with existing review actions.
+
+Worker startup requires `SAVI_REVIEW_WORKER=1`. The proposed merged-main deployment
+keeps one production instance with unthrottled CPU, intentionally replacing
+scale-to-zero so jobs progress without requests. This increases idle compute
+cost. PR preview deployments explicitly set the worker flag to 0 and retain zero
+live traffic. Preview databases are shared: do not run migration or mutation QA
+there. Use an isolated local PostgreSQL database; keep this PR draft until release
+review is complete. Nothing in this change authorizes merging or deploying locally.
+
+## Verification and limits
+
+Regression coverage includes durable hover acknowledgment without an AI call,
+prepared reuse, worker lease fencing, account isolation, late bootstrap fencing,
+known feedback racing with analysis, conjugation/compound separation, daily
+quota overflow, and the ました/真下 failure found by real-model evaluation.
+PostgreSQL tests require an explicitly named loopback database on port 55439.
+
+The opt-in `review_pipeline_eval` example sends only synthetic sentences through
+the configured strong provider. Six smoke cases passed after fixing the false
+ました candidate. This is a smoke evaluation, not an accuracy estimate or a
+comprehensive Japanese benchmark. The full historical queue remains an audit
+fixture; the change does not automatically rewrite its legacy exercise identities.
+The legacy extra-episode discovery selector is disabled in the new mode or after
+baseline import, because it still relies on the older Anki snapshot. Its replacement
+is separate follow-up work; it cannot quietly bypass Savi knowledge checks.
+Only dictionary-resolved vocabulary/expressions are automatically admitted;
+unsupported slang and ambiguous interpretations can remain pending. Grammar
+exercises are not introduced by this vocabulary path.
+
+
+For reproducible synthetic UI QA, run `cargo run -p savi-cloud --example
+review_pipeline_qa`, then `SAVI_CLOUD_PROXY=http://127.0.0.1:54585 pnpm --filter
+@savi/web dev --host 127.0.0.1 --port 54586` and open
+`http://127.0.0.1:54586/qa/index.html?pipeline=1`. This uses in-memory data,
+loopback-only serving and a development account; no provider or production writes.
+The two seeded targets are fixture analyses, not evidence of model accuracy.
+
+### Validation recorded for the implementation draft
+
+- 714 shared UI tests pass; TypeScript checks and the web production build pass.
+- 43 focused cloud integration tests pass with the PostgreSQL feature enabled;
+  the new PostgreSQL publication test executes against an isolated loopback DB.
+- Both cloud feature configurations compile. The 178 cloud library tests passed
+  across the full run and a focused rerun of the corrected migration-order test.
+- Three baseline-converter tests pass, including Japanese UTF-8 byte limits.
+- Six real-provider synthetic cases pass. The first run exposed the polite-ending
+  false positive; the fixed candidate builder has a dedicated regression test.
+- Manual synthetic UI QA: known 食べる disappears immediately and after reload;
+  食べ物 remains separate; 30 repeated cached hovers add nothing. This fixture
+  uses in-memory storage and cannot establish production latency or AI accuracy.
+- Desktop client integrated over the installed 0.78.3 source, built with the normal
+  identifier, installed with a recoverable backup, and exercised at the normal
+  application path. Production capability gating leaves the new mode disabled
+  until the backend release. The existing legacy discovery preference can still
+  start its existing scan when opening production Review before cutover.
+- Physical-phone verification remains pending; no connected phone was available.
+- Claude CLI critique was attempted but returned unusable tool-call markup;
+  independent critique was unavailable, not passed.
+
+Release review must account for the always-on worker cost, the 10,000-job account
+cap (no retention/eviction policy yet), dictionary-content identity changes across
+future dictionary upgrades, and historical exercise migration. Keep the PR draft
+while these rollout decisions and the phone check are outstanding. No production
+baseline import or backend deployment was performed as part of implementation.

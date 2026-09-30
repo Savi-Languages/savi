@@ -34,9 +34,12 @@ const prompt='You are a Japanese language card generator.\nWord: 著しい\nSubt
 const respond = (body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
 const identity={mediaType:'tv' as const,tmdbId:1,title:'Antihero',season:1,episode:2,runtimeMinutes:54};
 const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
+const pipelineQa=new URLSearchParams(location.search).has('pipeline');
+const nativeFetch=globalThis.fetch.bind(globalThis);
 const sampleFetch:typeof fetch=async(input,init)=>{
   const path=new URL(String(input),location.origin).pathname;
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
+  if(pipelineQa && (path.startsWith('/v2/watch-review') || path.startsWith('/v2/settings'))) return nativeFetch(path,init);
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
   if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
@@ -73,7 +76,7 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
 };
 api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
-api.setToken('dev:mobile-qa');
+api.setToken(pipelineQa?'dev:review-qa':'dev:mobile-qa');
 api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
 function ImportPreviewSample(){
   const [rows,setRows]=useState<NetflixPreviewRow[]>([1,2].map(n=>({row:{title:`Antihero: Season 1: Episode ${n}`,date:'2026-09-01',ordinal:0,line:n+1},identity:{...identity,episode:n,runtimeMinutes:null},status:'needs-runtime'})));

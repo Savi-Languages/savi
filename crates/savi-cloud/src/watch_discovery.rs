@@ -74,7 +74,9 @@ fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
 fn is_enabled(settings: &std::collections::BTreeMap<String, crate::store::SettingRow>) -> bool {
-    settings
+    !settings.get("saviBackgroundReview").is_some_and(|s| s.value == true)
+        && !settings.get("saviVocabularyBootstrapped").is_some_and(|s| s.value == true)
+        && settings
         .get("saviEpisodeDiscoveries")
         .is_some_and(|s| s.value == true)
 }
@@ -124,7 +126,7 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
     }
     if !is_enabled(&s.store.settings(&user).await?) {
         return Err(ApiError::bad_request(
-            "Enable extra episode discoveries before sending a transcript",
+            "Legacy episode discoveries require opt-in and are unavailable with Savi-owned vocabulary",
         ));
     }
     let lines = parse_subtitles(&b.subtitles)
@@ -472,6 +474,7 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
                 .join("; ")
         );
         let item = WatchItem {
+            learning_point: None,
             id: id.clone(),
             lang: b.lang.clone(),
             episode_id: b.episode_id.clone(),

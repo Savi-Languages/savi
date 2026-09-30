@@ -312,6 +312,9 @@ fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> R
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
     let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    if p.name.starts_with("review-analysis-") {
+        body["response_format"]=serde_json::json!({"type":"json_schema","json_schema":{"name":"review_analysis","strict":true,"schema":crate::review_pipeline::output_schema()}});
+    }
     if p.name.starts_with("watch-review-") {
         body["response_format"]=serde_json::json!({"type":"json_object"});
         body["reasoning_effort"]=serde_json::json!("medium");
@@ -345,6 +348,9 @@ fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -
     let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
     if !system.is_empty() {
         body["system"] = serde_json::json!(system);
+    }
+    if p.name.starts_with("review-analysis-") {
+        body["output_config"]=serde_json::json!({"format":{"type":"json_schema","schema":crate::review_pipeline::output_schema()}});
     }
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
@@ -1356,4 +1362,9 @@ fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefi
 /// Whole-episode discovery produces a bounded ranked set, using strong providers.
 pub fn select_episode_discoveries(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
     strong_learning_chat(ai,messages,8192,"episode-discovery")
+}
+
+/// Dictionary-grounded background analysis uses a constrained schema and strong lane.
+pub fn analyze_review(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse>{
+    strong_learning_chat(ai,messages,8192,"review-analysis")
 }

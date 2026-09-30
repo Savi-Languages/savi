@@ -118,18 +118,12 @@ jobs:
         run: |
           gcloud builds submit --config cloudbuild.yaml \
             --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
-          # --min-instances=0 EXPLICIT (SV-51): `gcloud run deploy` otherwise
-          # just carries forward whatever the previous revision had — it
-          # neither sets scale-to-zero nor breaks it, so a one-off manual
-          # change (Console, `gcloud run services update`, anyone with
-          # project access) drifts the service away from it with nothing to
-          # catch or revert that on the next merge. Pinning it here makes
-          # every production deploy actively re-assert scale-to-zero instead
-          # of passively inheriting drift. This is a personal-scale service
-          # (two users) — the trade is an occasional cold start after idle,
-          # not a latency budget worth paying an always-warm instance for.
+          # Persistent review jobs must progress without an active HTTP request.
+          # Instance-based CPU and one warm production instance keep the bounded
+          # worker alive. This intentionally trades scale-to-zero for background
+          # progress; leases recover jobs after restarts. Preview workers stay off.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=0 \
+            --min-instances=1 --no-cpu-throttling --update-env-vars=SAVI_REVIEW_WORKER=1 \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
@@ -145,7 +139,7 @@ jobs:
           # production deploy step above for why this is pinned rather than
           # inherited.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
+            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --update-env-vars=SAVI_REVIEW_WORKER=0 \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is stable).
