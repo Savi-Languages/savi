@@ -3,6 +3,7 @@ import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
+  learningPoint?: { id: string; term: string; meaning: string; forms: string[] } | null;
   id: string;
   lang: string;
   episodeId: string;
@@ -85,10 +86,12 @@ export function dueWatchItems(
   return items
     .filter(
       (i) =>
-        i.lang === lang &&
-        !i.dismissed &&
-        (i.state ?? "scheduled") === "scheduled" &&
-        i.dueAtMs <= now,
+        i.lang === lang && isWatchReviewReady(i, now),
     )
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs);
+}
+
+/** One readiness contract for every review kind; saved interest is not admission. */
+export function isWatchReviewReady(item: WatchReviewItem, now: number): boolean {
+  return !item.dismissed && item.feedback !== "already_known" && (item.state ?? "scheduled") === "scheduled" && item.dueAtMs <= now;
 }

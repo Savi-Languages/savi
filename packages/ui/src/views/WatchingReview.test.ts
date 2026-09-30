@@ -54,13 +54,12 @@ it('does not advance on failure and reuses the grade action ID on retry', async 
  const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT'); expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
  expect(document.activeElement).toBe(screen.getByRole('article'));
 });
-it('rates a candidate directly without an admission step', async () => {
- const candidate = { ...first, state: 'candidate' }; setup([candidate]);
- await enter(); fireEvent.click(screen.getByRole('button', { name: 'Show answer' }));
- expect(screen.queryByRole('button', { name: 'Add this moment to review' })).toBeNull();
- fireEvent.click(screen.getByRole('button', { name: /I remembered it/ }));
- await screen.findByRole('heading', { name: 'Episode complete' });
- expect(mocks.request.mock.calls.find(c => c[1] === 'PUT')?.[2].rating).toBe('episode_good');
+it('keeps candidates out of scheduled practice', async () => {
+ setup([{...first,state:'candidate'}]);
+ const row=await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect((row as HTMLButtonElement).disabled).toBe(true);
+ expect(screen.queryByRole('button',{name:'Show answer'})).toBeNull();
+ expect(mocks.request.mock.calls.some(c=>c[1]==='PUT')).toBe(false);
 });
 it('skips locally without rating the learner', async () => {
  setup([first]); await enter(); fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
@@ -119,10 +118,11 @@ it('removes known focuses from episode reviews, including duplicates, after reop
  expect(screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}).textContent).toContain('1 item');
  await enter(); expect(screen.queryByRole('heading',{name:'First moment'})).toBeNull();
 });
-it('excludes previously known targets on initial load but retains ordinary bookmarks',async()=>{
+it('retains bookmarks outside the practice queue',async()=>{
  setup([{...first,feedback:'already_known',state:'bookmark'} as typeof first,{...second,state:'bookmark'}]);
- await enter(); expect(screen.getByRole('heading',{name:'Second moment'})).toBeTruthy();
- expect(screen.getByText('Item 1 of 1')).toBeTruthy();
+ const row=await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect((row as HTMLButtonElement).disabled).toBe(true);
+ expect(screen.queryByRole('heading',{name:'Second moment'})).toBeNull();
 });
 
 it('S replays current card audio from its start even while playing',async()=>{
@@ -174,11 +174,12 @@ it('keeps a remembered card out after leaving, syncing and remounting until it i
  render(createElement(WatchingReview,{onBack:()=>{}}));await enter();
  expect(screen.getByRole('heading',{name:'First moment'})).toBeTruthy();
 });
-it('excludes future scheduled cards but includes new candidates',async()=>{
- setup([{...first,dueAtMs:Date.now()+86400000},{...second,state:'candidate',dueAtMs:8e15}]);await enter();
+it('excludes future scheduled cards and unadmitted candidates',async()=>{
+ setup([{...first,dueAtMs:Date.now()+86400000},{...second,state:'candidate',dueAtMs:8e15}]);
+ const row=await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect((row as HTMLButtonElement).disabled).toBe(true);
  expect(screen.queryByRole('heading',{name:'First moment'})).toBeNull();
- expect(screen.getByRole('heading',{name:'Second moment'})).toBeTruthy();
- expect(screen.getByText('Item 1 of 1')).toBeTruthy();
+ expect(screen.queryByRole('heading',{name:'Second moment'})).toBeNull();
 });
 
 it('does not let an older background refresh overwrite a saved rating',async()=>{

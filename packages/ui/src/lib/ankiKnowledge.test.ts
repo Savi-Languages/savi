@@ -122,3 +122,11 @@ it("keeps the cloud snapshot visible when Anki is unavailable", async () => {
     note: "Open Anki to refresh your study evidence.",
   });
 });
+
+it('does not read Anki or upload a recurring snapshot in Savi background mode', async()=>{
+  mocks.getSettings.mockResolvedValue({settings:{saviBackgroundReview:{value:true},saviRecordedHistoryComplete:{value:true}}});
+  await refreshAnkiKnowledge('ja',{force:true});
+  expect(mocks.daemonFetch).not.toHaveBeenCalled();
+  expect(mocks.cloudFetch).not.toHaveBeenCalled();
+  expect(getAnkiKnowledgeStatus().note).toContain('Recurring Anki sync is disabled');
+});
