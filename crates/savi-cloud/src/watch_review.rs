@@ -156,8 +156,15 @@ async fn save_inner(
             "Paused-hover saving is disabled",
         ));
     }
-    if b.kind == "hover" && crate::review_pipeline::enabled(&s, &user).await? {
-        return crate::review_pipeline::interest(s, user, b).await;
+    if b.kind == "hover" {
+        if crate::review_pipeline::enabled(&s, &user).await? {
+            return crate::review_pipeline::interest(s, user, b).await;
+        }
+        if s.store.review_imported(&user).await? {
+            // Pausing the new mode must not silently restore the old Anki selector.
+            // The existing client outbox retains this hover until processing resumes.
+            return Err(ApiError::bad_request("Savi vocabulary review is paused; enable background review to process hovers"));
+        }
     }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {

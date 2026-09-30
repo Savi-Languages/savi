@@ -1325,10 +1325,17 @@ impl Store for InMemoryStore {
             }
             return Ok(());
         }
-        anyhow::ensure!(
-            i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() < 10000,
-            "Analysis queue limit reached"
-        );
+        if i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() >= 10000 {
+            // A full speculative cache must never block a deliberate hover.
+            // Completed analyses may be rebuilt; published items/knowledge stay intact.
+            let evict = job.interested.then(|| i.review_jobs.iter()
+                .filter(|((u,_),j)| u == &job.user && j.status != "running"
+                    && (!j.interested || j.status == "complete"))
+                .min_by_key(|(_,j)| (j.status != "complete", j.available_at))
+                .map(|(key,_)| key.clone())).flatten();
+            if let Some(key) = evict { i.review_jobs.remove(&key); }
+            else { anyhow::bail!("Analysis queue limit reached"); }
+        }
         i.review_jobs.insert(key, job);
         Ok(())
     }
@@ -3518,7 +3525,12 @@ mod pg {
                     .bind(&job.user)
                     .fetch_one(&mut *tx)
                     .await?;
-            anyhow::ensure!(count < 10000, "Analysis queue limit reached");
+            if count >= 10000 {
+                anyhow::ensure!(job.interested, "Analysis queue limit reached");
+                let evicted = sqlx::query("DELETE FROM review_analysis_jobs WHERE (user_id,id) IN (SELECT user_id,id FROM review_analysis_jobs WHERE user_id=$1 AND status<>'running' AND (NOT interested OR status='complete') ORDER BY (status<>'complete'),available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)")
+                    .bind(&job.user).execute(&mut *tx).await?.rows_affected();
+                anyhow::ensure!(evicted == 1, "Analysis queue limit reached");
+            }
         }
         sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,interested) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,id) DO UPDATE SET interested=review_analysis_jobs.interested OR EXCLUDED.interested,status=CASE WHEN review_analysis_jobs.status='paused' THEN 'queued' ELSE review_analysis_jobs.status END,attempts=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.attempts END,available_at=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.available_at END")
             .bind(&job.user).bind(&job.id).bind(serde_json::to_string(&job)?).bind(job.interested).execute(&mut *tx).await?;

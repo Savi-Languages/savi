@@ -57,7 +57,8 @@ optional family confirmations without contacting Anki, the network or a database
 It produces a private import payload for the intended account/environment. The
 original baseline remains the detailed provenance artifact. Importing sets
 `saviVocabularyBootstrapped`; recurring Anki snapshots are then rejected even if
-background processing is subsequently disabled.
+background processing is subsequently disabled. Hovers then report paused; the
+client outbox retains them instead of falling back to the old Anki selector.
 
 ## Storage and operating boundary
 
@@ -105,7 +106,7 @@ The two seeded targets are fixture analyses, not evidence of model accuracy.
 ### Validation recorded for the implementation draft
 
 - 714 shared UI tests pass; TypeScript checks and the web production build pass.
-- 43 focused cloud integration tests pass with the PostgreSQL feature enabled;
+- 44 focused cloud integration tests pass with the PostgreSQL feature enabled;
   the new PostgreSQL publication test executes against an isolated loopback DB.
 - Both cloud feature configurations compile. The 178 cloud library tests passed
   across the full run and a focused rerun of the corrected migration-order test.
@@ -125,7 +126,7 @@ The two seeded targets are fixture analyses, not evidence of model accuracy.
   independent critique was unavailable, not passed.
 
 Release review must account for the always-on worker cost, the 10,000-job account
-cap (no retention/eviction policy yet), dictionary-content identity changes across
+cap (new hovers evict idle speculative/completed jobs; bulk preparation stays bounded), dictionary-content identity changes across
 future dictionary upgrades, and historical exercise migration. Keep the PR draft
 while these rollout decisions and the phone check are outstanding. No production
 baseline import or backend deployment was performed as part of implementation.
