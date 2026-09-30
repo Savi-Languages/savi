@@ -1,5 +1,8 @@
 # Background vocabulary preparation
 
+For the end-to-end component status, provider health check and proposed automatic
+ingestion/failure handling, see the [Review roadmap](../review-knowledge-roadmap.md).
+
 Opt-in Japanese review path. `saviBackgroundReview=true` selects it; existing
 accounts keep the legacy path until deliberately enabled. Preparation sends
 subtitle text to the cloud only after this preference is enabled. It never sends
@@ -121,7 +124,8 @@ The two seeded targets are fixture analyses, not evidence of model accuracy.
   application path. Production capability gating leaves the new mode disabled
   until the backend release. The existing legacy discovery preference can still
   start its existing scan when opening production Review before cutover.
-- Physical-phone verification remains pending; no connected phone was available.
+- Physical-phone verification remains pending. A connected Pixel 8 was observed
+  during the later local integration check; this is not completed phone QA.
 - Claude CLI critique was attempted but returned unusable tool-call markup;
   independent critique was unavailable, not passed.
 
