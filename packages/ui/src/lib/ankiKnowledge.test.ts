@@ -131,27 +131,10 @@ it("keeps the cloud snapshot visible when Anki is unavailable", async () => {
   });
 });
 
-it(
-  "shows previously synced Anki evidence on a phone without contacting a " +
-    "daemon",
-  async () => {
-    mocks.localAvailable = false;
-    mocks.cloudFetch.mockResolvedValue(
-      Response.json({
-        available: true,
-        lang: "ja",
-        observedAtMs: 9876,
-        entries: 2237,
-      }),
-    );
-    await refreshAnkiKnowledge("ja", { force: true });
-    expect(mocks.daemonFetch).not.toHaveBeenCalled();
-    expect(mocks.cloudFetch).toHaveBeenCalledTimes(1);
-    expect(getAnkiKnowledgeStatus()).toMatchObject({
-      state: "ready",
-      lastUpdatedMs: 9876,
-      entries: 2237,
-    });
-    expect(getAnkiKnowledgeStatus().note).toContain("computer");
-  },
-);
+it('does not read Anki or upload a recurring snapshot in Savi background mode', async()=>{
+  mocks.getSettings.mockResolvedValue({settings:{saviBackgroundReview:{value:true},saviRecordedHistoryComplete:{value:true}}});
+  await refreshAnkiKnowledge('ja',{force:true});
+  expect(mocks.daemonFetch).not.toHaveBeenCalled();
+  expect(mocks.cloudFetch).not.toHaveBeenCalled();
+  expect(getAnkiKnowledgeStatus().note).toContain('Recurring Anki sync is disabled');
+});
