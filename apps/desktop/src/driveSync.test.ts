@@ -615,3 +615,64 @@ describe("driveSyncCycle kept-local accounting", () => {
     expect(r.deleted).toBe(0);
   });
 });
+
+describe("appProperties byte fitting", () => {
+  // The episode that broke Drive sync for three weeks: Google caps every
+  // custom property at 124 bytes of UTF-8 (key + value), the old truncation
+  // counted CHARS, and Japanese is 3 bytes a character — the upload died with
+  // 403 propertyLengthLimitExceeded on every cycle, classified as a rate
+  // limit, backed off, and retried forever.
+  const JA_EPISODE =
+    "19番目のカルテ/S01E01 その医師が、人を、医療を、変えていく──総合診療医を描く新医療ドラマ - ja - 日本語 [CC].nfvtt";
+  const bytes = (s: string): number => new TextEncoder().encode(s).length;
+
+  it("keeps every fitted property within Drive's 124-byte cap for the episode that broke sync", async () => {
+    const { fitId, fitProp } = await import("./driveSync");
+    for (const [key, fit] of [
+      ["saviCaptureId", fitId],
+      ["saviEpisodeId", fitId],
+      ["saviTitle", fitProp],
+      ["saviShow", fitProp],
+      ["saviShowId", fitId],
+    ] as const) {
+      const value = fit(key, key === "saviCaptureId" ? `ingest:${JA_EPISODE}` : JA_EPISODE);
+      expect(bytes(key) + bytes(value)).toBeLessThanOrEqual(124);
+    }
+  });
+
+  it("passes short values through untouched — existing Latin stamps keep their identity", async () => {
+    const { fitId, fitProp } = await import("./driveSync");
+    expect(fitId("saviCaptureId", "ingest:Show/S01E01.srt")).toBe("ingest:Show/S01E01.srt");
+    expect(fitProp("saviTitle", "Episode 9")).toBe("Episode 9");
+  });
+
+  it("keeps distinct long ids distinct — ids are JOIN KEYS, a shared prefix must not collide", async () => {
+    const { fitId } = await import("./driveSync");
+    const stem = "ながい".repeat(40); // 360 bytes of shared prefix
+    const a = fitId("saviCaptureId", `${stem}A`);
+    const b = fitId("saviCaptureId", `${stem}B`);
+    expect(a).not.toBe(b);
+    // Deterministic: the stamped value and every later lookup must agree.
+    expect(fitId("saviCaptureId", `${stem}A`)).toBe(a);
+    expect(a).toMatch(/~[0-9a-f]{8}$/);
+  });
+
+  it("carries full long identities losslessly outside fitted properties", async () => {
+    const { identityDescription } = await import("./driveSync");
+    const captureId = `capture:${"長".repeat(100)}`;
+    const episodeId = `番組/${"話".repeat(100)}`;
+    expect(JSON.parse(identityDescription(captureId, episodeId))).toEqual({
+      saviCaptureId: captureId,
+      saviEpisodeId: episodeId,
+    });
+  });
+
+  it("never cuts a character in half", async () => {
+    const { fitProp } = await import("./driveSync");
+    const fitted = fitProp("saviTitle", "字".repeat(200));
+    // A clean cut re-encodes losslessly; a split code point would produce
+    // replacement characters and change the byte length.
+    expect(new TextDecoder().decode(new TextEncoder().encode(fitted))).toBe(fitted);
+    expect(bytes(fitted)).toBeLessThanOrEqual(124 - bytes("saviTitle"));
+  });
+});
