@@ -1025,4 +1025,9 @@ async fn one_time_baseline_accepts_realistic_size_and_stops_recurring_anki() {
     assert_eq!(req(&a,"Bearer dev:a","PUT","/v2/watch-review/knowledge",snapshot).await.0,StatusCode::BAD_REQUEST);
     let (_,settings)=req(&a,"Bearer dev:a","GET","/v2/settings",json!(null)).await;
     assert_eq!(settings["settings"]["saviVocabularyBootstrapped"]["value"],true);
+    req(&a,"Bearer dev:a","PUT","/v2/settings/saviSavePausedHovers",json!({"value":true,"updatedAtMs":1})).await;
+    let mut hover=item();hover["kind"]="hover".into();hover["dwellMs"]=1800.into();
+    let (status,result)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover).await;
+    assert_eq!(status,StatusCode::BAD_REQUEST);
+    assert!(result["error"].as_str().unwrap().contains("paused"),"never resume the legacy selector after bootstrap");
 }

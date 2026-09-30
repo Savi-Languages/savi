@@ -259,6 +259,33 @@ async fn postgres_publication_and_restart_contract() {
         .unwrap();
     s.migrate().await.unwrap();
     publication_contract(&s, &format!("review-test-{}", uuid::Uuid::new_v4())).await;
+    let user = format!("review-capacity-{}", uuid::Uuid::new_v4());
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let template = Job::new(&user, line("食べました"), false);
+    sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,status) SELECT $1,'prewarm:'||n,(jsonb_set($2::jsonb,'{id}',to_jsonb('prewarm:'||n)))::text,'ready' FROM generate_series(1,10000) n")
+        .bind(&user).bind(serde_json::to_string(&template).unwrap()).execute(&pool).await.unwrap();
+    let mut hover = template;
+    hover.interested = true;
+    s.review_enqueue(hover.clone()).await.unwrap();
+    assert!(
+        s.review_job(&user, &hover.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .interested
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1")
+            .bind(&user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 10000, "eviction keeps the cache bounded");
+    sqlx::query("DELETE FROM review_analysis_jobs WHERE user_id=$1")
+        .bind(&user)
+        .execute(&pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -340,4 +367,29 @@ async fn retries_are_bounded_private_and_explicitly_recoverable() {
     let next = s.review_claim(20_000_000, 1000).await.unwrap().unwrap();
     assert_eq!(next.attempts, 1);
     assert!(next.error.is_none());
+}
+
+#[tokio::test]
+async fn prewarming_cannot_crowd_out_a_new_deliberate_hover() {
+    let s = InMemoryStore::default();
+    let template = Job::new("a", line("食べました"), false);
+    for n in 0..10_000 {
+        let mut j = template.clone();
+        j.id = format!("prewarm:{n}");
+        s.review_enqueue(j).await.unwrap();
+    }
+    let mut hover = template.clone();
+    hover.id = "urgent-hover".into();
+    hover.interested = true;
+    s.review_enqueue(hover.clone()).await.unwrap();
+    assert_eq!(
+        s.review_claim(100, 1000).await.unwrap().unwrap().id,
+        hover.id
+    );
+    let mut extra = template;
+    extra.id = "extra-prewarm".into();
+    assert!(
+        s.review_enqueue(extra).await.is_err(),
+        "speculative work remains bounded"
+    );
 }
