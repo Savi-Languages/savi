@@ -1,5 +1,7 @@
 import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
 import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
+import { prepareEpisodeVocabulary } from '../lib/reviewPreparation';
+import { resolveSidecar } from '../lib/audioSource';
 import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
@@ -17,6 +19,7 @@ import {
 import { api } from "../lib/instances";
 import {
   reviewAudio,
+  isWatchReviewReady,
   watchReviewRequest,
   type WatchReviewItem,
 } from "../lib/watchReview";
@@ -39,6 +42,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       checkedAtMs: number;
     }>
   >([]);
+  const [analysisJobs,setAnalysisJobs] = useState<Array<{id:string;status:string;reasonCode?:string}>>([]);
+  const [vocabularyOwned,setVocabularyOwned] = useState(false);
+  const [backgroundAvailable,setBackgroundAvailable] = useState(false);
+  const [backgroundReview, setBackgroundReview] = useState(false);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
   const [hoverEnabled, setHoverEnabled] = useState(false);
@@ -78,6 +85,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const playGeneration = useRef(0);
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
+  useEffect(()=>{
+    if(!backgroundReview)return;
+    let cancelled=false;
+    void (async()=>{for(const episode of recordedEpisodes){if(cancelled)return;try{const sidecar=await resolveSidecar(episode);if(cancelled)return;await prepareEpisodeVocabulary(episode,sidecar);}catch{if(!cancelled)setLibraryWarning('Some vocabulary preparation is pending. Open the episode again when its transcript is available.');}}})();
+    return()=>{cancelled=true};
+  },[backgroundReview,recordedEpisodes]);
   const load = async (background = false) => {
     if (reviewLoadInFlight.current || (background && busyRef.current)) return;
     reviewLoadInFlight.current = true;
@@ -88,6 +101,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         items: WatchReviewItem[];
         savePausedHovers: boolean;
         aiDecisions?: typeof decisions;
+        backgroundAnalysis?: typeof analysisJobs;
       }>();
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
@@ -99,6 +113,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setNow(Date.now());
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
+        setAnalysisJobs(r.backgroundAnalysis ?? []);
+        setBackgroundAvailable(r.backgroundAnalysis !== undefined);
         setHoverEnabled(r.savePausedHovers);
         if (!background && settingsResult.status === "fulfilled") {
           const settings = settingsResult.value;
@@ -107,6 +123,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               Number(settings.settings.saviDailyAdmissions?.value ?? 3),
             );
             setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
+            setBackgroundReview(settings.settings.saviBackgroundReview?.value === true);
+            setVocabularyOwned(settings.settings.saviVocabularyBootstrapped?.value === true);
             setRecordedHistoryComplete(
               settings.settings.saviRecordedHistoryComplete?.value === true,
             );
@@ -168,9 +186,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     refreshLibrary();
   }, [lang]);
   // Keep explicit knowledge across episode sessions, including repeated targets.
-  const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known").map(i => i.focus.trim()).filter(Boolean));
-  const savedItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && !knownFocuses.has(i.focus.trim()));
-  const ready = (i: WatchReviewItem) => i.kind === "discovery" ? i.state === "scheduled" && i.dueAtMs <= now : (i.state ?? "scheduled") !== "scheduled" || i.dueAtMs <= now;
+  const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known" && !i.learningPoint && i.learningKind !== "listening").map(i => i.focus.trim()).filter(Boolean));
+  const savedItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && (i.learningPoint || i.learningKind === "listening" || !knownFocuses.has(i.focus.trim())));
+  const ready = (i: WatchReviewItem) => isWatchReviewReady(i, now);
   const filteredItems = savedItems.filter(ready);
   const remaining = session?.lang === lang
     ? session.ids.filter(id => !completed.includes(id) && filteredItems.some(i => i.id === id))
@@ -310,6 +328,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
       pendingAction.current = null;
       setNow(Date.now());
+      if (rating === "already_known" && item.learningPoint) {
+        const pointId=item.learningPoint.id;
+        setItems(old=>old.filter(i=>i.learningKind === "listening" || i.learningPoint?.id !== pointId));
+      }
       setItems((old) =>
         old.some((i) => i.id === updated.id)
           ? old.map((i) => (i.id === updated.id ? updated : i))
@@ -454,7 +476,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {!session ? (
         <>
-        {lang === "ja" && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
+        {lang === "ja" && !backgroundReview && !vocabularyOwned && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
         <section aria-label="Episodes" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
@@ -673,10 +695,16 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <span aria-hidden="true" className="text-muted">⌄</span>
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-5">
+          <label className="flex items-start gap-3">
+            <input type="checkbox" checked={backgroundReview} disabled={busy || loading || !backgroundAvailable} onChange={async()=>{
+              setBusy(true);try { const r=await api.putSetting("saviBackgroundReview",!backgroundReview,Date.now());setBackgroundReview(r.value===true); } catch(e){setError(String(e));}finally{setBusy(false);}
+            }} />
+            <span><strong className="block text-sm">Prepare vocabulary in the background</strong><span className="text-xs text-muted">Analyze Japanese subtitles on the server ahead of review. Paused hovers add uncovered vocabulary using your Savi baseline. Anki stays a one-time source.</span>{!backgroundAvailable && <span className="block text-xs text-muted">Available after the background-review server update.</span>}</span>
+          </label>
           <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>
               <strong className="block text-sm">New hover items per day</strong>
-              <span className="text-xs text-muted">Up to 20 hover picks, plus a separate allowance of 10 episode discoveries</span>
+              <span className="text-xs text-muted">{backgroundReview || vocabularyOwned ? "Up to 20 new vocabulary items; due reviews do not use this allowance" : "Up to 20 hover picks, plus a separate allowance of 10 episode discoveries"}</span>
             </span>
             <select
               aria-label="New hover items per day"
@@ -732,7 +760,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               <span className="text-xs text-muted">After 1.5 seconds, AI can save useful lines from the browser extension.</span>
             </span>
           </label>
-          <label className="flex items-start gap-3">
+          {!backgroundReview && !vocabularyOwned && <><label className="flex items-start gap-3">
             <input
               className="mt-1"
               type="checkbox"
@@ -772,6 +800,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               Refresh Anki evidence
             </button>
           </div>
+          </>}
+          {backgroundReview && <><p className="text-sm text-muted" role="status">
+            Background vocabulary: {analysisJobs.filter(j=>['queued','running','retry'].includes(j.status)).length} preparing · {analysisJobs.filter(j=>['ready','complete'].includes(j.status)).length} prepared · {analysisJobs.filter(j=>j.status==='failed').length} need retry. Counts cover the latest 100 jobs.
+          </p>{analysisJobs.some(j=>j.status==='failed') && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{for(const j of analysisJobs.filter(j=>j.status==='failed'))await watchReviewRequest(`/analysis/${j.id}`,'POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
           <details className="rounded-xl border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">
               AI activity · {decisions.filter((decision) => decision.lang === lang && decision.status === "pending").length} pending
