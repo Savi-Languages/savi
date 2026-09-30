@@ -1,0 +1,343 @@
+use savi_cloud::{
+    review_pipeline::*,
+    store::{InMemoryStore, Store},
+};
+
+fn line(text: &str) -> savi_cloud::watch_review::SaveItem {
+    serde_json::from_value(serde_json::json!({"lang":"ja","episodeId":"test:1","lineStartMs":1000,"lineEndMs":3000,"lineText":text,"focus":"","meaning":"","reason":"","kind":"hover","dwellMs":1800})).unwrap()
+}
+#[tokio::test]
+async fn prepare_then_hover_keeps_one_durable_job_and_promotes_interest() {
+    let s = InMemoryStore::default();
+    let j = Job::new("a", line("食べました"), false);
+    s.review_enqueue(j.clone()).await.unwrap();
+    let mut hover = j.clone();
+    hover.interested = true;
+    s.review_enqueue(hover).await.unwrap();
+    let claimed = s.review_claim(100, 1000).await.unwrap().unwrap();
+    assert!(claimed.interested);
+    assert!(s.review_claim(101, 1000).await.unwrap().is_none());
+    assert!(s.review_job("b", &j.id).await.unwrap().is_none());
+    assert_eq!(s.review_claim(1101, 1000).await.unwrap().unwrap().id, j.id);
+}
+#[tokio::test]
+async fn expired_worker_cannot_overwrite_new_worker_result() {
+    let s = InMemoryStore::default();
+    let j = Job::new("a", line("食べました"), true);
+    s.review_enqueue(j).await.unwrap();
+    let first = s.review_claim(100, 100).await.unwrap().unwrap();
+    let second = s.review_claim(201, 100).await.unwrap().unwrap();
+    assert!(!s
+        .review_finish(&first, Some(Analysis::default()), None, 202)
+        .await
+        .unwrap());
+    assert!(s
+        .review_finish(&second, Some(Analysis::default()), None, 203)
+        .await
+        .unwrap());
+}
+#[test]
+fn dictionary_forms_share_identity_but_compounds_and_senses_do_not() {
+    let a = savi_core::analyzer::AnalyzerRegistry::new();
+    let first = candidates(&a, "食べる");
+    let second = candidates(&a, "食べました");
+    assert!(!first.is_empty());
+    assert!(first
+        .iter()
+        .any(|x| second.iter().any(|y| x.point.id == y.point.id)));
+    let food = candidates(&a, "食べ物");
+    assert!(!first
+        .iter()
+        .any(|x| food.iter().any(|y| x.point.id == y.point.id)));
+    assert!(second
+        .iter()
+        .all(|c| c.point.term != "ます" && c.point.term != "た"));
+}
+#[test]
+fn ai_cannot_invent_a_point_or_claim_a_missing_seed() {
+    let a = savi_core::analyzer::AnalyzerRegistry::new();
+    let cs = candidates(&a, "食べました");
+    let target = Target {
+        point: cs[0].point.clone(),
+        quote: cs[0].quote.clone(),
+        reason: "Useful verb in this sentence".into(),
+        covered_by: Some("invented".into()),
+    };
+    assert!(validate(
+        Analysis {
+            targets: vec![target],
+            ..Default::default()
+        },
+        &cs,
+        &[]
+    )
+    .is_err());
+}
+#[tokio::test]
+async fn bootstrap_is_one_time_and_confirmation_beats_later_imports() {
+    let s = InMemoryStore::default();
+    let k = Knowledge {
+        id: "seed:one".into(),
+        forms: vec!["食べる".into()],
+        meaning: "eat".into(),
+        source: "confirmed".into(),
+        points: vec![],
+    };
+    assert!(s.review_import("a", vec![k.clone()]).await.unwrap());
+    assert!(!s.review_import("a", vec![k]).await.unwrap());
+    assert!(s
+        .review_knowledge("b", &["食べる".into()])
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        s.review_knowledge("a", &["食べる".into()])
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+async fn enable(s: &dyn Store, user: &str) {
+    for key in [
+        "saviBackgroundReview",
+        "saviSavePausedHovers",
+        "saviAutoAdmit",
+    ] {
+        s.put_setting(user, key, true.into(), 1).await.unwrap();
+    }
+    s.put_setting(user, "saviDailyAdmissions", 20.into(), 1)
+        .await
+        .unwrap();
+}
+fn analysis(text: &str) -> Analysis {
+    let a = savi_core::analyzer::AnalyzerRegistry::new();
+    let cs = candidates(&a, text);
+    let c = cs
+        .iter()
+        .find(|c| c.point.forms.iter().any(|f| f == "食べる"))
+        .unwrap();
+    Analysis {
+        targets: vec![Target {
+            point: c.point.clone(),
+            quote: c.quote.clone(),
+            reason: "The eating meaning in this sentence".into(),
+            covered_by: None,
+        }],
+        ..Default::default()
+    }
+}
+async fn publication_contract(s: &dyn Store, user: &str) {
+    enable(s, user).await;
+    let mut j = Job::new(user, line("食べました"), false);
+    s.review_enqueue(j.clone()).await.unwrap();
+    let claim = s.review_claim(1000, 1000).await.unwrap().unwrap();
+    s.review_finish(&claim, Some(analysis("食べました")), None, 1001)
+        .await
+        .unwrap();
+    assert!(
+        s.review_publish(user, &j.id, 1002)
+            .await
+            .unwrap()
+            .is_empty(),
+        "preparation is not learner interest"
+    );
+    j.interested = true;
+    s.review_enqueue(j.clone()).await.unwrap();
+    let items = s.review_publish(user, &j.id, 1003).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].state, "scheduled");
+    assert_eq!(
+        s.review_publish(user, &j.id, 1004).await.unwrap()[0].admitted_at_ms,
+        Some(1003)
+    );
+    let action = savi_cloud::watch_review::WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: items[0].id.clone(),
+        action: "already_known".into(),
+        at_ms: 1005,
+    };
+    s.watch_review_action(user, action.clone(), 20)
+        .await
+        .unwrap();
+    s.watch_review_action(user, action, 20).await.unwrap();
+    assert!(s.watch_review_list(user).await.unwrap().is_empty());
+    let mut value = serde_json::to_value(line("食べない")).unwrap();
+    value["lineStartMs"] = 5000.into();
+    value["lineEndMs"] = 6000.into();
+    let later = serde_json::from_value(value).unwrap();
+    let later = Job::new(user, later, true);
+    s.review_enqueue(later.clone()).await.unwrap();
+    let claim = s.review_claim(1006, 1000).await.unwrap().unwrap();
+    s.review_finish(&claim, Some(analysis("食べない")), None, 1007)
+        .await
+        .unwrap();
+    assert!(
+        s.review_publish(user, &later.id, 1008)
+            .await
+            .unwrap()
+            .is_empty(),
+        "known feedback fences even an older AI decision"
+    );
+    assert!(s
+        .review_knowledge("other-user", &["食べる".into()])
+        .await
+        .unwrap()
+        .is_empty());
+}
+#[tokio::test]
+async fn known_feedback_is_immediate_and_blocks_prepared_conjugations() {
+    publication_contract(&InMemoryStore::default(), "test").await;
+}
+#[tokio::test]
+async fn a_late_bootstrap_fences_the_running_analysis() {
+    let s = InMemoryStore::default();
+    let j = Job::new("a", line("食べました"), true);
+    s.review_enqueue(j).await.unwrap();
+    let claim = s.review_claim(100, 1000).await.unwrap().unwrap();
+    s.review_import(
+        "a",
+        vec![Knowledge {
+            id: "seed".into(),
+            forms: vec!["食べる".into()],
+            meaning: "eat".into(),
+            source: "confirmed".into(),
+            points: vec![],
+        }],
+    )
+    .await
+    .unwrap();
+    assert!(!s
+        .review_finish(&claim, Some(analysis("食べました")), None, 101)
+        .await
+        .unwrap());
+}
+#[tokio::test]
+async fn a_full_daily_budget_preserves_candidate_and_retries_next_day() {
+    let s = InMemoryStore::default();
+    enable(&s, "a").await;
+    s.put_setting("a", "saviDailyAdmissions", 0.into(), 2)
+        .await
+        .unwrap();
+    let j = Job::new("a", line("食べました"), true);
+    s.review_enqueue(j.clone()).await.unwrap();
+    let claim = s.review_claim(100, 1000).await.unwrap().unwrap();
+    s.review_finish(&claim, Some(analysis("食べました")), None, 101)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.review_publish("a", &j.id, 102).await.unwrap()[0].state,
+        "candidate"
+    );
+    assert!(s.review_claim(103, 1000).await.unwrap().is_none());
+    assert!(s.review_claim(86400000, 1000).await.unwrap().is_some());
+}
+#[test]
+fn prewarm_and_hover_share_a_cue_even_with_different_context_windows() {
+    let mut value = serde_json::to_value(line("食べました")).unwrap();
+    value["episodeId"] = "netflix_123".into();
+    value["context"] = serde_json::json!(["前の文"]);
+    let a = serde_json::from_value(value.clone()).unwrap();
+    value["episodeId"] = "netflix:123".into();
+    value["context"] = serde_json::json!([]);
+    let b = serde_json::from_value(value).unwrap();
+    assert_eq!(Job::new("u", a, false).id, Job::new("u", b, true).id);
+}
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_publication_and_restart_contract() {
+    let Ok(url) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else {
+        return;
+    };
+    assert!(
+        url.starts_with("postgres://127.0.0.1:55439/"),
+        "Use the isolated local review database only"
+    );
+    let s = savi_cloud::store::PgStore::connect_for_tests(&url)
+        .await
+        .unwrap();
+    s.migrate().await.unwrap();
+    publication_contract(&s, &format!("review-test-{}", uuid::Uuid::new_v4())).await;
+}
+
+#[tokio::test]
+async fn hover_acknowledges_durable_job_before_any_ai_call() {
+    use savi_cloud::{
+        ai::{AiState, ChatProvider, FakeLlm},
+        auth::Auth,
+        AppState,
+    };
+    use std::sync::Arc;
+    let store = Arc::new(InMemoryStore::default());
+    enable(store.as_ref(), "a").await;
+    let answer = serde_json::to_string(&analysis("食べました")).unwrap();
+    let fake = Arc::new(FakeLlm::default().with_chat("review-analysis-openrouter", Ok(&answer)));
+    let state = Arc::new(AppState {
+        store: store.clone(),
+        auth: Auth::Dev,
+        analyzers: Default::default(),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        target_locks: Default::default(),
+        drive: None,
+        ai: Some(AiState::from_parts(
+            vec![ChatProvider::new("openrouter", false, "test")],
+            vec![],
+            fake.clone(),
+        )),
+        posters: None,
+        media: None,
+        subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+    });
+    let response =
+        savi_cloud::review_pipeline::interest(state.clone(), "a".into(), line("食べました"))
+            .await
+            .unwrap()
+            .0;
+    assert_eq!(response["decision"], "pending");
+    assert!(fake.chat_calls().is_empty());
+    assert!(tick(state.clone()).await.unwrap());
+    assert_eq!(fake.chat_calls().len(), 1);
+    assert_eq!(store.watch_review_list("a").await.unwrap().len(), 1);
+    let response = savi_cloud::review_pipeline::interest(state, "a".into(), line("食べました"))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(response["decision"], "saved");
+    assert_eq!(fake.chat_calls().len(), 1, "cache hit must not call AI");
+}
+
+#[test]
+fn polite_endings_cannot_be_reinterpreted_as_homophonic_content_words() {
+    let a = savi_core::analyzer::AnalyzerRegistry::new();
+    let cs = candidates(&a, "つながりました。");
+    assert!(
+        cs.iter().all(|c| c.point.term != "真下"),
+        "ました is a polite ending, not the noun 真下"
+    );
+}
+
+#[tokio::test]
+async fn retries_are_bounded_private_and_explicitly_recoverable() {
+    let s = InMemoryStore::default();
+    let j = Job::new("a", line("食べました"), true);
+    s.review_enqueue(j.clone()).await.unwrap();
+    for attempt in 0..5 {
+        let now = attempt * 2_000_000;
+        let claim = s.review_claim(now, 1000).await.unwrap().unwrap();
+        s.review_finish(&claim, None, Some("provider_unavailable".into()), now + 1)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        s.review_job("a", &j.id).await.unwrap().unwrap().status,
+        "failed"
+    );
+    assert!(s.review_claim(20_000_000, 1000).await.unwrap().is_none());
+    assert!(!s.review_retry("b", &j.id).await.unwrap());
+    assert!(s.review_retry("a", &j.id).await.unwrap());
+    let next = s.review_claim(20_000_000, 1000).await.unwrap().unwrap();
+    assert_eq!(next.attempts, 1);
+    assert!(next.error.is_none());
+}

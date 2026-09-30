@@ -44,6 +44,11 @@ pub mod targets;
 /// SV-23: fitting the review depth weights to observed review outcomes.
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
+pub mod targets;
+pub mod watch_review;
+pub mod review_pipeline;
+pub mod scene_coach;
+pub mod watch_selection;
 pub mod watch_discovery;
 pub mod watch_review;
 pub mod watch_selection;
@@ -131,27 +136,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // reached through the same-origin Firebase `/v2/**` proxy (and matches
         // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
-        .route("/v2/tokenize", post(study::tokenize))
-        .route("/v2/study/episode", post(study::episode))
-        .route("/v2/study/coverage", post(study_coverage::coverage))
-        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
-        .route("/v2/review/card", post(study::review_card))
-        .route(
-            "/v2/reading",
-            get(reading::list)
-                .post(reading::create)
-                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
-        )
-        .route("/v2/reading/{id}", get(reading::get).put(reading::update))
-        .route("/v2/reading/{id}/evidence", get(reading::evidence))
-        .route(
-            "/v2/watch-review",
-            get(watch_review::list).post(watch_review::save),
-        )
-        .route(
-            "/v2/watch-review/discover",
-            get(watch_discovery::status).post(watch_discovery::discover),
-        )
+        .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
+        .route("/v2/watch-review/analysis/{id}", get(review_pipeline::status).post(review_pipeline::retry))
+        .route("/v2/watch-review/baseline", put(review_pipeline::bootstrap).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
+        .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
             "/v2/watch-review/knowledge",

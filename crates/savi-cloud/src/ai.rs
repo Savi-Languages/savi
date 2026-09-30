@@ -567,7 +567,14 @@ fn call_openai(
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
-    let body = openai_body(p, msgs, max_tokens);
+    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    if p.name.starts_with("review-analysis-") {
+        body["response_format"]=serde_json::json!({"type":"json_schema","json_schema":{"name":"review_analysis","strict":true,"schema":crate::review_pipeline::output_schema()}});
+    }
+    if p.name.starts_with("watch-review-") {
+        body["response_format"]=serde_json::json!({"type":"json_object"});
+        body["reasoning_effort"]=serde_json::json!("medium");
+    }
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("authorization", &format!("Bearer {}", p.key))
@@ -631,40 +638,9 @@ fn anthropic_body(
     if !system.is_empty() {
         body["system"] = serde_json::Value::Array(system);
     }
-    if max_tokens <= DEFAULT_CHAT_MAX_TOKENS
-        && anthropic_thinks_by_default(&p.model)
-    {
-        // The Anthropic side of `low_reasoning`. These models think when no
-        // `thinking` is sent, and `max_tokens` bounds thinking plus answer:
-        // a scene beat on the default budget came back as thinking blocks
-        // and no text at all. Effort is the only lever some of them accept
-        // (disabling thinking is a 400 on Opus 5.5 and Sonnet 5.5). Calls
-        // that asked for more room, like the planner, keep the default.
-        body["output_config"] = serde_json::json!({ "effort": "low" });
+    if p.name.starts_with("review-analysis-") {
+        body["output_config"]=serde_json::json!({"format":{"type":"json_schema","schema":crate::review_pipeline::output_schema()}});
     }
-    body
-}
-
-/// Claude models that think when the request omits `thinking`, and accept
-/// `output_config.effort`. Haiku 4.5 and older do neither, and reject effort.
-fn anthropic_thinks_by_default(model: &str) -> bool {
-    [
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-haiku-5",
-        "claude-fable-",
-        "claude-mythos-",
-    ]
-    .iter()
-    .any(|family| model.starts_with(family))
-}
-
-fn call_anthropic(
-    p: &ChatProvider,
-    messages: &[ChatMessage],
-    max_tokens: u32,
-) -> Result<Completion, LlmError> {
-    let body = anthropic_body(p, messages, max_tokens);
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("x-api-key", &p.key)
@@ -3336,4 +3312,9 @@ pub fn select_episode_discoveries(
     messages: &[ChatMessage],
 ) -> Option<ChatResponse> {
     strong_learning_chat(ai, user, messages, 8192, "episode-discovery")
+}
+
+/// Dictionary-grounded background analysis uses a constrained schema and strong lane.
+pub fn analyze_review(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse>{
+    strong_learning_chat(ai,messages,8192,"review-analysis")
 }

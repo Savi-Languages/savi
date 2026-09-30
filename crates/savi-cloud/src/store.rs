@@ -603,57 +603,23 @@ pub fn is_scene_production(source: &str) -> bool {
 
 #[async_trait]
 pub trait Store: Send + Sync {
-    async fn reading_list(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<crate::reading::Summary>>;
-    async fn reading_get(
-        &self,
-        user: &str,
-        id: &str,
-    ) -> anyhow::Result<Option<crate::reading::Record>>;
-    async fn reading_create(
-        &self,
-        user: &str,
-        record: crate::reading::Record,
-    ) -> anyhow::Result<(crate::reading::Record, bool)>;
-    async fn reading_update(
-        &self,
-        user: &str,
-        id: &str,
-        version: i64,
-        progress: crate::reading::Progress,
-    ) -> anyhow::Result<Option<crate::reading::Record>>;
-    async fn watch_context_get(
-        &self,
-        user: &str,
-        key: &str,
-    ) -> anyhow::Result<Option<String>>;
-    async fn watch_context_put(
-        &self,
-        user: &str,
-        key: &str,
-        payload: &str,
-    ) -> anyhow::Result<()>;
-    async fn watch_context_recent(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<String>>;
-    async fn watch_review_list(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
-    async fn watch_review_save(
-        &self,
-        user: &str,
-        item: crate::watch_review::WatchItem,
-    ) -> anyhow::Result<crate::watch_review::WatchItem>;
-    async fn watch_review_action(
-        &self,
-        user: &str,
-        action: crate::watch_review::WatchAction,
-        daily_limit: usize,
-    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+    async fn review_recent(&self,user:&str)->anyhow::Result<Vec<crate::review_pipeline::Job>>;
+    async fn review_imported(&self,user:&str)->anyhow::Result<bool>;
+    async fn review_retry(&self,user:&str,id:&str)->anyhow::Result<bool>;
+    async fn review_enqueue(&self,job:crate::review_pipeline::Job)->anyhow::Result<()>;
+    async fn review_job(&self,user:&str,id:&str)->anyhow::Result<Option<crate::review_pipeline::Job>>;
+    async fn review_claim(&self,now:i64,lease_ms:i64)->anyhow::Result<Option<crate::review_pipeline::Job>>;
+    async fn review_finish(&self,job:&crate::review_pipeline::Job,analysis:Option<crate::review_pipeline::Analysis>,error:Option<String>,now:i64)->anyhow::Result<bool>;
+    async fn review_knowledge(&self,user:&str,forms:&[String])->anyhow::Result<Vec<crate::review_pipeline::Knowledge>>;
+    async fn review_import(&self,user:&str,records:Vec<crate::review_pipeline::Knowledge>)->anyhow::Result<bool>;
+    async fn review_publish(&self,user:&str,id:&str,now:i64)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
+    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_action(&self, user: &str, action: crate::watch_review::WatchAction, daily_limit: usize) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
 
     /// Rebuildable public-provider profile and per-account target snapshot
     /// caches. Show-scoped attention decisions, ordered by event time then
@@ -1184,9 +1150,10 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
-    heard_receipts: HashMap<(String, String), (HeardReceipt, i64)>,
-    reading: HashMap<(String, String), crate::reading::Record>,
-    watch_context: HashMap<(String, String), (String, i64)>,
+    review_jobs: HashMap<(String,String),crate::review_pipeline::Job>,
+    review_knowledge: HashMap<(String,String),crate::review_pipeline::Knowledge>,
+    review_bootstrapped: HashSet<String>,
+    watch_context: HashMap<(String,String),(String,i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
     watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
     target_profiles: HashMap<String, String>,
@@ -1311,136 +1278,275 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
-    async fn heard_receipt(
-        &self,
-        user: &str,
-        event_id: &str,
-    ) -> anyhow::Result<Option<HeardReceipt>> {
+    async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
         Ok(self
             .inner
             .lock()
             .unwrap()
-            .heard_receipts
-            .get(&(user.into(), event_id.into()))
-            .map(|(r, _)| r.clone()))
+            .review_bootstrapped
+            .contains(user))
     }
-    async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
+    async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
-        let expired: Vec<_> = inner
-            .heard_receipts
-            .iter()
-            .filter(|(_, (_, at))| {
-                *at < now.saturating_sub(HEARD_RECEIPT_RETENTION_MS)
-            })
-            .take(1000)
-            .map(|(k, _)| k.clone())
-            .collect();
-        for key in &expired {
-            inner.heard_receipts.remove(key);
-        }
-        Ok(expired.len() as u64)
-    }
-
-    async fn ingest_heard_once(
-        &self,
-        user: &str,
-        event_id: &str,
-        request_hash: &str,
-        encounters: Vec<TokenEncounter>,
-    ) -> anyhow::Result<(HeardReceipt, usize)> {
-        let mut inner = self.inner.lock().unwrap();
-        let key = (user.into(), event_id.into());
-        if let Some((receipt, _)) = inner.heard_receipts.get(&key) {
-            receipt.check(request_hash)?;
-            return Ok((receipt.clone(), 0));
-        }
-        let receipt = HeardReceipt {
-            request_hash: request_hash.into(),
-            lemmas: encounters.len(),
+        let Some(j) = inner.review_jobs.get_mut(&(user.into(), id.into())) else {
+            return Ok(false);
         };
-        let mut stored = 0;
-        for e in encounters {
-            if inner.seen.insert(e.id.clone()) {
-                inner.seq += 1;
-                let seq = inner.seq;
-                inner.encounters.push((user.into(), seq, e));
-                stored += 1;
-            }
-        }
-        inner
-            .heard_receipts
-            .insert(key, (receipt.clone(), now_ms()));
-        Ok((receipt, stored))
+        if !matches!(j.status.as_str(), "failed" | "retry") {
+            return Ok(false);
+        };
+        j.status = "queued".into();
+        j.attempts = 0;
+        j.available_at = 0;
+        j.lease.clear();
+        j.error = None;
+        Ok(true)
     }
-    async fn reading_list(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<crate::reading::Summary>> {
-        let inner = self.inner.lock().unwrap();
-        let mut rows: Vec<_> = inner
-            .reading
-            .iter()
-            .filter(|((u, _), _)| u == user)
-            .map(|(_, r)| r.summary())
-            .collect();
-        rows.sort_by(|a, b| {
-            b.updated_at_ms
-                .cmp(&a.updated_at_ms)
-                .then_with(|| a.id.cmp(&b.id))
-        });
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+        let i = self.inner.lock().unwrap();
+        let mut rows = i
+            .review_jobs
+            .values()
+            .filter(|j| j.user == user)
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|j| (!j.interested, j.available_at));
+        rows.truncate(100);
         Ok(rows)
     }
-    async fn reading_get(
+    async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        let key = (job.user.clone(), job.id.clone());
+        if let Some(old) = i.review_jobs.get_mut(&key) {
+            old.interested |= job.interested;
+            if old.status == "paused" {
+                old.status = "queued".into();
+                old.available_at = 0;
+                old.attempts = 0;
+            }
+            return Ok(());
+        }
+        anyhow::ensure!(
+            i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() < 10000,
+            "Analysis queue limit reached"
+        );
+        i.review_jobs.insert(key, job);
+        Ok(())
+    }
+    async fn review_job(
         &self,
         user: &str,
         id: &str,
-    ) -> anyhow::Result<Option<crate::reading::Record>> {
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
         Ok(self
             .inner
             .lock()
             .unwrap()
-            .reading
+            .review_jobs
             .get(&(user.into(), id.into()))
             .cloned())
     }
-    async fn reading_create(
+    async fn review_claim(
+        &self,
+        now: i64,
+        lease_ms: i64,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        let mut i = self.inner.lock().unwrap();
+        for j in i.review_jobs.values_mut() {
+            if j.status == "running" && j.attempts >= 5 && j.available_at <= now {
+                j.status = "failed".into();
+                j.error = Some("lease_exhausted".into());
+            }
+        }
+        let Some(j) = i
+            .review_jobs
+            .values_mut()
+            .filter(|j| {
+                j.available_at <= now
+                    && j.attempts < 5
+                    && (matches!(j.status.as_str(), "queued" | "retry" | "running")
+                        || (j.status == "ready" && j.interested))
+            })
+            .min_by_key(|j| (!j.interested, j.available_at))
+        else {
+            return Ok(None);
+        };
+        j.status = "running".into();
+        j.attempts += 1;
+        j.lease = uuid::Uuid::new_v4().to_string();
+        j.available_at = now + lease_ms;
+        Ok(Some(j.clone()))
+    }
+    async fn review_finish(
+        &self,
+        job: &crate::review_pipeline::Job,
+        analysis: Option<crate::review_pipeline::Analysis>,
+        error: Option<String>,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        let Some(j) = i.review_jobs.get_mut(&(job.user.clone(), job.id.clone())) else {
+            return Ok(false);
+        };
+        if j.lease != job.lease || j.status != "running" {
+            return Ok(false);
+        }
+        j.status = if error.as_deref() == Some("disabled") {
+            "paused"
+        } else if analysis.is_some() {
+            "ready"
+        } else if j.attempts >= 5 {
+            "failed"
+        } else {
+            "retry"
+        }
+        .into();
+        j.analysis = analysis;
+        j.error = error;
+        j.available_at = if j.analysis.is_some() {
+            now
+        } else {
+            now + 30_000 * (1_i64 << j.attempts.min(5))
+        };
+        Ok(true)
+    }
+    async fn review_knowledge(
         &self,
         user: &str,
-        record: crate::reading::Record,
-    ) -> anyhow::Result<(crate::reading::Record, bool)> {
-        let mut inner = self.inner.lock().unwrap();
-        let key = (user.into(), record.document.id.clone());
-        if let Some(old) = inner.reading.get(&key) {
-            return Ok((old.clone(), false));
-        }
-        inner.reading.insert(key, record.clone());
-        Ok((record, true))
+        forms: &[String],
+    ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_knowledge
+            .iter()
+            .filter(|((u, _), k)| u == user && k.forms.iter().any(|f| forms.contains(f)))
+            .map(|(_, k)| k.clone())
+            .collect())
     }
-    async fn reading_update(
+    async fn review_import(
+        &self,
+        user: &str,
+        records: Vec<crate::review_pipeline::Knowledge>,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        if !i.review_bootstrapped.insert(user.into()) {
+            return Ok(false);
+        }
+        i.settings.insert(
+            (user.into(), "saviVocabularyBootstrapped".into()),
+            Leaf {
+                key: "saviVocabularyBootstrapped".into(),
+                value: "true".into(),
+                value_type: "bool".into(),
+                version: 1,
+                updated_at_ms: savi_core::event::now_ms(),
+            },
+        );
+        for k in records {
+            i.review_knowledge
+                .entry((user.into(), k.id.clone()))
+                .or_insert(k);
+        }
+        for j in i.review_jobs.values_mut().filter(|j| j.user == user) {
+            j.analysis = None;
+            j.status = "queued".into();
+            j.lease.clear();
+            j.attempts = 0;
+            j.available_at = 0;
+        }
+        Ok(true)
+    }
+    async fn review_publish(
         &self,
         user: &str,
         id: &str,
-        version: i64,
-        progress: crate::reading::Progress,
-    ) -> anyhow::Result<Option<crate::reading::Record>> {
-        let mut inner = self.inner.lock().unwrap();
-        let Some(row) = inner.reading.get_mut(&(user.into(), id.into())) else {
-            return Ok(None);
-        };
-        if row.version != version {
-            return Ok(None);
+        now: i64,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let settings = self.settings(user).await?;
+        if !settings
+            .get("saviBackgroundReview")
+            .is_some_and(|v| v.value == true)
+            || !settings
+                .get("saviSavePausedHovers")
+                .is_some_and(|v| v.value == true)
+        {
+            return Ok(vec![]);
         }
-        row.progress = progress;
-        row.version += 1;
-        row.updated_at_ms = savi_core::event::now_ms();
-        Ok(Some(row.clone()))
+        let mut i = self.inner.lock().unwrap();
+        let key = (user.into(), id.into());
+        let Some(j) = i.review_jobs.get(&key).cloned() else {
+            return Ok(vec![]);
+        };
+        if !j.interested {
+            return Ok(vec![]);
+        }
+        let Some(a) = &j.analysis else {
+            return Ok(vec![]);
+        };
+        let known = i
+            .review_knowledge
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>();
+        let mut out = vec![];
+        for t in &a.targets {
+            if t.covered_by.is_some() || crate::review_pipeline::is_covered(&t.point, &known) {
+                continue;
+            }
+            let item = crate::review_pipeline::item_for(&j, t, now);
+            let mut saved = i
+                .watch_review
+                .entry((user.into(), item.id.clone()))
+                .or_insert(item)
+                .clone();
+            let actions = i.watch_actions.get(user).cloned().unwrap_or_default();
+            crate::watch_review::fold_actions(std::slice::from_mut(&mut saved), &actions);
+            if settings
+                .get("saviAutoAdmit")
+                .is_some_and(|v| v.value == true)
+            {
+                let mut rows = i
+                    .watch_review
+                    .iter()
+                    .filter(|((u, _), _)| u == user)
+                    .map(|(_, v)| v.clone())
+                    .collect::<Vec<_>>();
+                crate::watch_review::fold_actions(&mut rows, &actions);
+                let limit = settings
+                    .get("saviDailyAdmissions")
+                    .and_then(|v| v.value.as_u64())
+                    .unwrap_or(3)
+                    .min(20) as usize;
+                if let Some(action) =
+                    crate::review_pipeline::admission(&saved, &rows, &actions, limit, now)
+                {
+                    crate::watch_review::apply_action(&mut saved, &action)
+                        .map_err(anyhow::Error::msg)?;
+                    i.watch_actions.entry(user.into()).or_default().push(action);
+                }
+            }
+            out.push(saved);
+        }
+        let waiting = settings
+            .get("saviAutoAdmit")
+            .is_some_and(|v| v.value == true)
+            && out
+                .iter()
+                .any(|i| i.state == "candidate" && !i.dismissed && i.feedback.is_none());
+        let job = i.review_jobs.get_mut(&key).unwrap();
+        job.status = if waiting { "ready" } else { "complete" }.into();
+        job.available_at = if waiting {
+            (now.div_euclid(86400000) + 1) * 86400000
+        } else {
+            now
+        };
+        job.attempts = 0;
+        job.error = waiting.then(|| "daily_limit".into());
+        Ok(out)
     }
-
-    async fn watch_context_get(
-        &self,
-        user: &str,
-        key: &str,
-    ) -> anyhow::Result<Option<String>> {
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .inner
             .lock()
@@ -1475,48 +1581,42 @@ impl Store for InMemoryStore {
         rows.sort_by_key(|v| std::cmp::Reverse(v.1));
         Ok(rows.into_iter().take(100).map(|v| v.0).collect())
     }
-    async fn watch_review_list(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-        let inner = self.inner.lock().unwrap();
-        let mut rows: Vec<_> = inner
-            .watch_review
-            .iter()
-            .filter(|((u, _), _)| u == user)
-            .map(|(_, v)| v.clone())
-            .collect();
-        crate::watch_review::fold_actions(
-            &mut rows,
-            inner
-                .watch_actions
-                .get(user)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        );
-        rows.sort_by_key(|r| r.due_at_ms);
-        Ok(rows)
+ async fn watch_review_list(&self, user: &str) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let inner = self.inner.lock().unwrap();
+    let mut rows: Vec<_> = inner.watch_review.iter().filter(|((u,_),_)| u == user).map(|(_,v)|v.clone()).collect();
+    crate::watch_review::fold_actions(&mut rows, inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[]));
+    let known=inner.review_knowledge.iter().filter(|((u,_),_)|u==user).map(|(_,k)|k.clone()).collect::<Vec<_>>();crate::review_pipeline::filter_known(&mut rows,&known);
+    rows.sort_by_key(|r|r.due_at_ms); Ok(rows)
+ }
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{
+    let mut inner=self.inner.lock().unwrap();
+    let mut saved=inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone();
+    crate::watch_review::fold_actions(std::slice::from_mut(&mut saved),inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[])); Ok(saved)
+ }
+ async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
+    let mut inner=self.inner.lock().unwrap();
+    let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();
+    let actions=inner.watch_actions.entry(user.into()).or_default();
+    crate::watch_review::fold_actions(&mut rows, actions);
+    let Some(index)=rows.iter().position(|i|i.id==action.item_id) else {return Ok(None)};
+    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
+        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
+        return Ok(Some(rows[index].clone()));
     }
-    async fn watch_review_save(
-        &self,
-        user: &str,
-        item: crate::watch_review::WatchItem,
-    ) -> anyhow::Result<crate::watch_review::WatchItem> {
-        let mut inner = self.inner.lock().unwrap();
-        let mut saved = inner
-            .watch_review
-            .entry((user.into(), item.id.clone()))
-            .or_insert(item)
-            .clone();
-        crate::watch_review::fold_actions(
-            std::slice::from_mut(&mut saved),
-            inner
-                .watch_actions
-                .get(user)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        );
-        Ok(saved)
+    if action.action=="admit" && rows[index].state=="scheduled" && !rows[index].dismissed {return Ok(Some(rows[index].clone()));}
+    crate::watch_review::check_admission(&rows,actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
+    crate::watch_review::apply_action(&mut rows[index],&action).map_err(anyhow::Error::msg)?;
+    let mark_known=action.action=="already_known" && rows[index].learning_kind=="vocabulary";
+    actions.push(action);
+    if mark_known {let k=crate::review_pipeline::confirmed_item(&rows[index]);inner.review_knowledge.insert((user.into(),k.id.clone()),k);}
+    Ok(Some(rows[index].clone()))
+ }
+
+
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
+    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(self.inner.lock().unwrap().target_profiles.iter().filter(|(key,_)| key.starts_with(prefix)).map(|(k,v)|(k.clone(),v.clone())).collect())
     }
     async fn watch_review_action(
         &self,
@@ -2641,86 +2741,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_media_simulations.sql",
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
-    (
-        "0021_targets.sql",
-        include_str!("../migrations/0021_targets.sql"),
-    ),
-    (
-        "0022_watch_review.sql",
-        include_str!("../migrations/0022_watch_review.sql"),
-    ),
-    (
-        "0023_watch_review_context.sql",
-        include_str!("../migrations/0023_watch_review_context.sql"),
-    ),
-    (
-        "0024_watch_review_actions.sql",
-        include_str!("../migrations/0024_watch_review_actions.sql"),
-    ),
-    (
-        "0025_watch_review_known.sql",
-        include_str!("../migrations/0025_watch_review_known.sql"),
-    ),
-    // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
-    (
-        "0026_playback_positions.sql",
-        include_str!("../migrations/0026_playback_positions.sql"),
-    ),
-    (
-        "0026_reading.sql",
-        include_str!("../migrations/0026_reading.sql"),
-    ),
-    // SV-10's four were authored as 0021–0024 and collided with SV-49's
-    // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
-    // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
-    // recorded the old name in `schema_migrations` just applies it once more,
-    // harmlessly, under the new one. Shifted by one again when main's SV-59
-    // took 0026 for playback positions: 0026–0032 became 0027–0033.
-    //
-    // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
-    // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
-    // database unchanged.
-    (
-        "0027_api_keys_sealed.sql",
-        include_str!("../migrations/0027_api_keys_sealed.sql"),
-    ),
-    // Which model a user's own provider key is spent on (SV-10). Nullable, so
-    // "my billing, savi's model choice" is the default posture.
-    (
-        "0028_api_keys_model.sql",
-        include_str!("../migrations/0028_api_keys_model.sql"),
-    ),
-    // Saved situation-practice scenes (SV-10). Metadata only — the transcript
-    // lives in object storage; see the file for why this is not an event table.
-    (
-        "0029_chat_sessions.sql",
-        include_str!("../migrations/0029_chat_sessions.sql"),
-    ),
-    // Per-turn transcript objects (SV-10).
-    (
-        "0030_chat_session_parts.sql",
-        include_str!("../migrations/0030_chat_session_parts.sql"),
-    ),
-    (
-        "0031_rls_chat_sessions_api_keys.sql",
-        include_str!("../migrations/0031_rls_chat_sessions_api_keys.sql"),
-    ),
-    (
-        "0032_chat_session_tombstones.sql",
-        include_str!("../migrations/0032_chat_session_tombstones.sql"),
-    ),
-    (
-        "0032_heard_event_receipts.sql",
-        include_str!("../migrations/0032_heard_event_receipts.sql"),
-    ),
-    (
-        "0033_heard_receipt_retention.sql",
-        include_str!("../migrations/0033_heard_receipt_retention.sql"),
-    ),
-    (
-        "0033_lemma_scene_lapse.sql",
-        include_str!("../migrations/0033_lemma_scene_lapse.sql"),
-    ),
+    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
+    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
+    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
+    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
+    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
+    ("0026_review_pipeline.sql", include_str!("../migrations/0026_review_pipeline.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3451,221 +3477,261 @@ mod pg {
         Ok(res.rows_affected() as usize)
     }
 
+
+    fn review_job_row(row:&PgRow)->anyhow::Result<crate::review_pipeline::Job>{
+        let mut j:crate::review_pipeline::Job=serde_json::from_str(row.get::<&str,_>("payload"))?;
+        j.status=row.get("status");j.interested=row.get("interested");j.lease=row.get("lease");j.attempts=row.get("attempts");j.available_at=row.get("available_at");Ok(j)
+    }
+
     #[async_trait]
     impl Store for PgStore {
-        async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
-            // Index-backed, bounded, and safe across overlapping replicas.
-            // The HTTP boundary rejects original requests after 30 days;
-            // retained receipts outlive that window by another 60 days.
-            Ok(sqlx::query(
-                "WITH expired AS (
-                SELECT user_id,event_id FROM heard_event_receipts
-                WHERE created_at_ms < $1 ORDER BY created_at_ms
-                LIMIT 1000 FOR UPDATE SKIP LOCKED
-              ) DELETE FROM heard_event_receipts r USING expired e
-                WHERE r.user_id=e.user_id AND r.event_id=e.event_id",
-            )
-            .bind(now.saturating_sub(HEARD_RECEIPT_RETENTION_MS))
-            .persistent(false)
-            .execute(&self.pool)
-            .await?
-            .rows_affected())
-        }
-        async fn heard_receipt(
-            &self,
-            user: &str,
-            event_id: &str,
-        ) -> anyhow::Result<Option<HeardReceipt>> {
-            let row = sqlx::query(
-                "SELECT request_hash, lemmas FROM \
-                 heard_event_receipts WHERE user_id=$1 AND event_id=$2",
-            )
-            .bind(user)
-            .bind(event_id)
-            .persistent(false)
-            .fetch_optional(&self.pool)
-            .await?;
-            row.map(|r| {
-                Ok(HeardReceipt {
-                    request_hash: r.try_get("request_hash")?,
-                    lemmas: usize::try_from(r.try_get::<i64, _>("lemmas")?)?,
-                })
-            })
-            .transpose()
-        }
-
-        async fn ingest_heard_once(
-            &self,
-            user: &str,
-            event_id: &str,
-            request_hash: &str,
-            encounters: Vec<TokenEncounter>,
-        ) -> anyhow::Result<(HeardReceipt, usize)> {
-            let mut tx = self.pool.begin().await?;
-            // The follow-up SELECT must see a concurrent winner's commit even
-            // if the INSERT's own snapshot did not contain it.
-            sqlx::Executor::execute(
-                &mut *tx,
-                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
-            )
-            .await?;
-            let lemmas = i64::try_from(encounters.len())?;
-            let inserted = sqlx::query(
-                "INSERT INTO heard_event_receipts(user_id,event_id,\
-                request_hash,\
-                 lemmas,created_at_ms) VALUES($1,$2,$3,$4,$5) ON \
-                 CONFLICT(user_id,event_id) DO NOTHING",
-            )
-            .bind(user)
-            .bind(event_id)
-            .bind(request_hash)
-            .bind(lemmas)
-            .bind(now_ms())
-            .persistent(false)
+    async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM review_baseline_imports WHERE user_id=$1)",
+        )
+        .bind(user)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND id=$2 AND status IN ('failed','retry')").bind(user).bind(id).execute(&self.pool).await?.rows_affected()==1)
+    }
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+        sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 ORDER BY interested DESC,available_at DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?.iter().map(review_job_row).collect()
+    }
+    async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+            .bind(&job.user)
             .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if inserted == 0 {
-                let row = sqlx::query(
-                    "SELECT request_hash, lemmas FROM \
-                     heard_event_receipts WHERE user_id=$1 AND event_id=$2",
-                )
-                .bind(user)
-                .bind(event_id)
-                .persistent(false)
-                .fetch_one(&mut *tx)
-                .await?;
-                let receipt = HeardReceipt {
-                    request_hash: row.try_get("request_hash")?,
-                    lemmas: usize::try_from(row.try_get::<i64, _>("lemmas")?)?,
-                };
-                receipt.check(request_hash)?;
-                tx.commit().await?;
-                return Ok((receipt, 0));
-            }
-            let stored = insert_encounters(&mut tx, user, &encounters).await?;
-            tx.commit().await?;
-            Ok((
-                HeardReceipt {
-                    request_hash: request_hash.into(),
-                    lemmas: encounters.len(),
-                },
-                stored,
-            ))
-        }
-        async fn reading_list(
-            &self,
-            user: &str,
-        ) -> anyhow::Result<Vec<crate::reading::Summary>> {
-            let rows: Vec<String> = sqlx::query_scalar(
-                "SELECT summary FROM \
-                 reading_documents WHERE user_id=$1 ORDER BY updated_at_ms \
-                 DESC,id",
-            )
-            .bind(user)
-            .persistent(false)
-            .fetch_all(&self.pool)
             .await?;
-            Ok(rows
-                .iter()
-                .map(|s| serde_json::from_str(s))
-                .collect::<Result<_, _>>()?)
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM review_analysis_jobs WHERE user_id=$1 AND id=$2)",
+        )
+        .bind(&job.user)
+        .bind(&job.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1")
+                    .bind(&job.user)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            anyhow::ensure!(count < 10000, "Analysis queue limit reached");
         }
-        async fn reading_get(
-            &self,
-            user: &str,
-            id: &str,
-        ) -> anyhow::Result<Option<crate::reading::Record>> {
-            let row = sqlx::query(
-                "SELECT \
-                 document,progress,version,updated_at_ms FROM \
-                 reading_documents WHERE user_id=$1 AND id=$2",
-            )
+        sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,interested) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,id) DO UPDATE SET interested=review_analysis_jobs.interested OR EXCLUDED.interested,status=CASE WHEN review_analysis_jobs.status='paused' THEN 'queued' ELSE review_analysis_jobs.status END,attempts=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.attempts END,available_at=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.available_at END")
+            .bind(&job.user).bind(&job.id).bind(serde_json::to_string(&job)?).bind(job.interested).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    async fn review_job(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 AND id=$2")
             .bind(user)
             .bind(id)
-            .persistent(false)
             .fetch_optional(&self.pool)
-            .await?;
-            row.map(|r| {
-                Ok(crate::reading::Record {
-                    document: serde_json::from_str(r.get("document"))?,
-                    progress: serde_json::from_str(r.get("progress"))?,
-                    version: r.get("version"),
-                    updated_at_ms: r.get("updated_at_ms"),
-                })
-            })
+            .await?
+            .as_ref()
+            .map(review_job_row)
             .transpose()
-        }
-        async fn reading_create(
-            &self,
-            user: &str,
-            record: crate::reading::Record,
-        ) -> anyhow::Result<(crate::reading::Record, bool)> {
-            let n = sqlx::query(
-                "INSERT INTO reading_documents(user_id,id,document,summary,\
-                progress,\
-                 version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON \
-                 CONFLICT(user_id,id) DO NOTHING",
-            )
+    }
+    async fn review_claim(
+        &self,
+        now: i64,
+        lease_ms: i64,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        sqlx::query("UPDATE review_analysis_jobs SET status='failed' WHERE status='running' AND attempts>=5 AND available_at<=$1").bind(now).execute(&self.pool).await?;
+        let row=sqlx::query("WITH candidate AS (SELECT user_id,id FROM review_analysis_jobs WHERE available_at<=$1 AND attempts<5 AND (status IN ('queued','retry','running') OR (status='ready' AND interested)) ORDER BY interested DESC,available_at,user_id,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE review_analysis_jobs j SET status='running',attempts=j.attempts+1,lease=$2,available_at=$3 FROM candidate c WHERE j.user_id=c.user_id AND j.id=c.id RETURNING j.*")
+            .bind(now).bind(uuid::Uuid::new_v4().to_string()).bind(now+lease_ms).fetch_optional(&self.pool).await?;
+        row.as_ref().map(review_job_row).transpose()
+    }
+    async fn review_finish(
+        &self,
+        job: &crate::review_pipeline::Job,
+        analysis: Option<crate::review_pipeline::Analysis>,
+        error: Option<String>,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let mut payload = job.clone();
+        payload.analysis = analysis;
+        payload.error = error;
+        let status = if payload.error.as_deref() == Some("disabled") {
+            "paused"
+        } else if payload.analysis.is_some() {
+            "ready"
+        } else if job.attempts >= 5 {
+            "failed"
+        } else {
+            "retry"
+        };
+        let available = if payload.analysis.is_some() {
+            now
+        } else {
+            now + 30_000 * (1_i64 << job.attempts.min(5))
+        };
+        Ok(sqlx::query("UPDATE review_analysis_jobs SET payload=$1,status=$2,available_at=$3 WHERE user_id=$4 AND id=$5 AND lease=$6 AND status='running'")
+            .bind(serde_json::to_string(&payload)?).bind(status).bind(available).bind(&job.user).bind(&job.id).bind(&job.lease).execute(&self.pool).await?.rows_affected()==1)
+    }
+    async fn review_knowledge(
+        &self,
+        user: &str,
+        forms: &[String],
+    ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND forms && $2",
+        )
+        .bind(user)
+        .bind(forms)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+    }
+    async fn review_import(
+        &self,
+        user: &str,
+        records: Vec<crate::review_pipeline::Knowledge>,
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
             .bind(user)
-            .bind(&record.document.id)
-            .bind(serde_json::to_string(&record.document)?)
-            .bind(serde_json::to_string(&record.summary())?)
-            .bind(serde_json::to_string(&record.progress)?)
-            .bind(record.updated_at_ms)
-            .persistent(false)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
-            let saved = self
-                .reading_get(user, &record.document.id)
+            .execute(&mut *tx)
+            .await?;
+        let added=sqlx::query("INSERT INTO review_baseline_imports(user_id,imported_at) VALUES($1,$2) ON CONFLICT DO NOTHING").bind(user).bind(savi_core::event::now_ms()).execute(&mut *tx).await?.rows_affected();
+        if added == 0 {
+            return Ok(false);
+        }
+        sqlx::query("INSERT INTO settings(user_id,key,value,value_type,version,updated_at_ms) VALUES($1,'saviVocabularyBootstrapped','true','bool',1,$2) ON CONFLICT(user_id,key) DO UPDATE SET value='true',value_type='bool',version=settings.version+1,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(savi_core::event::now_ms()).execute(&mut *tx).await?;
+        for k in records {
+            sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(user).bind(&k.id).bind(&k.forms).bind(serde_json::to_string(&k)?).execute(&mut *tx).await?;
+        }
+        // Fence in-flight workers as well as previously prepared interpretations.
+        sqlx::query("UPDATE review_analysis_jobs SET payload=(payload::jsonb - 'analysis')::text,status='queued',lease='',attempts=0,available_at=0 WHERE user_id=$1").bind(user).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+    async fn review_publish(
+        &self,
+        user: &str,
+        id: &str,
+        now: i64,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        let enabled:i64=sqlx::query_scalar("SELECT count(*) FROM settings WHERE user_id=$1 AND key IN ('saviBackgroundReview','saviSavePausedHovers') AND value::jsonb='true'::jsonb").bind(user).fetch_one(&mut *tx).await?;
+        if enabled != 2 {
+            return Ok(vec![]);
+        }
+        let Some(row) =
+            sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE")
+                .bind(user)
+                .bind(id)
+                .fetch_optional(&mut *tx)
                 .await?
-                .ok_or_else(|| anyhow::anyhow!("Reading unavailable"))?;
-            Ok((saved, n == 1))
+        else {
+            return Ok(vec![]);
+        };
+        let j = review_job_row(&row)?;
+        if !j.interested {
+            return Ok(vec![]);
         }
-        async fn reading_update(
-            &self,
-            user: &str,
-            id: &str,
-            version: i64,
-            progress: crate::reading::Progress,
-        ) -> anyhow::Result<Option<crate::reading::Record>> {
-            let Some(mut row) = self.reading_get(user, id).await? else {
-                return Ok(None);
-            };
-            if row.version != version {
-                return Ok(None);
+        let Some(a) = &j.analysis else {
+            return Ok(vec![]);
+        };
+        let forms: Vec<String> = a
+            .targets
+            .iter()
+            .flat_map(|t| t.point.forms.clone())
+            .collect();
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND forms && $2",
+        )
+        .bind(user)
+        .bind(&forms)
+        .fetch_all(&mut *tx)
+        .await?;
+        let known: Vec<crate::review_pipeline::Knowledge> = rows
+            .iter()
+            .map(|r| serde_json::from_str(r))
+            .collect::<Result<_, _>>()?;
+        let setting_rows=sqlx::query("SELECT key,value::text FROM settings WHERE user_id=$1 AND key IN ('saviAutoAdmit','saviDailyAdmissions')").bind(user).fetch_all(&mut *tx).await?;
+        let auto = setting_rows.iter().any(|r| {
+            r.get::<&str, _>("key") == "saviAutoAdmit" && r.get::<&str, _>("value") == "true"
+        });
+        let limit = setting_rows
+            .iter()
+            .find(|r| r.get::<&str, _>("key") == "saviDailyAdmissions")
+            .and_then(|r| r.get::<&str, _>("value").parse::<usize>().ok())
+            .unwrap_or(3)
+            .min(20);
+        let raw: Vec<String> =
+            sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1")
+                .bind(user)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut all: Vec<crate::watch_review::WatchItem> = raw
+            .iter()
+            .map(|v| serde_json::from_str(v))
+            .collect::<Result<_, _>>()?;
+        let raw: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+        )
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut actions: Vec<crate::watch_review::WatchAction> = raw
+            .iter()
+            .map(|v| serde_json::from_str(v))
+            .collect::<Result<_, _>>()?;
+        crate::watch_review::fold_actions(&mut all, &actions);
+        let mut ids = vec![];
+        let mut waiting = false;
+        for t in &a.targets {
+            if t.covered_by.is_some() || crate::review_pipeline::is_covered(&t.point, &known) {
+                continue;
             }
-            row.progress = progress;
-            row.version += 1;
-            row.updated_at_ms = savi_core::event::now_ms();
-            let n = sqlx::query(
-                "UPDATE reading_documents SET \
-                 progress=$1,summary=$2,version=version+1,updated_at_ms=$3 \
-                 WHERE user_id=$4 AND id=$5 AND version=$6",
-            )
-            .bind(serde_json::to_string(&row.progress)?)
-            .bind(serde_json::to_string(&row.summary())?)
-            .bind(row.updated_at_ms)
-            .bind(user)
-            .bind(id)
-            .bind(version)
-            .persistent(false)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
-            Ok(if n == 1 { Some(row) } else { None })
+            let item = crate::review_pipeline::item_for(&j, t, now);
+            sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(now).execute(&mut *tx).await?;
+            let index = if let Some(index) = all.iter().position(|i| i.id == item.id) {
+                index
+            } else {
+                all.push(item.clone());
+                all.len() - 1
+            };
+            if auto {
+                if let Some(action) =
+                    crate::review_pipeline::admission(&all[index], &all, &actions, limit, now)
+                {
+                    crate::watch_review::apply_action(&mut all[index], &action)
+                        .map_err(anyhow::Error::msg)?;
+                    sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+                    actions.push(action);
+                }
+            }
+            waiting |= auto
+                && all[index].state == "candidate"
+                && !all[index].dismissed
+                && all[index].feedback.is_none();
+            ids.push(item.id);
         }
-
-        async fn watch_context_get(
-            &self,
-            user: &str,
-            key: &str,
-        ) -> anyhow::Result<Option<String>> {
-            let started = std::time::Instant::now();
-            let value: Option<String> = sqlx::query_scalar(
-                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND \
-                     key=$2",
+        sqlx::query("UPDATE review_analysis_jobs SET status=$3,available_at=$4,attempts=0 WHERE user_id=$1 AND id=$2").bind(user).bind(id).bind(if waiting{"ready"}else{"complete"}).bind(if waiting{(now.div_euclid(86400000)+1)*86400000}else{now}).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(self
+            .watch_review_list(user)
+            .await?
+            .into_iter()
+            .filter(|i| ids.contains(&i.id))
+            .collect())
+    }
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar(
+                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
             )
             .bind(user)
             .bind(key)
@@ -3907,25 +3973,61 @@ mod pg {
             .fetch_all(&self.pool)
             .await?)
         }
-        async fn target_feedback(
-            &self,
-            user: &str,
-            lang: &str,
-            tmdb: i64,
-        ) -> anyhow::Result<Vec<LearningAction>> {
-            let rows = sqlx::query(
-                "SELECT id, kind, lang, lemma, pos, source, \
-                 interval_days, occurred_at_ms, created_at_ms FROM \
-                 learning_actions WHERE user_id = $1 AND lang = $2 AND source \
-                 LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY \
-                 occurred_at_ms, id",
-            )
-            .bind(user)
-            .bind(lang)
-            .bind(format!("episode:{tmdb}:S%"))
-            .persistent(false)
-            .fetch_all(&self.pool)
-            .await?;
+ async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
+    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r| -> anyhow::Result<_> {let mut item=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect::<anyhow::Result<_>>()?;
+    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
+    let actions=raw.iter().map(|r|serde_json::from_str(r)).collect::<Result<Vec<_>,_>>()?;
+    crate::watch_review::fold_actions(&mut items,&actions);
+    let forms=items.iter().filter_map(|i|i.learning_point.as_ref()).flat_map(|p|p.forms.clone()).collect::<Vec<_>>();
+    let known=self.review_knowledge(user,&forms).await?;crate::review_pipeline::filter_known(&mut items,&known); Ok(items)
+ }
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem> {
+    sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
+    self.watch_review_list(user).await?.into_iter().find(|i|i.id==item.id).ok_or_else(||anyhow::anyhow!("Review item unavailable"))
+ }
+ async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
+    let mut tx=self.pool.begin().await?;
+    // Serialize admission and grading across cloud instances, not just processes.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 42))").bind(user).execute(&mut *tx).await?;
+    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
+    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r|->anyhow::Result<_>{let mut i=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;i.due_at_ms=r.get("due_at_ms");i.dismissed=r.get("dismissed");Ok(i)}).collect::<anyhow::Result<_>>()?;
+    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
+    let actions=raw.iter().map(|r|serde_json::from_str::<crate::watch_review::WatchAction>(r)).collect::<Result<Vec<_>,_>>()?;
+    crate::watch_review::fold_actions(&mut items,&actions);
+    let Some(index)=items.iter().position(|i|i.id==action.item_id) else{return Ok(None)};
+    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
+        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
+        return Ok(Some(items[index].clone()));
+    }
+    if action.action=="admit" && items[index].state=="scheduled" && !items[index].dismissed {return Ok(Some(items[index].clone()));}
+    crate::watch_review::check_admission(&items,&actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
+    crate::watch_review::apply_action(&mut items[index],&action).map_err(anyhow::Error::msg)?;
+    sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+    if action.action=="already_known" && items[index].learning_kind=="vocabulary" {
+        {
+            let k=crate::review_pipeline::confirmed_item(&items[index]);
+            sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&k.id).bind(&k.forms).bind(serde_json::to_string(&k)?).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await?; Ok(Some(items[index].clone()))
+ }
+
+
+        async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
+        }
+        async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+        async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+            Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
+        }
+        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
+                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
+                .persistent(false).fetch_all(&self.pool).await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(

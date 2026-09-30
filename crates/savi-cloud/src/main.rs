@@ -198,6 +198,10 @@ async fn main() -> anyhow::Result<()> {
         warm_started.elapsed().as_millis()
     );
 
+    if std::env::var("SAVI_REVIEW_WORKER").as_deref() == Ok("1") {
+        savi_cloud::review_pipeline::spawn_worker(state.clone());
+    }
+
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     savi_notice!("savi-cloud listening on http://{addr}");

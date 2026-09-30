@@ -17,6 +17,8 @@ use std::sync::Arc;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchItem {
+    #[serde(default)]
+    pub learning_point: Option<crate::review_pipeline::Point>,
     pub id: String,
     pub lang: String,
     pub episode_id: String,
@@ -95,18 +97,10 @@ pub async fn list(
         .await?
         .get("saviSavePausedHovers")
         .is_some_and(|r| r.value == true);
-    let decisions: Vec<_> = s
-        .store
-        .watch_context_recent(&user)
-        .await?
-        .iter()
-        .filter_map(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-        .collect();
-    Ok(Json(serde_json::json!({
-        "items": s.store.watch_review_list(&user).await?,
-        "savePausedHovers": enabled,
-        "aiDecisions": decisions,
-    })))
+    let analysis=s.store.review_recent(&user).await?;
+    Ok(Json(
+        serde_json::json!({"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
+    ))
 }
 pub async fn save(
     State(s): State<Arc<AppState>>,
@@ -162,10 +156,8 @@ async fn save_inner(
             "Paused-hover saving is disabled",
         ));
     }
-    if b.text_timing == "untimed" && b.screenshot_data_url.is_some() {
-        return Err(ApiError::bad_request(
-            "Untimed text cannot attach a timed scene screenshot",
-        ));
+    if b.kind == "hover" && crate::review_pipeline::enabled(&s, &user).await? {
+        return crate::review_pipeline::interest(s, user, b).await;
     }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {
@@ -326,6 +318,7 @@ async fn save_inner(
         "scheduled"
     };
     let item = WatchItem {
+        learning_point: None,
         id,
         lang: b.lang,
         episode_id: b.episode_id,
