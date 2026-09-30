@@ -5,6 +5,10 @@ behavior, what the implementation draft contains, and what remains. Update it
 when implementation or release evidence changes. Implementation details live in
 [background vocabulary preparation](cloud-api/review-preparation.md).
 
+The [provider pilot and remaining implementation contracts](review-provider-pilot.md)
+preserve the Brainbase integration plan, global knowledge behavior, word identity,
+automatic ingestion, failure visibility and the newly observed sync prerequisite.
+
 ## Agreed behavior
 
 Savi owns a dynamic knowledge database, seeded once from frozen Anki evidence and
