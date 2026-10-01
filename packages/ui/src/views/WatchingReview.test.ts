@@ -16,7 +16,7 @@ const other = { ...first, id: 'other', episodeId: 'ep2', episodeTitle: 'Episode 
 beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); mocks.library.mockResolvedValue({ episodes: [], warnings: [] }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function setup(items = [first, second, other]) {
- mocks.request.mockImplementation(async (path = '', method = 'GET') => method === 'PUT' ? { ...items.find(i => `/${i.id}` === path), dueAtMs: Date.now() + 600000 } : { items, savePausedHovers: false });
+ mocks.request.mockImplementation(async (path = '', method = 'GET') => method === 'PUT' ? { ...items.find(i => `/${i.id}` === path), dueAtMs: Date.now() + 600000 } : { items, savePausedHovers: false, knowledgeRevision: 0 });
  render(createElement(WatchingReview, { onBack: () => {} }));
 }
 async function enter() { fireEvent.click(await screen.findByRole('button', { name: /Review Trillion Game.*Episode 10/ })); }
@@ -210,4 +210,12 @@ it('does not display an invented review date for an optional candidate',async()=
  setup([{...first,state:'candidate',dueAtMs:1}]);
  await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
  expect(screen.queryByText(/Next review/)).toBeNull();
+});
+
+it('hides unsupported correction actions against an older server',async()=>{
+ mocks.request.mockResolvedValue({items:[{...first,state:'candidate'}],savePausedHovers:false});
+ render(createElement(WatchingReview,{onBack:()=>{}}));
+ await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect(screen.queryByText(/Optional vocabulary/)).toBeNull();
+ expect(screen.queryByRole('button',{name:'Learn this'})).toBeNull();
 });
