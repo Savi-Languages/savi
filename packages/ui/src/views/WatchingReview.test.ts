@@ -236,3 +236,14 @@ it('hides unsupported correction actions against an older server',async()=>{
  expect(screen.queryByText(/Optional vocabulary/)).toBeNull();
  expect(screen.queryByRole('button',{name:'Learn this'})).toBeNull();
 });
+
+it('distinguishes a stopped background service from retryable analysis',async()=>{
+ mocks.request.mockResolvedValue({items:[],savePausedHovers:false,knowledgeRevision:1,backgroundAnalysis:[],contentProgress:[],workerHealth:'stalled'});
+ mocks.putSetting.mockResolvedValue({value:true});
+ render(createElement(WatchingReview,{onBack:()=>{}}));
+ await screen.findByText('No saved episodes yet');
+ fireEvent.click(screen.getByText('Review preferences'));
+ fireEvent.click(screen.getByRole('checkbox',{name:/Prepare vocabulary in the background/}));
+ expect(await screen.findByText(/waiting for the background service to recover/)).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Retry vocabulary analysis'})).toBeNull();
+});

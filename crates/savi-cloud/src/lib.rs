@@ -114,6 +114,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/reading", get(reading::list).post(reading::create).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/v2/reading/{id}", get(reading::get).put(reading::update))
         .route("/v2/reading/{id}/evidence", get(reading::evidence))
+        .route("/v2/review-worker/health", get(review_pipeline::worker_health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
         .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
         .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))
