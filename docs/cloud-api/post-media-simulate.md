@@ -86,7 +86,7 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 | `gainPerHour` | Title-attributable gained lemmas per RUNTIME hour — combined minus the reviews-only counterfactual, stability ≥ 21 days, **counted after a 60-day reviews-only settle period** (new words can't reach 21d inside a viewing window; see [`../show-simulation.md`](../show-simulation.md)). The headline metric. |
 | `seededCount` | New words the title introduces into the review pipeline (no prior card); `gainedCount` is the subset predicted to mature within the horizon. |
 | `wordsPerMinute` | Raw tokens ÷ merged speaking minutes (silences excluded). |
-| `distributionAvailable` | False for languages without frequency data (Japanese) — `gainBands`/`gainOffList` empty/0, core metrics still stand. |
+| `distributionAvailable` | False for languages without frequency data — `gainBands`/`gainOffList` empty/0, core metrics still stand. |
 
 ## Behaviour
 
@@ -95,7 +95,8 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 - **Replace-on-rerun**: one row per (user, lang, tmdbId, **mediaType**, seasonNumber, **watchGlossed**) — see [`show_simulations`](../database/show_simulations.md). A re-run mints a new id and the old one 404s, but only for the SAME media type + glossing choice: a film and a series sharing a `tmdbId` never collide, and flipping `watchGlossed` creates a second, independent row rather than overwriting the first.
 - The deck is folded from the user's real event streams; the review sets each simulated day are selected by the real urgency ranking; the seed is per-user-per-title (`Option<i32>` season folded into the hash, so a movie's `None` never collides with a real season number), so a same-day re-run over unchanged data is byte-identical.
 - **No events are written.** The result tables are derived and deletable.
-- Gains are tagged with frequency band + WordNet supersense at simulation time (Spanish only).
+- Gains are tagged with a frequency band and, where a language-specific
+  WordNet map exists, a supersense at simulation time.
 
 ## Related
 

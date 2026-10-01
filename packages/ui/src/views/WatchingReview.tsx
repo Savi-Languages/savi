@@ -42,6 +42,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       checkedAtMs: number;
     }>
   >([]);
+  const [contentProgress,setContentProgress] = useState<Array<{episodeId:string;status:string;count:number;nextAttemptAtMs:number}>>([]);
   const [analysisJobs,setAnalysisJobs] = useState<Array<{id:string;status:string;reasonCode?:string}>>([]);
   const [vocabularyOwned,setVocabularyOwned] = useState(false);
   const [backgroundAvailable,setBackgroundAvailable] = useState(false);
@@ -51,6 +52,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastKnown, setLastKnown] = useState<WatchReviewItem | null>(null);
+  const correctionId = useRef<{item:string;action:string;id:string} | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -102,6 +105,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         savePausedHovers: boolean;
         aiDecisions?: typeof decisions;
         backgroundAnalysis?: typeof analysisJobs;
+        contentProgress?: typeof contentProgress;
       }>();
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
@@ -114,6 +118,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
         setAnalysisJobs(r.backgroundAnalysis ?? []);
+        setContentProgress(r.contentProgress ?? []);
         setBackgroundAvailable(r.backgroundAnalysis !== undefined);
         setHoverEnabled(r.savePausedHovers);
         if (!background && settingsResult.status === "fulfilled") {
@@ -306,6 +311,35 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setAudioMessage("Audio is unavailable. Your review item is saved.");
     }
   }
+  function preparationStatus(episodeId: string): string {
+    if (!backgroundReview) return "";
+    const rows=contentProgress.filter(r=>r.episodeId.replace(/:/g,"_")===episodeId.replace(/:/g,"_"));
+    const count=(states:string[])=>rows.filter(r=>states.includes(r.status)).reduce((n,r)=>n+r.count,0);
+    if (!rows.length) return "Waiting for a transcript to sync and prepare";
+    const failed=count(["failed"]), pending=count(["queued","retry","running"]), prepared=count(["ready","complete"]);
+    if (failed) return `${prepared} lines prepared · ${failed} need attention`;
+    if (pending) return `${prepared} lines prepared · ${pending} preparing`;
+    if (count(["deferred"])) return `${prepared} lines prepared · some lines need more context`;
+    if (count(["paused"])) return "Vocabulary preparation paused";
+    return `${prepared} lines prepared · hover a subtitle to select vocabulary for review`;
+  }
+
+  async function correctVocabulary(target: WatchReviewItem, action: "learn" | "undo_known") {
+    if (busy) return;
+    setBusy(true); setError(""); reviewRevision.current++;
+    if (correctionId.current?.item !== target.id || correctionId.current.action !== action) {
+      correctionId.current = {item:target.id,action,id:crypto.randomUUID()};
+    }
+    try {
+      const updated = await watchReviewRequest<WatchReviewItem>(`/${encodeURIComponent(target.id)}`, "PUT", {rating:action,actionId:correctionId.current.id});
+      correctionId.current=null;
+      setItems(old=>[...old.filter(i=>i.id!==updated.id),updated]);
+      if (action === "undo_known") setLastKnown(null);
+      setNow(Date.now());
+    } catch (e) {setError(String(e));}
+    finally {setBusy(false);}
+  }
+
   async function rate(rating: string) {
     if (!item || busy) return;
     setBusy(true);
@@ -328,6 +362,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
       pendingAction.current = null;
       setNow(Date.now());
+      if (rating === "already_known") setLastKnown(item);
       if (rating === "already_known" && item.learningPoint) {
         const pointId=item.learningPoint.id;
         setItems(old=>old.filter(i=>i.learningKind === "listening" || i.learningPoint?.id !== pointId));
@@ -462,6 +497,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </div>
       </header>
 
+      {lastKnown && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 p-4 text-sm">
+        <span>{lastKnown.focus} marked known.</span>
+        <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(lastKnown,"undo_known")}>Undo known</button>
+      </div>}
       {error && (
         <div
           role="alert"
@@ -477,6 +516,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       {!session ? (
         <>
         {lang === "ja" && !backgroundReview && !vocabularyOwned && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
+        {savedItems.some(i=>i.state==="candidate") && <details className="rounded-xl border border-border p-4">
+          <summary className="cursor-pointer font-medium">Optional vocabulary · {savedItems.filter(i=>i.state==="candidate").length}</summary>
+          <p className="my-3 text-sm text-muted">These words are waiting for your choice or the daily allowance. They are not in scheduled practice.</p>
+          <ul className="flex max-h-96 flex-col gap-4 overflow-auto">{savedItems.filter(i=>i.state==="candidate").map(candidate=><li key={candidate.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-border pt-3">
+            <div className="min-w-0 flex-1"><strong>{candidate.focus}</strong><p className="text-sm text-muted">{candidate.meaning}</p><p className="mt-1 text-sm">{candidate.lineText}</p></div>
+            <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(candidate,"learn")}>Learn this</button>
+          </li>)}</ul>
+        </details>}
         <section aria-label="Episodes" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
@@ -503,6 +550,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     <span className="min-w-0">
                       <span className="block font-medium">{episode.title}</span>
                       <span className="mt-1 block text-sm text-muted">{episode.ready.length} {episode.ready.length === 1 ? "item" : "items"} ready{episode.items.length === 0 ? " · No saved review items yet" : ` · ${episode.items.length} saved`}</span>
+                      {backgroundReview && <span className="mt-1 block text-xs text-muted">{preparationStatus(episode.id)}</span>}
                       {Number.isFinite(episode.nextDue) && <span className="mt-1 block text-xs text-muted">Next review {new Date(episode.nextDue).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
                     </span>
                     {episode.ready.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
@@ -802,8 +850,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           </div>
           </>}
           {backgroundReview && <><p className="text-sm text-muted" role="status">
-            Background vocabulary: {analysisJobs.filter(j=>['queued','running','retry'].includes(j.status)).length} preparing · {analysisJobs.filter(j=>['ready','complete'].includes(j.status)).length} prepared · {analysisJobs.filter(j=>j.status==='failed').length} need retry. Counts cover the latest 100 jobs.
-          </p>{analysisJobs.some(j=>j.status==='failed') && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{for(const j of analysisJobs.filter(j=>j.status==='failed'))await watchReviewRequest(`/analysis/${j.id}`,'POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
+            Background vocabulary: {contentProgress.filter(j=>['queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
+          </p>{contentProgress.some(j=>['failed','deferred'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
           <details className="rounded-xl border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">
               AI activity · {decisions.filter((decision) => decision.lang === lang && decision.status === "pending").length} pending

@@ -34,6 +34,7 @@ pub mod supersense;
 pub mod train;
 pub mod targets;
 pub mod watch_review;
+pub mod review_pipeline;
 pub mod scene_coach;
 pub mod watch_selection;
 pub mod watch_discovery;
@@ -114,6 +115,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/reading/{id}", get(reading::get).put(reading::update))
         .route("/v2/reading/{id}/evidence", get(reading::evidence))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
+        .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))
+        .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
+        .route("/v2/watch-review/analysis/{id}", get(review_pipeline::status).post(review_pipeline::retry))
+        .route("/v2/watch-review/baseline", put(review_pipeline::bootstrap).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route("/v2/watch-review/knowledge", get(watch_selection::get_knowledge_status).put(watch_selection::put_knowledge))

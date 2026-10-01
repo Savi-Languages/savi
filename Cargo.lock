@@ -4323,8 +4323,9 @@ dependencies = [
 
 [[package]]
 name = "savi"
-version = "0.78.3"
+version = "0.79.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "savi-daemon",
  "serde",
@@ -4335,12 +4336,13 @@ dependencies = [
  "tauri-plugin-http",
  "tauri-plugin-opener",
  "tempfile",
+ "tokio",
  "ureq",
 ]
 
 [[package]]
 name = "savi-cloud"
-version = "0.78.3"
+version = "0.79.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4368,7 +4370,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.78.3"
+version = "0.79.0"
 dependencies = [
  "lindera",
  "serde",
@@ -4379,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.78.3"
+version = "0.79.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -4410,7 +4412,7 @@ dependencies = [
 
 [[package]]
 name = "savi-study"
-version = "0.78.3"
+version = "0.79.0"
 dependencies = [
  "jmdict",
  "savi-core",

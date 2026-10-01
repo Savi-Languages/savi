@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -17,7 +17,7 @@ import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
 import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
-import { startPushLoop } from "./sync";
+import { clearShellSession, pushSessionToShell, watchForStaleToken } from "./shellSync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
 // webviews); the opener plugin is scoped to accounts.google.com in the
@@ -43,15 +43,33 @@ const supabase =
       })
     : null;
 
-// While signed in: run the background push loop (daemon outbox → cloud),
-// provision the daemon's account-JWT trust (JWKS + owner pin — re-runs on
-// every session change, so token refreshes and key rotation propagate), and
-// mount the whole @savi/ui app. Re-listen views read episodes from api.baseUrl
-// (the cloud) for now — no episode source there yet, so they render empty until
-// the next PR wires local-daemon episodes / cloud audio in. Sign-out lives in
-// the app's settings drawer.
+// While signed in: feed the SHELL's cloud sync loop (daemon outbox → cloud —
+// the schedule and HTTP live in Rust since savi#40, because webview timers
+// suspend with the hidden window), provision the daemon's account-JWT trust
+// (JWKS + owner pin — re-runs on every session change, so token refreshes and
+// key rotation propagate), and mount the whole @savi/ui app. Re-listen views
+// read episodes from api.baseUrl (the cloud) for now — no episode source there
+// yet, so they render empty until the next PR wires local-daemon episodes /
+// cloud audio in. Sign-out lives in the app's settings drawer.
 function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
-  useEffect(() => startPushLoop(), []);
+  const [preparationPending, setPreparationPending] = useState(false);
+  useEffect(() => {
+    setPreparationPending(false);
+    let disposed = false;
+    const listener = listen<{status:string}>("savi://review-preparation", ({payload}) => {
+      if (!disposed) setPreparationPending(payload.status === "waiting_to_sync");
+    });
+    return () => { disposed = true; void listener.then(unlisten => unlisten()); };
+  }, [session.user.id]);
+  // Hand every fresh token to the shell's sync loop ([session] changes on the
+  // ~hourly refresh too), answer its stale-token event by refreshing (the one
+  // job that must stay with the webview — it owns the Supabase session), and
+  // stop the loop on sign-out.
+  useEffect(() => {
+    void pushSessionToShell(session).catch(() => console.error("savi: native sync session handoff failed"));
+  }, [session]);
+  useEffect(() => (supabase ? watchForStaleToken(supabase) : undefined), []);
+  useEffect(() => () => void clearShellSession(), []);
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);
@@ -154,14 +172,10 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
     };
   }, []);
 
-  return (
-    <SaviApp
-      key={userId}
-      accountId={userId}
-      onSignOut={onSignOut}
-      openExternal={openExternal}
-    />
-  );
+  return <>
+    {preparationPending && <div role="status" className="px-4 py-2 text-sm bg-surface-2 text-muted">Vocabulary preparation is waiting to sync. Savi will retry automatically; your local recordings are retained.</div>}
+    <SaviApp key={userId} accountId={userId} onSignOut={onSignOut} openExternal={openExternal} />
+  </>;
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the

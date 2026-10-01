@@ -147,11 +147,11 @@ fn show_specific_junk_does_not_capture_review_slots() {
 
 #[test]
 fn a_language_without_a_frequency_list_still_resists_skew() {
-    // Japanese has no list, so the prior is flat and carries no information.
+    // An unshipped language has no list, so the prior is flat and carries no information.
     // Counting distinct exposure DAYS rather than raw occurrences is the only
     // guard left, and it has to be enough to keep the damage bounded.
-    let no_list = junk_share_of_slots("ja", 90, 200, 20);
-    println!("junk share of review slots, ja (no list): {no_list:.1}%");
+    let no_list = junk_share_of_slots("xx", 90, 200, 20);
+    println!("junk share of review slots, xx (no list): {no_list:.1}%");
     assert!(
         no_list <= 8.0,
         "with no frequency list, show-specific junk took {no_list:.1}% of \

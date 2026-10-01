@@ -94,7 +94,9 @@ pub fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
 /// — case-sensitive, like the SQL's `starts_with`. A session with no source
 /// never matches.
 fn source_has_prefix(s: &EngagementSession, prefix: &str) -> bool {
-    s.source.as_deref().is_some_and(|source| source.starts_with(prefix))
+    s.source
+        .as_deref()
+        .is_some_and(|source| source.starts_with(prefix))
 }
 
 /// Row predicate for [`Store::deliberate_ambient_sessions`]: an `ambient:`
@@ -230,14 +232,19 @@ fn leaf_to_json(value: &str, value_type: &str) -> serde_json::Value {
     }
 }
 
-fn insert_path(map: &mut serde_json::Map<String, serde_json::Value>, path: &str, value: serde_json::Value) {
+fn insert_path(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    path: &str,
+    value: serde_json::Value,
+) {
     match path.split_once('.') {
         None => {
             map.insert(path.to_string(), value);
         }
         Some((head, rest)) => {
-            let entry =
-                map.entry(head.to_string()).or_insert_with(|| serde_json::Value::Object(Default::default()));
+            let entry = map
+                .entry(head.to_string())
+                .or_insert_with(|| serde_json::Value::Object(Default::default()));
             if let serde_json::Value::Object(child) = entry {
                 insert_path(child, rest, value);
             }
@@ -263,11 +270,24 @@ fn reassemble(top_key: &str, leaves: &[Leaf]) -> serde_json::Value {
 /// Build the returned `SettingRow` from a top-level key's current leaves. Empty
 /// leaves (an empty object was stored) reassemble to `{}`; `fallback_*` seed the
 /// meta so a just-applied empty write still reports a sane version/timestamp.
-fn setting_row_from_leaves(top_key: &str, leaves: &[Leaf], fallback_version: i64, fallback_ts: i64) -> SettingRow {
+fn setting_row_from_leaves(
+    top_key: &str,
+    leaves: &[Leaf],
+    fallback_version: i64,
+    fallback_ts: i64,
+) -> SettingRow {
     SettingRow {
         value: reassemble(top_key, leaves),
-        version: leaves.iter().map(|l| l.version).max().unwrap_or(fallback_version),
-        updated_at_ms: leaves.iter().map(|l| l.updated_at_ms).max().unwrap_or(fallback_ts),
+        version: leaves
+            .iter()
+            .map(|l| l.version)
+            .max()
+            .unwrap_or(fallback_version),
+        updated_at_ms: leaves
+            .iter()
+            .map(|l| l.updated_at_ms)
+            .max()
+            .unwrap_or(fallback_ts),
     }
 }
 
@@ -379,8 +399,9 @@ pub struct ShowSimulationRow {
 pub struct SimGainRow {
     pub lemma: String,
     pub end_stability_days: f64,
-    /// Frequency band (1-based, 1000-lemma bands); None = off-list, or a
-    /// language with no frequency data.
+    /// Frequency band snapshot (1-based, 1000-rank bands); None = off-list, or
+    /// a language with no frequency data. Detail reads refresh this derived
+    /// field from the current list so historical rows stay coherent.
     pub band: Option<i32>,
     pub supersense: Option<String>,
 }
@@ -391,16 +412,81 @@ pub trait Store: Send + Sync {
     async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>>;
     async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)>;
     async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>>;
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>>;
+    async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()>;
+    async fn review_provider_run(
+        &self,
+        job: &crate::review_pipeline::Job,
+        run: crate::review_pipeline::brainbase::Run,
+    ) -> anyhow::Result<bool>;
+    async fn review_revision(&self, user: &str) -> anyhow::Result<i64>;
+    async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>>;
+    async fn review_imported(&self, user: &str) -> anyhow::Result<bool>;
+    async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64>;
+    async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool>;
+    async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()>;
+    async fn review_job(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>>;
+    async fn review_claim(
+        &self,
+        now: i64,
+        lease_ms: i64,
+        interested_only: bool,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>>;
+    async fn review_finish(
+        &self,
+        job: &crate::review_pipeline::Job,
+        analysis: Option<crate::review_pipeline::Analysis>,
+        error: Option<String>,
+        now: i64,
+    ) -> anyhow::Result<bool>;
+    async fn review_knowledge(
+        &self,
+        user: &str,
+        forms: &[String],
+    ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>>;
+    async fn review_import(
+        &self,
+        user: &str,
+        records: Vec<crate::review_pipeline::Knowledge>,
+    ) -> anyhow::Result<bool>;
+    async fn review_publish(
+        &self,
+        user: &str,
+        id: &str,
+        now: i64,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+
     async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
     async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
     async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
-    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
-    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
-    async fn watch_review_action(&self, user: &str, action: crate::watch_review::WatchAction, daily_limit: usize) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+    async fn watch_review_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(
+        &self,
+        user: &str,
+        item: crate::watch_review::WatchItem,
+    ) -> anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_action(
+        &self,
+        user: &str,
+        action: crate::watch_review::WatchAction,
+        daily_limit: usize,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
 
     /// Rebuildable public-provider profile and per-account target snapshot caches.
     /// Show-scoped attention decisions, ordered by event time then UUID.
-    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>>;
+    async fn target_feedback(
+        &self,
+        user: &str,
+        lang: &str,
+        tmdb: i64,
+    ) -> anyhow::Result<Vec<LearningAction>>;
     async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>>;
     async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>>;
     async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()>;
@@ -546,8 +632,13 @@ pub trait Store: Send + Sync {
         bucket_ms: i64,
         source_prefix: &str,
     ) -> anyhow::Result<Vec<EngagementSession>> {
-        let rolled = self.sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms).await?;
-        Ok(rolled.into_iter().filter(|s| source_has_prefix(s, source_prefix)).collect())
+        let rolled = self
+            .sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms)
+            .await?;
+        Ok(rolled
+            .into_iter()
+            .filter(|s| source_has_prefix(s, source_prefix))
+            .collect())
     }
 
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
@@ -592,7 +683,10 @@ pub trait Store: Send + Sync {
         bundles: &[String],
     ) -> anyhow::Result<Vec<EngagementSession>> {
         let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
-        Ok(raw.into_iter().filter(|s| session_is_deliberate_ambient(s, bundles)).collect())
+        Ok(raw
+            .into_iter()
+            .filter(|s| session_is_deliberate_ambient(s, bundles))
+            .collect())
     }
 
     /// All settings rows for one user, keyed by setting name.
@@ -653,7 +747,11 @@ pub trait Store: Send + Sync {
 
     /// The user's stored API keys, optionally one provider, oldest first —
     /// the rotation order the subtitle fetch path uses.
-    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>>;
+    async fn api_keys(
+        &self,
+        user_id: &str,
+        provider: Option<&str>,
+    ) -> anyhow::Result<Vec<ApiKeyRow>>;
 
     async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()>;
 
@@ -662,12 +760,21 @@ pub trait Store: Send + Sync {
 
     /// Quota bookkeeping: skip this key until `until_ms`. A no-op for a
     /// foreign or unknown id.
-    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()>;
+    async fn api_key_mark_exhausted(
+        &self,
+        user_id: &str,
+        id: &str,
+        until_ms: i64,
+    ) -> anyhow::Result<()>;
 
     /// REPLACE-upsert one uploaded subtitle file under its episode identity
     /// (user + lang + tmdb + season + episode) — the simulate flow's upload
     /// cache.
-    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()>;
+    async fn subtitle_upload_put(
+        &self,
+        user_id: &str,
+        row: SubtitleUploadRow,
+    ) -> anyhow::Result<()>;
 
     /// The cached upload for one episode, if any.
     async fn subtitle_upload_get(
@@ -728,11 +835,15 @@ struct SavedProjection {
 #[derive(Default)]
 struct Inner {
     reading: HashMap<(String,String),crate::reading::Record>,
-    watch_context: HashMap<(String,String),(String,i64)>,
+    review_jobs: HashMap<(String, String), crate::review_pipeline::Job>,
+    review_knowledge: HashMap<(String, String), crate::review_pipeline::Knowledge>,
+    review_bootstrapped: HashSet<String>,
+    review_revisions: HashMap<String, i64>,
+    watch_context: HashMap<(String, String), (String, i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
-    watch_review: HashMap<(String,String),crate::watch_review::WatchItem>,
-    target_profiles: HashMap<String,String>,
-    target_picks: HashMap<(String,String),String>,
+    watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
+    target_profiles: HashMap<String, String>,
+    target_picks: HashMap<(String, String), String>,
     /// (user_id, lang) → the materialised Level-2 projection (SV-26).
     lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
@@ -790,24 +901,29 @@ pub struct InMemoryStore {
 impl InMemoryStore {
     /// How many times a caller fetched events to bring a fold up to date.
     pub fn streams_since_calls(&self) -> u64 {
-        self.streams_since_calls.load(std::sync::atomic::Ordering::Relaxed)
+        self.streams_since_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// See [`Self::stream_delay_ms`]. Test-only knob, like
     /// [`Self::streams_since_calls`].
     pub fn set_stream_delay(&self, delay: std::time::Duration) {
-        self.stream_delay_ms
-            .store(delay.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self.stream_delay_ms.store(
+            delay.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// See [`Self::panic_on_streams`]. Test-only knob.
     pub fn set_panic_on_streams(&self, panic: bool) {
-        self.panic_on_streams.store(panic, std::sync::atomic::Ordering::Relaxed);
+        self.panic_on_streams
+            .store(panic, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Engagement rows returned by the session reads so far. See the field.
     pub fn session_rows_served(&self) -> u64 {
-        self.session_rows_served.load(std::sync::atomic::Ordering::Relaxed)
+        self.session_rows_served
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The window/lang scan behind every session read — uncounted, so each
@@ -837,7 +953,8 @@ impl InMemoryStore {
     }
 
     fn count_served(&self, rows: usize) {
-        self.session_rows_served.fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
+        self.session_rows_served
+            .fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -857,6 +974,458 @@ impl Store for InMemoryStore {
         if row.version!=version{return Ok(None)} row.progress=progress;row.version+=1;row.updated_at_ms=savi_core::event::now_ms();Ok(Some(row.clone()))
     }
 
+    async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_bootstrapped
+            .contains(user))
+    }
+    async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        let Some(current) = i.review_jobs.get(&(job.user.clone(), job.id.clone())) else {
+            return Ok(());
+        };
+        if current.lease != job.lease || current.status != "ready" {
+            return Ok(());
+        }
+        let Some(a) = current.analysis.clone() else {
+            return Ok(());
+        };
+        let mut changed = false;
+        for t in &a.targets {
+            if let Some(k) = t
+                .covered_by
+                .as_ref()
+                .and_then(|id| i.review_knowledge.get_mut(&(job.user.clone(), id.clone())))
+            {
+                if matches!(k.source.as_str(), "confirmed" | "established_prior_study")
+                    && !k.points.contains(&t.point.id)
+                {
+                    k.points.push(t.point.id.clone());
+                    changed = true;
+                }
+            }
+        }
+        for ((u, _), item) in i
+            .watch_review
+            .iter_mut()
+            .filter(|((u, _), _)| u == &job.user)
+        {
+            let _ = u;
+            if let Some(point) = crate::review_pipeline::legacy_point(item, job, &a) {
+                item.learning_point = Some(point);
+                changed = true;
+            }
+        }
+        if changed {
+            *i.review_revisions.entry(job.user.clone()).or_default() += 1;
+        }
+        Ok(())
+    }
+    async fn review_provider_run(
+        &self,
+        job: &crate::review_pipeline::Job,
+        run: crate::review_pipeline::brainbase::Run,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        let spent = i
+            .review_jobs
+            .values()
+            .filter(|j| {
+                j.user == job.user
+                    && j.provider_run
+                        .as_ref()
+                        .is_some_and(|r| r.started_at_ms >= run.started_at_ms - 3600000)
+            })
+            .count();
+        let Some(j) = i.review_jobs.get_mut(&(job.user.clone(), job.id.clone())) else {
+            return Ok(false);
+        };
+        if j.lease != job.lease
+            || j.status != "running"
+            || (run.thread_id.is_none() && j.provider_run.is_some())
+            || (j.provider_run.is_none() && spent >= 10)
+        {
+            return Ok(false);
+        }
+        j.provider_run = Some(run);
+        Ok(true)
+    }
+    async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64> {
+        let mut i = self.inner.lock().unwrap();
+        let mut count = 0;
+        for j in i
+            .review_jobs
+            .values_mut()
+            .filter(|j| j.user == user && matches!(j.status.as_str(), "failed" | "deferred"))
+        {
+            j.status = "queued".into();
+            j.error = None;
+            j.attempts = 0;
+            j.available_at = 0;
+            j.lease.clear();
+            count += 1;
+        }
+        Ok(count)
+    }
+    async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(j) = inner.review_jobs.get_mut(&(user.into(), id.into())) else {
+            return Ok(false);
+        };
+        if !matches!(j.status.as_str(), "failed" | "retry") {
+            return Ok(false);
+        };
+        j.status = "queued".into();
+        j.attempts = 0;
+        j.available_at = 0;
+        j.lease.clear();
+        j.error = None;
+        Ok(true)
+    }
+    async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
+        Ok(*self
+            .inner
+            .lock()
+            .unwrap()
+            .review_revisions
+            .get(user)
+            .unwrap_or(&0))
+    }
+    async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+        let i = self.inner.lock().unwrap();
+        let mut counts = std::collections::BTreeMap::<(String, String), (i64, i64)>::new();
+        for j in i.review_jobs.values().filter(|j| j.user == user) {
+            let entry = counts
+                .entry((j.line.episode_id.clone(), j.status.clone()))
+                .or_default();
+            entry.0 += 1;
+            if entry.1 == 0 || j.available_at < entry.1 {
+                entry.1 = j.available_at;
+            }
+        }
+        Ok(counts.into_iter().map(|((episode,status),(count,next))|serde_json::json!({"episodeId":episode,"status":status,"count":count,"nextAttemptAtMs":next})).collect())
+    }
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+        let i = self.inner.lock().unwrap();
+        let mut rows = i
+            .review_jobs
+            .values()
+            .filter(|j| j.user == user)
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|j| (!j.interested, j.available_at));
+        rows.truncate(100);
+        Ok(rows)
+    }
+    async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        let key = (job.user.clone(), job.id.clone());
+        if let Some(old) = i.review_jobs.get_mut(&key) {
+            old.interested |= job.interested;
+            if old.status == "paused" {
+                old.status = "queued".into();
+                old.available_at = 0;
+                old.attempts = 0;
+            }
+            return Ok(());
+        }
+        if i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() >= 10000 {
+            // A full speculative cache must never block a deliberate hover.
+            // Completed analyses may be rebuilt; published items/knowledge stay intact.
+            let evict = job
+                .interested
+                .then(|| {
+                    i.review_jobs
+                        .iter()
+                        .filter(|((u, _), j)| {
+                            u == &job.user
+                                && j.status != "running"
+                                && j.provider_run.is_none()
+                                && (!j.interested || j.status == "complete")
+                        })
+                        .min_by_key(|(_, j)| (j.status != "complete", j.available_at))
+                        .map(|(key, _)| key.clone())
+                })
+                .flatten();
+            if let Some(key) = evict {
+                i.review_jobs.remove(&key);
+            } else {
+                anyhow::bail!("Analysis queue limit reached");
+            }
+        }
+        i.review_jobs.insert(key, job);
+        Ok(())
+    }
+    async fn review_job(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_jobs
+            .get(&(user.into(), id.into()))
+            .cloned())
+    }
+    async fn review_claim(
+        &self,
+        now: i64,
+        lease_ms: i64,
+        interested_only: bool,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        let mut i = self.inner.lock().unwrap();
+        let running = i
+            .review_jobs
+            .values()
+            .filter(|j| j.status == "running" && j.available_at > now)
+            .count();
+        if running >= if interested_only { 4 } else { 3 } {
+            return Ok(None);
+        }
+        for j in i.review_jobs.values_mut() {
+            if j.status == "running" && j.attempts >= 5 && j.available_at <= now {
+                j.status = "failed".into();
+                j.error = Some("lease_exhausted".into());
+            }
+        }
+        let Some(j) = i
+            .review_jobs
+            .values_mut()
+            .filter(|j| {
+                j.available_at <= now
+                    && (!interested_only || j.interested)
+                    && j.attempts < 5
+                    && (matches!(j.status.as_str(), "queued" | "retry" | "running")
+                        || (j.status == "ready" && j.interested))
+            })
+            .min_by_key(|j| (!j.interested, j.available_at))
+        else {
+            return Ok(None);
+        };
+        j.status = "running".into();
+        j.attempts += 1;
+        j.lease = uuid::Uuid::new_v4().to_string();
+        j.available_at = now + lease_ms;
+        Ok(Some(j.clone()))
+    }
+    async fn review_finish(
+        &self,
+        job: &crate::review_pipeline::Job,
+        analysis: Option<crate::review_pipeline::Analysis>,
+        error: Option<String>,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        let Some(j) = i.review_jobs.get_mut(&(job.user.clone(), job.id.clone())) else {
+            return Ok(false);
+        };
+        if j.lease != job.lease || j.status != "running" {
+            return Ok(false);
+        }
+        let pending = error.as_deref() == Some("provider_pending");
+        let budget_wait = error.as_deref() == Some("provider_budget_or_stale_lease");
+        if pending || budget_wait {
+            j.attempts = 0;
+        }
+        j.status = if error
+            .as_deref()
+            .is_some_and(crate::review_pipeline::brainbase::permanent)
+        {
+            "failed"
+        } else if error.as_deref() == Some("disabled") {
+            "paused"
+        } else if error.as_deref() == Some("needs_context") {
+            "deferred"
+        } else if analysis.is_some() {
+            "ready"
+        } else if j.attempts >= 5 {
+            "failed"
+        } else {
+            "retry"
+        }
+        .into();
+        j.analysis = analysis;
+        j.error = error;
+        j.available_at = if budget_wait {
+            now + 60_000
+        } else if pending {
+            now + 10_000
+        } else if j.analysis.is_some() {
+            now
+        } else {
+            now + 30_000 * (1_i64 << j.attempts.min(5))
+        };
+        Ok(true)
+    }
+    async fn review_knowledge(
+        &self,
+        user: &str,
+        forms: &[String],
+    ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_knowledge
+            .iter()
+            .filter(|((u, _), k)| {
+                u == user && (forms.is_empty() || k.forms.iter().any(|f| forms.contains(f)))
+            })
+            .map(|(_, k)| k.clone())
+            .collect())
+    }
+    async fn review_import(
+        &self,
+        user: &str,
+        records: Vec<crate::review_pipeline::Knowledge>,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        if !i.review_bootstrapped.insert(user.into()) {
+            return Ok(false);
+        }
+        i.settings.insert(
+            (user.into(), "saviVocabularyBootstrapped".into()),
+            Leaf {
+                key: "saviVocabularyBootstrapped".into(),
+                value: "true".into(),
+                value_type: "bool".into(),
+                version: 1,
+                updated_at_ms: savi_core::event::now_ms(),
+            },
+        );
+        for k in records {
+            i.review_knowledge
+                .entry((user.into(), k.id.clone()))
+                .or_insert(k);
+        }
+        *i.review_revisions.entry(user.into()).or_default() += 1;
+        for j in i.review_jobs.values_mut().filter(|j| j.user == user) {
+            j.analysis = None;
+            j.status = "queued".into();
+            j.lease.clear();
+            j.attempts = 0;
+            j.available_at = 0;
+        }
+        Ok(true)
+    }
+    async fn review_publish(
+        &self,
+        user: &str,
+        id: &str,
+        now: i64,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let settings = self.settings(user).await?;
+        if !settings
+            .get("saviBackgroundReview")
+            .is_some_and(|v| v.value == true)
+            || !settings
+                .get("saviSavePausedHovers")
+                .is_some_and(|v| v.value == true)
+        {
+            return Ok(vec![]);
+        }
+        let mut i = self.inner.lock().unwrap();
+        let key = (user.into(), id.into());
+        let Some(j) = i.review_jobs.get(&key).cloned() else {
+            return Ok(vec![]);
+        };
+        if !j.interested {
+            return Ok(vec![]);
+        }
+        let Some(a) = &j.analysis else {
+            return Ok(vec![]);
+        };
+        let known = i
+            .review_knowledge
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>();
+        let mut out = vec![];
+        for t in &a.targets {
+            if crate::review_pipeline::covered_target(t, &known)
+                || (t.familiarity == crate::review_pipeline::Familiarity::LikelyFamiliar
+                    && !crate::review_pipeline::is_learning(&t.point, &known))
+            {
+                continue;
+            }
+            let item = i
+                .watch_review
+                .iter()
+                .filter(|((u, _), item)| {
+                    u == user
+                        && item.learning_kind == "vocabulary"
+                        && item
+                            .learning_point
+                            .as_ref()
+                            .is_some_and(|p| p.id == t.point.id)
+                })
+                .map(|(_, item)| item)
+                .min_by_key(|item| item.created_at_ms)
+                .cloned()
+                .unwrap_or_else(|| crate::review_pipeline::item_for(&j, t, now));
+            let mut saved = i
+                .watch_review
+                .entry((user.into(), item.id.clone()))
+                .or_insert(item)
+                .clone();
+            let actions = i.watch_actions.get(user).cloned().unwrap_or_default();
+            crate::watch_review::fold_actions(std::slice::from_mut(&mut saved), &actions);
+            if t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar
+                && settings
+                    .get("saviAutoAdmit")
+                    .is_some_and(|v| v.value == true)
+            {
+                let mut rows = i
+                    .watch_review
+                    .iter()
+                    .filter(|((u, _), _)| u == user)
+                    .map(|(_, v)| v.clone())
+                    .collect::<Vec<_>>();
+                crate::watch_review::fold_actions(&mut rows, &actions);
+                let limit = settings
+                    .get("saviDailyAdmissions")
+                    .and_then(|v| v.value.as_u64())
+                    .unwrap_or(3)
+                    .min(20) as usize;
+                if let Some(action) =
+                    crate::review_pipeline::admission(&saved, &rows, &actions, limit, now)
+                {
+                    crate::watch_review::apply_action(&mut saved, &action)
+                        .map_err(anyhow::Error::msg)?;
+                    i.watch_actions.entry(user.into()).or_default().push(action);
+                }
+            }
+            out.push(saved);
+        }
+        let waiting = settings
+            .get("saviAutoAdmit")
+            .is_some_and(|v| v.value == true)
+            && out.iter().any(|i| {
+                i.state == "candidate"
+                    && !i.dismissed
+                    && i.feedback.is_none()
+                    && a.targets.iter().any(|t| {
+                        t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar
+                            && crate::review_pipeline::item_for(&j, t, now).id == i.id
+                    })
+            });
+        let job = i.review_jobs.get_mut(&key).unwrap();
+        job.status = if waiting { "ready" } else { "complete" }.into();
+        job.available_at = if waiting {
+            (now.div_euclid(86400000) + 1) * 86400000
+        } else {
+            now
+        };
+        job.attempts = 0;
+        job.error = waiting.then(|| "daily_limit".into());
+        Ok(out)
+    }
     async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .inner
@@ -884,50 +1453,181 @@ impl Store for InMemoryStore {
         rows.sort_by_key(|v| std::cmp::Reverse(v.1));
         Ok(rows.into_iter().take(100).map(|v| v.0).collect())
     }
- async fn watch_review_list(&self, user: &str) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    let inner = self.inner.lock().unwrap();
-    let mut rows: Vec<_> = inner.watch_review.iter().filter(|((u,_),_)| u == user).map(|(_,v)|v.clone()).collect();
-    crate::watch_review::fold_actions(&mut rows, inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[]));
-    rows.sort_by_key(|r|r.due_at_ms); Ok(rows)
- }
- async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{
-    let mut inner=self.inner.lock().unwrap();
-    let mut saved=inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone();
-    crate::watch_review::fold_actions(std::slice::from_mut(&mut saved),inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[])); Ok(saved)
- }
- async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
-    let mut inner=self.inner.lock().unwrap();
-    let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();
-    let actions=inner.watch_actions.entry(user.into()).or_default();
-    crate::watch_review::fold_actions(&mut rows, actions);
-    let Some(index)=rows.iter().position(|i|i.id==action.item_id) else {return Ok(None)};
-    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
-        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
-        return Ok(Some(rows[index].clone()));
+    async fn watch_review_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect();
+        crate::watch_review::fold_actions(
+            &mut rows,
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        let known = inner
+            .review_knowledge
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, k)| k.clone())
+            .collect::<Vec<_>>();
+        crate::review_pipeline::filter_known(&mut rows, &known);
+        rows.sort_by_key(|r| r.due_at_ms);
+        Ok(rows)
     }
-    if action.action=="admit" && rows[index].state=="scheduled" && !rows[index].dismissed {return Ok(Some(rows[index].clone()));}
-    crate::watch_review::check_admission(&rows,actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
-    crate::watch_review::apply_action(&mut rows[index],&action).map_err(anyhow::Error::msg)?;
-    actions.push(action); Ok(Some(rows[index].clone()))
- }
+    async fn watch_review_save(
+        &self,
+        user: &str,
+        item: crate::watch_review::WatchItem,
+    ) -> anyhow::Result<crate::watch_review::WatchItem> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut saved = inner
+            .watch_review
+            .entry((user.into(), item.id.clone()))
+            .or_insert(item)
+            .clone();
+        crate::watch_review::fold_actions(
+            std::slice::from_mut(&mut saved),
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        Ok(saved)
+    }
+    async fn watch_review_action(
+        &self,
+        user: &str,
+        action: crate::watch_review::WatchAction,
+        daily_limit: usize,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect();
+        let actions = inner.watch_actions.entry(user.into()).or_default();
+        crate::watch_review::fold_actions(&mut rows, actions);
+        let Some(index) = rows.iter().position(|i| i.id == action.item_id) else {
+            return Ok(None);
+        };
+        if let Some(old) = actions.iter().find(|a| a.id == action.id) {
+            anyhow::ensure!(
+                old.item_id == action.item_id && old.action == action.action,
+                "Action ID already used for a different action"
+            );
+            return Ok(Some(rows[index].clone()));
+        }
+        if action.action == "admit" && rows[index].state == "scheduled" && !rows[index].dismissed {
+            return Ok(Some(rows[index].clone()));
+        }
+        crate::watch_review::check_admission(&rows, actions, &action, daily_limit)
+            .map_err(anyhow::Error::msg)?;
+        crate::watch_review::apply_action(&mut rows[index], &action).map_err(anyhow::Error::msg)?;
+        let mark_known = matches!(
+            action.action.as_str(),
+            "already_known" | "learn" | "undo_known"
+        ) && rows[index].learning_kind == "vocabulary";
+        let learning = action.action == "learn";
+        let undo = action.action == "undo_known";
+        let word_action = crate::watch_review::word_action(&rows[index], &action);
+        actions.push(action);
+        if let Some(event) = word_action {
+            if inner.seen.insert(event.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.actions.push((user.into(), seq, event));
+            }
+        }
+        if mark_known {
+            let mut k = crate::review_pipeline::confirmed_item(&rows[index]);
+            if learning {
+                k.source = "learning".into();
+            }
+            if undo {
+                k.source = "undone".into();
+            }
+            *inner.review_revisions.entry(user.into()).or_default() += 1;
+            inner
+                .review_knowledge
+                .insert((user.into(), k.id.clone()), k);
+        }
+        Ok(Some(rows[index].clone()))
+    }
 
-
-    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
-    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned())
+    }
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
+        self.inner
+            .lock()
+            .unwrap()
+            .target_profiles
+            .insert(key.into(), payload.into());
+        Ok(())
+    }
     async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
-        Ok(self.inner.lock().unwrap().target_profiles.iter().filter(|(key,_)| key.starts_with(prefix)).map(|(k,v)|(k.clone(),v.clone())).collect())
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .target_profiles
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
     }
-    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+    async fn target_feedback(
+        &self,
+        user: &str,
+        lang: &str,
+        tmdb: i64,
+    ) -> anyhow::Result<Vec<LearningAction>> {
         let prefix = format!("episode:{tmdb}:S");
-        let mut actions: Vec<_> = self.inner.lock().unwrap().actions.iter()
-            .filter(|(u, _, a)| u == user && a.lang == lang && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
-                && a.kind == ActionKind::TargetDismissedNotThis)
-            .map(|(_, _, a)| a.clone()).collect();
-        actions.sort_by(|a,b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
+        let mut actions: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .actions
+            .iter()
+            .filter(|(u, _, a)| {
+                u == user
+                    && a.lang == lang
+                    && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
+                    && a.kind == ActionKind::TargetDismissedNotThis
+            })
+            .map(|(_, _, a)| a.clone())
+            .collect();
+        actions.sort_by(|a, b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
         Ok(actions)
     }
-    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_picks.get(&(user.into(),key.into())).cloned()) }
-    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_picks.insert((user.into(),key.into()),payload.into()); Ok(()) }
+    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .target_picks
+            .get(&(user.into(), key.into()))
+            .cloned())
+    }
+    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        self.inner
+            .lock()
+            .unwrap()
+            .target_picks
+            .insert((user.into(), key.into()), payload.into());
+        Ok(())
+    }
 
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
         let mut inner = self.inner.lock().unwrap();
@@ -970,7 +1670,10 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
-        Ok(PushResponse { stored, max_seq: inner.seq })
+        Ok(PushResponse {
+            stored,
+            max_seq: inner.seq,
+        })
     }
 
     async fn sessions(
@@ -1050,7 +1753,10 @@ impl Store for InMemoryStore {
         projection_version: i32,
     ) -> anyhow::Result<Option<PersistedProjection>> {
         let inner = self.inner.lock().unwrap();
-        let Some(saved) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) else {
+        let Some(saved) = inner
+            .lemma_state
+            .get(&(user_id.to_string(), lang.to_string()))
+        else {
             return Ok(None);
         };
         if saved.version != projection_version {
@@ -1114,14 +1820,20 @@ impl Store for InMemoryStore {
         lang: &str,
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta> {
-        if self.panic_on_streams.load(std::sync::atomic::Ordering::Relaxed) {
+        if self
+            .panic_on_streams
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             panic!("streams_since: test-induced panic");
         }
-        let delay = self.stream_delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let delay = self
+            .stream_delay_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
         if delay > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         }
-        self.streams_since_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.streams_since_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let inner = self.inner.lock().unwrap();
         let mut max_seq = after_seq;
         let mut total_rows = 0i64;
@@ -1158,7 +1870,11 @@ impl Store for InMemoryStore {
                 revs.push(r.clone());
             }
         }
-        Ok(StreamDelta { streams: (encs, acts, revs), max_seq, total_rows })
+        Ok(StreamDelta {
+            streams: (encs, acts, revs),
+            max_seq,
+            total_rows,
+        })
     }
 
     async fn event_watermark(
@@ -1213,7 +1929,10 @@ impl Store for InMemoryStore {
         let mut groups: BTreeMap<String, Vec<Leaf>> = BTreeMap::new();
         for ((u, leaf_key), leaf) in inner.settings.iter() {
             if u == user_id {
-                groups.entry(top_key_of(leaf_key).to_string()).or_default().push(leaf.clone());
+                groups
+                    .entry(top_key_of(leaf_key).to_string())
+                    .or_default()
+                    .push(leaf.clone());
             }
         }
         Ok(groups
@@ -1243,8 +1962,16 @@ impl Store for InMemoryStore {
             .filter(|(u, k)| u == user_id && (k == key || k.starts_with(&prefix)))
             .cloned()
             .collect();
-        let cur_max_ts = existing.iter().map(|k| inner.settings[k].updated_at_ms).max();
-        let new_version = existing.iter().map(|k| inner.settings[k].version).max().unwrap_or(0) + 1;
+        let cur_max_ts = existing
+            .iter()
+            .map(|k| inner.settings[k].updated_at_ms)
+            .max();
+        let new_version = existing
+            .iter()
+            .map(|k| inner.settings[k].version)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let apply = cur_max_ts.map(|t| updated_at_ms >= t).unwrap_or(true);
         if apply {
             for k in &existing {
@@ -1270,11 +1997,22 @@ impl Store for InMemoryStore {
             .filter(|((u, k), _)| u == user_id && (k == key || k.starts_with(&prefix)))
             .map(|(_, leaf)| leaf.clone())
             .collect();
-        Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
+        Ok(setting_row_from_leaves(
+            key,
+            &current,
+            new_version,
+            updated_at_ms,
+        ))
     }
 
     async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
-        Ok(self.inner.lock().unwrap().drive_tokens.get(user_id).cloned())
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .drive_tokens
+            .get(user_id)
+            .cloned())
     }
 
     async fn drive_token_put(
@@ -1286,8 +2024,11 @@ impl Store for InMemoryStore {
         now_ms: i64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
-        let created_at_ms =
-            inner.drive_tokens.get(user_id).map(|r| r.created_at_ms).unwrap_or(now_ms);
+        let created_at_ms = inner
+            .drive_tokens
+            .get(user_id)
+            .map(|r| r.created_at_ms)
+            .unwrap_or(now_ms);
         inner.drive_tokens.insert(
             user_id.to_string(),
             DriveTokenRow {
@@ -1323,7 +2064,9 @@ impl Store for InMemoryStore {
         now_ms: i64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
-        inner.oauth_states.retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
+        inner
+            .oauth_states
+            .retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
         inner.oauth_states.insert(
             state.to_string(),
             OauthStateRow {
@@ -1344,11 +2087,19 @@ impl Store for InMemoryStore {
     }
 
     async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
-        self.inner.lock().unwrap().posters.insert(row.show_key.clone(), row);
+        self.inner
+            .lock()
+            .unwrap()
+            .posters
+            .insert(row.show_key.clone(), row);
         Ok(())
     }
 
-    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>> {
+    async fn api_keys(
+        &self,
+        user_id: &str,
+        provider: Option<&str>,
+    ) -> anyhow::Result<Vec<ApiKeyRow>> {
         let inner = self.inner.lock().unwrap();
         let mut out: Vec<ApiKeyRow> = inner
             .api_keys
@@ -1362,18 +2113,29 @@ impl Store for InMemoryStore {
     }
 
     async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()> {
-        self.inner.lock().unwrap().api_keys.push((user_id.to_string(), row));
+        self.inner
+            .lock()
+            .unwrap()
+            .api_keys
+            .push((user_id.to_string(), row));
         Ok(())
     }
 
     async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.api_keys.len();
-        inner.api_keys.retain(|(u, row)| !(u == user_id && row.id == id));
+        inner
+            .api_keys
+            .retain(|(u, row)| !(u == user_id && row.id == id));
         Ok(inner.api_keys.len() < before)
     }
 
-    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()> {
+    async fn api_key_mark_exhausted(
+        &self,
+        user_id: &str,
+        id: &str,
+        until_ms: i64,
+    ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         for (u, row) in inner.api_keys.iter_mut() {
             if u == user_id && row.id == id {
@@ -1383,7 +2145,11 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
-    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+    async fn subtitle_upload_put(
+        &self,
+        user_id: &str,
+        row: SubtitleUploadRow,
+    ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         // Same REPLACE semantics as Pg's composite-PK upsert.
         inner.subtitle_uploads.retain(|(u, r)| {
@@ -1445,7 +2211,9 @@ impl Store for InMemoryStore {
         });
         let mut gains = gains.to_vec();
         gains.sort_by(|a, b| a.lemma.cmp(&b.lemma));
-        inner.simulations.push((user_id.to_string(), row, genres.to_vec(), gains));
+        inner
+            .simulations
+            .push((user_id.to_string(), row, genres.to_vec(), gains));
         Ok(())
     }
 
@@ -1461,7 +2229,11 @@ impl Store for InMemoryStore {
             .filter(|(u, r, _, _)| u == user_id && r.lang == lang)
             .map(|(_, r, genres, _)| (r.clone(), genres.clone()))
             .collect();
-        out.sort_by(|a, b| b.0.created_at_ms.cmp(&a.0.created_at_ms).then_with(|| a.0.id.cmp(&b.0.id)));
+        out.sort_by(|a, b| {
+            b.0.created_at_ms
+                .cmp(&a.0.created_at_ms)
+                .then_with(|| a.0.id.cmp(&b.0.id))
+        });
         Ok(out)
     }
 
@@ -1481,7 +2253,9 @@ impl Store for InMemoryStore {
     async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.simulations.len();
-        inner.simulations.retain(|(u, r, _, _)| !(u == user_id && r.id == id));
+        inner
+            .simulations
+            .retain(|(u, r, _, _)| !(u == user_id && r.id == id));
         Ok(inner.simulations.len() < before)
     }
 }
@@ -1506,25 +2280,55 @@ impl Store for InMemoryStore {
 #[cfg(any(feature = "postgres", test))]
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
-    ("0002_drive.sql", include_str!("../migrations/0002_drive.sql")),
-    ("0003_settings_kv.sql", include_str!("../migrations/0003_settings_kv.sql")),
-    ("0004_encounters_glossed.sql", include_str!("../migrations/0004_encounters_glossed.sql")),
-    ("0005_engagement_sessions.sql", include_str!("../migrations/0005_engagement_sessions.sql")),
-    ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
+    (
+        "0002_drive.sql",
+        include_str!("../migrations/0002_drive.sql"),
+    ),
+    (
+        "0003_settings_kv.sql",
+        include_str!("../migrations/0003_settings_kv.sql"),
+    ),
+    (
+        "0004_encounters_glossed.sql",
+        include_str!("../migrations/0004_encounters_glossed.sql"),
+    ),
+    (
+        "0005_engagement_sessions.sql",
+        include_str!("../migrations/0005_engagement_sessions.sql"),
+    ),
+    (
+        "0006_show_posters.sql",
+        include_str!("../migrations/0006_show_posters.sql"),
+    ),
     // SV-20 authored this as 0005, colliding with SV-21's engagement_sessions —
     // the two branches never saw each other. Renumbered on merge, which is safe
     // because every migration here is idempotent — a rename before a database
     // has recorded the old name under the `schema_migrations` ledger (see
     // `migrate`, below) just applies it once under the new one instead.
-    ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
-    ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
-    ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
+    (
+        "0007_review.sql",
+        include_str!("../migrations/0007_review.sql"),
+    ),
+    (
+        "0008_show_selector.sql",
+        include_str!("../migrations/0008_show_selector.sql"),
+    ),
+    (
+        "0009_simulation_seeded.sql",
+        include_str!("../migrations/0009_simulation_seeded.sql"),
+    ),
     (
         "0010_simulation_glossing_identity.sql",
         include_str!("../migrations/0010_simulation_glossing_identity.sql"),
     ),
-    ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
-    ("0012_subtitle_uploads.sql", include_str!("../migrations/0012_subtitle_uploads.sql")),
+    (
+        "0011_engagement_speech.sql",
+        include_str!("../migrations/0011_engagement_speech.sql"),
+    ),
+    (
+        "0012_subtitle_uploads.sql",
+        include_str!("../migrations/0012_subtitle_uploads.sql"),
+    ),
     // Replaces the original 0013, which ADDed these columns (the short-lived
     // v0.37.0 recall-delta headline) — see the migration file's comment.
     (
@@ -1533,7 +2337,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     // The materialised Level-2 projection (SV-26). A cache: both tables are
     // derivable from the event log and safe to TRUNCATE.
-    ("0014_lemma_state.sql", include_str!("../migrations/0014_lemma_state.sql")),
+    (
+        "0014_lemma_state.sql",
+        include_str!("../migrations/0014_lemma_state.sql"),
+    ),
     // Replaces 0014's JSONB columns with real relational structure. Safe to
     // drop-and-recreate: these tables are a cache, rebuilt from the log.
     (
@@ -1574,12 +2381,35 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_media_simulations.sql",
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
-    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
-    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
-    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
-    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
-    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
+    (
+        "0021_targets.sql",
+        include_str!("../migrations/0021_targets.sql"),
+    ),
+    (
+        "0022_watch_review.sql",
+        include_str!("../migrations/0022_watch_review.sql"),
+    ),
+    (
+        "0023_watch_review_context.sql",
+        include_str!("../migrations/0023_watch_review_context.sql"),
+    ),
+    (
+        "0024_watch_review_actions.sql",
+        include_str!("../migrations/0024_watch_review_actions.sql"),
+    ),
+    (
+        "0025_watch_review_known.sql",
+        include_str!("../migrations/0025_watch_review_known.sql"),
+    ),
     ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
+    (
+        "0026_review_pipeline.sql",
+        include_str!("../migrations/0026_review_pipeline.sql"),
+    ),
+    (
+        "0027_review_knowledge_revision.sql",
+        include_str!("../migrations/0027_review_knowledge_revision.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1652,8 +2482,10 @@ mod pg {
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
-            let pool =
-                PgPoolOptions::new().max_connections(max_connections).connect_with(opts).await?;
+            let pool = PgPoolOptions::new()
+                .max_connections(max_connections)
+                .connect_with(opts)
+                .await?;
             Ok(Self { pool })
         }
 
@@ -1810,8 +2642,7 @@ mod pg {
                     // to the shallowest bucket rather than failing the whole
                     // stats read — same rule as `row_to_session`.
                     let kind_str: String = r.get("kind");
-                    let kind =
-                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
+                    let kind = ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
                     let mut s = EngagementSession::new(
                         kind,
                         r.get("lang"),
@@ -1819,7 +2650,9 @@ mod pg {
                         r.get("source"),
                     );
                     s.started_at_ms = started_at_ms;
-                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    s.ended_at_ms = r
+                        .get::<Option<i64>, _>("ended_at_ms")
+                        .unwrap_or(started_at_ms);
                     // Both-or-neither, matching `sanitize`: SUM over a group
                     // where nobody measured speech is NULL, not 0, so the pair
                     // stays absent rather than claiming zero WPM.
@@ -1897,7 +2730,9 @@ mod pg {
             speaking_ms: row.get("speaking_ms"),
             spoken_token_count: row.get("spoken_token_count"),
             // Same posture as `kind`: an unknown mode degrades, never fails.
-            gloss_mode: gloss.as_deref().and_then(savi_core::engagement::GlossMode::parse),
+            gloss_mode: gloss
+                .as_deref()
+                .and_then(savi_core::engagement::GlossMode::parse),
             created_at_ms: row.get("created_at_ms"),
         }
     }
@@ -1918,83 +2753,85 @@ mod pg {
     }
 
     impl PgStore {
-    /// Measure the link to this database: fixed per-query cost, and row
-    /// throughput on the table the Level-2 fold actually reads.
-    ///
-    /// Not a toy. Every cold Level-2 read transfers the user's whole encounter
-    /// history, so this link's throughput — not the query plan, and not the
-    /// fold — is what decides whether a cold read completes at all. A laptop
-    /// on a bad path to the Supabase pooler has been measured at ~9 KB/s,
-    /// which turns a 4.5 MB history into a seven-minute transfer.
-    ///
-    /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
-    pub async fn measure_link(
-        &self,
-        sample_rows: i64,
-    ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)> {
-        use std::time::Instant;
-        // Fixed cost: a trivial query, so the number is round-trip + the
-        // per-operation DEALLOCATE ALL, with no payload.
-        let mut fixed = std::time::Duration::MAX;
-        for _ in 0..3 {
+        /// Measure the link to this database: fixed per-query cost, and row
+        /// throughput on the table the Level-2 fold actually reads.
+        ///
+        /// Not a toy. Every cold Level-2 read transfers the user's whole encounter
+        /// history, so this link's throughput — not the query plan, and not the
+        /// fold — is what decides whether a cold read completes at all. A laptop
+        /// on a bad path to the Supabase pooler has been measured at ~9 KB/s,
+        /// which turns a 4.5 MB history into a seven-minute transfer.
+        ///
+        /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
+        pub async fn measure_link(
+            &self,
+            sample_rows: i64,
+        ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)> {
+            use std::time::Instant;
+            // Fixed cost: a trivial query, so the number is round-trip + the
+            // per-operation DEALLOCATE ALL, with no payload.
+            let mut fixed = std::time::Duration::MAX;
+            for _ in 0..3 {
+                self.deallocate_all().await?;
+                let t = Instant::now();
+                sqlx::query_scalar::<_, i32>("SELECT 1")
+                    .fetch_one(&self.pool)
+                    .await?;
+                fixed = fixed.min(t.elapsed()); // best of three — worst is noise
+            }
+
             self.deallocate_all().await?;
             let t = Instant::now();
-            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool).await?;
-            fixed = fixed.min(t.elapsed()); // best of three — worst is noise
-        }
-
-        self.deallocate_all().await?;
-        let t = Instant::now();
-        let rows = sqlx::query(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+            let rows = sqlx::query(
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
                     hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters ORDER BY seq DESC LIMIT $1",
-        )
-        .bind(sample_rows)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok((fixed, rows.len(), t.elapsed()))
-    }
+            )
+            .bind(sample_rows)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok((fixed, rows.len(), t.elapsed()))
+        }
 
-    /// Server-side cost of the delta read's four queries, against the largest
-    /// user in the database, with the wall-clock round trip beside it.
-    ///
-    /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION: a
-    /// query whose `EXPLAIN ANALYZE` execution time is 8ms but whose round trip
-    /// is 5s is a wire problem; one where the two match is a plan problem. The
-    /// two want opposite fixes, and this project has twice spent real time
-    /// guessing which it had.
-    ///
-    /// `seq > (max - 40)` approximates the delta a warm read actually issues —
-    /// a handful of new rows out of tens of thousands, which is the shape where
-    /// a plan that satisfies `ORDER BY occurred_at_ms` from the wrong index
-    /// stops being free.
-    pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
-        use std::fmt::Write as _;
-        use std::time::Instant;
+        /// Server-side cost of the delta read's four queries, against the largest
+        /// user in the database, with the wall-clock round trip beside it.
+        ///
+        /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION: a
+        /// query whose `EXPLAIN ANALYZE` execution time is 8ms but whose round trip
+        /// is 5s is a wire problem; one where the two match is a plan problem. The
+        /// two want opposite fixes, and this project has twice spent real time
+        /// guessing which it had.
+        ///
+        /// `seq > (max - 40)` approximates the delta a warm read actually issues —
+        /// a handful of new rows out of tens of thousands, which is the shape where
+        /// a plan that satisfies `ORDER BY occurred_at_ms` from the wrong index
+        /// stops being free.
+        pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
+            use std::fmt::Write as _;
+            use std::time::Instant;
 
-        self.deallocate_all().await?;
-        // The largest user: a plan that is fine on five rows is exactly the
-        // plan that falls over on forty thousand.
-        let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
-            "SELECT user_id, COUNT(*) AS n FROM token_encounters
+            self.deallocate_all().await?;
+            // The largest user: a plan that is fine on five rows is exactly the
+            // plan that falls over on forty thousand.
+            let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
+                "SELECT user_id, COUNT(*) AS n FROM token_encounters
              GROUP BY user_id ORDER BY n DESC LIMIT 1",
-        )
-        .persistent(false)
-        .fetch_optional(&self.pool)
-        .await?
-        else {
-            return Ok("  no encounters in this database\n".into());
-        };
-        let lang: String = sqlx::query_scalar(
-            "SELECT lang FROM token_encounters WHERE user_id = $1
+            )
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?
+            else {
+                return Ok("  no encounters in this database\n".into());
+            };
+            let lang: String = sqlx::query_scalar(
+                "SELECT lang FROM token_encounters WHERE user_id = $1
              GROUP BY lang ORDER BY COUNT(*) DESC LIMIT 1",
-        )
-        .bind(&user_id)
-        .persistent(false)
-        .fetch_one(&self.pool)
-        .await?;
-        let max_seq: i64 = sqlx::query_scalar(
+            )
+            .bind(&user_id)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            let max_seq: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = $1 AND lang = $2",
         )
         .bind(&user_id)
@@ -2002,14 +2839,18 @@ mod pg {
         .persistent(false)
         .fetch_one(&self.pool)
         .await?;
-        let after = max_seq - 40;
+            let after = max_seq - 40;
 
-        let mut out = String::new();
-        let _ = writeln!(out, "  ── delta read plans ──────────────────────────");
-        let _ = writeln!(out, "  user …{} / {lang} / {rows} encounters", &user_id[user_id.len().saturating_sub(6)..]);
-        let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
+            let mut out = String::new();
+            let _ = writeln!(out, "  ── delta read plans ──────────────────────────");
+            let _ = writeln!(
+                out,
+                "  user …{} / {lang} / {rows} encounters",
+                &user_id[user_id.len().saturating_sub(6)..]
+            );
+            let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
 
-        let probes: [(&str, &str); 4] = [
+            let probes: [(&str, &str); 4] = [
             (
                 "encounters since seq",
                 "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
@@ -2036,79 +2877,94 @@ mod pg {
             ),
         ];
 
-        for (label, sql) in probes {
-            let trip = Instant::now();
-            let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS) {sql}"))
-                .bind(&user_id)
-                .bind(&lang)
-                .bind(after)
-                .persistent(false)
-                .fetch_all(&self.pool)
-                .await?;
-            let trip = trip.elapsed();
-            let server: f64 = plan
-                .iter()
-                .find_map(|l| l.trim().strip_prefix("Execution Time:"))
-                .and_then(|l| l.trim().strip_suffix(" ms"))
-                .and_then(|l| l.parse().ok())
-                .unwrap_or(f64::NAN);
-            let _ = writeln!(
-                out,
-                "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
-                trip.as_secs_f64() * 1000.0 - server
-            );
-            // The scan line is the one that says whether an index was used.
-            for line in plan.iter().filter(|l| {
-                let t = l.trim_start();
-                t.starts_with("->") || t.starts_with("Index") || t.starts_with("Seq")
-                    || t.starts_with("Bitmap") || t.starts_with("Sort")
-            }) {
-                let _ = writeln!(out, "      {}", line.trim());
+            for (label, sql) in probes {
+                let trip = Instant::now();
+                let plan: Vec<String> =
+                    sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS) {sql}"))
+                        .bind(&user_id)
+                        .bind(&lang)
+                        .bind(after)
+                        .persistent(false)
+                        .fetch_all(&self.pool)
+                        .await?;
+                let trip = trip.elapsed();
+                let server: f64 = plan
+                    .iter()
+                    .find_map(|l| l.trim().strip_prefix("Execution Time:"))
+                    .and_then(|l| l.trim().strip_suffix(" ms"))
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(f64::NAN);
+                let _ = writeln!(
+                    out,
+                    "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
+                    trip.as_secs_f64() * 1000.0 - server
+                );
+                // The scan line is the one that says whether an index was used.
+                for line in plan.iter().filter(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("->")
+                        || t.starts_with("Index")
+                        || t.starts_with("Seq")
+                        || t.starts_with("Bitmap")
+                        || t.starts_with("Sort")
+                }) {
+                    let _ = writeln!(out, "      {}", line.trim());
+                }
             }
+            let _ = writeln!(out, "  ─────────────────────────────────────────────");
+            Ok(out)
         }
-        let _ = writeln!(out, "  ─────────────────────────────────────────────");
-        Ok(out)
+
+        /// Delete one user's event log and materialised projection.
+        ///
+        /// Exists for the live e2e suite, which writes to a REAL database and
+        /// must not accumulate rows across runs. Deliberately NOT on the
+        /// `Store` trait: the event log is append-only by product design, and
+        /// a delete belongs to operations, not to the projection path.
+        ///
+        /// **Scope is exactly what the e2e tests create** — the three event
+        /// streams, engagement sessions, and the lemma_state family. This is
+        /// NOT account deletion: settings, drive tokens, API keys and show
+        /// simulations are untouched, and calling it that would be a lie a
+        /// future reader might rely on.
+        ///
+        /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
+        /// a wildcard here could reach a real account whose id merely starts
+        /// the same way. The caller passes the exact id it generated.
+        pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+            for table in [
+                "token_encounters",
+                "learning_actions",
+                "review_events",
+                "engagement_sessions",
+                "lemma_state",
+                "lemma_sense_state",
+                "lemma_form",
+                "lemma_exposure_day",
+                "lemma_review_day",
+                "lemma_state_cursor",
+            ] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }
     }
 
-    /// Delete one user's event log and materialised projection.
-    ///
-    /// Exists for the live e2e suite, which writes to a REAL database and
-    /// must not accumulate rows across runs. Deliberately NOT on the
-    /// `Store` trait: the event log is append-only by product design, and
-    /// a delete belongs to operations, not to the projection path.
-    ///
-    /// **Scope is exactly what the e2e tests create** — the three event
-    /// streams, engagement sessions, and the lemma_state family. This is
-    /// NOT account deletion: settings, drive tokens, API keys and show
-    /// simulations are untouched, and calling it that would be a lie a
-    /// future reader might rely on.
-    ///
-    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
-    /// a wildcard here could reach a real account whose id merely starts
-    /// the same way. The caller passes the exact id it generated.
-    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
-        self.deallocate_all().await?;
-        let mut tx = self.pool.begin().await?;
-        for table in [
-            "token_encounters",
-            "learning_actions",
-            "review_events",
-            "engagement_sessions",
-            "lemma_state",
-            "lemma_sense_state",
-            "lemma_form",
-            "lemma_exposure_day",
-            "lemma_review_day",
-            "lemma_state_cursor",
-        ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
+    fn review_job_row(row: &PgRow) -> anyhow::Result<crate::review_pipeline::Job> {
+        let mut j: crate::review_pipeline::Job =
+            serde_json::from_str(row.get::<&str, _>("payload"))?;
+        j.status = row.get("status");
+        j.interested = row.get("interested");
+        j.lease = row.get("lease");
+        j.attempts = row.get("attempts");
+        j.available_at = row.get("available_at");
+        Ok(j)
     }
 
     #[async_trait]
@@ -2132,6 +2988,399 @@ mod pg {
             Ok(if n==1{Some(row)}else{None})
         }
 
+        async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM review_baseline_imports WHERE user_id=$1)",
+            )
+            .bind(user)
+            .fetch_one(&self.pool)
+            .await?)
+        }
+        async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+                .bind(&job.user)
+                .execute(&mut *tx)
+                .await?;
+            let Some(row)=sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 AND id=$2 AND lease=$3 AND status='ready' FOR UPDATE").bind(&job.user).bind(&job.id).bind(&job.lease).fetch_optional(&mut *tx).await? else {return Ok(())};
+            let Some(a) = review_job_row(&row)?.analysis else {
+                return Ok(());
+            };
+            let mut changed = false;
+            let raw: Vec<String> =
+                sqlx::query_scalar("SELECT payload FROM review_vocabulary WHERE user_id=$1")
+                    .bind(&job.user)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            let mut ids = vec![];
+            let mut payloads = vec![];
+            for text in raw {
+                let mut k: crate::review_pipeline::Knowledge = serde_json::from_str(&text)?;
+                let before = k.points.len();
+                if matches!(k.source.as_str(), "confirmed" | "established_prior_study") {
+                    for t in a
+                        .targets
+                        .iter()
+                        .filter(|t| t.covered_by.as_deref() == Some(&k.id))
+                    {
+                        if !k.points.contains(&t.point.id) {
+                            k.points.push(t.point.id.clone());
+                        }
+                    }
+                }
+                if k.points.len() != before {
+                    ids.push(k.id.clone());
+                    payloads.push(serde_json::to_string(&k)?);
+                }
+            }
+            if !ids.is_empty() {
+                sqlx::query("UPDATE review_vocabulary v SET payload=u.payload FROM UNNEST($2::text[],$3::text[]) AS u(id,payload) WHERE v.user_id=$1 AND v.id=u.id").bind(&job.user).bind(&ids).bind(&payloads).execute(&mut *tx).await?;
+                changed = true;
+            }
+            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1 AND payload::jsonb->>'lineText'=$2").bind(&job.user).bind(&job.line.line_text).fetch_all(&mut *tx).await?;
+            ids.clear();
+            payloads.clear();
+            for text in raw {
+                let mut item: crate::watch_review::WatchItem = serde_json::from_str(&text)?;
+                if let Some(point) = crate::review_pipeline::legacy_point(&item, job, &a) {
+                    item.learning_point = Some(point);
+                    ids.push(item.id.clone());
+                    payloads.push(serde_json::to_string(&item)?);
+                }
+            }
+            if !ids.is_empty() {
+                sqlx::query("UPDATE watch_review v SET payload=u.payload FROM UNNEST($2::text[],$3::text[]) AS u(id,payload) WHERE v.user_id=$1 AND v.id=u.id").bind(&job.user).bind(&ids).bind(&payloads).execute(&mut *tx).await?;
+                changed = true;
+            }
+            if changed {
+                sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(&job.user).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }
+        async fn review_provider_run(
+            &self,
+            job: &crate::review_pipeline::Job,
+            run: crate::review_pipeline::brainbase::Run,
+        ) -> anyhow::Result<bool> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+                .bind(&job.user)
+                .execute(&mut *tx)
+                .await?;
+            let spent:i64=sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1 AND (payload::jsonb->'providerRun'->>'startedAtMs')::bigint >= $2").bind(&job.user).bind(run.started_at_ms-3600000).fetch_one(&mut *tx).await?;
+            let changed=sqlx::query("UPDATE review_analysis_jobs SET payload=jsonb_set(payload::jsonb,'{providerRun}',$1::jsonb)::text WHERE user_id=$2 AND id=$3 AND lease=$4 AND status='running' AND ($5 OR payload::jsonb->'providerRun' IS DISTINCT FROM 'null'::jsonb AND payload::jsonb ? 'providerRun') AND ($6 OR COALESCE(payload::jsonb->'providerRun','null'::jsonb)='null'::jsonb)")
+            .bind(serde_json::to_string(&run)?).bind(&job.user).bind(&job.id).bind(&job.lease).bind(spent<10).bind(run.thread_id.is_some()).execute(&mut *tx).await?.rows_affected();
+            tx.commit().await?;
+            Ok(changed == 1)
+        }
+        async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64> {
+            Ok(sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND status IN ('failed','deferred')").bind(user).execute(&self.pool).await?.rows_affected())
+        }
+        async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
+            Ok(sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND id=$2 AND status IN ('failed','retry')").bind(user).bind(id).execute(&self.pool).await?.rows_affected()==1)
+        }
+        async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
+            Ok(sqlx::query_scalar(
+                "SELECT revision FROM review_knowledge_revision WHERE user_id=$1",
+            )
+            .bind(user)
+            .fetch_optional(&self.pool)
+            .await?
+            .unwrap_or(0))
+        }
+        async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+            let rows=sqlx::query("SELECT payload::jsonb->'line'->>'episodeId' AS episode,status,count(*) AS count,min(available_at) AS next FROM review_analysis_jobs WHERE user_id=$1 GROUP BY 1,2 ORDER BY 1,2").bind(user).fetch_all(&self.pool).await?;
+            Ok(rows.iter().map(|r|serde_json::json!({"episodeId":r.get::<String,_>("episode"),"status":r.get::<String,_>("status"),"count":r.get::<i64,_>("count"),"nextAttemptAtMs":r.get::<i64,_>("next")})).collect())
+        }
+        async fn review_recent(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+            sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 ORDER BY interested DESC,available_at DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?.iter().map(review_job_row).collect()
+        }
+        async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+                .bind(&job.user)
+                .execute(&mut *tx)
+                .await?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM review_analysis_jobs WHERE user_id=$1 AND id=$2)",
+            )
+            .bind(&job.user)
+            .bind(&job.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !exists {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1",
+                )
+                .bind(&job.user)
+                .fetch_one(&mut *tx)
+                .await?;
+                if count >= 10000 {
+                    anyhow::ensure!(job.interested, "Analysis queue limit reached");
+                    let evicted = sqlx::query("DELETE FROM review_analysis_jobs WHERE (user_id,id) IN (SELECT user_id,id FROM review_analysis_jobs WHERE user_id=$1 AND status<>'running' AND COALESCE(payload::jsonb->'providerRun','null'::jsonb)='null'::jsonb AND (NOT interested OR status='complete') ORDER BY (status<>'complete'),available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)")
+                    .bind(&job.user).execute(&mut *tx).await?.rows_affected();
+                    anyhow::ensure!(evicted == 1, "Analysis queue limit reached");
+                }
+            }
+            sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,interested) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,id) DO UPDATE SET interested=review_analysis_jobs.interested OR EXCLUDED.interested,status=CASE WHEN review_analysis_jobs.status='paused' THEN 'queued' ELSE review_analysis_jobs.status END,attempts=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.attempts END,available_at=CASE WHEN review_analysis_jobs.status='paused' THEN 0 ELSE review_analysis_jobs.available_at END")
+            .bind(&job.user).bind(&job.id).bind(serde_json::to_string(&job)?).bind(job.interested).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+        async fn review_job(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+            sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 AND id=$2")
+                .bind(user)
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?
+                .as_ref()
+                .map(review_job_row)
+                .transpose()
+        }
+        async fn review_claim(
+            &self,
+            now: i64,
+            lease_ms: i64,
+            interested_only: bool,
+        ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended('review-worker-capacity',43))",
+            )
+            .execute(&mut *tx)
+            .await?;
+            let running:i64=sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE status='running' AND available_at>$1").bind(now).fetch_one(&mut *tx).await?;
+            if running >= if interested_only { 4 } else { 3 } {
+                return Ok(None);
+            }
+            sqlx::query("UPDATE review_analysis_jobs SET status='failed' WHERE status='running' AND attempts>=5 AND available_at<=$1").bind(now).execute(&mut *tx).await?;
+            let row=sqlx::query("WITH candidate AS (SELECT user_id,id FROM review_analysis_jobs WHERE available_at<=$1 AND (NOT $4 OR interested) AND attempts<5 AND (status IN ('queued','retry','running') OR (status='ready' AND interested)) ORDER BY interested DESC,available_at,user_id,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE review_analysis_jobs j SET status='running',attempts=j.attempts+1,lease=$2,available_at=$3 FROM candidate c WHERE j.user_id=c.user_id AND j.id=c.id RETURNING j.*")
+            .bind(now).bind(uuid::Uuid::new_v4().to_string()).bind(now+lease_ms).bind(interested_only).fetch_optional(&mut *tx).await?;
+            tx.commit().await?;
+            row.as_ref().map(review_job_row).transpose()
+        }
+        async fn review_finish(
+            &self,
+            job: &crate::review_pipeline::Job,
+            analysis: Option<crate::review_pipeline::Analysis>,
+            error: Option<String>,
+            now: i64,
+        ) -> anyhow::Result<bool> {
+            let mut payload = job.clone();
+            payload.analysis = analysis;
+            payload.error = error;
+            let pending = payload.error.as_deref() == Some("provider_pending");
+            let budget_wait = payload.error.as_deref() == Some("provider_budget_or_stale_lease");
+            if pending || budget_wait {
+                payload.attempts = 0;
+            }
+            let status = if payload
+                .error
+                .as_deref()
+                .is_some_and(crate::review_pipeline::brainbase::permanent)
+            {
+                "failed"
+            } else if payload.error.as_deref() == Some("disabled") {
+                "paused"
+            } else if payload.error.as_deref() == Some("needs_context") {
+                "deferred"
+            } else if payload.analysis.is_some() {
+                "ready"
+            } else if job.attempts >= 5 {
+                "failed"
+            } else {
+                "retry"
+            };
+            let available = if budget_wait {
+                now + 60_000
+            } else if pending {
+                now + 10_000
+            } else if payload.analysis.is_some() {
+                now
+            } else {
+                now + 30_000 * (1_i64 << job.attempts.min(5))
+            };
+            Ok(sqlx::query("UPDATE review_analysis_jobs SET payload=jsonb_set($1::jsonb,'{providerRun}',COALESCE(payload::jsonb->'providerRun','null'::jsonb))::text,status=$2,available_at=$3,attempts=$7 WHERE user_id=$4 AND id=$5 AND lease=$6 AND status='running'")
+            .bind(serde_json::to_string(&payload)?).bind(status).bind(available).bind(&job.user).bind(&job.id).bind(&job.lease).bind(payload.attempts).execute(&self.pool).await?.rows_affected()==1)
+        }
+        async fn review_knowledge(
+            &self,
+            user: &str,
+            forms: &[String],
+        ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+            let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND (cardinality($2::text[])=0 OR forms && $2)",
+        )
+        .bind(user)
+        .bind(forms)
+        .fetch_all(&self.pool)
+        .await?;
+            rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+        }
+        async fn review_import(
+            &self,
+            user: &str,
+            records: Vec<crate::review_pipeline::Knowledge>,
+        ) -> anyhow::Result<bool> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+                .bind(user)
+                .execute(&mut *tx)
+                .await?;
+            let added=sqlx::query("INSERT INTO review_baseline_imports(user_id,imported_at) VALUES($1,$2) ON CONFLICT DO NOTHING").bind(user).bind(savi_core::event::now_ms()).execute(&mut *tx).await?.rows_affected();
+            if added == 0 {
+                return Ok(false);
+            }
+            sqlx::query("INSERT INTO settings(user_id,key,value,value_type,version,updated_at_ms) VALUES($1,'saviVocabularyBootstrapped','true','bool',1,$2) ON CONFLICT(user_id,key) DO UPDATE SET value='true',value_type='bool',version=settings.version+1,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(savi_core::event::now_ms()).execute(&mut *tx).await?;
+            for k in records {
+                sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(user).bind(&k.id).bind(&k.forms).bind(serde_json::to_string(&k)?).execute(&mut *tx).await?;
+            }
+            sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(user).execute(&mut *tx).await?;
+            // Fence in-flight workers as well as previously prepared interpretations.
+            sqlx::query("UPDATE review_analysis_jobs SET payload=(payload::jsonb - 'analysis')::text,status='queued',lease='',attempts=0,available_at=0 WHERE user_id=$1").bind(user).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(true)
+        }
+        async fn review_publish(
+            &self,
+            user: &str,
+            id: &str,
+            now: i64,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))")
+                .bind(user)
+                .execute(&mut *tx)
+                .await?;
+            let enabled:i64=sqlx::query_scalar("SELECT count(*) FROM settings WHERE user_id=$1 AND key IN ('saviBackgroundReview','saviSavePausedHovers') AND value::jsonb='true'::jsonb").bind(user).fetch_one(&mut *tx).await?;
+            if enabled != 2 {
+                return Ok(vec![]);
+            }
+            let Some(row) = sqlx::query(
+                "SELECT * FROM review_analysis_jobs WHERE user_id=$1 AND id=$2 FOR UPDATE",
+            )
+            .bind(user)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            else {
+                return Ok(vec![]);
+            };
+            let j = review_job_row(&row)?;
+            if !j.interested {
+                return Ok(vec![]);
+            }
+            let Some(a) = &j.analysis else {
+                return Ok(vec![]);
+            };
+            let forms: Vec<String> = a
+                .targets
+                .iter()
+                .flat_map(|t| t.point.forms.clone())
+                .collect();
+            let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND (cardinality($2::text[])=0 OR forms && $2)",
+        )
+        .bind(user)
+        .bind(&forms)
+        .fetch_all(&mut *tx)
+        .await?;
+            let known: Vec<crate::review_pipeline::Knowledge> = rows
+                .iter()
+                .map(|r| serde_json::from_str(r))
+                .collect::<Result<_, _>>()?;
+            let setting_rows=sqlx::query("SELECT key,value::text FROM settings WHERE user_id=$1 AND key IN ('saviAutoAdmit','saviDailyAdmissions')").bind(user).fetch_all(&mut *tx).await?;
+            let auto = setting_rows.iter().any(|r| {
+                r.get::<&str, _>("key") == "saviAutoAdmit" && r.get::<&str, _>("value") == "true"
+            });
+            let limit = setting_rows
+                .iter()
+                .find(|r| r.get::<&str, _>("key") == "saviDailyAdmissions")
+                .and_then(|r| r.get::<&str, _>("value").parse::<usize>().ok())
+                .unwrap_or(3)
+                .min(20);
+            let raw: Vec<String> =
+                sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1")
+                    .bind(user)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            let mut all: Vec<crate::watch_review::WatchItem> = raw
+                .iter()
+                .map(|v| serde_json::from_str(v))
+                .collect::<Result<_, _>>()?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut actions: Vec<crate::watch_review::WatchAction> = raw
+                .iter()
+                .map(|v| serde_json::from_str(v))
+                .collect::<Result<_, _>>()?;
+            crate::watch_review::fold_actions(&mut all, &actions);
+            let mut ids = vec![];
+            let mut waiting = false;
+            for t in &a.targets {
+                if crate::review_pipeline::covered_target(t, &known)
+                    || (t.familiarity == crate::review_pipeline::Familiarity::LikelyFamiliar
+                        && !crate::review_pipeline::is_learning(&t.point, &known))
+                {
+                    continue;
+                }
+                let item = all
+                    .iter()
+                    .filter(|item| {
+                        item.learning_kind == "vocabulary"
+                            && item
+                                .learning_point
+                                .as_ref()
+                                .is_some_and(|p| p.id == t.point.id)
+                    })
+                    .min_by_key(|item| item.created_at_ms)
+                    .cloned()
+                    .unwrap_or_else(|| crate::review_pipeline::item_for(&j, t, now));
+                sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(now).execute(&mut *tx).await?;
+                let index = if let Some(index) = all.iter().position(|i| i.id == item.id) {
+                    index
+                } else {
+                    all.push(item.clone());
+                    all.len() - 1
+                };
+                if auto && t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar {
+                    if let Some(action) =
+                        crate::review_pipeline::admission(&all[index], &all, &actions, limit, now)
+                    {
+                        crate::watch_review::apply_action(&mut all[index], &action)
+                            .map_err(anyhow::Error::msg)?;
+                        sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+                        actions.push(action);
+                    }
+                }
+                waiting |= auto
+                    && t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar
+                    && all[index].state == "candidate"
+                    && !all[index].dismissed
+                    && all[index].feedback.is_none();
+                ids.push(item.id);
+            }
+            sqlx::query("UPDATE review_analysis_jobs SET status=$3,available_at=$4,attempts=0 WHERE user_id=$1 AND id=$2").bind(user).bind(id).bind(if waiting{"ready"}else{"complete"}).bind(if waiting{(now.div_euclid(86400000)+1)*86400000}else{now}).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(self
+                .watch_review_list(user)
+                .await?
+                .into_iter()
+                .filter(|i| ids.contains(&i.id))
+                .collect())
+        }
         async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar(
                 "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
@@ -2141,68 +3390,210 @@ mod pg {
             .fetch_optional(&self.pool)
             .await?)
         }
-        async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        async fn watch_context_put(
+            &self,
+            user: &str,
+            key: &str,
+            payload: &str,
+        ) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;
             Ok(())
         }
         async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
             Ok(sqlx::query_scalar("SELECT payload FROM watch_review_context WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY updated_at_ms DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?)
         }
- async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
-    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r| -> anyhow::Result<_> {let mut item=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect::<anyhow::Result<_>>()?;
-    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
-    let actions=raw.iter().map(|r|serde_json::from_str(r)).collect::<Result<Vec<_>,_>>()?;
-    crate::watch_review::fold_actions(&mut items,&actions); Ok(items)
- }
- async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem> {
-    sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
-    self.watch_review_list(user).await?.into_iter().find(|i|i.id==item.id).ok_or_else(||anyhow::anyhow!("Review item unavailable"))
- }
- async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
-    let mut tx=self.pool.begin().await?;
-    // Serialize admission and grading across cloud instances, not just processes.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 42))").bind(user).execute(&mut *tx).await?;
-    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
-    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r|->anyhow::Result<_>{let mut i=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;i.due_at_ms=r.get("due_at_ms");i.dismissed=r.get("dismissed");Ok(i)}).collect::<anyhow::Result<_>>()?;
-    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
-    let actions=raw.iter().map(|r|serde_json::from_str::<crate::watch_review::WatchAction>(r)).collect::<Result<Vec<_>,_>>()?;
-    crate::watch_review::fold_actions(&mut items,&actions);
-    let Some(index)=items.iter().position(|i|i.id==action.item_id) else{return Ok(None)};
-    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
-        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
-        return Ok(Some(items[index].clone()));
-    }
-    if action.action=="admit" && items[index].state=="scheduled" && !items[index].dismissed {return Ok(Some(items[index].clone()));}
-    crate::watch_review::check_admission(&items,&actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
-    crate::watch_review::apply_action(&mut items[index],&action).map_err(anyhow::Error::msg)?;
-    sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
-    tx.commit().await?; Ok(Some(items[index].clone()))
- }
-
+        async fn watch_review_list(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
+            let mut items: Vec<crate::watch_review::WatchItem> = rows
+                .iter()
+                .map(|r| -> anyhow::Result<_> {
+                    let mut item = serde_json::from_str::<crate::watch_review::WatchItem>(
+                        r.get::<&str, _>("payload"),
+                    )?;
+                    item.due_at_ms = r.get("due_at_ms");
+                    item.dismissed = r.get("dismissed");
+                    Ok(item)
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?;
+            let actions = raw
+                .iter()
+                .map(|r| serde_json::from_str(r))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(&mut items, &actions);
+            let forms = items
+                .iter()
+                .filter_map(|i| i.learning_point.as_ref())
+                .flat_map(|p| p.forms.clone())
+                .collect::<Vec<_>>();
+            let known = self.review_knowledge(user, &forms).await?;
+            crate::review_pipeline::filter_known(&mut items, &known);
+            Ok(items)
+        }
+        async fn watch_review_save(
+            &self,
+            user: &str,
+            item: crate::watch_review::WatchItem,
+        ) -> anyhow::Result<crate::watch_review::WatchItem> {
+            sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
+            self.watch_review_list(user)
+                .await?
+                .into_iter()
+                .find(|i| i.id == item.id)
+                .ok_or_else(|| anyhow::anyhow!("Review item unavailable"))
+        }
+        async fn watch_review_action(
+            &self,
+            user: &str,
+            action: crate::watch_review::WatchAction,
+            daily_limit: usize,
+        ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+            let mut tx = self.pool.begin().await?;
+            // Serialize admission and grading across cloud instances, not just processes.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 42))")
+                .bind(user)
+                .execute(&mut *tx)
+                .await?;
+            let rows = sqlx::query(
+                "SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut items: Vec<crate::watch_review::WatchItem> = rows
+                .iter()
+                .map(|r| -> anyhow::Result<_> {
+                    let mut i = serde_json::from_str::<crate::watch_review::WatchItem>(
+                        r.get::<&str, _>("payload"),
+                    )?;
+                    i.due_at_ms = r.get("due_at_ms");
+                    i.dismissed = r.get("dismissed");
+                    Ok(i)
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?;
+            let actions = raw
+                .iter()
+                .map(|r| serde_json::from_str::<crate::watch_review::WatchAction>(r))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(&mut items, &actions);
+            let Some(index) = items.iter().position(|i| i.id == action.item_id) else {
+                return Ok(None);
+            };
+            if let Some(old) = actions.iter().find(|a| a.id == action.id) {
+                anyhow::ensure!(
+                    old.item_id == action.item_id && old.action == action.action,
+                    "Action ID already used for a different action"
+                );
+                return Ok(Some(items[index].clone()));
+            }
+            if action.action == "admit"
+                && items[index].state == "scheduled"
+                && !items[index].dismissed
+            {
+                return Ok(Some(items[index].clone()));
+            }
+            crate::watch_review::check_admission(&items, &actions, &action, daily_limit)
+                .map_err(anyhow::Error::msg)?;
+            crate::watch_review::apply_action(&mut items[index], &action)
+                .map_err(anyhow::Error::msg)?;
+            sqlx::query(
+                "INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)",
+            )
+            .bind(user)
+            .bind(action.id.to_string())
+            .bind(&action.item_id)
+            .bind(serde_json::to_string(&action)?)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(event) = crate::watch_review::word_action(&items[index], &action) {
+                sqlx::query("INSERT INTO learning_actions(id,user_id,kind,lang,lemma,pos,source,interval_days,occurred_at_ms,created_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO NOTHING")
+            .bind(&event.id).bind(user).bind(event.kind.as_str()).bind(&event.lang).bind(&event.lemma).bind(&event.pos).bind(&event.source).bind(event.interval_days).bind(event.occurred_at_ms).bind(event.created_at_ms).execute(&mut *tx).await?;
+            }
+            if matches!(
+                action.action.as_str(),
+                "already_known" | "learn" | "undo_known"
+            ) && items[index].learning_kind == "vocabulary"
+            {
+                {
+                    let mut k = crate::review_pipeline::confirmed_item(&items[index]);
+                    if action.action == "learn" {
+                        k.source = "learning".into();
+                    }
+                    if action.action == "undo_known" {
+                        k.source = "undone".into();
+                    }
+                    sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(user).execute(&mut *tx).await?;
+                    sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,id) DO UPDATE SET forms=EXCLUDED.forms,payload=EXCLUDED.payload").bind(user).bind(&k.id).bind(&k.forms).bind(serde_json::to_string(&k)?).execute(&mut *tx).await?;
+                }
+            }
+            tx.commit().await?;
+            Ok(Some(items[index].clone()))
+        }
 
         async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
+            Ok(sqlx::query_scalar(
+                "SELECT payload::text FROM episode_profiles WHERE profile_key=$1",
+            )
+            .bind(key)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?)
         }
         async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            Ok(())
         }
-        async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        async fn target_season_profiles(
+            &self,
+            prefix: &str,
+        ) -> anyhow::Result<Vec<(String, String)>> {
             Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
         }
-        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+        async fn target_feedback(
+            &self,
+            user: &str,
+            lang: &str,
+            tmdb: i64,
+        ) -> anyhow::Result<Vec<LearningAction>> {
             let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
                 .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
                 .persistent(false).fetch_all(&self.pool).await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
+            Ok(sqlx::query_scalar(
+                "SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2",
+            )
+            .bind(user)
+            .bind(key)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?)
         }
-        async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        async fn target_pick_put(
+            &self,
+            user: &str,
+            key: &str,
+            payload: &str,
+        ) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO episode_targets(user_id,episode_key,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            Ok(())
         }
 
         /// One multi-row `UNNEST` INSERT per stream — not one INSERT per event.
@@ -2227,10 +3618,30 @@ mod pg {
 
             if !batch.encounters.is_empty() {
                 let n = batch.encounters.len();
-                let (mut id, mut lang, mut surface, mut reading, mut pos, mut source, mut ctx, mut gloss, mut dwell, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut lang,
+                    mut surface,
+                    mut reading,
+                    mut pos,
+                    mut source,
+                    mut ctx,
+                    mut gloss,
+                    mut dwell,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for e in &batch.encounters {
                     id.push(e.id.clone());
@@ -2276,9 +3687,25 @@ mod pg {
 
             if !batch.actions.is_empty() {
                 let n = batch.actions.len();
-                let (mut id, mut kind, mut lang, mut lemma, mut pos, mut source, mut interval, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut kind,
+                    mut lang,
+                    mut lemma,
+                    mut pos,
+                    mut source,
+                    mut interval,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                     Vec::with_capacity(n),
                 );
                 for a in &batch.actions {
@@ -2331,10 +3758,32 @@ mod pg {
             }
             if !sessions.is_empty() {
                 let n = sessions.len();
-                let (mut id, mut kind, mut lang, mut source, mut engaged, mut started, mut ended, mut tz, mut speaking, mut spoken, mut gloss_mode, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut kind,
+                    mut lang,
+                    mut source,
+                    mut engaged,
+                    mut started,
+                    mut ended,
+                    mut tz,
+                    mut speaking,
+                    mut spoken,
+                    mut gloss_mode,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for s in &sessions {
                     id.push(s.id.clone());
@@ -2381,10 +3830,28 @@ mod pg {
 
             if !batch.reviews.is_empty() {
                 let n = batch.reviews.len();
-                let (mut id, mut lang, mut lemma, mut sense_key, mut gloss, mut direction, mut rating, mut selection, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut lang,
+                    mut lemma,
+                    mut sense_key,
+                    mut gloss,
+                    mut direction,
+                    mut rating,
+                    mut selection,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for r in &batch.reviews {
                     id.push(r.id.clone());
@@ -2422,12 +3889,10 @@ mod pg {
                 .await?;
                 stored += res.rows_affected() as usize;
             }
-            let max_seq: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(last_value, 0) FROM events_seq",
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap_or(0);
+            let max_seq: i64 = sqlx::query_scalar("SELECT COALESCE(last_value, 0) FROM events_seq")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap_or(0);
             tx.commit().await?;
             Ok(PushResponse { stored, max_seq })
         }
@@ -2690,7 +4155,8 @@ mod pg {
             to_ms: i64,
             bucket_ms: i64,
         ) -> anyhow::Result<Vec<EngagementSession>> {
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None).await
+            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None)
+                .await
         }
 
         async fn sessions_rolled_up_by_source_prefix(
@@ -2703,7 +4169,15 @@ mod pg {
             source_prefix: &str,
         ) -> anyhow::Result<Vec<EngagementSession>> {
             // Filtered in SQL — the entire point (see the trait doc).
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, Some(source_prefix)).await
+            self.rolled_up_query(
+                user_id,
+                lang,
+                from_ms,
+                to_ms,
+                bucket_ms,
+                Some(source_prefix),
+            )
+            .await
         }
 
         async fn lemma_state_load(
@@ -2726,7 +4200,9 @@ mod pg {
             .bind(projection_version)
             .fetch_optional(&self.pool)
             .await?;
-            let Some(cursor) = cursor else { return Ok(None) };
+            let Some(cursor) = cursor else {
+                return Ok(None);
+            };
 
             // One query per table, issued TOGETHER, then stitched by lemma.
             //
@@ -2824,7 +4300,9 @@ mod pg {
             }
 
             for r in &sense_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else {
+                    continue;
+                };
                 let dir_raw: String = r.get("direction");
                 let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
                     continue;
@@ -2840,14 +4318,18 @@ mod pg {
                         reviews: r.get::<i32, _>("reviews") as u32,
                     },
                 );
-                cards.exposure.insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
+                cards
+                    .exposure
+                    .insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
                 if let Some(label) = r.get::<Option<String>, _>("label") {
                     cards.labels.insert(sense_key, label);
                 }
             }
 
             for r in &form_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else {
+                    continue;
+                };
                 row.encountered_as.push(savi_core::review::EncounterRef {
                     surface: r.get("surface"),
                     source: r.get("source"),
@@ -2917,11 +4399,13 @@ mod pg {
                 "lemma_exposure_day",
                 "lemma_review_day",
             ] {
-                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
-                    .bind(user_id)
-                    .bind(lang)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(&format!(
+                    "DELETE FROM {table} WHERE user_id = $1 AND lang = $2"
+                ))
+                .bind(user_id)
+                .bind(lang)
+                .execute(&mut *tx)
+                .await?;
             }
 
             // Column-per-vector + UNNEST: one statement per table however many
@@ -3045,10 +4529,7 @@ mod pg {
                 .await?;
             }
 
-            for (table, pick) in [
-                ("lemma_exposure_day", true),
-                ("lemma_review_day", false),
-            ] {
+            for (table, pick) in [("lemma_exposure_day", true), ("lemma_review_day", false)] {
                 let (mut dl, mut dd) = (Vec::new(), Vec::new());
                 for row in &projection.rows {
                     let days: Vec<i64> = if pick {
@@ -3114,10 +4595,14 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             // Group leaves by top-level key, reassemble each into its value.
-            let mut groups: std::collections::BTreeMap<String, Vec<Leaf>> = std::collections::BTreeMap::new();
+            let mut groups: std::collections::BTreeMap<String, Vec<Leaf>> =
+                std::collections::BTreeMap::new();
             for row in &rows {
                 let leaf = row_to_leaf(row);
-                groups.entry(top_key_of(&leaf.key).to_string()).or_default().push(leaf);
+                groups
+                    .entry(top_key_of(&leaf.key).to_string())
+                    .or_default()
+                    .push(leaf);
             }
             Ok(groups
                 .into_iter()
@@ -3188,7 +4673,12 @@ mod pg {
             .await?;
             tx.commit().await?;
             let current: Vec<Leaf> = rows.iter().map(row_to_leaf).collect();
-            Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
+            Ok(setting_row_from_leaves(
+                key,
+                &current,
+                new_version,
+                updated_at_ms,
+            ))
         }
 
         async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
@@ -3233,7 +4723,10 @@ mod pg {
             Ok(())
         }
 
-        async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        async fn drive_token_confirm(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "UPDATE drive_tokens SET confirmed = TRUE WHERE user_id = $1
@@ -3412,7 +4905,11 @@ mod pg {
             Ok(())
         }
 
-        async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+        async fn subtitle_upload_put(
+            &self,
+            user_id: &str,
+            row: SubtitleUploadRow,
+        ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO subtitle_uploads
@@ -3794,7 +5291,13 @@ mod tests {
         }
     }
 
-    fn sim_row(id: &str, lang: &str, tmdb_id: i64, season: i32, created_at_ms: i64) -> ShowSimulationRow {
+    fn sim_row(
+        id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season: i32,
+        created_at_ms: i64,
+    ) -> ShowSimulationRow {
         ShowSimulationRow {
             id: id.into(),
             lang: lang.into(),
@@ -3862,23 +5365,53 @@ mod tests {
             watch_glossed: false,
             ..sim_row("unglossed", "es", 70523, 1, 2000)
         };
-        store.simulation_put("u1", glossed.clone(), &[], &[gain("decir")]).await.unwrap();
-        store.simulation_put("u1", unglossed.clone(), &[], &[gain("casa")]).await.unwrap();
+        store
+            .simulation_put("u1", glossed.clone(), &[], &[gain("decir")])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", unglossed.clone(), &[], &[gain("casa")])
+            .await
+            .unwrap();
 
         let sims = store.simulations("u1", "es").await.unwrap();
         assert_eq!(sims.len(), 2, "both glossing variants stay: {sims:?}");
-        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_some());
-        assert!(store.simulation_get("u1", "unglossed").await.unwrap().is_some());
+        assert!(store
+            .simulation_get("u1", "glossed")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store
+            .simulation_get("u1", "unglossed")
+            .await
+            .unwrap()
+            .is_some());
 
         // Re-running ONE variant replaces only its own row.
-        let reglossed =
-            ShowSimulationRow { watch_glossed: true, ..sim_row("glossed2", "es", 70523, 1, 3000) };
-        store.simulation_put("u1", reglossed, &[], &[]).await.unwrap();
+        let reglossed = ShowSimulationRow {
+            watch_glossed: true,
+            ..sim_row("glossed2", "es", 70523, 1, 3000)
+        };
+        store
+            .simulation_put("u1", reglossed, &[], &[])
+            .await
+            .unwrap();
         let sims = store.simulations("u1", "es").await.unwrap();
         assert_eq!(sims.len(), 2, "still two: {sims:?}");
-        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_none(), "old glossed gone");
         assert!(
-            store.simulation_get("u1", "unglossed").await.unwrap().is_some(),
+            store
+                .simulation_get("u1", "glossed")
+                .await
+                .unwrap()
+                .is_none(),
+            "old glossed gone"
+        );
+        assert!(
+            store
+                .simulation_get("u1", "unglossed")
+                .await
+                .unwrap()
+                .is_some(),
             "the unglossed variant is untouched by a glossed re-run"
         );
     }
@@ -3887,11 +5420,21 @@ mod tests {
     async fn simulation_put_replaces_the_same_show_season() {
         let store = InMemoryStore::default();
         store
-            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir")])
+            .simulation_put(
+                "u1",
+                sim_row("s1", "es", 70523, 1, 1000),
+                &["Drama".into()],
+                &[gain("decir")],
+            )
             .await
             .unwrap();
         store
-            .simulation_put("u1", sim_row("s2", "es", 70523, 1, 2000), &["Crime".into()], &[])
+            .simulation_put(
+                "u1",
+                sim_row("s2", "es", 70523, 1, 2000),
+                &["Crime".into()],
+                &[],
+            )
             .await
             .unwrap();
 
@@ -3933,17 +5476,32 @@ mod tests {
     #[tokio::test]
     async fn a_film_and_a_series_with_one_tmdb_id_are_two_rows() {
         let store = InMemoryStore::default();
-        store.simulation_put("u", movie_row("m"), &[], &[]).await.unwrap();
-        store.simulation_put("u", tv_row("t", 1), &[], &[]).await.unwrap();
+        store
+            .simulation_put("u", movie_row("m"), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u", tv_row("t", 1), &[], &[])
+            .await
+            .unwrap();
         assert_eq!(store.simulations("u", "es").await.unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn simulations_list_is_newest_first_and_lang_scoped() {
         let store = InMemoryStore::default();
-        store.simulation_put("u1", sim_row("old", "es", 1, 1, 1000), &[], &[]).await.unwrap();
-        store.simulation_put("u1", sim_row("new", "es", 2, 1, 2000), &[], &[]).await.unwrap();
-        store.simulation_put("u1", sim_row("ja", "ja", 3, 1, 3000), &[], &[]).await.unwrap();
+        store
+            .simulation_put("u1", sim_row("old", "es", 1, 1, 1000), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", sim_row("new", "es", 2, 1, 2000), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", sim_row("ja", "ja", 3, 1, 3000), &[], &[])
+            .await
+            .unwrap();
 
         let es = store.simulations("u1", "es").await.unwrap();
         assert_eq!(
@@ -3956,17 +5514,32 @@ mod tests {
     async fn simulation_get_delete_cascade_and_user_isolation() {
         let store = InMemoryStore::default();
         store
-            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir"), gain("casa")])
+            .simulation_put(
+                "u1",
+                sim_row("s1", "es", 70523, 1, 1000),
+                &["Drama".into()],
+                &[gain("decir"), gain("casa")],
+            )
             .await
             .unwrap();
 
-        let (_, genres, gains) = store.simulation_get("u1", "s1").await.unwrap().expect("owner sees it");
+        let (_, genres, gains) = store
+            .simulation_get("u1", "s1")
+            .await
+            .unwrap()
+            .expect("owner sees it");
         assert_eq!(genres, vec!["Drama".to_string()]);
         assert_eq!(gains.len(), 2);
         assert_eq!(gains[0].lemma, "casa", "gains come back lemma-sorted");
 
-        assert!(store.simulation_get("u2", "s1").await.unwrap().is_none(), "foreign row reads as absent");
-        assert!(!store.simulation_delete("u2", "s1").await.unwrap(), "foreign delete is a no-op");
+        assert!(
+            store.simulation_get("u2", "s1").await.unwrap().is_none(),
+            "foreign row reads as absent"
+        );
+        assert!(
+            !store.simulation_delete("u2", "s1").await.unwrap(),
+            "foreign delete is a no-op"
+        );
         assert!(store.simulation_delete("u1", "s1").await.unwrap());
         assert!(store.simulation_get("u1", "s1").await.unwrap().is_none());
         assert!(store.simulations("u1", "es").await.unwrap().is_empty());
@@ -3984,8 +5557,14 @@ mod tests {
             content: content.into(),
             created_at_ms: at,
         };
-        store.subtitle_upload_put("u1", mk("v1", 1000)).await.unwrap();
-        store.subtitle_upload_put("u1", mk("v2", 2000)).await.unwrap();
+        store
+            .subtitle_upload_put("u1", mk("v1", 1000))
+            .await
+            .unwrap();
+        store
+            .subtitle_upload_put("u1", mk("v2", 2000))
+            .await
+            .unwrap();
 
         let hit = store
             .subtitle_upload_get("u1", "es", 70523, 1, 3)
@@ -3995,10 +5574,26 @@ mod tests {
         assert_eq!(hit.content, "v2", "re-upload replaces, never duplicates");
 
         // Every identity column scopes the lookup; other users see nothing.
-        assert!(store.subtitle_upload_get("u1", "es", 70523, 1, 4).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u1", "es", 70523, 2, 3).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u1", "ja", 70523, 1, 3).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u2", "es", 70523, 1, 3).await.unwrap().is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "es", 70523, 1, 4)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "es", 70523, 2, 3)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "ja", 70523, 1, 3)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u2", "es", 70523, 1, 3)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -4013,12 +5608,18 @@ mod tests {
             created_at_ms: 1000,
         };
         store.api_key_put("u1", row).await.unwrap();
-        store.api_key_mark_exhausted("u1", "k1", 99_000).await.unwrap();
+        store
+            .api_key_mark_exhausted("u1", "k1", 99_000)
+            .await
+            .unwrap();
         let keys = store.api_keys("u1", Some("opensubtitles")).await.unwrap();
         assert_eq!(keys[0].exhausted_until_ms, 99_000);
         // Another user cannot poison the row.
         store.api_key_mark_exhausted("u2", "k1", 5).await.unwrap();
-        assert_eq!(store.api_keys("u1", None).await.unwrap()[0].exhausted_until_ms, 99_000);
+        assert_eq!(
+            store.api_keys("u1", None).await.unwrap()[0].exhausted_until_ms,
+            99_000
+        );
     }
 
     #[tokio::test]
@@ -4053,21 +5654,37 @@ mod tests {
         // double-insert would inflate every downstream stat.
         assert_eq!(store.ingest("u1", batch).await.unwrap().stored, 0);
 
-        let all = store.sessions("u1", None, base - 1, base + 10_000_000).await.unwrap();
+        let all = store
+            .sessions("u1", None, base - 1, base + 10_000_000)
+            .await
+            .unwrap();
         assert_eq!(all.len(), 2);
-        assert!(all[0].started_at_ms <= all[1].started_at_ms, "ordered by start");
+        assert!(
+            all[0].started_at_ms <= all[1].started_at_ms,
+            "ordered by start"
+        );
 
         // Language filter and the half-open window.
-        let es = store.sessions("u1", Some("es"), base - 1, base + 10_000_000).await.unwrap();
+        let es = store
+            .sessions("u1", Some("es"), base - 1, base + 10_000_000)
+            .await
+            .unwrap();
         assert_eq!(es.len(), 1);
         assert_eq!(es[0].id, "s1");
 
-        let excl = store.sessions("u1", None, base, base + 3_600_000).await.unwrap();
+        let excl = store
+            .sessions("u1", None, base, base + 3_600_000)
+            .await
+            .unwrap();
         assert_eq!(excl.len(), 1, "to_ms is exclusive, from_ms inclusive");
         assert_eq!(excl[0].id, "s1");
 
         // Another user sees none of it.
-        assert!(store.sessions("u2", None, 0, i64::MAX).await.unwrap().is_empty());
+        assert!(store
+            .sessions("u2", None, 0, i64::MAX)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     /// SV-49: the store-side filter behind the gap-bridging read. One rule
@@ -4096,7 +5713,11 @@ mod tests {
         };
         let batch = EventBatch {
             sessions: vec![
-                mk("hit", ActivityKind::Ambient, Some("ambient:com.rosettastone.Learn")),
+                mk(
+                    "hit",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.rosettastone.Learn"),
+                ),
                 // The Catalyst wrapper must not hide a named app.
                 mk(
                     "wrapped",
@@ -4104,8 +5725,16 @@ mod tests {
                     Some("ambient:maccatalyst.com.rosettastone.totale.companionhd"),
                 ),
                 // A prefix match is case-insensitive on the bundle.
-                mk("cased", ActivityKind::Ambient, Some("ambient:com.Rosettastone.Other")),
-                mk("other-app", ActivityKind::Ambient, Some("ambient:com.spotify.client")),
+                mk(
+                    "cased",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.Rosettastone.Other"),
+                ),
+                mk(
+                    "other-app",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.spotify.client"),
+                ),
                 // Not an `ambient:` source — bridging strips that prefix, so a
                 // row without it can never be used.
                 mk("not-ambient-src", ActivityKind::Watch, Some("watch:ep1")),
@@ -4122,10 +5751,18 @@ mod tests {
             .unwrap();
         let mut ids: Vec<&str> = got.iter().map(|s| s.id.as_str()).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["cased", "hit", "wrapped"], "exactly the named app's ambient rows");
+        assert_eq!(
+            ids,
+            ["cased", "hit", "wrapped"],
+            "exactly the named app's ambient rows"
+        );
 
         // The counter models the wire: only the rows RETURNED are charged.
-        assert_eq!(store.session_rows_served(), 3, "unreturned rows must not be charged");
+        assert_eq!(
+            store.session_rows_served(),
+            3,
+            "unreturned rows must not be charged"
+        );
 
         // No named apps, no rows — the un-named path never pays at all.
         let none = store
@@ -4155,21 +5792,34 @@ mod tests {
             created_at_ms: 1_700_000_000_000,
         };
         let res = store
-            .ingest("u1", EventBatch { sessions: vec![junk], ..Default::default() })
+            .ingest(
+                "u1",
+                EventBatch {
+                    sessions: vec![junk],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 
         // Counted, so the daemon acks and drops it from the outbox — refusing
         // it would wedge that client's queue forever.
         assert_eq!(res.stored, 1);
-        assert!(store.sessions("u1", None, 0, i64::MAX).await.unwrap().is_empty());
+        assert!(store
+            .sessions("u1", None, 0, i64::MAX)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
     async fn ingest_is_idempotent_and_assigns_monotonic_seq() {
         let store = InMemoryStore::default();
         let e = TokenEncounter::new("ja", "黙秘", None);
-        let batch = EventBatch { encounters: vec![e.clone()], ..Default::default() };
+        let batch = EventBatch {
+            encounters: vec![e.clone()],
+            ..Default::default()
+        };
 
         let r1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(r1.stored, 1);
@@ -4213,12 +5863,18 @@ mod tests {
         use savi_core::review::{Direction, ReviewEvent};
         let store = InMemoryStore::default();
         let r = ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3);
-        let batch = EventBatch { reviews: vec![r.clone()], ..Default::default() };
+        let batch = EventBatch {
+            reviews: vec![r.clone()],
+            ..Default::default()
+        };
 
         let p1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(p1.stored, 1);
         let p2 = store.ingest("u1", batch).await.unwrap();
-        assert_eq!(p2.stored, 0, "review ingest is idempotent on the client UUID");
+        assert_eq!(
+            p2.stored, 0,
+            "review ingest is idempotent on the client UUID"
+        );
 
         let (_encs, _acts, revs) = store.streams("u1", "es").await.unwrap();
         assert_eq!(revs.len(), 1);
@@ -4230,7 +5886,13 @@ mod tests {
     // ── Settings decomposition (SV-16) ───────────────────────────────────────
 
     fn leaf(key: &str, value: &str, ty: &str, v: i64, ts: i64) -> Leaf {
-        Leaf { key: key.into(), value: value.into(), value_type: ty.into(), version: v, updated_at_ms: ts }
+        Leaf {
+            key: key.into(),
+            value: value.into(),
+            value_type: ty.into(),
+            version: v,
+            updated_at_ms: ts,
+        }
     }
 
     #[test]
@@ -4241,9 +5903,15 @@ mod tests {
         assert!(keys.contains(&"audioSync.enabled"));
         assert!(keys.contains(&"audioSync.vaultPath"));
         assert!(keys.contains(&"audioSync.vaultFolderId"));
-        let stored: Vec<Leaf> =
-            leaves.iter().map(|(k, val, t)| leaf(k, val, t, 1, 1)).collect();
-        assert_eq!(reassemble("audioSync", &stored), v, "leaves reassemble to the original object");
+        let stored: Vec<Leaf> = leaves
+            .iter()
+            .map(|(k, val, t)| leaf(k, val, t, 1, 1))
+            .collect();
+        assert_eq!(
+            reassemble("audioSync", &stored),
+            v,
+            "leaves reassemble to the original object"
+        );
     }
 
     #[test]
@@ -4252,7 +5920,10 @@ mod tests {
         let leaves = flatten("greeting", &v).unwrap();
         assert_eq!(leaves.len(), 1);
         assert_eq!(leaves[0].0, "greeting", "a scalar keys exactly the top key");
-        assert_eq!(reassemble("greeting", &[leaf("greeting", "hello", "string", 1, 1)]), v);
+        assert_eq!(
+            reassemble("greeting", &[leaf("greeting", "hello", "string", 1, 1)]),
+            v
+        );
     }
 
     #[test]
@@ -4273,7 +5944,10 @@ mod tests {
     async fn in_memory_settings_decompose_and_reassemble() {
         let store = InMemoryStore::default();
         let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
-        let row = store.put_setting("u1", "audioSync", v.clone(), 100).await.unwrap();
+        let row = store
+            .put_setting("u1", "audioSync", v.clone(), 100)
+            .await
+            .unwrap();
         assert_eq!(row.value, v);
         assert_eq!(row.version, 1);
         assert_eq!(row.updated_at_ms, 100);
@@ -4283,13 +5957,24 @@ mod tests {
 
         // A later write that drops a field removes that leaf; version bumps.
         let v2 = serde_json::json!({ "enabled": false });
-        let row2 = store.put_setting("u1", "audioSync", v2.clone(), 200).await.unwrap();
+        let row2 = store
+            .put_setting("u1", "audioSync", v2.clone(), 200)
+            .await
+            .unwrap();
         assert_eq!(row2.value, v2);
         assert_eq!(row2.version, 2);
         assert_eq!(store.settings("u1").await.unwrap()["audioSync"].value, v2);
 
         // A stale write is rejected atomically (returns the winner, no bump).
-        let stale = store.put_setting("u1", "audioSync", serde_json::json!({ "enabled": true }), 150).await.unwrap();
+        let stale = store
+            .put_setting(
+                "u1",
+                "audioSync",
+                serde_json::json!({ "enabled": true }),
+                150,
+            )
+            .await
+            .unwrap();
         assert_eq!(stale.value, v2, "stale write must not apply");
         assert_eq!(stale.version, 2, "rejected write must not bump the version");
     }
@@ -4326,11 +6011,41 @@ mod rollup_tests {
     /// apart.
     fn history() -> Vec<EngagementSession> {
         vec![
-            session(ActivityKind::Watch, "watch:ep1", 0, 60_000, Some((30_000, 90))),
-            session(ActivityKind::Watch, "watch:ep1", 60_000, 45_000, Some((20_000, 60))),
-            session(ActivityKind::Ambient, "ambient:com.spotify", 120_000, 30_000, None),
-            session(ActivityKind::Watch, "watch:ep2", 180_000, 15_000, Some((5_000, 10))),
-            session(ActivityKind::Relisten, "relisten:ep1", 30 * 60_000, 90_000, None),
+            session(
+                ActivityKind::Watch,
+                "watch:ep1",
+                0,
+                60_000,
+                Some((30_000, 90)),
+            ),
+            session(
+                ActivityKind::Watch,
+                "watch:ep1",
+                60_000,
+                45_000,
+                Some((20_000, 60)),
+            ),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.spotify",
+                120_000,
+                30_000,
+                None,
+            ),
+            session(
+                ActivityKind::Watch,
+                "watch:ep2",
+                180_000,
+                15_000,
+                Some((5_000, 10)),
+            ),
+            session(
+                ActivityKind::Relisten,
+                "relisten:ep1",
+                30 * 60_000,
+                90_000,
+                None,
+            ),
         ]
     }
 
@@ -4342,8 +6057,14 @@ mod rollup_tests {
         let raw = history();
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
-        assert!(rolled.len() < raw.len(), "the grouping must actually collapse rows");
-        assert_eq!(bucket_over(&raw, DEFAULT_BUCKET_MS), bucket_over(&rolled, DEFAULT_BUCKET_MS));
+        assert!(
+            rolled.len() < raw.len(),
+            "the grouping must actually collapse rows"
+        );
+        assert_eq!(
+            bucket_over(&raw, DEFAULT_BUCKET_MS),
+            bucket_over(&rolled, DEFAULT_BUCKET_MS)
+        );
         assert_eq!(totals_over(&raw), totals_over(&rolled));
         assert_eq!(speech_over(&raw), speech_over(&rolled));
         assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
@@ -4356,12 +6077,28 @@ mod rollup_tests {
     #[test]
     fn two_apps_in_one_bucket_stay_separable() {
         let raw = vec![
-            session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None),
-            session(ActivityKind::Ambient, "ambient:com.anki", 60_000, 30_000, None),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.spotify",
+                0,
+                60_000,
+                None,
+            ),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.anki",
+                60_000,
+                30_000,
+                None,
+            ),
         ];
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
-        assert_eq!(rolled.len(), 2, "same bucket + same kind, different app: must not merge");
+        assert_eq!(
+            rolled.len(),
+            2,
+            "same bucket + same kind, different app: must not merge"
+        );
         assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
     }
 
@@ -4370,7 +6107,13 @@ mod rollup_tests {
     /// data", never as 0 WPM.
     #[test]
     fn a_group_with_no_speech_data_reports_none_not_zero() {
-        let raw = vec![session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None)];
+        let raw = vec![session(
+            ActivityKind::Ambient,
+            "ambient:com.spotify",
+            0,
+            60_000,
+            None,
+        )];
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
         assert_eq!(rolled[0].speaking_ms, None);
@@ -4398,7 +6141,10 @@ mod rollup_tests {
             before_epoch.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS,
             "must floor: truncation toward zero would land it in the 1970 bucket"
         );
-        assert!(rolled[0].started_at_ms < 0, "a pre-1970 instant stays pre-1970");
+        assert!(
+            rolled[0].started_at_ms < 0,
+            "a pre-1970 instant stays pre-1970"
+        );
     }
 
     /// Fields that do not aggregate must be cleared, not inherited from
@@ -4414,7 +6160,10 @@ mod rollup_tests {
         let rolled = roll_up_sessions(&[a, b], DEFAULT_BUCKET_MS);
 
         assert_eq!(rolled.len(), 1);
-        assert_eq!(rolled[0].tz_offset_min, 0, "no member's timezone may be presented as the group's");
+        assert_eq!(
+            rolled[0].tz_offset_min, 0,
+            "no member's timezone may be presented as the group's"
+        );
     }
 
     /// Grouping is per bucket width, so a coarser read collapses further while
@@ -4424,7 +6173,10 @@ mod rollup_tests {
         let raw = history();
         let hourly = roll_up_sessions(&raw, 3_600_000);
 
-        assert_eq!(bucket_over(&raw, 3_600_000), bucket_over(&hourly, 3_600_000));
+        assert_eq!(
+            bucket_over(&raw, 3_600_000),
+            bucket_over(&hourly, 3_600_000)
+        );
         assert!(hourly.len() <= roll_up_sessions(&raw, DEFAULT_BUCKET_MS).len());
     }
 }

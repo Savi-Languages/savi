@@ -17,6 +17,8 @@ use std::sync::Arc;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchItem {
+    #[serde(default)]
+    pub learning_point: Option<crate::review_pipeline::Point>,
     pub id: String,
     pub lang: String,
     pub episode_id: String,
@@ -93,8 +95,9 @@ pub async fn list(
         .await?
         .get("saviSavePausedHovers")
         .is_some_and(|r| r.value == true);
+    let analysis = s.store.review_recent(&user).await?;
     Ok(Json(
-        serde_json::json!({"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
+        serde_json::json!({"knowledgeRevision":s.store.review_revision(&user).await?,"contentProgress":s.store.review_progress(&user).await?,"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
     ))
 }
 pub async fn save(
@@ -149,8 +152,22 @@ async fn save_inner(
         ));
     }
     if b.text_timing == "untimed" && b.screenshot_data_url.is_some() { return Err(ApiError::bad_request("Untimed text cannot attach a timed scene screenshot")); }
+    if b.kind == "hover" {
+        if crate::review_pipeline::enabled(&s, &user).await? {
+            return crate::review_pipeline::interest(s, user, b).await;
+        }
+        if s.store.review_imported(&user).await? {
+            // Pausing the new mode must not silently restore the old Anki selector.
+            // The existing client outbox retains this hover until processing resumes.
+            return Err(ApiError::bad_request(
+                "Savi vocabulary review is paused; enable background review to process hovers",
+            ));
+        }
+    }
     if let Some(image) = &b.screenshot_data_url {
-        if !valid_screenshot(image) { return Err(ApiError::bad_request("Invalid or oversized screenshot")); }
+        if !valid_screenshot(image) {
+            return Err(ApiError::bad_request("Invalid or oversized screenshot"));
+        }
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
@@ -278,6 +295,7 @@ async fn save_inner(
         "scheduled"
     };
     let item = WatchItem {
+        learning_point: None,
         id,
         lang: b.lang,
         episode_id: b.episode_id,
@@ -306,7 +324,9 @@ async fn save_inner(
         feedback: None,
     };
     let mut saved = s.store.watch_review_save(&user, item).await?;
-    if let Some(image) = screenshot { s.store.watch_context_put(&user, &image_key, &image).await?; }
+    if let Some(image) = screenshot {
+        s.store.watch_context_put(&user, &image_key, &image).await?;
+    }
     if saved.state == "candidate" && !saved.dismissed {
         let settings = s.store.settings(&user).await?;
         if settings
@@ -357,6 +377,33 @@ pub struct WatchAction {
     pub at_ms: i64,
 }
 
+/// Explicit knowledge corrections also feed the shared word projection, with
+/// the SAME durable action ID and timestamp. Store writes both atomically.
+pub fn word_action(
+    item: &WatchItem,
+    action: &WatchAction,
+) -> Option<savi_core::encounter::LearningAction> {
+    if item.learning_kind != "vocabulary" || item.focus.trim().is_empty() {
+        return None;
+    }
+    let lemma = item
+        .learning_point
+        .as_ref()
+        .map(|p| p.term.as_str())
+        .unwrap_or(item.focus.trim());
+    let mut event = match action.action.as_str() {
+        "already_known" => savi_core::encounter::LearningAction::marked_known(&item.lang, lemma),
+        "learn" | "undo_known" => {
+            savi_core::encounter::LearningAction::flagged(&item.lang, lemma, None)
+        }
+        _ => return None,
+    };
+    event.id = action.id.to_string();
+    event.source = Some(format!("watch-review:{}", item.id));
+    event.occurred_at_ms = action.at_ms;
+    event.created_at_ms = action.at_ms;
+    Some(event)
+}
 /// Immutable actions project over the original record. Archive is a visibility
 /// flag so restore preserves both the admission state and retrieval schedule.
 pub fn apply_action(item: &mut WatchItem, action: &WatchAction) -> Result<(), &'static str> {
@@ -377,6 +424,25 @@ pub fn apply_action(item: &mut WatchItem, action: &WatchAction) -> Result<(), &'
             item.state = action.action.clone();
             item.dismissed = false;
         }
+        "undo_known" => {
+            if item.feedback.as_deref() != Some("already_known") {
+                return Err("Only a known confirmation can be undone");
+            }
+            item.feedback = None;
+            item.state = if item.admitted_at_ms.is_some() {
+                "scheduled"
+            } else {
+                "candidate"
+            }
+            .into();
+        }
+        "learn" => {
+            item.feedback = None;
+            item.dismissed = false;
+            item.state = "scheduled".into();
+            item.due_at_ms = action.at_ms;
+            item.admitted_at_ms = Some(action.at_ms);
+        }
         "admit" => {
             if item.state != "scheduled" {
                 item.state = "scheduled".into();
@@ -393,7 +459,9 @@ pub fn apply_action(item: &mut WatchItem, action: &WatchAction) -> Result<(), &'
             }
         }
         "episode_again" | "episode_good" => {
-            if item.dismissed { return Err("Restore this item before reviewing it"); }
+            if item.dismissed {
+                return Err("Restore this item before reviewing it");
+            }
             // The learner explicitly chose this episode and rated this item.
             // Automatic admissions retain their separate daily budget.
             if item.state != "scheduled" {
@@ -442,8 +510,12 @@ pub fn check_admission(
     action: &WatchAction,
     daily_limit: usize,
 ) -> Result<(), &'static str> {
-    let discovery = items.iter().any(|i|i.id==action.item_id && i.kind=="discovery");
-    if action.action != "admit" && !(discovery && matches!(action.action.as_str(),"episode_good"|"episode_again")) {
+    let discovery = items
+        .iter()
+        .any(|i| i.id == action.item_id && i.kind == "discovery");
+    if action.action != "admit"
+        && !(discovery && matches!(action.action.as_str(), "episode_good" | "episode_again"))
+    {
         return Ok(());
     }
     if items
@@ -480,15 +552,31 @@ pub fn check_admission(
         }
     }
     let start = action.at_ms.div_euclid(86_400_000) * 86_400_000;
-    let admissions = actions.iter().filter(|a| {
-        (a.action == "admit" || (discovery && matches!(a.action.as_str(),"episode_good"|"episode_again") && items.iter().any(|i|i.id==a.item_id && i.admitted_at_ms==Some(a.at_ms)))) && a.at_ms >= start && a.at_ms < start + 86_400_000
-            && items.iter().any(|i|i.id==a.item_id && (i.kind=="discovery")==discovery)
-    }).count();
+    let admissions = actions
+        .iter()
+        .filter(|a| {
+            (a.action == "admit"
+                || (discovery
+                    && matches!(a.action.as_str(), "episode_good" | "episode_again")
+                    && items
+                        .iter()
+                        .any(|i| i.id == a.item_id && i.admitted_at_ms == Some(a.at_ms))))
+                && a.at_ms >= start
+                && a.at_ms < start + 86_400_000
+                && items
+                    .iter()
+                    .any(|i| i.id == a.item_id && (i.kind == "discovery") == discovery)
+        })
+        .count();
     // Discovery candidates cannot bypass their automatic allowance through an
     // episode grade. Existing scheduled reviews are handled above and are free.
     let limit = if discovery { 10 } else { daily_limit.min(20) };
     if admissions >= limit {
-        return Err(if discovery { "Today's 10 extra discoveries are already admitted (resets at 00:00 UTC)." } else { "Daily hover admission limit reached. This moment remains saved for later (resets at 00:00 UTC)." });
+        return Err(if discovery {
+            "Today's 10 extra discoveries are already admitted (resets at 00:00 UTC)."
+        } else {
+            "Daily hover admission limit reached. This moment remains saved for later (resets at 00:00 UTC)."
+        });
     }
     Ok(())
 }
@@ -519,6 +607,8 @@ pub async fn rate(
             | "bookmark"
             | "candidate"
             | "admit"
+            | "learn"
+            | "undo_known"
             | "listening"
             | "already_known"
             | "too_hard"
@@ -558,7 +648,8 @@ pub async fn rate(
         .unwrap_or(3)
         .min(20) as usize;
     let rating = b.rating.clone();
-    let item = s.store
+    let item = s
+        .store
         .watch_review_action(
             &user,
             WatchAction {
@@ -572,13 +663,8 @@ pub async fn rate(
         .await
         .map_err(|e| ApiError::new(StatusCode::CONFLICT, e.to_string()))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
-    if rating == "already_known" && !item.focus.trim().is_empty() {
-        // Same intent ID on retries. A failed event write can be repaired by
-        // retrying the rating without double-grading or duplicating knowledge.
-        let mut action = savi_core::encounter::LearningAction::marked_known(&item.lang, item.focus.trim());
-        action.id = b.action_id.to_string();
-        action.source = Some(format!("watch-review:{}", item.id));
-        crate::routes::ingest(&s, &user, savi_core::sync::EventBatch { actions: vec![action], ..Default::default() }).await?;
+    if matches!(rating.as_str(), "already_known" | "learn" | "undo_known") {
+        s.deck_cache.invalidate_user(&user);
     }
     Ok(Json(item))
 }
@@ -586,32 +672,80 @@ pub async fn rate(
 // Images live separately from list/AI payloads. All targets at the same moment
 // reuse the picture, while access remains scoped to the authenticated owner.
 fn screenshot_key(lang: &str, episode: &str, at: i64) -> String {
-    format!("screenshot:{:x}", Sha256::digest(serde_json::to_vec(&(lang,episode,at)).unwrap()))
+    format!(
+        "screenshot:{:x}",
+        Sha256::digest(serde_json::to_vec(&(lang, episode, at)).unwrap())
+    )
 }
 fn valid_screenshot(image: &str) -> bool {
     use base64::Engine;
-    if image.len() > 240_000 { return false; }
-    image.strip_prefix("data:image/jpeg;base64,")
-        .and_then(|b|base64::engine::general_purpose::STANDARD.decode(b).ok())
-        .is_some_and(|b|b.starts_with(&[0xff,0xd8,0xff]) && b.ends_with(&[0xff,0xd9]))
-}
-pub async fn screenshot(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
-    let item=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
-        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
-    let image=if item.text_timing == "untimed" { None } else { s.store.watch_context_get(&user,&screenshot_key(&item.lang,&item.episode_id,item.line_start_ms)).await? };
-    Ok(Json(serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))})))
-}
-#[derive(Deserialize)]
-pub struct TargetSelection { targets: Vec<SelectedTarget> }
-#[derive(Deserialize)]
-struct SelectedTarget { quote: String, focus: String }
-pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>, Json(body): Json<TargetSelection>) -> ApiResult<Json<serde_json::Value>> {
-    let parent=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
-        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
-    if body.targets.is_empty() || body.targets.len()>8 || body.targets.iter().any(|t|t.quote.trim().is_empty() || t.focus.trim().is_empty() || t.focus.len()>512 || !parent.line_text.contains(t.quote.trim())) {
-        return Err(ApiError::bad_request("Select up to eight words or phrases from this subtitle"));
+    if image.len() > 240_000 {
+        return false;
     }
-    let mut items=Vec::new();
+    image
+        .strip_prefix("data:image/jpeg;base64,")
+        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .is_some_and(|b| b.starts_with(&[0xff, 0xd8, 0xff]) && b.ends_with(&[0xff, 0xd9]))
+}
+pub async fn screenshot(
+    State(s): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let item = s
+        .store
+        .watch_review_list(&user)
+        .await?
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+    let image = if item.text_timing == "untimed" { None } else { s
+        .store
+        .watch_context_get(
+            &user,
+            &screenshot_key(&item.lang, &item.episode_id, item.line_start_ms),
+        )
+        .await? };
+    Ok(Json(
+        serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))}),
+    ))
+}
+#[derive(Deserialize)]
+pub struct TargetSelection {
+    targets: Vec<SelectedTarget>,
+}
+#[derive(Deserialize)]
+struct SelectedTarget {
+    quote: String,
+    focus: String,
+}
+pub async fn add_targets(
+    State(s): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<TargetSelection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let parent = s
+        .store
+        .watch_review_list(&user)
+        .await?
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+    if body.targets.is_empty()
+        || body.targets.len() > 8
+        || body.targets.iter().any(|t| {
+            t.quote.trim().is_empty()
+                || t.focus.trim().is_empty()
+                || t.focus.len() > 512
+                || !parent.line_text.contains(t.quote.trim())
+        })
+    {
+        return Err(ApiError::bad_request(
+            "Select up to eight words or phrases from this subtitle",
+        ));
+    }
+    let mut items = Vec::new();
     for target in body.targets {
         let focus=target.focus.trim();
         if focus==parent.focus.trim() { items.push(parent.clone()); continue; }
@@ -625,12 +759,27 @@ pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUse
         let saved=s.store.watch_review_save(&user,child).await?;
         // Explicit unfamiliarity is learning evidence; it is not an incorrect
         // recall grade. Stable ID makes partially completed batch retries safe.
-        let mut action=savi_core::encounter::LearningAction::flagged(&saved.lang,&saved.focus,Some(format!("watch-review:{}",saved.id)));
-        let digest=Sha256::digest(format!("watch-selected:{}",saved.id));
-        action.id=uuid::Uuid::from_slice(&digest[..16]).unwrap().to_string();
-        action.occurred_at_ms=saved.created_at_ms;action.created_at_ms=saved.created_at_ms;
-        crate::routes::ingest(&s,&user,savi_core::sync::EventBatch{actions:vec![action],..Default::default()}).await?;
-        if !items.iter().any(|i:&WatchItem|i.id==saved.id) { items.push(saved); }
+        let mut action = savi_core::encounter::LearningAction::flagged(
+            &saved.lang,
+            &saved.focus,
+            Some(format!("watch-review:{}", saved.id)),
+        );
+        let digest = Sha256::digest(format!("watch-selected:{}", saved.id));
+        action.id = uuid::Uuid::from_slice(&digest[..16]).unwrap().to_string();
+        action.occurred_at_ms = saved.created_at_ms;
+        action.created_at_ms = saved.created_at_ms;
+        crate::routes::ingest(
+            &s,
+            &user,
+            savi_core::sync::EventBatch {
+                actions: vec![action],
+                ..Default::default()
+            },
+        )
+        .await?;
+        if !items.iter().any(|i: &WatchItem| i.id == saved.id) {
+            items.push(saved);
+        }
     }
     Ok(Json(serde_json::json!({"items":items})))
 }

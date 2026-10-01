@@ -181,6 +181,18 @@
 
 - Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
 
+## 0.77.0 — Knowledge-aware review preparation (draft)
+
+- Prepare saved Japanese transcripts in the native background loop without opening Review.
+- Separate inferred familiarity from confirmed vocabulary; keep uncertain words optional and allow explicit Learn and Undo known.
+- Commit knowledge corrections and shared word events together, preserve historical schedules during identity reconciliation, and report full preparation counts.
+- Add an opt-in Brainbase receipt/polling adapter with fenced recovery and strict output validation. Live API and device acceptance remain gated.
+
+## 0.76.0 — Japanese frequency bands
+
+- Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
+- Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
+- Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
 
 ## 0.58.1 — Relevant Anki evidence
 

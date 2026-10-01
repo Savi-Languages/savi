@@ -49,9 +49,12 @@ const continuousEpisodes:LibraryEpisode[]=[
   {id:'continuous-two-1',title:'S01E01 Next show',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'Second show',showId:'show-two',createdAtMs:20,source:'daemon'},
 ];
 const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
+const pipelineQa=new URLSearchParams(location.search).has('pipeline');
+const nativeFetch=globalThis.fetch.bind(globalThis);
 const sampleFetch:typeof fetch=async(input,init)=>{
   const path=new URL(String(input),location.origin).pathname;
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
+  if(pipelineQa && (path.startsWith('/v2/watch-review') || path.startsWith('/v2/settings'))) return nativeFetch(path,init);
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
   if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
@@ -118,7 +121,7 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
 };
 api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
-api.setToken(`x.${btoa(JSON.stringify({sub:'qa-account'}))}.x`);
+api.setToken(pipelineQa?'dev:review-qa':`x.${btoa(JSON.stringify({sub:'qa-account'}))}.x`);
 api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
 const playerAudioUrl=new URL('../../mobile/public/qa-audio.m4a',import.meta.url).href;
 configureHostAudio({
