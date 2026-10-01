@@ -52,7 +52,7 @@ it('does not advance on failure and reuses the grade action ID on retry', async 
  await enter(); await grade(); await screen.findByRole('alert'); expect(screen.getByText('Item 1 of 2')).toBeTruthy();
  fireEvent.click(screen.getByRole('button', { name: /I remembered it/ })); await screen.findByRole('heading', { name: 'Second moment' });
  const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT'); expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
- expect(document.activeElement).toBe(screen.getByRole('article'));
+ await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole('article')));
 });
 it('keeps candidates out of scheduled practice', async () => {
  setup([{...first,state:'candidate'}]);
