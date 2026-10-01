@@ -78,7 +78,10 @@ const TTL_MS: i64 = 60_000;
 const MAX_ENTRIES: usize = 64;
 
 /// One user+language's Level-2 projections, folded once and shared.
+#[derive(Clone)]
 pub struct Projections {
+    /// Only set on the read-time copy; persisted event projections stay at zero.
+    pub knowledge_revision: i64,
     pub deck: Deck,
     /// lemma → the accumulators every bucket is derived from. Carried
     /// alongside the deck because "known" has TWO roads — FSRS maturity and an
@@ -108,6 +111,7 @@ pub struct Projections {
 /// would silently read each other's history.
 #[derive(Default)]
 pub struct DeckCache {
+    knowledge: Mutex<HashMap<(String, String), (Arc<Projections>, Arc<Projections>)>>,
     entries: Mutex<HashMap<(String, String), Arc<Projections>>>,
     /// Keys whose deck is known to be behind the log. Held SEPARATELY from the
     /// entries so an invalidation marks a deck stale without discarding it —
@@ -139,6 +143,20 @@ pub struct DeckCache {
 }
 
 impl DeckCache {
+    pub fn knowledge_get(&self, user: &str, lang: &str, base: &Arc<Projections>, revision: i64) -> Option<Arc<Projections>> {
+        let guard = self.knowledge.lock().ok()?;
+        let (original, overlay) = guard.get(&(user.into(), lang.into()))?;
+        (Arc::ptr_eq(original, base) && overlay.knowledge_revision == revision).then(|| overlay.clone())
+    }
+
+    pub fn knowledge_put(&self, user: &str, lang: &str, base: Arc<Projections>, overlay: Arc<Projections>) {
+        if let Ok(mut guard) = self.knowledge.lock() {
+            if guard.len() >= MAX_ENTRIES {
+                if let Some(key) = guard.keys().next().cloned() { guard.remove(&key); }
+            }
+            guard.insert((user.into(), lang.into()), (base, overlay));
+        }
+    }
     /// The cached projections for `(user, lang)`, if still fresh.
     pub fn get(
         &self,
@@ -182,6 +200,7 @@ impl DeckCache {
     ) -> Arc<Projections> {
         let key = (user.to_string(), lang.to_string());
         let projections = Arc::new(Projections {
+            knowledge_revision: 0,
             deck,
             aggs,
             folded_through_seq,

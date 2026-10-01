@@ -743,3 +743,52 @@ async fn provider_budget_wait_does_not_exhaust_failure_retries() {
   assert!(s.review_claim(now+1,1000,false).await.unwrap().is_none());
  }
 }
+
+async fn shared_word_corrections_contract(s: &dyn Store, user: &str) {
+    use savi_core::{encounter::LearningAction, sync::EventBatch};
+    enable(s, user).await;
+    let a = analysis("食べました");
+    let point = &a.targets[0].point;
+    let mut known = LearningAction::marked_known("ja", "食べる");
+    known.occurred_at_ms = 100;
+    let batch = EventBatch { actions: vec![known.clone()], ..Default::default() };
+    s.ingest(user, batch.clone()).await.unwrap();
+    let revision = s.review_revision(user).await.unwrap();
+    assert!(revision > 0);
+    s.ingest(user, batch).await.unwrap();
+    assert_eq!(s.review_revision(user).await.unwrap(), revision);
+    assert!(is_covered(point, &s.review_knowledge(user, &point.forms).await.unwrap()));
+    assert!(!is_covered(point, &s.review_knowledge("another-account", &point.forms).await.unwrap()));
+    let job = Job::new(user, line("食べました"), true);
+    s.review_enqueue(job.clone()).await.unwrap();
+    let claim = s.review_claim(100, 1000, false).await.unwrap().unwrap();
+    s.review_finish(&claim, Some(a.clone()), None, 101).await.unwrap();
+    assert!(s.review_publish(user, &job.id, 102).await.unwrap().is_empty());
+    let mut learning = LearningAction::flagged("ja", "食べる", None);
+    learning.occurred_at_ms = 200;
+    s.ingest(user, EventBatch { actions: vec![learning], ..Default::default() }).await.unwrap();
+    assert!(is_learning(point, &s.review_knowledge(user, &point.forms).await.unwrap()));
+    // Late arrival of an old Known tap must not reverse the correction.
+    known.id = uuid::Uuid::new_v4().to_string(); known.occurred_at_ms = 150;
+    s.ingest(user, EventBatch { actions: vec![known], ..Default::default() }).await.unwrap();
+    assert!(!is_covered(point, &s.review_knowledge(user, &point.forms).await.unwrap()));
+    // A newer scoped Review correction wins over that generic word event.
+    let mut later = LearningAction::marked_known("ja", "食べる");
+    later.occurred_at_ms = 300; later.source = Some("watch-review:item".into());
+    s.ingest(user, EventBatch { actions: vec![later], ..Default::default() }).await.unwrap();
+    assert!(s.review_knowledge(user, &point.forms).await.unwrap().is_empty());
+}
+#[tokio::test]
+async fn generic_word_corrections_reach_review_and_reject_old_offline_actions() {
+    shared_word_corrections_contract(&InMemoryStore::default(), "shared-words").await;
+}
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_shared_word_corrections_contract() {
+    let Ok(url) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else { return; };
+    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let s = savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
+    s.migrate().await.unwrap();
+    let user = format!("word-contract-{}", uuid::Uuid::new_v4());
+    shared_word_corrections_contract(&s, &user).await;
+}

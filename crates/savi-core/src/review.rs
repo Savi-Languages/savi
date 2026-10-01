@@ -2518,6 +2518,12 @@ pub fn bucket_standings(
         HashMap::with_capacity(aggs.len());
     for (lemma, agg) in aggs {
         let Some(bucket) = agg.bucket() else { continue };
+        if agg.knowledge_bucket.is_some() {
+            // Imported coverage has no inferred date; genuine action dates
+            // survive. Explicit Learn also beats an old mature card.
+            out.insert(lemma.clone(), BucketStanding { bucket, entered_at_ms: agg.bucket_since_ms });
+            continue;
+        }
         out.insert(
             lemma.clone(),
             standing(

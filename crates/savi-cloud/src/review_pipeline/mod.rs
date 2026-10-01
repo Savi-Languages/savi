@@ -1,6 +1,7 @@
 //! Durable, account-scoped preparation. Analysis never changes learner knowledge.
 //! Prepared targets are dictionary-bound; admission rechecks authoritative coverage.
 pub mod brainbase;
+pub(crate) mod projection;
 use crate::{
     ai::{self, ChatMessage},
     auth::AuthUser,
@@ -230,7 +231,7 @@ pub fn validate(
         if let Some(id) = &t.covered_by {
             if !seeds.iter().any(|s| {
                 &s.id == id
-                    && matches!(s.source.as_str(), "confirmed" | "established_prior_study")
+                    && matches!(s.source.as_str(), "confirmed" | "established_prior_study" | "word_confirmed")
                     && s.forms.iter().any(|f| c.point.forms.contains(f))
             }) {
                 return Err("unsupported_coverage".into());
@@ -389,10 +390,32 @@ pub fn known_record(p: &Point) -> Knowledge {
     }
 }
 pub fn is_covered(p: &Point, knowledge: &[Knowledge]) -> bool {
-    knowledge.iter().any(|k| {
-        matches!(k.source.as_str(), "confirmed" | "established_prior_study")
+    (word_decision(p, knowledge) == Some(true) || knowledge.iter().any(|k| {
+        matches!(k.source.as_str(), "confirmed" | "established_prior_study" | "word_confirmed")
             && k.points.contains(&p.id)
-    }) && !is_learning(p, knowledge)
+    })) && !is_learning(p, knowledge)
+}
+fn word_decision(p: &Point, knowledge: &[Knowledge]) -> Option<bool> {
+    let relevant = |k: &&Knowledge| k.forms.iter().any(|f| f == &p.term || p.forms.contains(f));
+    if knowledge.iter().filter(relevant).any(|k| k.source == "word_learning") { return Some(false); }
+    knowledge.iter().filter(relevant).any(|k| k.source == "word_confirmed").then_some(true)
+}
+
+/// Word-level taps elsewhere in Savi share the same authority. The store feeds
+/// only the latest deliberate action per lemma, including Review actions in
+/// ordering, so an old offline tap cannot override a later scoped correction.
+pub(crate) fn word_evidence(id: &str, lemma: &str, kind: &str, source: Option<&str>) -> Option<Knowledge> {
+    if source.is_some_and(|s| s.starts_with("watch-review:")) { return None; }
+    let known = match kind {
+        "marked_known" | "target_dismissed_known" => true,
+        "mined" | "flagged" => false,
+        _ => return None,
+    };
+    Some(Knowledge {
+        id: format!("word-action:{id}"), forms: vec![lemma.into()],
+        meaning: "Explicit word-level correction in Savi".into(),
+        source: if known { "word_confirmed" } else { "word_learning" }.into(), points: vec![],
+    })
 }
 /// Link only an exact, single existing vocabulary target in the same source cue.
 /// Mixed targets or paraphrases stay untouched for manual inspection.
@@ -414,6 +437,7 @@ pub fn legacy_point(item: &WatchItem, job: &Job, analysis: &Analysis) -> Option<
     (targets.len() == 1).then(|| targets[0].point.clone())
 }
 pub fn is_learning(p: &Point, knowledge: &[Knowledge]) -> bool {
+    if let Some(known) = word_decision(p, knowledge) { return !known; }
     knowledge
         .iter()
         .any(|k| k.source == "learning" && k.points.contains(&p.id))
@@ -424,7 +448,7 @@ pub fn covered_target(t: &Target, knowledge: &[Knowledge]) -> bool {
             || t.covered_by.as_ref().is_some_and(|id| {
                 knowledge.iter().any(|k| {
                     &k.id == id
-                        && matches!(k.source.as_str(), "confirmed" | "established_prior_study")
+                        && matches!(k.source.as_str(), "confirmed" | "established_prior_study" | "word_confirmed")
                 })
             }))
 }

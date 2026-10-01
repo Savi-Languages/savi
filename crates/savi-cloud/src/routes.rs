@@ -756,7 +756,7 @@ pub async fn get_words_distribution(
     // and its identity is what stamps the cached response below.
     let projections = projections(&state, &user, &lang).await?;
     let version = (projections.folded_through_seq, projections.folded_rows);
-    let key = distribution_key(&user, &lang, &cutoffs);
+    let key = format!("{}:knowledge:{}", distribution_key(&user, &lang, &cutoffs), projections.knowledge_revision);
 
     if let Some(hit) = state.distribution_cache.get(&key, version) {
         return Ok(Json((*hit).clone()));
@@ -1507,7 +1507,7 @@ pub(crate) async fn projections(
         // this once per subtitle line, so logging them would bury everything
         // else. Silence here means the cache is doing its job — any line below
         // means a read paid for something.
-        return Ok(cached);
+        return crate::review_pipeline::projection::overlay(state, user, lang, cached).await;
     }
     // DETACHED, and that is the whole point. Everything below used to run
     // inline in the request future, so a client that gave up — the extension
@@ -1525,13 +1525,11 @@ pub(crate) async fn projections(
     // regardless of whether anyone is still waiting on it. Deliberate at this
     // scale (single-flight per key, two users) — flagged here so a heavier
     // fold added behind this seam later doesn't inherit it by accident.
-    let (bg_state, bg_user, bg_lang) =
-        (state.clone(), user.to_string(), lang.to_string());
-    tokio::spawn(async move {
-        build_projections(&bg_state, &bg_user, &bg_lang).await
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
+    let (bg_state, bg_user, bg_lang) = (state.clone(), user.to_string(), lang.to_string());
+    let base = tokio::spawn(async move { build_projections(&bg_state, &bg_user, &bg_lang).await })
+        .await
+        .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))??;
+    crate::review_pipeline::projection::overlay(state, user, lang, base).await
 }
 
 /// The expensive half of [`projections`], run on its own task so no caller's
@@ -2183,7 +2181,8 @@ pub async fn get_review_session(
             seed,
             review::EXPLORATION_SHARE,
             &scoring,
-            |lemma| review::is_probable_proper_noun(deck_ref, lemma),
+            |lemma| review::is_probable_proper_noun(deck_ref, lemma)
+                || (mode == review::Direction::Comprehension && projections.aggs.get(lemma).is_some_and(|a| a.knowledge_bucket == Some(Bucket::Known))),
         )
     };
     let (backlog_size, _) = review::urgency_histogram(
@@ -2194,13 +2193,12 @@ pub async fn get_review_session(
         1,
         // `backlogSize` counts everything below the retention line; gating to
         // due cards here would make it count the session, not the backlog.
-        &review::SessionScoring::new(
-            &values,
-            tokens_per_day(&projections.aggs),
-        )
-        .including_not_due(),
-        |lemma| review::is_probable_proper_noun(&deck, lemma),
-    );
+        &review::SessionScoring::new(&values, tokens_per_day(&projections.aggs))
+            .including_not_due(),
+        |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+                || (mode == review::Direction::Comprehension && projections.aggs.get(lemma).is_some_and(|a| a.knowledge_bucket == Some(Bucket::Known)))
+        });
 
     // Fallback gloss generation for senseless (bare-only) words.
     let mut dtos = Vec::with_capacity(cards.len());
@@ -2392,15 +2390,11 @@ pub async fn get_review_overview(
     // The histogram describes the whole backlog, so it must not apply the due
     // gate either — the not-yet-due mass is most of the curve.
     let scoring = scoring.including_not_due();
-    let (backlog_size, histogram) = review::urgency_histogram(
-        &deck,
-        mode,
-        now,
-        throughput,
-        OVERVIEW_BINS,
-        &scoring,
-        |lemma| review::is_probable_proper_noun(&deck, lemma),
-    );
+    let (backlog_size, histogram) =
+        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, &scoring, |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+                || (mode == review::Direction::Comprehension && projections.aggs.get(lemma).is_some_and(|a| a.knowledge_bucket == Some(Bucket::Known)))
+        });
     // Clamped to `now`: a future "today" would count nothing and read as "you
     // have done no work", which is a lie told by a clock skew.
     let reviewed_since = match q.reviewed_since_ms.map(|at| at.min(now)) {
@@ -2573,7 +2567,9 @@ pub async fn get_words_list(
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
     // the scheduler considers finished still reads as "learning" here.
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
+    let mut known = review::known_lemmas(&deck, review::Direction::Comprehension);
+    known.retain(|lemma| projections.aggs.get(lemma).is_none_or(|a|
+        a.knowledge_bucket != Some(Bucket::WordBox)));
 
     if let Some(want) = bucket_filter {
         rows_src.retain(|e| {
