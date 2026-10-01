@@ -816,6 +816,23 @@ pub trait Store: Send + Sync {
     async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
 }
 
+fn is_word_correction(a: &LearningAction) -> bool {
+    a.lang == "ja" && matches!(a.kind.as_str(), "marked_known" | "target_dismissed_known" | "mined" | "flagged")
+}
+fn memory_knowledge(i: &Inner, user: &str, forms: &[String]) -> Vec<crate::review_pipeline::Knowledge> {
+    let mut records: Vec<_> = i.review_knowledge.iter()
+        .filter(|((u,_),k)| u == user && (forms.is_empty() || k.forms.iter().any(|f| forms.contains(f))))
+        .map(|(_,k)| k.clone()).collect();
+    let mut latest: HashMap<&str, &LearningAction> = HashMap::new();
+    for (u, _, a) in &i.actions {
+        if u != user || !is_word_correction(a) || (!forms.is_empty() && !forms.contains(&a.lemma)) { continue; }
+        let slot = latest.entry(&a.lemma).or_insert(a);
+        if (a.occurred_at_ms, &a.id) > (slot.occurred_at_ms, &slot.id) { *slot = a; }
+    }
+    records.extend(latest.values().filter_map(|a| crate::review_pipeline::word_evidence(&a.id, &a.lemma, a.kind.as_str(), a.source.as_deref())));
+    records
+}
+
 // ── In-memory store ─────────────────────────────────────────────────────────
 
 #[derive(Default)]
@@ -1243,22 +1260,8 @@ impl Store for InMemoryStore {
         };
         Ok(true)
     }
-    async fn review_knowledge(
-        &self,
-        user: &str,
-        forms: &[String],
-    ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
-        Ok(self
-            .inner
-            .lock()
-            .unwrap()
-            .review_knowledge
-            .iter()
-            .filter(|((u, _), k)| {
-                u == user && (forms.is_empty() || k.forms.iter().any(|f| forms.contains(f)))
-            })
-            .map(|(_, k)| k.clone())
-            .collect())
+    async fn review_knowledge(&self, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        Ok(memory_knowledge(&self.inner.lock().unwrap(), user, forms))
     }
     async fn review_import(
         &self,
@@ -1321,12 +1324,7 @@ impl Store for InMemoryStore {
         let Some(a) = &j.analysis else {
             return Ok(vec![]);
         };
-        let known = i
-            .review_knowledge
-            .iter()
-            .filter(|((u, _), _)| u == user)
-            .map(|(_, v)| v.clone())
-            .collect::<Vec<_>>();
+        let known = memory_knowledge(&i, user, &[]);
         let mut out = vec![];
         for t in &a.targets {
             if crate::review_pipeline::covered_target(t, &known)
@@ -1453,12 +1451,7 @@ impl Store for InMemoryStore {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let known = inner
-            .review_knowledge
-            .iter()
-            .filter(|((u, _), _)| u == user)
-            .map(|(_, k)| k.clone())
-            .collect::<Vec<_>>();
+        let known = memory_knowledge(&inner, user, &[]);
         crate::review_pipeline::filter_known(&mut rows, &known);
         rows.sort_by_key(|r| r.due_at_ms);
         Ok(rows)
@@ -1613,6 +1606,7 @@ impl Store for InMemoryStore {
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
         let mut inner = self.inner.lock().unwrap();
         let mut stored = 0;
+        let mut changed_knowledge = false;
         for e in batch.encounters {
             if inner.seen.insert(e.id.clone()) {
                 inner.seq += 1;
@@ -1623,6 +1617,7 @@ impl Store for InMemoryStore {
         }
         for a in batch.actions {
             if inner.seen.insert(a.id.clone()) {
+                changed_knowledge |= is_word_correction(&a);
                 inner.seq += 1;
                 let seq = inner.seq;
                 inner.actions.push((user_id.to_string(), seq, a));
@@ -1651,6 +1646,7 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
+        if changed_knowledge { *inner.review_revisions.entry(user_id.into()).or_default() += 1; }
         Ok(PushResponse {
             stored,
             max_seq: inner.seq,
@@ -2390,6 +2386,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0027_review_knowledge_revision.sql",
         include_str!("../migrations/0027_review_knowledge_revision.sql"),
     ),
+    (
+        "0028_review_word_corrections.sql",
+        include_str!("../migrations/0028_review_word_corrections.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2414,6 +2414,12 @@ mod pg {
     /// `id` primary key + `ON CONFLICT DO NOTHING`.
     pub struct PgStore {
         pool: PgPool,
+    }
+
+    async fn word_knowledge(conn: &mut sqlx::PgConnection, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        let rows = sqlx::query("SELECT DISTINCT ON (lemma) id,lemma,kind,source FROM learning_actions WHERE user_id=$1 AND lang='ja' AND kind IN ('marked_known','target_dismissed_known','mined','flagged') AND (cardinality($2::text[])=0 OR lemma=ANY($2)) ORDER BY lemma,occurred_at_ms DESC,id DESC")
+            .bind(user).bind(forms).fetch_all(conn).await?;
+        Ok(rows.iter().filter_map(|r| crate::review_pipeline::word_evidence(r.get("id"),r.get("lemma"),r.get("kind"),r.get("source"))).collect())
     }
 
     impl PgStore {
@@ -3177,14 +3183,19 @@ mod pg {
             user: &str,
             forms: &[String],
         ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
             let rows: Vec<String> = sqlx::query_scalar(
             "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND (cardinality($2::text[])=0 OR forms && $2)",
         )
         .bind(user)
         .bind(forms)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
-            rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+            let mut records: Vec<crate::review_pipeline::Knowledge> = rows.iter().map(|r| serde_json::from_str(r)).collect::<Result<_, _>>()?;
+            records.extend(word_knowledge(&mut tx, user, forms).await?);
+            tx.commit().await?;
+            Ok(records)
         }
         async fn review_import(
             &self,
@@ -3254,10 +3265,11 @@ mod pg {
         .bind(&forms)
         .fetch_all(&mut *tx)
         .await?;
-            let known: Vec<crate::review_pipeline::Knowledge> = rows
+            let mut known: Vec<crate::review_pipeline::Knowledge> = rows
                 .iter()
                 .map(|r| serde_json::from_str(r))
                 .collect::<Result<_, _>>()?;
+            known.extend(word_knowledge(&mut tx, user, &forms).await?);
             let setting_rows=sqlx::query("SELECT key,value::text FROM settings WHERE user_id=$1 AND key IN ('saviAutoAdmit','saviDailyAdmissions')").bind(user).fetch_all(&mut *tx).await?;
             let auto = setting_rows.iter().any(|r| {
                 r.get::<&str, _>("key") == "saviAutoAdmit" && r.get::<&str, _>("value") == "true"
@@ -3576,6 +3588,10 @@ mod pg {
             self.deallocate_all().await?;
             let mut tx = self.pool.begin().await?;
             let mut stored = 0usize;
+            let changes_knowledge = batch.actions.iter().any(is_word_correction);
+            if changes_knowledge {
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))").bind(user_id).execute(&mut *tx).await?;
+            }
 
             if !batch.encounters.is_empty() {
                 let n = batch.encounters.len();
@@ -3702,6 +3718,9 @@ mod pg {
                 .execute(&mut *tx)
                 .await?;
                 stored += res.rows_affected() as usize;
+                if changes_knowledge && res.rows_affected() > 0 {
+                    sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(user_id).execute(&mut *tx).await?;
+                }
             }
 
             // Clamped, never rejected: the daemon outbox retries until it is
@@ -4247,6 +4266,7 @@ mod pg {
                         encountered_as: Vec::new(),
                         review_days: Vec::new(),
                         agg: savi_core::vocab::LemmaAgg {
+                            knowledge_bucket: None,
                             exposures: r.get::<i64, _>("exposures") as u64,
                             exposure_days: Default::default(),
                             first_seen_ms: r.get("first_seen_ms"),

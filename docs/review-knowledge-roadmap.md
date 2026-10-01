@@ -146,7 +146,7 @@ as separate operations. Previews share production data.
 | Durable processing | Resume after restarts and prioritize actual hovers | PostgreSQL jobs, leases, fencing, bounded retries and hover priority implemented. Three preparation lanes and one hover-reserved lane now share a PostgreSQL-enforced global four-job bound. |
 | Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Cloud-only ingestion and content-revision fencing remain gaps. Requests contain at most 100 lines, not 100-line AI inference. |
 | Knowledge-aware admission | Check current evidence and familiarity immediately before publication; prevent duplicates | Current coverage checks, hybrid familiarity, daily limits, explicit Learn override, and cross-cue point deduplication implemented. Optional candidates are selectable in Review. |
-| Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline is not yet projected into every older selector. |
+| Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline now overlays cloud word buckets, glosses, target selection and legacy comprehension queues; current word-level taps feed Review back through the same evidence. The overlay is revision-cached, isolated from persisted study history, and checked across server instances. Offline-only daemon reads and the newer reader dependency still require integration verification. |
 | Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and operator alerting still need stronger persistent surfacing. |
 | Historical review migration | Reconcile old targets without losing schedules/actions | Explicit reconciliation queues legacy cues and holds scheduled legacy cards as candidates, retaining their grades. Exact single-word matches gain canonical IDs; ambiguous mixed targets remain available for inspection. No production migration has run. |
 | Cross-source coverage | Use the same pipeline for captures, imported text and finished transcriptions | Daemon-library sidecars share native preparation. Cloud-only sources and the newer reader integration require their own arrival hooks. |
@@ -382,3 +382,33 @@ observed run remained queued with no jobs assigned; this is not CI pass evidence
 Phone and live Brainbase API acceptance remain blocked on device/credentials.
 The engineering gaps in the component table remain open; the full requested
 implementation and release are not complete.
+
+
+### Shared knowledge continuation
+
+The cloud word projection now incorporates the baseline and explicit Savi
+corrections. Known forms affect glosses, word buckets, target picks and legacy
+comprehension sessions. Production-direction practice remains independent. A
+single indexed revision read invalidates the bounded overlay cache across server
+instances; reading all vocabulary and normalizing forms happens on cache misses.
+The persisted event fold, exposures, grades and original learning dates remain
+unchanged. Imports do not receive invented “learned today” credit.
+
+Generic Japanese Known/flag/mining actions also feed Review. Only the latest
+explicit action per lemma is used, with timestamp/UUID ordering; Anki seeds and
+passive encounters cannot manufacture a fresh correction. Review actions take
+part in ordering while retaining their meaning scope. PostgreSQL reads vocabulary
+and corrections in one repeatable-read snapshot, and publication uses the same
+user transaction lock as corrections. Migration 0028 adds a partial index only.
+
+Cross-instance HTTP testing exposed another form bug: glossing treated 食べない
+as untokenized because the analyzer emits 食べ + ない. It now joins adjacent
+auxiliary tokens from the original sentence while retaining compound identities.
+
+Validation: 26 pipeline tests passed against isolated PostgreSQL (three database
+contracts), 83 API tests and eight target tests passed, and both projection tests
+passed. The cloud library full run passed 180 tests before the additional cache
+regression; that new regression passed separately. Seventeen core bucket tests
+passed. These cloud changes are not deployed and do not expand the installed
+0.79.0 app's backend capabilities. Outstanding source lifecycle, operator alerting,
+provider credentials, calibration and phone gates remain explicit above.

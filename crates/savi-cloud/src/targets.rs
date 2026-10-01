@@ -183,10 +183,11 @@ pub async fn get_episode_targets(
     let projections = crate::routes::projections(&state, &user, lang).await?;
     let now = now_ms();
     let version = format!(
-        "{}:{}:{}:{}:{SCORER_VERSION}",
+        "{}:{}:{}:{}:{}:{SCORER_VERSION}",
         crate::lemma_state::PROJECTION_VERSION,
         projections.folded_through_seq,
         projections.folded_rows,
+        projections.knowledge_revision,
         now.div_euclid(86_400_000)
     );
     let profile_hash =
