@@ -12,3 +12,11 @@ ON review_analysis_jobs(user_id,
     (payload::jsonb->'line'->>'lineStartMs'),
     (md5(payload::jsonb->'line'->>'lineText')))
 WHERE status NOT IN ('staged','superseded');
+
+-- Hover lookup must also find retired cues so a different window of context
+-- cannot resurrect deleted material.
+CREATE INDEX IF NOT EXISTS idx_review_source_cue
+ON review_analysis_jobs(user_id,
+    (replace(payload::jsonb->'line'->>'episodeId',':','_')),
+    (payload::jsonb->'line'->>'lineStartMs'),
+    (md5(payload::jsonb->'line'->>'lineText')));
