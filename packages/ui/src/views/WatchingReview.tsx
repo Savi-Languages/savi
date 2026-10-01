@@ -40,6 +40,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       checkedAtMs: number;
     }>
   >([]);
+  const [workerHealth,setWorkerHealth] = useState<string>();
   const [contentProgress,setContentProgress] = useState<Array<{episodeId:string;status:string;count:number;nextAttemptAtMs:number}>>([]);
   const [analysisJobs,setAnalysisJobs] = useState<Array<{id:string;status:string;reasonCode?:string}>>([]);
   const [vocabularyOwned,setVocabularyOwned] = useState(false);
@@ -100,6 +101,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         backgroundAnalysis?: typeof analysisJobs;
         contentProgress?: typeof contentProgress;
         knowledgeRevision?: number;
+        workerHealth?: string;
       }>();
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
@@ -113,6 +115,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setDecisions(r.aiDecisions ?? []);
         setAnalysisJobs(r.backgroundAnalysis ?? []);
         setContentProgress(r.contentProgress ?? []);
+        setWorkerHealth(r.workerHealth);
         setBackgroundAvailable(r.backgroundAnalysis !== undefined);
         setCorrectionsAvailable(typeof r.knowledgeRevision === "number");
         setHoverEnabled(r.savePausedHovers);
@@ -496,6 +499,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         <span>{lastKnown.focus} marked known.</span>
         <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(lastKnown,"undo_known")}>Undo known</button>
       </div>}
+      {backgroundReview && workerHealth && workerHealth !== "healthy" && <p role="alert" className="text-sm text-amber-700">Vocabulary preparation is waiting for the background service to recover. Saved requests are retained; retrying them will not restart the service.</p>}
       {error && (
         <div
           role="alert"
@@ -841,7 +845,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </button>
           </div>
           </>}
-          {backgroundReview && <><p className="text-sm text-muted" role="status">
+          {backgroundReview && <>
+          
+          <p className="text-sm text-muted" role="status">
             Background vocabulary: {contentProgress.filter(j=>['queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
           </p>{contentProgress.some(j=>['failed','deferred'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
           <details className="rounded-xl border border-border p-4">

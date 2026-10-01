@@ -92,7 +92,7 @@ pub async fn list(
         .is_some_and(|r| r.value == true);
     let analysis = s.store.review_recent(&user).await?;
     Ok(Json(
-        serde_json::json!({"knowledgeRevision":s.store.review_revision(&user).await?,"contentProgress":s.store.review_progress(&user).await?,"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
+        serde_json::json!({"workerHealth":crate::review_pipeline::worker_status(s.store.review_worker_seen().await?, savi_core::event::now_ms()),"knowledgeRevision":s.store.review_revision(&user).await?,"contentProgress":s.store.review_progress(&user).await?,"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
     ))
 }
 pub async fn save(

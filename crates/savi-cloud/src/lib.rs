@@ -104,6 +104,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/review-worker/health", get(review_pipeline::worker_health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
         .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
         .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))

@@ -195,3 +195,14 @@ The PostgreSQL claim transaction enforces at most four active leases globally,
 with background claims limited to three and the remaining slot reserved for
 interested lines. Multiple service instances share the same bound. User-facing
 progress aggregates all stored jobs, including failures outside the latest 100.
+
+
+### Worker health
+
+`GET /v2/review-worker/health` is a public, content-free operational probe. It
+returns HTTP 200 with `{"status":"healthy"}` while the shared worker heartbeat
+is at most five minutes old, otherwise HTTP 503 with `unavailable`, `stalled` or
+`storage_unavailable`. It is separate from HTTP process liveness. The authenticated
+Review listing includes `workerHealth`, and the UI surfaces a service warning.
+See [operations/review-worker.md](../operations/review-worker.md). No production
+uptime monitor or alert delivery has been configured by this implementation.
