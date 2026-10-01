@@ -632,3 +632,9 @@ it('offers an undo after a known confirmation', async () => {
  fireEvent.click(await screen.findByRole('button',{name:'Undo known'}));
  await waitFor(()=>expect(mocks.request.mock.calls.some(c=>c[1]==='PUT' && c[2].rating==='undo_known')).toBe(true));
 });
+
+it('does not display an invented review date for an optional candidate',async()=>{
+ setup([{...first,state:'candidate',dueAtMs:1}]);
+ await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect(screen.queryByText(/Next review/)).toBeNull();
+});
