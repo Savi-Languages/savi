@@ -306,8 +306,7 @@ async fn postgres_publication_and_restart_contract() {
     let template = Job::new(&user, line("食べました"), false);
     sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,status) SELECT $1,'prewarm:'||n,(jsonb_set($2::jsonb,'{id}',to_jsonb('prewarm:'||n)))::text,'ready' FROM generate_series(1,10000) n")
         .bind(&user).bind(serde_json::to_string(&template).unwrap()).execute(&pool).await.unwrap();
-    let mut hover = template;
-    hover.interested = true;
+    let hover = Job::new(&user,line("食べ物"),true);
     s.review_enqueue(hover.clone()).await.unwrap();
     assert!(
         s.review_job(&user, &hover.id)
@@ -428,9 +427,7 @@ async fn prewarming_cannot_crowd_out_a_new_deliberate_hover() {
         j.id = format!("prewarm:{n}");
         s.review_enqueue(j).await.unwrap();
     }
-    let mut hover = template.clone();
-    hover.id = "urgent-hover".into();
-    hover.interested = true;
+    let hover = Job::new("a",line("食べ物"),true);
     s.review_enqueue(hover.clone()).await.unwrap();
     assert_eq!(
         s.review_claim(100, 1000, false).await.unwrap().unwrap().id,
