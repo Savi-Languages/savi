@@ -147,7 +147,7 @@ as separate operations. Previews share production data.
 | Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Cloud-only ingestion and content-revision fencing remain gaps. Requests contain at most 100 lines, not 100-line AI inference. |
 | Knowledge-aware admission | Check current evidence and familiarity immediately before publication; prevent duplicates | Current coverage checks, hybrid familiarity, daily limits, explicit Learn override, and cross-cue point deduplication implemented. Optional candidates are selectable in Review. |
 | Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline now overlays cloud word buckets, glosses, target selection and legacy comprehension queues; current word-level taps feed Review back through the same evidence. The overlay is revision-cached, isolated from persisted study history, and checked across server instances. Offline-only daemon reads and the newer reader dependency still require integration verification. |
-| Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and operator alerting still need stronger persistent surfacing. |
+| Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and a shared worker heartbeat now surface service outages separately from job failures. A content-free uptime endpoint and deployment smoke check are implemented; production monitor creation and notification-channel verification remain release steps. |
 | Historical review migration | Reconcile old targets without losing schedules/actions | Explicit reconciliation queues legacy cues and holds scheduled legacy cards as candidates, retaining their grades. Exact single-word matches gain canonical IDs; ambiguous mixed targets remain available for inspection. No production migration has run. |
 | Cross-source coverage | Use the same pipeline for captures, imported text and finished transcriptions | Daemon-library sidecars share native preparation. Cloud-only sources and the newer reader integration require their own arrival hooks. |
 | Release and verification | Real-content evaluation, failure testing and phone QA before cutover | Local regression/smoke tests recorded below. PR #79 is draft/unmerged; the new backend and baseline are not live. |
@@ -412,3 +412,19 @@ regression; that new regression passed separately. Seventeen core bucket tests
 passed. These cloud changes are not deployed and do not expand the installed
 0.79.0 app's backend capabilities. Outstanding source lifecycle, operator alerting,
 provider credentials, calibration and phone gates remain explicit above.
+
+
+### Worker-health continuation
+
+Migration 0029 stores a monotonic, content-free worker heartbeat. The separate
+`/v2/review-worker/health` endpoint returns 503 for absent/stalled workers or
+unavailable storage, even if the HTTP process itself is alive. Review shows the
+service warning outside collapsed preferences. A five-minute heartbeat timeout
+is longer than a normal job lease; it proves at least one loop is alive, not that
+every provider is healthy. The deployment workflow now checks worker health and
+rejects manual production dispatch from a feature branch. No deployment was run.
+
+The health HTTP regression and 23 WatchingReview tests pass; shared UI typecheck
+passes. Production uptime monitoring and actual alert delivery require the merged
+backend and a verified operator notification channel; the runbook is in
+`docs/operations/review-worker.md`.

@@ -633,6 +633,8 @@ pub trait Store: Send + Sync {
         error: Option<String>,
         now: i64,
     ) -> anyhow::Result<bool>;
+    async fn review_worker_heartbeat(&self, now: i64) -> anyhow::Result<()>;
+    async fn review_worker_seen(&self) -> anyhow::Result<Option<i64>>;
     async fn review_knowledge(
         &self,
         user: &str,
@@ -1142,6 +1144,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    review_worker_seen: Option<i64>,
     review_jobs: HashMap<(String, String), crate::review_pipeline::Job>,
     review_knowledge: HashMap<(String, String), crate::review_pipeline::Knowledge>,
     review_bootstrapped: HashSet<String>,
@@ -1271,6 +1274,14 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn review_worker_heartbeat(&self, now: i64) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        i.review_worker_seen = Some(i.review_worker_seen.unwrap_or(0).max(now));
+        Ok(())
+    }
+    async fn review_worker_seen(&self) -> anyhow::Result<Option<i64>> {
+        Ok(self.inner.lock().unwrap().review_worker_seen)
+    }
     async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
         Ok(self
             .inner
@@ -2774,6 +2785,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0028_review_word_corrections.sql",
         include_str!("../migrations/0028_review_word_corrections.sql"),
     ),
+    (
+        "0029_review_worker_health.sql",
+        include_str!("../migrations/0029_review_worker_health.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3394,6 +3409,13 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn review_worker_heartbeat(&self, now: i64) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO review_worker_health(singleton,seen_at_ms) VALUES(1,$1) ON CONFLICT(singleton) DO UPDATE SET seen_at_ms=GREATEST(review_worker_health.seen_at_ms,EXCLUDED.seen_at_ms)").bind(now).execute(&self.pool).await?;
+            Ok(())
+        }
+        async fn review_worker_seen(&self) -> anyhow::Result<Option<i64>> {
+            Ok(sqlx::query_scalar("SELECT seen_at_ms FROM review_worker_health WHERE singleton=1").fetch_optional(&self.pool).await?)
+        }
         async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
             Ok(sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM review_baseline_imports WHERE user_id=$1)",

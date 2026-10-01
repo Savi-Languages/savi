@@ -18,7 +18,8 @@ name: Deploy savi-cloud (Cloud Run)
 #
 # Backend previews are LABEL-gated (each is a full Rust build); the tagged
 # revision scales to zero, so it costs ~nothing at rest. A preview inherits the
-# live service's env vars, so it hits the prod Supabase — use a throwaway user.
+# live service's env vars, so it hits prod Supabase. Mutation QA belongs in an
+# isolated local database, never a preview account on the shared database.
 # Runtime secrets live on the service; `gcloud run deploy --image` preserves
 # them, so none touch CI.
 
@@ -97,10 +98,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
-      IS_PROD: >-
-        ${{ github.ref == 'refs/heads/main'
-        && (github.event_name == 'push'
-        || github.event_name == 'workflow_dispatch') }}
+      IS_PROD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
       # `draft == false` (SV-51): a draft PR does not get a backend preview
       # even if already labeled — building one is the same 1× compute either
       # way, but the point of a draft is "not ready for anyone to look at yet."
@@ -116,6 +114,11 @@ jobs:
         && contains(github.event.pull_request.labels.*.name,
         'backend preview') }}
     steps:
+      - name: Reject production dispatch from an unmerged branch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo 'Production releases require the user-merged main branch.' >&2
+          exit 1
       - name: Checkout
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
         uses: actions/checkout@v4
@@ -151,9 +154,9 @@ jobs:
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          BODY=$(curl -fsS "$URL/v2/health")
-          echo "GET $URL/v2/health -> '$BODY'"
-          test "$BODY" = "ok"
+          BODY=$(curl -fsS "$URL/v2/health"); echo "GET $URL/v2/health -> '$BODY'"; test "$BODY" = "ok"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+            "$URL/v2/review-worker/health"
 
       - name: Deploy preview (no traffic)
         if: env.IS_PREVIEW == 'true'

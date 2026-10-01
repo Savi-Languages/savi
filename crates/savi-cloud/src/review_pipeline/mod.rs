@@ -612,7 +612,16 @@ pub fn spawn_worker(s: Arc<AppState>) {
     for lane in 0..4 {
         let s = s.clone();
         tokio::spawn(async move {
+            let mut heartbeat_at = 0;
             loop {
+                let now = now_ms();
+                if now - heartbeat_at >= 30_000 {
+                    if s.store.review_worker_heartbeat(now).await.is_ok() {
+                        heartbeat_at = now;
+                    } else {
+                        crate::savi_warn!("review worker heartbeat failed");
+                    }
+                }
                 if tick_lane(s.clone(), lane == 0).await.is_err() {
                     crate::savi_warn!("review worker failed; durable job will retry");
                 }
@@ -620,6 +629,24 @@ pub fn spawn_worker(s: Arc<AppState>) {
             }
         });
     }
+}
+
+pub(crate) fn worker_status(seen: Option<i64>, now: i64) -> &'static str {
+    match seen {
+        Some(at) if now.saturating_sub(at) <= 300_000 => "healthy",
+        Some(_) => "stalled",
+        None => "unavailable",
+    }
+}
+
+/// Separate from process liveness: HTTP can work while durable jobs have stopped.
+/// Safe for an uptime monitor; contains no account or content data.
+pub async fn worker_health(State(s): State<Arc<AppState>>) -> (axum::http::StatusCode, Json<Value>) {
+    let status = match s.store.review_worker_seen().await {
+        Ok(seen) => worker_status(seen, now_ms()),
+        Err(_) => "storage_unavailable",
+    };
+    (if status == "healthy" { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE }, Json(json!({"status":status})))
 }
 
 /// Provider-enforced shape; semantic/source validation still runs server-side.

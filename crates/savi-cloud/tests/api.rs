@@ -4639,3 +4639,21 @@ async fn japanese_baseline_refreshes_other_instances_and_legacy_comprehension() 
     assert_eq!(gloss["words"][0]["skip"], "known", "{gloss}");
     assert_eq!(state.deck_cache.builds("leon", "ja"), folded, "knowledge changes do not refold event history");
 }
+
+#[tokio::test]
+async fn worker_health_distinguishes_http_liveness_from_stalled_background_work() {
+    let (app, state) = app_with_state();
+    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["status"], "unavailable");
+    let now = savi_core::event::now_ms();
+    state.store.review_worker_heartbeat(now - 600_000).await.unwrap();
+    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["status"], "stalled");
+    state.store.review_worker_heartbeat(now).await.unwrap();
+    state.store.review_worker_heartbeat(now - 600_000).await.unwrap();
+    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({"status":"healthy"}));
+}

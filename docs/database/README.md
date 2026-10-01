@@ -19,6 +19,7 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`chat_sessions`](./chat_sessions.md) | cloud Postgres only | active | Saved situation-practice scenes (SV-10) — metadata; the transcript lives in object storage. |
 | [`show_posters`](./show_posters.md) | cloud Postgres only | active | Cached TMDB artwork lookups, shared across users (SV-22). A cache, not an event stream. |
 | [`lemma_state`](./lemma_state.md) | cloud Postgres only | active | The materialised Level-2 projection, one row per lemma, plus `lemma_state_cursor` (SV-26). **A cache** — derivable from the log, safe to drop; the log wins on disagreement. |
+| `review_worker_health` | cloud Postgres only | draft | Content-free, monotonic background worker heartbeat; migration 0029. |
 | [`review_knowledge_revision`](./review-knowledge-revision.md) | cloud Postgres only | draft | Atomic invalidation version for vocabulary corrections and identity links. |
 | [`review_events`](./review_events.md) | cloud Postgres only | active | SV-20 reviewer ratings (FSRS grades per word-sense-direction card); scheduling state is replayed, never stored. |
 | [`reading_documents`](./reading_documents.md) | cloud Postgres only | active | Account-owned immutable Reading content with versioned mutable progress, bookmarks, archive state, and optional Drive audio reference. |
