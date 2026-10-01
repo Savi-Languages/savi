@@ -512,3 +512,13 @@ throughput/cost calibration and provider billing caps remain release work.
 The latest fresh isolated PostgreSQL suite passed 32 pipeline tests. Follow-up
 contracts cover reserved hover allowance and waking a budget-waiting source.
 The shared Review/preparation UI subset passed 30 tests, including limit text.
+
+### Registration/hover race closure
+
+Hover identity resolution and queue promotion now share the same account lock as
+source commits. A full snapshot transfers earlier hover interest to its current
+context and retires every unreferenced variant for that episode, including jobs
+created before initial source registration. Tombstones also reject a delayed,
+previously unseen cue. Cache eviction cannot remove jobs referenced by a source
+manifest. Memory and PostgreSQL contracts exercise these cases; the complete
+pipeline suite now contains 34 tests.

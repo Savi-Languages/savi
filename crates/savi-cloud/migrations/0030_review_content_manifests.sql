@@ -20,3 +20,6 @@ ON review_analysis_jobs(user_id,
     (replace(payload::jsonb->'line'->>'episodeId',':','_')),
     (payload::jsonb->'line'->>'lineStartMs'),
     (md5(payload::jsonb->'line'->>'lineText')));
+
+CREATE INDEX IF NOT EXISTS idx_review_manifest_episode
+ON review_content_manifests(user_id,(payload::jsonb->>'episodeId'));
