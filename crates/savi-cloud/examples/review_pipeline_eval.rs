@@ -72,7 +72,9 @@ async fn main() -> anyhow::Result<()> {
             json!({"lang":"ja","episodeId":"synthetic","lineStartMs":0,"lineEndMs":2000,"lineText":text,"kind":"hover","focus":"","meaning":"","reason":"","dwellMs":1500}),
         )?;
         let started = std::time::Instant::now();
-        let result = analyze(state, &Job::new("fixture", line, true)).await;
+        state.store.review_enqueue(Job::new("fixture", line, true)).await?;
+        let claim=state.store.review_claim(savi_core::event::now_ms(),240_000,false).await?.expect("isolated fixture claim");
+        let result = analyze(state, &claim).await;
         let report = match result {
             Ok(a) => {
                 let uncovered = a
