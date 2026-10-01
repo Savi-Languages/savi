@@ -895,3 +895,20 @@ async fn postgres_content_revision_contract() {
     s.migrate().await.unwrap();
     content_revision_contract(&s,&format!("source-contract-{}",uuid::Uuid::new_v4())).await;
 }
+
+#[tokio::test]
+async fn nonlexical_captions_need_no_provider_and_permanent_failures_stop() {
+    use savi_cloud::{AppState,auth::Auth};
+    use std::sync::Arc;
+    let store=Arc::new(InMemoryStore::default());
+    let state=Arc::new(AppState {store:store.clone(),auth:Auth::Dev,analyzers:Default::default(),deck_cache:Default::default(),distribution_cache:Default::default(),target_locks:Default::default(),drive:None,ai:None,posters:None,media:None,subs:Arc::new(savi_cloud::opensubs::UreqOpenSubtitles)});
+    let result=analyze(state, &Job::new("no-ai",line("♪"),false)).await.unwrap();
+    assert!(result.targets.is_empty()); assert!(!result.defer);
+    for error in ["provider_configuration","provider_attention:review-analysis-anthropic:401,review-analysis-openrouter:402"] {
+        store.review_enqueue(Job::new(error,line("食べる"),false)).await.unwrap();
+        let claim=store.review_claim(100,1000,false).await.unwrap().unwrap();
+        store.review_finish(&claim,None,Some(error.into()),101).await.unwrap();
+        assert_eq!(store.review_job(error,&claim.id).await.unwrap().unwrap().status,"failed");
+        assert!(store.review_claim(100000,1000,false).await.unwrap().is_none());
+    }
+}
