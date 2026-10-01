@@ -25,13 +25,15 @@ pub(crate) struct ReadingKnowledge {
 impl ReadingKnowledge {
     pub async fn load(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Self> {
         let projection = crate::routes::projections(s, user, lang).await?;
-        let snapshot = s
+        let snapshot = if lang == "ja" && s.store.review_imported(user).await? {
+            None
+        } else { s
             .store
             .watch_context_get(user, &format!("anki:{lang}"))
             .await?
             .map(|raw| serde_json::from_str::<KnowledgeSnapshot>(&raw))
             .transpose()
-            .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
+            .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))? };
         let now = savi_core::event::now_ms();
         let mut anki = HashMap::new();
         if let Some(snapshot) = snapshot.as_ref().filter(|v| {
@@ -59,6 +61,10 @@ impl ReadingKnowledge {
             return None;
         }
         let agg = self.projection.aggs.get(lemma);
+        // Explicit Savi corrections outrank a historical Anki or mature-card label.
+        if let Some(bucket) = agg.and_then(|a| a.knowledge_bucket) {
+            return Some(if bucket == Bucket::Known { "known" } else { "studied" });
+        }
         let reviewed = self
             .projection
             .deck

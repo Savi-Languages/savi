@@ -260,3 +260,24 @@ async fn episode_reading_provenance_preview_and_old_client_progress() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn savi_import_and_corrections_replace_reading_anki_evidence() {
+    use savi_cloud::{store::Store,review_pipeline::Knowledge};
+    let store = Arc::new(InMemoryStore::default());
+    let app = app_with_store(store.clone());
+    let user = "savi-reading";
+    store.review_import(user,vec![Knowledge { id:"known-cat".into(),forms:vec!["猫".into()],meaning:"cat".into(),source:"confirmed".into(),points:vec![] }]).await.unwrap();
+    // Even a stale/malformed Anki snapshot is irrelevant after the one-time import.
+    store.watch_context_put(user,"anki:ja","old unusable snapshot").await.unwrap();
+    let mut b=book(); b["sentences"][0]["text"]=json!("猫が歩く。");
+    assert_eq!(call(&app,user,"POST","/v2/reading",b).await.0,StatusCode::CREATED);
+    let path=format!("/v2/reading/{ID}/evidence");
+    let (_,evidence)=call(&app,user,"GET",&path,Value::Null).await;
+    let status=|e: &Value| e["sentences"][0]["tokens"].as_array().unwrap().iter().find(|t|t["lemma"]=="猫").unwrap()["status"].clone();
+    assert_eq!(status(&evidence),"known");
+    let action=savi_core::encounter::LearningAction::flagged("ja","猫",None);
+    store.ingest(user,savi_core::sync::EventBatch {actions:vec![action],..Default::default()}).await.unwrap();
+    let (_,after)=call(&app,user,"GET",&path,Value::Null).await;
+    assert_eq!(status(&after),"studied","explicit learning replaces the imported Known label");
+}
