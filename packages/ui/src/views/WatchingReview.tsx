@@ -326,6 +326,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     if (count(["staged"])) return `${prepared} lines prepared · waiting for the complete transcript upload`;
     if (failed) return `${prepared} lines prepared · ${failed} need attention`;
     if (pending) return `${prepared} lines prepared · ${pending} preparing`;
+    if (count(["budget_wait"])) return `${prepared} lines prepared · analysis limit reached; resumes after the daily reset`;
     if (count(["deferred"])) return `${prepared} lines prepared · some lines need more context`;
     if (count(["superseded"]) && !prepared) return "Source transcript changed or was removed; waiting for current context";
     if (count(["paused"])) return "Vocabulary preparation paused";

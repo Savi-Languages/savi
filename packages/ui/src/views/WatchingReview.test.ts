@@ -247,3 +247,13 @@ it('distinguishes a stopped background service from retryable analysis',async()=
  expect(await screen.findByText(/waiting for the background service to recover/)).toBeTruthy();
  expect(screen.queryByRole('button',{name:'Retry vocabulary analysis'})).toBeNull();
 });
+
+it('explains a daily preparation limit without pretending the episode is empty or failed', async () => {
+ mocks.request.mockResolvedValue({items:[first],savePausedHovers:true,knowledgeRevision:1,backgroundAnalysis:[],contentProgress:[{episodeId:'ep10',status:'budget_wait',count:8,nextAttemptAtMs:Date.now()+86400000}],workerHealth:'healthy'});
+ mocks.putSetting.mockResolvedValue({value:true});
+ render(createElement(WatchingReview,{onBack:()=>{}}));
+ await screen.findByRole('button',{name:/Review Trillion Game.*Episode 10/});
+ fireEvent.click(screen.getByText('Review preferences'));
+ fireEvent.click(screen.getByRole('checkbox',{name:/Prepare vocabulary in the background/}));
+ expect(await screen.findByText(/analysis limit reached; resumes after the daily reset/)).toBeTruthy();
+});

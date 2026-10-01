@@ -41,3 +41,26 @@ Google documents the [uptime check configuration and response-code validation](h
 5. Verify recovery with a synthetic job in isolation, then check production
    heartbeat and existing queue progress. Do not write synthetic learner grades
    or execute mutation tests against a production-connected preview.
+
+## Analysis-start allowances
+
+`SAVI_REVIEW_ACCOUNT_DAILY_ANALYSES` defaults to 200 and
+`SAVI_REVIEW_GLOBAL_DAILY_ANALYSES` defaults to 1,000. Both accept 0–10,000;
+zero prevents new starts. PostgreSQL migration 0031 reserves each leased start
+atomically across instances. Retry attempts consume another start; a replay of
+one lease and polling an existing Brainbase receipt do not. A crash does not
+refund a possibly billed attempt. Reservation metadata expires after 30 days.
+
+Background preparation can use at most three quarters of each allowance, leaving
+capacity for actual hovers. Hovering a line waiting on the background allowance
+wakes it to use the reserved capacity. Exhaustion retains the job, resets no
+knowledge, consumes no failure retry, and resumes at the next UTC day; Review
+shows the limit separately from an empty/failed episode. Existing completed
+analysis and known-word corrections do not need another inference start.
+
+These are **request-start caps, not measured tokens, credits, or a dollar cap**.
+One normal start can use up to three provider routes and a verification pass;
+each request has an 8,192 output-token allowance. Brainbase also retains its
+separate ten-start/account/hour limit. Measure representative episode usage and
+configure provider-side spending limits before increasing either cap. The
+limits intentionally trade preparation speed for bounded work during rollout.

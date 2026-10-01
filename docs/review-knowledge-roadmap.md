@@ -497,3 +497,18 @@ normal Pixel app with `adb install -r`, retaining its data and an APK backup.
 The Pixel is connected but locked; hands-on phone/audio acceptance remains
 unfinished. A separate native QA APK is prepared against a loopback-only synthetic
 backend; it contains no account credentials and cannot reach production.
+
+### Daily work bounds
+
+Added durable account/global analysis-start allowances (migration 0031), with a
+quarter reserved for hovers. Defaults are 200/account/day and 1,000/global/day;
+operators can lower or raise them within a 0–10,000 bound. Exhaustion retains work
+until the UTC reset and is visible separately from empty/failed episodes. A
+hover wakes a source waiting on the smaller background allowance. Retries count
+as starts; same-lease replay and polling an existing Brainbase receipt do not.
+This bounds starts, not invoice dollars or measured token use. Actual episode
+throughput/cost calibration and provider billing caps remain release work.
+
+The latest fresh isolated PostgreSQL suite passed 32 pipeline tests. Follow-up
+contracts cover reserved hover allowance and waking a budget-waiting source.
+The shared Review/preparation UI subset passed 30 tests, including limit text.
