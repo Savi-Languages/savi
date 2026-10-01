@@ -91,15 +91,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 function setup(items = [first, second, other]) {
-  mocks.request.mockImplementation(async (path = "", method = "GET") =>
-    method === "PUT"
-      ? {
-          ...items.find((i) => `/${i.id}` === path),
-          dueAtMs: Date.now() + 600000,
-        }
-      : { items, savePausedHovers: false },
-  );
-  render(createElement(WatchingReview, { onBack: () => {} }));
+ mocks.request.mockImplementation(async (path = '', method = 'GET') => method === 'PUT' ? { ...items.find(i => `/${i.id}` === path), dueAtMs: Date.now() + 600000 } : { items, savePausedHovers: false, knowledgeRevision: 0 });
+ render(createElement(WatchingReview, { onBack: () => {} }));
 }
 async function enter() {
   fireEvent.click(
@@ -452,4 +445,12 @@ it('does not display an invented review date for an optional candidate',async()=
  setup([{...first,state:'candidate',dueAtMs:1}]);
  await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
  expect(screen.queryByText(/Next review/)).toBeNull();
+});
+
+it('hides unsupported correction actions against an older server',async()=>{
+ mocks.request.mockResolvedValue({items:[{...first,state:'candidate'}],savePausedHovers:false});
+ render(createElement(WatchingReview,{onBack:()=>{}}));
+ await screen.findByRole('button',{name:/Review Trillion Game.*0 items ready/});
+ expect(screen.queryByText(/Optional vocabulary/)).toBeNull();
+ expect(screen.queryByRole('button',{name:'Learn this'})).toBeNull();
 });

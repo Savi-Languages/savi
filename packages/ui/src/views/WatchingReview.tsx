@@ -44,6 +44,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [analysisJobs,setAnalysisJobs] = useState<Array<{id:string;status:string;reasonCode?:string}>>([]);
   const [vocabularyOwned,setVocabularyOwned] = useState(false);
   const [backgroundAvailable,setBackgroundAvailable] = useState(false);
+  const [correctionsAvailable,setCorrectionsAvailable] = useState(false);
   const [backgroundReview, setBackgroundReview] = useState(false);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
@@ -116,6 +117,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         aiDecisions?: typeof decisions;
         backgroundAnalysis?: typeof analysisJobs;
         contentProgress?: typeof contentProgress;
+        knowledgeRevision?: number;
       }>();
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
@@ -130,6 +132,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setAnalysisJobs(r.backgroundAnalysis ?? []);
         setContentProgress(r.contentProgress ?? []);
         setBackgroundAvailable(r.backgroundAnalysis !== undefined);
+        setCorrectionsAvailable(typeof r.knowledgeRevision === "number");
         setHoverEnabled(r.savePausedHovers);
         if (!background && settingsResult.status === "fulfilled") {
           const settings = settingsResult.value;
@@ -401,7 +404,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }
 
   async function correctVocabulary(target: WatchReviewItem, action: "learn" | "undo_known") {
-    if (busy) return;
+    if (busy || !correctionsAvailable) return;
     setBusy(true); setError(""); reviewRevision.current++;
     if (correctionId.current?.item !== target.id || correctionId.current.action !== action) {
       correctionId.current = {item:target.id,action,id:crypto.randomUUID()};
@@ -438,7 +441,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
       pendingAction.current = null;
       setNow(Date.now());
-      if (rating === "already_known") setLastKnown(item);
+      if (rating === "already_known" && correctionsAvailable) setLastKnown(item);
       if (rating === "already_known" && item.learningPoint) {
         const pointId=item.learningPoint.id;
         setItems(old=>old.filter(i=>i.learningKind === "listening" || i.learningPoint?.id !== pointId));
@@ -626,7 +629,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       {!session ? (
         <>
         {lang === "ja" && !backgroundReview && !vocabularyOwned && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
-        {savedItems.some(i=>i.state==="candidate") && <details className="rounded-xl border border-border p-4">
+        {correctionsAvailable && savedItems.some(i=>i.state==="candidate") && <details className="rounded-xl border border-border p-4">
           <summary className="cursor-pointer font-medium">Optional vocabulary · {savedItems.filter(i=>i.state==="candidate").length}</summary>
           <p className="my-3 text-sm text-muted">These words are waiting for your choice or the daily allowance. They are not in scheduled practice.</p>
           <ul className="flex max-h-96 flex-col gap-4 overflow-auto">{savedItems.filter(i=>i.state==="candidate").map(candidate=><li key={candidate.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-border pt-3">
