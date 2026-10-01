@@ -349,3 +349,36 @@ user-controlled PR merge and repository deployment workflow.
   accuracy test, an audio acceptance test, or physical-phone verification.
 - Local preparation failures now surface in the desktop status banner, while
   Drive keeps acknowledged uploads locally until preparation is accepted.
+
+
+### Installed-app verification and final local checks
+
+The final shared-UI run passed **719 tests** with bounded parallelism. A subsequent
+backend-compatibility regression passed with all **22 WatchingReview tests**.
+The three baseline-converter tests and 16 native desktop tests also passed.
+Synthetic UI verified optional vocabulary remains unscheduled until Learn this.
+An optional candidate incorrectly displayed a future review date; that was fixed.
+
+Normal installed-app testing caught a startup panic: a task launched with
+`tokio::spawn` during Tauri setup had no current Tokio runtime. It now uses
+`tauri::async_runtime::spawn`. The failed build was replaced with the previous
+working app while rebuilding. The corrected integrated **0.79.0** build was
+installed with local ad-hoc signing and a recoverable backup, launched, and its
+`/v2/info` verified **0c0b8d248715**. Re-listen showed all 18 shows and three Gate24
+recordings; the existing Reading library remained available. Review loaded the
+existing production queue. The new background mode is correctly unavailable until
+backend release, and Learn/Undo controls are gated on backend support as well.
+
+Opening the installed Review screen also invoked the user's already-enabled
+legacy extra-discovery preference. This was ordinary app behavior against the
+current backend, not a synthetic test or activation of the new pipeline. No
+manual production grades, baseline import or schema migration were performed.
+Do not describe installed-app QA as proof that no ordinary app sync/request wrote
+to production. The old authorization warning was observed before replacement;
+restart alone is not proof that every expired-session recovery case is fixed.
+
+Repository test workflows were dispatched without deploying. The most recent
+observed run remained queued with no jobs assigned; this is not CI pass evidence.
+Phone and live Brainbase API acceptance remain blocked on device/credentials.
+The engineering gaps in the component table remain open; the full requested
+implementation and release are not complete.
