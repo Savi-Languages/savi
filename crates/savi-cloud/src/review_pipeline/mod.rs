@@ -99,7 +99,9 @@ impl Job {
                 &line.lang,
                 line.episode_id.replace(':', "_"),
                 line.line_start_ms,
+                line.line_end_ms,
                 &line.line_text,
+                &line.context,
             ))
             .unwrap(),
         );
@@ -488,7 +490,11 @@ pub async fn interest(s: Arc<AppState>, user: String, line: SaveItem) -> ApiResu
     if !valid_line(&line) {
         return Err(ApiError::bad_request("Invalid subtitle line"));
     }
-    let job = Job::new(&user, line, true);
+    let incoming = Job::new(&user, line, true);
+    // Hovers carry different context windows. Prefer the committed source
+    // snapshot, while source edits receive independent, fenced analyses.
+    let mut job = s.store.review_cue_job(&user, &incoming).await?.unwrap_or(incoming);
+    job.interested = true;
     let id = job.id.clone();
     s.store.review_enqueue(job).await?;
     let items = s.store.review_publish(&user, &id, now_ms()).await?;

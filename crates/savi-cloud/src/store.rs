@@ -425,6 +425,7 @@ pub trait Store: Send + Sync {
     async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64>;
     async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool>;
     async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()>;
+    async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>>;
     async fn review_job(
         &self,
         user: &str,
@@ -1186,6 +1187,13 @@ impl Store for InMemoryStore {
         rows.sort_by_key(|j| (!j.interested, j.available_at));
         rows.truncate(100);
         Ok(rows)
+    }
+    async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        let i = self.inner.lock().unwrap();
+        let key = crate::review_pipeline::content::cue_key(cue);
+        Ok(i.review_jobs.values().filter(|j| j.user == user && j.status != "staged" && crate::review_pipeline::content::cue_key(j) == key)
+            .min_by_key(|j| (j.status == "superseded", !i.review_content.iter().any(|((u,_),m)| u == user && !m.deleted && m.analysis_ids.contains(&j.id)), j.id != cue.id, j.id.clone()))
+            .cloned())
     }
     async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
         let mut i = self.inner.lock().unwrap();
@@ -2504,7 +2512,7 @@ mod pg {
     }
 
     async fn retired_ids(conn: &mut sqlx::PgConnection, user: &str) -> anyhow::Result<HashSet<String>> {
-        let rows = sqlx::query_scalar::<_,String>("SELECT j.payload FROM review_analysis_jobs j WHERE j.user_id=$1 AND j.status='superseded' AND NOT EXISTS (SELECT 1 FROM review_analysis_jobs live WHERE live.user_id=j.user_id AND live.status NOT IN ('staged','superseded') AND replace(live.payload::jsonb->'line'->>'episodeId',':','_')=replace(j.payload::jsonb->'line'->>'episodeId',':','_') AND live.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang' AND live.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND md5(live.payload::jsonb->'line'->>'lineText')=md5(j.payload::jsonb->'line'->>'lineText') AND live.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText')").bind(user).fetch_all(conn).await?;
+        let rows = sqlx::query_scalar::<_,String>("SELECT j.payload FROM review_analysis_jobs j WHERE j.user_id=$1 AND j.status='superseded' AND NOT EXISTS (SELECT 1 FROM review_analysis_jobs live WHERE live.user_id=j.user_id AND live.status NOT IN ('staged','superseded') AND replace(live.payload::jsonb->'line'->>'episodeId',':','_')=replace(j.payload::jsonb->'line'->>'episodeId',':','_') AND live.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang' AND live.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND md5(live.payload::jsonb->'line'->>'lineText')=md5(j.payload::jsonb->'line'->>'lineText') AND live.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText' AND live.payload::jsonb->'line'->>'lineEndMs'=j.payload::jsonb->'line'->>'lineEndMs' AND COALESCE(live.payload::jsonb->'line'->'context','[]'::jsonb)=COALESCE(j.payload::jsonb->'line'->'context','[]'::jsonb))").bind(user).fetch_all(conn).await?;
         rows.iter().map(|raw| Ok(crate::review_pipeline::content::job_source_key(&serde_json::from_str(raw)?))).collect()
     }
     async fn word_knowledge(conn: &mut sqlx::PgConnection, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
@@ -3206,6 +3214,13 @@ mod pg {
             user: &str,
         ) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
             sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 ORDER BY interested DESC,available_at DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?.iter().map(review_job_row).collect()
+        }
+        async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+            // Exact cue equality also guards hash collisions. The account/cue
+            // expression index keeps this lookup independent of episode size.
+            sqlx::query("SELECT j.* FROM review_analysis_jobs j WHERE user_id=$1 AND replace(payload::jsonb->'line'->>'episodeId',':','_')=$2 AND payload::jsonb->'line'->>'lineStartMs'=$3 AND md5(payload::jsonb->'line'->>'lineText')=md5($4) AND payload::jsonb->'line'->>'lineText'=$4 AND payload::jsonb->'line'->>'lang'=$5 AND status<>'staged' ORDER BY (status='superseded'), NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id), (id<>$6), id LIMIT 1")
+                .bind(user).bind(cue.line.episode_id.replace(':',"_")).bind(cue.line.line_start_ms.to_string()).bind(&cue.line.line_text).bind(&cue.line.lang).bind(&cue.id)
+                .fetch_optional(&self.pool).await?.as_ref().map(review_job_row).transpose()
         }
         async fn review_enqueue(&self, job: crate::review_pipeline::Job) -> anyhow::Result<()> {
             let mut tx = self.pool.begin().await?;
