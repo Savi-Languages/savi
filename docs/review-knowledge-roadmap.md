@@ -567,3 +567,32 @@ actual 8,192-token allowance; physical-phone interaction/audio; CI; dependency
 landing; a user-merged PR and repository deployment; verified operator alerts;
 then the one-time baseline and historical migration. Request-start allowances do
 not constitute measured token costs or a dollar spending cap.
+
+
+### Physical Pixel follow-up — October 1, 2026
+
+The unlocked Pixel exposed a missed local delivery issue: the normal 0.79.0 APK
+had been built without the public Supabase account configuration and showed a
+configuration error. Rebuilt using the existing public configuration and installed
+in place without clearing data. APK SHA-256:
+`9159743a52b7e9a1be80038eace33c4b3b9ecb8feb626337c1b4583f52361dc2`.
+Integration commit `800681e80` now rejects ordinary mobile bundles missing the
+public auth/API configuration; explicit isolated QA builds remain supported.
+All 104 mobile tests passed, and a deliberately unconfigured normal build failed
+before bundling as intended. This fix belongs to the newer mobile integration,
+not the standalone #79 source tree.
+
+On the physical phone, the isolated QA app displayed two due items and one
+optional candidate. Selecting Learn this moved that candidate into practice
+(three due items), and the episode session opened. Playing the first review clip
+created an Android native media session owned by `com.savilanguages.mobile.qa`;
+it returned to PAUSED at 3,179ms for the 1,000–3,000ms fixture range, with no native
+session error. This verifies the native-engine path and observed stopping, not
+subjective speaker quality or live-provider selection accuracy.
+
+The USB device then disappeared from ADB. The user authorized direct ADB taps and
+swipes for the remaining tests, but the resumed device check still found no
+connected devices. Known/Undo, answer/rating, replay controls, reopening persistence,
+and startup of the corrected normal app remain pending. Earlier installation-only
+claims must not be interpreted as a complete physical-device acceptance pass.
+Only isolated synthetic learner data was mutated by these Review interactions.
