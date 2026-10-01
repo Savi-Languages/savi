@@ -82,7 +82,7 @@ export class DriveError extends Error {
     message: string,
     /** Google's machine reason (`error.errors[0].reason`), when the response
      *  body was readable; null when only the status is known. */
-    public readonly reason: string | null = null,
+    public readonly reason: string | null | undefined = undefined,
   ) {
     super(reason ? `${message} (${reason})` : message);
     this.name = "DriveError";
@@ -98,7 +98,7 @@ export class DriveError extends Error {
   get rateLimited(): boolean {
     if (this.status === 429) return true;
     if (this.status !== 403) return false;
-    return this.reason === null || RATE_LIMIT_REASONS.has(this.reason);
+    return this.reason === null || (typeof this.reason === "string" && RATE_LIMIT_REASONS.has(this.reason));
   }
 
   /** Build an error that carries Google's `reason` string — a bare status is
