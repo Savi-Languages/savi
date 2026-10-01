@@ -9,7 +9,7 @@ android {
         applicationId "com.savilanguages.mobile"
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         if (project.hasProperty("saviQa")) applicationIdSuffix ".qa"
-        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
+        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi", saviNetworkSecurity: project.hasProperty("saviQa") ? "@xml/network_security_qa" : "@xml/network_security"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 79000

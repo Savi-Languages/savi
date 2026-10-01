@@ -3,6 +3,7 @@
 
     <application
         android:allowBackup="false"
+        android:networkSecurityConfig="${saviNetworkSecurity}"
         android:icon="@mipmap/ic_launcher"
         android:label="${saviAppName}"
         android:roundIcon="@mipmap/ic_launcher_round"
