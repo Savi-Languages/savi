@@ -55,7 +55,7 @@ pub struct CloudSession {
 }
 
 impl CloudSession {
-    fn is_stale(&self, now_epoch_s: i64) -> bool {
+    pub(crate) fn is_stale(&self, now_epoch_s: i64) -> bool {
         match self.expires_at_epoch_s {
             Some(at) => at - now_epoch_s < STALE_MARGIN_S,
             None => false,
@@ -83,7 +83,13 @@ impl SyncState {
         self.nudge.notify_one();
     }
 
-    fn snapshot(&self) -> Option<CloudSession> {
+    pub(crate) fn matches(&self, session: &CloudSession) -> bool {
+        self.snapshot().is_some_and(|s| {
+            s.access_token == session.access_token && s.cloud_base == session.cloud_base
+        })
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<CloudSession> {
         self.session.lock().unwrap().clone()
     }
 }
@@ -250,7 +256,7 @@ pub(crate) async fn drain_cycle(
 
 // ── The loop ────────────────────────────────────────────────────────────────
 
-fn now_epoch_s() -> i64 {
+pub(crate) fn now_epoch_s() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -291,6 +297,9 @@ async fn tick(
     last_status: &mut String,
 ) -> bool {
     let Some(session) = state.snapshot() else {
+        // If initial IPC delivery failed, a signed-in webview can repair it.
+        // Signed-out windows have no listener and remain signed out.
+        emit_to_main(app, "savi://cloud-token-stale");
         // Signed out (or the webview hasn't restored a session yet). Still
         // count what's waiting, so a pre-sign-in backlog is visible in the
         // tray instead of discoverable only by API archaeology.
@@ -327,6 +336,9 @@ async fn tick(
 
     let mut total = 0usize;
     loop {
+        if !state.matches(&session) {
+            return false;
+        }
         match drain_cycle(
             client,
             daemon_base,
@@ -650,10 +662,7 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(
-                err,
-                 DrainError::Other(ref m) if m.contains("push failed")
-            ),
+            matches!(err, DrainError::Other(ref m) if m.contains("push failed")),
             "{err:?}"
         );
         assert!(

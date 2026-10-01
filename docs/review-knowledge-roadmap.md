@@ -14,10 +14,10 @@ automatic ingestion, failure visibility and the newly observed sync prerequisite
 Savi owns a dynamic knowledge database, seeded once from frozen Anki evidence and
 explicit confirmations. Anki is not an ongoing authority. A deliberate subtitle
 hover identifies interest in that sentence. Savi checks contextual vocabulary
-against current knowledge and adds eligible uncovered targets, with source
-sentence and audio context. If everything is covered, it adds nothing. Missing
-knowledge records mean uncovered, not proof of ignorance; the hover supplies the
-interest signal. Background preparation alone does not admit practice.
+against recorded knowledge and inferred familiarity, then admits likely useful
+learning targets with source sentence and available audio context. If everything
+is covered or likely familiar, it adds nothing. A missing record alone does not
+justify admission. Background preparation alone does not admit practice. The inference policy is implemented in the draft; learner calibration remains unverified.
 
 Conjugations such as 食べる and 食べない share a lexical identity. Auxiliary endings
 such as ました do not create arbitrary vocabulary targets. Compounds such as 食べ物
@@ -26,6 +26,115 @@ the confirmed meaning scope without merging unrelated senses. Marking something
 known must affect every relevant Savi surface and future decision. Listening
 difficulty remains separate from meaning knowledge.
 
+## Consolidated implementation plan
+
+This is the September 30 build order, incorporating the learner-model decision
+after the Brainbase pilot. The component table below records the existing draft;
+this planning update does not constitute a new code or release verification.
+
+### 1. Restore trustworthy sync
+
+Diagnose the observed authorization error, token refresh and native-shell session
+handoff. Preserve queued encounters and engagement. Recover with idempotent upload
+and acknowledgment; verify both server acceptance and local outbox drain. Test
+offline use, expired sessions and restart without interrupting capture. Transcript
+consent remains separate from ordinary event authentication.
+
+### 2. Complete the shared knowledge service
+
+Import the prepared baseline once with provenance, an import ID and deduplication.
+Keep confirmations, prior-study evidence and inferred familiarity distinguishable.
+Savi owns subsequent updates; there is no recurring Anki dependency. Maintain
+append-only learner actions, a current projection and an account revision. Known
+and Learn this actions affect every relevant selector, list and device, with undo.
+A new explicit learning request can override an earlier confirmation. Map legacy
+cards without losing ratings, schedules, source context or listening goals; hold
+ambiguous mappings for inspection.
+
+### 3. Improve Japanese identity and meaning coverage
+
+Normalize inflections and spelling variants; exclude auxiliaries, caption noise
+and speaker labels from vocabulary admission. Preserve compounds and idioms.
+Honor explicitly confirmed families such as つなぐ / つながる without merging all
+related verb pairs. Define compatibility across dictionary upgrades. Cover ordinary
+overlapping meanings such as the pilot's uses of 立派: different dictionary glosses
+alone cannot justify another review. Require contextual evidence for a genuinely
+different learning target.
+
+### 4. Add the learner model and hybrid admission policy
+
+Estimate missing-record familiarity using demonstrated vocabulary, prior study,
+meaning-review outcomes and contextual meaning. Frequency data is optional and
+must not exclude unfamiliar vocabulary because it is rare.
+Level is a prior, not proof that every easier word is known. Passive exposure is
+weak evidence; absence of hovering is not mastery. Store predictions separately
+from observations, with reasons, input knowledge revision and model/policy version.
+Never turn a prediction or skipped review into evidence of a correct answer.
+AI confidence is not a calibrated probability; evaluate against learner judgments
+before selecting admission thresholds. Assess utility separately from familiarity.
+
+| Evidence and intent | Admission behavior |
+|---|---|
+| Explicitly known in the covered meaning | Suppress matching automatic meaning review. |
+| Strong study or successful meaning evidence | Usually suppress; retain provenance and allow correction. |
+| Missing record but likely familiar | Skip automatic review; keep a reversible inferred status. |
+| Insufficient evidence either way | Defer automatic admission; offer occasional optional checks. |
+| Likely unfamiliar, useful and in a deliberately hovered sentence | Admit within deduplication and daily limits. |
+| Explicit Learn this action | Schedule requested practice regardless of frequency or inferred level. |
+
+Start conservatively with a smaller relevant queue. Leave skipped words selectable
+for learning. Offer small optional calibration batches, including skipped words
+to detect false familiarity, rather than a mandatory exhaustive vocabulary test.
+Tune using both unnecessary reviews and missed useful words. Confirmed meaning
+knowledge does not automatically suppress a distinct listening exercise.
+
+### 5. Prepare content automatically
+
+Register captures, imports and completed transcriptions at ingestion, using the
+native durable outbox or a cloud transaction. Reconcile filesystem/outbox gaps.
+Analyze available text in bounded background batches with dialogue context, source
+revisions and captured audio ranges. Preloaded subtitles do not imply watched time.
+Separate reusable linguistic analysis from per-user familiarity estimates; a
+knowledge correction should not require reanalyzing every sentence. Invalidate
+affected estimates and caches by revision, and recheck current evidence at admission.
+Hovers use prepared data and indexed lookups, with priority work for uncached lines.
+Playback remains responsive; unfinished analysis must not publish guessed targets.
+Reuse PostgreSQL jobs with leases, bounded concurrency, idempotency, provider-wide
+budgets and reserved hover capacity. A vector database is not required.
+
+### 6. Enforce provider contracts and show failures
+
+Accept only validated structured results with allowed identities and source quotes.
+Use supported schema output or bounded format repair followed by full validation.
+Structural validity and semantic correctness need separate checks. Selectively
+verify uncertain coverage in fresh context; invalid results must not create cards.
+Compare direct providers and Brainbase on the same cases for accuracy, latency and
+final attributable cost. Brainbase adoption is conditional, not a prerequisite.
+If selected, implement asynchronous submit/status/result/cancel, durable remote IDs
+and timeout reconciliation before resubmission. Fix fallback billing and test the
+actual output allowance. Show content-wide sync, queue, processing, partial, ready
+and needs-attention states. Distinguish an empty useful result from failure or a
+daily cap. Retry transient errors with bounded backoff; surface auth/billing errors
+and stalled workers without blind repeated retries.
+
+### 7. Evaluate and release in stages
+
+Build a representative evaluation set: common missing-record words, ordinary sense
+overlap, inflections, compounds, confirmed families, idioms, noise and genuinely
+unfamiliar vocabulary. Keep private learner evidence out of public fixtures. Compare
+the hybrid policy with the missing-record rule on held-out learner judgments.
+Measure false admissions, false familiarity, deferrals, global update latency,
+preparation latency and final cost per episode. Set numerical release targets from
+measurements, not invented confidence percentages. Run proposed admissions without
+publishing first. Test restart, duplicates, stale revisions, concurrent Known
+actions, provider outages and malformed output. Verify desktop and physical-phone
+flows, audio context and legitimate empty reviews. Provide a kill switch that
+pauses admission without deleting knowledge or learning history.
+
+Release through a user-merged PR and the repository workflow. Verify deployment,
+schema migration, one-time import, historical reconciliation and feature enablement
+as separate operations. Previews share production data.
+
 ## Component breakdown
 
 | Component | Required behavior | Verified draft status / remaining gap |
@@ -33,13 +142,14 @@ difficulty remains separate from meaning knowledge.
 | One-time vocabulary baseline | Preserve source provenance and explicit confirmations | Private payload prepared: **1,438 records = 26 word/expression confirmations + 1 explicit family confirmation + 1,411 established prior-study records**. These are not 1,438 personally confirmed distinct words. Not imported into production. |
 | Japanese identification | Resolve forms, compounds and contextual senses | Lindera/IPADIC and JMdict candidates, source validation and auxiliary filtering implemented. Unsupported slang and ambiguity can defer. Dictionary upgrade identity compatibility remains a release concern. |
 | AI interpretation | Choose only supplied identities and supported source quotes | Constrained output plus server validation implemented. A second assessment handles potential re-teaching conflicts; it uses the same provider chain, not necessarily a different model. |
-| Durable processing | Resume after restarts and prioritize actual hovers | PostgreSQL jobs, leases, fencing, bounded retries and hover priority implemented. Worker currently processes one job at a time per instance. |
-| Automatic content ingestion | Prepare new content without opening it | **Missing.** Current triggers run when an episode/player or Review library is opened. Requests submit up to 100 lines, but this is not 100-line AI inference. |
-| Knowledge-aware admission | Check current knowledge immediately before publication; prevent duplicates | Implemented for the new review path, including daily admission caps and late knowledge changes. |
-| Global known-word propagation | Update every relevant screen, device and selector | New Review path writes authoritative coverage and removes matching practice. App-wide consumers and revision-based cache invalidation are not yet unified. |
-| Failure visibility | Explain each episode's progress, failures and legitimate empty result | Only a summary of the latest 100 jobs and a retry action in Review preferences exist. Content-wide aggregate status, proactive failure surfacing and operational alerts are missing. |
-| Historical review migration | Reconcile old targets without losing schedules/actions | Not implemented. Existing legacy cards do not all have canonical learning-point IDs. |
-| Cross-source coverage | Use the same pipeline for captures, imported text and finished transcriptions | Capture-specific preparation is implemented. Source adapters and newer reader integration remain work. |
+| Learner model | Estimate missing-record familiarity without inventing confirmed mastery | Draft distinguishes inferred familiar, uncertain and unfamiliar, stores rationales with analysis, and supplies a bounded learner-evidence sample. Predictions never become confirmed knowledge. Real learner calibration remains pending. |
+| Durable processing | Resume after restarts and prioritize actual hovers | PostgreSQL jobs, leases, fencing, bounded retries and hover priority implemented. Three preparation lanes and one hover-reserved lane now share a PostgreSQL-enforced global four-job bound. |
+| Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Cloud-only ingestion and content-revision fencing remain gaps. Requests contain at most 100 lines, not 100-line AI inference. |
+| Knowledge-aware admission | Check current evidence and familiarity immediately before publication; prevent duplicates | Current coverage checks, hybrid familiarity, daily limits, explicit Learn override, and cross-cue point deduplication implemented. Optional candidates are selectable in Review. |
+| Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline is not yet projected into every older selector. |
+| Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and operator alerting still need stronger persistent surfacing. |
+| Historical review migration | Reconcile old targets without losing schedules/actions | Explicit reconciliation queues legacy cues and holds scheduled legacy cards as candidates, retaining their grades. Exact single-word matches gain canonical IDs; ambiguous mixed targets remain available for inspection. No production migration has run. |
+| Cross-source coverage | Use the same pipeline for captures, imported text and finished transcriptions | Daemon-library sidecars share native preparation. Cloud-only sources and the newer reader integration require their own arrival hooks. |
 | Release and verification | Real-content evaluation, failure testing and phone QA before cutover | Local regression/smoke tests recorded below. PR #79 is draft/unmerged; the new backend and baseline are not live. |
 
 ## AI providers: checked with live synthetic requests
@@ -197,3 +307,45 @@ coordination; this document does not claim those hooks exist on this draft's
 base. An external Claude CLI architecture critique was attempted but timed out;
 independent critique is unavailable, not passed. No backend deployment, production
 baseline import or production database mutation was performed for this research.
+
+## September 30 implementation continuation
+
+This is still a draft, not an assertion that every rollout acceptance check passed.
+The code now adds native library reconciliation, hybrid familiarity admission,
+explicit Learn and Undo known controls, atomic shared-word events, knowledge
+revision 0027, full queue counts/retry, safe historical identity linking, and an
+optional Brainbase managed-thread adapter. The adapter persists create intent and
+thread receipts under a fenced lease, stops on uncertain submission, polls without
+spending the retry budget, and permits at most ten retained starts/account/hour.
+It remains disabled unless explicitly configured. API credentials were not found
+in the inspected environment files; the browser login is not API authentication.
+
+The native reconciler deliberately uses saved sidecars as its retry source. It is
+not the proposed daemon SQLite content outbox. Drive reclamation now waits for
+preparation acknowledgment (or an explicit disabled preference); offline requests
+retain verified local files and show a waiting message. Manual file deletion can
+still remove the retry source. Cached summaries avoid repeated reads/uploads; successful
+cloud acceptance is recorded in process memory and safely replayed after restart.
+Full transcript manifests, deletion/revision fencing and proactive service-health
+alerts are not finished by this slice. Keep those release requirements visible.
+
+Independent Claude critique was attempted again with read-only tools but exceeded
+55 seconds. No independent critique is claimed. Phone QA is pending because ADB
+currently reports no connected device. Live Brainbase API tests remain pending
+an API credential. Production baseline import and rollout remain behind the
+user-controlled PR merge and repository deployment workflow.
+
+
+### Local checks for this continuation
+
+- 23 pipeline tests passed with the PostgreSQL feature enabled against an isolated
+  loopback database, including both PostgreSQL contracts; no production DB writes.
+- 179 cloud library tests, 56 desktop TypeScript tests and 16 native desktop tests
+  passed. Desktop typecheck and frontend production build passed.
+- The shared UI run had 717 passes and one timing failure in ImmersionStudio;
+  that existing test and the preparation tests passed with one worker on rerun.
+- Synthetic browser checks verified Known suppression, compound separation,
+  Undo restoring queue count, and reload persistence. This is not a real-provider
+  accuracy test, an audio acceptance test, or physical-phone verification.
+- Local preparation failures now surface in the desktop status banner, while
+  Drive keeps acknowledged uploads locally until preparation is accepted.

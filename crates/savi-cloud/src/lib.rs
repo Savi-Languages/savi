@@ -137,6 +137,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
+        .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))
         .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
         .route("/v2/watch-review/analysis/{id}", get(review_pipeline::status).post(review_pipeline::retry))
         .route("/v2/watch-review/baseline", put(review_pipeline::bootstrap).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))

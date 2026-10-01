@@ -97,9 +97,9 @@ pub async fn list(
         .await?
         .get("saviSavePausedHovers")
         .is_some_and(|r| r.value == true);
-    let analysis=s.store.review_recent(&user).await?;
+    let analysis = s.store.review_recent(&user).await?;
     Ok(Json(
-        serde_json::json!({"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
+        serde_json::json!({"knowledgeRevision":s.store.review_revision(&user).await?,"contentProgress":s.store.review_progress(&user).await?,"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
     ))
 }
 pub async fn save(
@@ -163,14 +163,14 @@ async fn save_inner(
         if s.store.review_imported(&user).await? {
             // Pausing the new mode must not silently restore the old Anki selector.
             // The existing client outbox retains this hover until processing resumes.
-            return Err(ApiError::bad_request("Savi vocabulary review is paused; enable background review to process hovers"));
+            return Err(ApiError::bad_request(
+                "Savi vocabulary review is paused; enable background review to process hovers",
+            ));
         }
     }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {
-            return Err(ApiError::bad_request(
-                "Invalid or oversized screenshot",
-            ));
+            return Err(ApiError::bad_request("Invalid or oversized screenshot"));
         }
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
@@ -407,6 +407,33 @@ pub struct WatchAction {
     pub at_ms: i64,
 }
 
+/// Explicit knowledge corrections also feed the shared word projection, with
+/// the SAME durable action ID and timestamp. Store writes both atomically.
+pub fn word_action(
+    item: &WatchItem,
+    action: &WatchAction,
+) -> Option<savi_core::encounter::LearningAction> {
+    if item.learning_kind != "vocabulary" || item.focus.trim().is_empty() {
+        return None;
+    }
+    let lemma = item
+        .learning_point
+        .as_ref()
+        .map(|p| p.term.as_str())
+        .unwrap_or(item.focus.trim());
+    let mut event = match action.action.as_str() {
+        "already_known" => savi_core::encounter::LearningAction::marked_known(&item.lang, lemma),
+        "learn" | "undo_known" => {
+            savi_core::encounter::LearningAction::flagged(&item.lang, lemma, None)
+        }
+        _ => return None,
+    };
+    event.id = action.id.to_string();
+    event.source = Some(format!("watch-review:{}", item.id));
+    event.occurred_at_ms = action.at_ms;
+    event.created_at_ms = action.at_ms;
+    Some(event)
+}
 /// Immutable actions project over the original record. Archive is a visibility
 /// flag so restore preserves both the admission state and retrieval schedule.
 pub fn apply_action(
@@ -429,6 +456,25 @@ pub fn apply_action(
         "bookmark" | "candidate" => {
             item.state = action.action.clone();
             item.dismissed = false;
+        }
+        "undo_known" => {
+            if item.feedback.as_deref() != Some("already_known") {
+                return Err("Only a known confirmation can be undone");
+            }
+            item.feedback = None;
+            item.state = if item.admitted_at_ms.is_some() {
+                "scheduled"
+            } else {
+                "candidate"
+            }
+            .into();
+        }
+        "learn" => {
+            item.feedback = None;
+            item.dismissed = false;
+            item.state = "scheduled".into();
+            item.due_at_ms = action.at_ms;
+            item.admitted_at_ms = Some(action.at_ms);
         }
         "admit" => {
             if item.state != "scheduled" {
@@ -506,11 +552,7 @@ pub fn check_admission(
         .iter()
         .any(|i| i.id == action.item_id && i.kind == "discovery");
     if action.action != "admit"
-        && !(discovery
-            && matches!(
-                action.action.as_str(),
-                "episode_good" | "episode_again"
-            ))
+        && !(discovery && matches!(action.action.as_str(), "episode_good" | "episode_again"))
     {
         return Ok(());
     }
@@ -555,18 +597,15 @@ pub fn check_admission(
         .filter(|a| {
             (a.action == "admit"
                 || (discovery
-                    && matches!(
-                        a.action.as_str(),
-                        "episode_good" | "episode_again"
-                    )
-                    && items.iter().any(|i| {
-                        i.id == a.item_id && i.admitted_at_ms == Some(a.at_ms)
-                    })))
+                    && matches!(a.action.as_str(), "episode_good" | "episode_again")
+                    && items
+                        .iter()
+                        .any(|i| i.id == a.item_id && i.admitted_at_ms == Some(a.at_ms))))
                 && a.at_ms >= start
                 && a.at_ms < start + 86_400_000
-                && items.iter().any(|i| {
-                    i.id == a.item_id && (i.kind == "discovery") == discovery
-                })
+                && items
+                    .iter()
+                    .any(|i| i.id == a.item_id && (i.kind == "discovery") == discovery)
         })
         .count();
     // Discovery candidates cannot bypass their automatic allowance through an
@@ -574,13 +613,9 @@ pub fn check_admission(
     let limit = if discovery { 10 } else { daily_limit.min(20) };
     if admissions >= limit {
         return Err(if discovery {
-            "Today's 10 extra discoveries are already admitted (resets at \
-             00:00 \
-                 UTC)."
+            "Today's 10 extra discoveries are already admitted (resets at 00:00 UTC)."
         } else {
-            "Daily hover admission limit reached. This moment remains saved \
-             for \
-                 later (resets at 00:00 UTC)."
+            "Daily hover admission limit reached. This moment remains saved for later (resets at 00:00 UTC)."
         });
     }
     Ok(())
@@ -612,6 +647,8 @@ pub async fn rate(
             | "bookmark"
             | "candidate"
             | "admit"
+            | "learn"
+            | "undo_known"
             | "listening"
             | "already_known"
             | "too_hard"
@@ -670,27 +707,9 @@ pub async fn rate(
         )
         .await
         .map_err(|e| ApiError::new(StatusCode::CONFLICT, e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-        })?;
-    if rating == "already_known" && !item.focus.trim().is_empty() {
-        // Same intent ID on retries. A failed event write can be repaired by
-        // retrying the rating without double-grading or duplicating knowledge.
-        let mut action = savi_core::encounter::LearningAction::marked_known(
-            &item.lang,
-            item.focus.trim(),
-        );
-        action.id = b.action_id.to_string();
-        action.source = Some(format!("watch-review:{}", item.id));
-        crate::routes::ingest(
-            &s,
-            &user,
-            savi_core::sync::EventBatch {
-                actions: vec![action],
-                ..Default::default()
-            },
-        )
-        .await?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+    if matches!(rating.as_str(), "already_known" | "learn" | "undo_known") {
+        s.deck_cache.invalidate_user(&user);
     }
     Ok(Json(item))
 }
@@ -711,9 +730,7 @@ fn valid_screenshot(image: &str) -> bool {
     image
         .strip_prefix("data:image/jpeg;base64,")
         .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
-        .is_some_and(|b| {
-            b.starts_with(&[0xff, 0xd8, 0xff]) && b.ends_with(&[0xff, 0xd9])
-        })
+        .is_some_and(|b| b.starts_with(&[0xff, 0xd8, 0xff]) && b.ends_with(&[0xff, 0xd9]))
 }
 pub async fn screenshot(
     State(s): State<Arc<AppState>>,
@@ -726,23 +743,14 @@ pub async fn screenshot(
         .await?
         .into_iter()
         .find(|i| i.id == id)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-        })?;
-    let image = if item.text_timing == "untimed" {
-        None
-    } else {
-        s.store
-            .watch_context_get(
-                &user,
-                &screenshot_key(
-                    &item.lang,
-                    &item.episode_id,
-                    item.line_start_ms,
-                ),
-            )
-            .await?
-    };
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+    let image = s
+        .store
+        .watch_context_get(
+            &user,
+            &screenshot_key(&item.lang, &item.episode_id, item.line_start_ms),
+        )
+        .await?;
     Ok(Json(
         serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))}),
     ))
@@ -768,9 +776,7 @@ pub async fn add_targets(
         .await?
         .into_iter()
         .find(|i| i.id == id)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-        })?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
     if body.targets.is_empty()
         || body.targets.len() > 8
         || body.targets.iter().any(|t| {
@@ -791,24 +797,19 @@ pub async fn add_targets(
             items.push(parent.clone());
             continue;
         }
-        let key = if parent.text_timing == "untimed" {
-            serde_json::to_vec(&("untimed", &parent.id, focus)).unwrap()
-        } else {
-            serde_json::to_vec(&(
-                &parent.lang,
-                &parent.episode_id,
-                parent.line_start_ms,
-                focus,
-            ))
-            .unwrap()
-        };
+        let key = serde_json::to_vec(&(
+            &parent.lang,
+            &parent.episode_id,
+            parent.line_start_ms,
+            focus,
+        ))
+        .unwrap();
         let mut child = parent.clone();
         child.id = format!("{:x}", Sha256::digest(key));
         child.focus = focus.into();
         child.meaning = String::new();
-        child.reason = "You selected this as another unfamiliar word or \
-             expression in the sentence."
-            .into();
+        child.reason =
+            "You selected this as another unfamiliar word or expression in the sentence.".into();
         child.kind = "learn".into();
         child.state = "scheduled".into();
         child.feedback = None;

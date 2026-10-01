@@ -134,3 +134,64 @@ cap (new hovers evict idle speculative/completed jobs; bulk preparation stays bo
 future dictionary upgrades, and historical exercise migration. Keep the PR draft
 while these rollout decisions and the phone check are outstanding. No production
 baseline import or backend deployment was performed as part of implementation.
+
+## Draft extension: familiarity, correction and provider receipts
+
+Each target now includes `familiarity`: `likely_familiar`, `uncertain`, or
+`likely_unfamiliar`. Missing older values default to `uncertain`. Only the last
+category is eligible for automatic admission; uncertain hovered targets remain
+optional candidates, and inferred-familiar targets remain in analysis evidence.
+Frequency data is optional, not an admission filter. The profile includes at most
+64 vocabulary records plus the total recorded-evidence count, not a certified level.
+
+`POST /v2/watch-review/retry` retries all failed/deferred jobs for the signed-in
+account, including jobs outside recent activity. `POST /v2/watch-review/reconcile`
+queues legacy vocabulary cues and holds previously scheduled unmapped targets as
+candidates; schedules and grades remain preserved. Only exact single targets in
+the same source cue receive an identity link. Mixed targets remain unmodified for
+inspection. Identity linking also records validated baseline-to-point coverage.
+
+`GET /v2/watch-review` includes `knowledgeRevision` and `contentProgress`, an
+aggregate of all stored jobs grouped by episode and status, with counts and earliest
+next attempt time. This is not a full content manifest: a missing local transcript
+or an unsynced cue cannot be counted by the cloud. `deferred` means contextual
+ambiguity, distinct from a provider failure. Manual retries remain explicit.
+
+Native desktop reconciliation runs every 30 seconds independently of ordinary
+sync and the hidden webview. It requires the background-review setting, reads
+Japanese library sidecars, and uploads one changed episode per cycle in batches
+of at most 100 lines. Files are the durable retry source; cloud deterministic cue
+IDs make restarted uploads idempotent. Failed uploads retain eligibility. Account
+changes clear the local cache; access-token rotation does not re-upload all files.
+No credentials are written to disk by this path.
+
+### Optional Brainbase provider
+
+Set `SAVI_REVIEW_PROVIDER=brainbase`, `BRAINBASE_API_KEY`, and
+`SAVI_REVIEW_BRAINBASE_AGENT_ID` on the backend only. The agent must have no
+unnecessary tools, memory or external connectors. The adapter uses the documented
+[thread API](https://docs.brainbaselabs.com/api/index), never browser credentials.
+It persists intent before thread creation, then the returned thread ID. Subsequent
+worker claims poll that receipt. A lost create response produces
+`brainbase_submission_unknown` and requires operator reconciliation; retry never
+blindly creates another run. Polling ends after ten minutes. A terminal reply must
+be a single assistant message containing raw schema-valid JSON; source/identity
+validation still runs in Savi. Possible coverage conflicts still require the
+configured direct-provider verification pass, so lack of that verifier defers work.
+Ten retained starts per account/hour is an initial request-count guard, not a
+credit-denominated budget. Receipt-bearing jobs are not speculative-cache victims.
+Live API execution and credit calibration remain unverified; the provider is opt-in.
+
+### Capture handoff and worker capacity
+
+The native desktop loop prepares saved Japanese sidecars without opening Review.
+Before Drive sync reclaims a verified local upload, it separately obtains the
+preparation receipt for each batch. Offline or rejected preparation retains local
+files and reports that vocabulary sync is pending; an explicitly disabled review
+preference permits normal cleanup. Retries and application restarts reuse durable
+job identities. Manual deletion is not a durable content outbox.
+
+The PostgreSQL claim transaction enforces at most four active leases globally,
+with background claims limited to three and the remaining slot reserved for
+interested lines. Multiple service instances share the same bound. User-facing
+progress aggregates all stored jobs, including failures outside the latest 100.

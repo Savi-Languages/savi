@@ -111,10 +111,18 @@ sync; do not silently enable transcript sharing to repair an authentication issu
 
 ## Release order
 
+The consolidated build order and newer hybrid familiarity policy live in the
+[Review roadmap](review-knowledge-roadmap.md#consolidated-implementation-plan).
+Missing baseline records alone no longer qualify a target for automatic admission.
+Predicted familiarity remains separate from user-confirmed knowledge. Brainbase
+evaluation can proceed independently; adoption is not required for the feature.
+
 1. Diagnose and repair authentication/sync while preserving queued capture data.
-2. Complete the provider pilot and decide whether Brainbase merits an adapter.
-3. Deliver content-ready registration and truthful per-content status together.
-4. Finish global known-word propagation and historical mapping.
+2. Complete shared knowledge, global propagation and historical mapping.
+3. Refine Japanese coverage and build the hybrid learner/admission model.
+4. Deliver automatic content registration, validated provider execution and
+   truthful per-content status. Complete comparative provider evaluation before
+   deciding whether Brainbase merits a production adapter.
 5. Run failure/load/real-content evaluations and physical-phone QA.
 6. User merges reviewed PRs; repository workflow releases the backend. Review
    schema migration, one-time baseline import, historical reconciliation and
@@ -171,3 +179,40 @@ drop-in production fallback. Next experiments should compare direct input with
 file-driven runs, enforce the output contract, and test the revised coverage
 policy before increasing workload. No live Savi reviews or knowledge records were
 created by the pilot.
+
+## Revised pilot result
+
+The September 30 retest used a fresh task with the original eight cues plus four
+explicitly synthetic controls. It supplied the existing confirmation examples as
+a learner profile, separated inferred familiarity from recorded coverage, and
+allowed ordinary overlapping meanings to share coverage. Inline input and compact
+candidate/evidence indices replaced attachment reading and model-copied objects.
+A local resolver restored exact dictionary objects for backend validation.
+
+All 12 cases passed strict raw-JSON and local policy validation, then the existing
+Rust lexical validator. Fifteen targeted regression/control assertions passed.
+The boundary also rejected eight deliberately malformed/inconsistent responses.
+An additional same-conversation cue-164 follow-up returned raw JSON and retained
+coverage, reproducing and passing the earlier formatting-failure scenario. It is
+not independent verification or proof of provider-enforced schema reliability.
+
+The model inferred ordinary common expressions as familiar without fabricated
+knowledge IDs and covered the overlapping ordinary evaluation meaning previously
+split too narrowly. Explicit synthetic Learn/Known actions overrode inference;
+the no-hover control generated no proposals. For eight original cues under
+simulated deliberate hover, it skipped 18 target occurrences, deferred one and
+proposed five. Those proposals are not learner-confirmed vocabulary gaps.
+
+First pass completed in 2m18s with zero tool calls, versus the earlier observed
+3m46s and nine calls. First-token latency was 2m10s, worse than before. Follow-up
+took 33.3s with zero tools. Latest completed-task accounting displayed about 95.2
+credits for both turns; reporting can settle later. The earlier pilot now displays
+about 131.3 credits, superseding its provisional 107.1 reading. Changes in input,
+output format and case count prevent attributing speed or cost differences to one
+change. Task duration includes idle gaps; do not use it as total inference time.
+
+This remains a local pilot. Savi does not yet consume the new familiarity/admission
+fields, and the production sync prerequisite is unchanged. Next evaluate both
+proposed and skipped targets on unseen content with learner judgments and grounded
+Japanese frequency data. Model-generated difficulty labels alone cannot establish
+mastery or its absence. Preserve private inputs and results outside public fixtures.

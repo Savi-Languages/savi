@@ -1,4 +1,5 @@
 mod cloud_sync;
+mod review_preparation;
 
 use std::path::PathBuf;
 
@@ -708,6 +709,7 @@ pub fn run() {
             let sync_state =
                 std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
+            review_preparation::spawn(app.handle().clone(), daemon_base.clone(), daemon_token.clone(), sync_state.clone());
             cloud_sync::spawn_loop(
                 app.handle().clone(),
                 daemon_base,

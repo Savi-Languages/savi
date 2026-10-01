@@ -52,10 +52,4 @@ export { default as LoginForm } from "./auth/LoginForm";
 export { useSession } from "./auth/useSession";
 export type { Session, SupabaseClient } from "./auth/client";
 
-// Netflix import, for the web QA page (apps/web/qa/review.tsx), which renders
-// these two in isolation at phone width. Exported rather than reached for by
-// relative path: `../../../packages/ui/src/views/…` does not fit 80 columns
-// and cannot be wrapped, since an import specifier takes no continuation.
-export { default as NetflixImportSection } from "./views/NetflixImportSection";
-export { default as NetflixImportPreview } from "./views/NetflixImportPreview";
-export type { NetflixPreviewRow } from "./lib/netflixPreview";
+export { prepareEpisodeVocabulary } from "./lib/reviewPreparation";
