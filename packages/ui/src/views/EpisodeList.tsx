@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useAppLang } from "../lib/appLang";
+import { retireEpisodeVocabulary } from "../lib/reviewPreparation";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
@@ -645,16 +646,24 @@ function DeleteEpisodeButton({
         setBusy(true);
         void (async () => {
           try {
-            const owner = accountSubject(cloudApi.token);
-            await deleteLibraryEpisode(episode, driveCopy, {
-              daemon: api,
-              drive,
-              downloads: nativeEpisodeDownloads(),
-              check: () => {
-                if (accountSubject(cloudApi.token) !== owner)
-                  throw Error("Account changed during deletion");
-              },
-            });
+            await retireEpisodeVocabulary(episode);
+            // Local first. If the Drive half then fails, the episode is still
+            // listed (from the cloud) and can be retried — whereas trashing
+            // the cloud copy first and failing locally would let the sync loop
+            // re-upload it, and the delete would silently undo itself.
+            if (episode.source === "daemon") {
+              await api.deleteEpisode(episode.id);
+            }
+            if (driveCopy) {
+              const { failed } = await trashDriveEpisode(drive, driveCopy);
+              if (failed.length > 0) {
+                throw new Error(
+                  `local copy deleted, but ${failed.length} Drive file${
+                    failed.length === 1 ? "" : "s"
+                  } could not be trashed`,
+                );
+              }
+            }
             onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
           } catch (e: unknown) {
             setBusy(false);

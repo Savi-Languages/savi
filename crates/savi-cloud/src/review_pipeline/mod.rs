@@ -1,6 +1,7 @@
 //! Durable, account-scoped preparation. Analysis never changes learner knowledge.
 //! Prepared targets are dictionary-bound; admission rechecks authoritative coverage.
 pub mod brainbase;
+pub mod content;
 pub(crate) mod projection;
 use crate::{
     ai::{self, ChatMessage},
@@ -491,6 +492,9 @@ pub async fn interest(s: Arc<AppState>, user: String, line: SaveItem) -> ApiResu
     s.store.review_enqueue(job).await?;
     let items = s.store.review_publish(&user, &id, now_ms()).await?;
     let current = s.store.review_job(&user, &id).await?;
+    if current.as_ref().is_some_and(|j| j.status=="superseded") {
+        return Ok(Json(json!({"decision":"skipped","analysisId":id,"items":[],"reason":"source_changed"})));
+    }
     Ok(Json(
         json!({"decision":if !items.is_empty(){"saved"}else if current.as_ref().is_some_and(|j|j.status=="complete"){"skipped"}else{"pending"},"analysisId":id,"items":items}),
     ))
@@ -498,6 +502,8 @@ pub async fn interest(s: Arc<AppState>, user: String, line: SaveItem) -> ApiResu
 #[derive(Deserialize)]
 pub struct Prepare {
     pub lines: Vec<SaveItem>,
+    #[serde(default)]
+    pub staged: bool,
 }
 pub async fn prepare(
     State(s): State<Arc<AppState>>,
@@ -514,11 +520,12 @@ pub async fn prepare(
     }
     let mut ids = vec![];
     for line in b.lines {
-        let j = Job::new(&user, line, false);
+        let mut j = Job::new(&user, line, false);
+        if b.staged { j.status = "staged".into(); }
         ids.push(j.id.clone());
         s.store.review_enqueue(j).await?;
     }
-    Ok(Json(json!({"analysisIds":ids,"status":"queued"})))
+    Ok(Json(json!({"analysisIds":ids,"status":if b.staged {"staged"} else {"queued"},"contentVersioning":1})))
 }
 pub async fn status(
     State(s): State<Arc<AppState>>,

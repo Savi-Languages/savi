@@ -65,7 +65,27 @@ fn account_namespace(token: &str) -> Option<String> {
         claims["sub"].as_str()?
     ))
 }
-pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState>) {
+fn persist_revisions(
+    path: &std::path::Path,
+    revisions: &HashMap<String, i64>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let temporary = path.with_extension("tmp");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(&serde_json::to_vec(revisions)?)?;
+    file.sync_all()?;
+    std::fs::rename(temporary, path)
+}
+pub fn spawn(
+    app: AppHandle,
+    daemon: String,
+    token: String,
+    state: Arc<SyncState>,
+    cursor_file: std::path::PathBuf,
+) {
     // Tauri setup runs outside Tokio; use the host runtime just like cloud sync.
     tauri::async_runtime::spawn(async move {
         // Independent timeout and task: review preparation cannot stall event sync.
@@ -76,6 +96,12 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
             return;
         };
         let mut accepted: HashMap<(String, String), (u64, u64)> = HashMap::new();
+        // Revision cursors contain account/source metadata only, never tokens or
+        // transcript text. Persist before considering the source fully synced.
+        let mut revisions: HashMap<String, i64> = std::fs::read(&cursor_file)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
         let mut cursor = 0usize;
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;
@@ -93,7 +119,10 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
             )
             .await
             else {
-                let _ = app.emit("savi://review-preparation", json!({"status":"waiting_to_sync"}));
+                let _ = app.emit(
+                    "savi://review-preparation",
+                    json!({"status":"waiting_to_sync"}),
+                );
                 continue;
             };
             if settings["settings"]["saviBackgroundReview"]["value"] != true {
@@ -143,7 +172,10 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
                 segments.pop_if_empty().push(id);
             }
             let Ok(sidecar) = get(&client, url.to_string(), &token).await else {
-                let _ = app.emit("savi://review-preparation", json!({"status":"waiting_to_sync"}));
+                let _ = app.emit(
+                    "savi://review-preparation",
+                    json!({"status":"waiting_to_sync"}),
+                );
                 continue;
             };
             let lines = cue_batch(episode, &sidecar);
@@ -154,6 +186,12 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
                 continue;
             }
             let mut ok = true;
+            let episode_id = episode["captureId"].as_str().unwrap_or(id);
+            let source_id = format!("captured:{episode_id}");
+            let revision_key =
+                serde_json::to_string(&(&session.cloud_base, &account, &source_id)).unwrap();
+            let expected = revisions.get(&revision_key).copied().unwrap_or(0);
+            let mut ids = Vec::<String>::new();
             for batch in lines.chunks(100) {
                 if !state.matches(&session) {
                     ok = false;
@@ -163,13 +201,53 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
                     .post(format!("{}/v2/watch-review/prepare", session.cloud_base))
                     .bearer_auth(&session.access_token)
                     .header("content-type", "application/json")
-                    .body(json!({"lines":batch}).to_string())
+                    .body(json!({"lines":batch,"staged":true}).to_string())
                     .send()
                     .await;
-                if !response.is_ok_and(|r| r.status().is_success()) {
+                let receipt = match response {
+                    Ok(r) if r.status().is_success() => r.text().await.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
+                    _ => None,
+                };
+                let acknowledged = receipt
+                    .as_ref()
+                    .filter(|r| r["contentVersioning"] == 1 && r["status"] == "staged")
+                    .and_then(|r| r["analysisIds"].as_array())
+                    .filter(|v| v.len() == batch.len() && v.iter().all(|id| id.as_str().is_some()));
+                let Some(acknowledged) = acknowledged else {
                     ok = false;
                     break;
+                };
+                ids.extend(
+                    acknowledged
+                        .iter()
+                        .map(|id| id.as_str().unwrap().to_owned()),
+                );
+            }
+            ids.sort();
+            ids.dedup();
+            if ok && state.matches(&session) {
+                let response = client.put(format!("{}/v2/watch-review/content",session.cloud_base))
+                    .bearer_auth(&session.access_token).header("content-type","application/json")
+                    .body(json!({"sourceId":source_id,"episodeId":episode_id,"expectedRevision":expected,"analysisIds":ids}).to_string())
+                    .send().await;
+                let receipt = match response {
+                    Ok(r) if r.status().is_success() => r.text().await.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
+                    _ => None,
+                };
+                if let Some(revision) = receipt
+                    .as_ref()
+                    .filter(|r| r["sourceId"] == source_id && r["analysisIds"] == json!(ids))
+                    .and_then(|r| r["revision"].as_i64())
+                    .filter(|v| *v > 0)
+                {
+                    revisions.insert(revision_key, revision);
+                    ok = persist_revisions(&cursor_file, &revisions).is_ok()
+                        && state.matches(&session);
+                } else {
+                    ok = false;
                 }
+            } else {
+                ok = false;
             }
             if ok {
                 accepted.insert(key, (fingerprint(episode), signature));
@@ -185,6 +263,22 @@ pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn revision_cursors_survive_restart_and_replacement_without_losing_another_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("revisions.json");
+        let mut cursors = HashMap::from([
+            ("account-a:source".into(), 1),
+            ("account-b:source".into(), 3),
+        ]);
+        persist_revisions(&path, &cursors).unwrap();
+        cursors.insert("account-a:source".into(), 2);
+        persist_revisions(&path, &cursors).unwrap();
+        let restored: HashMap<String, i64> =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(restored["account-a:source"], 2);
+        assert_eq!(restored["account-b:source"], 3);
+    }
     #[test]
     fn source_timeline_and_context_survive_preparation_without_interest() {
         let e = json!({"id":"show/one","captureId":"netflix_123","lang":"ja","title":"episode"});
