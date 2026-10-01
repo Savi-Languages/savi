@@ -252,6 +252,9 @@ pub async fn analyze(s: Arc<AppState>, job: &Job) -> Result<Analysis, String> {
     let cs = tokio::task::spawn_blocking(move || candidates(&state.analyzers, &text))
         .await
         .map_err(|_| "analysis_failed")?;
+    if cs.is_empty() {
+        return Ok(Analysis {model:"dictionary:no-lexical-targets".into(),..Default::default()});
+    }
     if cs.len() > 500 {
         return Err("sentence_too_complex".into());
     }
@@ -290,11 +293,10 @@ pub async fn analyze(s: Arc<AppState>, job: &Job) -> Result<Analysis, String> {
         let text = brainbase::step(s.clone(), job, input.clone(), PROMPT).await?;
         (text, "brainbase".to_string())
     } else {
-        let ai = s.ai.clone().ok_or("provider_unavailable")?;
+        let ai = s.ai.clone().ok_or("provider_configuration")?;
         let reply = tokio::task::spawn_blocking(move || ai::analyze_review(&ai, &msgs))
             .await
-            .map_err(|_| "provider_failed")?
-            .ok_or("provider_unavailable")?;
+            .map_err(|_| "provider_failed")??;
         (reply.text, reply.model)
     };
     let parsed =
@@ -309,12 +311,11 @@ pub async fn analyze(s: Arc<AppState>, job: &Job) -> Result<Analysis, String> {
                 .any(|k| k.forms.iter().any(|f| t.point.forms.contains(f)))
     });
     if conflict {
-        let ai = s.ai.clone().ok_or("verification_unavailable")?;
+        let ai = s.ai.clone().ok_or("provider_configuration")?;
         let msgs=vec![ChatMessage{role:"system".into(),content:format!("{PROMPT}\nVerification pass: independently check whether any proposed uncovered target is already covered by the supplied meaning/family evidence. Return a complete corrected target list; defer if unresolved.")},ChatMessage{role:"user".into(),content:input.to_string()}];
         let r = tokio::task::spawn_blocking(move || ai::analyze_review(&ai, &msgs))
             .await
-            .map_err(|_| "verification_failed")?
-            .ok_or("verification_unavailable")?;
+            .map_err(|_| "verification_failed")??;
         result = validate(
             serde_json::from_str(r.text.trim()).map_err(|_| "invalid_verification")?,
             &cs,

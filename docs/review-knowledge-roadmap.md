@@ -475,3 +475,25 @@ practice until the replacement validates it; a differently contextualized hover
 cannot revive a deleted cue. Source retirement remains independent of analyzer
 version. In-memory and isolated PostgreSQL contracts cover these cases; all 29
 pipeline tests passed, followed by both strengthened context tests.
+
+### Provider failure handling and native integration
+
+The strong Review chain now distinguishes configuration/auth/billing failures
+from transient transport/rate/server errors. All-permanent failure stops the job
+for operator repair, with route/status codes but no raw provider response; a
+recoverable route keeps bounded retry behavior. Review requests divide the
+remaining deadline among remaining configured routes so the last fallback has
+an allowance. Empty dictionary-bound lexical candidate sets complete locally
+without a billed inference. These changes have synthetic transport/store tests;
+new actual-limit live fallback verification still requires working billing.
+
+The integration checkout additionally removes legacy Anki reads from Reading
+following Savi's one-time import and makes current Savi corrections authoritative.
+Its six Reading API tests and 99 mobile tests pass. This patch depends on the
+newer unmerged Reading/mobile source and is not part of the standalone #79 diff.
+Savi 0.79.0 (`309ae2348dfd`) is installed at `/Applications/Savi.app`; Reading
+and all 18 shows remain available. The same client source was installed over the
+normal Pixel app with `adb install -r`, retaining its data and an APK backup.
+The Pixel is connected but locked; hands-on phone/audio acceptance remains
+unfinished. A separate native QA APK is prepared against a loopback-only synthetic
+backend; it contains no account credentials and cannot reach production.
