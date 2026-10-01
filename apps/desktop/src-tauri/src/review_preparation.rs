@@ -66,7 +66,8 @@ fn account_namespace(token: &str) -> Option<String> {
     ))
 }
 pub fn spawn(app: AppHandle, daemon: String, token: String, state: Arc<SyncState>) {
-    tokio::spawn(async move {
+    // Tauri setup runs outside Tokio; use the host runtime just like cloud sync.
+    tauri::async_runtime::spawn(async move {
         // Independent timeout and task: review preparation cannot stall event sync.
         let Ok(client) = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
