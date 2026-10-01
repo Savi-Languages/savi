@@ -30,7 +30,7 @@ difficulty remains separate from meaning knowledge.
 
 This is the September 30 build order, incorporating the learner-model decision
 after the Brainbase pilot. The component table below records the existing draft;
-this planning update does not constitute a new code or release verification.
+the implementation evidence below distinguishes source changes, installed clients and production rollout.
 
 ### 1. Restore trustworthy sync
 
@@ -146,7 +146,7 @@ as separate operations. Previews share production data.
 | Durable processing | Resume after restarts and prioritize actual hovers | PostgreSQL jobs, leases, fencing, bounded retries and hover priority implemented. Three preparation lanes and one hover-reserved lane now share a PostgreSQL-enforced global four-job bound. |
 | Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Versioned source manifests now stage complete snapshots before activation, reject stale replacements and fence retired workers. Cloud-only ingestion remains a separate source-hook gap. Requests contain at most 100 lines, not 100-line AI inference. |
 | Knowledge-aware admission | Check current evidence and familiarity immediately before publication; prevent duplicates | Current coverage checks, hybrid familiarity, daily limits, explicit Learn override, and cross-cue point deduplication implemented. Optional candidates are selectable in Review. |
-| Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline now overlays cloud word buckets, glosses, target selection and legacy comprehension queues; current word-level taps feed Review back through the same evidence. The overlay is revision-cached, isolated from persisted study history, and checked across server instances. Offline-only daemon reads and the newer reader dependency still require integration verification. |
+| Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline now overlays cloud word buckets, glosses, target selection and legacy comprehension queues; current word-level taps feed Review back through the same evidence. The overlay is revision-cached, isolated from persisted study history, and checked across server instances. The newer Reading integration now ignores recurring Anki snapshots after import and honors current Savi corrections (six API tests pass in the integration checkout). Offline-only daemon projection convergence remains unfinished. |
 | Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and a shared worker heartbeat now surface service outages separately from job failures. A content-free uptime endpoint and deployment smoke check are implemented; production monitor creation and notification-channel verification remain release steps. |
 | Historical review migration | Reconcile old targets without losing schedules/actions | Explicit reconciliation queues legacy cues and holds scheduled legacy cards as candidates, retaining their grades. Exact single-word matches gain canonical IDs; ambiguous mixed targets remain available for inspection. No production migration has run. |
 | Cross-source coverage | Use the same pipeline for captures, imported text and finished transcriptions | Daemon-library sidecars share native preparation. Cloud-only sources and the newer reader integration require their own arrival hooks. |
@@ -170,8 +170,9 @@ are credential/route checks, not full production-budget or accuracy tests. Do
 not count the two billing-blocked routes as operational fallback capacity.
 Restore billing and test each route at the actual configured allowance and with
 representative outputs. Do not shrink the allowance solely to make a health
-probe pass. The chain also shares an 80-second overall deadline, so two slow
-earlier providers can leave no time for the third; test and revise that budget.
+probe pass. The chain shares an 80-second overall deadline. The implementation now allocates
+the remaining time among remaining routes; synthetic tests pass, but actual-limit
+fallback verification still requires restored billing.
 
 ## Next implementation slice: content arrival to visible readiness
 
@@ -522,3 +523,47 @@ created before initial source registration. Tombstones also reject a delayed,
 previously unseen cue. Cache eviction cannot remove jobs referenced by a source
 manifest. Memory and PostgreSQL contracts exercise these cases; the complete
 pipeline suite now contains 34 tests.
+
+
+### Verified handoff — September 30, 2026, 10 p.m. PDT
+
+Draft [PR #79](https://github.com/Savi-Languages/savi/pull/79) contains the captured-
+episode pipeline through source commit `0580e347a`. It is open and unmerged;
+GitHub reported no completed PR checks at this handoff. No production backend
+release, baseline import, historical reconciliation or feature activation ran.
+
+The final isolated PostgreSQL run passed all **34 pipeline tests**, including
+seven database contracts, on a newly migrated local database. The final API and
+legacy-selection run passed **84 API, 22 watch-review and seven watch-selection
+tests**. Earlier broad cloud/UI results remain recorded above and are not claimed
+as reruns at this final source revision. The latest focused shared Review and
+preparation run passed 30 tests. No synthetic learner mutations used production.
+
+The integration source `c12f41694e06` built successfully for desktop and Android.
+The signed desktop bundle is installed at `/Applications/Savi.app`; its live
+`/v2/info` reports **0.79.0 / c12f41694e06**. Native UI checks confirmed Re-listen's
+18 shows, episode Review loading, and the existing Reading library. This is a
+client compatibility check against the current backend, not end-to-end proof of
+the unreleased pipeline. Opening Review still follows existing production
+preferences, including enabled legacy extra discoveries, until cutover.
+
+The normal Pixel package `com.savilanguages.mobile` was updated in place to
+**0.79.0 / 79000**, last-update time 21:57:42, preserving app data. A separate
+loopback-only synthetic QA package is also installed. The phone remained locked;
+installation is not hands-on acceptance or audio verification. Desktop bundle
+and original Pixel APK backups are retained under `~/.codex/app-backups/`.
+
+Integration-only commits `ced002765` (Reading knowledge authority) and `22df699d3`
+(native QA harness) depend on newer, unmerged Reading/mobile code. They are saved
+on `codex/review-local-app`, not included in standalone #79. The Reading dependency
+PR #72 is still open against `codex/native-mobile`; coordinate those changes
+without claiming that #79 alone lands them.
+
+Remaining engineering: cloud-only/Reading ingestion hooks, offline-only knowledge
+projection convergence, source-cursor conflict recovery/retention UX, dictionary
+identity upgrade policy, and representative learner/cost calibration. Remaining
+external/release checks: live Brainbase API credentials; fallback billing at the
+actual 8,192-token allowance; physical-phone interaction/audio; CI; dependency
+landing; a user-merged PR and repository deployment; verified operator alerts;
+then the one-time baseline and historical migration. Request-start allowances do
+not constitute measured token costs or a dollar spending cap.
