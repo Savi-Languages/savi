@@ -464,3 +464,14 @@ Full isolated pipeline tests and fresh-database migration are recorded at closeo
 Cloud-only upload/reader arrival hooks, offline-only word projections, provider
 calibration and rollout acceptance remain beyond the completed captured-source
 path and must not be described as implemented.
+
+### Context-only source corrections
+
+Analysis identity now includes dialogue context and the audio end boundary. A
+hover resolves the committed cue by account, episode, start and exact text, so its
+shorter context window reuses preparation. Staged edits cannot replace the active
+snapshot. Committing changed context retires earlier analyses and hides their
+practice until the replacement validates it; a differently contextualized hover
+cannot revive a deleted cue. Source retirement remains independent of analyzer
+version. In-memory and isolated PostgreSQL contracts cover these cases; all 29
+pipeline tests passed, followed by both strengthened context tests.

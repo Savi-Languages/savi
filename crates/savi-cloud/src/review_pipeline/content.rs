@@ -72,7 +72,9 @@ pub fn item_source_key(item: &crate::watch_review::WatchItem) -> String {
             &item.lang,
             item.episode_id.replace(':', "_"),
             item.line_start_ms,
+            item.line_end_ms,
             &item.line_text,
+            &item.context,
         ))
         .unwrap(),
     )
@@ -127,8 +129,15 @@ pub fn job_source_key(job: &super::Job) -> String {
             &job.line.lang,
             job.line.episode_id.replace(':', "_"),
             job.line.line_start_ms,
+            job.line.line_end_ms,
             &job.line.line_text,
+            &job.line.context,
         ))
         .unwrap(),
     )
+}
+
+/// Hovers can carry less surrounding text than a prepared source snapshot.
+pub fn cue_key(job: &super::Job) -> String {
+    hash(&serde_json::to_string(&(&job.line.lang, job.line.episode_id.replace(':', "_"), job.line.line_start_ms, &job.line.line_text)).unwrap())
 }
