@@ -500,13 +500,8 @@ pub async fn interest(s: Arc<AppState>, user: String, line: SaveItem) -> ApiResu
     if !valid_line(&line) {
         return Err(ApiError::bad_request("Invalid subtitle line"));
     }
-    let incoming = Job::new(&user, line, true);
-    // Hovers carry different context windows. Prefer the committed source
-    // snapshot, while source edits receive independent, fenced analyses.
-    let mut job = s.store.review_cue_job(&user, &incoming).await?.unwrap_or(incoming);
-    job.interested = true;
-    let id = job.id.clone();
-    s.store.review_enqueue(job).await?;
+    // Resolving the committed cue and promoting interest share the source lock.
+    let id = s.store.review_enqueue(Job::new(&user, line, true)).await?;
     let items = s.store.review_publish(&user, &id, now_ms()).await?;
     let current = s.store.review_job(&user, &id).await?;
     if current.as_ref().is_some_and(|j| j.status=="superseded") {
