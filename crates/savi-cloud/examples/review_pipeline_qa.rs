@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     store
         .put_setting(user, "saviDailyAdmissions", 20.into(), 1)
         .await?;
-    for (n, (text, term)) in [("食べました。", "食べる"), ("食べ物です。", "食べ物")]
+    for (n, (text, term)) in [("食べました。", "食べる"), ("食べ物です。", "食べ物"), ("図書館です。", "図書館")]
         .iter()
         .enumerate()
     {
@@ -48,9 +48,10 @@ async fn main() -> anyhow::Result<()> {
             .find(|c| c.point.forms.iter().any(|f| f == term))
             .unwrap();
         store.review_enqueue(job.clone()).await?;
-        let claim = store.review_claim(100, 1000).await?.unwrap();
+        let claim = store.review_claim(100, 1000, false).await?.unwrap();
         let a = Analysis {
             targets: vec![Target {
+                familiarity: if n == 2 { Familiarity::Uncertain } else { Familiarity::LikelyUnfamiliar },
                 point: c.point.clone(),
                 quote: c.quote.clone(),
                 reason: "Synthetic fixture for review behavior; not an AI accuracy test.".into(),

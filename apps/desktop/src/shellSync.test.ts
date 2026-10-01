@@ -64,3 +64,24 @@ describe("staleTokenHandler", () => {
     expect(refreshSession).toHaveBeenCalledTimes(2);
   });
 });
+
+it("contains refresh exceptions and permits the next recovery attempt", async () => {
+  const refreshSession = vi.fn().mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ data: { session }, error: null });
+  const push = vi.fn(async () => {});
+  expect(await refreshStaleSession({ auth: { refreshSession } }, push)).toBe(false);
+  expect(await refreshStaleSession({ auth: { refreshSession } }, push)).toBe(true);
+});
+
+it("does not report successful delivery when the shell rejects the handoff", async () => {
+  expect(await refreshStaleSession(client({ session }), async () => { throw new Error("IPC failed"); })).toBe(false);
+});
+it("does not reinstate a session after its listener was disposed during refresh", async () => {
+ let finish!: (value:{data:{session:Session};error:null})=>void;
+ const refreshSession=()=>new Promise<{data:{session:Session};error:null}>(resolve=>{finish=resolve;});
+ const push=vi.fn(async()=>{});
+ const handle=staleTokenHandler({auth:{refreshSession}},push);
+ handle();handle.dispose();finish({data:{session},error:null});
+ await new Promise(resolve=>setTimeout(resolve,0));
+ expect(push).not.toHaveBeenCalled();
+});

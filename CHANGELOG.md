@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.77.0 — Knowledge-aware review preparation (draft)
+
+- Prepare saved Japanese transcripts in the native background loop without opening Review.
+- Separate inferred familiarity from confirmed vocabulary; keep uncertain words optional and allow explicit Learn and Undo known.
+- Commit knowledge corrections and shared word events together, preserve historical schedules during identity reconciliation, and report full preparation counts.
+- Add an opt-in Brainbase receipt/polling adapter with fenced recovery and strict output validation. Live API and device acceptance remain gated.
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.

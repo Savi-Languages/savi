@@ -14,19 +14,22 @@ async fn prepare_then_hover_keeps_one_durable_job_and_promotes_interest() {
     let mut hover = j.clone();
     hover.interested = true;
     s.review_enqueue(hover).await.unwrap();
-    let claimed = s.review_claim(100, 1000).await.unwrap().unwrap();
+    let claimed = s.review_claim(100, 1000, false).await.unwrap().unwrap();
     assert!(claimed.interested);
-    assert!(s.review_claim(101, 1000).await.unwrap().is_none());
+    assert!(s.review_claim(101, 1000, false).await.unwrap().is_none());
     assert!(s.review_job("b", &j.id).await.unwrap().is_none());
-    assert_eq!(s.review_claim(1101, 1000).await.unwrap().unwrap().id, j.id);
+    assert_eq!(
+        s.review_claim(1101, 1000, false).await.unwrap().unwrap().id,
+        j.id
+    );
 }
 #[tokio::test]
 async fn expired_worker_cannot_overwrite_new_worker_result() {
     let s = InMemoryStore::default();
     let j = Job::new("a", line("食べました"), true);
     s.review_enqueue(j).await.unwrap();
-    let first = s.review_claim(100, 100).await.unwrap().unwrap();
-    let second = s.review_claim(201, 100).await.unwrap().unwrap();
+    let first = s.review_claim(100, 100, false).await.unwrap().unwrap();
+    let second = s.review_claim(201, 100, false).await.unwrap().unwrap();
     assert!(!s
         .review_finish(&first, Some(Analysis::default()), None, 202)
         .await
@@ -58,6 +61,7 @@ fn ai_cannot_invent_a_point_or_claim_a_missing_seed() {
     let a = savi_core::analyzer::AnalyzerRegistry::new();
     let cs = candidates(&a, "食べました");
     let target = Target {
+        familiarity: savi_cloud::review_pipeline::Familiarity::LikelyUnfamiliar,
         point: cs[0].point.clone(),
         quote: cs[0].quote.clone(),
         reason: "Useful verb in this sentence".into(),
@@ -120,6 +124,7 @@ fn analysis(text: &str) -> Analysis {
         .unwrap();
     Analysis {
         targets: vec![Target {
+            familiarity: savi_cloud::review_pipeline::Familiarity::LikelyUnfamiliar,
             point: c.point.clone(),
             quote: c.quote.clone(),
             reason: "The eating meaning in this sentence".into(),
@@ -132,7 +137,7 @@ async fn publication_contract(s: &dyn Store, user: &str) {
     enable(s, user).await;
     let mut j = Job::new(user, line("食べました"), false);
     s.review_enqueue(j.clone()).await.unwrap();
-    let claim = s.review_claim(1000, 1000).await.unwrap().unwrap();
+    let claim = s.review_claim(1000, 1000, false).await.unwrap().unwrap();
     s.review_finish(&claim, Some(analysis("食べました")), None, 1001)
         .await
         .unwrap();
@@ -169,7 +174,7 @@ async fn publication_contract(s: &dyn Store, user: &str) {
     let later = serde_json::from_value(value).unwrap();
     let later = Job::new(user, later, true);
     s.review_enqueue(later.clone()).await.unwrap();
-    let claim = s.review_claim(1006, 1000).await.unwrap().unwrap();
+    let claim = s.review_claim(1006, 1000, false).await.unwrap().unwrap();
     s.review_finish(&claim, Some(analysis("食べない")), None, 1007)
         .await
         .unwrap();
@@ -195,7 +200,7 @@ async fn a_late_bootstrap_fences_the_running_analysis() {
     let s = InMemoryStore::default();
     let j = Job::new("a", line("食べました"), true);
     s.review_enqueue(j).await.unwrap();
-    let claim = s.review_claim(100, 1000).await.unwrap().unwrap();
+    let claim = s.review_claim(100, 1000, false).await.unwrap().unwrap();
     s.review_import(
         "a",
         vec![Knowledge {
@@ -222,7 +227,7 @@ async fn a_full_daily_budget_preserves_candidate_and_retries_next_day() {
         .unwrap();
     let j = Job::new("a", line("食べました"), true);
     s.review_enqueue(j.clone()).await.unwrap();
-    let claim = s.review_claim(100, 1000).await.unwrap().unwrap();
+    let claim = s.review_claim(100, 1000, false).await.unwrap().unwrap();
     s.review_finish(&claim, Some(analysis("食べました")), None, 101)
         .await
         .unwrap();
@@ -230,8 +235,12 @@ async fn a_full_daily_budget_preserves_candidate_and_retries_next_day() {
         s.review_publish("a", &j.id, 102).await.unwrap()[0].state,
         "candidate"
     );
-    assert!(s.review_claim(103, 1000).await.unwrap().is_none());
-    assert!(s.review_claim(86400000, 1000).await.unwrap().is_some());
+    assert!(s.review_claim(103, 1000, false).await.unwrap().is_none());
+    assert!(s
+        .review_claim(86400000, 1000, false)
+        .await
+        .unwrap()
+        .is_some());
 }
 #[test]
 fn prewarm_and_hover_share_a_cue_even_with_different_context_windows() {
@@ -352,7 +361,7 @@ async fn retries_are_bounded_private_and_explicitly_recoverable() {
     s.review_enqueue(j.clone()).await.unwrap();
     for attempt in 0..5 {
         let now = attempt * 2_000_000;
-        let claim = s.review_claim(now, 1000).await.unwrap().unwrap();
+        let claim = s.review_claim(now, 1000, false).await.unwrap().unwrap();
         s.review_finish(&claim, None, Some("provider_unavailable".into()), now + 1)
             .await
             .unwrap();
@@ -361,10 +370,18 @@ async fn retries_are_bounded_private_and_explicitly_recoverable() {
         s.review_job("a", &j.id).await.unwrap().unwrap().status,
         "failed"
     );
-    assert!(s.review_claim(20_000_000, 1000).await.unwrap().is_none());
+    assert!(s
+        .review_claim(20_000_000, 1000, false)
+        .await
+        .unwrap()
+        .is_none());
     assert!(!s.review_retry("b", &j.id).await.unwrap());
     assert!(s.review_retry("a", &j.id).await.unwrap());
-    let next = s.review_claim(20_000_000, 1000).await.unwrap().unwrap();
+    let next = s
+        .review_claim(20_000_000, 1000, false)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(next.attempts, 1);
     assert!(next.error.is_none());
 }
@@ -383,7 +400,7 @@ async fn prewarming_cannot_crowd_out_a_new_deliberate_hover() {
     hover.interested = true;
     s.review_enqueue(hover.clone()).await.unwrap();
     assert_eq!(
-        s.review_claim(100, 1000).await.unwrap().unwrap().id,
+        s.review_claim(100, 1000, false).await.unwrap().unwrap().id,
         hover.id
     );
     let mut extra = template;
@@ -392,4 +409,337 @@ async fn prewarming_cannot_crowd_out_a_new_deliberate_hover() {
         s.review_enqueue(extra).await.is_err(),
         "speculative work remains bounded"
     );
+}
+
+#[tokio::test]
+async fn familiarity_does_not_turn_missing_evidence_into_automatic_practice() {
+    let s = InMemoryStore::default();
+    enable(&s, "familiarity").await;
+    for (n, decision) in ["likely_familiar", "uncertain", "likely_unfamiliar"]
+        .iter()
+        .enumerate()
+    {
+        let mut l = serde_json::to_value(line("食べました")).unwrap();
+        l["lineStartMs"] = (1000 + n as i64 * 1000).into();
+        l["lineEndMs"] = (2000 + n as i64 * 1000).into();
+        let j = Job::new("familiarity", serde_json::from_value(l).unwrap(), true);
+        s.review_enqueue(j.clone()).await.unwrap();
+        let claim = s.review_claim(100, 1000, false).await.unwrap().unwrap();
+        let mut a = serde_json::to_value(analysis("食べました")).unwrap();
+        a["targets"][0]["familiarity"] = (*decision).into();
+        let a = serde_json::from_value(a).unwrap();
+        s.review_finish(&claim, Some(a), None, 101).await.unwrap();
+        let rows = s.review_publish("familiarity", &j.id, 102).await.unwrap();
+        if *decision == "likely_familiar" {
+            assert!(rows.is_empty());
+        } else {
+            assert_eq!(
+                rows[0].state,
+                if *decision == "uncertain" {
+                    "candidate"
+                } else {
+                    "scheduled"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn unclassified_old_analysis_defaults_to_uncertain() {
+    let mut a = serde_json::to_value(analysis("食べました")).unwrap();
+    a["targets"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("familiarity");
+    let a: Analysis = serde_json::from_value(a).unwrap();
+    assert_eq!(
+        serde_json::to_value(a).unwrap()["targets"][0]["familiarity"],
+        "uncertain"
+    );
+}
+
+#[tokio::test]
+async fn explicit_learning_overrides_known_and_keeps_the_existing_schedule_history() {
+    let s = InMemoryStore::default();
+    let user = "correction";
+    enable(&s, user).await;
+    let j = Job::new(user, line("食べました"), true);
+    let item = item_for(&j, &analysis("食べました").targets[0], 100);
+    s.watch_review_save(user, item.clone()).await.unwrap();
+    for (n, action) in ["admit", "good", "already_known", "learn"]
+        .iter()
+        .enumerate()
+    {
+        s.watch_review_action(
+            user,
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: item.id.clone(),
+                action: (*action).into(),
+                at_ms: 101 + n as i64,
+            },
+            20,
+        )
+        .await
+        .unwrap();
+    }
+    let rows = s.watch_review_list(user).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, "scheduled");
+    assert!(rows[0].feedback.is_none());
+    assert_eq!(rows[0].schedule.unwrap().reviews, 1);
+    let known = s
+        .review_knowledge(user, &item.learning_point.as_ref().unwrap().forms)
+        .await
+        .unwrap();
+    assert!(!is_covered(item.learning_point.as_ref().unwrap(), &known));
+}
+
+#[tokio::test]
+async fn revision_and_undo_are_idempotent_and_account_scoped() {
+    let s = InMemoryStore::default();
+    let j = Job::new("undo", line("食べました"), true);
+    let item = item_for(&j, &analysis("食べました").targets[0], 100);
+    s.watch_review_save("undo", item.clone()).await.unwrap();
+    let action = savi_cloud::watch_review::WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: item.id.clone(),
+        action: "already_known".into(),
+        at_ms: 101,
+    };
+    for _ in 0..2 {
+        s.watch_review_action("undo", action.clone(), 20)
+            .await
+            .unwrap();
+    }
+    assert_eq!(s.review_revision("undo").await.unwrap(), 1);
+    assert_eq!(s.review_revision("other").await.unwrap(), 0);
+    s.watch_review_action(
+        "undo",
+        savi_cloud::watch_review::WatchAction {
+            id: uuid::Uuid::new_v4(),
+            action: "undo_known".into(),
+            at_ms: 102,
+            ..action
+        },
+        20,
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.review_revision("undo").await.unwrap(), 2);
+    let events = s.streams("undo", "ja").await.unwrap();
+    assert_eq!(
+        events.1.len(),
+        2,
+        "knowledge actions and word events commit together without retry duplicates"
+    );
+    assert_eq!(events.1[0].occurred_at_ms, 101);
+    assert_eq!(events.1[1].kind, savi_core::encounter::ActionKind::Flagged);
+    assert_eq!(s.watch_review_list("undo").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn progress_covers_more_than_the_recent_hundred_jobs() {
+    let s = InMemoryStore::default();
+    for n in 0..120 {
+        let mut v = serde_json::to_value(line("食べる")).unwrap();
+        v["lineStartMs"] = (n * 1000).into();
+        v["lineEndMs"] = (n * 1000 + 500).into();
+        s.review_enqueue(Job::new(
+            "progress",
+            serde_json::from_value(v).unwrap(),
+            false,
+        ))
+        .await
+        .unwrap();
+    }
+    assert_eq!(s.review_recent("progress").await.unwrap().len(), 100);
+    assert_eq!(
+        s.review_progress("progress").await.unwrap()[0]["count"],
+        120
+    );
+    assert!(s.review_progress("other").await.unwrap().is_empty());
+}
+
+async fn provider_receipt_contract(s: &dyn Store, user: &str) {
+    let j = Job::new(user, line("食べる"), false);
+    s.review_enqueue(j.clone()).await.unwrap();
+    let first = s.review_claim(100, 1000, false).await.unwrap().unwrap();
+    let intent = brainbase::Run {
+        thread_id: None,
+        started_at_ms: 100,
+    };
+    assert!(s.review_provider_run(&first, intent.clone()).await.unwrap());
+    assert!(
+        !s.review_provider_run(&first, intent.clone()).await.unwrap(),
+        "cannot create the same external run twice"
+    );
+    let receipt = brainbase::Run {
+        thread_id: Some(uuid::Uuid::new_v4().to_string()),
+        ..intent
+    };
+    assert!(s
+        .review_provider_run(&first, receipt.clone())
+        .await
+        .unwrap());
+    s.review_finish(&first, None, Some("provider_pending".into()), 101)
+        .await
+        .unwrap();
+    let stored = s.review_job(user, &j.id).await.unwrap().unwrap();
+    assert_eq!(stored.provider_run.unwrap().thread_id, receipt.thread_id);
+    assert_eq!(
+        stored.attempts, 0,
+        "polling does not spend the failure budget"
+    );
+    let second = s.review_claim(10101, 1000, false).await.unwrap().unwrap();
+    assert!(
+        !s.review_provider_run(&first, receipt).await.unwrap(),
+        "stale worker cannot overwrite handle"
+    );
+    s.review_finish(
+        &second,
+        None,
+        Some("brainbase_submission_unknown".into()),
+        10102,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        s.review_job(user, &j.id).await.unwrap().unwrap().status,
+        "failed"
+    );
+}
+#[tokio::test]
+async fn provider_receipt_survives_polling_and_fences_stale_workers() {
+    provider_receipt_contract(&InMemoryStore::default(), "receipts").await;
+}
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_provider_receipt_contract() {
+    let Ok(url) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else {
+        return;
+    };
+    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let s = savi_cloud::store::PgStore::connect_for_tests(&url)
+        .await
+        .unwrap();
+    s.migrate().await.unwrap();
+    provider_receipt_contract(&s, &format!("receipts-{}", uuid::Uuid::new_v4())).await;
+}
+
+#[tokio::test]
+async fn historical_identity_link_preserves_schedule_and_uses_baseline_coverage() {
+    let s = InMemoryStore::default();
+    let user = "legacy";
+    enable(&s, user).await;
+    s.review_import(
+        user,
+        vec![Knowledge {
+            id: "baseline".into(),
+            forms: vec!["食べる".into()],
+            meaning: "eat".into(),
+            source: "confirmed".into(),
+            points: vec![],
+        }],
+    )
+    .await
+    .unwrap();
+    let j = Job::new(user, line("食べました"), false);
+    let mut old = item_for(&j, &analysis("食べました").targets[0], 100);
+    old.id = "historical-id".into();
+    old.learning_point = None;
+    s.watch_review_save(user, old.clone()).await.unwrap();
+    for (n, action) in ["admit", "good"].iter().enumerate() {
+        s.watch_review_action(
+            user,
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: old.id.clone(),
+                action: (*action).into(),
+                at_ms: 101 + n as i64,
+            },
+            20,
+        )
+        .await
+        .unwrap();
+    }
+    let before = s.watch_review_list(user).await.unwrap()[0].clone();
+    s.review_enqueue(j.clone()).await.unwrap();
+    let claim = s.review_claim(1000, 1000, false).await.unwrap().unwrap();
+    let mut a = analysis("食べました");
+    a.targets[0].covered_by = Some("baseline".into());
+    s.review_finish(&claim, Some(a), None, 1001).await.unwrap();
+    s.review_reconcile(&claim).await.unwrap();
+    assert!(
+        s.watch_review_list(user).await.unwrap().is_empty(),
+        "baseline now covers the linked historical target"
+    );
+    let restored = s
+        .watch_review_action(
+            user,
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: old.id.clone(),
+                action: "learn".into(),
+                at_ms: 1002,
+            },
+            20,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.id, before.id);
+    assert_eq!(
+        restored.schedule.unwrap().reviews,
+        before.schedule.unwrap().reviews
+    );
+    assert_eq!(restored.line_text, before.line_text);
+    assert!(restored.learning_point.is_some());
+}
+
+#[tokio::test]
+async fn background_capacity_reserves_one_global_slot_for_hover() {
+    let s = InMemoryStore::default();
+    for n in 0..5 {
+        let cue = line("食べました");
+        s.review_enqueue(Job::new(&format!("user-{n}"), cue, false))
+            .await
+            .unwrap();
+    }
+    for _ in 0..3 {
+        assert!(s.review_claim(100, 1000, false).await.unwrap().is_some());
+    }
+    assert!(s.review_claim(100, 1000, false).await.unwrap().is_none());
+    assert!(s.review_claim(100, 1000, true).await.unwrap().is_none());
+    s.review_enqueue(Job::new("hover-user", line("食べ物"), true))
+        .await
+        .unwrap();
+    assert!(
+        s.review_claim(100, 1000, true)
+            .await
+            .unwrap()
+            .unwrap()
+            .interested
+    );
+    s.review_enqueue(Job::new("another-hover-user", line("食べ物"), true))
+        .await
+        .unwrap();
+    assert!(s.review_claim(100, 1000, true).await.unwrap().is_none());
+    assert!(s.review_claim(1101, 1000, true).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn provider_budget_wait_does_not_exhaust_failure_retries() {
+ let s=InMemoryStore::default();
+ let j=Job::new("budget",line("食べました"),false);
+ s.review_enqueue(j.clone()).await.unwrap();
+ for n in 0..8 {
+  let now=100+n*60001;
+  let claim=s.review_claim(now,1000,false).await.unwrap().unwrap();
+  s.review_finish(&claim,None,Some("provider_budget_or_stale_lease".into()),now).await.unwrap();
+  let saved=s.review_job("budget",&j.id).await.unwrap().unwrap();
+  assert_eq!(saved.status,"retry"); assert_eq!(saved.attempts,0);
+  assert!(s.review_claim(now+1,1000,false).await.unwrap().is_none());
+ }
 }

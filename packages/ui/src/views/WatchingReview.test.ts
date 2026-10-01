@@ -193,3 +193,15 @@ it('does not let an older background refresh overwrite a saved rating',async()=>
  fireEvent.click(screen.getByRole('button',{name:'Choose another episode'}));
  expect((screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}) as HTMLButtonElement).disabled).toBe(true);
 });
+it('lets the learner deliberately learn an optional candidate', async () => {
+ setup([{...first,state:'candidate'}]);
+ fireEvent.click(await screen.findByText(/Optional vocabulary/));
+ fireEvent.click(screen.getByRole('button',{name:'Learn this'}));
+ await waitFor(()=>expect(mocks.request.mock.calls.some(c=>c[1]==='PUT' && c[2].rating==='learn')).toBe(true));
+});
+it('offers an undo after a known confirmation', async () => {
+ setup(); await enter();
+ fireEvent.click(screen.getByRole('button',{name:'I already know this'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Undo known'}));
+ await waitFor(()=>expect(mocks.request.mock.calls.some(c=>c[1]==='PUT' && c[2].rating==='undo_known')).toBe(true));
+});

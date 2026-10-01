@@ -41,3 +41,5 @@ export { default as AuthGate } from "./auth/AuthGate";
 export { default as LoginForm } from "./auth/LoginForm";
 export { useSession } from "./auth/useSession";
 export type { Session, SupabaseClient } from "./auth/client";
+
+export { prepareEpisodeVocabulary } from "./lib/reviewPreparation";
