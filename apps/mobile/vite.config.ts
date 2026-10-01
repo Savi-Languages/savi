@@ -1,8 +1,11 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
+import { validateMobileBuildConfig } from './src/buildConfig';
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
-export default defineConfig({
+export default defineConfig(({command, mode}) => {
+  if(command === 'build') validateMobileBuildConfig({...loadEnv(mode, '../', 'VITE_'), ...process.env});
+  return {
   publicDir: process.env.VITE_SAVI_MOBILE_QA === "1" ? "public" : false,
   plugins: [react(), tailwindcss(), {
     name: "native-third-party-notices",
@@ -20,4 +23,5 @@ export default defineConfig({
       ).version,
     ),
   },
+};
 });
