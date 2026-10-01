@@ -173,6 +173,7 @@ pub async fn step(
     .map_err(|_| "brainbase_unavailable")?
 }
 pub fn permanent(error: &str) -> bool {
+    if error == "provider_configuration" || error.starts_with("provider_attention:") { return true; }
     matches!(
         error,
         "brainbase_submission_unknown"
