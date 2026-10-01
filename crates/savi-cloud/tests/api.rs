@@ -3011,3 +3011,33 @@ async fn import_padding_does_not_change_partial_bucket_measured_totals() {
     let (_, body) = send(&app, get("/v2/stats/engagement?fromMs=1100&toMs=2000&bucketMs=1000")).await;
     assert_eq!(body["totals"]["watchMs"], 100);
 }
+
+#[tokio::test]
+async fn japanese_baseline_refreshes_other_instances_and_legacy_comprehension() {
+    let store = Arc::new(InMemoryStore::default());
+    let (writer, _) = app_sharing(store.clone());
+    let (reader, state) = app_sharing(store);
+    let old = savi_core::event::now_ms() - 100 * 86_400_000;
+    let (_, _) = send(&writer, post("/v2/events", serde_json::json!({"reviews":[{
+        "id":"eat-reviewed","lang":"ja","lemma":"食べる","senseKey":"eat","gloss":"eat",
+        "direction":"comprehension","rating":3,"occurredAtMs":old,"createdAtMs":old
+    }]}))).await;
+    let (_, before) = send(&reader, get("/v2/review/ja/session?size=10")).await;
+    assert_eq!(before["cards"].as_array().unwrap().len(), 1, "{before}");
+    let folded = state.deck_cache.builds("leon", "ja");
+    let mut baseline = post("/v2/watch-review/baseline", serde_json::json!({"records":[{
+        "id":"baseline-eat","forms":["食べる","食べない"],"meaning":"eat","source":"confirmed","points":[]
+    }]}));
+    *baseline.method_mut() = axum::http::Method::PUT;
+    let (status, _) = send(&writer, baseline).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after) = send(&reader, get("/v2/review/ja/session?size=10")).await;
+    assert!(after["cards"].as_array().unwrap().is_empty(), "{after}");
+    let (_, buckets) = send(&reader, get("/v2/words/ja/buckets")).await;
+    assert_eq!(buckets["buckets"]["食べる"], "known");
+    let (_, gloss) = send(&reader, post("/v2/gloss", serde_json::json!({
+        "lang":"ja","glossLang":"en","line":"食べない","words":["食べない"]
+    }))).await;
+    assert_eq!(gloss["words"][0]["skip"], "known", "{gloss}");
+    assert_eq!(state.deck_cache.builds("leon", "ja"), folded, "knowledge changes do not refold event history");
+}

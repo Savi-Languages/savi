@@ -235,6 +235,10 @@ const DAY_MS: i64 = 86_400_000;
 /// line, not a materialised map of the whole vocabulary.
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LemmaAgg {
+    /// Read-time Savi knowledge overlay. Never persisted into the event fold:
+    /// confirmed baseline coverage is not a synthetic exposure or review.
+    #[serde(skip)]
+    pub knowledge_bucket: Option<Bucket>,
     /// Every field is `pub` so the projection can be persisted into real
     /// relational columns and rebuilt verbatim (savi-cloud `lemma_state`).
     /// Still written only by the fold — public here means "readable and
@@ -275,7 +279,9 @@ impl LemmaAgg {
     /// This lemma's bucket, by the one shared rule ([`classify`]). `None` when
     /// there is no evidence at all — an untracked lemma.
     pub fn bucket(&self) -> Option<Bucket> {
-        classify(self.latest_known_at, self.latest_box_at, self.exposures)
+        self.knowledge_bucket.or_else(|| {
+            classify(self.latest_known_at, self.latest_box_at, self.exposures)
+        })
     }
 }
 

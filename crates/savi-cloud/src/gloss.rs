@@ -183,14 +183,30 @@ pub async fn post_gloss(
 
     // Analyze the LINE, not each word alone: an analyzer that uses context
     // (Japanese) needs it, and it costs one pass instead of N.
-    let analyzed: HashMap<String, (String, bool)> = analyzer
-        .analyze(&body.line)
-        .into_iter()
+    let tokens = analyzer.analyze(&body.line);
+    let mut analyzed: HashMap<String, (String, bool)> = tokens
+        .iter()
         .map(|t| {
             let reportable = t.is_reportable();
-            (t.surface.to_lowercase(), (t.lemma, reportable))
+            (t.surface.to_lowercase(), (t.lemma.clone(), reportable))
         })
         .collect();
+    if lang == "ja" {
+        // Clients may send 食べない as a word while IPADIC emits 食べ + ない.
+        // Join only actual adjacent source tokens, never substring/stem guesses
+        // or two lexical words (食べ物 must keep its own identity).
+        for start in 0..tokens.len() {
+            if !tokens[start].is_reportable() { continue; }
+            let mut surface = tokens[start].surface.clone();
+            for next in tokens.iter().skip(start + 1).take(7) {
+                if next.pos != "助動詞" && !(next.pos == "助詞" && matches!(next.surface.as_str(), "て" | "で")) { break; }
+                surface.push_str(&next.surface);
+                if body.line.contains(&surface) {
+                    analyzed.entry(surface.to_lowercase()).or_insert_with(|| (tokens[start].lemma.clone(), true));
+                }
+            }
+        }
+    }
 
     // Both Level-2 signals, from ONE cached fold (SV-26 — this endpoint is
     // called per subtitle line, so re-folding the history here would be ~900
@@ -269,7 +285,9 @@ pub async fn post_gloss(
             .cards
             .get(&(lemma.clone(), savi_core::review::Direction::Comprehension))
             .is_some_and(savi_core::review::LemmaCards::meaning_presented);
-        if marked_known || (meaning_seen && p >= threshold) {
+        let learning = aggs.get(&lemma).is_some_and(|a|
+            a.knowledge_bucket == Some(savi_core::vocab::Bucket::WordBox));
+        if marked_known || (!learning && meaning_seen && p >= threshold) {
             out.push(GlossWord {
                 word: word.clone(),
                 lemma: Some(lemma),
