@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import { retireEpisodeVocabulary } from "../lib/reviewPreparation";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
@@ -486,6 +487,7 @@ function DeleteEpisodeButton({
         setBusy(true);
         void (async () => {
           try {
+            await retireEpisodeVocabulary(episode);
             // Local first. If the Drive half then fails, the episode is still
             // listed (from the cloud) and can be retried — whereas trashing
             // the cloud copy first and failing locally would let the sync loop

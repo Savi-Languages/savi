@@ -144,7 +144,7 @@ as separate operations. Previews share production data.
 | AI interpretation | Choose only supplied identities and supported source quotes | Constrained output plus server validation implemented. A second assessment handles potential re-teaching conflicts; it uses the same provider chain, not necessarily a different model. |
 | Learner model | Estimate missing-record familiarity without inventing confirmed mastery | Draft distinguishes inferred familiar, uncertain and unfamiliar, stores rationales with analysis, and supplies a bounded learner-evidence sample. Predictions never become confirmed knowledge. Real learner calibration remains pending. |
 | Durable processing | Resume after restarts and prioritize actual hovers | PostgreSQL jobs, leases, fencing, bounded retries and hover priority implemented. Three preparation lanes and one hover-reserved lane now share a PostgreSQL-enforced global four-job bound. |
-| Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Cloud-only ingestion and content-revision fencing remain gaps. Requests contain at most 100 lines, not 100-line AI inference. |
+| Automatic content ingestion | Prepare new content without opening it | Native shell now reconciles saved Japanese library sidecars without opening Review, retries failed uploads, and replays safely after restart. Covers captured/imported/transcribed sidecars available through the daemon library. Versioned source manifests now stage complete snapshots before activation, reject stale replacements and fence retired workers. Cloud-only ingestion remains a separate source-hook gap. Requests contain at most 100 lines, not 100-line AI inference. |
 | Knowledge-aware admission | Check current evidence and familiarity immediately before publication; prevent duplicates | Current coverage checks, hybrid familiarity, daily limits, explicit Learn override, and cross-cue point deduplication implemented. Optional candidates are selectable in Review. |
 | Global known-word propagation | Update every relevant screen, device and selector | Known/Learn/Undo actions update Review vocabulary, shared word actions and account revision atomically. Review polls every 15 seconds across devices and updates locally immediately. The one-time baseline now overlays cloud word buckets, glosses, target selection and legacy comprehension queues; current word-level taps feed Review back through the same evidence. The overlay is revision-cached, isolated from persisted study history, and checked across server instances. Offline-only daemon reads and the newer reader dependency still require integration verification. |
 | Failure visibility | Explain each episode's progress, failures and legitimate empty result | Full stored-job aggregates by episode/status and account-wide retry now supplement recent activity. Ambiguity is deferred separately. Native upload diagnostics and a shared worker heartbeat now surface service outages separately from job failures. A content-free uptime endpoint and deployment smoke check are implemented; production monitor creation and notification-channel verification remain release steps. |
@@ -326,8 +326,7 @@ preparation acknowledgment (or an explicit disabled preference); offline request
 retain verified local files and show a waiting message. Manual file deletion can
 still remove the retry source. Cached summaries avoid repeated reads/uploads; successful
 cloud acceptance is recorded in process memory and safely replayed after restart.
-Full transcript manifests, deletion/revision fencing and proactive service-health
-alerts are not finished by this slice. Keep those release requirements visible.
+At the time of this slice, transcript manifests, deletion/revision fencing and proactive service-health alerts were unfinished; the continuation entries below supersede that status. Keep those release requirements visible.
 
 Independent Claude critique was attempted again with read-only tools but exceeded
 55 seconds. No independent critique is claimed. Phone QA is pending because ADB
@@ -428,3 +427,40 @@ The health HTTP regression and 23 WatchingReview tests pass; shared UI typecheck
 passes. Production uptime monitoring and actual alert delivery require the merged
 backend and a verified operator notification channel; the runbook is in
 `docs/operations/review-worker.md`.
+
+
+### Source lifecycle continuation
+
+Migration 0030 adds account-scoped source manifests. Native, player/library and
+Drive-handoff uploads stage batches of up to 100 cues, then commit the complete
+ID set with an expected source revision. A lost response can replay the same
+snapshot; a stale different snapshot receives 409. Native revision metadata is
+atomically persisted without tokens or transcript text. Existing library sidecars
+remain the durable retry source; this is not a new SQLite transcript-copy outbox.
+
+Replacing/deleting a source retires unreferenced old analyses and fences their
+leases. Existing practice with retired context is hidden, without deleting grades
+or schedules. If a fresh hovered context supports the same learning point, the
+source fields are refreshed while its identity, actions and due date remain.
+Another active analysis of the same cue (including a newer policy version) keeps
+that cue valid. Explicit episode deletion records a server tombstone before media
+removal when the account uses the new review system. Therefore such deletion
+requires cloud acknowledgment; arbitrary filesystem deletions and logged-out local
+cleanup do not currently send a tombstone. Do not infer those cases from absence
+in a library listing, because normal Drive cleanup also removes local files.
+
+Source cursors are intentionally conservative: losing a cursor while also editing
+a source can produce a conflict needing explicit source reconciliation. An older
+snapshot must not be silently adopted. Staged and retired jobs are protected from
+cache eviction; the 10,000-job account bound can therefore require operator
+retention work for a large library. This is surfaced as a queue error, never a
+silent discard of learner history.
+
+Validation: all 723 shared UI tests passed; 17 native desktop tests passed,
+including atomic revision-file replacement and restart recovery. The source
+contract passes in memory and PostgreSQL: staged uploads, stale-worker rejection,
+replay, account separation, changed context, retained schedules and deletion.
+Full isolated pipeline tests and fresh-database migration are recorded at closeout.
+Cloud-only upload/reader arrival hooks, offline-only word projections, provider
+calibration and rollout acceptance remain beyond the completed captured-source
+path and must not be described as implemented.
