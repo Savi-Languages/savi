@@ -455,7 +455,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       .map(([show, episodes]) => ({
         show,
         episodes: [...episodes.entries()]
-          .map(([id, episode]) => ({ id, ...episode, ready: episode.items.filter(ready), nextDue: Math.min(...episode.items.filter(i => !ready(i)).map(i => i.dueAtMs)), items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
+          .map(([id, episode]) => ({ id, ...episode, ready: episode.items.filter(ready), nextDue: Math.min(...episode.items.filter(i => isWatchReviewReady(i, Number.MAX_SAFE_INTEGER) && i.dueAtMs > now).map(i => i.dueAtMs)), items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
           .sort((left, right) =>
             left.title.localeCompare(right.title, undefined, {
               numeric: true,
