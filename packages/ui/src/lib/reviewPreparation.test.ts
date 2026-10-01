@@ -1,13 +1,13 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({settings:vi.fn(),request:vi.fn()}));
-vi.mock('./instances',()=>({api:{token:'test',getSettings:mocks.settings}}));
+vi.mock('./instances',()=>({api:{baseUrl:'https://test.invalid',token:'e30.eyJpc3MiOiJ0ZXN0Iiwic3ViIjoidXNlciJ9.test',getSettings:mocks.settings}}));
 vi.mock('./watchReview',()=>({watchReviewRequest:mocks.request}));
 import {prepareEpisodeVocabulary} from './reviewPreparation';
 import type {LibraryEpisode} from './driveLibrary';
 import type {Sidecar} from './types';
 const episode={id:'netflix:1',captureId:'netflix_1',lang:'ja',title:'Episode'} as LibraryEpisode;
 const sidecar={lines:[{index:0,text:'食べました',startMs:100,endMs:900,sourceStartMs:5000}]} as Sidecar;
-beforeEach(()=>{vi.clearAllMocks();mocks.request.mockResolvedValue({analysisIds:["id"]});});
+beforeEach(()=>{vi.clearAllMocks();mocks.request.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>path==='/prepare'?{analysisIds:["id"],status:"staged",contentVersioning:1}:{sourceId:body.sourceId,analysisIds:body.analysisIds,revision:1});});
 it('does not transmit transcript text without the background preference',async()=>{
   mocks.settings.mockResolvedValue({settings:{}});await prepareEpisodeVocabulary(episode,sidecar);expect(mocks.request).not.toHaveBeenCalled();
 });
@@ -24,4 +24,22 @@ it('requires a receipt before allowing local reclamation',async()=>{
 it('allows cleanup when the user has disabled preparation',async()=>{
  mocks.settings.mockResolvedValue({settings:{}});
  expect(await prepareEpisodeVocabulary(episode,sidecar)).toBe(true);
+});
+
+it('requires the complete snapshot acknowledgment before reclaiming media',async()=>{
+ mocks.settings.mockResolvedValue({settings:{saviBackgroundReview:{value:true}}});
+ mocks.request.mockImplementation(async(path:string)=>{if(path==='/prepare')return {analysisIds:['id'],status:'staged',contentVersioning:1};throw Error('Source conflict');});
+ await expect(prepareEpisodeVocabulary(episode,sidecar)).rejects.toThrow('Source conflict');
+ expect(mocks.request.mock.calls[1][0]).toBe('/content');
+ expect(mocks.request.mock.calls[1][2].analysisIds).toEqual(['id']);
+});
+
+it('fences explicit source deletion before allowing media deletion',async()=>{
+ const {retireEpisodeVocabulary}=await import('./reviewPreparation');
+ mocks.settings.mockResolvedValue({settings:{saviBackgroundReview:{value:true}}});
+ mocks.request.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>path.startsWith('/content?')?{revision:7}:{sourceId:body.sourceId,revision:8,deleted:true});
+ await retireEpisodeVocabulary(episode);
+ expect(mocks.request.mock.calls[1][2]).toMatchObject({expectedRevision:7,analysisIds:[],deleted:true});
+ mocks.request.mockRejectedValueOnce(Error('offline'));
+ await expect(retireEpisodeVocabulary(episode)).rejects.toThrow('offline');
 });

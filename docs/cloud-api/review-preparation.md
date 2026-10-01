@@ -206,3 +206,28 @@ is at most five minutes old, otherwise HTTP 503 with `unavailable`, `stalled` or
 Review listing includes `workerHealth`, and the UI surfaces a service warning.
 See [operations/review-worker.md](../operations/review-worker.md). No production
 uptime monitor or alert delivery has been configured by this implementation.
+
+
+### Versioned captured sources
+
+New clients POST `/v2/watch-review/prepare` with `staged:true`; the response must
+include `contentVersioning:1`, `status:"staged"` and every requested analysis ID.
+Staged batches cannot run automatically. Once every batch is acknowledged, PUT
+`/v2/watch-review/content` with `sourceId`, `episodeId`, `expectedRevision`,
+`analysisIds` (at most 10,000), and optional `deleted`. The source ID is
+`captured:<captureId-or-episodeId>` for library sidecars. The response is the
+complete manifest with its incremented `revision` and fingerprint. Identical
+commits are idempotent even if their acknowledgment was lost. A different stale
+snapshot is HTTP 409; do not blindly reread and overwrite it.
+
+GET `/v2/watch-review/content?sourceId=...` returns the authenticated account's
+manifest or null. Explicit deletion uses the current revision, an empty ID set,
+and `deleted:true`; deletion remains permitted when background preparation is
+paused. App episode deletion waits for this acknowledgment before removing media.
+An offline/stale upload cannot undo it. Old workers lose their lease and cannot
+publish. Grades and knowledge remain intact; old source-backed practice is hidden
+until valid context is available. This protocol does not treat Drive reclamation
+as source deletion. Bare filesystem deletes need separate reconciliation.
+
+The older unstaged preparation shape remains accepted for existing callers and
+synthetic fixtures. All updated captured-source clients use the staged protocol.

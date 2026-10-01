@@ -323,9 +323,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     const count=(states:string[])=>rows.filter(r=>states.includes(r.status)).reduce((n,r)=>n+r.count,0);
     if (!rows.length) return "Waiting for a transcript to sync and prepare";
     const failed=count(["failed"]), pending=count(["queued","retry","running"]), prepared=count(["ready","complete"]);
+    if (count(["staged"])) return `${prepared} lines prepared · waiting for the complete transcript upload`;
     if (failed) return `${prepared} lines prepared · ${failed} need attention`;
     if (pending) return `${prepared} lines prepared · ${pending} preparing`;
     if (count(["deferred"])) return `${prepared} lines prepared · some lines need more context`;
+    if (count(["superseded"]) && !prepared) return "Source transcript changed or was removed; waiting for current context";
     if (count(["paused"])) return "Vocabulary preparation paused";
     return `${prepared} lines prepared · hover a subtitle to select vocabulary for review`;
   }
@@ -857,9 +859,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           </div>
           </>}
           {backgroundReview && <>
-          
+
           <p className="text-sm text-muted" role="status">
-            Background vocabulary: {contentProgress.filter(j=>['queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
+            Background vocabulary: {contentProgress.filter(j=>['staged','queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
           </p>{contentProgress.some(j=>['failed','deferred'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
           <details className="rounded-xl border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">

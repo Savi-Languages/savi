@@ -119,6 +119,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
         .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))
         .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
+        .route("/v2/watch-review/content", get(review_pipeline::content::get).put(review_pipeline::content::commit).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route("/v2/watch-review/analysis/{id}", get(review_pipeline::status).post(review_pipeline::retry))
         .route("/v2/watch-review/baseline", put(review_pipeline::bootstrap).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))

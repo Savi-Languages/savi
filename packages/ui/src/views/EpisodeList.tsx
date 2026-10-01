@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useAppLang } from "../lib/appLang";
+import { retireEpisodeVocabulary } from "../lib/reviewPreparation";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
@@ -519,6 +520,7 @@ function DeleteEpisodeButton({
         void (async () => {
           try {
             const owner=accountSubject(cloudApi.token);
+            await retireEpisodeVocabulary(episode);
             await deleteLibraryEpisode(episode,driveCopy,{
               daemon:api,drive,downloads:nativeEpisodeDownloads(),
               check:()=>{if(accountSubject(cloudApi.token)!==owner)throw Error("Account changed during deletion");},
