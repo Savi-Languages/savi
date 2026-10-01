@@ -249,10 +249,14 @@ const PROMPT: &str = r#"You analyze Japanese subtitles for vocabulary review. Al
 pub async fn analyze(s: Arc<AppState>, job: &Job) -> Result<Analysis, String> {
     let state = s.clone();
     let text = job.line.line_text.clone();
-    let cs = tokio::task::spawn_blocking(move || candidates(&state.analyzers, &text))
+    let (cs, lexical) = tokio::task::spawn_blocking(move || {
+        let lexical=state.analyzers.get("ja").is_none_or(|a| a.analyze(&text).iter().any(|t| (t.is_reportable() || (t.pos == "名詞" && t.reading.is_none())) && t.surface.chars().any(char::is_alphabetic)));
+        (candidates(&state.analyzers, &text), lexical)
+    })
         .await
         .map_err(|_| "analysis_failed")?;
     if cs.is_empty() {
+        if lexical { return Err("needs_context".into()); }
         return Ok(Analysis {model:"dictionary:no-lexical-targets".into(),..Default::default()});
     }
     if cs.len() > 500 {
@@ -279,6 +283,11 @@ pub async fn analyze(s: Arc<AppState>, job: &Job) -> Result<Analysis, String> {
     profile.truncate(64);
     let input = json!({"line":job.line.line_text,"context":job.line.context,"candidates":cs,"knowledge":seeds,
         "learnerEvidence":{"recordCount":profile_count,"sample":profile,"note":"Evidence sample, not a level certificate or frequency dataset. Only matching knowledge records can justify coveredBy."}});
+    // Cap starts across instances, including retries. A resumed Brainbase
+    // receipt continues the already-reserved run instead of spending a new slot.
+    if job.provider_run.is_none() && !s.store.review_reserve_analysis(job,now_ms(),daily_limit("SAVI_REVIEW_ACCOUNT_DAILY_ANALYSES",200),daily_limit("SAVI_REVIEW_GLOBAL_DAILY_ANALYSES",1000)).await.map_err(|_| "budget_unavailable")? {
+        return Err("analysis_daily_budget".into());
+    }
     let msgs = vec![
         ChatMessage {
             role: "system".into(),
@@ -736,4 +745,8 @@ pub async fn reconcile_legacy(
     Ok(Json(
         json!({"queued":queued,"ambiguousMappings":"preserved_for_inspection"}),
     ))
+}
+
+fn daily_limit(name: &str, fallback: i64) -> i64 {
+    std::env::var(name).ok().and_then(|v|v.parse().ok()).unwrap_or(fallback).clamp(0,10000)
 }
