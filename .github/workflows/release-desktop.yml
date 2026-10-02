@@ -22,9 +22,13 @@ name: Release desktop app (macOS + Windows)
 # they are all in. That way nobody ever sees a release that has macOS but not
 # Windows because the other runner is still linking.
 #
-# The builds are UNSIGNED — Developer ID notarization and Authenticode signing
-# are productization tasks (docs/immersion-loop-design.md). The release body
-# tells the user how to get past Gatekeeper and SmartScreen.
+# The builds are NOT trusted-signed — Developer ID notarization and Authenticode
+# signing are productization tasks (docs/immersion-loop-design.md). macOS is
+# AD-HOC signed (`signingIdentity: "-"` in tauri.macos.conf.json): without it the
+# bundle carries only the linker's per-binary stamp, no seal over the .app, and
+# a downloaded (quarantined) copy is refused as "damaged" with no way past it.
+# Ad-hoc turns that into the ordinary "can't verify the developer" prompt. The
+# release body tells the user how to get past Gatekeeper and SmartScreen.
 #
 # Three architectures, each pinned in the `gate` job's leg list rather than
 # inherited from whatever a `-latest` runner happens to be (Windows on Arm is
@@ -338,11 +342,17 @@ jobs:
             on Arm. Windows x64 ships an `.exe` (NSIS) and an `.msi`; the Arm
             build is `.exe` only, since the MSI bundler has no Arm support.
 
-            **These builds are unsigned**, so both systems will object the
-            first time:
+            **These builds are not signed by a verified developer**, so both
+            systems will object the first time:
 
-            - **macOS** — right-click the app → **Open** → **Open** (double-clicking
-              only offers "Move to Trash").
+            - **macOS** — drag Savi to Applications and open it once; macOS
+              says it can't verify the developer. Click **Done**, then go to
+              **System Settings → Privacy & Security**, scroll to Security, click
+              **Open Anyway** next to the Savi message, and confirm. (macOS 14
+              and earlier: right-click the app → **Open** → **Open**.) If that
+              button never appears, run
+              `xattr -dr com.apple.quarantine /Applications/Savi.app` in
+              Terminal and open it again.
             - **Windows** — SmartScreen → **More info** → **Run anyway**.
 
             Ambient capture needs the Screen & System Audio Recording permission
