@@ -97,3 +97,57 @@ time, but cannot start another session early. Regression coverage checks rating,
 returning to the episode, sync, remount, elapsed due time, and stale refresh races.
 All 18 focused session tests and 36 browser scenarios passed; phone and desktop
 waiting-state screenshots were inspected. QA ratings use sample data only.
+
+## Physical Pixel continuation — October 2, 2026
+
+The connected Pixel 8 reproduced Review replay hanging at `Loading audio…`
+without an active phone call. Two interacting native problems were isolated:
+
+- Disposing a transient review clip called Android `stopSelf()`. A replacement
+  load could reach the same service before its queued destruction, losing the
+  new decoder. Transient disposal now releases the decoder/notification while
+  keeping the idle service available. Its polling callback is removed until a
+  new decoder is prepared. Explicit episode-player and system Stop still retire
+  the service; Android may reclaim the non-foreground idle service.
+- Identical native pause acknowledgements emitted `timeupdate` again. The review
+  boundary listener then sent another pause, creating a bridge feedback loop.
+  The bridge now emits time updates only when the position changes or a queued
+  track is adopted. Play/pause/ready/error events remain independent.
+
+The regression assertions failed before their corresponding changes. All 104
+mobile tests and 33 Android unit tests passed; normal and isolated QA APK builds
+passed TypeScript checking and Gradle compilation. Installed both packages in
+place, without clearing application data. Source is the `codex/review-local-app`
+integration; these client fixes do not deploy the Review backend.
+
+On the physical device, three consecutive replays of the 7–9 second synthetic
+clip reached PLAYING around 7000 ms, then PAUSED at 9101–9103 ms with no native
+error. The UI returned to Play episode audio. Manual pause stopped at 7672 ms.
+The native media-session timestamps then stopped updating at rest, unlike the
+old feedback loop. These observations verify native playback/control behavior,
+not subjective audio quality. Ordinary Play currently starts the sentence again;
+continuing mid-sentence after pause is not claimed.
+
+The real in-memory Rust Review backend retained a remembered rating (one
+scheduler review with a future due time) and a known-word correction across
+force-stop/reopening the QA app. The reopened UI showed zero ready items; the
+known word was absent from the active server response. Learn this admitted the
+optional 図書館 candidate, producing one ready item. Earlier Known/Undo tests
+also passed. The QA backend intentionally has no worker or provider, so its
+worker-unavailable notice is expected and does not diagnose production.
+
+The updated normal app opened the existing signed-in library (20 shows) and
+loaded Review by episode (118 episodes, 64 ready items). No real learner word
+was marked known or graded in this check. Production continues to expose the
+older backend behavior until the Review PR is merged and deployed through the
+repository workflow. iOS was not exercised in this continuation.
+
+Artifacts (SHA-256):
+
+- QA APK: `c27ef4e7e5618b2bd30597f0457bae685543bccfce8a2bb8bd7a51e166a60227`
+- Normal APK: `068126e40591b1d90e4d3f2af9087ab07073cffb2bb5ac5989ea1ec70ab7cd8a`
+
+Screenshots, API snapshots, native state traces, and build/test logs are retained
+locally in `.test-runtime/physical-review-20261002/`. Previous application bundles
+are backed up under `~/.codex/app-backups/`. Temporary QA services were shut down
+after verification; normal Savi remains usable.

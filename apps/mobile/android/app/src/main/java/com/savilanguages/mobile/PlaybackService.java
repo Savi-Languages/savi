@@ -149,6 +149,7 @@ public class PlaybackService extends MediaBrowserService {
       notifyChildrenChanged(PlaybackResume.ROOT);
     }
     releasePlayer(); currentUri=null; restoredFromSystem=false;
+    timer.removeCallbacks(tick); // No idle polling after a transient clip is disposed.
     queued=null; advancingQueued=false;
     session.setActive(false);
     stopForeground(STOP_FOREGROUND_REMOVE); foreground=false;
@@ -424,6 +425,8 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private ExoPlayer prepare(android.net.Uri uri,long start,boolean autoPlay) {
+    timer.removeCallbacks(tick);
+    timer.post(tick);
     currentUri=uri;
     final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
     player = candidate;
@@ -670,7 +673,12 @@ public class PlaybackService extends MediaBrowserService {
           sleepDeadline = PlaybackDeadline.read(call.getData().opt("deadline"));
           break;
         case "stop":
-          stopPlayback(true);
+          // Review replaces short-lived clip objects on replay/card changes.
+          // Release the old decoder and notification, but do not queue service
+          // destruction behind the replacement load. The idle, non-foreground
+          // service is reclaimable by Android; explicit player dismissal still
+          // retires it, as does the system media-session Stop action.
+          stopPlayback(true, !call.getBoolean("keepService", false));
           break;
       }
       call.resolve();

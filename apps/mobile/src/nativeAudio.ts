@@ -34,7 +34,7 @@ interface Player {
   pause(options: { id: string }): Promise<void>;
   seek(options: { id: string; position: number }): Promise<void>;
   rate(options: { id: string; value: number }): Promise<void>;
-  stop(options: { id: string }): Promise<void>;
+  stop(options: { id: string; keepService?: boolean }): Promise<void>;
   boundary(options: { id: string; endMs: number }): Promise<void>;
   sleep(options: { id: string; deadline: number }): Promise<void>;
   status(options: { id: string }): Promise<State>;
@@ -173,6 +173,7 @@ class NativeAudio extends EventTarget {
       void previous?.dispose();
       adoptedTrack = true;
     }
+    const previousPosition = this.position;
     const wasReady = this.readyState > 0;
     const wasPaused = this.paused;
     const wasEnded = this.ended;
@@ -202,7 +203,11 @@ class NativeAudio extends EventTarget {
       this.dispatchEvent(new Event("playing"));
     }
     if (!wasPaused && !s.playing) this.dispatchEvent(new Event("pause"));
-    this.dispatchEvent(new Event("timeupdate"));
+    // Native pause/status acknowledgements can repeat the same clock.
+    // Re-emitting timeupdate made clip-boundary consumers pause again,
+    // producing an unbounded pause -> state -> timeupdate feedback loop.
+    if (this.position !== previousPosition || adoptedTrack)
+      this.dispatchEvent(new Event("timeupdate"));
     if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
   }
   /** Pull the foreground service's state when a retained player gets a new
@@ -383,7 +388,7 @@ class NativeAudio extends EventTarget {
     const queued = this.queued;
     this.queued = null;
     void player
-      .stop({ id: this.id })
+      .stop({ id: this.id, ...(!this.options.keepAlive ? { keepService: true } : {}) })
       .then(async () => {
         await file?.dispose();
         await queued?.source.dispose();

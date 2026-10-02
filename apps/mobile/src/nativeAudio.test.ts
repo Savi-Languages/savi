@@ -176,6 +176,8 @@ it("keeps the native clipping contract and ignores another players state", async
     endMs: 5000,
   });
   const end = vi.fn();
+  const timeupdate = vi.fn();
+  audio.addEventListener("timeupdate", timeupdate);
   audio.addEventListener("ended", end);
   const state = {
     id,
@@ -191,9 +193,12 @@ it("keeps the native clipping contract and ignores another players state", async
   mock.callback!(state);
   expect(audio.currentTime).toBe(5);
   expect(end).toHaveBeenCalledTimes(1);
+  expect(timeupdate).toHaveBeenCalledTimes(1);
   (audio as any).dispose();
   await Promise.resolve();
-  expect(mock.stop).toHaveBeenCalledWith({ id });
+  // Transient disposal must release the clip without retiring the service
+  // underneath the next Review replay. The physical Pixel reproduced that race.
+  expect(mock.stop).toHaveBeenCalledWith({ id, keepService: true });
   expect(mock.remove).toHaveBeenCalledOnce();
 });
 it("assigns each load a new generation so stale media cannot update a new source", async () => {

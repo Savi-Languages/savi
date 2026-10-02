@@ -633,3 +633,28 @@ the UI had shown Loading audio, so replay is not counted as passing. Remaining:
 repeat replay/pause after interruption, save a rating, verify reopening preserves
 Known/rating changes, and confirm corrected normal-app startup/library. The
 synthetic QA data is not production vocabulary evidence.
+
+### Installed diagnostics and completed Pixel continuation — October 2, afternoon
+
+This supersedes the installation/device blockers in the preceding entry. After
+capture state became empty, the normal desktop app was backed up, replaced and
+relaunched. `/v2/info` confirms `0bbb36ae056b` / 0.79.0. A synthetic empty capture
+returned a missing-subtitle failure and produced a durable `finish_failed` entry
+with origin, stage, attempt ID, build identity and exact error. That journal
+remained after moving the owned test capture out of the library. File mode is
+0600. Evidence is retained in `.test-runtime/capture-diagnostics-installed/`.
+The original Gate failure remains unexplained; this installs future evidence
+collection, not a retroactive root-cause fix.
+
+Phone QA found and fixed two additional native replay defects: retiring the
+service during clip replacement, and a repeated pause/timeupdate feedback loop.
+Three repeated native replays, boundary stopping, manual pause, rating,
+known-word persistence after reopening, and optional candidate admission now
+pass on the connected Pixel. The regular mobile app was updated in place and
+its actual library and Review list loaded successfully. Details and exact APK
+hashes: [mobile Review QA](./mobile-review-qa.md#physical-pixel-continuation--october-2-2026).
+
+No production backend merge/deployment or baseline import occurred. The backend
+release, baseline import and historical-card migration remain release work;
+synthetic phone QA does not establish live provider accuracy or production
+knowledge behavior.
