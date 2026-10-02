@@ -596,3 +596,40 @@ connected devices. Known/Undo, answer/rating, replay controls, reopening persist
 and startup of the corrected normal app remain pending. Earlier installation-only
 claims must not be interpreted as a complete physical-device acceptance pass.
 Only isolated synthetic learner data was mutated by these Review interactions.
+
+
+### Capture diagnostics and Pixel continuation — October 2, 2026
+
+Durable capture diagnostics were implemented on the separate
+`codex/capture-diagnostics` branch (commit `3c66f68d4`, pushed), then applied to the
+local app integration as `0bbb36ae0`. This is separate from the Review backend
+release. The journal lives in `<library>/.diagnostics/capture.jsonl`, with one
+rotated predecessor, and survives capture/take cleanup. It records operation IDs,
+build identity, origin, stage, error tails, successful rebuild sizes/durations,
+and local cleanup requests. No audio/subtitles are copied or uploaded. See
+[capture diagnostics](./capture-diagnostics.md) in the diagnostics/integration
+worktree for the contract and limits.
+
+Verification: the durable-failure regression failed before implementation;
+503 daemon tests passed with the development FFmpeg (3 ignored). Six focused
+checks passed with the installed bundled FFmpeg, including a real corrupt-audio
+failure whose journal survives take deletion. A broad bundled-FFmpeg run hit two
+pre-existing WebM fixture encoding failures and subsequently stalled; it was
+stopped, not counted as a pass. The normal-identifier 0.79.0 desktop app built
+successfully from integration commit `0bbb36ae0`. Installation and installed-app
+failure injection remain pending because the existing daemon reports an active
+recording (`netflix_81310455`). The current installed daemon remains `c12f41694e06`.
+No production release, merge, or traffic change was performed.
+
+On the connected physical Pixel 8, the existing isolated QA APK reached the real
+in-memory Rust Review pipeline. Marking 食べる known removed it from the active
+server result and advanced the UI to 食べ物. Undo restored 食べる; 食べ物 remained
+separate. The 食べ物 4–6 second audio clip reached Android's native media session,
+which paused at 6083 ms with error=null. Server snapshots and a screenshot are
+saved under `/tmp/savi-review-phone-20261002/`.
+
+A phone call became active during the replay/answer tests. Interaction was paused;
+the UI had shown Loading audio, so replay is not counted as passing. Remaining:
+repeat replay/pause after interruption, save a rating, verify reopening preserves
+Known/rating changes, and confirm corrected normal-app startup/library. The
+synthetic QA data is not production vocabulary evidence.
