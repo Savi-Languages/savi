@@ -587,6 +587,15 @@ pub fn rebuild_deliverable(
     store: &EpisodeStore,
     library_dir: &Path,
 ) -> Result<CondenseOutput, CaptureError> {
+    rebuild_deliverable_with_origin(store, library_dir, "direct_rebuild")
+}
+
+pub(crate) fn rebuild_deliverable_with_origin(
+    store: &EpisodeStore, library_dir: &Path, origin: &'static str,
+) -> Result<CondenseOutput, CaptureError> {
+    let mut trace = crate::capture_diagnostics::Attempt::new(library_dir, store.capture_id(), "rebuild", origin);
+    trace.stage("load_takes", serde_json::json!({"libraryId": store.library_id()}));
+    let result = (|| -> Result<CondenseOutput, CaptureError> {
     let mut layers = store.enabled_layers()?;
     if layers.is_empty() {
         return Err(CaptureError::NoEnabledTakes);
@@ -595,6 +604,7 @@ pub fn rebuild_deliverable(
     // Filter BEFORE priority arbitration, including legacy take metadata.
     // Condensing only after stitching removed the silence too late: the
     // replacement audio had already been excluded from the master.
+    trace.stage("measure_silence", serde_json::json!({"enabledTakes":layers.len()}));
     for layer in &mut layers {
         if let Some(silences) = condense::silent_ranges(&layer.audio) {
             layer.covered = condense::subtract_ranges(&layer.covered, &silences);
@@ -611,10 +621,12 @@ pub fn rebuild_deliverable(
     // Stitch the chosen take audio onto the media timeline, then condense.
     let steps = plan_take_stitch(&layers);
     let master = store.dir.join("master.wav");
+    trace.stage("stitch_master", serde_json::json!({"clips":steps.len()}));
     stitch_to_wav(&steps, &master)?;
 
     let covered =
         merge_ranges(layers.iter().flat_map(|l| l.covered.iter().copied()).collect::<Vec<_>>());
+    trace.stage("encode_deliverable", serde_json::json!({"masterBytes":std::fs::metadata(&master).ok().map(|m|m.len())}));
     let output = condense::condense(&store.subtitles_path(), &master, &show_dir, &episode, Some(&covered));
     let _ = std::fs::remove_file(&master);
     let output = output?;
@@ -643,6 +655,13 @@ pub fn rebuild_deliverable(
     }
 
     Ok(output)
+    })();
+    let facts = match &result {
+        Ok(out) => serde_json::json!({"lines":out.total_lines,"durationMs":out.kept_duration_ms,"audioBytes":std::fs::metadata(&out.audio_path).ok().map(|m|m.len())}),
+        Err(_) => serde_json::json!({}),
+    };
+    trace.finish(&result, facts);
+    result
 }
 
 /// Remove EVERY local artifact of an episode after a confirmed cloud upload
@@ -1114,4 +1133,28 @@ mod tests {
             Err(CaptureError::NoEnabledTakes)
         ));
     }
+    #[test]
+    fn diagnostics_preserve_real_ffmpeg_failure_after_take_cleanup() {
+        if !ffmpeg_available() { return; }
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("library");
+        let corrupt = tmp.path().join("corrupt.m4a");
+        std::fs::write(&corrupt, b"not audio").unwrap();
+        let mut store = EpisodeStore::open_or_create(
+            &lib, "bad", "bad", Some("Show".into()), None,
+            Some("Ep".into()), Some("ja".into()), "srt",
+        ).unwrap();
+        store.add_take(&corrupt, vec![(0, 1000)], 1).unwrap();
+        let err = rebuild_deliverable_with_origin(&store, &lib, "sync_import_request").unwrap_err();
+        assert!(matches!(err, CaptureError::Ffmpeg { .. }), "{err}");
+        std::fs::remove_dir_all(&store.dir).unwrap();
+        let log = std::fs::read_to_string(lib.join(".diagnostics/capture.jsonl")).unwrap();
+        let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let failed = rows.last().unwrap();
+        assert_eq!(failed["event"], "rebuild_failed");
+        assert_eq!(failed["stage"], "stitch_master");
+        assert_eq!(failed["origin"], "sync_import_request");
+        assert_eq!(failed["facts"]["error"], err.to_string());
+    }
+
 }

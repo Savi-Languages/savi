@@ -111,3 +111,7 @@ fix, without rewriting their take metadata.
 - [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list the accumulated takes
 - [`POST /v2/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
 - [`POST /v2/ingest`](./post-ingest.md) — the manual single-file equivalent
+
+## Local diagnostics
+
+This operation records local save/rebuild/cleanup diagnostics; see [capture diagnostics](../capture-diagnostics.md). Request and response contracts are unchanged.

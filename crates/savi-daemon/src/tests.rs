@@ -3307,6 +3307,10 @@ async fn capture_finish_without_subtitles_is_a_clear_400() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("subtitles"), "body: {body}");
+    let log = std::fs::read_to_string(env.state.config.library_dir.join(".diagnostics/capture.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(rows.iter().any(|r| r["episodeId"] == capture_id && r["event"] == "finish_failed" && r["origin"] == "capture_finish_request" && r["stage"] == "validate"));
+
 }
 
 #[tokio::test]
@@ -3804,6 +3808,11 @@ async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
     assert!(!env.state.recap_audio_path(&id).exists());
     assert!(!lib.join(".episodes/del_cap").exists(), "take store must be gone");
     assert!(!lib.join("DelShow").exists(), "emptied show dir must be pruned");
+    let log = std::fs::read_to_string(lib.join(".diagnostics/capture.jsonl")).unwrap();
+    assert!(log.contains("local_cleanup_succeeded"));
+    assert!(log.contains("explicit_delete_request"));
+    assert!(log.contains(".episodes/del_cap"));
+
 
     let (_, listed) = send(&env, get("/v2/episodes")).await;
     assert_eq!(listed["episodes"].as_array().unwrap().len(), 0);
@@ -3996,6 +4005,10 @@ async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
     assert_eq!(body["alreadyImported"], true);
     let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
     assert_eq!(takes["takes"].as_array().unwrap().len(), 2, "no duplicate take");
+    let log = std::fs::read_to_string(env.state.config.library_dir.join(".diagnostics/capture.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(rows.iter().any(|r| r["event"] == "rebuild_succeeded" && r["origin"] == "sync_import_request" && r["facts"]["lines"] == 2));
+
 }
 
 #[tokio::test]
@@ -4132,6 +4145,10 @@ async fn orphan_sweep_finishes_idle_sessions_and_ops_report_session_gone() {
     manager.backdate_activity(&capture_id, std::time::Duration::from_secs(7200));
     sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
     assert!(!manager.is_active(&capture_id), "idle session auto-finished");
+    let log = std::fs::read_to_string(env.state.config.library_dir.join(".diagnostics/capture.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(rows.iter().any(|r| r["episodeId"] == capture_id && r["event"] == "finish_succeeded" && r["origin"] == "orphan_sweeper"));
+
     let (_, listing) = send(&env, get("/v2/episodes")).await;
     assert!(
         listing["episodes"].as_array().unwrap().iter().any(|e| e["id"] == "Orphan Show/Ep"),

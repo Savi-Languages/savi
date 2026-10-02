@@ -59,3 +59,7 @@ fix, without rewriting their take metadata.
 - [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes
 - [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — delete then rebuild
 - [`POST /v2/capture/finish`](./post-capture-finish.md) — how takes accumulate
+
+## Local diagnostics
+
+This operation records local save/rebuild/cleanup diagnostics; see [capture diagnostics](../capture-diagnostics.md). Request and response contracts are unchanged.

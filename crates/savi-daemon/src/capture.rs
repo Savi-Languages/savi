@@ -222,7 +222,7 @@ pub fn finish_failure_message(error: &CaptureError) -> String {
         CaptureError::NoSubtitles => "The recording is missing its subtitles.",
         _ => "Savi couldn't finish processing this recording.",
     };
-    format!("{reason} The recording files have been kept, but this recording isn't in your library yet. Reopen the episode and record again to retry. Technical details: finish-failed.txt in the recording folder, or the Savi daemon log.")
+    format!("{reason} The recording files have been kept, but this recording isn't in your library yet. Reopen the episode and record again to retry. Technical details: .diagnostics/capture.jsonl in your Savi library, and finish-failed.txt in the recording folder.")
 }
 
 // ── On-disk manifest (persistence + restart recovery) ───────────────────────
@@ -1202,7 +1202,16 @@ pub fn finish_session(
     session: CaptureSession,
     library_dir: &Path,
 ) -> Result<FinishOutput, CaptureError> {
-    use crate::episode_store::{now_ms, rebuild_deliverable, EpisodeStore};
+    finish_session_with_origin(session, library_dir, "direct_finish")
+}
+
+pub(crate) fn finish_session_with_origin(
+    session: CaptureSession, library_dir: &Path, origin: &'static str,
+) -> Result<FinishOutput, CaptureError> {
+    use crate::episode_store::{now_ms, rebuild_deliverable_with_origin, EpisodeStore};
+    let mut trace = crate::capture_diagnostics::Attempt::new(library_dir, &session.capture_id, "finish", origin);
+    trace.stage("validate", serde_json::json!({"segments":session.segments.len(), "audioRequested":session.audio}));
+    let result = (|| -> Result<FinishOutput, CaptureError> {
 
     let (content, format) = session.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
     let (content, format) = (content.clone(), format.clone());
@@ -1224,6 +1233,7 @@ pub fn finish_session(
     //   UNREADABLE — the file exists but ffmpeg can't get a duration from it: a
     //   header-only stump from a tap killed before its first flush, or a
     //   zero-length recording. Rare, and genuinely nothing to keep.
+    trace.stage("measure_segments", serde_json::json!({}));
     let mut timed = Vec::new();
     let (mut missing, mut unreadable) = (0usize, 0usize);
     let mut silent = 0usize;
@@ -1288,6 +1298,7 @@ pub fn finish_session(
     // media-time-true take, encoded straight to AAC for compact storage.
     let steps = plan_stitch(&timed)?;
     let take_audio = session.dir.join("take.m4a");
+    trace.stage("stitch_take", serde_json::json!({"clips":steps.len()}));
     stitch_to_wav(&steps, &take_audio)?;
     let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
     let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
@@ -1295,6 +1306,7 @@ pub fn finish_session(
     // Append the take to the durable episode store (keyed by the STABLE
     // episode id, so a re-watch resumes the same store), then rebuild the
     // condensed deliverable from every enabled take.
+    trace.stage("persist_take", serde_json::json!({"coveredMs":covered_ms}));
     let mut store = EpisodeStore::open_or_create(
         library_dir,
         &session.episode_id,
@@ -1313,7 +1325,8 @@ pub fn finish_session(
     if let (Some(show_id), Some(show)) = (session.show_id.as_deref(), session.show.as_deref()) {
         EpisodeStore::refresh_show_name(library_dir, show_id, show);
     }
-    let output = rebuild_deliverable(&store, library_dir)?;
+    trace.stage("rebuild_deliverable", serde_json::json!({"libraryId":store.library_id()}));
+    let output = rebuild_deliverable_with_origin(&store, library_dir, origin)?;
 
     // Distinct segments that contributed at least one clip to THIS take (a
     // fully-replaced take contributes none; a split take still counts once).
@@ -1331,6 +1344,13 @@ pub fn finish_session(
         library_id: store.library_id().to_string(),
         covered_ms,
     })
+    })();
+    let facts = match &result {
+        Ok(out) => serde_json::json!({"libraryId":out.library_id,"lines":out.condense.total_lines,"durationMs":out.condense.kept_duration_ms,"audioBytes":std::fs::metadata(&out.condense.audio_path).ok().map(|m|m.len())}),
+        Err(_) => serde_json::json!({}),
+    };
+    trace.finish(&result, facts);
+    result
 }
 
 #[cfg(test)]
@@ -1554,6 +1574,13 @@ mod tests {
             browser: None,
         };
         assert!(matches!(finish_session(empty, tmp.path()), Err(CaptureError::NoSegments)));
+        // Diagnostics must survive the disposable capture directory.
+        let journal = tmp.path().join(".diagnostics/capture.jsonl");
+        let events = std::fs::read_to_string(&journal).expect("durable finish diagnostics");
+        assert!(events.contains("finish_started"));
+        assert!(events.contains("finish_failed"));
+        assert!(events.contains("cap-empty"));
+
 
         // Three announced, each lost a DIFFERENT way, because the three mean
         // different things to whoever reads the warning: missing = announced

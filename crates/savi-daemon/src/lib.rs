@@ -29,6 +29,7 @@ pub mod anki_client;
 pub mod auth_jwt;
 pub mod capture;
 pub mod capture_audio;
+mod capture_diagnostics;
 pub mod card;
 mod library_sources;
 pub mod condense;
@@ -1558,7 +1559,14 @@ async fn delete_episode(
     }
     let library = state.config.library_dir.clone();
     let deleted =
-        tokio::task::spawn_blocking(move || episode_store::delete_episode_artifacts(&library, &id))
+        tokio::task::spawn_blocking(move || {
+            let origin = if force { "explicit_delete_request" } else { "sync_reclaim_request" };
+            let mut trace = capture_diagnostics::Attempt::new(&library, &id, "local_cleanup", origin);
+            let result = episode_store::delete_episode_artifacts(&library, &id);
+            let facts = serde_json::json!({"deleted":result.as_ref().ok()});
+            trace.finish(&result, facts);
+            result
+        })
             .await
             .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
@@ -1683,19 +1691,23 @@ async fn post_take_import(
     let mut store = store;
     let (take_id, covered) = tokio::task::spawn_blocking(
         move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+            let mut trace = capture_diagnostics::Attempt::new(&library, store.capture_id(), "import", "sync_import_request");
             let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&scratch)?;
             let result = (|| {
+                std::fs::create_dir_all(&scratch)?;
                 let condensed = scratch.join("condensed.m4a");
                 std::fs::write(&condensed, &audio)?;
                 let take = scratch.join("take.m4a");
+                trace.stage("reconstruct_import", serde_json::json!({"audioBytes":audio.len()}));
                 let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
                 let take_id =
                     store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
-                episode_store::rebuild_deliverable(&store, &library)?;
+                trace.stage("rebuild_import", serde_json::json!({"takeId":take_id}));
+                episode_store::rebuild_deliverable_with_origin(&store, &library, "sync_import_request")?;
                 Ok((take_id, covered))
             })();
             let _ = std::fs::remove_dir_all(&scratch);
+            trace.finish(&result, serde_json::json!({}));
             result
         },
     )
@@ -3206,7 +3218,7 @@ async fn post_capture_finish(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    finish_capture_session(&state, &body.capture_id).await.map(Json)
+    finish_capture_session(&state, &body.capture_id, "capture_finish_request").await.map(Json)
 }
 
 /// Finish one capture session — the shared body of `POST /v2/capture/finish`
@@ -3214,6 +3226,7 @@ async fn post_capture_finish(
 async fn finish_capture_session(
     state: &Arc<AppState>,
     capture_id: &str,
+    origin: &'static str,
 ) -> Result<serde_json::Value, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     // Close any open wav segment (reporting its size) before the stitcher
@@ -3263,7 +3276,7 @@ async fn finish_capture_session(
         let capture_id: &str = &owned_id;
         let manager = capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
-        let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+        let result = tokio::task::spawn_blocking(move || capture::finish_session_with_origin(session, &library, origin))
             .await
             .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
         match result {
@@ -3398,6 +3411,8 @@ async fn finish_capture_session(
                 // Same guard as the audio path: a transcript-only finish must not
                 // delete a directory a restarted capture is already recording into.
                 capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+                let mut trace = capture_diagnostics::Attempt::new(&state.config.library_dir, capture_id, "transcript_fallback", origin);
+                trace.finish(&Ok::<(), std::io::Error>(()), serde_json::json!({"lines":total_lines,"audioRequested":audio_requested,"audioLost":audio_lost.is_some()}));
                 eprintln!(
                     "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
                     if audio_requested { " (audio was requested and none was recorded)" } else { "" }
@@ -3469,7 +3484,7 @@ const ORPHAN_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5
 async fn sweep_orphan_captures(state: &Arc<AppState>, idle_for: std::time::Duration) {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     for capture_id in manager.idle_ids(idle_for) {
-        match finish_capture_session(state, &capture_id).await {
+        match finish_capture_session(state, &capture_id, "orphan_sweeper").await {
             Ok(result) => {
                 eprintln!("savi: auto-finished idle capture '{capture_id}': {result}");
             }
@@ -3590,7 +3605,7 @@ async fn post_select_takes(
     if !store.takes()?.iter().any(|t| t.enabled) {
         return Err(ApiError::bad_request("at least one take must stay enabled"));
     }
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+    rebuild_and_report(store, state.config.library_dir.clone(), "take_selection_request").await
 }
 
 /// Delete a take, then rebuild. Refuses to remove the only take, or the last
@@ -3612,7 +3627,7 @@ async fn delete_take(
         return Err(ApiError::bad_request("enable another take before deleting the last enabled one"));
     }
     store.delete_take(&take_id)?;
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+    rebuild_and_report(store, state.config.library_dir.clone(), "take_delete_request").await
 }
 
 /// Run [`episode_store::rebuild_deliverable`] off the request thread and
@@ -3620,8 +3635,9 @@ async fn delete_take(
 async fn rebuild_and_report(
     store: episode_store::EpisodeStore,
     library: PathBuf,
+    origin: &'static str,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable(&store, &library))
+    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable_with_origin(&store, &library, origin))
         .await
         .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
     Ok(Json(serde_json::json!({
