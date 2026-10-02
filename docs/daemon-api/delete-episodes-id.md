@@ -66,3 +66,7 @@ A later re-watch is not stranded by reclaiming. The sync loop imports the cloud
 deliverable back as a take before uploading (see
 [`takes/import`](./post-episodes-id-takes-import.md)), so a re-captured episode
 merges with what is already in Drive and coverage only expands.
+
+## Local diagnostics
+
+This operation records local save/rebuild/cleanup diagnostics; see [capture diagnostics](../capture-diagnostics.md). Request and response contracts are unchanged.

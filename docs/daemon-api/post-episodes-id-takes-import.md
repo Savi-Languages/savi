@@ -42,3 +42,7 @@ The client-side trigger lives in the desktop's Drive sync loop (`apps/desktop/sr
 - [`DELETE /v2/episodes/{id}`](./delete-episodes-id.md) — the post-upload local deletion that makes this merge necessary
 - [`POST /v2/episodes/{id}/restore`](./post-episodes-id-restore.md) — full local re-creation on Drive disconnect (no store, no merge)
 - [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — where the imported take appears
+
+## Local diagnostics
+
+This operation records local save/rebuild/cleanup diagnostics; see [capture diagnostics](../capture-diagnostics.md). Request and response contracts are unchanged.
