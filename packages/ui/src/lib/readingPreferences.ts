@@ -5,6 +5,8 @@ export interface ReadingPreferences {
   mode: "read" | "listen";
   furigana: boolean;
   wordColor: boolean;
+  /** Independent of translations displayed throughout the transcript. */
+  sentenceTranslation: boolean;
   night: boolean;
   readSize: number;
   listenSize: number;
@@ -17,6 +19,7 @@ const defaults: ReadingPreferences = {
   mode: "listen",
   furigana: true,
   wordColor: true,
+  sentenceTranslation: true,
   night: false,
   readSize: 20,
   listenSize: 18,
@@ -32,6 +35,7 @@ function normalize(value: unknown): ReadingPreferences {
     mode: v.mode === "read" ? "read" : "listen",
     furigana: v.furigana !== false,
     wordColor: v.wordColor !== false,
+    sentenceTranslation: v.sentenceTranslation !== false,
     night: v.night === true,
     readSize: [16, 18, 20, 24].includes(v.readSize!) ? v.readSize! : 20,
     listenSize: [16, 18, 20, 24].includes(v.listenSize!) ? v.listenSize! : 18,

@@ -166,6 +166,10 @@ const netflixFixtureKey = (
 const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
+  if (path === "/qa-audio.m4a") {
+    const local = (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch;
+    return local.call(globalThis, input, init);
+  }
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
   if(path==='/v2/watch-review/knowledge'){
     if(init?.method==='PUT'){qaAnkiSnapshot=body;return respond({saved:true});}
@@ -428,6 +432,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
+  if (path === "/v2/watch-review" && init?.method === "POST") {
+    const saved = { ...base, ...body, id: body.id ?? crypto.randomUUID() } as WatchReviewItem;
+    items = [...items.filter(item => item.id !== saved.id), saved];
+    localStorage.setItem("native-qa-items", JSON.stringify(items));
+    return respond(saved);
+  }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
@@ -520,7 +530,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => path.endsWith("/" + i.id));
+    const old = items.find((i) => decodeURIComponent(path).endsWith("/" + i.id));
     if (old) {
       const updated = {
         ...old,
@@ -993,6 +1003,8 @@ function NativeChecks() {
     nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
       startMs: 0,
       endMs: 30000,
+      resumeOwner: "dev:mobile-qa",
+      resumeEpisodeId: "native-background-sleep",
     }),
   );
   const [backgroundPosition, setBackgroundPosition] = useState(0);
@@ -1347,6 +1359,9 @@ function NativeChecks() {
       <p aria-label={"Background position: " + backgroundPosition.toFixed(1)}>
         Background position: {backgroundPosition.toFixed(1)}
       </p>
+      <button onClick={() => backgroundAudio.load()}>
+        Load saved background sample
+      </button>
       <button
         onClick={() => {
           (backgroundAudio as any).setPlaybackBoundary(12000);
@@ -1477,12 +1492,21 @@ function ImportPreviewSample() {
 }
 const sampleEpisodes=[1,2,3].map(number=>({id:`sample-synced-${number}`,title:`S01E0${number} Episode ${number}`,lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:`qa-only-${number}`,drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode));
 function PlayerSample(){
+ const [accountReady,setAccountReady]=useState(false);
+ useEffect(()=>{void import('./playbackAccount').then(m=>m.selectPlaybackAccount('dev:mobile-qa')).then(()=>setAccountReady(true));},[]);
  const [synthesis,setSynthesis]=useState(false);
  const [index,setIndex]=useState(1);
+ const [autoPlay,setAutoPlay]=useState(false);
  const episode=sampleEpisodes[index];
+ const nextEpisode=index<sampleEpisodes.length-1?sampleEpisodes[index+1]:undefined;
+ if(!accountReady)return <p>Preparing isolated playback…</p>;
  return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
    key={episode.id}
    episode={episode}
+   accountId="dev:mobile-qa"
+   nextEpisode={nextEpisode}
+   autoPlay={autoPlay}
+   onEnded={nextEpisode?()=>{setAutoPlay(true);setIndex(index+1);}:undefined}
    onBack={()=>location.reload()}
    onSynthesis={()=>setSynthesis(true)}
    episodeNavigation={{
@@ -1540,14 +1564,8 @@ function QAShell() {
           </button>
         ))}
       </div>
-      <AppShell route={{ page: "review" }}>
-        {tab === "capture" ? (
-          <CaptureChecks />
-        ) : tab === "SRS" ? (
-          <ReviewView embedded />
-        ) : tab === "player" ? (
-          <PlayerSample />
-        ) : tab === "native" ? (
+      {tab === "player" ? <div className="app"><PlayerSample/></div> : <AppShell route={{ page: "review" }}>
+        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "native" ? (
           <NativeChecks />
         ) : tab === "import" ? (
           <div className="p-3">
@@ -1564,7 +1582,7 @@ function QAShell() {
         ) : (
           <WatchingReview onBack={() => location.reload()} />
         )}
-      </AppShell>
+      </AppShell>}
     </>
   );
 }

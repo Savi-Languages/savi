@@ -3,6 +3,7 @@
 // (Latin America) [CC].nfimsc"); the show lives in the library id's folder
 // component ("Go Live Your Way/S01E15 …"). These helpers are pure display
 // derivations — stored metadata is never rewritten.
+import { legacyNetflixShowId } from "./showAliases";
 
 /** The capture-side placeholder folder for shows we couldn't identify. */
 const UNKNOWN_SHOW = "unknown show";
@@ -50,11 +51,7 @@ export interface ShowGroups {
   options: Array<[string, string]>;
 }
 
-type ShowGroupEpisode = {
-  id: string;
-  show?: string | null;
-  showId?: string | null;
-};
+type ShowGroupEpisode = { id: string; show?: string | null; showId?: string | null; captureId?: string | null };
 
 /**
  * Show grouping for the library filter. Keys prefer the STABLE platform
@@ -67,12 +64,23 @@ type ShowGroupEpisode = {
  */
 export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   // Folder → showId aliases, from episodes that carry both.
-  const aliases = new Map<string, string>();
+  const aliases = new Map<string, Set<string>>();
   for (const ep of episodes) {
     const folder = showKeyOf(ep);
     const showId = ep.showId?.trim();
-    if (folder !== null && showId) aliases.set(folder, showId);
+    if (folder !== null && showId) {
+      const ids = aliases.get(folder) ?? new Set<string>();
+      ids.add(showId);
+      aliases.set(folder, ids);
+    }
   }
+  const folderId = (folder: string): string | null => {
+    const ids = aliases.get(folder);
+    return ids?.size === 1 ? [...ids][0] : null;
+  };
+  // Explicit metadata is authoritative. Reviewed catalog aliases repair only
+  // legacy Netflix rows; inferred IDs never propagate to unrelated platforms.
+  const stableId = (ep: ShowGroupEpisode) => ep.showId?.trim() || legacyNetflixShowId(ep);
 
   // Drive restores and legacy imports may keep a flat id while retaining the
   // show name. Join them to a uniquely identified show; never guess between
@@ -81,8 +89,9 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   for (const ep of episodes) {
     const name = showOf(ep)?.toLocaleLowerCase();
     const folder = showKeyOf(ep);
-    const key =
-      ep.showId?.trim() || (folder ? (aliases.get(folder) ?? folder) : null);
+    // Do not teach the generic name fallback a catalog inference: a flat
+    // YouTube/podcast recording with this title is not necessarily this series.
+    const key = ep.showId?.trim() || (folder ? folderId(folder) ?? folder : null);
     if (name && key) {
       const keys = namedKeys.get(name) ?? new Set<string>();
       keys.add(key);
@@ -91,10 +100,10 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   }
 
   const keyFor = (ep: ShowGroupEpisode): string | null => {
-    const showId = ep.showId?.trim();
+    const showId = stableId(ep);
     if (showId) return showId;
     const folder = showKeyOf(ep);
-    if (folder !== null) return aliases.get(folder) ?? folder;
+    if (folder !== null) return folderId(folder) ?? folder;
     const name = showOf(ep);
     if (!name) return null;
     const keys = namedKeys.get(name.toLocaleLowerCase());

@@ -108,12 +108,17 @@ function parseSaved(raw: string): NowPlaying | null {
   }
 }
 
+function sameEpisodeDescriptor(a: LibraryEpisode, b: LibraryEpisode): boolean {
+  // LibraryEpisode is a persisted data descriptor with no functions or cyclic
+  // values. This avoids emitting for equivalent objects while still noticing
+  // fresh duration, revision, grouping, and Drive file metadata.
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function sameQueue(a?: LibraryEpisode[], b?: LibraryEpisode[]): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  return a.every((episode, index) =>
-    episode.id === b[index].id && episode.source === b[index].source,
-  );
+  return a.every((episode, index) => sameEpisodeDescriptor(episode, b[index]));
 }
 
 export class NowPlayingStore {
@@ -169,13 +174,15 @@ export class NowPlayingStore {
     const autoPlay = options.autoPlay === true;
     let next: NowPlaying;
     if (previous?.episode.id === episode.id && previous.episode.source === episode.source) {
+      const episodeUnchanged = sameEpisodeDescriptor(previous.episode, episode);
       if (
+        episodeUnchanged &&
         previous.showKey === options.showKey &&
         previous.autoPlay === autoPlay &&
         sameQueue(previous.episodeQueue, options.episodeQueue)
       ) return;
       next = {
-        episode: previous.episode,
+        episode: episodeUnchanged ? previous.episode : episode,
         showKey: options.showKey,
         episodeQueue: options.episodeQueue,
         autoPlay,

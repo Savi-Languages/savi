@@ -28,6 +28,14 @@ export default function ReadingPage() {
     );
     setError("");
     try {
+      if (!sync) {
+        await repository.listCached().then(({ books: cached }) => {
+          if (!cached.length) return;
+          setBooks(latestEpisodeReadings(cached));
+          setLoading(false);
+          setStatus("Refreshing your reading library…");
+        }, () => {});
+      }
       if (sync) await repository.syncAll();
       const r = await repository.list();
       setBooks(latestEpisodeReadings(r.books));

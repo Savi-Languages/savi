@@ -11,6 +11,7 @@ type Row = { key: string; value: DictResponse | string };
  * events.
  */
 export class ReadingStudyCache {
+  private readonly snapshots = new Map<string, Promise<Row[]>>();
   constructor(private readonly repository: ReadingRepository) {}
   private key(kind: string) {
     return `account:${this.repository.scope}:reading-study-v1:${kind}`;
@@ -21,12 +22,15 @@ export class ReadingStudyCache {
   }
   private async read<T>(kind: string, parts: string[]): Promise<T | undefined> {
     this.checkAccount();
-    const rows = await this.repository.cache
-      .get<Row[]>(this.key(kind))
-      .catch(() => undefined);
+    const key = this.key(kind);
+    let snapshot = this.snapshots.get(key);
+    if (!snapshot) {
+      snapshot = this.repository.cache.get<Row[]>(key).then((rows) => rows ?? [], () => []);
+      this.snapshots.set(key, snapshot);
+    }
+    const rows = await snapshot;
     this.checkAccount();
-    return rows?.find((row) => row.key === JSON.stringify(parts))?.value as
-      T | undefined;
+    return rows.find((row) => row.key === JSON.stringify(parts))?.value as T | undefined;
   }
   private async save(
     kind: string,
@@ -52,6 +56,7 @@ export class ReadingStudyCache {
           return false;
         while (JSON.stringify(rows).length > 1_000_000) rows.shift();
         await this.repository.cache.put(key, rows);
+        this.snapshots.set(key, Promise.resolve(rows));
         this.checkAccount();
         return true;
       } catch (error) {

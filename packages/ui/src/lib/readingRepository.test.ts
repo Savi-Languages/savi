@@ -86,84 +86,115 @@ function server() {
   };
 }
 describe("reading persistence", () => {
-  it(
-    "recovers an offline import, audio and latest progress after reload, " +
-      "within one account",
-    async () => {
-      const cache = new Cache(),
-        s = server();
-      s.offline = true;
-      const first = new ReadingRepository("alice", cache, s.request);
-      expect((await first.add(doc, new Blob(["audio"]))).pending).toBe(true);
-      await first.save(doc.id, {
-        ...emptyReadingProgress(),
-        sentence: 1,
-        audioMs: 500,
-      });
-      const reloaded = new ReadingRepository("alice", cache, s.request);
-      expect((await reloaded.open(doc.id)).record.progress.sentence).toBe(1);
-      expect((await reloaded.audio(doc.id))?.size).toBe(5);
-      expect(
-        await new ReadingRepository("bob", cache, s.request).audio(doc.id),
-      ).toBeUndefined();
-      s.offline = false;
-      await reloaded.syncAll();
-      expect(s.remote?.progress.sentence).toBe(1);
-      expect((await reloaded.open(doc.id)).pending).toBe(false);
-    },
-  );
-  it(
-    "serializes rapid progress saves and requires explicit resolution of a " +
-      "newer device",
-    async () => {
-      const cache = new Cache(),
-        s = server(),
-        a = new ReadingRepository("a", cache, s.request);
-      await a.add(doc);
-      await Promise.all([
-        a.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }),
-        a.save(doc.id, { ...emptyReadingProgress(), audioMs: 200 }),
-      ]);
-      expect(s.remote?.progress.audioMs).toBe(200);
-      const b = new ReadingRepository("a", new Cache(), s.request);
-      await b.open(doc.id);
-      await b.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });
-      await expect(
-        a.save(doc.id, emptyReadingProgress()),
-      ).rejects.toMatchObject({
-        status: 409,
-      });
-      expect((await a.open(doc.id)).pending).toBe(true);
-      expect((await a.useCloudVersion(doc.id)).progress.sentence).toBe(1);
-      expect((await a.open(doc.id)).pending).toBe(false);
-    },
-  );
-  it(
-    "does not hide disk errors or authentication failures as offline " +
-      "success",
-    async () => {
-      const cache = new Cache(),
-        s = server(),
-        a = new ReadingRepository("a", cache, s.request);
-      await a.add(doc);
-      const broken = new ReadingRepository("a", cache, async <T>() => {
-        throw new ApiError(401, "expired");
-        return undefined as T;
-      });
-      await expect(
-        broken.save(doc.id, emptyReadingProgress()),
-      ).rejects.toMatchObject({ status: 401 });
-      const writeFails = new ReadingRepository(
-        "a",
-        cache,
-        async <T>(...args: Parameters<typeof s.request>) => {
-          const r = await s.request<T>(...args);
-          cache.fail = true;
-          return r;
-        },
-      );
-      await expect(writeFails.sync(doc.id)).rejects.toThrow("disk full");
-    },
+  it("returns cached summaries without waiting for the network", async () => {
+    const cache = new Cache();
+    const cached: ReadingRecord = {
+      document: doc,
+      progress: { ...emptyReadingProgress(), sentence: 1 },
+      version: 1,
+      updatedAtMs: 1,
+    };
+    await cache.put("account:quick:book:" + doc.id, {
+      record: cached,
+      pending: false,
+    });
+    let requested = false;
+    const repository = new ReadingRepository("quick", cache, async <T>() => {
+      requested = true;
+      return new Promise<T>(() => {});
+    });
+
+    const result = await repository.listCached();
+
+    expect(result.books).toHaveLength(1);
+    expect(result.books[0].progress.sentence).toBe(1);
+    expect(requested).toBe(false);
+  });
+
+  it("recovers an offline import, audio and latest progress after reload, within one account", async () => {
+    const cache = new Cache(),
+      s = server();
+    s.offline = true;
+    const first = new ReadingRepository("alice", cache, s.request);
+    expect((await first.add(doc, new Blob(["audio"]))).pending).toBe(true);
+    await first.save(doc.id, {
+      ...emptyReadingProgress(),
+      sentence: 1,
+      audioMs: 500,
+    });
+    const reloaded = new ReadingRepository("alice", cache, s.request);
+    expect((await reloaded.open(doc.id)).record.progress.sentence).toBe(1);
+    expect((await reloaded.audio(doc.id))?.size).toBe(5);
+    expect(
+      await new ReadingRepository("bob", cache, s.request).audio(doc.id),
+    ).toBeUndefined();
+    s.offline = false;
+    await reloaded.syncAll();
+    expect(s.remote?.progress.sentence).toBe(1);
+    expect((await reloaded.open(doc.id)).pending).toBe(false);
+  });
+  it("serializes rapid progress saves and requires explicit resolution of a newer device", async () => {
+    const cache = new Cache(),
+      s = server(),
+      a = new ReadingRepository("a", cache, s.request);
+    await a.add(doc);
+    await Promise.all([
+      a.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }),
+      a.save(doc.id, { ...emptyReadingProgress(), audioMs: 200 }),
+    ]);
+    expect(s.remote?.progress.audioMs).toBe(200);
+    const b = new ReadingRepository("a", new Cache(), s.request);
+    await b.open(doc.id);
+    await b.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });
+    await expect(a.save(doc.id, emptyReadingProgress())).rejects.toMatchObject({
+      status: 409,
+    });
+    expect((await a.open(doc.id)).pending).toBe(true);
+    expect((await a.useCloudVersion(doc.id)).progress.sentence).toBe(1);
+    expect((await a.open(doc.id)).pending).toBe(false);
+  });
+  it("does not hide disk errors or authentication failures as offline success", async () => {
+    const cache = new Cache(),
+      s = server(),
+      a = new ReadingRepository("a", cache, s.request);
+    await a.add(doc);
+    const broken = new ReadingRepository("a", cache, async <T>() => {
+      throw new ApiError(401, "expired");
+      return undefined as T;
+    });
+    await expect(
+      broken.save(doc.id, emptyReadingProgress()),
+    ).rejects.toMatchObject({ status: 401 });
+    const writeFails = new ReadingRepository(
+      "a",
+      cache,
+      async <T>(...args: Parameters<typeof s.request>) => {
+        const r = await s.request<T>(...args);
+        cache.fail = true;
+        return r;
+      },
+    );
+    await expect(writeFails.sync(doc.id)).rejects.toThrow("disk full");
+  });
+});
+
+it("reopening the bundled story never resets existing progress or overwrites immutable text", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("sample", cache, s.request);
+  await r.add(doc);
+  await r.save(doc.id, {
+    ...emptyReadingProgress(),
+    sentence: 1,
+    audioMs: 800,
+  });
+  const again = await r.add(doc);
+  expect(again.record.progress.sentence).toBe(1);
+  expect(s.remote?.progress.audioMs).toBe(800);
+  const anotherDevice = new ReadingRepository("sample", new Cache(), s.request);
+  expect((await anotherDevice.add(doc)).record.progress.sentence).toBe(1);
+  await expect(r.add({ ...doc, title: "different" })).rejects.toThrow(
+    /different content/i,
   );
 });
 it("keeps captured-show transcripts local when transcript sync is off", async () => {

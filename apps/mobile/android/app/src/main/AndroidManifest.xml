@@ -39,7 +39,13 @@
 
         <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
 
-        <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".PlaybackService" android:exported="true"
+            android:permission="android.permission.MEDIA_CONTENT_CONTROL"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

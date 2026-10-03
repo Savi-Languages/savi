@@ -38,6 +38,10 @@ body,
   flex: 1;
   min-height: 0;
   height: auto;
+  /* Auto inline margins prevent flex stretching. Give the shell a bounded
+     width so a nowrap episode title truncates instead of widening the page. */
+  width: 100%;
+  min-width: 0;
 }
 .connection:empty {
   display: none;

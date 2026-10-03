@@ -72,3 +72,23 @@ it("keeps enough sentence translations for a full episode while remaining bounde
   expect(await study.translation("ja", "en", "sentence 5")).toBe("translation 5");
   expect(await study.translation("ja", "en", "sentence 504")).toBe("translation 504");
 });
+
+it("loads the translation index once for repeated passage lookups", async () => {
+  const cache = new Cache();
+  const readingRepository = repository(cache);
+  cache.rows.set(`account:${readingRepository.scope}:reading-study-v1:translations`, [
+    { key: JSON.stringify(["ja", "en", "雨。"]), value: "Rain." },
+    { key: JSON.stringify(["ja", "en", "猫。"]), value: "Cat." },
+  ]);
+  const get = vi.spyOn(cache, "get");
+  const study = new ReadingStudyCache(readingRepository);
+
+  await expect(
+    Promise.all([
+      study.translation("ja", "en", "雨。"),
+      study.translation("ja", "en", "猫。"),
+      study.translation("ja", "en", "犬。"),
+    ]),
+  ).resolves.toEqual(["Rain.", "Cat.", undefined]);
+  expect(get).toHaveBeenCalledTimes(1);
+});

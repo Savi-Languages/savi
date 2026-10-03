@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useSleepTimer } from "../lib/useSleepTimer";
+import { hasNativePlayback } from "../lib/playbackElement";
 import Icon from "./Icon";
 
 const DURATIONS = [5, 15, 30, 45, 60, 90];
@@ -97,21 +98,10 @@ export default function SleepTimerControl({
               </button>
             ))}
           </div>
-          <p className="sleep-timer-hint">
-            Keeps counting while paused. Clears when you leave this episode.
-          </p>
-          {timer.active && (
-            <button
-              type="button"
-              className="sleep-timer-cancel"
-              onClick={() => {
-                timer.cancel();
-                close();
-              }}
-            >
-              Cancel timer
-            </button>
-          )}
+          <p className="sleep-timer-hint">{hasNativePlayback()
+            ? "Keeps counting while paused and through the next episodes."
+            : "Keeps counting while paused. Clears when you leave this episode."}</p>
+          {timer.active && <button type="button" className="sleep-timer-cancel" onClick={() => { timer.cancel(); close(); }}>Cancel timer</button>}
         </div>
       )}
       <span className="sleep-timer-status" role="status">
