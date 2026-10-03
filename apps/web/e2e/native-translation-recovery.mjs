@@ -27,8 +27,11 @@ try {
   await page.getByRole('button',{name:'Close player settings',exact:true}).click();
   await page.locator('.line-text button.tok').filter({hasText:'秩序'}).click();
   await expect(page.getByText('Sentence translation unavailable. Check your connection and retry.')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Mark known',exact:true})).toBeVisible();
-  await page.screenshot({path:process.argv[3]??'/tmp/savi-translation-retry.png'});
+  await expect(page.getByRole('button',{name:'Already know this word',exact:true})).toBeVisible();
+  // Some Android WebViews do not complete CDP screenshots; use native adb
+  // capture separately with --no-screenshot without skipping UI assertions.
+  if(process.argv[3]!=='--no-screenshot')
+    await page.screenshot({path:process.argv[3]??'/tmp/savi-translation-retry.png'});
   await page.evaluate(()=>{window.__qaTranslationFailure=false;});
   await page.getByRole('button',{name:'Retry sentence translation',exact:true}).click();
   await expect(page.getByRole('region',{name:'Sentence translation',exact:true})).toContainText('You significantly undermined');

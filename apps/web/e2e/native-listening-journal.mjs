@@ -49,6 +49,10 @@ try {
   run('shell','input','keyevent','3');run('shell','input','keyevent','223');
   // Real elapsed time with no live WebView debugger and no accelerated clock.
   await delay(12000);
+  const beforeKill=run('shell','run-as','com.savilanguages.mobile.qa','cat','shared_prefs/savi-listening-journal.xml');
+  const nativeSession=run('shell','dumpsys','media_session').match(/package=com\.savilanguages\.mobile\.qa\n[\s\S]*?(?=\n {4}\S|\n\S|$)/)?.[0]??'';
+  console.log('QA journal before process termination:',beforeKill);
+  console.log('QA native session before process termination:',nativeSession);
   run('shell','am','force-stop','com.savilanguages.mobile.qa');
   page=await open();
   const result=await page.evaluate(async()=>{

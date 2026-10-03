@@ -141,3 +141,44 @@ deployment is included. ASB release-version coordination remains a landing gate.
 Next acceptance work: rerun the two new device cases, full native regression
 suite, installed translation failure/Retry and cached reload, and locked
 auto-next/sleep behavior on a responsive emulator before physical Pixel QA.
+
+### Physical Pixel follow-up (2026-10-03)
+
+Pixel 8 reconnected and was verified unlocked. Installed the same SHA-256
+`fbf1ba6ba7f204c0ce5631260c3f17365649025c436df47de68b47eb2c6e50bf`
+QA APK (runtime source `07b7a3529`). Only `com.savilanguages.mobile.qa` was
+replaced, with data preserved. Its prior 0.79.0 APK is recoverable at
+`/tmp/savi-pixel-qa-backup.dvGSWP/Savi-QA-0.79.0.apk`. The regular app remains
+0.79.0 and was not replaced or cleared.
+
+- Both new native listening tests passed separately (`OK (2 tests)`), including
+  the background/sleep case that failed on the loaded emulator.
+- Full native playback instrumentation returned `OK (16 tests)`. The external
+  process-restart test is still assumption-gated in that command; this result
+  is not a claim that its separate seed/restore phases ran on the Pixel.
+- Installed translation failure/Retry passed: failure remained visible alongside
+  dictionary actions; Retry restored the full sentence. A subsequent preference
+  check passed in both Reading and Re-listen, including off persistence through
+  reload and independence from transcript-wide translations. Native screenshots
+  were inspected at `/tmp/savi-pixel-translation-error.png` and
+  `/tmp/savi-pixel-translation-recovered.png`.
+- The translation harness initially used the visual label instead of the
+  accessibility name for Mark known; corrected to `Already know this word`.
+  CDP screenshot capture then timed out, so native ADB screenshots were used.
+  `--no-screenshot` skips only that capture, not any UI assertion.
+- **Cold-process journal recovery remains inconsistent.** The initial locked
+  run recovered no fixture records. A repeat with pre-termination diagnostics
+  saw an open 8,691 ms checkpoint and a playing native MediaSession; after
+  force-stop/reopen it recovered one 13,279 ms record with an immutable UUID,
+  denied another account, and acknowledged only the fixture. The diagnostics
+  add elapsed time before termination, so this pass does not resolve the first
+  failure or establish host load as its cause. The harness now retains these
+  diagnostics for the next reproduction. No runtime fix was applied this turn.
+- Locked auto-next/sleep passed with actual elapsed time: episode 2 started
+  after 29.9 s, paused after 35.4 s, stayed paused, then deliberate MediaSession
+  resume advanced from 4,389 ms to 5,781 ms rather than restarting.
+
+The physical checks above are fresh evidence, not a substitute for the failed
+emulator result. Keep the PR draft: resolve the intermittent cold journal case,
+rerun responsive-emulator acceptance, and complete the remaining accounting and
+integration gates. No merge or production deployment occurred.
