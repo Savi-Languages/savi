@@ -6,19 +6,9 @@
 // the fake to return "corrupt".
 
 import { describe, expect, it, vi } from "vitest";
-import {
-  coverageAddedMs,
-  driveSyncCycle,
-  sidecarSpans,
-  type DriveSyncDeps,
-} from "./driveSync";
-import type {
-  AudioSyncSettings,
-  DriveFile,
-  SaviAppProperties,
-  SyncFileKind,
-  SyncManifest,
-} from "@savi/ui";
+import { coverageAddedMs, driveSyncCycle, sidecarSpans, type DriveSyncDeps } from "./driveSync";
+import type { AudioSyncSettings, DriveFile, SaviAppProperties, SyncFileKind, SyncManifest } from "@savi/ui";
+import { DriveError } from "@savi/ui";
 
 const KINDS: SyncFileKind[] = ["audio", "sidecar", "subtitles", "recap"];
 
@@ -233,6 +223,35 @@ const ENABLED: AudioSyncSettings = {
   vaultPath: "Savi",
   vaultFolderId: "vault-1",
 };
+
+it("fits Japanese metadata into Drive's UTF-8 key-plus-value limit", async () => {
+  const title = "長い日本語の番組タイトル🎧".repeat(10);
+  const id = `番組/${title}`;
+  const drive = new FakeDrive();
+  const { fetchFn } = daemonFetch({
+    episodes: [{ id, title, show: title, lang: "ja", lineCount: 5, durationMs: 60000 }],
+    manifests: { [id]: manifest({ episodeId: id, title }) },
+  });
+  const result = await driveSyncCycle(deps({ drive, fetchFn }));
+  expect(result.uploaded).toBe(4);
+  for (const file of drive.created) for (const [key, value] of Object.entries(file.props)) {
+    expect(new TextEncoder().encode(key + value).length, key).toBeLessThanOrEqual(124);
+    expect(value).not.toContain("\uFFFD");
+  }
+});
+
+it("keeps failed recordings but continues past permanent Drive errors", async () => {
+  const drive = new FakeDrive();
+  vi.spyOn(drive, "resumableCreate").mockRejectedValueOnce(new DriveError(403, "Drive upload 403", "insufficientFilePermissions"));
+  const episodes = ["Bad/Ep1", "Good/Ep1"].map(id => ({ id, title: "Ep1", lang: "ja", lineCount: 5, durationMs: 60000 }));
+  const { fetchFn, calls } = daemonFetch({ episodes });
+  const result = await driveSyncCycle(deps({ drive, fetchFn }));
+  expect(result.rateLimited).toBe(false);
+  expect(result.failed).toBe(1);
+  expect(result.uploaded).toBe(4);
+  expect(result.note).toContain("insufficientFilePermissions");
+  expect(calls.filter(c => c.method === "DELETE").map(c => c.url)).toEqual(["http://localhost:4670/v2/episodes/Good%2FEp1"]);
+});
 
 function deps(over: Partial<DriveSyncDeps>): DriveSyncDeps {
   return {
