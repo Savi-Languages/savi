@@ -80,6 +80,24 @@ for exact tested and remaining boundaries. Cloud study endpoints are additive
 include dictionary/card support deployed with Reading on September 14. The
 `POST /v2/study/episode` rollout is verified in [cloud rollout](../../docs/mobile/CLOUD-ROLLOUT.md).
 
+## Android resumable media controls
+
+The existing native player also exposes a platform `MediaBrowserService` to
+trusted system controllers. This uses the existing platform MediaSession (no
+second player or parallel Media3 session). Android can discover the last episode
+and restart playback without launching the WebView, including after service
+termination or reboot. Browsing recents is silent and does not start a foreground
+service. User-initiated Play promotes the service before requesting audio focus.
+
+The account, local audio URI, episode metadata and speed are stored privately on
+device; position uses the existing account/episode checkpoint. No credentials or
+autoplay/sleep intent are persisted in this descriptor. Explicit dismissal and
+sign-out revoke it; temporary previews never replace it. Removed/evicted audio
+is not offered for cold resumption: reopen the episode in Savi to download it.
+Paused foreground playback can retire after ten minutes; resumable controls are
+then owned by Android. Visibility depends on system media settings and cannot be
+guaranteed indefinitely, after force-stop, or after user dismissal.
+
 ## Emulator handoff on this Mac
 
 `Savi_Mobile_QA` / emulator 5554 holds the user's normal signed-in app.

@@ -5,9 +5,21 @@ import {
   PlaybackPositions,
   nativeCheckpointMayStart,
   playbackCheckpointDue,
+  playbackDisplayDurationMs,
+  resolveResumePositionMs,
   type PositionStore,
   resumePositionMs,
 } from "./playbackPosition";
+
+describe("playbackDisplayDurationMs", () => {
+  it("never reports a total below the transcript or current playback clock", () => {
+    expect(playbackDisplayDurationMs(1_409_000, 1_440_000, 1_434_000)).toBe(1_440_000);
+  });
+
+  it("prefers a longer native duration and ignores invalid candidates", () => {
+    expect(playbackDisplayDurationMs(1_500_000, 1_440_000, Number.NaN, -1)).toBe(1_500_000);
+  });
+});
 
 class MemoryStorage implements PositionStore {
   private map = new Map<string, string>();
@@ -127,6 +139,20 @@ describe("resumePositionMs", () => {
   it("uses the saved position as-is when duration is unknown", () => {
     expect(resumePositionMs(120_000, NaN)).toBe(120_000);
     expect(resumePositionMs(120_000, 0)).toBe(120_000);
+  });
+});
+
+describe("resolveResumePositionMs", () => {
+  it("prefers the native checkpoint captured when a background sleep timer fired", () => {
+    expect(resolveResumePositionMs(300_359, 42_000, 600_000)).toBe(300_359);
+  });
+
+  it("honors a native restart tombstone instead of reviving an older web checkpoint", () => {
+    expect(resolveResumePositionMs(0, 42_000, 600_000)).toBe(0);
+  });
+
+  it("falls back to the web checkpoint before the native app has stored one", () => {
+    expect(resolveResumePositionMs(null, 42_000, 600_000)).toBe(42_000);
   });
 });
 

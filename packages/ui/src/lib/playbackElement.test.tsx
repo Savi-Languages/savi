@@ -58,6 +58,7 @@ describe("retained native playback", () => {
     configurePlaybackElement(() => audio);
     const onPlay = vi.fn();
     const onTimeUpdate = vi.fn();
+    const onNativeAdopt = vi.fn();
 
     render(
       <PlaybackElement
@@ -65,12 +66,24 @@ describe("retained native playback", () => {
         src="file:///episode-a.m4a"
         onPlay={onPlay}
         onTimeUpdate={onTimeUpdate}
+        onNativeAdopt={onNativeAdopt}
       />,
     );
 
     expect(audio.refresh).toHaveBeenCalledOnce();
+    expect(onNativeAdopt).toHaveBeenCalledWith(audio);
     expect(onPlay).toHaveBeenCalledOnce();
     expect(onTimeUpdate).toHaveBeenCalledOnce();
+    expect(audio.load).not.toHaveBeenCalled();
+  });
+  it("adopts an already-paused successor without starting or seeking it", () => {
+    const audio=retainedAudio("file:///next.m4a", true);
+    configurePlaybackElement(()=>audio);
+    const adopt=vi.fn();
+    render(<PlaybackElement keepAlive src="file:///next.m4a" onNativeAdopt={adopt}/>);
+    expect(adopt).toHaveBeenCalledWith(audio);
+    expect(audio.currentTime).toBe(42);
+    expect(audio.paused).toBe(true);
     expect(audio.load).not.toHaveBeenCalled();
   });
 });

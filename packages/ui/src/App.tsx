@@ -9,6 +9,7 @@ import type { LibraryEpisode } from "./lib/driveLibrary";
 import {
   buildContinuousPlaybackQueue,
   continuousShowKey,
+  currentShowPlaybackQueue,
   nextContinuousEpisode,
 } from "./lib/continuousPlaybackQueue";
 import { resetTranscriptSync } from "./lib/transcriptSyncSettings";
@@ -24,7 +25,7 @@ import {
 } from "./lib/navigation";
 import { episodeLabel } from "./lib/episodeDisplay";
 import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
-import { useShowLibrary } from "./lib/showLibrary";
+import { ShowLibraryProvider, useShowLibrary } from "./lib/showLibrary";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
@@ -48,7 +49,7 @@ interface Props {
   openExternal?(url: string): void;
 }
 
-export default function App({
+function AppContent({
   accountId,
   onSignOut,
   openExternal,
@@ -101,7 +102,20 @@ export default function App({
 
   // A player route replaces the current audio immediately. Everywhere else,
   // including the landing page after a fresh launch, the durable owner wins.
-  const owner = routeOwner ?? persistedOwner;
+  const ownerSnapshot = routeOwner ?? persistedOwner;
+  const refreshedEpisode = ownerSnapshot === null
+    ? undefined
+    : continuousQueue.find((candidate) =>
+        candidate.id === ownerSnapshot.episode.id &&
+        candidate.source === ownerSnapshot.episode.source
+      );
+  // Keep the player identity stable while taking current metadata from the
+  // library. This updates stale saved durations without remounting playback.
+  const owner = ownerSnapshot === null
+    ? null
+    : refreshedEpisode === undefined
+      ? ownerSnapshot
+      : { ...ownerSnapshot, episode: refreshedEpisode };
   useEffect(() => {
     if (!routeOwner) return;
     setNowPlaying(accountId, routeOwner.episode, {
@@ -147,9 +161,12 @@ export default function App({
     : continuousShowKey(ownerQueue, nextEpisode);
   const repeatsCurrent = owner !== null && nextEpisode !== undefined &&
     nextEpisode.id === owner.episode.id && nextEpisode.source === owner.episode.source;
+  const ownerShowQueue = owner === null
+    ? []
+    : currentShowPlaybackQueue(ownerQueue, owner.episode);
   const ownerNeighbors = owner === null
     ? null
-    : episodeNeighbors(ownerQueue, owner.episode);
+    : episodeNeighbors(ownerShowQueue, owner.episode);
 
   const openNeighbor = (episode: LibraryEpisode) => {
     const showKey = continuousShowKey(ownerQueue, episode);
@@ -303,5 +320,13 @@ export default function App({
         </AppShell>
       )}
     </div>
+  );
+}
+
+export default function App(props: Props) {
+  return (
+    <ShowLibraryProvider>
+      <AppContent {...props} />
+    </ShowLibraryProvider>
   );
 }

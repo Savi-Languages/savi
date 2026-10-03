@@ -28,6 +28,17 @@ function check(repository: ReadingRepository) {
     throw Error("Account changed. Reopen Reading.");
 }
 const cacheKey = (r: ReadingRepository) => `account:${r.scope}:show-catalog`;
+export async function loadCachedReadingCatalog(repository: ReadingRepository) {
+  check(repository);
+  const episodes =
+    (await repository.cache.get<LibraryEpisode[]>(cacheKey(repository))) ?? [];
+  check(repository);
+  return {
+    episodes,
+    shows: buildShowLibrary(episodes).shows,
+    warnings: [] as string[],
+  };
+}
 export async function loadReadingCatalog(repository: ReadingRepository) {
   check(repository);
   const results = await Promise.allSettled([
@@ -39,8 +50,7 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
   ]);
   check(repository);
   const warnings: string[] = [];
-  const cached =
-    (await repository.cache.get<LibraryEpisode[]>(cacheKey(repository))) ?? [];
+  const cached = (await loadCachedReadingCatalog(repository)).episodes;
   const local =
     results[0].status === "fulfilled"
       ? results[0].value

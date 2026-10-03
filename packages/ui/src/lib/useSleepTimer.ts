@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 
 // Capacitor's playback adapter implements this optional seam. The native
 // engine must own the stop deadline when the phone suspends the WebView.
-type SleepAudio = HTMLAudioElement & { setSleepDeadline?: (epochMs: number | null) => void };
+type SleepAudio = HTMLAudioElement & {
+  setSleepDeadline?: (epochMs: number | null) => void;
+  retainedSleepDeadline?: () => number | null | undefined;
+};
 
 /** One timer per mounted player. Elapsed time includes pauses and buffering;
  * media position and playback speed never move the wall-clock deadline. */
@@ -71,8 +74,19 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
   }, [deadline, sample]);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    const ended = () => { clear(); setMessage(""); };
+    const audio = audioRef.current as SleepAudio | null;
+    const retained = () => audio?.retainedSleepDeadline?.() !== undefined;
+    const inherited = audio?.retainedSleepDeadline?.();
+    if (inherited != null && inherited > Date.now()) {
+      deadlineRef.current = inherited;
+      setDeadline(inherited);
+      setRemainingSeconds(Math.ceil((inherited-Date.now())/1000));
+    }
+    const ended = () => {
+      // A retained episode player is about to hand off to its successor. Its
+      // wall-clock timer belongs to that listening session, not this view.
+      if (!retained()) { clear(); setMessage(""); }
+    };
     // Background browsers may throttle JS timers. Also check the deadline on
     // media events and page restoration, as the engagement clock already does.
     // A fully suspended browser can only pause once it delivers an event again.
@@ -83,7 +97,7 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     window.addEventListener("pageshow", sample);
     window.addEventListener("focus", sample);
     return () => {
-      (audio as SleepAudio | null)?.setSleepDeadline?.(null);
+      if (!retained()) audio?.setSleepDeadline?.(null);
       audio?.removeEventListener("timeupdate", sample);
       audio?.removeEventListener("play", onPlay);
       audio?.removeEventListener("ended", ended);
