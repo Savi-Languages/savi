@@ -2,6 +2,7 @@
 
 ## 0.77.2 — Native mobile and offline study
 
+- Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.
 - Add native iOS and Android apps with account-scoped offline study, local transcription, system media playback, and durable recovery across app restarts.
 - Bring captured shows into Reading with resumable transcripts, verified original audio, neighboring-episode continuation, and transcript cloud sync that stays off by default.
 - Add native recording, downloadable speech models, offline dictionary and Anki evidence/import flows without uploading private source collections.
