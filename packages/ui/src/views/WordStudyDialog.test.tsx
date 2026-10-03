@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, configure } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, configure } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import WordStudyDialog from "./WordStudyDialog";
 import { ReadingRepository, readingAccountScope } from "../lib/readingRepository";
@@ -45,8 +45,8 @@ function mount(sentenceTranslation = false, cachedTranslation?: string) {
     loadAudio: vi.fn().mockResolvedValue(new Blob(["audio"])),
     createItem: (doc: typeof study.doc, index: number, token?: typeof study.token) => episodeWordReviewItem(episode, doc, index, token),
   };
-  render(<WordStudyDialog {...props} />);
-  return props;
+  const view = render(<WordStudyDialog {...props} />);
+  return { ...props, view };
 }
 beforeEach(() => {
   vi.clearAllMocks(); api.setToken("dev:word-study-qa");
@@ -68,6 +68,44 @@ it("reuses a cached sentence translation without an AI request", async () => {
   mount(true, "Cached rain sentence.");
   await screen.findByText("Cached rain sentence.");
   expect(translate).not.toHaveBeenCalled();
+});
+it.each(["failure", "empty"])("shows a recoverable sentence translation %s without hiding the dictionary", async (failure) => {
+  const translate = vi.spyOn(api, "translate");
+  if (failure === "failure") translate.mockRejectedValueOnce(Error("private provider detail"));
+  else translate.mockResolvedValueOnce({ text: "  ", provider: "llm:qa" });
+  translate.mockResolvedValue({ text: "It is raining.", provider: "llm:qa" });
+  mount(true);
+  await screen.findByText("Sentence translation unavailable. Check your connection and retry.");
+  expect(screen.getByText("rain")).toBeTruthy();
+  expect(screen.queryByText("private provider detail")).toBeNull();
+  expect(translate).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry sentence translation" }));
+  await screen.findByText("It is raining.");
+  expect(translate).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "Retry sentence translation" })).toBeNull();
+});
+it("shows loading and ignores a translation that arrives after the preference is disabled", async () => {
+  let resolve!: (result: { text: string; provider: string }) => void;
+  vi.spyOn(api, "translate").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const { view, ...props } = mount(true);
+  await waitFor(() => expect(resolve).toBeTypeOf("function"));
+  expect(screen.getByText("Translating sentence…")).toBeTruthy();
+  view.rerender(<WordStudyDialog {...props} preferences={{ ...props.preferences, sentenceTranslation: false }} />);
+  await act(async () => resolve({ text: "Stale translation", provider: "llm:qa" }));
+  expect(screen.queryByText("Stale translation")).toBeNull();
+  expect(screen.queryByText("Translating sentence…")).toBeNull();
+});
+it.each(["dev:other-user", ""])("never displays or saves a late translation after the account changes to %s", async (account) => {
+  let resolve!: (result: { text: string; provider: string }) => void;
+  vi.spyOn(api, "translate").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const props = mount(true);
+  const put = vi.spyOn(props.repository.cache, "put");
+  await waitFor(() => expect(resolve).toBeTypeOf("function"));
+  put.mockClear();
+  api.setToken(account);
+  await act(async () => resolve({ text: "Old account translation", provider: "llm:qa" }));
+  expect(screen.queryByText("Old account translation")).toBeNull();
+  expect(put).not.toHaveBeenCalled();
 });
 it("does not request or show a sentence translation when explicitly disabled", async () => {
   const translate = vi.spyOn(api, "translate");
