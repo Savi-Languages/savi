@@ -17,7 +17,7 @@ import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
 import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
-import { startPushLoop } from "./sync";
+import { clearShellSession, pushSessionToShell, watchForStaleToken } from "./shellSync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
 // webviews); the opener plugin is scoped to accounts.google.com in the
@@ -43,15 +43,24 @@ const supabase =
       })
     : null;
 
-// While signed in: run the background push loop (daemon outbox → cloud),
-// provision the daemon's account-JWT trust (JWKS + owner pin — re-runs on
-// every session change, so token refreshes and key rotation propagate), and
-// mount the whole @savi/ui app. Re-listen views read episodes from api.baseUrl
-// (the cloud) for now — no episode source there yet, so they render empty until
-// the next PR wires local-daemon episodes / cloud audio in. Sign-out lives in
-// the app's settings drawer.
+// While signed in: feed the SHELL's cloud sync loop (daemon outbox → cloud —
+// the schedule and HTTP live in Rust since savi#40, because webview timers
+// suspend with the hidden window), provision the daemon's account-JWT trust
+// (JWKS + owner pin — re-runs on every session change, so token refreshes and
+// key rotation propagate), and mount the whole @savi/ui app. Re-listen views
+// read episodes from api.baseUrl (the cloud) for now — no episode source there
+// yet, so they render empty until the next PR wires local-daemon episodes /
+// cloud audio in. Sign-out lives in the app's settings drawer.
 function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
-  useEffect(() => startPushLoop(), []);
+  // Hand every fresh token to the shell's sync loop ([session] changes on the
+  // ~hourly refresh too), answer its stale-token event by refreshing (the one
+  // job that must stay with the webview — it owns the Supabase session), and
+  // stop the loop on sign-out.
+  useEffect(() => {
+    void pushSessionToShell(session);
+  }, [session]);
+  useEffect(() => (supabase ? watchForStaleToken(supabase) : undefined), []);
+  useEffect(() => () => void clearShellSession(), []);
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);

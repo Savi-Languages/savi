@@ -46,6 +46,53 @@ function pickOldest(a: DriveFile, b: DriveFile): DriveFile {
   return (a.createdTime ?? "") <= (b.createdTime ?? "") ? a : b;
 }
 
+interface FullIdentity {
+  saviCaptureId?: string;
+  saviEpisodeId?: string;
+}
+
+/** Full identities live in Drive's larger description field because custom
+ * appProperties cap each key+value at 124 UTF-8 bytes. Older uploads simply
+ * fall back to their fitted properties. */
+function fullIdentity(file: DriveFile): FullIdentity {
+  try {
+    const parsed = JSON.parse(file.description ?? "") as FullIdentity;
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function artifactStem(file: DriveFile): string | null {
+  const kind = file.appProperties?.saviType;
+  const suffix =
+    kind === "sidecar"
+      ? ".sidecar.json"
+      : kind === "recap"
+        ? ".recap.m4a"
+        : kind === "audio"
+          ? ".m4a"
+          : kind === "subtitles"
+            ? file.name.match(/\.[^.]+$/)?.[0]
+            : null;
+  return suffix && file.name.endsWith(suffix)
+    ? file.name.slice(0, -suffix.length)
+    : null;
+}
+
+/** Recover the full display-path identity written by the original uploader.
+ * Only fitted ids need this fallback. The file name is the episode component;
+ * a slash in the fitted property proves that its direct parent is the show. */
+export function legacyEpisodeId(file: DriveFile): string | null {
+  const fitted = file.appProperties?.saviEpisodeId;
+  if (!fitted?.includes("~")) return null;
+  const episode = artifactStem(file);
+  if (!episode) return null;
+  return fitted.includes("/") && file.parentName
+    ? `${file.parentName}/${episode}`
+    : episode;
+}
+
 /**
  * Build the episode list from a flat Drive file listing. An episode is
  * included only when BOTH its audio and sidecar files exist (the mid-upload
@@ -74,11 +121,15 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
     if (!audio || !sidecar) continue; // not renderable yet
 
     const props = audio.appProperties ?? {};
+    const identity = fullIdentity(audio);
+    const fullCaptureId = identity.saviCaptureId ?? captureId;
+    const fullEpisodeId =
+      identity.saviEpisodeId ?? legacyEpisodeId(audio) ?? props.saviEpisodeId ?? captureId;
     episodes.push({
-      captureId,
-      episodeId: props.saviEpisodeId ?? captureId,
+      captureId: fullCaptureId,
+      episodeId: fullEpisodeId,
       lang: props.saviLang ?? null,
-      title: props.saviTitle ?? props.saviEpisodeId ?? captureId,
+      title: props.saviTitle ?? fullEpisodeId,
       lineCount: props.saviLineCount ? Number(props.saviLineCount) : 0,
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
       show: props.saviShow ?? null,
@@ -100,12 +151,19 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
 let hostCache: { scope():string; read(scope:string):Promise<DriveEpisode[]>; write(episodes:DriveEpisode[],scope:string):Promise<void> } | null = null;
 export function configureLibraryCache(cache:typeof hostCache):void {hostCache=cache;}
 /** Fetch + assemble in one call. */
-export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">): Promise<DriveEpisode[]> {
+export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles"> & Partial<Pick<DriveClient, "updateMetadata">>): Promise<DriveEpisode[]> {
   const cache=hostCache;
   const scope=cache?.scope();
   try {
-    const episodes=assembleDriveEpisodes(await drive.listSaviFiles());
+    const files = await drive.listSaviFiles();
     if(cache && scope && cache.scope()!==scope) throw new Error("Account changed while loading the library");
+    if (drive.updateMetadata) await Promise.allSettled(files.flatMap(file => {
+      if (file.description) return [];
+      const episodeId = legacyEpisodeId(file);
+      return episodeId ? [drive.updateMetadata!(file.id, {description:JSON.stringify({saviEpisodeId:episodeId})})] : [];
+    }));
+    if(cache && scope && cache.scope()!==scope) throw new Error("Account changed while loading the library");
+    const episodes=assembleDriveEpisodes(files);
     if(cache && scope) await cache.write(episodes,scope);
     return episodes;
   } catch(error) {
