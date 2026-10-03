@@ -243,14 +243,19 @@ public class PlaybackResumptionTest {
     seed(); connect(); foregroundApp();
     controller.getTransportControls().play();
     waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
-    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", System.currentTimeMillis()+1000))));
+    waitFor("Audio clock must advance", () -> controller.getPlaybackState().getPosition()>4000);
+    long startPosition=controller.getPlaybackState().getPosition();
+    long deadline=System.currentTimeMillis()+1000;
+    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", deadline))));
     // Actual elapsed deadline while the activity is backgrounded, not a fake clock.
     InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
     waitFor("Sleep deadline must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
     Thread.sleep(300);
     assertTrue(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).contains(PlaybackResume.TRACK));
     long position=controller.getPlaybackState().getPosition();
-    assertTrue(position>=5000 && position<7000);
+    assertTrue("Sleep must not expire early", System.currentTimeMillis()>=deadline);
+    assertTrue("Sleep position "+position+" from "+startPosition,
+        position>=startPosition && position<startPosition+3000);
     Thread.sleep(500);
     assertEquals(position, controller.getPlaybackState().getPosition());
     foregroundApp();
@@ -262,11 +267,19 @@ public class PlaybackResumptionTest {
 
   @Test public void webviewAdoptsResumedEngineWithoutRewind() throws Exception {
     seed(); connect(); foregroundApp(); playAndPause();
-    long before=controller.getPlaybackState().getPosition();
+    java.util.concurrent.atomic.AtomicReference<JSObject> live=new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> PlaybackService.instance.status(new PluginCall(null, "SaviPlayback", "test", "status", new JSObject()) {
+      @Override public void resolve(JSObject value) { live.set(value); }
+    }));
+    long before=Math.round(live.get().getDouble("position")*1000);
     main(() -> PlaybackService.instance.load(call("load", new JSObject()
         .put("url", "https://localhost/qa-audio.m4a").put("id", "new-webview-id")
         .put("owner", "qa-resume-owner").put("episodeId", "qa-episode-8").put("startMs", 0))));
-    assertEquals(before, controller.getPlaybackState().getPosition());
+    long adopted=controller.getPlaybackState().getPosition();
+    // Compare the live engine clock, not a stale MediaSession tick published
+    // before ExoPlayer acknowledged pause. Adoption must not rewind or seek.
+    assertTrue("Adopted position "+adopted+" from "+before,
+        adopted>=before && adopted-before<=100);
     assertEquals("new-webview-id", PlaybackService.instance.id);
   }
 

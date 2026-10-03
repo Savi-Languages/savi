@@ -64,13 +64,15 @@ try {
       const stoppedPosition=Number(qaSession().match(/\bposition=(\d+)/)?.[1]);
       await delay(1200);
       if(!qaSession().includes('state=PAUSED(2)'))throw Error('Sleep restarted unexpectedly');
-      run('shell','input','keyevent','126');
+      // Dispatch through MediaSession: raw InputManager key injection can be
+      // discarded while the headless emulator display is asleep.
+      run('shell','cmd','media_session','dispatch','play');
       await until(()=>qaSession().includes('state=PLAYING(3)'));
       const resumedPosition=Number(qaSession().match(/\bposition=(\d+)/)?.[1]);
       if(!Number.isFinite(stoppedPosition)||!Number.isFinite(resumedPosition)||resumedPosition<stoppedPosition)throw Error('Sleep resume lost its checkpoint');
       console.log(`LOCKED: deliberate media-button resume passed (${stoppedPosition}ms → ${resumedPosition}ms)`);
     }
-    run('shell','input','keyevent','127'); // Pause, leave no unexpected audio.
+    run('shell','cmd','media_session','dispatch','pause'); // Leave no unexpected audio.
   }else{
     await click('Sleep timer');await click('5 min');
     await assertTrack(2);await assertTrack(3);
