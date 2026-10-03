@@ -196,6 +196,41 @@ public class PlaybackResumptionTest {
     assertNull(PlaybackResume.decode(new PlaybackResume("old", "e", "i", "file:///a", "t", "", "", 10, 1, new long[0]).encode(), "different-account"));
   }
 
+  @Test public void checkpointLookupCannotReadAnotherAccountsPosition() throws Exception {
+    seed(); connect();
+    context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0).edit()
+        .putLong(PlaybackCheckpoint.key("different-account", "qa-episode-8"), 7777).commit();
+    JSObject own=PlaybackService.instance.checkpoint("qa-resume-owner", "qa-episode-8");
+    assertTrue(own.getBool("found"));
+    assertEquals(4000L, own.getLong("positionMs"));
+
+    JSObject other=PlaybackService.instance.checkpoint("different-account", "qa-episode-8");
+    assertFalse(other.getBool("found"));
+    assertEquals(0L, other.getLong("positionMs"));
+  }
+
+  @Test public void rejectedSuccessorLeavesTheCurrentEpisodePlayable() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    long before=controller.getPlaybackState().getPosition();
+    java.util.concurrent.atomic.AtomicReference<String> rejection=
+        new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> PlaybackService.instance.action("queue", new PluginCall(
+        null, "SaviPlayback", "test", "queue", new JSObject()
+            .put("url", "https://invalid.example/audio.m4a")
+            .put("title", "Unavailable successor")
+            .put("episodeId", "missing-next")) {
+      @Override public void resolve() { rejection.set("unexpected resolve"); }
+      @Override public void reject(String message) { rejection.set(message); }
+    }));
+    assertEquals("Playback action failed", rejection.get());
+    assertEquals("qa-episode-8", savedEpisode());
+
+    controller.getTransportControls().play();
+    waitFor("Current episode must remain playable", () ->
+        controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    assertTrue(controller.getPlaybackState().getPosition()>=before-100);
+  }
+
   @Test public void missingFileIsNotOffered() throws Exception {
     seed();
     PlaybackResume missing=new PlaybackResume("qa-resume-owner", "missing", "id",
