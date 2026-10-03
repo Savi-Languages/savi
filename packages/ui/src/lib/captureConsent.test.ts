@@ -100,7 +100,7 @@ describe("loadCaptureConsent", () => {
     }
   });
 
-  it("stays unknown when the cloud is unreachable", async () => {
+  it("exposes a retryable error when the cloud is unreachable", async () => {
     // Not "needed": a network blip must not re-ask somebody who already agreed.
     // Not "accepted" either — the caller waits rather than opening the app.
     const api = new ApiClient({
@@ -112,7 +112,7 @@ describe("loadCaptureConsent", () => {
     });
     api.setToken("token");
     await loadCaptureConsent(api);
-    expect(getConsentState().status).toBe("unknown");
+    expect(getConsentState().status).toBe("error");
   });
 });
 
@@ -154,4 +154,12 @@ describe("resetCaptureConsent", () => {
     resetCaptureConsent();
     expect(getConsentState().status).toBe("unknown");
   });
+});
+
+it('ignores an accepted response after sign-out',async()=>{
+ let reply!:(r:Response)=>void;
+ const api=new ApiClient({defaultOrigin:'https://cloud.test',storage:new MemoryStorage(),fetchFn:()=>new Promise(resolve=>{reply=resolve;})});
+ api.setToken('alice');const loading=loadCaptureConsent(api);resetCaptureConsent();api.setToken('bob');
+ reply(new Response(JSON.stringify({settings:{captureConsent:{value:{version:CONSENT_VERSION,acceptedAtMs:1}}}}),{headers:{'content-type':'application/json'}}));
+ await loading;expect(getConsentState().status).toBe('unknown');
 });
