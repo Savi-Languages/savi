@@ -57,7 +57,8 @@ the regular app and personal data were not replaced or cleared.
   MediaSession shell interface. Raw key injection while asleep did not deliver
   the resume command; that first attempt was not counted as a pass.
 - The Android playback instrumentation run completed with `OK (14 tests)`.
-  The external process-restart case is phase-gated and is run separately.
+  The external process-restart case is phase-gated. Separate seed and restore
+  runs both completed with `OK (1 test)`, with a force-stop between them.
   Checkpoint access to a stored different-account position was denied, and a
   rejected successor left the current episode playable.
 - Timing assertions compare adoption against the live engine clock rather than
