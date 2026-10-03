@@ -98,6 +98,8 @@ export default function WordStudyDialog({
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
   const [translationSaved, setTranslationSaved] = useState(false);
+  const [translationStatus, setTranslationStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [translationRevision, setTranslationRevision] = useState(0);
   const [showTranslation, setShowTranslation] = useState(true);
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
@@ -177,37 +179,48 @@ export default function WordStudyDialog({
   }, [doc.lang, token, lookupRevision, studyCache]);
   useEffect(() => {
     let alive = true;
+    const current = () => {
+      try { return alive && readingAccountScope() === repository.scope; }
+      catch { return false; } // Sign-out may happen before this dialog unmounts.
+    };
     setTranslation("");
     setPhraseTranslation("");
     setTranslationSaved(false);
     setShowTranslation(showEnglishSubtitle);
+    setTranslationStatus(showEnglishSubtitle ? "loading" : "idle");
     void studyCache
       .translation(doc.lang, "en", sentence.text)
       .then(async (saved) => {
-        if (alive && saved) {
+        if (!current()) return;
+        if (saved?.trim()) {
           setTranslation(saved);
           setTranslationSaved(true);
+          setTranslationStatus("idle");
           return;
         }
-        if (!alive || !showEnglishSubtitle) return;
+        if (!showEnglishSubtitle) return;
         const result = await api.translate(sentence.text, "en", doc.lang);
-        if (!alive || !result.text.trim()) return;
+        if (!current()) return;
+        if (!result.text.trim()) throw Error("Empty sentence translation");
         const persisted = await studyCache.saveTranslation(
           doc.lang,
           "en",
           sentence.text,
           result.text,
         );
-        if (alive) {
+        if (current()) {
           setTranslation(result.text);
           setTranslationSaved(persisted);
+          setTranslationStatus("idle");
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current() && showEnglishSubtitle) setTranslationStatus("error");
+      });
     return () => {
       alive = false;
     };
-  }, [studyCache, doc.lang, sentence.text, showEnglishSubtitle]);
+  }, [studyCache, doc.lang, sentence.text, showEnglishSubtitle, translationRevision, repository.scope]);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -339,6 +352,17 @@ export default function WordStudyDialog({
               </p>
             ))}
           </details>
+        )}
+        {showEnglishSubtitle && translationStatus === "loading" && (
+          <p role="status" className="reading-small">Translating sentence…</p>
+        )}
+        {showEnglishSubtitle && translationStatus === "error" && !translation && (
+          <div className="reading-translation">
+            <p role="alert">Sentence translation unavailable. Check your connection and retry.</p>
+            <button onClick={() => setTranslationRevision((n) => n + 1)}>
+              Retry sentence translation
+            </button>
+          </div>
         )}
         {translation && showTranslation && (
           <section
