@@ -1,8 +1,9 @@
 // The roaming audioSync store: cloud load, optimistic write-through, and the
 // normalize guard. Uses a real ApiClient over a scripted fetch.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, type KeyValueStore } from "./api";
+import { DEFAULT_AUDIO_SYNC } from "./drive";
 import {
   getAudioSync,
   isAudioSyncLoadFailed,
@@ -84,6 +85,35 @@ describe("loadAudioSync", () => {
       // Absent in the stored row = the fragmented-audio migration has not run.
       fragmentMigratedAtMs: null,
     });
+  });
+
+  it("ignores an older account load that resolves after a newer one", async () => {
+    let finish!: (value: { settings: Record<string, unknown> }) => void;
+    const first = {
+      getSettings: vi.fn(() => new Promise((resolve) => { finish = resolve; })),
+    } as unknown as ApiClient;
+    const second = {
+      getSettings: vi.fn().mockResolvedValue({
+        settings: { audioSync: { value: { enabled: true, vaultPath: "Bob", vaultFolderId: "bob-folder" } } },
+      }),
+    } as unknown as ApiClient;
+    const stale = loadAudioSync(first);
+    await expect(loadAudioSync(second)).resolves.toBe("loaded");
+    finish({ settings: { audioSync: { value: { enabled: true, vaultPath: "Alice", vaultFolderId: "alice-folder" } } } });
+    await expect(stale).resolves.toBe("stale");
+    expect(getAudioSync().vaultFolderId).toBe("bob-folder");
+  });
+
+  it("a sign-out reset invalidates an in-flight account load", async () => {
+    let finish!: (value: { settings: Record<string, unknown> }) => void;
+    const first = {
+      getSettings: vi.fn(() => new Promise((resolve) => { finish = resolve; })),
+    } as unknown as ApiClient;
+    const stale = loadAudioSync(first);
+    resetAudioSync();
+    finish({ settings: { audioSync: { value: { enabled: true, vaultPath: "Alice", vaultFolderId: "alice-folder" } } } });
+    await expect(stale).resolves.toBe("stale");
+    expect(getAudioSync()).toEqual(DEFAULT_AUDIO_SYNC);
   });
 
   it("keeps the disabled default when the cloud is unreachable", async () => {
