@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.76.1 — Account settings and Drive recovery
+
+- Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
+- Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
+- Show bounded Drive failure details without Google's free-text response, preserve failed recordings locally, and continue trying other recordings.
+- Retain the full Drive episode identities and UTF-8 metadata limits already on main.
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
