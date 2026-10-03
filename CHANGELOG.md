@@ -2,7 +2,10 @@
 
 ## 0.77.8 — Persistent playback and Reader polish
 
-- Keep the current episode, queue, progress, engagement tracking, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
+- Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.
+- Reject stale sentence-end events, keep transient replay teardown from stopping the native service, and restrict saved-position reads to the selected account.
+- Review limitation: playback and saved positions continue natively, but encounter/engagement accounting during a frozen WebView remains a landing blocker.
+- Keep the current episode, queue, progress, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
 - Make current-, previous-, half-speed, and dictionary sentence replay deterministic without allowing a sentence boundary to end or switch the episode.
 - Preserve Reader audio in account-scoped native storage, suspend the episode while Reader audio owns the player, and restore the same episode and exact position when Reading closes.
 - Keep the full-screen player, mini-player, Reader toolbar, and bottom navigation above native gesture areas without overlapping each other.
