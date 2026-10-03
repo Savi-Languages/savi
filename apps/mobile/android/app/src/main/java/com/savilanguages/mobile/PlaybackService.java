@@ -188,6 +188,13 @@ public class PlaybackService extends MediaBrowserService {
   JSObject checkpoint(String wantedOwner, String wantedEpisode) {
     wantedOwner = wantedOwner == null ? "" : wantedOwner;
     wantedEpisode = wantedEpisode == null ? "" : wantedEpisode;
+    String selectedOwner=resumePreferences().getString(PlaybackResume.OWNER, "");
+    if (!PlaybackCheckpoint.canRead(selectedOwner, wantedOwner)) {
+      JSObject unavailable = new JSObject();
+      unavailable.put("found", false);
+      unavailable.put("positionMs", 0);
+      return unavailable;
+    }
     if (wantedOwner.equals(owner) && wantedEpisode.equals(episodeId) && player != null && ready)
       saveCheckpoint(true);
     SharedPreferences saved = checkpoints();

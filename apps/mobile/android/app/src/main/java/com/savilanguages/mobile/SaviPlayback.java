@@ -90,6 +90,17 @@ public class SaviPlayback extends Plugin {
         call.resolve(service.checkpoint(owner, episodeId));
         return;
       }
+      android.content.SharedPreferences resume = getContext().getSharedPreferences(
+          PlaybackResume.PREFERENCES,
+          android.content.Context.MODE_PRIVATE);
+      if (!PlaybackCheckpoint.canRead(
+          resume.getString(PlaybackResume.OWNER, ""), owner)) {
+        JSObject unavailable = new JSObject();
+        unavailable.put("found", false);
+        unavailable.put("positionMs", 0);
+        call.resolve(unavailable);
+        return;
+      }
       android.content.SharedPreferences saved = getContext().getSharedPreferences(
           PlaybackCheckpoint.PREFERENCES,
           android.content.Context.MODE_PRIVATE);

@@ -17,6 +17,15 @@ public class PlaybackCheckpointTest {
   }
 
   @Test
+  public void authorizesCheckpointReadsOnlyForTheSelectedSignedInOwner() {
+    assertEquals(true, PlaybackCheckpoint.canRead("account-a", "account-a"));
+    assertEquals(false, PlaybackCheckpoint.canRead("account-a", "account-b"));
+    assertEquals(false, PlaybackCheckpoint.canRead("", "account-a"));
+    assertEquals(false, PlaybackCheckpoint.canRead(null, "account-a"));
+    assertEquals(false, PlaybackCheckpoint.canRead("account-a", null));
+  }
+
+  @Test
   public void preservesAResumableSleepTimerPosition() {
     assertEquals(300_359, PlaybackCheckpoint.position(300_359, 600_000, false));
   }
