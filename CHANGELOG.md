@@ -2,10 +2,17 @@
 
 ## 0.77.8 — Evidence-aware Reader colors
 
-- Keep grammar-only dictionary compounds such as ました neutral, and stop treating missing knowledge evidence as proof that a word is new.
-- Use one Anki + Savi evidence classifier for books and captured-show reading after the cloud update; preserve lookup, timestamps, and account isolation.
-- Include Japanese answer-side evidence from English-front Anki cards without inferring mastery of every word in a sentence.
-- Announce learning status to screen readers, distinguish seen words without color alone, and keep passage translations readable at every Reader text size.
+- Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.
+- Reject stale sentence-end events, keep transient replay teardown from stopping the native service, and restrict saved-position reads to the selected account.
+- Review limitation: playback and saved positions continue natively, but encounter/engagement accounting during a frozen WebView remains a landing blocker.
+- Keep the current episode, queue, progress, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
+- Make current-, previous-, half-speed, and dictionary sentence replay deterministic without allowing a sentence boundary to end or switch the episode.
+- Preserve Reader audio in account-scoped native storage, suspend the episode while Reader audio owns the player, and restore the same episode and exact position when Reading closes.
+- Keep the full-screen player, mini-player, Reader toolbar, and bottom navigation above native gesture areas without overlapping each other.
+- Use compact passage and word-study controls with full touch targets, inline furigana, visible English translations, active-line feedback, and neighboring episode navigation.
+- Add evidence-aware Reader word colors, a color key, and a mark-known action that updates every matching occurrence immediately.
+- Share one account-isolated Anki and Savi evidence classifier between books and captured-show reading while keeping grammar-only compounds neutral.
+- Announce learning status to assistive technology, use accessible contrast, and distinguish statuses without relying on color alone.
 
 ## 0.77.7 — Reader word-color controls
 
