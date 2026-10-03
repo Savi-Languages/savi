@@ -11,8 +11,9 @@ The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports
 - `crates/savi-daemon` — the daemon: localhost API, Level-1 capture, a local SQLite outbox the client drains to the cloud (holds no cloud credential)
 - `crates/savi-cloud` — all-Rust (axum) cloud: Postgres source-of-truth, Level-2 via savi-core, Supabase JWT auth
 - `apps/desktop` — Tauri 2 shell: the shared UI as a cloud client + the embedded daemon (re-listen + outbox push)
+- `apps/mobile` — Capacitor iOS/Android hosts: the shared UI plus native session, media, storage, transcription, capture, and sharing bridges
 - `apps/web` — browser client: the shared UI pointed at the cloud
-- `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; both shells render it)
+- `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; all three app hosts render it)
 - `packages/shared` — TS mirrors of Rust event/stats types
 
 See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restructure.
