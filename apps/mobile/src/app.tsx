@@ -52,6 +52,7 @@ import {
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
+import { installNativeListening } from "./nativeListening";
 import { selectPlaybackAccount } from "./playbackAccount";
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
@@ -157,6 +158,9 @@ function AccountApp({
       live = false;
     };
   }, [owner]);
+  useEffect(() => {
+    if (ready) return installNativeListening(owner);
+  }, [owner, ready]);
   if (error)
     return (
       <div className="auth">

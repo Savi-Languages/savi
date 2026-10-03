@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.77.9 — Recover translation errors and Android listening time
+
+- Show sentence-translation loading, a recoverable error, and an explicit Retry action in the shared word dialog. Ignore late results after preference/account changes and preserve offline cache behavior.
+- Record Android Re-listen playing-time sessions in an account-scoped native journal, then reconcile immutable IDs through the existing offline queue after the WebView returns.
+- Keep background word encounters, native measured-WPM fields, iOS accounting, and regular-app delivery explicitly pending; this is not full learning-stat parity.
+
 ## 0.77.8 — Persistent playback and Reader polish
 
 - Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.

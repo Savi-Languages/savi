@@ -33,6 +33,19 @@ public class PlaybackService extends MediaBrowserService {
   private long lastCheckpointAt = -1;
   private float speed = 1;
   private String owner="";
+  private String lang="";
+  private static ListeningJournal listeningJournal;
+  static ListeningJournal listening(Context context) {
+    if(listeningJournal==null) listeningJournal=new ListeningJournal(context);
+    return listeningJournal;
+  }
+  private void sampleListening() {
+    ListeningJournal journal=listening(this);
+    journal.identity(owner,episodeId,lang);
+    if(player!=null && ready)
+      journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),
+          player.getCurrentPosition(),player.isPlaying(),speed);
+  }
   private String title="Savi";
   private String artist="Savi";
   /** The library route to restore when the learner taps Android's Now Playing
@@ -60,13 +73,14 @@ public class PlaybackService extends MediaBrowserService {
   private boolean advancingQueued=false;
   private static final class QueuedTrack {
     final android.net.Uri uri;
-    final String title,artist,episodeId,artworkUri;
+    final String title,artist,episodeId,artworkUri,lang;
     final long durationMs;
     final long[] lineStarts;
     QueuedTrack(android.net.Uri uri,String title,String artist,String episodeId,
-        String artworkUri,long durationMs,long[] lineStarts) {
+        String artworkUri,long durationMs,long[] lineStarts,String lang) {
       this.uri=uri;this.title=title;this.artist=artist;this.episodeId=episodeId;
       this.artworkUri=artworkUri;this.durationMs=durationMs;this.lineStarts=lineStarts;
+      this.lang=lang;
     }
   }
   private boolean notifiedPlaying=false;
@@ -108,6 +122,7 @@ public class PlaybackService extends MediaBrowserService {
     if (currentUri == null || !owner.equals(resumePreferences().getString(PlaybackResume.OWNER, ""))) return;
     PlaybackResume saved=new PlaybackResume(owner, episodeId, id, currentUri.toString(), title,
         artist, artworkUri, catalogDurationMs, speed, lineStarts);
+    saved.lang=lang;
     if (!saved.valid()) return; // Dictionary/preview clips must never replace the episode.
     resumePreferences().edit().putString(PlaybackResume.TRACK, saved.encode()).commit();
     notifyChildrenChanged(PlaybackResume.ROOT);
@@ -117,6 +132,7 @@ public class PlaybackService extends MediaBrowserService {
     owner=saved.owner; episodeId=saved.episodeId; id=saved.id;
     title=saved.title; artist=saved.artist; artworkUri=saved.artwork;
     catalogDurationMs=saved.duration; speed=saved.speed; lineStarts=saved.lineStarts;
+    lang=saved.lang;
   }
 
   private void ensureForeground() {
@@ -325,6 +341,7 @@ public class PlaybackService extends MediaBrowserService {
   }
   private void seek(long position) {
     if(player==null||!ready)return;
+    sampleListening(); listening(this).clock.discontinuity();
     ended=false;
     player.seekTo(PlaybackSeek.target(position,player.getDuration()));
   }
@@ -386,6 +403,7 @@ public class PlaybackService extends MediaBrowserService {
       new Runnable() {
         public void run() {
           if (player != null && ready) {
+            sampleListening();
             boolean wasPlaying = player.isPlaying();
             if (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
               sleepDeadline = -1;
@@ -461,11 +479,12 @@ public class PlaybackService extends MediaBrowserService {
         }
       }
       @Override public void onIsPlayingChanged(boolean playing) {
-        if (player == candidate && ready) publish(null);
+        if (player == candidate && ready) {sampleListening();publish(null);}
       }
       @Override public void onPositionDiscontinuity(
           Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
         if (player == candidate && ready) {
+          listening(PlaybackService.this).clock.discontinuity();
           saveCheckpoint(true);
           publish(null);
         }
@@ -513,6 +532,7 @@ public class PlaybackService extends MediaBrowserService {
     releasePlayer();
     sleepDeadline=remainingSleepDeadline;
     title=next.title;artist=next.artist;episodeId=next.episodeId;
+    lang=next.lang;
     artworkUri=next.artworkUri;art=null;artUri="";
     catalogDurationMs=next.durationMs;lineStarts=next.lineStarts;
     ended=false;endMs=-1;advancingQueued=false;
@@ -542,6 +562,7 @@ public class PlaybackService extends MediaBrowserService {
       releasePlayer();
       adoptedResumePositionMs=null;
       id = next;
+      lang="";
       owner=call.getString("owner","");
       episodeId=call.getString("episodeId","");
       if(owner==null)owner="";
@@ -612,6 +633,8 @@ public class PlaybackService extends MediaBrowserService {
     try {
       switch (action) {
         case "info":
+          sampleListening();
+          lang=call.getString("lang","");
           title=call.getString("title","Savi");
           String episode=call.getString("episodeId","");
           episodeId=episode==null?"":episode;
@@ -647,7 +670,8 @@ public class PlaybackService extends MediaBrowserService {
           queued=new QueuedTrack(
               playbackUri(raw),queuedTitle,queuedArtist,queuedEpisode,queuedArtwork,
               queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
-              queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray());
+              queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
+              call.getString("lang",""));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
           scheduleAdvance(player);
@@ -662,13 +686,14 @@ public class PlaybackService extends MediaBrowserService {
           break;
         case "seek":
           if (player != null && ready) {
-            ended = false;
-            player.seekTo((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
+            seek((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
           }
           break;
         case "rate":
+          sampleListening();
           speed = call.getDouble("value", 1d).floatValue();
           if (player != null) player.setPlaybackSpeed(speed);
+          sampleListening();
           saveResume();
           break;
         case "boundary":
@@ -738,6 +763,7 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private void releasePlayer() {
+    sampleListening(); listening(this).finish();
     saveCheckpoint(true);
     ready = false;
     sleepDeadline = -1;

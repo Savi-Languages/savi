@@ -90,6 +90,55 @@ public class PlaybackResumptionTest {
         .put("episodeId", "qa-next").put("durationMs", 30260))));
   }
 
+  @Test public void listeningTimeSurvivesBackgroundSleepAndJournalReopen() throws Exception {
+    foregroundApp(); seed(); connect();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    main(() -> {
+      ListeningJournal journal=PlaybackService.listening(context);
+      org.json.JSONArray existing=journal.read("qa-resume-owner"), ids=new org.json.JSONArray();
+      for(int i=0;i<existing.length();i++) ids.put(existing.optJSONObject(i).optString("id"));
+      journal.acknowledge("qa-resume-owner",ids);
+      PlaybackService.instance.action("info",call("info",new JSObject()
+          .put("episodeId","qa-episode-8").put("title","Listening test").put("lang","ja")));
+      PlaybackService.instance.action("sleep",call("sleep",new JSObject().put("deadline",System.currentTimeMillis()+8000)));
+    });
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    waitFor("Sleep must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    main(() -> {
+      org.json.JSONArray rows=PlaybackService.listening(context).read("qa-resume-owner");
+      assertEquals(1,rows.length());
+      long heard=rows.optJSONObject(0).optLong("engagedMs");
+      assertTrue("Must credit actual background listening: "+heard,heard>=6500&&heard<=8500);
+      assertEquals("relisten:qa-episode-8",rows.optJSONObject(0).optString("source"));
+      assertEquals(0,PlaybackService.listening(context).read("another-owner").length());
+      // Finalized sessions remain byte-identical until explicitly acknowledged,
+      // including after constructing a journal from its disk representation.
+      ListeningJournal reopened=new ListeningJournal(context);
+      assertEquals(rows.toString(),reopened.read("qa-resume-owner").toString());
+    });
+  }
+
+  @Test public void listeningCrashCheckpointBecomesOneImmutableSession() {
+    main(() -> {
+      String owner="journal-crash-"+UUID.randomUUID();
+      ListeningJournal before=new ListeningJournal(context);
+      before.identity(owner,"episode","ja");
+      for(int n=0;n<=100;n++) before.sample(n*100,1_000_000+n*100,n*100,true,1);
+      // No finish/onDestroy call: reconstruct only from the saved checkpoint.
+      ListeningJournal after=new ListeningJournal(context);
+      org.json.JSONArray rows=after.read(owner);
+      assertEquals(1,rows.length());
+      assertEquals(10_000,rows.optJSONObject(0).optLong("engagedMs"));
+      assertEquals(rows.toString(),new ListeningJournal(context).read(owner).toString());
+      org.json.JSONArray ids=new org.json.JSONArray().put(rows.optJSONObject(0).optString("id"));
+      after.acknowledge("wrong-owner",ids);
+      assertEquals(rows.toString(),after.read(owner).toString());
+      after.acknowledge(owner,ids);
+      assertEquals(0,new ListeningJournal(context).read(owner).length());
+    });
+  }
+
   @Test public void subtitleBoundaryIsAPauseAndResumesWithoutRewinding() throws Exception {
     foregroundApp(); seed(); connect(); playAndPause();
     long before=controller.getPlaybackState().getPosition();

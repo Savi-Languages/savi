@@ -15,6 +15,7 @@ final class PlaybackResume {
   final long duration;
   final float speed;
   final long[] lineStarts;
+  String lang="";
 
   PlaybackResume(String owner, String episodeId, String id, String uri, String title,
       String artist, String artwork, long duration, float speed, long[] lineStarts) {
@@ -33,6 +34,7 @@ final class PlaybackResume {
   String encode() {
     Properties p = new Properties();
     p.setProperty("version", "1"); p.setProperty("owner", owner);
+    p.setProperty("lang",lang);
     p.setProperty("episode", episodeId); p.setProperty("id", id); p.setProperty("uri", uri);
     p.setProperty("title", title); p.setProperty("artist", artist); p.setProperty("artwork", artwork);
     p.setProperty("duration", Long.toString(duration)); p.setProperty("speed", Float.toString(speed));
@@ -52,6 +54,7 @@ final class PlaybackResume {
           p.getProperty("artist", ""), p.getProperty("artwork", ""),
           Long.parseLong(p.getProperty("duration")), Float.parseFloat(p.getProperty("speed")),
           lines.isEmpty() ? new long[0] : Arrays.stream(lines.split(",")).mapToLong(Long::parseLong).toArray());
+      result.lang=p.getProperty("lang", "");
       return result.valid() ? result : null;
     } catch (Exception invalid) { return null; }
   }
