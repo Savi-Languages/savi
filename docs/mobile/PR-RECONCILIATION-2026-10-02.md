@@ -65,7 +65,7 @@ the regular app and personal data were not replaced or cleared.
   a stale MediaSession tick. The sleep test measures from actual audio progress
   and verifies that the real deadline has elapsed before accepting the pause.
 
-## Draft and release gates
+## Draft and release gates (at the 0.77.8 run)
 
 - Frozen-WebView encounter and engagement accounting is not repaired by native
   playback adoption. Playback/auto-next can work while those metrics miss time.
@@ -80,3 +80,64 @@ the regular app and personal data were not replaced or cleared.
   reconciliation, ASB release-version coordination, and the repository workflow
   are required before release. No merge, migration, or production deployment
   was performed.
+
+## 2026-10-03 follow-up: 0.77.9
+
+The follow-up adds shared word-dialog translation loading/error/Retry and an
+Android-only native listening-time journal. See
+[the accounting contract and remaining limits](LISTENING-ACCOUNTING.md).
+The old APK hash and runtime checks above do not apply to this follow-up.
+
+Design review compared recovering time from resume-position deltas with native
+sampling. Position deltas alone were rejected because seeks, pauses and speed
+changes cannot be distinguished after the fact. A read-only Claude CLI critique
+also highlighted immutable IDs, crash recovery, account ownership, storage
+retention and platform parity. The implementation exposes only sealed sessions;
+open checkpoints never enter the sync queue. Backup is disabled in the manifest.
+
+Regular installed Pixel and Mac apps were both verified as **0.79.0** and left
+untouched. This branch is an older subset, so regular-app delivery requires
+reconciliation with that integration source before replacement. Pixel was
+connected but locked when physical acceptance was requested.
+
+Background word encounters remain blocked on separately approved endpoint
+idempotency work. Native WPM fields and iOS background accounting are not
+implemented here. No backend endpoint/schema change, production write, merge or
+deployment is included. ASB release-version coordination remains a landing gate.
+
+### Follow-up verification and unresolved device failure
+
+- Shared focused checks: 22 passed (13 word-dialog, 5 reading-cache, 4 playback
+  adapter). Mobile full suite passed 109 tests before the final account-gate
+  changes; the final sync/lifecycle files passed 9 tests afterward.
+- Android JVM tests: 40 passed. Final mobile TypeScript, QA asset sync, Android
+  debug build, version consistency (0.77.9), and `git diff --check` passed.
+- A broad shared-UI run was stopped under severe host pressure, not counted as
+  green. An isolated seven-file rerun passed 27/28; the remaining fixture's
+  one-second startup deadline was updated with the existing #81 test-only
+  change. That file then passed all 4 tests separately. This is not a fresh
+  complete shared-UI suite pass.
+- Final QA APK SHA-256:
+  `fbf1ba6ba7f204c0ce5631260c3f17365649025c436df47de68b47eb2c6e50bf`.
+  Both QA and instrumentation APKs installed successfully on emulator-5556.
+- **New native device tests: 1 passed, 1 failed.** Crash-checkpoint recovery
+  produced a stable, owner-isolated session. The eight-second background sleep
+  test paused but found zero sealed records instead of one. This is unresolved
+  and remains a release blocker; do not describe native accounting as verified.
+- The separate cold-process script could not obtain a usable QA WebView within
+  its deadline. Translation UI automation timed out navigating the local page;
+  a second attempt was stopped when the emulator became unresponsive. A native
+  screenshot did confirm the QA shell rendered, but this does not verify retry.
+- Host diagnostics showed about 24 GB swap in use and Android main-thread
+  stalls including 824 skipped frames. Because the clock deliberately rejects
+  sample gaps over five seconds, starvation is a plausible cause of the empty
+  record, **not a proven root cause**. Reproduce on a responsive emulator and
+  physical Pixel, and fix any remaining native defect before acceptance. No
+  timing/accounting assertion was weakened to claim a pass.
+- Pixel disconnected before physical acceptance. Normal Pixel/Mac apps were
+  not replaced. Only this run's temporary emulator/build processes were stopped;
+  user-owned Aside jobs and regular applications were left running.
+
+Next acceptance work: rerun the two new device cases, full native regression
+suite, installed translation failure/Retry and cached reload, and locked
+auto-next/sleep behavior on a responsive emulator before physical Pixel QA.

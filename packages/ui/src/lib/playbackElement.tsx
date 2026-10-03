@@ -9,13 +9,14 @@ import {
 /** `artist` names the show on the lock screen; `durationMs` is the catalog
  *  duration a native engine falls back to when the container declares none
  *  (our fragmented-MP4 captures carry no mehd box). */
-export interface PlaybackMediaInfo {
-  title: string;
-  artist?: string;
-  artworkUrl?: string;
-  durationMs?: number;
-  lineStartsMs: number[];
-  episodeId?: string;
+export interface PlaybackMediaInfo {title:string;artist?:string;artworkUrl?:string;durationMs?:number;lineStartsMs:number[];episodeId?:string;lang?:string}
+let nativeListeningTime = false;
+/** Android's durable service owns playing-time sessions, including foreground
+ * time. Never run a second JS clock over those same intervals. */
+export function configureNativeListeningTime(enabled: boolean): void { nativeListeningTime=enabled; }
+export function hasNativeListeningTime(): boolean { return nativeListeningTime; }
+export function setPlaybackMediaInfo(audio:HTMLAudioElement|null,info:PlaybackMediaInfo):void {
+ (audio as (HTMLAudioElement & {setMediaInfo?:(info:PlaybackMediaInfo)=>void})|null)?.setMediaInfo?.(info);
 }
 /** Stage one successor in the native media service. Android can then cross
  * the boundary while its lock screen has frozen the WebView. */

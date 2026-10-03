@@ -1,6 +1,7 @@
 import {
   playbackResumeCheckpoint,
   setNextPlayback,
+  hasNativeListeningTime,
   setPlaybackMediaInfo,
 } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
@@ -247,6 +248,7 @@ export default function PlayerView({
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
+    enabled: !hasNativeListeningTime(),
     kind: "relisten",
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
@@ -1242,8 +1244,8 @@ export default function PlayerView({
   }, [goPrev, goNext, togglePlay, minimized]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
-  },[audioSrc,sidecar,episode.title,episode.show,episode.id,knownDurationMs,artworkUrl]);
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id,lang:sourceLang});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.id,knownDurationMs,artworkUrl,sourceLang]);
 
   useEffect(() => {
     if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
@@ -1256,6 +1258,7 @@ export default function PlayerView({
           durationMs: nextEpisode.durationMs,
           lineStartsMs: [],
           episodeId: nextEpisode.id,
+          lang: nextEpisode.lang && nextEpisode.lang !== "und" ? nextEpisode.lang : appLang,
         });
       },
       (error: unknown) => {
