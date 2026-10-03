@@ -103,7 +103,7 @@ test("kanji is visible directly while examples and AI stay expandable", async ({
     page.getByRole("region", { name: "Example sentences" }),
   ).toContainText("It is raining.");
   await page
-    .getByRole("button", { name: "Generate AI details", exact: true })
+    .getByRole("button", { name: "Generate explanation with AI", exact: true })
     .click();
   await expect(
     page.getByText(
