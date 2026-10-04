@@ -305,3 +305,56 @@ the approved merge workflow, not merely present in this branch.
 
 A read-only Claude critique was attempted but did not return within seven
 minutes; it was stopped and is not counted as completed review.
+
+### Approved heard-event receipts implemented locally (0.77.10, 2026-10-03)
+
+The user subsequently approved the receipt-table recommendation. This milestone
+implements optional stable `eventId` values on `/v2/events/heard`, plus additive
+migration `0032_heard_event_receipts.sql`. Slots 0027–0031 belong to newer
+integration work; this independent migration does not reuse them. No shared
+database or production environment was used.
+
+- Receipts are account-scoped and committed in the same transaction as all
+  token encounters. Concurrent retries return the original count, including
+  zero, without re-inserting tokens. Changed content with the same ID returns
+  409; distinct genuine listens retain distinct IDs. Legacy no-ID requests keep
+  their existing behavior. Canonical fingerprints include account and normalized
+  defaults, not analyzer output, so later tokenization changes cannot add words
+  to an already accepted request.
+- The shared offline queue reuses its persisted ID after restart or a lost
+  response, preserving a supplied producer ID when present. A conflicting
+  heard event stays saved under its original ID, while unrelated queued events
+  can proceed. Settings' manual sync result reports that repair is needed.
+- New tests first reproduced double-counting, absent stable queue IDs, and a
+  conflict blocking later queue entries. All now pass. Two completed read-only
+  Claude critiques informed the conflict handling, account-scoped fingerprint,
+  pooler-compatible statements, and isolated cleanup coverage. Receipt expiry
+  was deliberately rejected: without a bounded offline retry window it could
+  allow an old event to count again.
+- Final cloud library suite: **179 passed**; API: **86 passed**. Shared UI:
+  **988 passed / 124 files**. Mobile
+  adapters: **113 passed / 24 files**. UI typecheck and repository version check
+  passed. The version is synchronized within this repository at **0.77.10**.
+- Real Postgres acceptance: **1 passed**, exercising eight simultaneous HTTP
+  retries, reconnect/replay, accounts, distinct listens, competing conflicting
+  requests, changed/empty analysis, deliberate insert failure and full rollback,
+  RLS denial for a non-owner role, and account-scoped receipt cleanup. Migration
+  rerun was also exercised. The existing normal multi-stream Postgres ingest
+  regression separately passed **1 test** after extraction of its shared insert
+  helper. These used disposable loopback database `savi_heard_qa` on port 55482;
+  the new test refuses a non-loopback or differently named database.
+
+This fixes retry duplication only when the receipt-aware backend is deployed.
+Older servers ignore `eventId`; the new response echo documents how consumers
+can identify receipt support. Native background word production remains a
+separate blocker and is not enabled by this change. Previously duplicated
+production records are not modified. The table has no TTL and stores no raw
+sentence/audio; its private fingerprint is not a claim of anonymization.
+
+No current Pixel was connected, and no new emulator/device or desktop acceptance
+run is claimed for this milestone. Regular 0.79.0 apps were not downgraded or
+replaced by this older subset branch. Installed-source reconciliation, native
+background word/WPM work, iOS accounting, responsive emulator acceptance, human
+review and ASB version coordination remain release gates. The unrelated ASB
+integration checkout was left unchanged. PR #72 remains draft without a backend
+preview label: no merge, production migration, deployment or traffic change.

@@ -51,9 +51,11 @@ The native event/state distinctions follow the Android
 ## Remaining limitations / release gates
 
 - Background **word encounters** remain JavaScript-owned and can still be
-  missed. `/v2/events/heard` currently generates server-side UUIDs; safe native
-  replay needs separately approved idempotency work before background word
-  encounters are enabled. No endpoint or database schema change is in this fix.
+  missed. The 0.77.10 follow-up adds optional event IDs and atomic per-account
+  receipts to `/v2/events/heard`, with user approval and local-only migration
+  testing. It is not deployed. Native cue accounting/outbox production and
+  verification of deployed receipt support are still required before enabling
+  background word encounters. See `docs/cloud-api/post-events-heard.md`.
 - Native time blocks currently omit speaking-time/token-count fields; measured
   WPM is not available from these Android blocks. Do not infer zero speech.
 - iOS background accounting is unchanged and needs its own native producer.

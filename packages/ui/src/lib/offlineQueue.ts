@@ -4,9 +4,10 @@ import { accountSubject } from "./accountSubject";
 // remove each entry only after a successful post.
 //
 // Differences from ondoku (per the savi player spec):
-// - drain() stops on the FIRST failure (events must reach the daemon in
+// - drain() stops on the FIRST transient failure (events must reach the daemon in
 //   order — a heard/flag stream is meaningless shuffled), instead of
-//   skip-and-continue.
+//   skip-and-continue. A permanent cloud heard-ID conflict is retained but
+//   skipped, so it cannot indefinitely block unrelated learning activity.
 // - When IndexedDB is unavailable (node/vitest, exotic webviews) a
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
@@ -246,6 +247,14 @@ function randomId(): string {
 export interface DrainResult {
   posted: number;
   remaining: number;
+  conflicts?: number;
+}
+
+export function describeQueueDrain(result: DrainResult): string {
+  if (result.conflicts) return `Sent ${result.posted}. ${result.conflicts} listening event${result.conflicts === 1 ? "" : "s"} need${result.conflicts === 1 ? "s" : ""} sync repair and remain${result.conflicts === 1 ? "s" : ""} safely stored; ${result.remaining} total still queued.`;
+  return result.remaining === 0
+    ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
+    : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`;
 }
 
 export class OfflineQueue {
@@ -334,9 +343,10 @@ export class OfflineQueue {
   }
 
   /**
-   * Post queued events oldest-first. Stops on the first failure (network or
-   * server) leaving the failed event and everything after it queued for the
-   * next drain. Single-flight: concurrent calls return without posting.
+   * Post queued events oldest-first. Stops on transient/network failures,
+   * leaving the failed event and everything after it queued for the next drain.
+   * Heard-ID conflicts are retained and reported without blocking later events.
+   * Single-flight: concurrent calls return without posting.
    */
   async drain(
     cloudApi: EventPoster,
@@ -349,6 +359,7 @@ export class OfflineQueue {
     try {
       const events = await this.store.getAll();
       let posted = 0;
+      let conflicts = 0;
       for (const event of events) {
         // Legacy unowned events are retained but never attributed to a new
         // user.
@@ -389,13 +400,18 @@ export class OfflineQueue {
         }
         try {
           await postEvent(cloudApi, daemonApi, event);
-        } catch {
+        } catch (error) {
+          if (event.kind === "heardText" && error && typeof error === "object"
+            && "status" in error && error.status === 409) {
+            conflicts += 1;
+            continue; // Keep original ID/payload; never silently discard or relabel it.
+          }
           break;
         }
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.count() };
+      return { posted, remaining: await this.count(), ...(conflicts ? { conflicts } : {}) };
     } finally {
       this.draining = false;
     }
@@ -439,7 +455,10 @@ async function postEvent(
       await daemonApi.postHeard(event.payload);
       return;
     case "heardText":
-      await cloudApi.postHeardText(event.payload);
+      // Queue identity is persisted before network I/O, including legacy
+      // q-... IDs. A native producer may already have its own durable ID.
+      // Never mint an ID while draining: a lost response must retry the same one.
+      await cloudApi.postHeardText({ ...event.payload, eventId: event.payload.eventId ?? event.id });
       return;
     case "flag":
       await daemonApi.postFlag(event.payload);

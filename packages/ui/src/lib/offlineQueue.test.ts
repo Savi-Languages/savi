@@ -4,6 +4,7 @@ import {
   OfflineQueue,
   createQueueStore,
   type EventPoster,
+  describeQueueDrain,
 } from "./offlineQueue";
 import type {
   EngagementSessionPayload,
@@ -60,6 +61,58 @@ const heard = (lineId: number): HeardPayload => ({
   episodeId: "ep1",
   lineId,
   mediaTimeMs: lineId * 1000,
+});
+
+it("reuses the durable heard event ID after a lost reply and queue restart", async () => {
+  const store = new MemoryQueueStore();
+  const queue = new OfflineQueue(store);
+  const payload = { lang: "es", text: "gato", occurredAtMs: 123 };
+  const first = await queue.enqueue("heardText", payload);
+  const attempts: HeardTextPayload[] = [];
+  const { poster } = stubPoster();
+  poster.postHeardText = async p => {
+    attempts.push(p);
+    if (attempts.length === 1) throw Error("Reply lost after server commit");
+    return { lemmas: 1 };
+  };
+  expect((await queue.drain(poster, poster)).remaining).toBe(1);
+  expect((await new OfflineQueue(store).drain(poster, poster)).remaining).toBe(0);
+  expect(attempts).toEqual([{ ...payload, eventId: first.id }, { ...payload, eventId: first.id }]);
+  const second = await queue.enqueue("heardText", payload);
+  await queue.drain(poster, poster);
+  expect(second.id).not.toBe(first.id);
+  expect(attempts[2]).toEqual({ ...payload, eventId: second.id });
+});
+
+it("preserves a producer's event ID when moving a native event into a new queue row", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  const payload = { lang: "es", text: "gato", eventId: "native-event-1" };
+  await queue.enqueue("heardText", payload, { id: "different-queue-row" });
+  const { poster, posted } = stubPoster();
+  await queue.drain(poster, poster);
+  expect(posted[0].payload).toEqual(payload);
+});
+
+it("retains a conflicting heard event instead of silently losing it or retrying with a new ID", async () => {
+  const store = new MemoryQueueStore();
+  const queue = new OfflineQueue(store);
+  const event = await queue.enqueue("heardText", { lang: "es", text: "gato" });
+  await queue.enqueue("markKnown", { lang: "es", lemma: "perro" }, { ts: event.ts + 1 });
+  const attempts: HeardTextPayload[] = [];
+  const { poster } = stubPoster();
+  poster.postHeardText = async p => { attempts.push(p); throw Object.assign(Error("ID conflict"), { status: 409 }); };
+  expect(await queue.drain(poster, poster)).toEqual({ posted: 1, remaining: 1, conflicts: 1 });
+  expect(await queue.drain(poster, poster)).toEqual({ posted: 0, remaining: 1, conflicts: 1 });
+  expect(await store.getAll()).toEqual([event]);
+  expect(attempts.map(p => p.eventId)).toEqual([event.id, event.id]);
+});
+
+it("explains retained conflicts separately from connectivity failures", () => {
+  expect(describeQueueDrain({ posted: 2, remaining: 1, conflicts: 1 })).toBe(
+    "Sent 2. 1 listening event needs sync repair and remains safely stored; 1 total still queued.",
+  );
+  expect(describeQueueDrain({ posted: 1, remaining: 0 })).toBe("Synced 1 event.");
+  expect(describeQueueDrain({ posted: 0, remaining: 2 })).toContain("backend unreachable?");
 });
 const flag = (lineId: number): FlagPayload => ({ episodeId: "ep1", lineId });
 const known: MarkKnownPayload = { lang: "ja", lemma: "屋根裏" };

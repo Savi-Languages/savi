@@ -11,6 +11,7 @@ import {
   useWordToolsPreference,
 } from "../lib/wordToolsPreference";
 import { api, daemonApi, queue } from "../lib/instances";
+import { describeQueueDrain } from "../lib/offlineQueue";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
 import ScenePracticeSection from "./ScenePracticeSection";
@@ -109,12 +110,7 @@ export default function SettingsPage({
     try {
       const result = await queue.drain(api, daemonApi);
       setQueued(result.remaining);
-      setStatus(
-        result.remaining === 0
-          ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued ` +
-              `(backend unreachable?).`,
-      );
+      setStatus(describeQueueDrain(result));
     } catch {
       setStatus("Sync failed — a backend is unreachable.");
     }
