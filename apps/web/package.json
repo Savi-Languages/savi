@@ -4,6 +4,7 @@
   "version": "0.77.9",
   "type": "module",
   "scripts": {
+    "test": "node --test e2e/native-playback-wait.test.mjs",
     "test:mobile": "playwright test",
     "dev": "vite",
     "build": "vite build && vite build --config vite.sw.config.ts",
