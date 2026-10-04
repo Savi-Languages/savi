@@ -9,8 +9,7 @@ merged-main deployment workflow. No schema migration or public route change.
   five seconds. Each consumer gets its own copy. Account, backend, transport and
   settings-write changes fence old responses and invalidate cached results.
 - Network/server failures have a shared 5–30 second exponential cooldown plus
-  up to 20% jitter. `Retry-After` can extend it. A 401 stays blocked until the
-  credentials change. Errors never become successful default/consent settings.
+  up to 20% jitter. `Retry-After` can extend it. A 401 has a 30-second cooldown; fresh credentials clear it immediately. Errors never become successful default/consent settings.
   Consumers may schedule retries, but cannot bypass this transport-level gate.
 - `api.getSettingsDiagnostics()` exposes aggregate attempt/shared/cache/suppressed
   counts without identifiers, credentials or setting contents.
@@ -32,7 +31,8 @@ connection rather than four/five concurrent connections; benchmark network
 latency before further changing the query layout.
 
 Snapshot publication keeps its existing atomic transaction and additionally
-holds a transaction advisory lock per user/language. A candidate cannot replace
+holds a transaction advisory lock per user/language, with a five-second lock
+wait limit so a blocked publisher cannot consume a connection indefinitely. A candidate cannot replace
 a snapshot with a newer projection version. Within the same projection version,
 event count, sequence watermark and maximum event time must all be nondecreasing.
 Incomparable or older candidates return a benign `Superseded` outcome rather than
@@ -108,3 +108,10 @@ checks when changing checkpointing, pooling or projection replay.
 
 Local evidence is retained in `.test-runtime/egress/` (ignored). No learner
 records or production database rows were changed for these tests.
+
+A rollback across projection versions needs an explicit cache-reset procedure
+once the rollback is complete: old code deliberately cannot overwrite the newer
+version during overlap. Raw events remain authoritative, and the old version can
+still serve in-memory projections; durable restores stay unavailable until the
+cache is reset or the new version is restored. Do not silently remove this guard.
+The current patch does not change the projection version.

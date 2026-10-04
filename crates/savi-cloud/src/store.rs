@@ -4618,6 +4618,7 @@ mod pg {
             projection_version: i32,
         ) -> anyhow::Result<SnapshotSave> {
             let mut tx = self.pool.begin().await?;
+            sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
             // A process-local build lock cannot serialize writers in other
             // replicas, or a detached persist from a previous build.
             let key = serde_json::to_string(&(user_id, lang))?;
@@ -4630,8 +4631,8 @@ mod pg {
                 // count while max(seq) stays fixed. Incomparable cursors cannot
                 // safely replace one another; leave the cache and rebuild later.
                 if !snapshot_can_replace(projection, projection_version,
-                    previous.get("projection_version"), previous.get("folded_rows"),
-                    previous.get("folded_through_seq"), previous.get("max_occurred_at_ms")) {
+                    previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
+                    previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
                     tx.rollback().await?;
                     return Ok(SnapshotSave::Superseded);
                 }

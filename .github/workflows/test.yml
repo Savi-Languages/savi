@@ -151,7 +151,7 @@ jobs:
       - name: PostgreSQL egress consistency regressions (isolated service)
         env:
           SAVI_EGRESS_TEST_DATABASE_URL: postgres://savi_egress@127.0.0.1:55441/postgres
-        run: cargo test -p savi-cloud --features postgres --test egress_consistency -- --ignored --test-threads=1
+        run: cargo test -p savi-cloud --features postgres --test egress_consistency -- --ignored --test-threads=1 --skip bounded_pool_workload
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite

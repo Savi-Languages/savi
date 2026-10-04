@@ -708,7 +708,7 @@ export class ApiClient {
       if (current()) {
         const delay = Math.min(30_000, 5_000 * 2 ** Math.min(this.settingsFailures++, 3)) * (1 + Math.random() * 0.2);
         const until = error instanceof ApiError && error.status === 401
-          ? Infinity : Date.now() + Math.max(delay, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0);
+          ? Date.now() + 30_000 : Date.now() + Math.max(delay, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0);
         this.settingsFailure = { error, until };
       }
       throw error;

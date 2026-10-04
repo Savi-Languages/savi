@@ -350,3 +350,5 @@ keeping some silence.
 
 **Existing deliverables are not repaired by this** — they are already written.
 Re-capturing or rebuilding an affected episode regenerates it correctly.
+
+- [Request and database egress controls](./egress-controls.md): read sharing, snapshot consistency, connection budgets, verification and rollout gates.

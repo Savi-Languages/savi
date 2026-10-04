@@ -11,9 +11,9 @@ import type {AnnotatedToken, Sidecar} from './types';
 export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null, enabled: boolean, retry: number) {
   const revision = useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
   const [tick, setTick] = useState(0);
-  const transcript = useMemo(() => JSON.stringify(sidecar && {
+  const transcript = useMemo(() => JSON.stringify(sidecar ? {
     lang: sidecar.lang, lines: sidecar.lines.map(({index, text}) => ({index, text})),
-  }), [sidecar]);
+  } : null), [sidecar]);
   const key = useMemo(() => JSON.stringify(transcript !== "null" ? {
     episode: {source: episode.source, id: episode.id, lang: episode.lang},
     sidecar: JSON.parse(transcript),
