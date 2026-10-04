@@ -1,3 +1,4 @@
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
@@ -52,7 +53,10 @@ export async function watchReviewRequest<T>(
         `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
     );
   }
-  return response.json() as Promise<T>;
+  const result = await response.json() as T;
+  if ((method === "PUT" && body !== null && typeof body === "object" && "rating" in body)
+    || (method !== "GET" && path === "/knowledge")) notifyKnowledgeChanged();
+  return result;
 }
 /** Browser times are source times; audio in the library uses condensed times. */
 export function locateReviewAudio(

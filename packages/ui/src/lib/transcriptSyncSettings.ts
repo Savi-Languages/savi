@@ -19,7 +19,7 @@ export function getTranscriptSync(): TranscriptSyncSettings { return current; }
 
 export async function loadTranscriptSync(api: ApiClient): Promise<void> {
   try {
-    const row = (await api.getSettings()).settings[SETTING_KEY];
+    const row = (await api.getSettings("transcriptSyncSettings")).settings[SETTING_KEY];
     current = normalize(row?.value);
   } catch {
     // Unreachable cloud and explicit opt-out intentionally share the same

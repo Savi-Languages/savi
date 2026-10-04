@@ -1,3 +1,4 @@
+import { knowledgeRevision } from "./knowledgeChanges";
 import { api, daemonApi } from "./instances";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
@@ -9,9 +10,15 @@ export interface EpisodeStudy {
 }
 // Only share in-flight work; knowledge can change between visits.
 const pending = new Map<string, Promise<EpisodeStudy>>();
+export type StudyEpisodeIdentity = Pick<LibraryEpisode, "source" | "id" | "lang">;
+export type StudyTranscript = Pick<Sidecar, "lang"> & {
+  lines: Array<Pick<Sidecar["lines"][number], "index" | "text">>;
+};
+export function studyEpisode(episode: LibraryEpisode): Promise<EpisodeStudy>;
+export function studyEpisode(episode: StudyEpisodeIdentity, sidecar: StudyTranscript): Promise<EpisodeStudy>;
 export async function studyEpisode(
-  episode: LibraryEpisode,
-  sidecar?: Sidecar,
+  episode: StudyEpisodeIdentity,
+  sidecar?: StudyTranscript,
 ): Promise<EpisodeStudy> {
   if (episode.source === "daemon") {
     const [annotated, synthesis] = await Promise.all([
@@ -20,20 +27,22 @@ export async function studyEpisode(
     ]);
     return { annotated, synthesis };
   }
-  const transcript = sidecar ?? (await resolveSidecar(episode));
+  const transcript = sidecar ?? (await resolveSidecar(episode as LibraryEpisode));
   const token = api.token;
+  const base = api.baseUrl;
+  const revision = knowledgeRevision();
   const body = {
     episodeId: episode.id,
     lang: episode.lang ?? transcript.lang,
     lines: transcript.lines.map(({ index, text }) => ({ index, text })),
   };
-  const key = JSON.stringify([token, body]);
+  const key = JSON.stringify([base, token, revision, body]);
   const existing = pending.get(key);
   if (existing) return existing;
   const task = api
     .postJson<EpisodeStudy>("/v2/study/episode", body)
     .then((result) => {
-      if (api.token !== token)
+      if (api.token !== token || api.baseUrl !== base || knowledgeRevision() !== revision)
         throw Error("Account changed while analyzing the episode");
       return result;
     })

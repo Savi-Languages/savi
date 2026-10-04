@@ -46,12 +46,11 @@ import { ReadingRepository } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
-  AnnotatedToken,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
 
-import { studyEpisode } from "../lib/episodeStudy";
+import { useEpisodeStudy } from "../lib/useEpisodeStudy";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -188,9 +187,8 @@ export default function PlayerView({
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
-  const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
-  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
   const [showTranslations, setShowTranslations] = useState(() =>
@@ -506,26 +504,7 @@ export default function PlayerView({
 
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
-  useEffect(() => {
-    if (!sidecar || !wordTools.enabled) {
-      setAnnotated(new Map());
-      setStudyError(null);
-      return;
-    }
-    let cancelled = false;
-    setStudyError(null);
-    studyEpisode(episode, sidecar)
-      .then(({annotated:r}) => {
-        if (!cancelled) {
-          setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
-        }
-      })
-      .catch(() => { if (!cancelled) {
-        setAnnotated(new Map());
-        setStudyError("Word tools could not load. You can still listen to the recording.");
-      }});
-    return ()=>{cancelled=true;};
-  }, [episode, sidecar, studyRevision, wordTools.enabled]);
+
 
   useEffect(() => {
     try {

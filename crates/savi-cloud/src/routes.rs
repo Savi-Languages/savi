@@ -1193,6 +1193,7 @@ async fn build_projections(
     // have bought a tenth of a second.
     let started = std::time::Instant::now();
     let mut stage = started;
+    let mut rebuild_reason = "no_valid_snapshot";
 
     // Cold start: memory is empty (a Cloud Run start, deploy, or scale-to-zero)
     // but the fold may be on disk. Restoring it turns a full history replay
@@ -1202,11 +1203,9 @@ async fn build_projections(
     // A restore failure is never fatal: this is a cache, so we fall through to
     // folding from the log, which is always correct.
     if state.deck_cache.get_stale(user, lang).is_none() {
-        if let Ok(Some(saved)) = state
-            .store
-            .lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION)
-            .await
-        {
+        let restored = state.store.lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION).await;
+        if restored.is_err() { rebuild_reason = "restore_failed"; }
+        if let Ok(Some(saved)) = restored {
             let restored = saved.rows.len();
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
             savi_info!(
@@ -1300,6 +1299,8 @@ async fn build_projections(
             && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms)
             && acts.iter().all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
 
+        if !complete { rebuild_reason = "event_count_mismatch"; }
+        else if !in_order { rebuild_reason = "out_of_order_event"; }
         if complete && in_order {
             if new_rows == 0 {
                 savi_info!(
@@ -1391,7 +1392,7 @@ async fn build_projections(
     let max_at = latest_instant(encs, acts, revs);
     savi_notice!(
         "savi: projections {lang} — FULL FOLD of {rows} events ({:?}) — \
-         expected only on a cold start, a rebuild, or an out-of-order batch",
+         reason={rebuild_reason}",
         started.elapsed()
     );
     let projections =
@@ -1463,10 +1464,11 @@ async fn persist(
         // the next cold start into a row read instead of a full fold, and it
         // had never once landed — so "did it persist?" needs an answer that
         // isn't the absence of an error.
-        Ok(()) => savi_info!(
+        Ok(crate::store::SnapshotSave::Saved) => savi_info!(
             "lemma_state saved {rows} lemmas for {lang} ({:?})",
             started.elapsed()
         ),
+        Ok(crate::store::SnapshotSave::Superseded) => savi_info!("lemma_state publication superseded for {lang}"),
         Err(e) => {
             savi_warn!("lemma_state save failed for {lang} (cache only, read still served): {e}")
         }

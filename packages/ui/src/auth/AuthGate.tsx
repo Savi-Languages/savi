@@ -62,7 +62,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
       else retrySettings.current(); // fresh credentials can recover a failed load
     }
-  }, [session]);
+  }, [session?.access_token, session?.user.id]);
 
   useEffect(() => {
     if (!session || configuredAccount !== session.user.id || consent.status !== "error") return;

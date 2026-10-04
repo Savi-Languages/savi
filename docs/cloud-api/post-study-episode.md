@@ -33,3 +33,11 @@ Native hosts cache successful analysis within the authenticated account for
 offline viewing, and invalidate knowledge-dependent snapshots after learning
 writes. Live failures are shown with Retry; a missing deployment is not an empty
 or successful analysis. No audio is sent to this endpoint.
+
+## Client refresh policy
+
+The episode player keys analysis on transcript content and episode source
+identity. Unchanged library polling no longer triggers analysis. Explicit local
+knowledge corrections invalidate immediately; a visible player refreshes at most
+once per minute for external changes. No long-lived cache freezes known-word
+labels. See [egress controls](../egress-controls.md).

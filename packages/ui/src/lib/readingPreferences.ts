@@ -98,7 +98,7 @@ export function useReadingPreferences(scope: string) {
             setStatus("");
           }
         } else {
-          const res = await api.getSettings();
+          const res = await api.getSettings("readingPreferences");
           const row = res.settings.readingPreferences;
           if (
             alive &&

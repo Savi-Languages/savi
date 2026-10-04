@@ -29,7 +29,7 @@ export async function prepareEpisodeVocabulary(episode: Pick<LibraryEpisode, 'id
   const key=revisionKey(token,sourceId);
   if(!key)return false;
   const expectedRevision=readRevision(key);
-  const {settings}=await api.getSettings();
+  const {settings}=await api.getSettings("reviewPreparation");
   if (api.token!==token) return false;
   if (settings.saviBackgroundReview?.value!==true) return true;
   // Only transmit the user's captured transcript, never ambient audio or metadata
@@ -59,7 +59,7 @@ export async function prepareEpisodeVocabulary(episode: Pick<LibraryEpisode, 'id
 export async function retireEpisodeVocabulary(episode: Pick<LibraryEpisode,'id'|'captureId'|'lang'>):Promise<void> {
   if(episode.lang?.split(/[-_]/)[0]!=='ja'||!api?.token)return;
   const token=api.token;
-  const {settings}=await api.getSettings();
+  const {settings}=await api.getSettings("reviewPreparation");
   if(settings.saviBackgroundReview?.value!==true && settings.saviVocabularyBootstrapped?.value!==true)return;
   if(api.token!==token)throw new Error('Account changed before deleting vocabulary context');
   const episodeId=episode.captureId??episode.id;

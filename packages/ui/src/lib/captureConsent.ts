@@ -94,7 +94,7 @@ export async function loadCaptureConsent(api: ApiClient, options: { retry?: bool
   if (!options.retry || current.status !== "error") current = { status: "unknown" };
   emit();
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("captureConsent");
     if (request !== generation) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
