@@ -230,3 +230,78 @@ retroactively turn the separate overloaded-emulator instrumentation failure into
 a pass, or satisfy the remaining background-word/WPM/iOS/integration gates.
 Regular 0.79.0 apps remain untouched; the PR stays draft. The QA app was stopped
 after testing. No new APK, merge, or production deployment was needed.
+
+### Broader regression and physical position recovery (2026-10-03)
+
+These checks used runtime source `07b7a3529`, the same 0.77.9 QA APK/hash above,
+and harness source `3456a3746` plus the focus-assertion correction below.
+
+- Pixel `externalProcessRestart` ran its **separate seed and restore phases**,
+  with an explicit QA-package force-stop between them. Both returned
+  `OK (1 test)` (2.719 s and 2.473 s). This closes the dedicated playback-position
+  recovery gate that the ordinary instrumentation suite assumption-skips; it
+  is distinct from the listening-journal checkpoint test.
+- The full mobile suite passed **113 tests / 24 files**, run with one worker
+  and no file parallelism. An earlier command accidentally forwarded worker
+  flags after `--`, leaving concurrency enabled; it had three timeout failures.
+  The corrected command passed without changing tests or their time limits.
+- The full shared UI suite passed **984 tests / 124 files** in 44.14 s, also
+  serial. Its first run had 981 passes, two 5-second timeouts and a focus
+  assertion race. The affected 43 tests first passed unchanged in isolation.
+  The focus assertion now waits for React's passive focus effect instead of
+  assuming that finding the new heading also means focus has moved. The same
+  correction already exists in integrated-source commit `6b54806a2`. No product
+  behavior or timeout was changed.
+- The isolated `Savi_Mobile_Small_QA` emulator booted, and its installed APK's
+  SHA-256 exactly matched the tested Pixel APK. The two-case native accounting
+  invocation then stalled during test startup. After several minutes, only
+  partial instrumentation progress was available. QA was force-stopped and
+  this task's emulator shut down; the resulting process-crashed result is from
+  that termination, **not a passing run or a diagnosed app crash**. Responsive
+  emulator acceptance remains open. User-owned processes were not stopped.
+- The Pixel disconnected before final cleanup could be reissued. The completed
+  external-restart test pauses playback and cleans up its synthetic session;
+  no regular app was replaced or cleared.
+
+The live human review still requests changes. Its original base/version issues
+have changed since that review: the current base is `codex/native-mobile`, its
+cached head `abcfa3ba8` is an ancestor, and this branch has a version/changelog.
+The retained-source adoption guard is tested in `playbackElement.test.tsx`.
+These facts do not dismiss the human review. Background word encounters are
+still view-owned; native Android time and auto-next do not complete that part
+of the review. Native WPM, iOS accounting, newer installed-source reconciliation,
+and ASB version coordination also remain separate gates.
+
+Draft native CI jobs intentionally skip drafts. Do not work around that policy
+with manual dispatch or mark the PR ready while the functional blocker remains.
+No merge, migration, production deployment, or traffic change occurred.
+
+### Approved heard-event API work: receipt decision pending
+
+The user approved an optional stable `eventId` on `/v2/events/heard`. A new
+local HTTP regression was run against the current handler with an in-memory
+store: post Spanish `gato gato`, recreate the router over the same store, then
+retry the identical event ID. The second call left **4** encounters where **2**
+were expected. This is direct reproduction of retry double-counting, not a
+production-data experiment. The new regression remains uncommitted WIP until
+the implementation can make it pass; it is not part of a green PR claim.
+
+The obvious schema-free UUIDv5-per-user/event/token-index approach has a
+limitation: tokenization changes can produce additional indices on a later
+retry. A durable per-account receipt, committed atomically with the encounters,
+would preserve the original result across analyzer upgrades, concurrent calls,
+lost replies and empty-token results. An in-memory dedupe map or a read-before-
+write check alone cannot provide that guarantee.
+
+Explicit approval was requested for the additional receipt table. Until that
+decision, no API implementation or database migration is applied. Proposed
+acceptance includes same-ID retries, distinct listens, repeated words within
+one line, cross-account IDs, concurrent writes, conflicting payload reuse,
+legacy no-ID clients, zero-token results, and transaction rollback. Queue IDs
+must also support existing non-UUID `q-...` fallback IDs; forcing UUID parsing
+would break queued LAN-development events. Native background word production
+must remain disabled until the server contract is actually deployed through
+the approved merge workflow, not merely present in this branch.
+
+A read-only Claude critique was attempted but did not return within seven
+minutes; it was stopped and is not counted as completed review.
