@@ -115,3 +115,29 @@ version during overlap. Raw events remain authoritative, and the old version can
 still serve in-memory projections; durable restores stay unavailable until the
 cache is reset or the new version is restored. Do not silently remove this guard.
 The current patch does not change the projection version.
+
+## Local delivery status — October 3
+
+Final client source: `df5572d5c` (plus the primary implementation `1eb3302e0`).
+The desktop release bundle and normal Android APK both built successfully.
+The desktop executable contains the expected source stamp. After the last
+refinements, all four PostgreSQL checks and 48 focused client checks passed,
+and shared UI TypeScript passed again.
+
+- Desktop bundle: `target/release/bundle/macos/Savi.app`.
+- Android APK: `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
+  SHA-256: `6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48`.
+- Neither client is installed yet. The desktop replacement guard detected Savi
+  running before any backup/copy/removal. `/v2/info` still reports `0bbb36ae056b`;
+  capture state lists two active captures. Do not replace or restart it until
+  capture is safely finished. Viewing Settings in that old app does not verify
+  the new client. The app was left on its library without preference changes.
+- ADB lists no physical device. Resume physical-phone installation and testing
+  after reconnection. No emulator result is being substituted.
+- The isolated PostgreSQL cluster was stopped. No backend was deployed, no
+  production records were mutated, and no PR was merged or created.
+
+Before release, finish the installed-desktop and physical-phone checks, and
+verify real-region database latency and current connection headroom. The
+sequential consistent reads trade network round trips for correctness; switch to
+one-statement grouped reads only if deployment-region measurements justify it.
