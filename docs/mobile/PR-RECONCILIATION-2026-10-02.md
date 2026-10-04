@@ -182,3 +182,51 @@ The physical checks above are fresh evidence, not a substitute for the failed
 emulator result. Keep the PR draft: resolve the intermittent cold journal case,
 rerun responsive-emulator acceptance, and complete the remaining accounting and
 integration gates. No merge or production deployment occurred.
+
+### Cold-restart failure resolved: QA readiness race (2026-10-03)
+
+The inconsistent cold-journal result above was a **test harness defect**, not
+evidence that the native journal discarded a saved record. No production
+playback/storage code was changed for this correction.
+
+Evidence and causal chain:
+
+1. Moving all diagnostics after force-stop reproduced the empty journal on the
+   Pixel without extending the listening window. The file already had no open
+   fixture checkpoint before app restart, ruling out restart deserialization as
+   the point of loss in that run.
+2. Android audio history showed a decoder/AudioTrack created but no audio-start
+   or audio-focus request in failed cold runs. Successful runs had both.
+3. Both test readiness gates used `page.waitForFunction(async () => ...)`.
+   Installed Playwright 1.63.0 checks the returned Promise for truthiness before
+   its resolved boolean. A QA-WebView probe with a predicate that becomes true
+   only on its third call returned `{resolved:false,polls:1}`. Thus the test
+   sometimes sent Play before `ready`, when the native service correctly ignores
+   that premature command, then incorrectly proceeded as though audio advanced.
+4. Replaced those gates with polling of the **resolved** native status using
+   [`expect.poll`](https://playwright.dev/docs/test-assertions#expectpoll): require
+   `ready === true` before Play and `playing === true && position > 0` afterward.
+   Diagnostics now run only after process termination. The actual app's
+   `NativeAudio.playNative` already awaits its native readiness promise; it does
+   not use the defective test path.
+
+Verification, with the unchanged 0.77.9 QA APK and no extra pre-kill delay:
+
+- Three consecutive physical Pixel locked/force-stop/reopen runs passed. Each
+  waited 12 real seconds after confirmed progress and recovered exactly the
+  persisted fixture checkpoint: 8,873 ms, 8,851 ms, and 8,827 ms respectively.
+  These are checkpointed credits, not a claim of exact 12-second accounting;
+  the existing periodic checkpoint still has an unsaved tail.
+- Every run verified immutable repeat reads, rejection of another account,
+  and fixture-only acknowledgement. No synthetic data was uploaded.
+- Three new harness regression tests passed: delayed readiness, never-ready
+  timeout, and Play resolving without media progress. They run through
+  `pnpm --filter @savi/web test` and the existing recursive `test:ts` command.
+- All 18 native-audio adapter tests passed, including the existing regression
+  that an early user Play waits for native decoding.
+
+This closes the specific cold-journal inconsistency reported above. It does not
+retroactively turn the separate overloaded-emulator instrumentation failure into
+a pass, or satisfy the remaining background-word/WPM/iOS/integration gates.
+Regular 0.79.0 apps remain untouched; the PR stays draft. The QA app was stopped
+after testing. No new APK, merge, or production deployment was needed.

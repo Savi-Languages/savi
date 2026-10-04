@@ -3,6 +3,7 @@
 import { chromium, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startNativePlayback } from './native-playback-wait.mjs';
 const device=process.argv[2];
 if(!device) throw Error('Specify a QA device');
 const adb=process.env.ADB??'/Users/khalifaibrahim/Library/Android/sdk/platform-tools/adb';
@@ -42,18 +43,18 @@ try {
     await p.load({id:'qa-journal',owner:'mobile-qa',episodeId:'qa-journal-cold',url:'asset:///public/qa-audio.m4a',startMs:0});
     await p.info({id:'qa-journal',title:'QA listening journal',episodeId:'qa-journal-cold',lang:'ja',lineStartsMs:[]});
   });
-  await page.waitForFunction(async()=>(await window.Capacitor.Plugins.SaviPlayback.status({id:'qa-journal'})).ready,null,{timeout:30000});
-  await page.evaluate(()=>window.Capacitor.Plugins.SaviPlayback.play({id:'qa-journal'}));
-  await page.waitForFunction(async()=>{const s=await window.Capacitor.Plugins.SaviPlayback.status({id:'qa-journal'});return s.playing&&s.position>0;},null,{timeout:30000});
+  await startNativePlayback(
+    () => page.evaluate(() => window.Capacitor.Plugins.SaviPlayback.status({id:'qa-journal'})),
+    () => page.evaluate(() => window.Capacitor.Plugins.SaviPlayback.play({id:'qa-journal'})),
+  );
   await browser.close();browser=undefined;
   run('shell','input','keyevent','3');run('shell','input','keyevent','223');
   // Real elapsed time with no live WebView debugger and no accelerated clock.
   await delay(12000);
-  const beforeKill=run('shell','run-as','com.savilanguages.mobile.qa','cat','shared_prefs/savi-listening-journal.xml');
-  const nativeSession=run('shell','dumpsys','media_session').match(/package=com\.savilanguages\.mobile\.qa\n[\s\S]*?(?=\n {4}\S|\n\S|$)/)?.[0]??'';
-  console.log('QA journal before process termination:',beforeKill);
-  console.log('QA native session before process termination:',nativeSession);
   run('shell','am','force-stop','com.savilanguages.mobile.qa');
+  // Inspect only after termination: diagnostics must not buy another save tick
+  // and hide the race this test is intended to catch.
+  console.log('QA journal after process termination:',run('shell','run-as','com.savilanguages.mobile.qa','cat','shared_prefs/savi-listening-journal.xml'));
   page=await open();
   const result=await page.evaluate(async()=>{
     const p=window.Capacitor.Plugins.SaviPlayback;
