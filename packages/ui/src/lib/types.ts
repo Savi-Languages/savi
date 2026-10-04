@@ -427,6 +427,8 @@ export interface SynthesisReport {
 // ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
 
 export interface HeardTextPayload {
+  /** Immutable listening-event ID; reuse on retries, never on another play. */
+  eventId?: string;
   lang: string;
   /** The subtitle line text; the cloud tokenizes it (web/phone have no analyzer). */
   text: string;
@@ -443,6 +445,8 @@ export interface HeardTextPayload {
 
 export interface HeardTextResponse {
   lemmas: number;
+  /** Echoed only by receipt-aware servers when eventId was supplied. */
+  eventId?: string;
 }
 
 // ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────

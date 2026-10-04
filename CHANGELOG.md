@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.77.10 — Retry-safe listening encounters
+
+- Add optional stable heard-event IDs and account-scoped receipts committed atomically with token encounters, including empty results. Preserve distinct listens and legacy clients; reject conflicting ID reuse.
+- Reuse durable offline queue IDs after lost responses. Keep receipts private and test concurrency, rollback, analyzer changes and account isolation against disposable local Postgres.
+- This does not enable native background word encounters, repair historical duplicates, or deploy the backend. Regular 0.79.0 app reconciliation and ASB version coordination remain release gates.
+
 ## 0.77.9 — Recover translation errors and Android listening time
 
 - Show sentence-translation loading, a recoverable error, and an explicit Retry action in the shared word dialog. Ignore late results after preference/account changes and preserve offline cache behavior.
