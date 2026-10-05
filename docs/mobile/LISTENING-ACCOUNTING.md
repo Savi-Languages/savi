@@ -1,4 +1,4 @@
-# Native listening-time accounting
+# Native listening accounting
 
 Implemented on the reader/playback branch in 0.77.9. This is not a production
 release; the branch and its dependencies still require review and user merge.
@@ -50,12 +50,18 @@ The native event/state distinctions follow the Android
 
 ## Remaining limitations / release gates
 
-- Background **word encounters** remain JavaScript-owned and can still be
-  missed. The 0.77.10 follow-up adds optional event IDs and atomic per-account
-  receipts to `/v2/events/heard`, with user approval and local-only migration
-  testing. It is not deployed. Native cue accounting/outbox production and
-  verification of deployed receipt support are still required before enabling
-  background word encounters. See `docs/cloud-api/post-events-heard.md`.
+- Background **word encounters** have a native producer staged in the isolated
+  Android QA package in 0.77.11; regular apps still use JavaScript and can miss
+  background words. `HeardClock` measures actual advancing overlap with timed
+  subtitles, requiring half a cue before emission at exit/pause. `HeardJournal`
+  durably stores immutable event IDs and caches current/successor cues, including
+  for cold notification playback. JS suppresses its own word events only after
+  per-player native ownership confirmation. Copy-before-ack keeps IDs through
+  IndexedDB and the 0.77.10 receipt endpoint. No new cloud contract is added.
+  Receipt support is not deployed, and normal-package/physical verification is
+  still required before release. See `../database/native_heard_journal.md` and
+  `../cloud-api/post-events-heard.md`. Unfinished cue coverage can be lost on
+  process death; the journal never guesses exposure from a saved position.
 - Native time blocks currently omit speaking-time/token-count fields; measured
   WPM is not available from these Android blocks. Do not infer zero speech.
 - iOS background accounting is unchanged and needs its own native producer.

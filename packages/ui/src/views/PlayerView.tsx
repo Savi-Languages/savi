@@ -2,6 +2,9 @@ import {
   playbackResumeCheckpoint,
   setNextPlayback,
   hasNativeListeningTime,
+  hasNativeHeard,
+  ownsNativeHeard,
+  playbackHeardCues,
   setPlaybackMediaInfo,
 } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
@@ -480,6 +483,7 @@ export default function PlayerView({
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
           speechRef.current.addLine(line);
+          if (ownsNativeHeard(audioRef.current) && episode.source !== "daemon") return;
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
           const enqueued =
@@ -1244,19 +1248,28 @@ export default function PlayerView({
   }, [goPrev, goNext, togglePlay, minimized]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id,lang:sourceLang});
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id,lang:sourceLang,
+      heardCues:hasNativeHeard()&&episode.source!=="daemon"&&sidecar?playbackHeardCues(sidecar.lines):undefined});
   },[audioSrc,sidecar,episode.title,episode.show,episode.id,knownDurationMs,artworkUrl,sourceLang]);
 
   useEffect(() => {
     if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
-    return prepareSuccessor(
+    let cancelled=false;
+    const cancel=prepareSuccessor(
       () => resolveAudioUrl(nextEpisode),
       async (url) => {
+        const successor=hasNativeHeard()&&nextEpisode.source!=="daemon"
+          ? await resolveSidecar(nextEpisode).catch(()=>{
+            if(!cancelled)setError("Next episode audio is ready, but its background word tracking is unavailable until subtitles load.");
+            return null;
+          }):null;
+        if(cancelled)return;
         await setNextPlayback(audioRef.current, url, {
           title: nextEpisode.title,
           artist: nextEpisode.show || undefined,
           durationMs: nextEpisode.durationMs,
-          lineStartsMs: [],
+          lineStartsMs: successor?.lines.map(line=>line.startMs)??[],
+          heardCues:successor?playbackHeardCues(successor.lines):undefined,
           episodeId: nextEpisode.id,
           lang: nextEpisode.lang && nextEpisode.lang !== "und" ? nextEpisode.lang : appLang,
         });
@@ -1266,6 +1279,7 @@ export default function PlayerView({
         setError(`Couldn't prepare continuous playback — ${detail}`);
       },
     );
+    return ()=>{cancelled=true;cancel();};
   }, [audioSrc, nextEpisode?.id, nextEpisode?.source, nextEpisode?.drive?.audioRevision]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────

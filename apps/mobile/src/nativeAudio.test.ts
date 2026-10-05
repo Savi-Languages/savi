@@ -27,6 +27,18 @@ vi.mock("@capacitor/core", () => ({
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
 
+it("claims word accounting only after native confirms this player owns cues",()=>{
+  const audio=nativeAudio("file:///heard.m4a",{resumeOwner:"alice",resumeEpisodeId:"heard-episode"}) as any;
+  expect(audio.ownsHeard()).toBe(false);
+  mock.callback!({id:"another-player",heardTracking:true});expect(audio.ownsHeard()).toBe(false);
+  mock.callback!({id:audio.id,episodeId:"previous-episode",position:0,duration:10,playing:false,ready:true,ended:false,heardTracking:true});
+  expect(audio.ownsHeard()).toBe(false);
+  mock.callback!({id:audio.id,episodeId:"heard-episode",position:0,duration:10,playing:false,ready:true,ended:false,heardTracking:true});
+  expect(audio.ownsHeard()).toBe(true);
+  mock.callback!({id:audio.id,position:0,duration:10,playing:false,ready:true,ended:false});
+  expect(audio.ownsHeard()).toBe(false);audio.dispose();
+});
+
 it("uses the live system-resumed clock before dispatching loadedmetadata", async () => {
   mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 4000 });
   const audio = nativeAudio("file:///episode.m4a", {

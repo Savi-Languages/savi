@@ -1,0 +1,23 @@
+// @vitest-environment jsdom
+import {afterEach,expect,it,vi} from "vitest";
+const m=vi.hoisted(()=>({api:{token:"dev:alice"},enqueue:vi.fn().mockResolvedValue(undefined),drain:vi.fn(),
+  heard:vi.fn(),ack:vi.fn().mockResolvedValue(undefined)}));
+vi.mock("@capacitor/core",()=>({Capacitor:{getPlatform:()=>"android"},registerPlugin:()=>({
+  listeningEvents:async()=>({sessions:[]}),acknowledgeListening:vi.fn(),heardEvents:m.heard,acknowledgeHeard:m.ack,
+})}));
+vi.mock("../../../packages/ui/src/lib/instances",()=>({api:m.api,queue:{enqueue:m.enqueue},drainSoon:m.drain}));
+vi.mock("../../../packages/ui/src/lib/playbackElement",()=>({configureNativeListeningTime:vi.fn(),configureNativeHeard:vi.fn()}));
+afterEach(()=>vi.unstubAllEnvs());
+it("mounts native words only behind the account gate and copies exact IDs into the durable queue",async()=>{
+  vi.stubEnv("VITE_SAVI_MOBILE_QA","1");vi.resetModules();
+  Object.defineProperty(globalThis,"indexedDB",{configurable:true,value:{}});
+  m.heard.mockResolvedValue({events:[{owner:"alice",eventId:"heard-stable",text:"猫",lang:"ja",occurredAtMs:123}]});
+  const {installNativeListening}=await import("./nativeListening");
+  expect(m.heard).not.toHaveBeenCalled();
+  const stop=installNativeListening("alice");
+  try {
+    await vi.waitFor(()=>expect(m.ack).toHaveBeenCalledWith({owner:"alice",ids:["heard-stable"]}));
+    expect(m.enqueue).toHaveBeenCalledWith("heardText",{eventId:"heard-stable",text:"猫",lang:"ja",occurredAtMs:123},{id:"heard-stable",ts:123});
+    expect(m.drain).toHaveBeenCalled();
+  }finally{stop();}
+});

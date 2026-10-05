@@ -14,6 +14,7 @@ type State = {
   ready: boolean;
   resumePositionMs?: number;
   error?: string;
+  heardTracking?: boolean;
 };
 interface Player {
   load(options: {
@@ -77,6 +78,12 @@ class NativeAudio extends EventTarget {
   src: string;
   private options: AudioOptions;
   private mediaInfo: PlaybackMediaInfo | null = null;
+  private heardTracking=false;
+  private heardEpisodeId:string|undefined;
+  ownsHeard() {
+    return this.heardTracking && !!this.heardEpisodeId
+      && this.heardEpisodeId===(this.options.resumeEpisodeId??this.mediaInfo?.episodeId);
+  }
   setMediaInfo(info: PlaybackMediaInfo) {
     this.mediaInfo = info;
     void player.info({ id: this.id, ...info }).catch(() => {});
@@ -125,7 +132,7 @@ class NativeAudio extends EventTarget {
     // A retained player can outlive an auth-tree remount. Even if two accounts
     // reference the same recording URL, the next NativeElement source effect
     // must reload it under the new account's checkpoint namespace.
-    if (changed && this.generation > 0) this.src = "";
+    if (changed && this.generation > 0) {this.src = "";this.heardTracking=false;}
   }
   resumeCheckpointMs() {
     return this.loadedCheckpointMs;
@@ -154,6 +161,8 @@ class NativeAudio extends EventTarget {
   }
   private update(s: State) {
     if (s.id !== this.id) return;
+    this.heardTracking=s.heardTracking===true;
+    this.heardEpisodeId=s.episodeId;
     if (s.resumePositionMs !== undefined) this.loadedCheckpointMs = s.resumePositionMs;
     let adoptedTrack = false;
     if (
