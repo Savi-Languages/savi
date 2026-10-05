@@ -5,7 +5,7 @@ const mocks=vi.hoisted(()=>({
 }));
 vi.mock("@capacitor/core",()=>({Capacitor:{getPlatform:()=>"android"},registerPlugin:()=>({listeningEvents:mocks.read,acknowledgeListening:mocks.ack})}));
 vi.mock("../../../packages/ui/src/lib/instances",()=>({api:mocks.api,queue:{enqueue:mocks.enqueue},drainSoon:mocks.drain}));
-vi.mock("../../../packages/ui/src/lib/playbackElement",()=>({configureNativeListeningTime:mocks.configure}));
+vi.mock("../../../packages/ui/src/lib/playbackElement",()=>({configureNativeListeningTime:mocks.configure,configureNativeHeard:vi.fn()}));
 import {installNativeListening} from "./nativeListening";
 let stop=()=>{};
 beforeEach(()=>{

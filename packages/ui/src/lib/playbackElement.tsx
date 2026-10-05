@@ -9,7 +9,20 @@ import {
 /** `artist` names the show on the lock screen; `durationMs` is the catalog
  *  duration a native engine falls back to when the container declares none
  *  (our fragmented-MP4 captures carry no mehd box). */
-export interface PlaybackMediaInfo {title:string;artist?:string;artworkUrl?:string;durationMs?:number;lineStartsMs:number[];episodeId?:string;lang?:string}
+export interface HeardCue {index:number;startMs:number;endMs:number;text:string;durationMs?:number}
+export interface PlaybackMediaInfo {title:string;artist?:string;artworkUrl?:string;durationMs?:number;lineStartsMs:number[];episodeId?:string;lang?:string;heardCues?:HeardCue[]}
+let nativeHeard = false;
+export function configureNativeHeard(enabled:boolean):void {nativeHeard=enabled;}
+export function hasNativeHeard():boolean {return nativeHeard;}
+export function ownsNativeHeard(audio:HTMLAudioElement|null):boolean {
+  return nativeHeard && (audio as (HTMLAudioElement & {ownsHeard?:()=>boolean})|null)?.ownsHeard?.()===true;
+}
+/** Match the existing latest-starting subtitle rule for overlapping cues. */
+export function playbackHeardCues(lines:HeardCue[]):HeardCue[] {
+  return lines.map((line,i)=>({index:line.index,startMs:line.startMs,text:line.text,
+    endMs:Math.min(line.endMs,lines[i+1]?.startMs??Infinity),durationMs:line.endMs-line.startMs}))
+    .filter(line=>line.endMs>line.startMs&&line.text.trim().length>0);
+}
 let nativeListeningTime = false;
 /** Android's durable service owns playing-time sessions, including foreground
  * time. Never run a second JS clock over those same intervals. */

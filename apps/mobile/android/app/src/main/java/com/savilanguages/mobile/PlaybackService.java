@@ -35,11 +35,29 @@ public class PlaybackService extends MediaBrowserService {
   private String owner="";
   private String lang="";
   private static ListeningJournal listeningJournal;
+  private static HeardJournal heardJournal;
+  private boolean heardUnavailable=false;
+  static HeardJournal heard(Context context) {
+    if(heardJournal==null)heardJournal=new HeardJournal(context.getApplicationContext());
+    return heardJournal;
+  }
+  private void sampleHeard() {
+    if(!getPackageName().endsWith(".qa")||heardUnavailable)return; // Receipt deployment release gate.
+    try {
+      HeardJournal journal=heard(this);journal.bind(owner,episodeId,lang);
+      if(player!=null&&ready)journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),player.getCurrentPosition(),player.isPlaying(),speed);
+    } catch(RuntimeException unavailable) {
+      heardUnavailable=true;if(heardJournal!=null)heardJournal.suspend();
+      android.util.Log.w("SaviHeard","storage_unavailable"); // Code only, no transcript/identity.
+    }
+  }
+  private void finishHeard() {if(heardJournal!=null)try{heardJournal.finish();}catch(RuntimeException unavailable){}}
   static ListeningJournal listening(Context context) {
     if(listeningJournal==null) listeningJournal=new ListeningJournal(context);
     return listeningJournal;
   }
   private void sampleListening() {
+    sampleHeard();
     ListeningJournal journal=listening(this);
     journal.identity(owner,episodeId,lang);
     if(player!=null && ready)
@@ -341,7 +359,7 @@ public class PlaybackService extends MediaBrowserService {
   }
   private void seek(long position) {
     if(player==null||!ready)return;
-    sampleListening(); listening(this).clock.discontinuity();
+    sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
     player.seekTo(PlaybackSeek.target(position,player.getDuration()));
   }
@@ -485,6 +503,7 @@ public class PlaybackService extends MediaBrowserService {
           Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
         if (player == candidate && ready) {
           listening(PlaybackService.this).clock.discontinuity();
+          finishHeard();
           saveCheckpoint(true);
           publish(null);
         }
@@ -651,6 +670,11 @@ public class PlaybackService extends MediaBrowserService {
             if(Double.isFinite(value)&&value>=0)clean.add((long)value);
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
+          if(getPackageName().endsWith(".qa")&&call.getData().has("heardCues")) {
+            heard(this).stage(owner,episodeId,lang,call.getArray("heardCues",new JSArray()));
+            heard(this).bind(owner,episodeId,lang);
+            heardUnavailable=false;
+          }
           metadata();updateNotification();publish(null);saveResume();
           break;
         case "queue":
@@ -672,6 +696,8 @@ public class PlaybackService extends MediaBrowserService {
               queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
               queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
               call.getString("lang",""));
+          if(getPackageName().endsWith(".qa"))
+            heard(this).stage(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
           scheduleAdvance(player);
@@ -729,6 +755,7 @@ public class PlaybackService extends MediaBrowserService {
     data.put("ended", ended);
     data.put("ready", ready);
     data.put("episodeId", episodeId);
+    data.put("heardTracking", getPackageName().endsWith(".qa")&&heardJournal!=null&&heardJournal.tracking(owner,episodeId,lang));
     if (adoptedResumePositionMs != null) data.put("resumePositionMs", adoptedResumePositionMs);
     if (error != null) data.put("error", error);
     return data;
@@ -763,7 +790,7 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private void releasePlayer() {
-    sampleListening(); listening(this).finish();
+    sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     ready = false;
     sleepDeadline = -1;

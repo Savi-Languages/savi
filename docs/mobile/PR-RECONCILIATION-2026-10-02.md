@@ -358,3 +358,89 @@ background word/WPM work, iOS accounting, responsive emulator acceptance, human
 review and ASB version coordination remain release gates. The unrelated ASB
 integration checkout was left unchanged. PR #72 remains draft without a backend
 preview label: no merge, production migration, deployment or traffic change.
+
+### Native background words staged and emulator-tested (0.77.11, 2026-10-04)
+
+This milestone implements the next approved step in the same reader/playback
+worktree: Android-native cue accounting and a durable heard-event handoff. It
+does **not** enable the feature in the regular app or deploy the receipt backend.
+
+Decision / risk passes:
+
+1. Existing evidence: word encounters were emitted by `PlayerView`'s JavaScript
+   tracker; native `ListeningJournal` covered time only. A frozen WebView could
+   therefore lose words while the native player kept speaking.
+2. Target: count actual subtitle overlap in foreground/background; exclude seek
+   jumps, pauses and missing-sample gaps; preserve genuine repeat listens and
+   immutable IDs through restart, offline storage and retry.
+3. Chosen implementation: pure `HeardClock`, SQLite `HeardJournal`, current and
+   successor cue preloading, account-scoped bridge read/ack, and durable queue
+   copy before native acknowledgement. SQLite avoids rewriting an entire JSON
+   backlog for every subtitle. Reconstructing encounters from a final position
+   was rejected because it cannot distinguish seeks from listening.
+4. Safeguards: native ownership is confirmed per player **and episode** before
+   JS suppresses its own events; missing/rejected cues keep foreground fallback.
+   Explicit ends exclude subtitle gaps. Overlap clips the credit window without
+   lowering the original half-cue threshold. Late successor-sidecar results are
+   cancelled, and sidecar failure does not prevent ready successor audio.
+   Source replacement flushes under the old identity. Storage failure suspends
+   native tracking without stopping audio. No transcript enters analytics.
+5. Rollout: Android QA package only. Normal-package enablement needs deployed
+   receipts, installed-source reconciliation, physical testing and a reviewed
+   gate change. Partial cue coverage can be lost on process death; only sealed
+   encounters are durable. No WPM or iOS native accounting is claimed.
+
+Verification:
+
+- `heardSync` tests were introduced before implementation and failed on the
+  absent handoff module. The native-clock test attempt initially hit a missing
+  `ANDROID_HOME`, not a product regression; it is not claimed as a red test.
+  A later overlap-threshold regression failed before the threshold fix and
+  passed afterwards.
+- Final shared UI: **991 tests / 125 files passed**. Mobile: **119 tests / 26
+  files passed**. Android JVM: **46 tests passed**, including six cue-clock
+  cases. Mobile bundled build/typecheck, shared UI typecheck and repository
+  version check passed. ASB version coordination remains pending.
+- A completed read-only Claude design critique prompted per-episode ownership
+  checks and confirmed the seek/identity/durability risks. The follow-up CLI
+  critique did not return after eight minutes and was stopped; it is not
+  counted as completed review.
+- The normal QA AVD had been moved to an ExFAT external disk. A sampled emulator
+  stack was stuck in `filelock_create_timeout`, before opening its ADB ports.
+  This task stopped only its own stalled emulator and copied that isolated QA
+  AVD into `/tmp/savi-heard-avd.nCKvI7/Heard_QA.avd` on the internal disk. The
+  temporary copy booted immediately as `emulator-5556`; original AVD data was
+  not removed or reset. User-owned apps/processes were not stopped.
+- Real Media3 fixture playback: **3 focused instrumentation tests passed**
+  (17.262 s), covering a real elapsed 7.5-second locked sleep deadline, exact
+  cue counts, background auto-next with correct episode attribution, durable
+  journal reopen, account isolation and owner-scoped acknowledgement.
+  The first run failed two assertions because the harness mistook transient
+  seek/next buffering for the final sleep pause. Waiting for both the actual
+  deadline and paused state corrected the test; no product timeout was changed.
+- `externalHeardRestart` ran in separate seed and restore invocations with an
+  explicit QA-package force-stop between them: **1 passed** in 3.529 s, then
+  **1 passed** in 3.338 s. The cold process read byte-identical prior events,
+  resumed from disk-cached cues without metadata resubmission, and added fresh
+  encounters. A journal reopen alone was not used as proof of process recovery.
+- The full native suite then reported `OK (20 tests)` in 51.306 s: **18 executed
+  scenarios passed; two external-restart methods were assumption-skipped**.
+  The new heard-restart method was separately exercised above; the older
+  position-restart method was not separately rerun in this milestone.
+- Installed emulator QA identity: `com.savilanguages.mobile.qa`, **0.77.11 /
+  77011**. Final APK SHA-256:
+  `80b7dee29731b09d3f511095e757b707b988124a5c5e767519c78c169a3ace15`.
+- Manual bundled-UI smoke check opened the player and started real native
+  playback: the UI showed 0:11 / 0:30 with Pause, and Android's media session
+  independently reported PLAYING at 10,993 ms. Screenshot:
+  `/tmp/savi-heard-player-playing.png`. Controls and subtitle layout rendered;
+  this synthetic UI check is not a claim of production receipt ingestion.
+
+No physical Pixel was visible on ADB during these checks. The regular Mac app
+was freshly confirmed at 0.79.0 and was not downgraded; no regular phone app
+was installed or cleared. Native producer behavior remains gated off outside
+QA, and QA uses synthetic/local API fixtures, not production writes. PR #72
+was verified still draft without a backend-preview label. No merge, shared
+database migration, deployment, or traffic change occurred. Physical acceptance,
+normal-source reconciliation, receipt deployment, iOS/WPM and human review
+remain unfinished release work.

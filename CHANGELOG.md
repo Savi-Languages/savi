@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.77.11 — Stage native background word accounting
+
+- Add an Android timed-cue counter, private SQLite heard-event outbox, account-scoped copy-before-ack sync, and successor cue preloading in the isolated QA app.
+- Suppress foreground word events only after the native player confirms cue ownership. Preserve genuine replays while excluding seeks and stalled playback.
+- Regular-app enablement remains gated on deployed receipt support and installed-source reconciliation; this is not a production rollout.
+
 ## 0.77.10 — Retry-safe listening encounters
 
 - Add optional stable heard-event IDs and account-scoped receipts committed atomically with token encounters, including empty results. Preserve distinct listens and legacy clients; reject conflicting ID reuse.

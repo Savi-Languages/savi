@@ -8,6 +8,20 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SaviPlayback")
 public class SaviPlayback extends Plugin {
+  @PluginMethod public void heardEvents(PluginCall call) {heardAction(call,false);}
+  @PluginMethod public void acknowledgeHeard(PluginCall call) {heardAction(call,true);}
+  private void heardAction(PluginCall call,boolean acknowledge) {
+    getActivity().runOnUiThread(()->{
+      String owner=call.getString("owner","");
+      String selected=getContext().getSharedPreferences(PlaybackResume.PREFERENCES,0).getString(PlaybackResume.OWNER,"");
+      if(!PlaybackCheckpoint.canRead(selected,owner)){call.reject("Account changed");return;}
+      try {
+        HeardJournal journal=PlaybackService.heard(getContext());
+        if(acknowledge){journal.acknowledge(owner,call.getArray("ids",new JSArray()));call.resolve();}
+        else call.resolve(new JSObject().put("events",journal.read(owner)));
+      } catch(RuntimeException unavailable){call.reject("Listening storage unavailable");}
+    });
+  }
   @PluginMethod public void listeningEvents(PluginCall call) { listeningAction(call,false); }
   @PluginMethod public void acknowledgeListening(PluginCall call) { listeningAction(call,true); }
   private void listeningAction(PluginCall call,boolean acknowledge) {
