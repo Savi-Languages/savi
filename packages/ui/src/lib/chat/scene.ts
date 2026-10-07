@@ -17,6 +17,7 @@ import {
   withShorterGoal,
 } from "./prompt/planner";
 import { truncateAtSentence } from "./brevity";
+import { fault, toSaviError } from "../saviError";
 import type { PlannerInput } from "./prompt/planner";
 import type { CharacterId, LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
@@ -32,22 +33,48 @@ export interface Ending {
  *
  *  One retry, because the brief is the one reply in the whole feature that
  *  cannot be salvaged: everything downstream reads it, so a half-parsed brief
- *  yields a scene with no goal or nobody in it. */
+ *  yields a scene with no goal or nobody in it.
+ *
+ *  THROWS a `SaviError` rather than returning null. It used to return
+ *  `SceneState | null`, and four unrelated failures — the chain refusing, no
+ *  provider configured, a signed-out session, a reply that would not parse —
+ *  all reached the learner as "Couldn't build a scene just now". The reason
+ *  was not hidden; it was destroyed here. */
 export async function planScene(
   input: PlannerInput,
   ports: ScenePorts,
   lang: string,
   mode: "new" | "continue" = "new",
-): Promise<SceneState | null> {
+): Promise<SceneState> {
   const req = buildPlannerPrompt(input, mode);
   let brief: SceneBrief | null = null;
   let raw = "";
-  for (let attempt = 0; attempt < 2 && !brief; attempt++) {
-    const reply = await ports.llm.complete(req);
+  let truncated = false;
+  let attempts = 0;
+  for (; attempts < 2 && !brief; attempts++) {
+    const reply = await ports.llm
+      .complete(req)
+      .catch((e: unknown) => {
+        // The provider's own failure, kept as itself. Calling a 502 "the
+        // planner's reply was not usable" would be a lie about which half
+        // broke, and that is the half an operator has to fix.
+        throw toSaviError(e, { component: "chat.planner", code: "scene_unplannable" });
+      });
     raw = reply.text;
+    truncated = reply.truncated;
     brief = parsePlannerReply(raw, input.pool);
   }
-  if (!brief) return null;
+  if (!brief) {
+    // `truncated` is the fact worth having: a model that REFUSED and a model
+    // that ran out of room look identical from here, and only one of them is
+    // fixed by raising PLANNER_MAX_TOKENS.
+    throw fault({
+      component: "chat.planner",
+      code: "brief_unparsable",
+      facts: { attempts, truncated, replyChars: raw.length },
+      detail: raw,
+    });
+  }
 
   // The goal sits in the header above every line of the scene, so it gets the
   // same three defences a spoken line gets: measure, retry once, truncate
@@ -202,7 +229,7 @@ export async function continueScene(
   poolInput: Omit<PlannerInput, "previous">,
   ports: ScenePorts,
   why: "asked" | ReplanReason = "asked",
-): Promise<SceneState | null> {
+): Promise<SceneState> {
   const keepGoal = why === "words";
   const planned = await planScene(
     {
@@ -218,7 +245,6 @@ export async function continueScene(
     state.lang,
     "continue",
   );
-  if (!planned) return null;
   const next = keepGoal
     ? { ...planned, brief: { ...planned.brief, goal: state.brief.goal, title: state.brief.title } }
     : planned;

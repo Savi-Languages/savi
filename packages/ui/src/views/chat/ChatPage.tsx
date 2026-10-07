@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
+import FaultNotice from "../FaultNotice";
 import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
 import { useStickToBottom } from "../../lib/chat/autoscroll";
@@ -153,7 +154,8 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         lang={lang}
         poolSize={pool?.length ?? null}
         busy={chat.busy}
-        error={chat.error ?? poolError}
+        fault={chat.error}
+        error={poolError}
         onBack={onBack}
         onStart={(request) => void chat.start({ ...plannerInput, request }, lang)}
         onResume={(id) => void chat.resume(id)}
@@ -214,15 +216,13 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             </div>
           )}
 
-          {chat.error !== null && <p className="text-sm text-danger">{chat.error}</p>}
+          {chat.error !== null && <FaultNotice fault={chat.error} />}
 
           {chat.saveError !== null && (
             // Quiet, not alarming: the scene is fine, it is the STORING that
             // is not. Silence here is what let an empty history read as "you
             // have no earlier scenes".
-            <p className="text-xs text-muted">
-              This scene isn't being saved — {chat.saveError}
-            </p>
+            <FaultNotice fault={chat.saveError} tone="muted" />
           )}
 
           {chat.ending !== null ? (

@@ -62,8 +62,11 @@ describe("planScene", () => {
     expect(await planScene(plannerInput, ports(llm), "es")).not.toBeNull();
     expect(llm.labels().filter((l) => l === "planner")).toHaveLength(2);
 
+    // Giving up now says WHY — it used to return null and the reason died.
     const hopeless = new FakeLlm().on("planner", "nope");
-    expect(await planScene(plannerInput, ports(hopeless), "es")).toBeNull();
+    await expect(planScene(plannerInput, ports(hopeless), "es")).rejects.toMatchObject({
+      code: "brief_unparsable",
+    });
   });
 
   it("starts coverage from the brief's targets and lexicon", async () => {
@@ -266,10 +269,13 @@ describe("continueScene", () => {
     expect(next.brief.beats[next.turn - (next.planFrom ?? 0)].intent).toContain("scans your pass");
   });
 
-  it("returns null when the continuation cannot be planned", async () => {
+  it("says why when the continuation cannot be planned", async () => {
     const llm = new FakeLlm().on("planner", "nope");
     const p = ports(llm);
-    expect(await continueScene(sceneFrom(brief, "es", p), plannerInput, p)).toBeNull();
+    await expect(continueScene(sceneFrom(brief, "es", p), plannerInput, p)).rejects.toMatchObject({
+      component: "chat.planner",
+      code: "brief_unparsable",
+    });
   });
 });
 
@@ -356,5 +362,52 @@ describe("who is there at the opening", () => {
   it("means everyone when the brief does not say", () => {
     const state = sceneFrom(brief, "es", ports(new FakeLlm()));
     expect(state.present).toEqual(["agent"]);
+  });
+});
+
+describe("when a scene cannot be planned", () => {
+  // The founder kept seeing "Couldn't build a scene just now — try again."
+  // Four unrelated failures reached that one sentence, because planScene
+  // returned `SceneState | null` and the reason died at the boundary.
+  it("says the planner's reply was not a usable scene, and how many tries", async () => {
+    const llm = new FakeLlm().on("planner", "I'm sorry, I can't help with that");
+    await expect(planScene(plannerInput, ports(llm), "es")).rejects.toMatchObject({
+      component: "chat.planner",
+      code: "brief_unparsable",
+      facts: { attempts: 2 },
+    });
+  });
+
+  it("records whether the reply was CUT OFF — the difference between a model\n     that refused and one that ran out of room", async () => {
+    const cut = {
+      complete: async () => ({
+        text: '{"title":"Half a brief","setting":"x","goal":"y","opening":"z","cast":[{"id":"a","name":"A"}],"beats":[{"intent":"i","pull":["mal',
+        truncated: true,
+        provider: "fake",
+        model: "fake",
+      }),
+    };
+    const p = { ...ports(new FakeLlm()), llm: cut } as ScenePorts;
+    await expect(planScene(plannerInput, p, "es")).rejects.toMatchObject({
+      code: "brief_unparsable",
+      facts: { truncated: true },
+    });
+  });
+
+  it("does not bury the provider's own failure under a parse error", async () => {
+    // An unscripted FakeLlm throws. That is a transport failure, and saying
+    // "the planner's reply was not usable" about it would be a lie.
+    const llm = new FakeLlm();
+    await expect(planScene(plannerInput, ports(llm), "es")).rejects.toMatchObject({
+      component: "chat.planner",
+      code: "scene_unplannable",
+    });
+  });
+
+  it("keeps the whole chain, so the UI can show where it started", async () => {
+    const llm = new FakeLlm();
+    const f = await planScene(plannerInput, ports(llm), "es").catch((e) => e);
+    expect(f.toText()).toContain("chat.planner/scene_unplannable");
+    expect(f.detail).toBeTruthy();
   });
 });

@@ -6,7 +6,8 @@
 // clock. Keeping it thin is what keeps the scene loop testable without a DOM.
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { describeError } from "../api";
+import { fault, toSaviError } from "../saviError";
+import type { SaviError } from "../saviError";
 import { api, queue } from "../instances";
 import { speak, stopSpeaking } from "../speech";
 import { voiceQueue } from "./voiceQueue";
@@ -34,9 +35,12 @@ export interface UseChatScene {
   beats: TranscriptLine[];
   glossed: Record<string, GlossWord[]>;
   busy: boolean;
-  error: string | null;
+  /** What stopped the scene, as an object the UI can open up. */
+  error: SaviError | null;
   /** Set when the scene is playable but NOT being saved. */
-  saveError: string | null;
+  /** Something degraded but the scene plays on — a failed save, a gloss
+   *  outage. Shown quietly; the scene is still usable. */
+  saveError: SaviError | null;
   ending: Ending | null;
   start(input: PlannerInput, lang: string): Promise<void>;
   /** Take a turn. `extendWith` is the word pool the loop re-plans from when
@@ -58,7 +62,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const [beats, setBeats] = useState<TranscriptLine[]>([]);
   const [glossed, setGlossed] = useState<Record<string, GlossWord[]>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [ending, setEnding] = useState<Ending | null>(null);
   /** True between "the scene is over" and "the debrief is on screen" — the
    *  closing line is still being spoken. Folded into `busy` so the composer is
@@ -77,7 +81,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   /** Why the scene is not being stored, if it is not. Shown quietly: it does
    *  not stop the scene, and it must not be discovered by finding an empty
    *  history weeks later. */
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaviError | null>(null);
 
   const ports: ScenePorts = useMemo(
     () => ({
@@ -191,7 +195,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         return true;
       })
       .catch((e) => {
-        setSaveError(describeError(e));
+        setSaveError(toSaviError(e, { component: "chat.save", code: "scene_unsaved" }));
         return false;
       });
   }, []);
@@ -235,11 +239,11 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
             setSaveError(null);
             return;
           } catch (again) {
-            setSaveError(describeError(again));
+            setSaveError(toSaviError(again, { component: "chat.save", code: "scene_unsaved" }));
             return;
           }
         }
-        setSaveError(describeError(e));
+        setSaveError(toSaviError(e, { component: "chat.save", code: "scene_unsaved" }));
       }
     },
     [saveHead],
@@ -257,10 +261,6 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       headWrite.current = Promise.resolve(true);
       try {
         const next = await planScene(input, ports, lang);
-        if (!next) {
-          setError("Couldn't build a scene just now — try again.");
-          return;
-        }
         setScene(next);
         setBeats(next.transcript);
         setGlossed({});
@@ -270,7 +270,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         // server refuses a turn for a scene it has never seen.
         saveHead(next, {});
       } catch (e) {
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "chat.scene", code: "scene_unplannable" }));
       } finally {
         setBusy(false);
       }
@@ -323,7 +323,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         // fails, the honest reading of "0/13 words" is "we could not tell",
         // not "the scene used none of them".
         if (result.glossFailed) {
-          setSaveError((prev) => prev ?? "Word tracking is unavailable — the count below may be wrong.");
+          setSaveError((prev) => prev ?? fault({ component: "chat.gloss", code: "gloss_failed" }));
         }
 
         for (const line of result.beats) land(result.state, line, true);
@@ -393,7 +393,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
           result.diagnostics,
         );
       } catch (e) {
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "chat.turn", code: "turn_failed" }));
       } finally {
         setBusy(false);
       }
@@ -408,10 +408,10 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       setError(null);
       try {
         if (!(await extend(scene, input, "asked"))) {
-          setError("Couldn't extend the scene — try again.");
+          setError(fault({ component: "chat.scene", code: "scene_unplannable" }));
         }
       } catch (e) {
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "chat.turn", code: "turn_failed" }));
       } finally {
         setBusy(false);
       }
@@ -462,7 +462,13 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         detail.parts as (TranscriptPart | null)[] | undefined,
       );
       if (!restored) {
-        setError("That scene can't be reopened — its transcript is missing.");
+        setError(
+          fault({
+            component: "chat.history",
+            code: "scene_unreadable",
+            detail: "the row exists but its head object is missing or unusable",
+          }),
+        );
         return;
       }
       setScene(restored.scene);
@@ -473,7 +479,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       sceneToken.current += 1;
       setSettling(false);
     } catch (e) {
-      setError(describeError(e));
+      setError(toSaviError(e, { component: "chat.scene", code: "unknown" }));
     } finally {
       setBusy(false);
     }

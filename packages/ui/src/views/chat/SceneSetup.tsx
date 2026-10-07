@@ -14,12 +14,17 @@ import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
 import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
+import type { SaviError } from "../../lib/saviError";
+import FaultNotice from "../FaultNotice";
 import type { ChatSessionSummary } from "../../lib/types";
 
 interface Props {
   lang: string;
   poolSize: number | null;
   busy: boolean;
+  /** Why the last attempt to start a scene failed. */
+  fault: SaviError | null;
+  /** A plain message with no fault behind it — the word pool failing to load. */
   error: string | null;
   onStart(request: string | null): void;
   onResume(id: string): void;
@@ -27,6 +32,7 @@ interface Props {
 }
 
 export default function SceneSetup({
+  fault,
   lang,
   poolSize,
   busy,
@@ -100,6 +106,7 @@ export default function SceneSetup({
           />
         </label>
 
+        {fault !== null && <FaultNotice fault={fault} />}
         {error !== null && <p className="text-sm text-danger">{error}</p>}
 
         {/* Not before the words are here. A scene begun while the review
