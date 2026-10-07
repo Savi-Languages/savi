@@ -115,7 +115,8 @@ export default function SceneDebrief({
       {debrief && (
         <section
           className={
-            "flex flex-col gap-3 rounded-card border border-border bg-surface " +
+            "flex flex-col gap-3 rounded-card border border-border " +
+            "bg-surface " +
             "p-4"
           }
         >

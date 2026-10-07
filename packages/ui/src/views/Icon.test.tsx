@@ -59,7 +59,8 @@ it("no UI source renders an emoji-prone glyph", () => {
     code.split("\n").forEach((line, i) => {
       if (EMOJI_PRONE.test(line.replace(/\/\/.*$/, ""))) {
         offenders.push(
-          `${file.replace("../", "")}:${i + 1}: ${source.split("\n")[i].trim()}`,
+          `${file.replace("../", "")}:${i + 1}: ` +
+            `${source.split("\n")[i].trim()}`,
         );
       }
     });

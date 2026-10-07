@@ -529,7 +529,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   return (
     <div
       className={
-        "watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 " +
+        "watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col " +
+        "gap-6 " +
         "px-3 py-6 sm:px-8 sm:py-8"
       }
     >
@@ -636,7 +637,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     {show.episodes.map((episode) => (
                       <button
                         key={episode.id}
-                        aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
+                        aria-label={
+                          `Review ${show.show}, ${episode.title}, ` +
+                          `${episode.ready.length} items ready`
+                        }
                         className={
                           "flex min-h-20 w-full items-center justify-between " +
                           "gap-4 px-5 py-4 text-left transition-colors " +
@@ -712,7 +716,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <span className="text-sm font-semibold">Episode session</span>
             <span role="status" className="text-sm text-muted">
               {item
-                ? `Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}`
+                ? `Item ${session.ids.length - remaining.length + 1} of ` +
+                  `${session.ids.length}`
                 : "Session finished"}
             </span>
           </div>

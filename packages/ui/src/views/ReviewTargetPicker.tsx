@@ -157,7 +157,9 @@ export default function ReviewTargetPicker({
             aria-hidden="true"
             viewBox="0 0 20 20"
             fill="none"
-            className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
+            className={
+              `h-4 w-4 transition-transform ` + `${open ? "rotate-180" : ""}`
+            }
           >
             <path
               d="m5 7.5 5 5 5-5"

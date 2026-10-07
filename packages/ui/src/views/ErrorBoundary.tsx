@@ -59,7 +59,8 @@ export default class ErrorBoundary extends Component<Props, State> {
         </p>
         <pre
           className={
-            "overflow-x-auto rounded-card border border-border bg-surface p-3 " +
+            "overflow-x-auto rounded-card border border-border bg-surface " +
+            "p-3 " +
             "text-xs text-muted"
           }
         >

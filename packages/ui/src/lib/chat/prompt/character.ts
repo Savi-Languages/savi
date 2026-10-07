@@ -216,7 +216,8 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
   // ~1300. That prefix is now read from cache from the second beat on, and
   // OpenAI-compatible providers cache the same prefix automatically.
   const system = `${rules(
-    `You are ${persona.name}, ${persona.role}. You speak: ${persona.voice}. You know: ${persona.knows}. You want: ${persona.wants}.`,
+    `You are ${persona.name}, ${persona.role}. You speak: ${persona.voice}. ` +
+      `You know: ${persona.knows}. You want: ${persona.wants}.`,
     `You are a real person in a real moment, not a language teacher and not ` +
       `a narrator.`,
     languageRule(input.targetLangName, input.narrationLangName),
@@ -253,7 +254,9 @@ ${EXAMPLES}`;
     input.steer && input.steer.length > 0
       ? `\n\n<vocabulary>\nWords the person you are talking to is practising. All of them belong in this situation.${
           input.focus
-            ? `\n\nThe one this moment calls for: ${input.focus}. Say what you were going to say in a way that uses it, if that is at all natural.`
+            ? `\n\nThe one this moment calls for: ${input.focus}. Say what ` +
+              `you were going to say in a way that uses it, if that is at ` +
+              `all natural.`
             : ""
         }${rest.length > 0 ? `\n\nThe rest of your register: ${rest.join(", ")}` : ""}\n\nAim to use one of these in each line — choose the angle that lets you, since these are the words this situation is made of. Never bend a line to fit one in: a sentence that sounds like a vocabulary exercise is worse than one that uses none of them.\n</vocabulary>`
       : "";

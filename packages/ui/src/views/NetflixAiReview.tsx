@@ -94,7 +94,9 @@ export default function NetflixAiReview({
         <>
           <p role="status" className="text-muted">
             {result.suggestions.length
-              ? `${result.suggestions.length} suggested match${result.suggestions.length === 1 ? "" : "es"} · ${result.unresolved} still unresolved`
+              ? `${result.suggestions.length} suggested ` +
+                `match${result.suggestions.length === 1 ? "" : "es"} · ` +
+                `${result.unresolved} still unresolved`
               : "No supported matches found. Use Change match or leave these " +
                 "records unresolved."}
           </p>

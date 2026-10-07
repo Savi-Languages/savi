@@ -53,8 +53,35 @@ test("will not touch a Rust raw string, which has no escapes", () => {
   assert.deepEqual(literalSpans('let q = r#"a "b" c"#;', "rs"), []);
 });
 
-test("will not touch a template literal with interpolation", () => {
-  assert.deepEqual(literalSpans("const s = `a ${x} b`;", "ts"), []);
+test("sees into a template literal, and marks its interpolations", () => {
+  // An interpolation does not rule the literal out; it rules out cutting
+  // INSIDE it. The prompts in lib/chat/prompt/ are template literals with
+  // interpolation and nothing else, so declining them outright left the
+  // longest lines in the repo untouchable.
+  const spans = literalSpans("const s = `a ${x} b`;", "ts");
+  assert.equal(spans.length, 1);
+  assert.equal(spans[0].body, "a ${x} b");
+  // `${x}` sits at offsets 2..6 of the body.
+  assert.deepEqual(spans[0].holes, [[2, 6]]);
+});
+
+test("never cuts inside an interpolation", () => {
+  const body = `start ${"filler ".repeat(8)}\${a + b + c} tail ${"more ".repeat(6)}end`;
+  const line = `  const s = \`${body}\`;`;
+  const out = splitLine(line, "ts", 80);
+  assert.ok(out, "should be splittable");
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  // No emitted line may hold half an interpolation.
+  for (const l of out) {
+    const opens = (l.match(/\$\{/g) ?? []).length;
+    const closes = (l.match(/\}/g) ?? []).length;
+    assert.equal(opens, closes, `unbalanced interpolation: ${l}`);
+  }
+  assert.equal(tsRejoin(out), line);
+});
+
+test("declines a template literal whose interpolation never closes", () => {
+  assert.deepEqual(literalSpans("const s = `a ${x", "ts"), []);
 });
 
 test("ignores what is inside a line comment", () => {

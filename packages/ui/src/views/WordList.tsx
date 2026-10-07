@@ -219,7 +219,8 @@ export default function WordList({ onBack }: Props) {
       ) : (
         <ul
           className={
-            "flex flex-col divide-y divide-border overflow-hidden rounded-card " +
+            "flex flex-col divide-y divide-border overflow-hidden " +
+            "rounded-card " +
             "border border-border"
           }
         >
@@ -255,7 +256,9 @@ function WordRow({ word }: { word: WordListRow }) {
         <div className="flex items-baseline gap-2">
           <span className="truncate text-[15px] text-text">{word.lemma}</span>
           <span
-            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ${tone}`}
+            className={
+              `shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ` + `${tone}`
+            }
           >
             {label}
           </span>
@@ -372,7 +375,11 @@ function ProficiencyMeter({ value }: { value: number }) {
           "cursor-help text-xs text-muted decoration-dotted " +
           "underline-offset-2 hover:underline"
         }
-        title={`Retrievability: a ${pct}% chance you'd recall this word right now. Falls as time passes and jumps back up when you meet or review it.`}
+        title={
+          `Retrievability: a ${pct}% chance you'd recall this word ` +
+          `right now. Falls as time passes and jumps back up when you meet ` +
+          `or review it.`
+        }
       >
         recall <span className="tabular-nums text-text/80">{pct}%</span>
       </span>

@@ -181,7 +181,8 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
     const askedFor = end - start + 1;
     if (res.status !== 206 && bytes.byteLength > askedFor) {
       console.warn(
-        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ${bytes.byteLength}B) — slicing locally`,
+        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ` +
+          `${bytes.byteLength}B) — slicing locally`,
       );
       const whole = bytes;
       bytes = whole.subarray(start, Math.min(end + 1, whole.byteLength));

@@ -81,13 +81,22 @@ export function buildOrchestratorPrompt(
     input.act.mode === "action" || (input.act.did?.trim() ?? "") !== "";
 
   const system = rules(
-    `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
+    `You are the referee of a roleplay scene for someone learning ` +
+      `${input.targetLangName}. You describe what the world does; you never ` +
+      `speak for a character and never speak for the player.`,
     // The observed failure: the orchestrator announced the beat — "Laura
     // smiles, pulls a book from the shelf, and asks if you need a library card"
     // — and then Laura said it. The line arrives twice, once as narration in
     // the wrong language, and the surprise of the reply is gone before it
     // lands.
-    `A character who has something to say goes in "speakers" — that is what the field is FOR, and it is the only way their words reach the player in ${input.targetLangName}. You never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
+    `A character who has something to say goes in "speakers" — that is what ` +
+      `the field is FOR, and it is the only way their words reach the ` +
+      `player in ${input.targetLangName}. You never report what a character ` +
+      `says or is ABOUT to say. Not "she asks if you need a card", not "he ` +
+      `explains the price". Their words are theirs to deliver, in their own ` +
+      `turn, in ${input.targetLangName} — you would be saying them first, ` +
+      `in ${input.narrationLangName}. Describe bodies and the world: who ` +
+      `moves, what changes, what the room does.`,
     // The mute-newcomer bug, stated as a mechanism rather than a rule. Only the
     // characters in the cast have a voice — every other name is a string in a
     // sentence — so a person the orchestrator merely DESCRIBED arriving could
@@ -195,7 +204,8 @@ ${cast}`;
     .filter((id) => !here.includes(id));
   const where = `With the player right now: ${here.length > 0 ? here.map((id) => `${name(id)} (${id})`).join(", ") : "nobody"}.${
     elsewhere.length > 0
-      ? ` Elsewhere: ${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.`
+      ? ` Elsewhere: ` +
+        `${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.`
       : ""
   }`;
 

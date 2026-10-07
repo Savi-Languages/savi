@@ -90,21 +90,42 @@ export function literalSpans(line, lang) {
     const quote = lang === "rs" ? '"' : /["'`]/.test(c) ? c : null;
     if (c === quote) {
       let j = i + 1;
+      // Interpolation ranges, as offsets into the literal's BODY.
+      const holes = [];
       while (j < line.length) {
         if (line[j] === "\\") {
           j += 2;
           continue;
         }
         if (line[j] === quote) break;
-        // An interpolation makes a template literal unsafe to split here.
+        // An interpolation does not rule the literal out; it only rules out
+        // cutting INSIDE it. Skip to its matching brace and carry on.
         if (quote === "`" && line[j] === "$" && line[j + 1] === "{") {
-          j = -1;
-          break;
+          let depth = 1;
+          let k = j + 2;
+          while (k < line.length && depth > 0) {
+            if (line[k] === "{") depth += 1;
+            else if (line[k] === "}") depth -= 1;
+            k += 1;
+          }
+          if (depth !== 0) {
+            j = -1;
+            break;
+          }
+          holes.push([j - (i + 1), k - (i + 1)]);
+          j = k;
+          continue;
         }
         j += 1;
       }
       if (j > 0 && j < line.length) {
-        spans.push({ open: i, close: j, quote, body: line.slice(i + 1, j) });
+        spans.push({
+          open: i,
+          close: j,
+          quote,
+          body: line.slice(i + 1, j),
+          holes,
+        });
         i = j + 1;
         continue;
       }
@@ -117,9 +138,10 @@ export function literalSpans(line, lang) {
 }
 
 /** Split `body` into pieces that each fit, cutting only at spaces. */
-export function piecesFor(body, budgets) {
+export function piecesFor(body, budgets, canCutAt = () => true) {
   const pieces = [];
   let rest = body;
+  let consumed = 0;
   for (let n = 0; rest.length > 0; n += 1) {
     const budget = budgets(n, pieces.length);
     if (rest.length <= budget) {
@@ -131,11 +153,17 @@ export function piecesFor(body, budgets) {
     // cut has to be at `budget - 1` at the latest, not at `budget`. Searching
     // from `budget` returned pieces one character too long, and every line
     // built from one came out at exactly 81.
-    const cut = rest.lastIndexOf(" ", budget - 1);
+    // The last LEGAL space within budget. `canCutAt` is what keeps a cut out
+    // of the middle of a `${…}`, where a break would be a syntax error.
+    let cut = rest.lastIndexOf(" ", budget - 1);
+    while (cut > 0 && !canCutAt(consumed + cut)) {
+      cut = rest.lastIndexOf(" ", cut - 1);
+    }
     if (cut <= 0) return null;
     pieces.push(rest.slice(0, cut + 1));
     rest = rest.slice(cut + 1);
-    if (n > 40) return null;
+    consumed += cut + 1;
+    if (n > 60) return null;
   }
   return pieces.length > 1 ? pieces : null;
 }
@@ -208,7 +236,10 @@ export function splitLine(line, lang, limit = LIMIT) {
     jsxAttr
       ? limit - `${baseIndent}  `.length - 4
       : (n === 0 ? limit - prefix.length : limit - cont.length - 1) - 4;
-  const pieces = piecesFor(span.body, budgets);
+  // A cut inside a `${…}` is a syntax error, so those ranges are off limits.
+  const holes = span.holes ?? [];
+  const canCutAt = (i) => !holes.some(([a, b]) => i >= a && i < b);
+  const pieces = piecesFor(span.body, budgets, canCutAt);
   if (!pieces || !verifySplit(span.body, pieces)) return null;
   const out = [];
   // `className=` -> `className={` on its own line, then the pieces indented

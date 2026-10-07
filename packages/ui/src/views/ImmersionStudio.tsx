@@ -317,7 +317,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         {(["watch", "explore", "listen"] as const).map((m) => (
           <button
             key={m}
-            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
+            className={
+              `${btn} aria-pressed:bg-accent-dim ` +
+              `aria-pressed:text-accent aria-pressed:border-accent`
+            }
             aria-pressed={m === mode}
             disabled={busy}
             onClick={() => void changeMode(m)}
@@ -345,7 +348,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           ["speak", "Try saying it"],
         ].map(([key, label]) => (
           <button
-            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
+            className={
+              `${btn} aria-pressed:bg-accent-dim ` +
+              `aria-pressed:text-accent aria-pressed:border-accent`
+            }
             key={key}
             aria-pressed={tab === key}
             onClick={() => {

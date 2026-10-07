@@ -95,7 +95,9 @@ export function buildPlannerPrompt(
   mode: "new" | "continue" = "new",
 ): LlmRequest {
   const system = rules(
-    `You are the designer of a short, playable roleplay scene for someone learning ${input.targetLangName}. You design it; you do not act it out.`,
+    `You are the designer of a short, playable roleplay scene for someone ` +
+      `learning ${input.targetLangName}. You design it; you do not act it ` +
+      `out.`,
     languageRule(input.targetLangName, input.narrationLangName),
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
@@ -134,7 +136,12 @@ export function buildPlannerPrompt(
     // airport with a single official in it is not a plausible airport, and a
     // one-NPC scene cannot do the thing this design rests on: being sent to
     // somebody else, and having to explain yourself twice.
-    `Populate the place for realism. A real airport, clinic or town hall has several people in it: whoever you first speak to, whoever they send you on to, someone else waiting. Two or three characters is normal, ${SOFT_NPC_CAP} is the ceiling, and one is right only when the situation genuinely contains one person — a phone call, a doorstep.`,
+    `Populate the place for realism. A real airport, clinic or town hall ` +
+      `has several people in it: whoever you first speak to, whoever they ` +
+      `send you on to, someone else waiting. Two or three characters is ` +
+      `normal, ${SOFT_NPC_CAP} is the ceiling, and one is right only when ` +
+      `the situation genuinely contains one person — a phone call, a ` +
+      `doorstep.`,
     JSON_ONLY_RULE,
   );
 
@@ -220,7 +227,9 @@ Already used, so prefer other words: ${input.previous.covered.join(", ") || "(no
       { role: "system", content: system },
       {
         role: "user",
-        content: `${vocab}\n\n${task}\n\nReply with exactly this shape:\n${shape}`,
+        content:
+          `${vocab}\n\n${task}\n\nReply with exactly this ` +
+          `shape:\n${shape}`,
       },
     ],
   };
@@ -360,7 +369,12 @@ export function withShorterGoal(req: LlmRequest, previous: string): LlmRequest {
       { role: "assistant", content: previous },
       {
         role: "user",
-        content: `The "goal" was too long. It sits above every line of the scene, so it has to read at a glance: ONE sentence, at most ${GOAL_BUDGET.maxWords} words. Send the same brief again with a shorter goal — the same goal, said plainly, with the qualifications dropped — and nothing else changed.`,
+        content:
+          `The "goal" was too long. It sits above every line of the ` +
+          `scene, so it has to read at a glance: ONE sentence, at most ` +
+          `${GOAL_BUDGET.maxWords} words. Send the same brief again with a ` +
+          `shorter goal — the same goal, said plainly, with the ` +
+          `qualifications dropped — and nothing else changed.`,
       },
     ],
   };

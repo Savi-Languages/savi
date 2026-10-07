@@ -628,7 +628,8 @@ function SetupStep(props: {
   if (setup !== null) {
     if (isTv) {
       metaParts.push(
-        `${setup.episodes.length} episode${setup.episodes.length === 1 ? "" : "s"}`,
+        `${setup.episodes.length} ` +
+          `episode${setup.episodes.length === 1 ? "" : "s"}`,
       );
     } else {
       // The design doc's own motivating comparison ("one film at 118
@@ -879,7 +880,8 @@ function RunningStep({
           <div className="flex items-center justify-between text-sm text-muted">
             <span>
               {isTv
-                ? `Fetching subtitles — ${done}/${total} episode${total === 1 ? "" : "s"}`
+                ? `Fetching subtitles — ${done}/${total} ` +
+                  `episode${total === 1 ? "" : "s"}`
                 : "Fetching the film's subtitles"}
             </span>
             {eta !== null && remaining > 0 && run.halt === null && (
@@ -1044,7 +1046,8 @@ function RunningStep({
       {awaitingConfirm && (
         <div
           className={
-            "flex flex-wrap items-center gap-3 rounded-md border border-border " +
+            "flex flex-wrap items-center gap-3 rounded-md border " +
+            "border-border " +
             "bg-bg p-3 text-sm"
           }
         >
@@ -1055,7 +1058,8 @@ function RunningStep({
                 ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
                 : fromYourFiles.length === total
                   ? `All ${total} episodes use subtitles you uploaded.`
-                  : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
+                  : `Episodes ${fromYourFiles.join(", ")} use subtitles you ` +
+                    `uploaded.`}{" "}
             {isTv
               ? "Wrong file? Replace it above — Savi remembers the last one " +
                 "you gave it."

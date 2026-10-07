@@ -254,7 +254,8 @@ export class DriveClient {
    *  Pages through all results. */
   async listSaviFiles(): Promise<DriveFile[]> {
     return this.listWhere(
-      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`,
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } ` +
+        `and trashed = false`,
     );
   }
 

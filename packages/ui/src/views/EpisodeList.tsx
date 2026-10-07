@@ -337,7 +337,8 @@ export default function EpisodeList({
           title={headerTitle}
           subtitle={
             visibleEpisodes.length > 0
-              ? `${visibleEpisodes.length} episode${visibleEpisodes.length === 1 ? "" : "s"}`
+              ? `${visibleEpisodes.length} ` +
+                `episode${visibleEpisodes.length === 1 ? "" : "s"}`
               : undefined
           }
           onBack={onBack}
@@ -370,7 +371,8 @@ export default function EpisodeList({
               "on the desktop's local daemon, or turn on Google Drive audio " +
               "sync in settings to play your synced library here."
             : merged.length > 0
-              ? `No “${lang}” episodes — the library has ${merged.length} in other languages. Switch language in settings.`
+              ? `No “${lang}” episodes — the library has ${merged.length} ` +
+                `in other languages. Switch language in settings.`
               : "No episodes in your library yet — capture one with the " +
                 "browser extension while you watch (or ingest a subtitle + " +
                 "audio pair) and it will show up here."}

@@ -47,7 +47,10 @@ export default function PageHeader({
         </h1>
         {subtitle && (
           <p
-            className={`text-sm text-muted ${wrapSubtitle ? "text-pretty" : "truncate"}`}
+            className={
+              `text-sm text-muted ` +
+              `${wrapSubtitle ? "text-pretty" : "truncate"}`
+            }
           >
             {subtitle}
           </p>

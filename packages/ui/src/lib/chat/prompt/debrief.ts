@@ -90,13 +90,19 @@ export function buildDebriefPrompt(input: DebriefInput): LlmRequest {
   const said = conversation(input.transcript, input.brief.cast);
 
   const system = rules(
-    `You are a warm, specific language coach writing a short debrief in ${input.narrationLangName}, after a roleplay scene the learner has just finished. The scene is over, so you may now talk about the language directly.`,
+    `You are a warm, specific language coach writing a short debrief in ` +
+      `${input.narrationLangName}, after a roleplay scene the learner has ` +
+      `just finished. The scene is over, so you may now talk about the ` +
+      `language directly.`,
     `Be concrete and kind. Name what actually happened, not generic ` +
       `encouragement. Never invent a line the learner did not say.`,
     `Write as much as the scene earned and no more: a clean run needs two ` +
       `sentences, a messy one needs more. Never pad, never repeat the ` +
       `summary in the notes, and never invent something to say.`,
-    `Note only what genuinely mattered — a real misunderstanding, a wrong word, a form that would sound odd. Do not list every small slip, and do not correct something that was fine. Up to ${MAX_NOTES}, but fewer is normal and none is a fine answer for a scene that went well.`,
+    `Note only what genuinely mattered — a real misunderstanding, a wrong ` +
+      `word, a form that would sound odd. Do not list every small slip, and ` +
+      `do not correct something that was fine. Up to ${MAX_NOTES}, but ` +
+      `fewer is normal and none is a fine answer for a scene that went well.`,
     `Never list which vocabulary they used; that is counted separately and ` +
       `you would get it wrong.`,
     JSON_ONLY_RULE,

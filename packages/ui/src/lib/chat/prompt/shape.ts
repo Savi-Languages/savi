@@ -296,13 +296,20 @@ export function problems(
             "name there means you have written a sentence about yourself " +
             "instead of an action: drop the name and give the verb phrase " +
             'alone — "looks up", "hands over the form".'
-          : `Your "gesture" mentions ${opts.speakerName} — but you ARE ${opts.speakerName}. A body does not reach for its own shoulder by name. You have answered as somebody else. Answer again as ${opts.speakerName}, from inside their situation: what ${opts.speakerName} says, and what ${opts.speakerName}'s body does.`,
+          : `Your "gesture" mentions ${opts.speakerName} — but you ARE ` +
+            `${opts.speakerName}. A body does not reach for its own ` +
+            `shoulder by name. You have answered as somebody else. Answer ` +
+            `again as ${opts.speakerName}, from inside their situation: ` +
+            `what ${opts.speakerName} says, and what ${opts.speakerName}'s ` +
+            `body does.`,
     });
   }
   if (wordCount(did) > GESTURE_MAX_WORDS) {
     out.push({
       code: "gesture_too_long",
-      instruction: `Your "gesture" was a sentence. It is a phrase — at most ${GESTURE_MAX_WORDS} words, one thing the body does, no subject.`,
+      instruction:
+        `Your "gesture" was a sentence. It is a phrase — at most ` +
+        `${GESTURE_MAX_WORDS} words, one thing the body does, no subject.`,
     });
   }
   if (opts.withinBudget === false) {
@@ -318,7 +325,10 @@ export function problems(
 /** The corrective instruction for a retry: what was wrong, then the shape. */
 export function repairAsk(found: ShapeProblem[]): string {
   const lines = found.map((p) => `- ${p.instruction}`).join("\n");
-  return `${lines}\n\nSend the same beat again, corrected, as the same JSON object and nothing else.`;
+  return (
+    `${lines}\n\nSend the same beat again, corrected, as the same JSON ` +
+    `object and nothing else.`
+  );
 }
 
 /** Quote pairs, for lifting a quotation out of a stage direction. */

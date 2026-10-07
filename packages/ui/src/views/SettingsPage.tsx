@@ -82,7 +82,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       setStatus(
         result.remaining === 0
           ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`,
+          : `Sent ${result.posted}, ${result.remaining} still queued ` +
+              `(backend unreachable?).`,
       );
     } catch {
       setStatus("Sync failed — a backend is unreachable.");

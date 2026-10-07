@@ -805,7 +805,8 @@ export function startDriveSyncLoop(
         result.firstError
       ) {
         logCycle(
-          `uploaded ${result.uploaded}, deleted ${result.deleted}, failed ${result.failed}` +
+          `uploaded ${result.uploaded}, deleted ${result.deleted}, failed ` +
+            `${result.failed}` +
             (result.rateLimited ? ", rate-limited" : "") +
             (result.note ? ` — ${result.note}` : "") +
             (result.firstError ? ` — first error: ${result.firstError}` : ""),

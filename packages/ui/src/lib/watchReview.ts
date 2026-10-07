@@ -46,7 +46,8 @@ export async function watchReviewRequest<T>(
     const detail = await response.json().catch(() => null);
     throw new Error(
       detail?.error ||
-        `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
+        `Watching review unavailable (${response.status}). Your saved items ` +
+          `are unchanged.`,
     );
   }
   return response.json() as Promise<T>;

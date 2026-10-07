@@ -271,7 +271,8 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
                       · {word.count}× ·{" "}
                       {word.episodesAway === 0
                         ? "this episode"
-                        : `in ${word.episodesAway} episode${word.episodesAway === 1 ? "" : "s"}`}
+                        : `in ${word.episodesAway} ` +
+                          `episode${word.episodesAway === 1 ? "" : "s"}`}
                     </span>
                   </li>
                 ))}

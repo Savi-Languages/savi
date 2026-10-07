@@ -246,7 +246,8 @@ export default function ChatPage({
           {correction && (
             <div
               className={
-                "rounded-card border border-accent/40 bg-accent-dim px-3 py-2 " +
+                "rounded-card border border-accent/40 bg-accent-dim px-3 " +
+                "py-2 " +
                 "text-sm"
               }
             >

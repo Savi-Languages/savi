@@ -40,7 +40,9 @@ export function generatedTile(showKey: string, label: string): GeneratedTile {
   const sat = 30 + ((h >>> 9) % 16); // 30-45%
   const light = 20 + ((h >>> 17) % 8); // 20-27%
   return {
-    background: `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
+    background:
+      `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), ` +
+      `hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
     initials: initialsOf(label),
   };
 }

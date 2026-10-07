@@ -354,8 +354,10 @@ export default function NetflixImportSection() {
       const drained = await queue.drain(api, daemonApi);
       setStatus(
         drained.remaining
-          ? `${queued} viewing records queued. ${drained.remaining} queued items are waiting for sync.`
-          : `${queued} viewing records imported. Existing imports and captured watches were skipped.`,
+          ? `${queued} viewing records queued. ${drained.remaining} queued ` +
+              `items are waiting for sync.`
+          : `${queued} viewing records imported. Existing imports and ` +
+              `captured watches were skipped.`,
       );
       setRows((prev) =>
         prev.map((r) =>

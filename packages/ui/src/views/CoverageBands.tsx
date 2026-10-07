@@ -501,7 +501,10 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
               <div
                 className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
                 role="img"
-                aria-label={`${d.label}: ${d.known} known, ${d.wordBox} learning, ${d.new} seen once`}
+                aria-label={
+                  `${d.label}: ${d.known} known, ${d.wordBox} ` +
+                  `learning, ${d.new} seen once`
+                }
               >
                 <div
                   style={{ width: `${(d.known / max) * 100}%` }}

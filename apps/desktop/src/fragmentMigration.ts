@@ -228,7 +228,8 @@ export function startFragmentMigration(
         });
         console.info(
           `savi: audio migration — ${result.converted} converted, ` +
-            `${result.alreadyCurrent} already current, ${result.failed} failed`,
+            `${result.alreadyCurrent} already current, ` +
+            `${result.failed} failed`,
         );
       } catch {
         // Never block startup on this; the next launch retries.

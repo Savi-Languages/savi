@@ -40,18 +40,30 @@ function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
     return "Upgrading synced audio so review clips load instantly…";
   }
   if (s.fragmentFailed > 0) {
-    return `Audio upgrade incomplete — ${s.fragmentFailed} file${s.fragmentFailed === 1 ? "" : "s"} will retry on the next launch.`;
+    return (
+      `Audio upgrade incomplete — ${s.fragmentFailed} ` +
+      `file${s.fragmentFailed === 1 ? "" : "s"} will retry on the next ` +
+      `launch.`
+    );
   }
   if (s.active) return "Syncing…";
   if (s.waiting > 0) {
-    return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
+    return (
+      `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new ` +
+      `recordings sync about 10 minutes after you finish capturing.`
+    );
   }
   // Uploaded and verified, but the local copies stayed: those episodes have a
   // DISABLED take, which the cloud deliverable cannot express. Said out loud
   // because otherwise the cycle reports nothing at all and the disk never
   // shrinks — the user's only clue would be reading the source.
   if (s.keptLocal > 0) {
-    return `Library synced to your Drive. ${s.keptLocal} episode${s.keptLocal === 1 ? "" : "s"} kept on this computer too — they have a take switched off, and that choice lives only here. Delete one from the re-listen list to reclaim its space.`;
+    return (
+      `Library synced to your Drive. ${s.keptLocal} ` +
+      `episode${s.keptLocal === 1 ? "" : "s"} kept on this computer too — ` +
+      `they have a take switched off, and that choice lives only here. ` +
+      `Delete one from the re-listen list to reclaim its space.`
+    );
   }
   if (s.lastUploadedAtMs) {
     return s.fragmentMigration === "done"
@@ -297,12 +309,16 @@ export default function DriveSyncSection({ openExternal }: Props) {
         const missing = eps.filter((e) => !localIds.has(e.episodeId));
         if (missing.length > 0) {
           throw new Error(
-            `${missing.length} of ${eps.length} episode${eps.length === 1 ? "" : "s"} didn't download to this device — staying connected so nothing is lost. Please try again.`,
+            `${missing.length} of ${eps.length} ` +
+              `episode${eps.length === 1 ? "" : "s"} didn't download to ` +
+              `this device — staying connected so nothing is lost. Please ` +
+              `try again.`,
           );
         }
         bumpLibrary(); // restored episodes are local now → reload the list
         setNotice(
-          `Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} back to this device.`,
+          `Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} ` +
+            `back to this device.`,
         );
         // 4. Now it's safe to revoke.
         await finishDisconnect();

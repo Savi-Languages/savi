@@ -43,16 +43,20 @@ export function buildCorrectionPrompt(input: CorrectionInput): LlmRequest {
     .slice(-6)
     .map(
       (l) =>
-        `${l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase()}: ${l.say || `(${l.did})`}`,
+        `${l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase()}: ` +
+        `${l.say || `(${l.did})`}`,
     )
     .join("\n");
 
   const system = rules(
-    `You help someone mid-conversation in ${input.targetLangName}. They are stuck and have asked how to say something. Answer directly and briefly.`,
+    `You help someone mid-conversation in ${input.targetLangName}. They are ` +
+      `stuck and have asked how to say something. Answer directly and ` +
+      `briefly.`,
     `Give them something a real person would actually say in this situation, ` +
       `at the right register for who they are talking to — not a textbook ` +
       `sentence.`,
-    `Explain in ${input.narrationLangName}, in one sentence. No grammar lecture.`,
+    `Explain in ${input.narrationLangName}, in one sentence. No grammar ` +
+      `lecture.`,
     JSON_ONLY_RULE,
   );
 

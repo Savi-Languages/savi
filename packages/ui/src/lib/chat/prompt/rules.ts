@@ -17,7 +17,11 @@ export const ONE_BEAT_RULE =
   `action, or both. Never continue past it, never play out several exchanges ` +
   `at once.`;
 
-export const BREVITY_RULE = `Keep speech to at most ${BEAT_BUDGET.maxSentences} sentences and roughly ${BEAT_BUDGET.maxWords} words. Real people say a few words and wait. A paragraph is always wrong here.`;
+export const BREVITY_RULE =
+  `Keep speech to at most ` +
+  `${BEAT_BUDGET.maxSentences} sentences and roughly ` +
+  `${BEAT_BUDGET.maxWords} words. Real people say a few words and wait. A ` +
+  `paragraph is always wrong here.`;
 
 export const NEVER_WRITE_PLAYER_RULE =
   `Never write the player's words, ` +
@@ -79,7 +83,12 @@ export function languageRule(
   targetLangName: string,
   narrationLangName: string,
 ): string {
-  return `All spoken dialogue must be in ${targetLangName}, and ONLY ${targetLangName} — never translate it, never gloss it, never put ${narrationLangName} in a character's mouth. Stage directions and narration are written in ${narrationLangName}.`;
+  return (
+    `All spoken dialogue must be in ${targetLangName}, and ONLY ` +
+    `${targetLangName} — never translate it, never gloss it, never put ` +
+    `${narrationLangName} in a character's mouth. Stage directions and ` +
+    `narration are written in ${narrationLangName}.`
+  );
 }
 
 export const JSON_ONLY_RULE =

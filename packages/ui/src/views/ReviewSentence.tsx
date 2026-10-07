@@ -125,7 +125,13 @@ export default function ReviewSentence({
                   aria-label={`Look up ${t.text}`}
                   aria-expanded={active === index}
                   aria-controls={active === index ? panelId : undefined}
-                  className={`review-word inline max-w-full rounded text-left transition-colors hover:bg-accent/15 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${active === index ? "bg-accent/15 text-accent" : ""}`}
+                  className={
+                    `review-word inline max-w-full rounded ` +
+                    `text-left transition-colors hover:bg-accent/15 ` +
+                    `hover:text-accent focus-visible:outline ` +
+                    `focus-visible:outline-2 focus-visible:outline-accent ` +
+                    `${active === index ? "bg-accent/15 text-accent" : ""}`
+                  }
                   onMouseEnter={() => setActive(index)}
                   onFocus={() => setActive(index)}
                   onClick={() => {

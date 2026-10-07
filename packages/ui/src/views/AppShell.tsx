@@ -67,7 +67,8 @@ export default function AppShell({ route, badges, children }: Props) {
         className={
           layout === "side"
             ? `${shared} w-full px-3 py-2.5 text-left text-[15px]`
-            : `${shared} min-h-[52px] flex-1 flex-col justify-center gap-0.5 px-1 text-[11px]`
+            : `${shared} min-h-[52px] flex-1 flex-col justify-center ` +
+              `gap-0.5 px-1 text-[11px]`
         }
       >
         <Icon name={PAGE_ICONS[page]} />

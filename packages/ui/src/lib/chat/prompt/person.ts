@@ -138,7 +138,12 @@ export const SECOND_PERSON_RULE =
  *  have deliberately turned on target-language narration, in which case they
  *  asked for this too. */
 export function scaffoldLanguageRule(narrationLangName: string): string {
-  return `The title, the goal and the opening are written in ${narrationLangName}, and ONLY ${narrationLangName} — never in the language being learned, and never a mix of the two. They are what the learner reads before the scene starts.`;
+  return (
+    `The title, the goal and the opening are written in ` +
+    `${narrationLangName}, and ONLY ${narrationLangName} — never in the ` +
+    `language being learned, and never a mix of the two. They are what the ` +
+    `learner reads before the scene starts.`
+  );
 }
 
 /**

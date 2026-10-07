@@ -223,7 +223,8 @@ export default function EpisodeDiscoveryPanel({
                         · {f.priorExposureDays} prior exposure days
                         {f.dictionary.common ? " · JMdict commonness tag" : ""}
                         {f.dictionary.newspaperRankBand
-                          ? ` · Newspaper rank band ${f.dictionary.newspaperRankBand.join("–")}`
+                          ? ` · Newspaper rank band ` +
+                            `${f.dictionary.newspaperRankBand.join("–")}`
                           : ""}
                         .{" "}
                         <a
