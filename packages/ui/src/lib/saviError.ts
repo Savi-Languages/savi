@@ -61,65 +61,108 @@ export interface FaultInit {
 /**
  * What every `code` means, in one fixed line.
  *
- * This is the dictionary the UI shows and the only prose that reaches the
- * analytics pipe. Adding a code without adding a line here is allowed — the
- * code itself is then shown — but the entry is what makes an error page
- * readable by someone who has never seen the code before.
+ * ## Codes are repo-wide vocabulary, not a feature's property
+ *
+ * This list is deliberately NOT grouped by feature. `gloss_failed` is not
+ * scene practice's code — glossing happens wherever a learner taps a word,
+ * and a code that looked like it belonged to one screen would be re-invented
+ * under a second name on the next. The grouping below is by the KIND of thing
+ * that went wrong, which is the only thing a reader of a code needs.
+ *
+ * ## Two layers, and only one of them is informative
+ *
+ * An **activity** code names what the learner was doing. On its own it says
+ * nothing they could not already see — `gloss_failed` tells someone staring
+ * at a missing gloss box that the gloss box is missing. It exists so the
+ * headline can name the activity before the reason: *"Word lookup failed —
+ * every stored AI key is out of credit."*
+ *
+ * A **cause** code names why, at the most specific level anything in the
+ * stack actually knows. That is the level worth reading, so it is the one
+ * `faultHeadline` ends on and `faultTag` quotes. The levels in between — the
+ * HTTP status, the provider's own body — are not thrown away: the status
+ * rides in `facts`, the body in `detail`, and both are in `toText()`.
+ *
+ * So a gloss call that fails because the account is out of credit is
+ * `chat.gloss/gloss_failed` wrapping `cloud.ai/ai_credit_exhausted`, with
+ * `status=502` and the provider's own sentence in the detail — never a bare
+ * `http_error`, and never a bare `gloss_failed`.
+ *
+ * **Write a cause summary as the thing to DO about it** where there is one.
+ * "every stored AI key is out of credit" beats "the provider returned 402".
  */
 export const FAULT_SUMMARIES: Record<string, string> = {
-  // ── Transport ────────────────────────────────────────────────────────
-  http_error: "the server returned an error",
-  unreachable: "could not reach the server",
-  unauthorized: "not signed in, or the session expired",
-  not_found: "that resource does not exist",
-  too_large: "the request was larger than the server accepts",
-  // ── AI ───────────────────────────────────────────────────────────────
-  ai_chain_failed: "every AI provider refused or failed",
-  ai_not_configured: "this deployment has no AI provider configured",
-  ai_reply_unusable: "the model's reply could not be used",
-  ai_model_unavailable: "every provider rejected the model it was asked for",
-  stt_not_configured: "this deployment has no speech-to-text provider configured",
-  store_not_configured: "this deployment has no scene storage configured",
-  // Codes the cloud derives from a status when a handler names none.
-  bad_request: "the server rejected the request",
-  forbidden: "not allowed",
-  rate_limited: "too many requests — wait a moment",
-  not_configured: "that feature is not configured on this deployment",
-  upstream_failed: "something the server depends on failed",
-  unavailable: "the server is temporarily unavailable",
-  internal: "the server hit an unexpected error",
-  request_failed: "the request failed",
-  // ── Scene practice ───────────────────────────────────────────────────
+  // ══ ACTIVITY ══ what the learner was doing. Never the whole story; these
+  // are the wrapper a cause hangs under. See the note above.
+  load_failed: "that could not be loaded",
+  save_failed: "that change could not be saved",
+  delete_failed: "that could not be deleted",
+  action_failed: "that did not work",
+  gloss_failed: "word lookup failed",
+  correction_failed: "that could not be checked",
+  playback_failed: "playback failed",
   scene_unplannable: "the scene could not be planned",
-  brief_unparsable: "the planner's reply was not a usable scene",
   turn_failed: "the turn could not be played",
   scene_unsaved: "the scene could not be saved",
   scene_unreadable: "the saved scene could not be reopened",
-  gloss_failed: "word lookup is unavailable, so word tracking may be wrong",
-  stt_failed: "that recording could not be transcribed",
-  mic_too_short: "didn't catch that — hold the button down while you speak",
-  mic_unavailable: "speaking isn't available here — type your turn instead",
-  mic_failed: "the microphone could not be used",
-  // ── Views ────────────────────────────────────────────────────────────
-  // Most of a view's failures are one of these two. A view with a failure
-  // worth distinguishing should add its own code rather than reuse them.
-  load_failed: "that could not be loaded",
   words_unloadable: "your words could not be loaded",
   coverage_unloadable: "coverage could not be loaded",
   engagement_unloadable: "your learning time could not be loaded",
   episodes_unloadable: "those episodes could not be loaded",
   watchlist_unloadable: "your watchlist could not be loaded",
   synthesis_unloadable: "that synthesis could not be loaded",
-  playback_failed: "playback failed",
   audio_unloadable: "that audio could not be loaded",
   consent_unsaved: "your choice could not be recorded",
-  save_failed: "that change could not be saved",
-  action_failed: "that did not work",
-  delete_failed: "that could not be deleted",
-  quota_exhausted: "every stored key is out of quota — try again after midnight UTC",
-  opensubs_key_missing: "add an OpenSubtitles API key in Settings to prepare target words",
-  // ── Everything else ──────────────────────────────────────────────────
   settings_unsaved: "the setting could not be saved",
+
+  // ══ CAUSE: the account ══ someone has to change something they own.
+  ai_credit_exhausted:
+    "every stored AI key is out of credit — top one up, or add another provider's key in Settings",
+  ai_key_rejected: "the stored AI key was rejected — replace it in Settings",
+  opensubs_key_missing: "add an OpenSubtitles API key in Settings to prepare target words",
+  quota_exhausted: "every stored key is out of quota — try again after midnight UTC",
+  unauthorized: "not signed in, or the session expired",
+  forbidden: "not allowed",
+
+  // ══ CAUSE: configuration ══ the deployment, not the learner.
+  ai_not_configured: "this deployment has no AI provider configured",
+  ai_model_unavailable:
+    "every provider rejected the model it was asked for — the fix is a model id, not a retry",
+  stt_not_configured: "this deployment has no speech-to-text provider configured",
+  store_not_configured: "this deployment has no scene storage configured",
+  not_configured: "that feature is not configured on this deployment",
+
+  // ══ CAUSE: the far end, right now ══ wait, or try again.
+  ai_rate_limited: "the AI provider is rate-limiting this key — wait a moment",
+  ai_provider_down: "the AI provider is down or overloaded",
+  rate_limited: "too many requests — wait a moment",
+  unavailable: "the server is temporarily unavailable",
+  unreachable: "could not reach the server",
+  upstream_failed: "something the server depends on failed",
+
+  // ══ CAUSE: what was sent ══ the request itself was wrong.
+  ai_context_too_long: "the conversation is longer than the model accepts",
+  too_large: "that was larger than the server accepts",
+  bad_request: "the server rejected the request",
+  not_found: "that resource does not exist",
+
+  // ══ CAUSE: the reply ══ it arrived and was unusable.
+  brief_unparsable: "the planner's reply was not a usable scene",
+  ai_reply_unusable: "the model's reply could not be used",
+  stt_failed: "that recording could not be transcribed",
+
+  // ══ CAUSE: the microphone ══
+  mic_too_short: "didn't catch that — hold the button down while you speak",
+  mic_unavailable: "speaking isn't available here — type your turn instead",
+  mic_failed: "the microphone could not be used",
+
+  // ══ CAUSE: last resorts ══ reached only when nothing more specific was
+  // known. A code landing here often means a layer below swallowed a reason.
+  ai_chain_failed: "every AI provider failed, for different reasons",
+  http_error: "the server returned an error",
+  internal: "the server hit an unexpected error",
+  store_failed: "the local database could not be read or written",
+  request_failed: "the request failed",
   unknown: "something went wrong",
 };
 

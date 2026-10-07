@@ -8,6 +8,7 @@ import { planTurnCalls, sequentialHops } from "./latency";
 import { FakeGloss, FakeLlm } from "./testing/fakeLlm";
 import type { PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
+import { ApiError } from "../api";
 
 const persona = (id: string, name: string): PersonaSheet => ({
   id,
@@ -870,5 +871,43 @@ describe("the focus word through a turn", () => {
     st = { ...st, transcript: [{ id: "q", speaker: "b", say: "¿La llave de qué?", did: "", atMs: 1 }] };
     await resolveTurn(input(llm, st, "la del sótano"));
     expect(llm.promptsFor("orchestrator").join()).toMatch(/Last to speak to the player: B \(b\) — who asked them something/);
+  });
+});
+
+describe("a gloss outage keeps its reason", () => {
+  it("carries the fault, not a boolean — the cause is the informative part", async () => {
+    // This path used to reduce the failure to `failed: true`, so the learner
+    // was told "word tracking is unavailable" (which they could already see)
+    // and never which of out-of-credit, rejected key or provider outage it
+    // was. That is the same reason-destroying shape planScene had.
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", JSON.stringify({ say: "Sí.", do: "" }));
+    const boom = new ApiError(502, "HTTP 502", "https://x.test/v2/gloss", "out of credit", "cloud.ai", "ai_credit_exhausted");
+    let n = 0;
+    const r = await resolveTurn({
+      state: scene([persona("agent", "L")]),
+      act: { mode: "speech", text: "Hola" },
+      settings,
+      ports: {
+        llm,
+        gloss: { line: () => Promise.reject(boom) },
+        now: () => 0,
+        id: () => `l-${++n}`,
+      },
+    });
+    expect(r.glossFault).not.toBeNull();
+    // The cause the cloud named, not this layer's description of it.
+    expect(r.glossFault?.chain().map((f) => f.code)).toContain("ai_credit_exhausted");
+    // And the beat still happened.
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Sí.");
+  });
+
+  it("is null when every lookup worked", async () => {
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    expect(r.glossFault).toBeNull();
   });
 });

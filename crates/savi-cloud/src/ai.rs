@@ -946,12 +946,73 @@ impl ChainFailure {
     /// to serve it. That is a configuration fault, not an outage, and it is
     /// worth saying so in as many words: the fix is a model id, not a retry.
     pub fn all_model_errors(&self) -> bool {
-        !self.attempts.is_empty()
-            && self.attempts.iter().all(|(_, _, reason)| {
-                let r = reason.to_ascii_lowercase();
-                r.contains("http 404") || r.contains("model_not_found") || r.contains("no longer available")
-            })
+        self.cause_code() == "ai_model_unavailable"
     }
+
+    /// WHY the chain failed, as a code a client can act on.
+    ///
+    /// "every AI provider refused or failed" restates what the learner just
+    /// watched happen. "every stored key is out of credit" says what to do
+    /// about it. The cause is the informative level, so it is the one that
+    /// becomes the code; the providers' own words stay in [`summary`] for the
+    /// traceback, and the HTTP status stays beside them.
+    ///
+    /// **Only claimed when every attempt agrees.** One key out of credit and
+    /// another rate limited is not "out of credit", and saying so would send
+    /// an operator to the wrong page. Mixed causes stay `ai_chain_failed`,
+    /// whose summary names each provider separately.
+    ///
+    /// The body decides before the status does, because the two disagree in
+    /// practice: OpenAI reports billing exhaustion as a 429, which is also
+    /// its rate-limit status.
+    pub fn cause_code(&self) -> &'static str {
+        if self.attempts.is_empty() {
+            return "ai_not_configured";
+        }
+        let mut agreed: Option<&'static str> = None;
+        for (_, _, reason) in &self.attempts {
+            let code = classify_provider_failure(&reason.to_ascii_lowercase());
+            match agreed {
+                None => agreed = Some(code),
+                Some(prev) if prev == code => {}
+                Some(_) => return "ai_chain_failed",
+            }
+        }
+        agreed.unwrap_or("ai_chain_failed")
+    }
+}
+
+/// One provider's failure, as a cause rather than a status.
+///
+/// Matched on the lowercased `"http <status>: <body>"` string the chain
+/// records. Keyword lists are a trap in general — see `prompt/shape.ts` for
+/// where this repo refuses them — but these are machine-generated error codes
+/// from six known providers, not natural language, and each one maps to a
+/// different thing for the operator to do.
+fn classify_provider_failure(reason: &str) -> &'static str {
+    let has = |needles: &[&str]| needles.iter().any(|n| reason.contains(n));
+
+    // Billing first: OpenAI sends it as a 429, the same status as a rate
+    // limit, so the status alone would call an empty account "too busy".
+    if has(&["insufficient_quota", "credit balance", "billing", "exceeded your current quota", "payment required", "http 402"]) {
+        return "ai_credit_exhausted";
+    }
+    if has(&["invalid_api_key", "invalid x-api-key", "incorrect api key", "authentication_error", "unauthorized", "http 401", "http 403"]) {
+        return "ai_key_rejected";
+    }
+    if has(&["context_length", "maximum context", "too long", "too many tokens", "context window"]) {
+        return "ai_context_too_long";
+    }
+    if has(&["model_not_found", "no longer available", "does not exist", "http 404"]) {
+        return "ai_model_unavailable";
+    }
+    if has(&["rate_limit", "rate limit", "http 429"]) {
+        return "ai_rate_limited";
+    }
+    if has(&["overloaded", "timed out", "timeout", "connection", "http 5"]) {
+        return "ai_provider_down";
+    }
+    "ai_chain_failed"
 }
 
 /// Run the chat chain: first provider that returns non-empty text wins.
@@ -1182,18 +1243,20 @@ pub async fn chat(
         // 502 with the reasons attached. The alternative — a bare "all AI
         // providers failed" — is what turned three stale model ids into an
         // afternoon of reading server warnings.
-        if failure.all_model_errors() {
-            ApiError::new(
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "{what}no configured model is available — this is a configuration fault, not an outage: {}",
-                    failure.summary()
-                ),
-            )
-            .at("cloud.ai", "ai_model_unavailable")
+        // The CODE is the cause; the message keeps every provider's own words
+        // for the traceback. A configuration fault is also worth saying in as
+        // many words, because the fix is a model id rather than a retry.
+        let code = failure.cause_code();
+        let lead = if code == "ai_model_unavailable" {
+            "no configured model is available — this is a configuration fault, not an outage: "
         } else {
-            ApiError::new(StatusCode::BAD_GATEWAY, format!("{what}{}", failure.summary())).at("cloud.ai", "ai_chain_failed")
-        }
+            ""
+        };
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            format!("{what}{lead}{}", failure.summary()),
+        )
+        .at("cloud.ai", code)
     })
 }
 
@@ -1655,6 +1718,88 @@ mod tests {
         // Blank is not a choice.
         let blank = HashMap::from([("anthropic".to_string(), "  ".to_string())]);
         assert_eq!(with_models(chain, &blank)[1].model, "claude-haiku-4-5-20251001");
+    }
+
+    fn failed(attempts: &[(&str, &str, &str)]) -> ChainFailure {
+        ChainFailure {
+            attempts: attempts
+                .iter()
+                .map(|(p, m, r)| (p.to_string(), m.to_string(), r.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_chain_names_the_cause_not_the_symptom() {
+        // "every AI provider refused or failed" restates what the learner
+        // already saw. "every stored key is out of credit" says what to DO.
+        // Real bodies, trimmed: these are what the providers actually send.
+        assert_eq!(
+            failed(&[("anthropic", "claude-sonnet-5",
+                r#"http 400: {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API"}}"#)])
+                .cause_code(),
+            "ai_credit_exhausted"
+        );
+        assert_eq!(
+            failed(&[("openai", "gpt-4o-mini",
+                r#"http 429: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing"}}"#)])
+                .cause_code(),
+            "ai_credit_exhausted",
+            "OpenAI sends billing exhaustion as a 429 — the body decides, not the status"
+        );
+        assert_eq!(
+            failed(&[("anthropic", "claude-sonnet-5",
+                r#"http 429: {"error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}"#)])
+                .cause_code(),
+            "ai_rate_limited"
+        );
+        assert_eq!(
+            failed(&[("anthropic", "claude-sonnet-5",
+                r#"http 401: {"error":{"type":"authentication_error","message":"invalid x-api-key"}}"#)])
+                .cause_code(),
+            "ai_key_rejected"
+        );
+        assert_eq!(
+            failed(&[("groq", "gone-model", r#"http 404: {"error":{"code":"model_not_found"}}"#)]).cause_code(),
+            "ai_model_unavailable"
+        );
+        assert_eq!(
+            failed(&[("anthropic", "claude-sonnet-5",
+                r#"http 400: {"error":{"message":"prompt is too long: 250000 tokens > 200000 maximum context length"}}"#)])
+                .cause_code(),
+            "ai_context_too_long"
+        );
+        assert_eq!(
+            failed(&[("anthropic", "claude-sonnet-5", "http 529: overloaded_error")]).cause_code(),
+            "ai_provider_down"
+        );
+    }
+
+    #[test]
+    fn a_cause_is_only_claimed_when_every_provider_agrees() {
+        // One key out of credit and another rate limited is not "out of
+        // credit" — saying so would send an operator to the wrong place.
+        assert_eq!(
+            failed(&[
+                ("anthropic", "m", "http 400: credit balance is too low"),
+                ("groq", "m", "http 429: rate limit reached"),
+            ])
+            .cause_code(),
+            "ai_chain_failed"
+        );
+    }
+
+    #[test]
+    fn a_chain_with_nothing_in_it_is_not_a_failure_of_the_chain() {
+        assert_eq!(failed(&[]).cause_code(), "ai_not_configured");
+    }
+
+    #[test]
+    fn the_providers_own_words_survive_in_the_summary() {
+        // The code is the headline; the raw bodies stay for the traceback.
+        let f = failed(&[("anthropic", "claude-sonnet-5", "http 400: credit balance is too low")]);
+        assert!(f.summary().contains("credit balance is too low"), "{}", f.summary());
+        assert!(f.summary().contains("anthropic"), "{}", f.summary());
     }
 
     #[test]

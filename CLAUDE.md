@@ -53,19 +53,21 @@ One **global semver** covers every component — **including the asbplayer fork*
 | field | what it holds | example |
 | --- | --- | --- |
 | `component` | where it happened, coarse → fine | `chat.planner`, `api`, `cloud.ai` |
-| `code` | what happened — stable, snake_case | `ai_chain_failed` |
-| `summary` | what that code means, one fixed line | "every AI provider refused or failed" |
+| `code` | what happened — stable, snake_case | `ai_credit_exhausted` |
+| `summary` | what that code means, one fixed line | "every stored AI key is out of credit…" |
 | `detail` | provider bodies, HTTP text, stacks | *(local only — see below)* |
 | `facts` | numbers and booleans worth counting | `{ status: 502, truncated: true }` |
 | `cause` | the fault underneath this one | |
 
 **Rules, in order of how easily they are broken:**
 
-1. **Never collapse a reason.** A function that returns `T | null` on failure destroys the one thing the learner and the operator need. Throw a fault, or return one. `planScene` returned `SceneState | null` and four unrelated failures reached the screen as the same sentence — that is the bug this standard exists to prevent, not an anecdote.
-2. **`summary` is derived from `code`**, via `FAULT_SUMMARIES`. There is no parameter for it. That is what makes it safe to transmit.
-3. **`detail` never leaves the device.** It carries prompt fragments, provider output and the learner's own sentences. It is for the screen and the clipboard. `facts` is typed to numbers and booleans so a string cannot smuggle text past the boundary; identity belongs in `component`/`code`.
-4. **Reporting happens at construction, not at display** — a fault that is swallowed or retried is exactly the one worth knowing about, and "remember to report it" is not a mechanism. Once per fault: `toSaviError` passes an existing one through rather than re-reporting. `expected: true` opts out, and should be argued for at the call site.
-5. **Catch blocks normalise.** `toSaviError(e, { component, code })` is the shape every `catch` uses; the original is preserved in `detail`, so nothing is lost on the way up.
+1. **Never collapse a reason.** A function that returns `T | null` on failure — or reduces one to `failed: true` — destroys the one thing the learner and the operator need. Throw a fault, or return one. `planScene` returned `SceneState | null` and four unrelated failures reached the screen as the same sentence; `glossLine` reduced every outage to a boolean. Both are the bug this standard exists to prevent, not anecdotes.
+2. **Name the CAUSE, not the symptom.** A code that restates what the learner just watched fail carries no information: `gloss_failed` tells someone staring at a missing gloss box that the gloss box is missing. So codes come in two layers — an **activity** (`gloss_failed`, `scene_unplannable`) wrapping a **cause** (`ai_credit_exhausted`, `ai_key_rejected`) — and the cause is the one the headline ends on, the one `faultTag` quotes, and the one worth adding a new code for. **Classify as deep as anything in the stack actually knows**: savi-cloud's `ChainFailure::cause_code` reads the providers' own error bodies and only claims a cause when every attempt agrees, because one key out of credit and another rate-limited is neither. The levels in between are never lost — the HTTP status rides in `facts`, the provider's body in `detail`, and `toText()` prints the whole chain. Write a cause summary as **the thing to do about it**.
+3. **Codes are repo-wide vocabulary, not a feature's property.** `FAULT_SUMMARIES` is grouped by the kind of thing that went wrong, never by screen: glossing fails wherever a learner taps a word, and a code that looked like scene practice's would be re-invented under a second name elsewhere.
+4. **`summary` is derived from `code`**, via `FAULT_SUMMARIES`. There is no parameter for it. That is what makes it safe to transmit.
+5. **`detail` never leaves the device.** It carries prompt fragments, provider output and the learner's own sentences. It is for the screen and the clipboard. `facts` is typed to numbers and booleans so a string cannot smuggle text past the boundary; identity belongs in `component`/`code`.
+6. **Reporting happens at construction, not at display** — a fault that is swallowed or retried is exactly the one worth knowing about, and "remember to report it" is not a mechanism. Once per fault: `toSaviError` passes an existing one through rather than re-reporting. `expected: true` opts out, and should be argued for at the call site.
+7. **Catch blocks normalise.** `toSaviError(e, { component, code })` is the shape every `catch` uses; the original is preserved in `detail`, so nothing is lost on the way up.
 
 **Where each pipe takes it** (the three pipes are in [docs/observability.md](docs/observability.md)):
 

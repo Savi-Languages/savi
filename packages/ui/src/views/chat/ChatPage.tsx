@@ -48,6 +48,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   const [pool, setPool] = useState<TargetWord[] | null>(null);
   const [poolError, setPoolError] = useState<SaviError | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
+  const [correctionFault, setCorrectionFault] = useState<SaviError | null>(null);
   const [sttAvailable, setSttAvailable] = useState(true);
   /** The debrief REPLACES the transcript, so it is not something to be
    *  dropped into: the last exchange is often still being read when the scene
@@ -114,7 +115,10 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         }
         setPool(words);
       })
-      .catch((e) => alive && setPoolError(toSaviError(e, { component: "ui.chatPage", code: "save_failed" })));
+      .catch(
+        (e) =>
+          alive && setPoolError(toSaviError(e, { component: "chat.pool", code: "words_unloadable" })),
+      );
     return () => {
       alive = false;
     };
@@ -130,6 +134,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   const askHow = (intent: string) => {
     if (!chat.scene || intent === "") return;
     setCorrection(null);
+    setCorrectionFault(null);
     cloudLlm(api, settings.model)
       .complete(
         buildCorrectionPrompt({
@@ -140,7 +145,12 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         }),
       )
       .then((reply) => setCorrection(parseCorrection(reply.text)))
-      .catch(() => {});
+      // Asked a question and got silence. The learner pressed a button and
+      // nothing came back, which is the one case where saying nothing is
+      // worse than saying "the provider is out of credit".
+      .catch((e) =>
+        setCorrectionFault(toSaviError(e, { component: "chat.correction", code: "correction_failed" })),
+      );
   };
 
   const plannerInput = {
@@ -216,6 +226,8 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
               </button>
             </div>
           )}
+
+          {correctionFault !== null && <FaultNotice fault={correctionFault} />}
 
           {chat.error !== null && <FaultNotice fault={chat.error} />}
 

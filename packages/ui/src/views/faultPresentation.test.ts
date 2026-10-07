@@ -5,11 +5,20 @@ import { faultHeadline, faultTag, hasDetail } from "./faultPresentation";
 describe("faultHeadline", () => {
   it("names the deepest cause, because that is the actionable one", () => {
     // "The scene could not be planned" tells you nothing you did not already
-    // see. "every AI provider refused or failed" tells you where to look.
-    const low = fault({ component: "cloud.ai", code: "ai_chain_failed" });
+    // see — it is the ACTIVITY layer. The cause is what says where to look,
+    // and here it says what to do.
+    const low = fault({ component: "cloud.ai", code: "ai_credit_exhausted" });
     const high = fault({ component: "chat.planner", code: "scene_unplannable", cause: low });
     expect(faultHeadline(high)).toBe(
-      "The scene could not be planned — every AI provider refused or failed.",
+      "The scene could not be planned — every stored AI key is out of credit — top one up, " +
+        "or add another provider's key in Settings.",
+    );
+  });
+
+  it("is the activity alone only when nothing deeper was known", () => {
+    // Which is a smell, not a feature: a layer below swallowed its reason.
+    expect(faultHeadline(fault({ component: "chat.gloss", code: "gloss_failed" }))).toBe(
+      "Word lookup failed.",
     );
   });
 

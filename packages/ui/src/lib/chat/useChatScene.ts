@@ -322,8 +322,10 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         // Coverage and the difficulty gate both come from the gloss. When it
         // fails, the honest reading of "0/13 words" is "we could not tell",
         // not "the scene used none of them".
-        if (result.glossFailed) {
-          setSaveError((prev) => prev ?? fault({ component: "chat.gloss", code: "gloss_failed" }));
+        // The gloss failure's own cause, not a restatement of the symptom:
+        // "word tracking is unavailable" is what the learner can already see.
+        if (result.glossFault !== null) {
+          setSaveError((prev) => prev ?? result.glossFault);
         }
 
         for (const line of result.beats) land(result.state, line, true);

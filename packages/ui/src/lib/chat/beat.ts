@@ -12,6 +12,8 @@
 import { truncateAtSentence, withinBudget } from "./brevity";
 import { admit, appendToChannel, CAST_CEILING, spawnBriefFor, withThePlayer } from "./cast";
 import { steerFor } from "./coverage";
+import { toSaviError } from "../saviError";
+import type { SaviError } from "../saviError";
 import type { DifficultyThresholds } from "./difficulty";
 import { DEFAULT_THRESHOLDS, tooHard } from "./difficulty";
 import type { GlossPort } from "./gloss";
@@ -112,14 +114,18 @@ export interface TurnResult {
    *  planned lemmas actually surfaced. Returning it means nothing downstream
    *  has to ask again. */
   glossed: Record<string, GlossWord[]>;
-  /** A gloss call failed this turn.
+  /** The gloss call that failed this turn, if one did.
    *
    *  Glossing is an aid and a beat must not die with it — but it is ALSO
    *  where coverage comes from, and where the difficulty gate comes from. A
    *  swallowed failure therefore reads as "the scene used none of its words"
-   *  and "every line was easy", both stated with total confidence. The turn
-   *  still returns; the caller gets to say so. */
-  glossFailed: boolean;
+   *  and "every line was easy", both stated with total confidence.
+   *
+   *  The FAULT, not a boolean. This used to be `glossFailed: true`, which
+   *  told the learner only what they could already see — no labels — and
+   *  never whether the key was rejected, the credit was gone, or the
+   *  provider was down. Those need different things done about them. */
+  glossFault: SaviError | null;
 }
 
 function line(
@@ -149,7 +155,7 @@ async function speak(
   id: CharacterId,
   heard: string,
   steer: string[],
-  failures: { failed: boolean },
+  failures: { fault: SaviError | null },
   focus?: string,
 ): Promise<{ line: TranscriptLine; gloss: GlossWord[]; diag: TurnDiagnostic } | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
@@ -259,7 +265,7 @@ async function speak(
 async function glossLine(
   input: TurnInput,
   text: string,
-  failures?: { failed: boolean },
+  failures?: { fault: SaviError | null },
 ): Promise<GlossWord[]> {
   const words = wordsOf(text);
   if (words.length === 0) return [];
@@ -271,10 +277,15 @@ async function glossLine(
       words,
     });
     return res.words;
-  } catch {
-    // Recorded, not just swallowed. The beat survives either way; what must
-    // not survive is a coverage count of zero presented as a fact.
-    if (failures) failures.failed = true;
+  } catch (e) {
+    // Recorded WITH ITS REASON, not just swallowed. The beat survives either
+    // way; what must not survive is a coverage count of zero presented as a
+    // fact, or a failure the learner cannot act on. The first fault wins —
+    // a turn glosses several lines, and the second outage says nothing the
+    // first did not.
+    if (failures && failures.fault === null) {
+      failures.fault = toSaviError(e, { component: "chat.gloss", code: "gloss_failed" });
+    }
     return [];
   }
 }
@@ -354,7 +365,7 @@ export async function resolveTurn(
   const beats: TranscriptLine[] = [];
   const glossed: Record<string, GlossWord[]> = {};
   const diagnostics: TurnDiagnostic[] = [];
-  const failures = { failed: false };
+  const failures: { fault: SaviError | null } = { fault: null };
   let state = input.state;
 
   // Delivered to the learner and whoever is WITH them — not to the whole
@@ -560,6 +571,6 @@ export async function resolveTurn(
     diagnostics,
     goal,
     glossed,
-    glossFailed: failures.failed,
+    glossFault: failures.fault,
   };
 }
