@@ -75,7 +75,14 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     // REAL, not COMMON: a burst pipe and a lost passport are things people
     // genuinely deal with, they are far more interesting to play, and the
     // language they demand is not the language of a ticket window.
-    `The scene must be a situation a real person genuinely ends up in — but not necessarily a common one. A counter or a phone call is fine; so is a burst pipe, a lost passport, a minor accident, a hospital waiting room, a misunderstanding with a neighbour, a job that has gone wrong. The above examples are not exhaustive, and you are encouraged to brainstorm creative options. Rare and urgent is welcome, and often better. What is out of bounds is the unreal: no adventure, no fantasy, no thriller — nothing the learner could not plausibly walk into next month.`,
+    `The scene must be a situation a real person genuinely ends up in, but not necessarily a common one. `,
+    `Some everyday examples include: A grocery store visit, a phone call to book an appointment, an annual checkup, `,
+    `a car maintenance, searching for where to buy a certain item, and a night at the bar. `,
+    `But don't limit yourself to them. Also consider emergency/rare situations: a lost passport, a minor injury, a major injury, `,
+    `accidentally getting caught in the front line, a plane crash, a car crash, a minor collision/scraping, a hospital waiting room, `,
+    `a misunderstanding with a neighbor, getting pulled over by the police, getting harassed by the police for no reason, and getting caught in a hurricane. `,
+    `The above examples are not exhaustive, and you are encouraged to brainstorm creative options. Rare and urgent is welcome, and often better. `,
+    `What is out of bounds is the unreal: no adventure, no fantasy, no thriller. Nothing the learner could not plausibly walk into next month.`,
     `Vary. If you have set a scene at a service counter, set the next one somewhere else entirely.`,
     // Was "fewer if the situation doesn't need as many. Only include a
     // character the scene genuinely needs" — two sentences of minimising
