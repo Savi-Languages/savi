@@ -77,6 +77,18 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   ai_chain_failed: "every AI provider refused or failed",
   ai_not_configured: "this deployment has no AI provider configured",
   ai_reply_unusable: "the model's reply could not be used",
+  ai_model_unavailable: "every provider rejected the model it was asked for",
+  stt_not_configured: "this deployment has no speech-to-text provider configured",
+  store_not_configured: "this deployment has no scene storage configured",
+  // Codes the cloud derives from a status when a handler names none.
+  bad_request: "the server rejected the request",
+  forbidden: "not allowed",
+  rate_limited: "too many requests — wait a moment",
+  not_configured: "that feature is not configured on this deployment",
+  upstream_failed: "something the server depends on failed",
+  unavailable: "the server is temporarily unavailable",
+  internal: "the server hit an unexpected error",
+  request_failed: "the request failed",
   // ── Scene practice ───────────────────────────────────────────────────
   scene_unplannable: "the scene could not be planned",
   brief_unparsable: "the planner's reply was not a usable scene",
@@ -176,7 +188,14 @@ export function toSaviError(
   // `ApiError` is the one other error class in the repo with structure worth
   // keeping. Imported lazily-by-duck-type rather than by reference: `api.ts`
   // imports nothing from here, and a cycle would be worse than this check.
-  const api = e as { status?: number; url?: string; detail?: string; message?: string };
+  const api = e as {
+    status?: number;
+    url?: string;
+    detail?: string;
+    message?: string;
+    component?: string;
+    code?: string;
+  };
   const isApi = e instanceof Error && e.name === "ApiError" && typeof api.status === "number";
 
   const detail = [
@@ -187,9 +206,24 @@ export function toSaviError(
     .filter((s): s is string => !!s && s.trim() !== "")
     .join("\n");
 
+  // The SERVER's component and code win over the caller's guess when it sent
+  // them: "cloud.ai/ai_chain_failed" is the truth, and "chat.planner/
+  // scene_unplannable" is this layer's description of it. The caller's pair
+  // becomes the wrapper, so both survive in the chain.
+  const fromServer =
+    isApi && api.component && api.code
+      ? new SaviError({
+          component: api.component,
+          code: api.code,
+          detail,
+          facts: typeof api.status === "number" ? { status: api.status } : undefined,
+        })
+      : undefined;
+
   return new SaviError({
     ...as,
-    detail,
+    detail: fromServer ? undefined : detail,
+    cause: fromServer,
     facts: {
       ...(as.facts ?? {}),
       ...(isApi && typeof api.status === "number" ? { status: api.status } : {}),

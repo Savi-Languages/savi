@@ -97,6 +97,20 @@ The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened 
 
 Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.53 — the release that introduced `/v2/media/*`, and so the first whose clients no longer need these aliases.
 
+## Errors
+
+Every non-2xx response carries the same JSON object:
+
+```json
+{ "error": "no configured model is available — …", "component": "cloud.ai", "code": "ai_chain_failed" }
+```
+
+- **`error`** is unchanged from before this convention, so a client that has never heard of the other two behaves exactly as it did.
+- **`component`** and **`code`** are the pair a client shows and a bug report quotes. `code` is explicit where a handler names one and otherwise derived from the status (`bad_request`, `unauthorized`, `not_found`, `too_large`, `rate_limited`, `not_configured`, `upstream_failed`, `unavailable`, `internal`), so **no error is ever anonymous**.
+- Every error logs one line to stderr on its way out — Cloud Logging in production, the terminal in dev — at `INFO` for 4xx (the caller's mistake), `WARNING` for 502/503, `ERROR` for the rest. The log line may carry detail the analytics pipe may not: it is our own log, not a third party's.
+
+Clients turn this into the repo-wide fault object (CLAUDE.md → Errors); `packages/ui`'s `ApiError` reads `component`/`code` off the body and `toSaviError` makes the server's pair the root cause, under whatever the calling layer was trying to do.
+
 ## Caching
 
 Every response carries `Cache-Control: no-store` (stamped by an outermost router layer, `crates/savi-cloud/src/lib.rs::stamp_no_store`). The Firebase `/v2` proxy fronts this API with a CDN; API responses are per-user and must never be cached — an unstamped transient error once got edge-cached and outlived its fix.

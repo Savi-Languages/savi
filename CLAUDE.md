@@ -46,6 +46,33 @@ One **global semver** covers every component — **including the asbplayer fork*
 4. **As few API keys in the desktop binary as possible.** All LLM calls go through our server. *(Personal-mode note, 2026-06-10: until `services/api` exists, card-enrichment may read an LLM key from the local daemon's config file — never committed, never bundled into a distributed binary. Revisit at productization.)* Analytics (e.g., PostHog) keys may be included in the shipped binary.
 5. **Capture never blocks on network.** Local SQLite write first, always.
 
+## Errors (one shape, everywhere)
+
+**Every failure is an object, and it reaches the UI.** `packages/ui/src/lib/saviError.ts` defines it; nothing in the repo should invent its own error shape or hand the UI a bare sentence.
+
+| field | what it holds | example |
+| --- | --- | --- |
+| `component` | where it happened, coarse → fine | `chat.planner`, `api`, `cloud.ai` |
+| `code` | what happened — stable, snake_case | `ai_chain_failed` |
+| `summary` | what that code means, one fixed line | "every AI provider refused or failed" |
+| `detail` | provider bodies, HTTP text, stacks | *(local only — see below)* |
+| `facts` | numbers and booleans worth counting | `{ status: 502, truncated: true }` |
+| `cause` | the fault underneath this one | |
+
+**Rules, in order of how easily they are broken:**
+
+1. **Never collapse a reason.** A function that returns `T | null` on failure destroys the one thing the learner and the operator need. Throw a fault, or return one. `planScene` returned `SceneState | null` and four unrelated failures reached the screen as the same sentence — that is the bug this standard exists to prevent, not an anecdote.
+2. **`summary` is derived from `code`**, via `FAULT_SUMMARIES`. There is no parameter for it. That is what makes it safe to transmit.
+3. **`detail` never leaves the device.** It carries prompt fragments, provider output and the learner's own sentences. It is for the screen and the clipboard. `facts` is typed to numbers and booleans so a string cannot smuggle text past the boundary; identity belongs in `component`/`code`.
+4. **Reporting happens at construction, not at display** — a fault that is swallowed or retried is exactly the one worth knowing about, and "remember to report it" is not a mechanism. Once per fault: `toSaviError` passes an existing one through rather than re-reporting. `expected: true` opts out, and should be argued for at the call site.
+5. **Catch blocks normalise.** `toSaviError(e, { component, code })` is the shape every `catch` uses; the original is preserved in `detail`, so nothing is lost on the way up.
+
+**Where each pipe takes it** (the three pipes are in [docs/observability.md](docs/observability.md)):
+
+- **Product analytics (PostHog)** — `component`, `code`, `summary`, `facts`. Never `detail`. This is hard constraint #2 holding by construction rather than by review, and a test asserts it.
+- **The UI** — `FaultNotice` shows one sentence naming the deepest cause; component, code, facts, the chain and every `detail` sit behind a `<details>` with a copy button. A view may show less, but the whole thing is always one click away.
+- **savi-cloud** — the same shape, logged to stderr (Cloud Run logs in production, the console in dev) as one structured line. The cloud has no analytics pipe of its own and should not grow one; a fault it returns to a client is reported by that client.
+
 ## Tech paths NOT to take (decided, with reasons — revisit only with explicit founder sign-off)
 
 - **No CRDT/sync platforms** (PowerSync, ElectricSQL, Automerge, Yjs). Our data is an append-only event log; `POST /events` (push-only, idempotent on UUID) is the whole sync protocol — clients read derived state from the cloud, so there is no pull and no cursor. These platforms solve the hard mutable-data problem we deliberately don't have, and couple our schema to their machinery. Mutable bits (settings/profile) are last-write-wins.

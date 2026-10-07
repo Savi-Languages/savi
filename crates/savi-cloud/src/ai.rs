@@ -1136,7 +1136,7 @@ fn configured(state: &AppState) -> Result<Arc<AiState>, ApiError> {
     state
         .ai
         .clone()
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_IMPLEMENTED, "AI is not configured on this deployment"))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_IMPLEMENTED, "AI is not configured on this deployment").at("cloud.ai", "ai_not_configured"))
 }
 
 /// `POST /v2/ai/chat` — proxy an LLM completion through the provider chain.
@@ -1153,7 +1153,7 @@ pub async fn chat(
     // The user's own keys count towards "configured": a deployment with none
     // of its own still serves someone who brought their own (SV-10).
     if ai.chat_providers.is_empty() && user_ai.chat.is_empty() {
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no chat provider is configured"));
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no chat provider is configured").at("cloud.ai", "ai_not_configured"));
     }
     // Taken before `req` moves into the blocking task. Truncated because it is
     // client-supplied free text that ends up in an error message.
@@ -1190,8 +1190,9 @@ pub async fn chat(
                     failure.summary()
                 ),
             )
+            .at("cloud.ai", "ai_model_unavailable")
         } else {
-            ApiError::new(StatusCode::BAD_GATEWAY, format!("{what}{}", failure.summary()))
+            ApiError::new(StatusCode::BAD_GATEWAY, format!("{what}{}", failure.summary())).at("cloud.ai", "ai_chain_failed")
         }
     })
 }

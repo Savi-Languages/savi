@@ -88,6 +88,11 @@ export class ApiError extends Error {
      *  a 502 reading "server error 502 (localhost:8080)" is unactionable when
      *  the server had already said "no configured model is available". */
     public readonly detail?: string,
+    /** The server's own `component`, when it sent one — see CLAUDE.md →
+     *  Errors. Absent from a daemon or an older cloud. */
+    public readonly component?: string,
+    /** The server's own `code`. */
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -294,9 +299,16 @@ export class ApiClient {
       // mystery and a diagnosis. Best-effort: a non-JSON or empty body just
       // falls back to the status line.
       let detail = "";
+      let component: string | undefined;
+      let code: string | undefined;
       try {
-        const body = (await res.json()) as { error?: unknown };
+        const body = (await res.json()) as { error?: unknown; component?: unknown; code?: unknown };
         if (typeof body?.error === "string" && body.error.trim()) detail = ` — ${body.error}`;
+        // The server's own component/code, when it sent them (CLAUDE.md →
+        // Errors). Carried through so a cloud failure reaches the UI as
+        // `cloud.ai/ai_chain_failed` rather than as "HTTP 502".
+        if (typeof body?.component === "string" && body.component.trim()) component = body.component;
+        if (typeof body?.code === "string" && body.code.trim()) code = body.code;
       } catch {
         /* not JSON; the status alone will have to do */
       }
@@ -305,6 +317,8 @@ export class ApiClient {
         `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`,
         url,
         detail === "" ? undefined : detail.replace(/^ — /, ""),
+        component,
+        code,
       );
     }
     return (await res.json()) as T;

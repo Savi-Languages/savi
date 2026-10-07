@@ -96,7 +96,7 @@ fn part_key(user_id: &str, session_id: &str, seq: i32) -> Result<String, ApiErro
 
 fn store(state: &AppState) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
     state.objects.clone().ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_IMPLEMENTED, "scene storage is not configured on this deployment")
+        ApiError::new(StatusCode::NOT_IMPLEMENTED, "scene storage is not configured on this deployment").at("cloud.chat", "store_not_configured")
     })
 }
 
@@ -224,7 +224,7 @@ pub async fn post_session(
     let bytes = serde_json::to_vec(&body.transcript)
         .map_err(|e| ApiError::bad_request(format!("transcript is not serializable: {e}")))?;
     if bytes.len() > MAX_TRANSCRIPT_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "transcript too large"));
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "transcript too large").at("cloud.chat", "too_large"));
     }
 
     // Object BEFORE row, deliberately. A row pointing at nothing is a scene
@@ -234,7 +234,7 @@ pub async fn post_session(
     tokio::task::spawn_blocking(move || objects.put(&put_key, bytes, "application/json"))
         .await
         .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("could not store the transcript: {e}")))?;
+        .map_err(|e| ApiError::internal(format!("could not store the transcript: {e}")).at("cloud.chat", "scene_unsaved"))?;
 
     let row = ChatSessionRow {
         id: body.id,

@@ -210,13 +210,13 @@ pub async fn transcribe(
     body: Bytes,
 ) -> ApiResult<Json<TranscribeResponse>> {
     let stt = state.stt.clone().ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_IMPLEMENTED, "speech-to-text is not configured on this deployment")
+        ApiError::new(StatusCode::NOT_IMPLEMENTED, "speech-to-text is not configured on this deployment").at("cloud.stt", "stt_not_configured")
     })?;
     if body.is_empty() {
         return Err(ApiError::bad_request("audio body must not be empty"));
     }
     if body.len() > MAX_AUDIO_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "audio clip too large"));
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "audio clip too large").at("cloud.stt", "too_large"));
     }
 
     let content_type = headers
@@ -229,7 +229,7 @@ pub async fn transcribe(
     let mut chain = user_stt_providers(&user_ai);
     chain.extend(stt.providers.iter().cloned());
     if chain.is_empty() {
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no speech provider is configured"));
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no speech provider is configured").at("cloud.stt", "stt_not_configured"));
     }
 
     // Byte count and provider only. The transcript is the user's own speech and
@@ -242,7 +242,7 @@ pub async fn transcribe(
     .await
     .map_err(|e| ApiError::internal(format!("stt task: {e}")))?;
 
-    out.map(Json).ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all speech providers failed"))
+    out.map(Json).ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all speech providers failed").at("cloud.stt", "stt_failed"))
 }
 
 /// First provider to return non-empty text wins; one retry on a transient
