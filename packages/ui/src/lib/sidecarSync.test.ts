@@ -95,10 +95,14 @@ describe("prevLineStart", () => {
     expect(prevLineStart(LINES, 4500)).toBe(3000);
   });
 
-  it("jumps to the previous line when within the grace window of the current start", () => {
-    expect(prevLineStart(LINES, 3300)).toBe(1000); // 300ms into line 1 -> line 0
-    expect(prevLineStart(LINES, 7100)).toBe(3000); // 100ms into line 2 -> line 1
-  });
+  it(
+    "jumps to the previous line when within the grace window of the current " +
+      "start",
+    () => {
+      expect(prevLineStart(LINES, 3300)).toBe(1000); // 300ms into line 1 -> line 0
+      expect(prevLineStart(LINES, 7100)).toBe(3000); // 100ms into line 2 -> line 1
+    },
+  );
 
   it("clamps to the first line instead of going negative", () => {
     expect(prevLineStart(LINES, 1400)).toBe(1000); // within grace but no earlier line

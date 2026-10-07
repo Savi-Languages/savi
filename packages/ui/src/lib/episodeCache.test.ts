@@ -236,37 +236,45 @@ describe("EpisodeCache.downloadEpisode", () => {
     }
   });
 
-  it("stores both entries under token-free normalized keys in savi-episode-<id>", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep-1"));
-    await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
+  it(
+    "stores both entries under token-free normalized keys in " +
+      "savi-episode-<id>",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+      await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
 
-    expect([...cs.store.keys()]).toEqual(["savi-episode-ep-1"]);
-    const keys = [
-      ...(cs.store.get("savi-episode-ep-1") as FakeCache).entries.keys(),
-    ].sort();
-    expect(keys).toEqual([
-      `${BASE}/v2/episodes/ep-1`,
-      `${BASE}/v2/episodes/ep-1/audio`,
-    ]);
-    for (const key of keys) expect(key).not.toContain("token");
-  });
+      expect([...cs.store.keys()]).toEqual(["savi-episode-ep-1"]);
+      const keys = [
+        ...(cs.store.get("savi-episode-ep-1") as FakeCache).entries.keys(),
+      ].sort();
+      expect(keys).toEqual([
+        `${BASE}/v2/episodes/ep-1`,
+        `${BASE}/v2/episodes/ep-1/audio`,
+      ]);
+      for (const key of keys) expect(key).not.toContain("token");
+    },
+  );
 
-  it("round-trips the audio bytes and content type (what the SW range-serves)", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep-1"));
-    const ec = makeEpisodeCache({ cs, fetchFn });
-    await ec.downloadEpisode("ep-1");
+  it(
+    "round-trips the audio bytes and content type (what the SW " +
+      "range-serves)",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await ec.downloadEpisode("ep-1");
 
-    const cache = await cs.open(episodeCacheName("ep-1"));
-    const audio = await matchByPathname(cache, audioPath("ep-1"));
-    expect(audio?.headers.get("content-type")).toBe("audio/mp4");
-    expect([
-      ...new Uint8Array(await (audio as Response).arrayBuffer()),
-    ]).toEqual(AUDIO_BYTES);
+      const cache = await cs.open(episodeCacheName("ep-1"));
+      const audio = await matchByPathname(cache, audioPath("ep-1"));
+      expect(audio?.headers.get("content-type")).toBe("audio/mp4");
+      expect([
+        ...new Uint8Array(await (audio as Response).arrayBuffer()),
+      ]).toEqual(AUDIO_BYTES);
 
-    expect(await ec.isDownloaded("ep-1")).toBe(true);
-  });
+      expect(await ec.isDownloaded("ep-1")).toBe(true);
+    },
+  );
 
   it("omits the Authorization header when no token is set", async () => {
     const cs = new FakeCacheStorage();
@@ -300,11 +308,15 @@ describe("EpisodeCache.downloadEpisode", () => {
     expect(await cs.keys()).toEqual([]);
   });
 
-  it("throws without a Cache API (plain-http context) and reports unavailable", async () => {
-    const ec = makeEpisodeCache({ cs: null });
-    expect(ec.available).toBe(false);
-    await expect(ec.downloadEpisode("ep-1")).rejects.toThrow(/HTTPS/);
-  });
+  it(
+    "throws without a Cache API (plain-http context) and reports " +
+      "unavailable",
+    async () => {
+      const ec = makeEpisodeCache({ cs: null });
+      expect(ec.available).toBe(false);
+      await expect(ec.downloadEpisode("ep-1")).rejects.toThrow(/HTTPS/);
+    },
+  );
 });
 
 // ── isDownloaded / removeDownload / listDownloaded ───────────────────────

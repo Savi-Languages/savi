@@ -163,9 +163,15 @@ pub enum RecapError {
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid episode id {0:?}: must be a plain file stem (no path separators)")]
+    #[error(
+        "invalid episode id {0:?}: must be a plain file stem (no path \
+         separators)"
+    )]
     InvalidEpisodeId(String),
-    #[error("condensed audio not found at {0}. Ingest the episode before building a recap")]
+    #[error(
+        "condensed audio not found at {0}. Ingest the episode before \
+         building a recap"
+    )]
     AudioNotFound(PathBuf),
     #[error("empty reel plan: nothing to assemble")]
     EmptyPlan,
@@ -741,7 +747,10 @@ mod tests {
     #[test]
     fn end_to_end_recap_matches_planned_duration() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping end_to_end_recap_matches_planned_duration: ffmpeg not on PATH");
+            eprintln!(
+                "skipping end_to_end_recap_matches_planned_duration: \
+                 ffmpeg not on PATH"
+            );
             return;
         }
         let dir = test_scratch_dir("e2e");

@@ -10,10 +10,12 @@ describe("toSecondPerson", () => {
     // Verbatim from a real scene header.
     expect(
       toSecondPerson(
-        "The player needs to sign up for a training course and get a clear understanding of the process.",
+        "The player needs to sign up for a training course and get a clear " +
+          "understanding of the process.",
       ),
     ).toBe(
-      "You need to sign up for a training course and get a clear understanding of the process.",
+      "You need to sign up for a training course and get a clear " +
+        "understanding of the process.",
     );
   });
 

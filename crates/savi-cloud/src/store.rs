@@ -2452,7 +2452,8 @@ mod pg {
 
             let result = async {
                 let applied: std::collections::HashSet<String> =
-                    sqlx::query_scalar::<_, String>("SELECT name FROM schema_migrations")
+                    sqlx::query_scalar::<_, String>("SELECT name FROM \
+                         schema_migrations")
                         .fetch_all(&mut *conn)
                         .await?
                         .into_iter()
@@ -2465,7 +2466,8 @@ mod pg {
                     sqlx::raw_sql(sql)
                         .execute(&mut *conn)
                         .await
-                        .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+                        .map_err(|e| anyhow::anyhow!("migration {name} failed: \
+                             {e}"))?;
                     // Recorded only after it succeeded, so a failure part-way
                     // through leaves it un-recorded and it is retried next
                     // start rather than silently skipped.
@@ -2762,7 +2764,8 @@ mod pg {
             .fetch_one(&self.pool)
             .await?;
             let max_seq: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = $1 AND lang = $2",
+            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = \
+                 $1 AND lang = $2",
         )
         .bind(&user_id)
         .bind(&lang)
@@ -2830,7 +2833,8 @@ mod pg {
                     .unwrap_or(f64::NAN);
                 let _ = writeln!(
                 out,
-                "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
+                "  {label}\n    round trip {trip:?}, server {server:.1} ms  → \
+                     wire {:.0} ms",
                 trip.as_secs_f64() * 1000.0 - server
             );
                 // The scan line is the one that says whether an index was used.
@@ -2904,7 +2908,8 @@ mod pg {
             key: &str,
         ) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar(
-                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
+                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND \
+                     key=$2",
             )
             .bind(user)
             .bind(key)
@@ -3042,8 +3047,16 @@ mod pg {
             key: &str,
             payload: &str,
         ) -> anyhow::Result<()> {
-            sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            sqlx::query(
+                "INSERT INTO episode_profiles(profile_key,payload) \
+                 VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET \
+                 payload=EXCLUDED.payload",
+            )
+            .bind(key)
+            .bind(payload)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?;
             Ok(())
         }
         async fn target_season_profiles(
@@ -3058,9 +3071,19 @@ mod pg {
             lang: &str,
             tmdb: i64,
         ) -> anyhow::Result<Vec<LearningAction>> {
-            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
-                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
-                .persistent(false).fetch_all(&self.pool).await?;
+            let rows = sqlx::query(
+                "SELECT id, kind, lang, lemma, pos, source, \
+                 interval_days, occurred_at_ms, created_at_ms FROM \
+                 learning_actions WHERE user_id = $1 AND lang = $2 AND source \
+                 LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY \
+                 occurred_at_ms, id",
+            )
+            .bind(user)
+            .bind(lang)
+            .bind(format!("episode:{tmdb}:S%"))
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(
@@ -3076,8 +3099,18 @@ mod pg {
             key: &str,
             payload: &str,
         ) -> anyhow::Result<()> {
-            sqlx::query("INSERT INTO episode_targets(user_id,episode_key,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            sqlx::query(
+                "INSERT INTO \
+                 episode_targets(user_id,episode_key,payload) \
+                 VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO \
+                 UPDATE SET payload=EXCLUDED.payload",
+            )
+            .bind(user)
+            .bind(key)
+            .bind(payload)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?;
             Ok(())
         }
 
@@ -3769,14 +3802,16 @@ mod pg {
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
+                    "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = \
+                         $1 AND lang = $2",
                 )
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
+                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 \
+                         AND lang = $2",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -4184,7 +4219,8 @@ mod pg {
             let new_version = max_ver + 1;
             if n == 0 || updated_at_ms >= max_ts {
                 sqlx::query(
-                    "DELETE FROM settings WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
+                    "DELETE FROM settings WHERE user_id = $1 AND (key = $2 OR \
+                         starts_with(key, $2 || '.'))",
                 )
                 .bind(user_id)
                 .bind(key)
@@ -4619,7 +4655,8 @@ mod pg {
         ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
-                "UPDATE api_keys SET exhausted_until_ms = $3 WHERE user_id = $1 AND id = $2",
+                "UPDATE api_keys SET exhausted_until_ms = $3 WHERE user_id = $1 \
+                     AND id = $2",
             )
             .bind(user_id)
             .bind(id)
@@ -4851,7 +4888,8 @@ mod pg {
         > {
             self.deallocate_all().await?;
             let row = sqlx::query(&format!(
-                "SELECT {SIM_COLUMNS} FROM show_simulations WHERE user_id = $1 AND id = $2"
+                "SELECT {SIM_COLUMNS} FROM show_simulations WHERE user_id = $1 \
+                     AND id = $2"
             ))
             .bind(user_id)
             .bind(id)
@@ -4860,7 +4898,8 @@ mod pg {
             let Some(row) = row else { return Ok(None) };
             let sim = row_to_simulation(&row);
             let genres: Vec<String> = sqlx::query(
-                "SELECT genre FROM show_simulation_genres WHERE simulation_id = $1 ORDER BY genre ASC",
+                "SELECT genre FROM show_simulation_genres WHERE simulation_id = \
+                     $1 ORDER BY genre ASC",
             )
             .bind(id)
             .fetch_all(&self.pool)
@@ -5935,7 +5974,8 @@ mod rollup_tests {
         assert_eq!(
             rolled[0].started_at_ms,
             before_epoch.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS,
-            "must floor: truncation toward zero would land it in the 1970 bucket"
+            "must floor: truncation toward zero would land it in the 1970 \
+                 bucket"
         );
         assert!(
             rolled[0].started_at_ms < 0,

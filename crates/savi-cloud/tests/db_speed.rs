@@ -59,7 +59,10 @@ async fn report_link_speed() {
 
     println!("\n  ── link to DATABASE_URL ──────────────────────────────");
     println!("  fixed cost per query : {fixed:?}");
-    println!("  fetched {rows} rows  : {elapsed:?}  ({per_row_ms:.1} ms/row, ~{kb_s:.0} KB/s)");
+    println!(
+        "  fetched {rows} rows  : {elapsed:?}  ({per_row_ms:.1} ms/row, \
+         ~{kb_s:.0} KB/s)"
+    );
     // A 40k-row history is the shape that actually broke: extrapolate it.
     println!(
         "  → a 40k-row history would take ~{:.0}s to fetch",

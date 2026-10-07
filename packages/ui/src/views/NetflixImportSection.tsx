@@ -63,7 +63,8 @@ export default function NetflixImportSection() {
     setFault(null);
   };
   const input =
-    "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border bg-surface-2 px-3 text-base text-text";
+    "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border " +
+    "bg-surface-2 px-3 text-base text-text";
   const optionsNow = (): ImportOptions => ({
     account: importAccount(api.token),
     profile,
@@ -84,7 +85,8 @@ export default function NetflixImportSection() {
       const opts = optionsNow();
       if (!profile.trim())
         throw new Error(
-          "Enter the Netflix profile name. Use the same name for future imports.",
+          "Enter the Netflix profile name. Use the same name for future " +
+            "imports.",
         );
       const parsed = parseNetflixCsv(csv, order);
       const settings = (await api.getSettings()).settings;

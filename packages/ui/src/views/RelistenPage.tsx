@@ -44,8 +44,11 @@ export default function RelistenPage({ onOpenShow }: Props) {
       ) : shows.length === 0 ? (
         <Empty>
           {needsDesktopForRelisten(unwired, audioSync.enabled)
-            ? "Re-listen episodes live on your computer. Open Savi on the desktop to capture and play them — or turn on Google Drive audio sync in settings to play your synced library here."
-            : "Nothing captured yet. Watch something with the browser extension and it will appear here."}
+            ? "Re-listen episodes live on your computer. Open Savi on the " +
+              "desktop to capture and play them — or turn on Google Drive " +
+              "audio sync in settings to play your synced library here."
+            : "Nothing captured yet. Watch something with the browser " +
+              "extension and it will appear here."}
         </Empty>
       ) : (
         /* Wider cards, fewer per row: 16:9 artwork needs the width, and a

@@ -146,16 +146,14 @@ describe("resolveTurn", () => {
   });
 
   it("keeps a stage direction's position in the transcript", async () => {
-    const llm = new FakeLlm()
-      .on("orchestrator", orchestratorOk)
-      .on(
-        "character",
-        JSON.stringify({
-          say: "El próximo es a las 12:30.",
-          do: "looks at the schedule",
-          when: "before",
-        }),
-      );
+    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on(
+      "character",
+      JSON.stringify({
+        say: "El próximo es a las 12:30.",
+        do: "looks at the schedule",
+        when: "before",
+      }),
+    );
     const r = await resolveTurn(
       input(llm, scene([persona("agent", "Lucía")]), "¿Y el próximo?"),
     );
@@ -179,16 +177,14 @@ describe("resolveTurn", () => {
     // The whole beat narrated into `do`, dialogue and all — the failure seen
     // in the field. The line would otherwise never be spoken, never glossed,
     // never counted, and would render in the wrong language.
-    const llm = new FakeLlm()
-      .on("orchestrator", orchestratorOk)
-      .on(
-        "character",
-        JSON.stringify({
-          say: "",
-          do: 'María frunce el ceño y dice, "¿Podría repetir?"',
-        }),
-        JSON.stringify({ say: "¿Podría repetir?", do: "frunce el ceño" }),
-      );
+    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on(
+      "character",
+      JSON.stringify({
+        say: "",
+        do: 'María frunce el ceño y dice, "¿Podría repetir?"',
+      }),
+      JSON.stringify({ say: "¿Podría repetir?", do: "frunce el ceño" }),
+    );
     const r = await resolveTurn(
       input(llm, scene([persona("agent", "Lucía")]), "Hola"),
     );
@@ -1044,24 +1040,28 @@ describe("where people are", () => {
     expect(r.beats[0].heardBy).toEqual([PLAYER, "jorge"]);
   });
 
-  it("will not let someone who is elsewhere speak, whatever the orchestrator said", async () => {
-    const llm = new FakeLlm()
-      .on(
-        "orchestrator",
-        JSON.stringify({
-          narration: "You climb to the third floor.",
-          speakers: ["jorge"],
-          present: [],
-          goal: "open",
-        }),
-      )
-      .on("character", JSON.stringify({ say: "¡Espera!", gesture: "" }));
-    const st = two();
-    const r = await resolveTurn(input(llm, st, "voy arriba", "action"));
-    expect(r.beats.some((b) => b.speaker === "jorge")).toBe(false);
-    expect(r.state.present).toEqual([]);
-    expect(llm.labels()).not.toContain("character:jorge");
-  });
+  it(
+    "will not let someone who is elsewhere speak, whatever the orchestrator " +
+      "said",
+    async () => {
+      const llm = new FakeLlm()
+        .on(
+          "orchestrator",
+          JSON.stringify({
+            narration: "You climb to the third floor.",
+            speakers: ["jorge"],
+            present: [],
+            goal: "open",
+          }),
+        )
+        .on("character", JSON.stringify({ say: "¡Espera!", gesture: "" }));
+      const st = two();
+      const r = await resolveTurn(input(llm, st, "voy arriba", "action"));
+      expect(r.beats.some((b) => b.speaker === "jorge")).toBe(false);
+      expect(r.state.present).toEqual([]);
+      expect(llm.labels()).not.toContain("character:jorge");
+    },
+  );
 
   it("does not conscript a default responder from another floor", async () => {
     // Alone on the third floor, the learner says something. Nobody is there.
@@ -1113,12 +1113,16 @@ describe("where people are", () => {
     expect(r.state.present).toEqual(["jorge"]);
   });
 
-  it("takes the one-hop path when one person is HERE, however many are in the cast", () => {
-    const st = { ...two(), present: ["jorge"] };
-    expect(
-      planTurnCalls(st, { mode: "speech", text: "hola" }).stages[0].kind,
-    ).toBe("orchestrator+character");
-  });
+  it(
+    "takes the one-hop path when one person is HERE, however many are in " +
+      "the cast",
+    () => {
+      const st = { ...two(), present: ["jorge"] };
+      expect(
+        planTurnCalls(st, { mode: "speech", text: "hola" }).stages[0].kind,
+      ).toBe("orchestrator+character");
+    },
+  );
 
   it("tells the orchestrator who is with the learner and who is elsewhere", async () => {
     const llm = new FakeLlm()
@@ -1223,25 +1227,31 @@ describe("what someone did while they were away", () => {
 });
 
 describe("the focus word through a turn", () => {
-  it("reaches the character the orchestrator picked it for, and the diagnostic", async () => {
-    const llm = new FakeLlm()
-      .on(
-        "orchestrator",
-        JSON.stringify({
-          narration: "",
-          speakers: ["a"],
-          focus: { a: "maleta" },
-          goal: "open",
-        }),
-      )
-      .on("character", JSON.stringify({ say: "¿Y su maleta?", gesture: "" }));
-    const st = scene([persona("a", "A"), persona("b", "B")]);
-    const r = await resolveTurn(input(llm, st, "hola"));
-    expect(llm.promptsFor("character:a").join()).toMatch(
-      /The one this moment calls for: maleta/,
-    );
-    expect(r.diagnostics.find((d) => d.speaker === "a")?.focus).toBe("maleta");
-  });
+  it(
+    "reaches the character the orchestrator picked it for, and the " +
+      "diagnostic",
+    async () => {
+      const llm = new FakeLlm()
+        .on(
+          "orchestrator",
+          JSON.stringify({
+            narration: "",
+            speakers: ["a"],
+            focus: { a: "maleta" },
+            goal: "open",
+          }),
+        )
+        .on("character", JSON.stringify({ say: "¿Y su maleta?", gesture: "" }));
+      const st = scene([persona("a", "A"), persona("b", "B")]);
+      const r = await resolveTurn(input(llm, st, "hola"));
+      expect(llm.promptsFor("character:a").join()).toMatch(
+        /The one this moment calls for: maleta/,
+      );
+      expect(r.diagnostics.find((d) => d.speaker === "a")?.focus).toBe(
+        "maleta",
+      );
+    },
+  );
 
   it("tells the orchestrator who spoke last and whether they asked", async () => {
     const llm = new FakeLlm()

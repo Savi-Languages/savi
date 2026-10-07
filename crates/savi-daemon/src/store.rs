@@ -235,7 +235,8 @@ impl EventStore {
             ] {
                 if !column_exists(conn, "engagement_sessions", column)? {
                     conn.execute_batch(&format!(
-                        "ALTER TABLE engagement_sessions ADD COLUMN {column} {ty};"
+                        "ALTER TABLE engagement_sessions ADD COLUMN {column} \
+                             {ty};"
                     ))?;
                 }
             }
@@ -252,7 +253,8 @@ impl EventStore {
             // this migration changes the meaning of exactly zero history.
             if !column_exists(conn, "token_encounters", "hover_dwell_ms")? {
                 conn.execute_batch(
-                    "ALTER TABLE token_encounters ADD COLUMN hover_dwell_ms INTEGER;",
+                    "ALTER TABLE token_encounters ADD COLUMN hover_dwell_ms \
+                         INTEGER;",
                 )?;
             }
             conn.execute_batch("PRAGMA user_version = 9;")?;
@@ -305,7 +307,11 @@ impl EventStore {
         account: &str,
         note_id: i64,
     ) -> rusqlite::Result<()> {
-        self.conn.execute("UPDATE target_mines SET anki_note_id=?3 WHERE id=?1 AND account=?2", params![id,account,note_id])?;
+        self.conn.execute(
+            "UPDATE target_mines SET anki_note_id=?3 WHERE id=?1 \
+             AND account=?2",
+            params![id, account, note_id],
+        )?;
         Ok(())
     }
 
@@ -502,7 +508,8 @@ impl EventStore {
     ) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
-            "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+            "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = \
+                 ?2 WHERE id = ?1",
         )?;
         for id in ids {
             stmt.execute(params![id, now])?;
@@ -514,7 +521,8 @@ impl EventStore {
     pub fn mark_actions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
-            "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+            "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms = \
+                 ?2 WHERE id = ?1",
         )?;
         for id in ids {
             stmt.execute(params![id, now])?;
@@ -543,7 +551,8 @@ impl EventStore {
     pub fn mark_sessions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
-            "UPDATE engagement_sessions SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+            "UPDATE engagement_sessions SET sync_status = 'synced', \
+                 synced_at_ms = ?2 WHERE id = ?1",
         )?;
         for id in ids {
             stmt.execute(params![id, now])?;

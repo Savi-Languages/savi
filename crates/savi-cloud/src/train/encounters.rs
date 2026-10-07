@@ -230,7 +230,8 @@ pub fn report(fit: &Fit, horizon_days: f64) -> String {
         fit.mean_scale, fit.dispersion
     ));
     s.push_str(&format!(
-        "  log-likelihood {:.0}  (Poisson {:.0}, so over-dispersion is worth {:.0} nats)\n",
+        "  log-likelihood {:.0}  (Poisson {:.0}, so over-dispersion is worth \
+             {:.0} nats)\n",
         fit.log_lik,
         fit.poisson_log_lik,
         fit.log_lik - fit.poisson_log_lik

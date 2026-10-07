@@ -141,14 +141,18 @@ describe("getJson / postJson", () => {
 });
 
 describe("audioUrl", () => {
-  it("appends the token as a query param (audio elements cannot send headers)", () => {
-    const { client, storage } = makeClient();
-    storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
-    storage.setItem(TOKEN_KEY, "to/ken+x");
-    expect(client.audioUrl("ep1")).toBe(
-      "https://savi-mac.local:8443/v2/episodes/ep1/audio?token=to%2Fken%2Bx",
-    );
-  });
+  it(
+    "appends the token as a query param (audio elements cannot send " +
+      "headers)",
+    () => {
+      const { client, storage } = makeClient();
+      storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
+      storage.setItem(TOKEN_KEY, "to/ken+x");
+      expect(client.audioUrl("ep1")).toBe(
+        "https://savi-mac.local:8443/v2/episodes/ep1/audio?token=to%2Fken%2Bx",
+      );
+    },
+  );
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
@@ -185,14 +189,18 @@ describe("audioUrl", () => {
 });
 
 describe("recapAudioUrl", () => {
-  it("appends the token as a query param (audio elements cannot send headers)", () => {
-    const { client, storage } = makeClient();
-    storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
-    storage.setItem(TOKEN_KEY, "to/ken+x");
-    expect(client.recapAudioUrl("ep1")).toBe(
-      "https://savi-mac.local:8443/v2/episodes/ep1/recap/audio?token=to%2Fken%2Bx",
-    );
-  });
+  it(
+    "appends the token as a query param (audio elements cannot send " +
+      "headers)",
+    () => {
+      const { client, storage } = makeClient();
+      storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
+      storage.setItem(TOKEN_KEY, "to/ken+x");
+      expect(client.recapAudioUrl("ep1")).toBe(
+        "https://savi-mac.local:8443/v2/episodes/ep1/recap/audio?token=to%2Fken%2Bx",
+      );
+    },
+  );
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
@@ -427,28 +435,32 @@ describe("typed endpoint helpers", () => {
 });
 
 describe("storage prefixes", () => {
-  it("two clients with distinct prefixes never clobber each other (cloud JWT vs daemon LAN token)", () => {
-    const storage = new MemoryStorage();
-    const cloud = new ApiClient({
-      storage,
-      defaultOrigin: "http://origin.local",
-    });
-    const daemon = new ApiClient({
-      storage,
-      defaultOrigin: "http://origin.local",
-      storagePrefix: "savi.daemon.",
-    });
+  it(
+    "two clients with distinct prefixes never clobber each other (cloud JWT " +
+      "vs daemon LAN token)",
+    () => {
+      const storage = new MemoryStorage();
+      const cloud = new ApiClient({
+        storage,
+        defaultOrigin: "http://origin.local",
+      });
+      const daemon = new ApiClient({
+        storage,
+        defaultOrigin: "http://origin.local",
+        storagePrefix: "savi.daemon.",
+      });
 
-    cloud.setBaseUrl("https://cloud.example");
-    cloud.setToken("jwt");
-    daemon.setBaseUrl("http://localhost:4670");
-    daemon.setToken("lan-token");
+      cloud.setBaseUrl("https://cloud.example");
+      cloud.setToken("jwt");
+      daemon.setBaseUrl("http://localhost:4670");
+      daemon.setToken("lan-token");
 
-    expect(cloud.baseUrl).toBe("https://cloud.example");
-    expect(cloud.token).toBe("jwt");
-    expect(daemon.baseUrl).toBe("http://localhost:4670");
-    expect(daemon.token).toBe("lan-token");
-  });
+      expect(cloud.baseUrl).toBe("https://cloud.example");
+      expect(cloud.token).toBe("jwt");
+      expect(daemon.baseUrl).toBe("http://localhost:4670");
+      expect(daemon.token).toBe("lan-token");
+    },
+  );
 
   it("hasBaseUrl distinguishes configured from origin-fallback", () => {
     const { client } = makeClient();
@@ -519,7 +531,8 @@ describe("describeError on an explained 5xx", () => {
   it("shows the server's own explanation instead of the status", () => {
     const e = new ApiError(
       502,
-      "HTTP 502 from localhost:8080/v2/ai/chat: no configured model is available",
+      "HTTP 502 from localhost:8080/v2/ai/chat: no configured model is " +
+        "available",
       "http://localhost:8080/v2/ai/chat",
       "no configured model is available",
     );

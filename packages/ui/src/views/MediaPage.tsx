@@ -272,8 +272,14 @@ export default function MediaPage({ tab }: Props) {
           <p className="text-[15px] text-text">Nothing simulated yet.</p>
           <p className="max-w-md text-sm text-muted">
             {tabMediaType === "movie"
-              ? "Pick a film, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."
-              : "Pick a show and season, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."}
+              ? "Pick a film, and Savi will run your current vocabulary " +
+                "through its subtitles — predicting how much you'd " +
+                "understand, how many words you'd gain per hour, and how " +
+                "fast it talks."
+              : "Pick a show and season, and Savi will run your current " +
+                "vocabulary through its subtitles — predicting how much " +
+                "you'd understand, how many words you'd gain per hour, and " +
+                "how fast it talks."}
           </p>
           <button
             type="button"

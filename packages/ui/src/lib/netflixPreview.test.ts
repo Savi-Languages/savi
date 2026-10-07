@@ -22,27 +22,35 @@ function row(
   };
 }
 describe("grouped Netflix preview", () => {
-  it("groups scattered episodes and aliases by series, retaining original row indexes", () => {
-    const rows = [
-      row("Alias: Episode 2", 1, 2),
-      row("Other: Episode 1", 2),
-      row("Alias: Episode 1", 1),
-    ];
-    const groups = groupNetflixRows(rows);
-    expect(groups).toHaveLength(2);
-    expect(groups[0].entries.map((e) => e.index)).toEqual([2, 0]);
-    expect(rows[0].row.title).toBe("Alias: Episode 2");
-  });
-  it("keeps unresolved episodes with their show without assigning them an identity", () => {
-    const rows = [
-      row("Alias: Season 1: Episode 2", 1),
-      row("Alias: Season 1: Unknown name", undefined, 1, "needs-match"),
-    ];
-    const groups = groupNetflixRows(rows);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].needsReview).toBe(1);
-    expect(groups[0].entries[1].value.identity).toBeNull();
-  });
+  it(
+    "groups scattered episodes and aliases by series, retaining original " +
+      "row indexes",
+    () => {
+      const rows = [
+        row("Alias: Episode 2", 1, 2),
+        row("Other: Episode 1", 2),
+        row("Alias: Episode 1", 1),
+      ];
+      const groups = groupNetflixRows(rows);
+      expect(groups).toHaveLength(2);
+      expect(groups[0].entries.map((e) => e.index)).toEqual([2, 0]);
+      expect(rows[0].row.title).toBe("Alias: Episode 2");
+    },
+  );
+  it(
+    "keeps unresolved episodes with their show without assigning them an " +
+      "identity",
+    () => {
+      const rows = [
+        row("Alias: Season 1: Episode 2", 1),
+        row("Alias: Season 1: Unknown name", undefined, 1, "needs-match"),
+      ];
+      const groups = groupNetflixRows(rows);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].needsReview).toBe(1);
+      expect(groups[0].entries[1].value.identity).toBeNull();
+    },
+  );
   it("keeps separate remakes and their unresolved version separate", () => {
     const groups = groupNetflixRows([
       row("Show: Episode 1", 1),

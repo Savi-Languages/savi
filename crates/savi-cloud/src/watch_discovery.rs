@@ -149,7 +149,8 @@ async fn run(
         .join("\n");
     if full_text.len() > 160_000 {
         return Err(ApiError::bad_request(
-            "Episode is too large for a complete analysis; no partial scan was made",
+            "Episode is too large for a complete analysis; no partial scan was \
+                 made",
         ));
     }
     let mut coverage = b.watched_starts_ms.clone();
@@ -185,7 +186,8 @@ async fn run(
     let remaining = 10usize.saturating_sub(used);
     if remaining == 0 {
         return Ok(Json(
-            json!({"status":"limit","added":0,"summary":"Today's 10 extra discoveries are already saved."}),
+            json!({"status":"limit","added":0,"summary":"Today's 10 extra \
+                 discoveries are already saved."}),
         ));
     }
     let analyzer = s.analyzers.get(&b.lang).ok_or_else(|| {
@@ -359,7 +361,8 @@ async fn run(
         ));
     }
     if candidates.is_empty() {
-        let r = json!({"status":"complete","added":0,"summary":"No eligible gaps beyond your saved and hovered words were found.","picks":[]});
+        let r = json!({"status":"complete","added":0,"summary":"No eligible \
+             gaps beyond your saved and hovered words were found.","picks":[]});
         s.store
             .watch_context_put(&user, &key, &r.to_string())
             .await?;
@@ -417,7 +420,8 @@ async fn run(
         != snapshot_raw
     {
         return Err(ApiError::bad_request(
-            "Anki evidence changed during analysis. Retry with the refreshed history.",
+            "Anki evidence changed during analysis. Retry with the refreshed \
+                 history.",
         ));
     }
     let mut added = vec![];

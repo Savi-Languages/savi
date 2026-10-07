@@ -148,7 +148,10 @@ impl SttState {
         );
 
         if providers.is_empty() {
-            savi_notice!("stt: not configured (no provider keys) — /v2/ai/transcribe answers 501");
+            savi_notice!(
+                "stt: not configured (no provider keys) — \
+                 /v2/ai/transcribe answers 501"
+            );
             return None;
         }
         let names: Vec<&str> =
@@ -362,8 +365,11 @@ fn multipart_body(
     let mut body = Vec::with_capacity(audio.len() + 512);
     let mut field = |name: &str, value: &str| {
         body.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
-                .as_bytes(),
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; \
+                 name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
         );
     };
     field("model", model);
@@ -374,7 +380,9 @@ fn multipart_body(
     field("response_format", "json");
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; \
+                 filename=\"{filename}\"\r\nContent-Type: \
+                 {content_type}\r\n\r\n"
         )
         .as_bytes(),
     );

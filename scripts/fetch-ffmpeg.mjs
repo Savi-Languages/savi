@@ -201,7 +201,8 @@ export async function fetchTarget(target, { force }) {
     throw new Error(
       `no ffmpeg source configured for ${target}.\n` +
         `  Configured: ${known}\n` +
-        `  macOS intentionally resolves ffmpeg from PATH for now (brew install ffmpeg).`,
+        `  macOS intentionally resolves ffmpeg from PATH for now (brew ` +
+          `install ffmpeg).``,
     );
   }
 
@@ -272,7 +273,8 @@ if (fileURLToPath(import.meta.url) === resolvePath(process.argv[1] ?? "")) {
   const target = at !== -1 ? argv[at + 1] : await hostTarget();
   if (!target) {
     console.error(
-      "fetch-ffmpeg: could not determine the host target; pass --target <triple>",
+      "fetch-ffmpeg: could not determine the host target; pass --target " +
+        "<triple>"",
     );
     process.exit(2);
   }

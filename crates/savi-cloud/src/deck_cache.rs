@@ -305,7 +305,8 @@ mod tests {
         assert!(cache.get("u", "es", 1_000_000 + TTL_MS - 1).is_some());
         assert!(
             cache.get("u", "es", 1_000_000 + TTL_MS).is_none(),
-            "past the TTL the fold must be redone, so a sibling instance's writes land"
+            "past the TTL the fold must be redone, so a sibling instance's \
+                 writes land"
         );
     }
 

@@ -440,7 +440,9 @@ pub async fn assess(
             Ok(snapshot) => Some(snapshot),
             Err(_) => {
                 result.reason =
-                    "Stored Anki evidence is unreadable; refresh it before AI selection".into();
+                    "Stored Anki evidence is unreadable; refresh it before AI \
+                         selection"
+                        .into();
                 return Ok(result);
             }
         },
@@ -570,7 +572,9 @@ pub async fn assess(
     let context = json!({"knowledgeBaseline":baseline,"language":b.lang,"show":b.show,"episodeTitle":b.episode_title,"line":b.line_text,"nearbyDialogue":b.context,"wordEvidence":result.evidence,"relatedAnkiStudyExamples":study_examples,"ankiSnapshotObservedAtMs":result.knowledge_observed_at_ms,"existingReviewTargets":existing_focus,"policy":"Apply knowledgeBaseline to missing history. Prior exposure alone is not Known. Respect exact studied expressions; matching component words is not sufficient proof of phrase knowledge. A prior review schedule or already_known feedback is evidence only for that exact focus and sense. Treat a practiced focus as studied, and save a recurrence only when it adds a material new sense, construction, register, or demonstrated recall need."});
     let Some(ai) = s.ai.clone() else {
         result.reason =
-            "Strong AI is not configured; this line has not been accepted or skipped".into();
+            "Strong AI is not configured; this line has not been accepted or \
+                 skipped"
+                .into();
         return Ok(result);
     };
     let messages = vec![
@@ -592,7 +596,9 @@ pub async fn assess(
     .await
     .map_err(|_| ApiError::internal("AI worker failed"))?;
     let Some(reply) = reply else {
-        result.reason="Strong AI is unavailable; check provider credits or quota. The line remains pending for retry".into();
+        result.reason = "Strong AI is unavailable; check provider credits or \
+             quota. The line remains pending for retry"
+            .into();
         return Ok(result);
     };
     result.model = Some(reply.model);

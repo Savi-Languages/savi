@@ -114,7 +114,8 @@ async fn main() -> anyhow::Result<()> {
     let (first, last) = (stream[0].1, stream[stream.len() - 1].1);
     let span_days = (last - first) as f64 / DAY_MS as f64;
     println!(
-        "user {} · {lang} · {} reportable lemma encounters over {span_days:.0} days",
+        "user {} · {lang} · {} reportable lemma encounters over {span_days:.0} \
+             days",
         &user[..8.min(user.len())],
         stream.len()
     );

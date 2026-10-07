@@ -239,7 +239,8 @@ fn median(mut v: Vec<f64>) -> f64 {
 fn a_word_you_got_right_is_reviewed_again() {
     let o = run(90, 200, 20, 2000);
     println!(
-        "SV-45 acceptance: PASS-return {:.0}% (n={}), hard-word return {:.0}% (n={}), {} words introduced",
+        "SV-45 acceptance: PASS-return {:.0}% (n={}), hard-word return {:.0}% \
+             (n={}), {} words introduced",
         o.pass_return, o.pass_n, o.hard_return, o.hard_n, o.introduced
     );
 
@@ -314,7 +315,8 @@ fn a_word_you_got_right_is_reviewed_again() {
     let very: Vec<&Timing> =
         o.timings.iter().filter(|t| t.r_at_review >= 0.99).collect();
     println!(
-        "  cards shown at R >= 0.99 (near-certain): {} ({:.1}%), {} of them exploration\n",
+        "  cards shown at R >= 0.99 (near-certain): {} ({:.1}%), {} of them \
+             exploration\n",
         very.len(),
         100.0 * very.len() as f64 / total as f64,
         very.iter().filter(|t| t.exploration).count()

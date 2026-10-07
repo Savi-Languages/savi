@@ -1428,7 +1428,8 @@ async fn build_projections(
             let restored = saved.rows.len();
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
             savi_info!(
-                "savi: projections {lang} — restored {restored} lemmas from lemma_state ({:?})",
+                "savi: projections {lang} — restored {restored} lemmas from \
+                     lemma_state ({:?})",
                 stage.elapsed()
             );
             stage = std::time::Instant::now();
@@ -1532,7 +1533,8 @@ async fn build_projections(
         if complete && in_order {
             if new_rows == 0 {
                 savi_info!(
-                    "savi: projections {lang} — delta: no new events ({:?}, {:?} total)",
+                    "savi: projections {lang} — delta: no new events ({:?}, \
+                         {:?} total)",
                     stage.elapsed(),
                     started.elapsed()
                 );
@@ -1590,7 +1592,8 @@ async fn build_projections(
                 }
             }
             savi_info!(
-                "savi: projections {lang} — delta: {new_rows} new events ({:?}, {:?} total)",
+                "savi: projections {lang} — delta: {new_rows} new events ({:?}, \
+                     {:?} total)",
                 stage.elapsed(),
                 started.elapsed()
             );
@@ -1755,7 +1758,10 @@ async fn persist(
             started.elapsed()
         ),
         Err(e) => {
-            savi_warn!("lemma_state save failed for {lang} (cache only, read still served): {e}")
+            savi_warn!(
+                "lemma_state save failed for {lang} (cache only, read \
+                 still served): {e}"
+            )
         }
     }
 }
@@ -2546,7 +2552,8 @@ mod rotation_tests {
                     .collect();
                 assert!(
                     opened.len() > 1,
-                    "{forms} forms reviewed every {interval}d always opened on {opened:?}"
+                    "{forms} forms reviewed every {interval}d always opened on \
+                         {opened:?}"
                 );
             }
         }

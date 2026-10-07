@@ -110,7 +110,8 @@ const OUTPUT_LANG = { spa: "es", fra: "fr", deu: "de", jpn: "ja", eng: "en" };
 const [dictDir, omwTab] = process.argv.slice(2);
 if (!dictDir || !omwTab) {
   console.error(
-    "usage: node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-XXX.tab>",
+    "usage: node scripts/build-supersenses.mjs <wn30-dict-dir> " +
+      "<wn-data-XXX.tab>"",
   );
   process.exit(1);
 }

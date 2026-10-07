@@ -51,7 +51,10 @@ fn main() {
             .map_or("—".to_string(), |r| r.to_string())
     };
 
-    println!("\n  surface        → lemma          reportable  rank(surface)  rank(lemma)");
+    println!(
+        "\n  surface        → lemma          reportable  rank(surface)  \
+         rank(lemma)"
+    );
     println!("  ──────────────────────────────────────────────────────────────────────");
     for word in &words {
         // `analyze`, not `reportable_lemmas`, so a dropped token still shows

@@ -222,7 +222,10 @@ fn render_back(input: &CardInput) -> String {
 
     // ── Kanji breakdown (offline KANJIDIC + RTK) ────────────────────────
     if !input.kanji.is_empty() {
-        out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🧩 Kanji</div>");
+        out.push_str(
+            "<hr><div class=\"section\"><div \
+             class=\"section-title\">🧩 Kanji</div>",
+        );
         for k in input.kanji {
             out.push_str("<div class=\"kanji-block\">");
             out.push_str(&format!(
@@ -298,7 +301,10 @@ fn render_back(input: &CardInput) -> String {
 
     // ── 読み方 furigana reading line ────────────────────────────────────
     if input.furigana.iter().any(|t| t.reading.is_some()) {
-        out.push_str("<div class=\"section\"><div class=\"section-title\">読み方</div><div class=\"furigana\">");
+        out.push_str(
+            "<div class=\"section\"><div \
+             class=\"section-title\">読み方</div><div class=\"furigana\">",
+        );
         for t in input.furigana {
             let surf = escape_html(&t.text);
             let body = match t.reading.as_deref() {
@@ -333,7 +339,10 @@ fn render_back(input: &CardInput) -> String {
         let scene_ctx =
             e.sentence_in_context.as_deref().filter(|s| !s.is_empty());
         if tr.is_some() || word_ctx.is_some() || scene_ctx.is_some() {
-            out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🔍 In Context</div>");
+            out.push_str(
+                "<hr><div class=\"section\"><div \
+                 class=\"section-title\">🔍 In Context</div>",
+            );
             if let Some(t) = tr {
                 out.push_str(&format!(
                     "<div class=\"ctx-translation\">\"{}\"</div>",
@@ -341,14 +350,20 @@ fn render_back(input: &CardInput) -> String {
                 ));
             }
             if let Some(w) = word_ctx {
-                out.push_str("<div class=\"ctx-block\"><span class=\"ctx-label\">Word in context</span>");
+                out.push_str(
+                    "<div class=\"ctx-block\"><span \
+                     class=\"ctx-label\">Word in context</span>",
+                );
                 out.push_str(&format!(
                     "<div class=\"ctx-meaning\">{}</div></div>",
                     escape_html(w)
                 ));
             }
             if let Some(s) = scene_ctx {
-                out.push_str("<div class=\"ctx-block\"><span class=\"ctx-label\">Scene &amp; subtext</span>");
+                out.push_str(
+                    "<div class=\"ctx-block\"><span \
+                     class=\"ctx-label\">Scene &amp; subtext</span>",
+                );
                 out.push_str(&format!(
                     "<div class=\"ctx-meaning\">{}</div></div>",
                     escape_html(s)
@@ -362,7 +377,10 @@ fn render_back(input: &CardInput) -> String {
 }
 
 fn render_rich_meaning(out: &mut String, e: &CardEnrichment) {
-    out.push_str("<hr><div class=\"section\"><div class=\"section-title\">💡 Meaning</div>");
+    out.push_str(
+        "<hr><div class=\"section\"><div class=\"section-title\">💡 \
+         Meaning</div>",
+    );
     if let Some(cm) = e.core_meaning.as_deref().filter(|s| !s.is_empty()) {
         out.push_str(&div("meaning-text", &escape_html(cm)));
     }
@@ -372,7 +390,10 @@ fn render_rich_meaning(out: &mut String, e: &CardEnrichment) {
     out.push_str("</div>");
 
     if !e.examples.is_empty() {
-        out.push_str("<div class=\"section\"><div class=\"section-title\">🧾 Examples</div>");
+        out.push_str(
+            "<div class=\"section\"><div class=\"section-title\">🧾 \
+             Examples</div>",
+        );
         for ex in e.examples.iter().take(3) {
             out.push_str("<div class=\"example\">");
             out.push_str(&div("example-jp", &escape_html(&ex.jp)));
@@ -428,7 +449,10 @@ fn render_basic_meaning(out: &mut String, entries: &[CardEntry]) {
         }
     }
     if !items.is_empty() {
-        out.push_str("<hr><div class=\"section\"><div class=\"section-title\">💡 Meanings</div>");
+        out.push_str(
+            "<hr><div class=\"section\"><div \
+             class=\"section-title\">💡 Meanings</div>",
+        );
         out.push_str(&items);
         out.push_str("</div>");
     }
@@ -443,7 +467,8 @@ fn render_related(out: &mut String, title: &str, items: &[CardRelated]) {
     ));
     for r in items {
         out.push_str(&format!(
-            "<div class=\"related\"><span class=\"related-word\">{}</span>（{}） — {}</div>",
+            "<div class=\"related\"><span class=\"related-word\">{}</span>（{}） \
+                 — {}</div>",
             escape_html(&r.word),
             escape_html(&r.reading),
             escape_html(&r.meaning)
@@ -472,7 +497,9 @@ fn reading_row(label: &str, readings: &[String]) -> String {
         })
         .collect();
     format!(
-        "<div class=\"kanji-reading-row\"><span class=\"kanji-reading-label\">{}</span><span class=\"kanji-reading-chips\">{chips}</span></div>",
+        "<div class=\"kanji-reading-row\"><span \
+             class=\"kanji-reading-label\">{}</span><span \
+             class=\"kanji-reading-chips\">{chips}</span></div>",
         escape_html(label)
     )
 }

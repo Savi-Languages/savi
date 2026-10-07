@@ -158,7 +158,10 @@ pub enum CondenseError {
          Recording, and that the tab is not muted)"
     )]
     NoAudibleAudio,
-    #[error("invalid episode id {0:?}: must be a plain file stem (no path separators)")]
+    #[error(
+        "invalid episode id {0:?}: must be a plain file stem (no path \
+         separators)"
+    )]
     InvalidEpisodeId(String),
     #[error(
         "ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)"
@@ -1238,7 +1241,8 @@ mod tests {
         assert_eq!(
             kept_indexes(&kept),
             vec![0, 2],
-            "first and third lines are covered; the 10-12s line falls in the gap"
+            "first and third lines are covered; the 10-12s line falls in the \
+                 gap"
         );
     }
 
@@ -1576,7 +1580,10 @@ mod tests {
     #[test]
     fn the_condensed_deliverable_is_a_fragmented_mp4() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping the_condensed_deliverable_is_a_fragmented_mp4: no ffmpeg");
+            eprintln!(
+                "skipping the_condensed_deliverable_is_a_fragmented_mp4: \
+                 no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("frag");
@@ -1723,7 +1730,10 @@ mod tests {
     #[test]
     fn fragment_audio_bytes_converts_and_is_idempotent() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg");
+            eprintln!(
+                "skipping \
+                 fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("fragbytes");
@@ -1879,7 +1889,10 @@ mod tests {
     #[test]
     fn end_to_end_condense_with_ffmpeg() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping end_to_end_condense_with_ffmpeg: ffmpeg/ffprobe not on PATH");
+            eprintln!(
+                "skipping end_to_end_condense_with_ffmpeg: ffmpeg/ffprobe \
+                 not on PATH"
+            );
             return;
         }
         let dir = test_scratch_dir("e2e");

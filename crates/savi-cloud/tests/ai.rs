@@ -266,7 +266,8 @@ async fn translate_falls_back_to_llm_when_deepl_exhausted() {
 #[tokio::test]
 async fn research_requires_auth_and_a_search_provider() {
     let app = app(ai_with(FakeLlm::new()));
-    let body = serde_json::json!({"messages":[{"role":"user","content":"series numbering"}]});
+    let body = serde_json::json!({"messages":[{"role":"user","content":"series \
+         numbering"}]});
     assert_eq!(
         send(&app, post_noauth("/v2/ai/research", body.clone()))
             .await

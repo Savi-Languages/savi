@@ -1831,51 +1831,68 @@ async fn delete_episode(
         return Err(ApiError::bad_request("invalid episode id"));
     }
     let library = state.config.library_dir.clone();
-    let deleted = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
-        let discovered = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
-        let lock_key = discovered
-            .as_ref()
-            .map(|store| store.capture_id().to_string())
-            .unwrap_or_else(|| id.clone());
-        let lock = episode_store::store_lock(&lock_key);
-        let _serialized = lock.lock();
-        let store = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
-        if let Some(s) = &store {
-            if capture::CaptureManager::global(&library).is_active(s.capture_id()) {
-                return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+    let deleted = tokio::task::spawn_blocking(
+        move || -> Result<Vec<String>, ApiError> {
+            let discovered =
+                episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+            let lock_key = discovered
+                .as_ref()
+                .map(|store| store.capture_id().to_string())
+                .unwrap_or_else(|| id.clone());
+            let lock = episode_store::store_lock(&lock_key);
+            let _serialized = lock.lock();
+            let store =
+                episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+            if let Some(s) = &store {
+                if capture::CaptureManager::global(&library)
+                    .is_active(s.capture_id())
+                {
+                    return Err(ApiError::conflict(format!(
+                        "capture in progress for \
+                     '{id}'"
+                    )));
+                }
+                // A store holding a DISABLED take is not recoverable from the cloud.
+                //
+                // What syncs to Drive is the deliverable, rebuilt from the ENABLED
+                // takes. For a fully-enabled store the deliverable therefore already
+                // contains everything audible, and reclaiming costs only the ability to
+                // re-cut later — a trade the founder took deliberately (0.44.8) to get
+                // the space back, since NOTHING was being reclaimed: every episode in a
+                // real library had drifted past one take.
+                //
+                // A disabled take is different in kind. It is a decision that exists
+                // nowhere else — the deliverable is precisely the version WITHOUT it,
+                // so the cloud cannot answer what was excluded or let the user undo it.
+                // That is the case 0.32.1 was really protecting: the founder opened a
+                // two-take episode's takes view, reordered, and the rebuild answered
+                // 404 because the sync loop had removed the store underneath them.
+                //
+                // `?force=true` remains the deliberate override, used by the user's own
+                // delete button.
+                if !force
+                    && s.takes()
+                        .map(|t| t.iter().any(|k| !k.enabled))
+                        .unwrap_or(false)
+                {
+                    return Err(ApiError::conflict(format!(
+                        "'{id}' has a disabled take: deleting would discard a \
+                         choice the cloud copy cannot express"
+                    )));
+                }
             }
-        // A store holding a DISABLED take is not recoverable from the cloud.
-        //
-        // What syncs to Drive is the deliverable, rebuilt from the ENABLED
-        // takes. For a fully-enabled store the deliverable therefore already
-        // contains everything audible, and reclaiming costs only the ability to
-        // re-cut later — a trade the founder took deliberately (0.44.8) to get
-        // the space back, since NOTHING was being reclaimed: every episode in a
-        // real library had drifted past one take.
-        //
-        // A disabled take is different in kind. It is a decision that exists
-        // nowhere else — the deliverable is precisely the version WITHOUT it,
-        // so the cloud cannot answer what was excluded or let the user undo it.
-        // That is the case 0.32.1 was really protecting: the founder opened a
-        // two-take episode's takes view, reordered, and the rebuild answered
-        // 404 because the sync loop had removed the store underneath them.
-        //
-        // `?force=true` remains the deliberate override, used by the user's own
-        // delete button.
-            if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
-                return Err(ApiError::conflict(format!(
-                    "'{id}' has a disabled take: deleting would discard a choice the cloud copy cannot express"
+            if store.is_none()
+                && !library.join(format!("{id}.sidecar.json")).exists()
+                && !library.join(format!("{id}.m4a")).exists()
+            {
+                return Err(ApiError::not_found(format!(
+                    "episode '{id}' not found"
                 )));
             }
-        }
-        if store.is_none()
-            && !library.join(format!("{id}.sidecar.json")).exists()
-            && !library.join(format!("{id}.m4a")).exists()
-        {
-            return Err(ApiError::not_found(format!("episode '{id}' not found")));
-        }
-        episode_store::delete_episode_artifacts_unlocked(&library, &id).map_err(ApiError::from)
-    })
+            episode_store::delete_episode_artifacts_unlocked(&library, &id)
+                .map_err(ApiError::from)
+        },
+    )
     .await
     .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
@@ -2021,7 +2038,8 @@ async fn post_take_import(
             let Some(mut store) = episode_store::EpisodeStore::open(&library, &lock_key)? else {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("take store '{lock_key}' disappeared while importing"),
+                    format!("take store '{lock_key}' disappeared while \
+                         importing"),
                 )
                 .into());
             };
@@ -3017,7 +3035,8 @@ async fn post_recap(
     };
     if words.is_empty() {
         return Err(ApiError::bad_request(format!(
-            "episode '{id}' has no recap-worthy words (word box and new are both empty)"
+            "episode '{id}' has no recap-worthy words (word box and new are \
+                 both empty)"
         )));
     }
 
@@ -3345,7 +3364,10 @@ fn segment_close_reporter(
         if let Err(e) =
             manager.finish_local_segment(&capture_id, segment_id, bytes)
         {
-            eprintln!("savi: segment size record failed for {capture_id}/{segment_id}: {e}");
+            eprintln!(
+                "savi: segment size record failed for \
+                 {capture_id}/{segment_id}: {e}"
+            );
         }
     })
 }
@@ -3872,7 +3894,9 @@ async fn finish_capture_session(
                 // already threw away. It is the last question a capture raises
                 // and was the only one with no answer in the log.
                 eprintln!(
-                    "savi: capture {capture_id} stored as \"{}\" — {} segment(s), {} line(s), {:.1} min kept of {:.1} min covered",
+                    "savi: capture {capture_id} stored as \"{}\" — {} \
+                         segment(s), {} line(s), {:.1} min kept of {:.1} min \
+                         covered",
                     output.library_id,
                     output.segments_stitched,
                     output.condense.total_lines,
@@ -3977,7 +4001,8 @@ async fn finish_capture_session(
                     _ => None,
                 };
                 let (content, format) = transcript.ok_or_else(|| {
-                    ApiError::bad_request("capture has no subtitles and no audio segments")
+                    ApiError::bad_request("capture has no subtitles and no \
+                         audio segments")
                 })?;
                 let ext = match format.as_str() {
                     "vtt" => "vtt",
@@ -3999,8 +4024,10 @@ async fn finish_capture_session(
                 .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
                 .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
                 eprintln!(
-                    "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
-                    if audio_requested { " (audio was requested and none was recorded)" } else { "" }
+                    "savi: capture {capture_id} stored SUBTITLES ONLY — \
+                         {total_lines} line(s), no audio episode{}",
+                    if audio_requested { " (audio was requested and none was \
+                         recorded)" } else { "" }
                 );
                 // `audioRequested` is the whole point: false is a mode, true is
                 // a watched episode that produced no take. Without this the two
@@ -4083,7 +4110,10 @@ async fn sweep_orphan_captures(
                 );
             }
             Err(e) => {
-                eprintln!("savi: idle capture '{capture_id}' could not finish ({e:?}) — session released");
+                eprintln!(
+                    "savi: idle capture '{capture_id}' could not finish \
+                     ({e:?}) — session released"
+                );
             }
         }
     }
@@ -4583,7 +4613,8 @@ async fn post_review_card(
             "prompt":prepared.ai_prompt, "promptStatus":prompt_status, "instructions":body.instructions.as_deref().unwrap_or("")});
         if body.instructions.is_some() && body.enrich {
             let path = saved_path.ok_or("Could not identify the signed-in owner")?;
-            review_prompt::save(&path, &result).map_err(|_|"Could not save regenerated details")?;
+            review_prompt::save(&path, &result).map_err(|_|"Could not save \
+                 regenerated details")?;
         }
         Ok(result)
     }).await.map_err(|e|ApiError::internal(format!("Review card: {e}")))?

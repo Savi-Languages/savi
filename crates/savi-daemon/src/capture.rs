@@ -225,12 +225,19 @@ pub fn finish_failure_message(error: &CaptureError) -> String {
         CaptureError::Ffmpeg { .. } | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg { .. }) =>
             "Savi couldn't combine the recorded audio.",
         CaptureError::Condense(crate::condense::CondenseError::NoAudibleAudio) =>
-            "No audible audio was captured. Check recording permission and that the browser isn't muted.",
-        CaptureError::Io(_) => "Savi couldn't write the recording. Check free disk space and library access.",
+            "No audible audio was captured. Check recording permission and that \
+                 the browser isn't muted.",
+        CaptureError::Io(_) => "Savi couldn't write the recording. Check free \
+             disk space and library access.",
         CaptureError::NoSubtitles => "The recording is missing its subtitles.",
         _ => "Savi couldn't finish processing this recording.",
     };
-    format!("{reason} The recording files have been kept, but this recording isn't in your library yet. Reopen the episode and record again to retry. Technical details: finish-failed.txt in the recording folder, or the Savi daemon log.")
+    format!(
+        "{reason} The recording files have been kept, but this recording \
+         isn't in your library yet. Reopen the episode and record again to \
+         retry. Technical details: finish-failed.txt in the recording folder, \
+         or the Savi daemon log."
+    )
 }
 
 // ── On-disk manifest (persistence + restart recovery) ───────────────────────
@@ -1447,7 +1454,8 @@ pub fn finish_session(
         if !meta.path.exists() {
             missing += 1;
             eprintln!(
-                "savi: segment {} is MISSING on disk ({}) — announced but never written; skipping",
+                "savi: segment {} is MISSING on disk ({}) — announced but never \
+                     written; skipping",
                 meta.segment_id,
                 meta.path.display()
             );
@@ -2305,7 +2313,8 @@ mod tests {
             assert_eq!(
                 done_rx.recv_timeout(std::time::Duration::from_secs(20)),
                 Ok(true),
-                "same-show finishes deadlocked while refreshing sibling metadata",
+                "same-show finishes deadlocked while refreshing sibling \
+                     metadata",
             );
         }
     }
@@ -2430,7 +2439,8 @@ mod tests {
         }
         mgr.set_subtitles(
             &id,
-            "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:06,500 --> 00:00:08,000\nadios amigo\n"
+            "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:06,500 \
+                 --> 00:00:08,000\nadios amigo\n"
                 .into(),
             "srt".into(),
         )
@@ -2889,7 +2899,8 @@ mod tests {
         );
         assert_ne!(
             second_path, first_path,
-            "session 2's segment must not write into session 1's wav — that truncates it away"
+            "session 2's segment must not write into session 1's wav — that \
+                 truncates it away"
         );
         // The client still calls it `s0`, and must be told so —
         // `playback-state` reports the open segment back and the client

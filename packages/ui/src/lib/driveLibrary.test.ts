@@ -68,70 +68,78 @@ describe("assembleDriveEpisodes", () => {
     });
   });
 
-  it("restores full identities from description when Drive properties are fitted", () => {
-    const fullCaptureId = `capture:${"長".repeat(100)}`;
-    const fullEpisodeId = `番組/${"話".repeat(100)}`;
-    const fittedCaptureId = "capture:長~deadbeef";
-    const eps = assembleDriveEpisodes([
-      file({
-        id: "audio-long",
-        description: JSON.stringify({
-          saviCaptureId: fullCaptureId,
-          saviEpisodeId: fullEpisodeId,
+  it(
+    "restores full identities from description when Drive properties are " +
+      "fitted",
+    () => {
+      const fullCaptureId = `capture:${"長".repeat(100)}`;
+      const fullEpisodeId = `番組/${"話".repeat(100)}`;
+      const fittedCaptureId = "capture:長~deadbeef";
+      const eps = assembleDriveEpisodes([
+        file({
+          id: "audio-long",
+          description: JSON.stringify({
+            saviCaptureId: fullCaptureId,
+            saviEpisodeId: fullEpisodeId,
+          }),
+          appProperties: {
+            saviV: "1",
+            saviType: "audio",
+            saviCaptureId: fittedCaptureId,
+            saviEpisodeId: "番組/話~cafebabe",
+            saviLang: "ja",
+          },
         }),
-        appProperties: {
-          saviV: "1",
-          saviType: "audio",
-          saviCaptureId: fittedCaptureId,
-          saviEpisodeId: "番組/話~cafebabe",
-          saviLang: "ja",
-        },
-      }),
-      file({
-        id: "sidecar-long",
-        appProperties: {
-          saviV: "1",
-          saviType: "sidecar",
-          saviCaptureId: fittedCaptureId,
-        },
-      }),
-    ]);
+        file({
+          id: "sidecar-long",
+          appProperties: {
+            saviV: "1",
+            saviType: "sidecar",
+            saviCaptureId: fittedCaptureId,
+          },
+        }),
+      ]);
 
-    expect(eps[0]).toMatchObject({
-      captureId: fullCaptureId,
-      episodeId: fullEpisodeId,
-    });
-  });
+      expect(eps[0]).toMatchObject({
+        captureId: fullCaptureId,
+        episodeId: fullEpisodeId,
+      });
+    },
+  );
 
-  it("recovers a fitted legacy episode path from its Drive folder and filename", () => {
-    const eps = assembleDriveEpisodes([
-      file({
-        id: "audio-legacy",
-        name: "完全版.m4a",
-        parentName: "番組完全版",
-        appProperties: {
-          saviV: "1",
-          saviType: "audio",
-          saviCaptureId: "capture:長~deadbeef",
-          saviEpisodeId: "番組/話~cafebabe",
-          saviLang: "ja",
-        },
-      }),
-      file({
-        id: "sidecar-legacy",
-        name: "完全版.sidecar.json",
-        parentName: "番組完全版",
-        appProperties: {
-          saviV: "1",
-          saviType: "sidecar",
-          saviCaptureId: "capture:長~deadbeef",
-          saviEpisodeId: "番組/話~cafebabe",
-        },
-      }),
-    ]);
+  it(
+    "recovers a fitted legacy episode path from its Drive folder and " +
+      "filename",
+    () => {
+      const eps = assembleDriveEpisodes([
+        file({
+          id: "audio-legacy",
+          name: "完全版.m4a",
+          parentName: "番組完全版",
+          appProperties: {
+            saviV: "1",
+            saviType: "audio",
+            saviCaptureId: "capture:長~deadbeef",
+            saviEpisodeId: "番組/話~cafebabe",
+            saviLang: "ja",
+          },
+        }),
+        file({
+          id: "sidecar-legacy",
+          name: "完全版.sidecar.json",
+          parentName: "番組完全版",
+          appProperties: {
+            saviV: "1",
+            saviType: "sidecar",
+            saviCaptureId: "capture:長~deadbeef",
+            saviEpisodeId: "番組/話~cafebabe",
+          },
+        }),
+      ]);
 
-    expect(eps[0].episodeId).toBe("番組完全版/完全版");
-  });
+      expect(eps[0].episodeId).toBe("番組完全版/完全版");
+    },
+  );
 
   it("omits an episode missing audio or sidecar (mid-upload window)", () => {
     const sidecarOnly = [
@@ -314,17 +322,21 @@ describe("mergeLibrary", () => {
     ).toHaveLength(1);
   });
 
-  it("shows BOTH when a new local episode reclaimed a synced episode's freed path", () => {
-    // The old episode (cap-old) is in Drive at Show/Ep1; a new, distinct local
-    // episode (cap-new) reclaimed the freed Show/Ep1 path. The old one must NOT
-    // be covered up — different capture ids, so both stay visible.
-    const merged = mergeLibrary(
-      [localEp("Show/Ep1", "cap-new")],
-      [driveEp("Show/Ep1", "cap-old")],
-    );
-    expect(merged).toHaveLength(2);
-    expect(merged.map((e) => e.source).sort()).toEqual(["daemon", "drive"]);
-  });
+  it(
+    "shows BOTH when a new local episode reclaimed a synced episode's freed " +
+      "path",
+    () => {
+      // The old episode (cap-old) is in Drive at Show/Ep1; a new, distinct local
+      // episode (cap-new) reclaimed the freed Show/Ep1 path. The old one must NOT
+      // be covered up — different capture ids, so both stay visible.
+      const merged = mergeLibrary(
+        [localEp("Show/Ep1", "cap-new")],
+        [driveEp("Show/Ep1", "cap-old")],
+      );
+      expect(merged).toHaveLength(2);
+      expect(merged.map((e) => e.source).sort()).toEqual(["daemon", "drive"]);
+    },
+  );
 
   it("falls back to path dedup for a legacy local episode with no capture id", () => {
     const merged = mergeLibrary(

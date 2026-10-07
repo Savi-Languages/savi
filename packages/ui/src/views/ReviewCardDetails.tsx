@@ -231,7 +231,8 @@ export default function ReviewCardDetails({
     } catch {
       if (requestGeneration === generation.current)
         setGenerationError(
-          "AI could not generate these details. Your dictionary details are still available.",
+          "AI could not generate these details. Your dictionary details are " +
+            "still available.",
         );
     } finally {
       if (requestGeneration === generation.current) {
@@ -267,7 +268,8 @@ export default function ReviewCardDetails({
           ? "From your existing Anki Savi card"
           : card.enriched
             ? "Dictionary readings and kanji · AI-generated explanations"
-            : "Dictionary details · Generate AI explanations when you want them"}
+            : "Dictionary details · Generate AI explanations when you want " +
+              "them"}
       </p>
       {card.source === "savi" && !card.enriched && !display.context && (
         <button

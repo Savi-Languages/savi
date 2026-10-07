@@ -510,7 +510,8 @@ fn chat_routing_matches_the_fold() {
         assert_eq!(
             by_name(name),
             w.bare_for_source(Some(source)),
-            "{source}: trainer credits {name}, but the fold uses a different weight"
+            "{source}: trainer credits {name}, but the fold uses a different \
+                 weight"
         );
     }
 }

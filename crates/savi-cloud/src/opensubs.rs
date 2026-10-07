@@ -458,7 +458,8 @@ mod tests {
         assert!(agent_with_proxy(Some("  ")).is_ok());
         assert!(matches!(
             agent_with_proxy(Some("ftp://127.0.0.1:19080")),
-            Err(FetchError::Upstream(message)) if message == "invalid SAVI_OPENSUBTITLES_PROXY"
+            Err(FetchError::Upstream(message)) if message == "invalid \
+                 SAVI_OPENSUBTITLES_PROXY"
         ));
     }
 }

@@ -145,7 +145,8 @@ pub fn cross_validate(
         "no parameter cleared the likelihood-ratio bar; nothing to adopt".into()
     } else if !adopt {
         format!(
-            "cross-validated gain {improvement:+.4} nats is {z:.2} SE — under the 1 SE bar, so the anchored vector stands"
+            "cross-validated gain {improvement:+.4} nats is {z:.2} SE — under \
+                 the 1 SE bar, so the anchored vector stands"
         )
     } else {
         format!("cross-validated gain {improvement:+.4} nats at {z:.2} SE")

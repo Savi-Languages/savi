@@ -473,7 +473,8 @@ async fn simulate_persists_and_serves_the_watchlist() {
     assert_eq!(sims[0]["genres"], json!(["Drama", "Sci-Fi & Fantasy"]));
     assert_eq!(
         sims[0]["watchGlossed"], false,
-        "the list row must carry the glossing choice — it changes how knownRatio reads"
+        "the list row must carry the glossing choice — it changes how \
+             knownRatio reads"
     );
     assert!(
         sims[0].get("gainBands").is_none(),

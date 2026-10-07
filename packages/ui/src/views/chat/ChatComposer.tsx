@@ -265,7 +265,9 @@ export default function ChatComposer({
             placeholder={labels[mode].placeholder}
             disabled={busy}
             className={
-              "min-h-11 flex-1 resize-none rounded-md border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-muted disabled:opacity-50 " +
+              "min-h-11 flex-1 resize-none rounded-md border border-border " +
+              "bg-surface px-3 py-2 text-[15px] text-text " +
+              "placeholder:text-muted disabled:opacity-50 " +
               // An action reads in italics in the transcript; it should look
               // the same while it is being written.
               (mode === "action" ? "italic" : "")
@@ -290,7 +292,9 @@ export default function ChatComposer({
               }
               disabled={busy}
               className={
-                "min-h-11 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-muted disabled:opacity-50 " +
+                "min-h-11 flex-1 rounded-md border border-border bg-surface " +
+                "px-3 py-2 text-[15px] text-text placeholder:text-muted " +
+                "disabled:opacity-50 " +
                 (other === "action" ? "italic text-sm" : "")
               }
             />

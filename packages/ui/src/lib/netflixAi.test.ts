@@ -113,19 +113,23 @@ function backend(
   });
   return { getJson, postJson };
 }
-it("takes runtimes from the catalog, never from the model, and attaches source excerpts", () => {
-  const r = validateNetflixSuggestions(
-    { matches: [{ ...match, runtimeMinutes: 999 }] },
-    group,
-    [candidate],
-    research,
-  );
-  expect(r[0]).toMatchObject({
-    identity: { runtimeMinutes: 24 },
-    evidence,
-    sources: research.sources,
-  });
-});
+it(
+  "takes runtimes from the catalog, never from the model, and attaches " +
+    "source excerpts",
+  () => {
+    const r = validateNetflixSuggestions(
+      { matches: [{ ...match, runtimeMinutes: 999 }] },
+      group,
+      [candidate],
+      research,
+    );
+    expect(r[0]).toMatchObject({
+      identity: { runtimeMinutes: 24 },
+      evidence,
+      sources: research.sources,
+    });
+  },
+);
 it.each([
   { matches: [{ ...match, candidate: "invented" }] },
   { matches: [{ ...match, record: 999 }] },
@@ -215,21 +219,29 @@ it("does not let research choose between remakes for numbered records", () => {
     ),
   ).toThrow();
 });
-it("researches named aliases, checks excerpts independently, and caches all successful stages", async () => {
-  const api = backend(),
-    suggest = createNetflixAi(api as any);
-  expect((await suggest(group)).suggestions).toHaveLength(1);
-  await suggest(group);
-  expect(api.postJson).toHaveBeenCalledTimes(3);
-  expect(api.postJson.mock.calls[0][0]).toBe("/v2/ai/research");
-});
-it("never falls back to ungrounded chat when the server provides links without excerpts", async () => {
-  const api = backend({ noContent: true });
-  const r = await createNetflixAi(api as any)(group);
-  expect(r.suggestions).toEqual([]);
-  expect(r.unresolved).toBe(1);
-  expect(api.postJson).toHaveBeenCalledTimes(1);
-});
+it(
+  "researches named aliases, checks excerpts independently, and caches all " +
+    "successful stages",
+  async () => {
+    const api = backend(),
+      suggest = createNetflixAi(api as any);
+    expect((await suggest(group)).suggestions).toHaveLength(1);
+    await suggest(group);
+    expect(api.postJson).toHaveBeenCalledTimes(3);
+    expect(api.postJson.mock.calls[0][0]).toBe("/v2/ai/research");
+  },
+);
+it(
+  "never falls back to ungrounded chat when the server provides links " +
+    "without excerpts",
+  async () => {
+    const api = backend({ noContent: true });
+    const r = await createNetflixAi(api as any)(group);
+    expect(r.suggestions).toEqual([]);
+    expect(r.unresolved).toBe(1);
+    expect(api.postJson).toHaveBeenCalledTimes(1);
+  },
+);
 it.each([
   { ...verdict, supported: false },
   { ...verdict, completeRecord: false },
@@ -364,108 +376,118 @@ it("retains research for a split special without suggesting one catalog part", a
   );
   expect(result).toEqual([]);
 });
-it("permits explicit source-supported whole-record renumbering as a review proposal", () => {
-  const numbered = {
-    ...group,
-    entries: [
-      {
-        ...group.entries[0],
-        value: {
-          ...group.entries[0].value,
-          row: {
-            ...group.entries[0].value.row,
-            title: "Sample: Season 3: Episode 1",
+it(
+  "permits explicit source-supported whole-record renumbering as a review " +
+    "proposal",
+  () => {
+    const numbered = {
+      ...group,
+      entries: [
+        {
+          ...group.entries[0],
+          value: {
+            ...group.entries[0].value,
+            row: {
+              ...group.entries[0].value.row,
+              title: "Sample: Season 3: Episode 1",
+            },
           },
         },
-      },
-    ],
-  };
-  const special = {
-    ...candidate,
-    key: "tv:1:S0E1",
-    identity: { ...candidate.identity, season: 0 },
-  };
-  const text =
-    "Sample Netflix S3E1 corresponds to TMDB S0E1, the complete Reunion special.";
-  expect(
-    validateNetflixSuggestions(
-      {
-        matches: [
-          {
-            ...match,
-            candidate: special.key,
-            evidence: [{ url: evidence[0].url, quote: text }],
-          },
-        ],
-      },
-      numbered,
-      [special],
-      { text: "", sources: [{ ...research.sources[0], content: text }] },
-    )[0].numberingChanged,
-  ).toBe(true);
-});
-it("supports film subtitle retrieval but still requires a sourced version and reviewer confirmation", async () => {
-  const movieGroup = {
-    ...group,
-    title: "Sample Film - A Subtitle -",
-    mediaType: "movie" as const,
-    entries: [
-      {
-        ...group.entries[0],
-        value: {
-          ...group.entries[0].value,
-          row: {
-            ...group.entries[0].value.row,
-            title: "Sample Film - A Subtitle -",
-          },
-        },
-      },
-    ],
-  };
-  const getJson = vi.fn(async (path: string) =>
-    path.includes("q=Sample%20Film%20-")
-      ? { results: [] }
-      : path.includes("search")
-        ? { results: [{ tmdbId: 9, title: "Sample Film" }] }
-        : { title: "Sample Film", year: 2024, runtimeMinutes: 100 },
-  );
-  const quote = "Sample Film - A Subtitle - (2024), also known as Sample Film.";
-  const postJson = vi.fn(async (path: string, body: any) =>
-    path.endsWith("/research")
-      ? {
-          text: "",
-          sources: [
-            { url: "https://source.test", title: "Film", content: quote },
+      ],
+    };
+    const special = {
+      ...candidate,
+      key: "tv:1:S0E1",
+      identity: { ...candidate.identity, season: 0 },
+    };
+    const text =
+      "Sample Netflix S3E1 corresponds to TMDB S0E1, the complete Reunion " +
+      "special.";
+    expect(
+      validateNetflixSuggestions(
+        {
+          matches: [
+            {
+              ...match,
+              candidate: special.key,
+              evidence: [{ url: evidence[0].url, quote: text }],
+            },
           ],
-          truncated: false,
-        }
-      : {
-          text: JSON.stringify(
-            body.messages[0].content.startsWith("Audit proposed")
-              ? { verdicts: [{ ...verdict, candidate: "movie:9" }] }
-              : {
-                  matches: [
-                    {
-                      ...match,
-                      candidate: "movie:9",
-                      evidence: [{ url: "https://source.test", quote }],
-                    },
-                  ],
-                },
-          ),
-          truncated: false,
         },
-  );
-  const r = await createNetflixAi({ getJson, postJson } as any)(movieGroup);
-  expect(r.suggestions[0].identity).toMatchObject({
-    mediaType: "movie",
-    tmdbId: 9,
-    runtimeMinutes: 100,
-  });
-  expect(getJson).toHaveBeenCalledWith(
-    "/v2/media/search?type=movie&q=Sample%20Film",
-  );
-});
+        numbered,
+        [special],
+        { text: "", sources: [{ ...research.sources[0], content: text }] },
+      )[0].numberingChanged,
+    ).toBe(true);
+  },
+);
+it(
+  "supports film subtitle retrieval but still requires a sourced version " +
+    "and reviewer confirmation",
+  async () => {
+    const movieGroup = {
+      ...group,
+      title: "Sample Film - A Subtitle -",
+      mediaType: "movie" as const,
+      entries: [
+        {
+          ...group.entries[0],
+          value: {
+            ...group.entries[0].value,
+            row: {
+              ...group.entries[0].value.row,
+              title: "Sample Film - A Subtitle -",
+            },
+          },
+        },
+      ],
+    };
+    const getJson = vi.fn(async (path: string) =>
+      path.includes("q=Sample%20Film%20-")
+        ? { results: [] }
+        : path.includes("search")
+          ? { results: [{ tmdbId: 9, title: "Sample Film" }] }
+          : { title: "Sample Film", year: 2024, runtimeMinutes: 100 },
+    );
+    const quote =
+      "Sample Film - A Subtitle - (2024), also known as Sample Film.";
+    const postJson = vi.fn(async (path: string, body: any) =>
+      path.endsWith("/research")
+        ? {
+            text: "",
+            sources: [
+              { url: "https://source.test", title: "Film", content: quote },
+            ],
+            truncated: false,
+          }
+        : {
+            text: JSON.stringify(
+              body.messages[0].content.startsWith("Audit proposed")
+                ? { verdicts: [{ ...verdict, candidate: "movie:9" }] }
+                : {
+                    matches: [
+                      {
+                        ...match,
+                        candidate: "movie:9",
+                        evidence: [{ url: "https://source.test", quote }],
+                      },
+                    ],
+                  },
+            ),
+            truncated: false,
+          },
+    );
+    const r = await createNetflixAi({ getJson, postJson } as any)(movieGroup);
+    expect(r.suggestions[0].identity).toMatchObject({
+      mediaType: "movie",
+      tmdbId: 9,
+      runtimeMinutes: 100,
+    });
+    expect(getJson).toHaveBeenCalledWith(
+      "/v2/media/search?type=movie&q=Sample%20Film",
+    );
+  },
+);
 it("carries an extracted table alias through proposal and independent review", async () => {
   const row = '| 25 | 1 | "Hometown" / "Home" |';
   const table = {

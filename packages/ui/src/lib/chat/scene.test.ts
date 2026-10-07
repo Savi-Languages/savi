@@ -101,7 +101,11 @@ describe("planScene", () => {
 describe("the goal's budget", () => {
   const wordy = {
     ...brief,
-    goal: "Get the building manager to understand that you smell gas and need an evacuation or emergency technician NOW, not tomorrow, not after a form, and certainly not after a phone call to somebody else entirely.",
+    goal:
+      "Get the building manager to understand that you smell gas and " +
+      "need an evacuation or emergency technician NOW, not tomorrow, not " +
+      "after a form, and certainly not after a phone call to somebody else " +
+      "entirely.",
   };
 
   it("retries once when the goal is a paragraph, and keeps the shorter one", async () => {
@@ -126,7 +130,9 @@ describe("the goal's budget", () => {
   it("drops the extra sentence when the retry does not help", async () => {
     const twoSentence = {
       ...brief,
-      goal: "Get the manager to evacuate the building now. Do not accept a form or a phone call to somebody else instead.",
+      goal:
+        "Get the manager to evacuate the building now. Do not accept a " +
+        "form or a phone call to somebody else instead.",
     };
     const llm = new FakeLlm().on(
       "planner",
@@ -139,19 +145,23 @@ describe("the goal's budget", () => {
     );
   });
 
-  it("leaves a single over-long sentence alone, because there is nowhere to cut", async () => {
-    // The honest limit. A spoken line gets three defences because it can be
-    // cut at a sentence boundary; a goal that is ONE 36-word sentence has no
-    // boundary, and hacking it off mid-clause would read worse than the
-    // length does. The retry is the lever here, and the prompt behind it.
-    const llm = new FakeLlm().on(
-      "planner",
-      JSON.stringify(wordy),
-      JSON.stringify(wordy),
-    );
-    const state = (await planScene(plannerInput, ports(llm), "es"))!;
-    expect(state.brief.goal).toBe(wordy.goal);
-  });
+  it(
+    "leaves a single over-long sentence alone, because there is nowhere to " +
+      "cut",
+    async () => {
+      // The honest limit. A spoken line gets three defences because it can be
+      // cut at a sentence boundary; a goal that is ONE 36-word sentence has no
+      // boundary, and hacking it off mid-clause would read worse than the
+      // length does. The retry is the lever here, and the prompt behind it.
+      const llm = new FakeLlm().on(
+        "planner",
+        JSON.stringify(wordy),
+        JSON.stringify(wordy),
+      );
+      const state = (await planScene(plannerInput, ports(llm), "es"))!;
+      expect(state.brief.goal).toBe(wordy.goal);
+    },
+  );
 
   it("spends no retry on a goal that already reads at a glance", async () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(brief));
@@ -189,22 +199,26 @@ describe("applyTurn", () => {
     expect(r.state.coverage.surfaced.maleta).toBe("npc");
   });
 
-  it("never ends the scene itself — an exhausted register asks for fresh words", async () => {
-    // The only word in the lexicon lands. That used to be the scene's ending;
-    // now it is one of the two reasons to re-plan and keep going. The goal
-    // is still open, so the planner will be asked for words, not a new goal.
-    const llm = new FakeLlm()
-      .on("orchestrator", orchestratorOpen)
-      .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
-    const state = sceneFrom(brief, "es", ports(llm));
-    const r = await applyTurn(
-      state,
-      { mode: "speech", text: "Hola" },
-      settings,
-      ports(llm),
-    );
-    expect(r.replan).toBe("words");
-  });
+  it(
+    "never ends the scene itself — an exhausted register asks for fresh " +
+      "words",
+    async () => {
+      // The only word in the lexicon lands. That used to be the scene's ending;
+      // now it is one of the two reasons to re-plan and keep going. The goal
+      // is still open, so the planner will be asked for words, not a new goal.
+      const llm = new FakeLlm()
+        .on("orchestrator", orchestratorOpen)
+        .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
+      const state = sceneFrom(brief, "es", ports(llm));
+      const r = await applyTurn(
+        state,
+        { mode: "speech", text: "Hola" },
+        settings,
+        ports(llm),
+      );
+      expect(r.replan).toBe("words");
+    },
+  );
 
   it("does not END on a resolved goal — it asks for a new one", async () => {
     // Won or lost, a resolved goal used to end the scene, which meant a scene

@@ -60,7 +60,10 @@ function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
   }
   if (s.fragmentMigration === "done")
     return "Audio upgraded for instant review clips.";
-  return "Watching for new episodes to sync (they upload ~10 min after capture).";
+  return (
+    "Watching for new episodes to sync (they upload ~10 min after " +
+    "capture)."
+  );
 }
 
 export default function DriveSyncSection({ openExternal }: Props) {
@@ -371,7 +374,9 @@ export default function DriveSyncSection({ openExternal }: Props) {
           {vaultUnknown ? (
             <p className="hint" role="status">
               {settingsLoadFailed
-                ? "Couldn’t reach the cloud to check your vault folder — it is left alone rather than reset. Reopen Settings once you’re back online."
+                ? "Couldn’t reach the cloud to check your vault folder — it " +
+                  "is left alone rather than reset. Reopen Settings once " +
+                  "you’re back online."
                 : "Checking your vault folder…"}
             </p>
           ) : hasVault && !canSaveVault ? (
@@ -400,8 +405,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
               />
               <p className="hint">
                 {hasVault
-                  ? "Only affects where NEW recordings upload — your existing episodes stay accessible either way. The old folder remains in your Drive (delete it there if you like)."
-                  : "Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g. “Learning/Savi”). Savi only sees the folders it creates."}
+                  ? "Only affects where NEW recordings upload — your " +
+                    "existing episodes stay accessible either way. The old " +
+                    "folder remains in your Drive (delete it there if you " +
+                    "like)."
+                  : "Created in your Drive if it doesn’t exist. Nested paths " +
+                    "are allowed (e.g. “Learning/Savi”). Savi only sees the " +
+                    "folders it creates."}
               </p>
               <button
                 className="primary-btn"

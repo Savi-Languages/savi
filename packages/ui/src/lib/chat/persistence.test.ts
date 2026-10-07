@@ -151,18 +151,22 @@ describe("fromSaveBody", () => {
       ).toThrow(expect.objectContaining({ code: "scene_head_malformed" }));
     });
 
-    it("counts the turns that survived, because that is what says how much was lost", () => {
-      // A head gone with twelve turns behind it is a different story from a
-      // head gone on a scene that never got past its opening, and the number
-      // is the only thing that tells them apart afterwards.
-      let thrown: unknown;
-      try {
-        fromSaveBody(null, [emptyPart(), emptyPart(), null]);
-      } catch (e) {
-        thrown = e;
-      }
-      expect(thrown).toMatchObject({ facts: { parts: 3, usableParts: 2 } });
-    });
+    it(
+      "counts the turns that survived, because that is what says how much " +
+        "was lost",
+      () => {
+        // A head gone with twelve turns behind it is a different story from a
+        // head gone on a scene that never got past its opening, and the number
+        // is the only thing that tells them apart afterwards.
+        let thrown: unknown;
+        try {
+          fromSaveBody(null, [emptyPart(), emptyPart(), null]);
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown).toMatchObject({ facts: { parts: 3, usableParts: 2 } });
+      },
+    );
   });
 
   it("tolerates a body missing its optional parts", () => {
@@ -404,18 +408,22 @@ describe("where people were", () => {
     ).toEqual(["officer"]);
   });
 
-  it("treats a scene saved before presence existed as everyone present, hearing everything", () => {
-    const old = {
-      lines: [{ id: "l9", speaker: PLAYER, say: "x", did: "", atMs: 9 }],
-      surfaced: {},
-      glossed: {},
-    };
-    const restored = fromSaveBody(toSaveBody(scene, {}, null), [old])!;
-    expect(restored.scene.present.sort()).toEqual(["agent", "officer"]);
-    expect(
-      restored.scene.cast.channels.officer.some((l) => l.id === "l9"),
-    ).toBe(true);
-  });
+  it(
+    "treats a scene saved before presence existed as everyone present, " +
+      "hearing everything",
+    () => {
+      const old = {
+        lines: [{ id: "l9", speaker: PLAYER, say: "x", did: "", atMs: 9 }],
+        surfaced: {},
+        glossed: {},
+      };
+      const restored = fromSaveBody(toSaveBody(scene, {}, null), [old])!;
+      expect(restored.scene.present.sort()).toEqual(["agent", "officer"]);
+      expect(
+        restored.scene.cast.channels.officer.some((l) => l.id === "l9"),
+      ).toBe(true);
+    },
+  );
 });
 
 describe("a note to one character", () => {

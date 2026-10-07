@@ -134,10 +134,16 @@ export default function CoverageBands() {
         <span
           className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
           title={
-            "Each bin covers 1000 ranks of a frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
-            "Inflected surface forms collapse onto one dictionary lemma, counted once at its best rank. " +
-            "And function words such as particles, auxiliaries, articles and pronouns are dropped everywhere in Savi, so they never enter a bin. " +
-            "What's left is the distinct content words you could actually learn, which is the only honest denominator for a coverage claim."
+            "Each bin covers 1000 ranks of a frequency list, but holds fewer " +
+            "than 1000 bars' worth of words — two reasons. " +
+            "Inflected surface forms collapse onto one dictionary lemma, " +
+            "counted once at its best rank. " +
+            "And function words such as particles, auxiliaries, articles and " +
+            "pronouns are dropped everywhere in Savi, so they never enter " +
+            "a bin. " +
+            "What's left is the distinct content words you could actually " +
+            "learn, which is the only honest denominator for a coverage " +
+            "claim."
           }
         >
           how much of the commonest vocabulary you've met
@@ -264,10 +270,12 @@ function Summary({
                   onClick={() => setWindowDays(w.days)}
                   aria-pressed={windowDays === w.days}
                   className={
-                    "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
+                    "min-h-9 rounded-[10px] border px-3 text-sm " +
+                    "transition-colors " +
                     (windowDays === w.days
                       ? "border-accent bg-accent-dim text-accent"
-                      : "border-border text-muted hover:bg-surface-2 hover:text-text")
+                      : "border-border text-muted hover:bg-surface-2 " +
+                        "hover:text-text")
                   }
                 >
                   {w.label}
@@ -279,7 +287,8 @@ function Summary({
           {gain === null || gain.known + gain.wordBox + gain.new === 0 ? (
             <p className="mt-3 text-sm text-muted">
               {windowDays === 1
-                ? "Nothing new yet today — watch something and it'll show up here."
+                ? "Nothing new yet today — watch something and it'll show up " +
+                  "here."
                 : `No new words in the last ${windowDays} days.`}
             </p>
           ) : (
@@ -492,22 +501,30 @@ function Legend() {
     [
       "var(--color-word-known)",
       "known",
-      "Every sense holds for at least 21 days — Anki's mature-card line. Reached by marking a word known, importing a mature Anki card, reviewing it successfully, or simply meeting it enough times: passive encounters build stability too, just more slowly. Spacing matters more than volume — about 14 glossed encounters spread over weeks will do it, where the same 14 on consecutive days will not.",
+      "Every sense holds for at least 21 days — Anki's mature-card line. " +
+        "Reached by marking a word known, importing a mature Anki card, " +
+        "reviewing it successfully, or simply meeting it enough times: " +
+        "passive encounters build stability too, just more slowly. Spacing " +
+        "matters more than volume — about 14 glossed encounters spread over " +
+        "weeks will do it, where the same 14 on consecutive days will not.",
     ],
     [
       "var(--color-word-learning)",
       "learning",
-      "Met more than once, or explicitly flagged/mined, but not yet holding for 21 days. This is where most of an active vocabulary lives.",
+      "Met more than once, or explicitly flagged/mined, but not yet holding " +
+        "for 21 days. This is where most of an active vocabulary lives.",
     ],
     [
       "var(--color-word-seen)",
       "seen once",
-      "Exactly one exposure and no deliberate evidence — a first encounter that hasn't repeated yet.",
+      "Exactly one exposure and no deliberate evidence — a first encounter " +
+        "that hasn't repeated yet.",
     ],
     [
       "var(--color-word-unmet)",
       "not met yet",
-      "In the frequency list for this band, but absent from everything you've watched, reviewed or imported. The room left to grow.",
+      "In the frequency list for this band, but absent from everything " +
+        "you've watched, reviewed or imported. The room left to grow.",
     ],
   ];
   return (

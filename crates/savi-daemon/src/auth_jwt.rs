@@ -148,7 +148,8 @@ impl TrustState {
             Ok(bytes) => match serde_json::from_slice::<PersistedTrust>(&bytes) {
                 Ok(p) => match state.install_in_memory(&p.jwks, &p.owner_sub) {
                     Ok(n) => eprintln!(
-                        "savi auth: restored account trust from {} ({n} key(s), owner {})",
+                        "savi auth: restored account trust from {} ({n} key(s), \
+                             owner {})",
                         path.display(),
                         p.owner_sub
                     ),
@@ -255,7 +256,10 @@ impl TrustState {
         let msg = why.to_string();
         let mut last = self.last_rejection.lock().unwrap();
         if *last != msg {
-            eprintln!("savi auth: X-Savi-Account rejected — {msg}. AI is off for this caller; local endpoints are unaffected.");
+            eprintln!(
+                "savi auth: X-Savi-Account rejected — {msg}. AI is off \
+                 for this caller; local endpoints are unaffected."
+            );
             *last = msg;
         }
     }

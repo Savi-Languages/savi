@@ -237,10 +237,12 @@ export default function EngagementStats() {
               onClick={() => setRangeDays(r.days)}
               aria-pressed={rangeDays === r.days}
               className={
-                "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
+                "min-h-9 rounded-[10px] border px-3 text-sm " +
+                "transition-colors " +
                 (rangeDays === r.days
                   ? "border-accent bg-accent-dim text-accent"
-                  : "border-border text-muted hover:bg-surface-2 hover:text-text")
+                  : "border-border text-muted hover:bg-surface-2 " +
+                    "hover:text-text")
               }
             >
               {r.label}
@@ -291,8 +293,11 @@ export default function EngagementStats() {
       {windowTotal + importedTotal === 0 ? (
         <Panel>
           {isToday
-            ? "Nothing recorded today yet. Watching with the extension, or re-listening to an episode, starts filling this in."
-            : "No learning time recorded in this window yet. Watching with the extension, or re-listening to an episode, starts filling this in."}
+            ? "Nothing recorded today yet. Watching with the extension, or " +
+              "re-listening to an episode, starts filling this in."
+            : "No learning time recorded in this window yet. Watching with " +
+              "the extension, or re-listening to an episode, starts filling " +
+              "this in."}
         </Panel>
       ) : (
         <>

@@ -49,7 +49,9 @@ export function buildCorrectionPrompt(input: CorrectionInput): LlmRequest {
 
   const system = rules(
     `You help someone mid-conversation in ${input.targetLangName}. They are stuck and have asked how to say something. Answer directly and briefly.`,
-    `Give them something a real person would actually say in this situation, at the right register for who they are talking to — not a textbook sentence.`,
+    `Give them something a real person would actually say in this situation, ` +
+      `at the right register for who they are talking to — not a textbook ` +
+      `sentence.`,
     `Explain in ${input.narrationLangName}, in one sentence. No grammar lecture.`,
     JSON_ONLY_RULE,
   );

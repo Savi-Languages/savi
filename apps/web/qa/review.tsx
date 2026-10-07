@@ -29,7 +29,8 @@ const base: WatchReviewItem = {
   lineText: line,
   focus: "著しい",
   meaning:
-    "Marked, striking, considerable; here, significantly undermining trust and order.",
+    "Marked, striking, considerable; here, significantly undermining trust " +
+    "and order.",
   reason: "A useful expression in the dialogue you paused over.",
   kind: "hover",
   createdAtMs: 1,
@@ -47,9 +48,12 @@ let items = [
     ...base,
     id: "sample-long",
     episodeId: "sample-long-episode",
-    show: "A show with a very long title that should still fit on a small phone",
+    show:
+      "A show with a very long title that should still fit on a small " +
+      "phone",
     episodeTitle:
-      "The unexpectedly long episode title — an investigation with many questions",
+      "The unexpectedly long episode title — an investigation with many " +
+      "questions",
     focus: "国際連合教育科学文化機関",
   },
 ];

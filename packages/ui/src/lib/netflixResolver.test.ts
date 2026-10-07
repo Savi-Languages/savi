@@ -38,44 +38,58 @@ function fixture(results: any[], details: Record<string, any>) {
 const hit = { tmdbId: 1, title: "Sample Show", year: 2020 };
 
 describe("Netflix catalog resolver", () => {
-  it("resolves catalog aliases and punctuation without changing the CSV title", async () => {
-    const f = fixture([hit], {
-      "/v2/shows/1/season/1": show("Sample Show", {
-        aliases: ["Another: Name"],
-      }),
-    });
-    expect(
-      await createNetflixResolver(f.api)(
-        "Another: Name: Season 1: Episode 2",
-        "2025-01-01",
-      ),
-    ).toMatchObject({ tmdbId: 1, season: 1, episode: 2 });
-  });
-  it("finds named episodes with no season label and shares requests across rows", async () => {
-    const f = fixture([hit], { "/v2/shows/1/season/1": show() });
-    const resolve = createNetflixResolver(f.api);
-    expect(
-      await resolve("Sample Show: A New Start", "2025-01-01"),
-    ).toMatchObject({ episode: 2 });
-    await resolve("Sample Show: Episode 2", "2025-01-01");
-    expect(f.calls.filter((p) => p === "/v2/shows/1/season/1")).toHaveLength(1);
-  });
-  it("uses verified arc names without treating them as part of the series title", async () => {
-    const seasons = [
-      { seasonNumber: 1, name: "Season 1" },
-      { seasonNumber: 3, name: "Forest Arc" },
-    ];
-    const f = fixture([hit], {
-      "/v2/shows/1/season/1": show("Sample Show", { seasons }),
-      "/v2/shows/1/season/3": show(),
-    });
-    expect(
-      await createNetflixResolver(f.api)(
-        "Sample Show: Forest Arc: A New Start",
-        "2025-01-01",
-      ),
-    ).toMatchObject({ season: 3, episode: 2 });
-  });
+  it(
+    "resolves catalog aliases and punctuation without changing the CSV " +
+      "title",
+    async () => {
+      const f = fixture([hit], {
+        "/v2/shows/1/season/1": show("Sample Show", {
+          aliases: ["Another: Name"],
+        }),
+      });
+      expect(
+        await createNetflixResolver(f.api)(
+          "Another: Name: Season 1: Episode 2",
+          "2025-01-01",
+        ),
+      ).toMatchObject({ tmdbId: 1, season: 1, episode: 2 });
+    },
+  );
+  it(
+    "finds named episodes with no season label and shares requests across " +
+      "rows",
+    async () => {
+      const f = fixture([hit], { "/v2/shows/1/season/1": show() });
+      const resolve = createNetflixResolver(f.api);
+      expect(
+        await resolve("Sample Show: A New Start", "2025-01-01"),
+      ).toMatchObject({ episode: 2 });
+      await resolve("Sample Show: Episode 2", "2025-01-01");
+      expect(f.calls.filter((p) => p === "/v2/shows/1/season/1")).toHaveLength(
+        1,
+      );
+    },
+  );
+  it(
+    "uses verified arc names without treating them as part of the series " +
+      "title",
+    async () => {
+      const seasons = [
+        { seasonNumber: 1, name: "Season 1" },
+        { seasonNumber: 3, name: "Forest Arc" },
+      ];
+      const f = fixture([hit], {
+        "/v2/shows/1/season/1": show("Sample Show", { seasons }),
+        "/v2/shows/1/season/3": show(),
+      });
+      expect(
+        await createNetflixResolver(f.api)(
+          "Sample Show: Forest Arc: A New Start",
+          "2025-01-01",
+        ),
+      ).toMatchObject({ season: 3, episode: 2 });
+    },
+  );
   it("never picks the first result among multiple versions", async () => {
     const f = fixture([hit, { ...hit, tmdbId: 2 }], {
       "/v2/shows/1/season/1": show(),
@@ -169,24 +183,28 @@ describe("Netflix catalog resolver", () => {
   });
 });
 
-it("preserves exact matching when the server has not shipped catalog fields yet", async () => {
-  const f = fixture([hit], {
-    "/v2/shows/1/season/1": {
-      show: { title: "Sample Show", seasonCount: 3 },
-      season: { episodes: [] },
-    },
-    "/v2/shows/1/season/2": {
-      show: { title: "Sample Show", seasonCount: 3 },
-      season: { episodes: [{ episodeNumber: 2, runtimeMinutes: 42 }] },
-    },
-  });
-  expect(
-    await createNetflixResolver(f.api)(
-      "Sample Show: Season 2: Episode 2",
-      "2025-01-01",
-    ),
-  ).toMatchObject({ season: 2, episode: 2 });
-});
+it(
+  "preserves exact matching when the server has not shipped catalog fields " +
+    "yet",
+  async () => {
+    const f = fixture([hit], {
+      "/v2/shows/1/season/1": {
+        show: { title: "Sample Show", seasonCount: 3 },
+        season: { episodes: [] },
+      },
+      "/v2/shows/1/season/2": {
+        show: { title: "Sample Show", seasonCount: 3 },
+        season: { episodes: [{ episodeNumber: 2, runtimeMinutes: 42 }] },
+      },
+    });
+    expect(
+      await createNetflixResolver(f.api)(
+        "Sample Show: Season 2: Episode 2",
+        "2025-01-01",
+      ),
+    ).toMatchObject({ season: 2, episode: 2 });
+  },
+);
 
 it("does not resolve an episode that had not aired on the viewing date", async () => {
   const detail = show();
@@ -221,17 +239,24 @@ it("keeps a named episode ambiguous when two seasons use the same name", async (
   ).toBeNull();
 });
 
-it("does not discard a multi-season version and falsely select its single-season remake", async () => {
-  const f = fixture([hit, { ...hit, tmdbId: 2 }], {
-    "/v2/shows/1/season/1": show("Sample Show", {
-      seasons: [{ seasonNumber: 1 }, { seasonNumber: 2 }],
-    }),
-    "/v2/shows/2/season/1": show(),
-  });
-  expect(
-    await createNetflixResolver(f.api)("Sample Show: Episode 2", "2025-01-01"),
-  ).toBeNull();
-});
+it(
+  "does not discard a multi-season version and falsely select its " +
+    "single-season remake",
+  async () => {
+    const f = fixture([hit, { ...hit, tmdbId: 2 }], {
+      "/v2/shows/1/season/1": show("Sample Show", {
+        seasons: [{ seasonNumber: 1 }, { seasonNumber: 2 }],
+      }),
+      "/v2/shows/2/season/1": show(),
+    });
+    expect(
+      await createNetflixResolver(f.api)(
+        "Sample Show: Episode 2",
+        "2025-01-01",
+      ),
+    ).toBeNull();
+  },
+);
 
 it("reuses a confirmed series choice but still verifies each new episode", async () => {
   const f = fixture([hit, { ...hit, tmdbId: 2 }], {
@@ -294,30 +319,34 @@ it("ignores a definitive catalog 404, but not a transient failure", async () => 
   ).toMatchObject({ tmdbId: 1 });
 });
 
-it("preserves colons inside named episodes when a season is labeled by an arc", async () => {
-  const f = fixture([hit], {
-    "/v2/shows/1/season/1": {
-      ...show("Sample Show", {
-        seasons: [{ seasonNumber: 1, name: "Forest Arc" }],
-      }),
-      season: {
-        episodes: [
-          {
-            episodeNumber: 2,
-            name: "A New Start: Daybreak",
-            runtimeMinutes: 42,
-          },
-        ],
+it(
+  "preserves colons inside named episodes when a season is labeled by an " +
+    "arc",
+  async () => {
+    const f = fixture([hit], {
+      "/v2/shows/1/season/1": {
+        ...show("Sample Show", {
+          seasons: [{ seasonNumber: 1, name: "Forest Arc" }],
+        }),
+        season: {
+          episodes: [
+            {
+              episodeNumber: 2,
+              name: "A New Start: Daybreak",
+              runtimeMinutes: 42,
+            },
+          ],
+        },
       },
-    },
-  });
-  expect(
-    await createNetflixResolver(f.api)(
-      "Sample Show: Forest Arc: A New Start: Daybreak",
-      "2025-01-01",
-    ),
-  ).toMatchObject({ episode: 2 });
-});
+    });
+    expect(
+      await createNetflixResolver(f.api)(
+        "Sample Show: Forest Arc: A New Start: Daybreak",
+        "2025-01-01",
+      ),
+    ).toMatchObject({ episode: 2 });
+  },
+);
 
 it("recognizes a catalog arc after a comma-separated Netflix prefix", async () => {
   const f = fixture([hit], {

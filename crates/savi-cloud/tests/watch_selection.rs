@@ -30,7 +30,9 @@ fn familiar_words_cannot_be_invented_as_unknown() {
 fn useful_new_sense_can_qualify_with_known_words() {
     let mut p = pick("unique_sentence");
     p.novelty =
-        "A nonliteral use in this scene that is not covered by the supplied learned senses".into();
+        "A nonliteral use in this scene that is not covered by the supplied \
+             learned senses"
+            .into();
     assert!(validate_decision(p, "準備した", &ev(true)).is_ok());
 }
 #[test]

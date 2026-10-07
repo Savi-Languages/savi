@@ -110,14 +110,18 @@ describe("seeks", () => {
 });
 
 describe("flush", () => {
-  it("fires a qualified in-progress line (episode ended mid-line) exactly once", () => {
-    tickAll([2000, 2500, 3000, 3900]); // 1900ms of L2 (>= 1000ms), still inside it
-    expect(heard).toEqual([]);
-    tracker.flush();
-    expect(heard.map((h) => h.lineIndex)).toEqual([2]);
-    tracker.flush();
-    expect(heard.map((h) => h.lineIndex)).toEqual([2]);
-  });
+  it(
+    "fires a qualified in-progress line (episode ended mid-line) exactly " +
+      "once",
+    () => {
+      tickAll([2000, 2500, 3000, 3900]); // 1900ms of L2 (>= 1000ms), still inside it
+      expect(heard).toEqual([]);
+      tracker.flush();
+      expect(heard.map((h) => h.lineIndex)).toEqual([2]);
+      tracker.flush();
+      expect(heard.map((h) => h.lineIndex)).toEqual([2]);
+    },
+  );
 
   it("does not fire an unqualified line", () => {
     tickAll([2000, 2400]);

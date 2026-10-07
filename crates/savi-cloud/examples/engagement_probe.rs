@@ -37,7 +37,8 @@ async fn main() -> anyhow::Result<()> {
     .await?;
     for r in &rows {
         println!(
-            "{}  kind={:<9} lang={} engaged_ms={:>7} started={} ended={} created={} src={:?} user={}",
+            "{}  kind={:<9} lang={} engaged_ms={:>7} started={} ended={} \
+                 created={} src={:?} user={}",
             r.get::<String, _>("id"),
             r.get::<String, _>("kind"),
             r.get::<String, _>("lang"),

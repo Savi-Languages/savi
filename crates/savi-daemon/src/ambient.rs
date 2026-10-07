@@ -513,7 +513,8 @@ pub fn start_ambient_engine(
                     let mut s = s;
                     if s.sanitize(savi_core::event::now_ms()) {
                         if let Err(err) = state.store.lock().unwrap().insert_session(&s) {
-                            eprintln!("savi: ambient session insert failed: {err}");
+                            eprintln!("savi: ambient session insert failed: \
+                                 {err}");
                         }
                     }
                 };
@@ -605,7 +606,8 @@ pub fn start_ambient_engine(
                         e.pos = Some(token.pos);
                         e.occurred_at_ms = window.started_at_ms;
                         if let Err(err) = store.insert_encounter(&e) {
-                            eprintln!("savi: ambient encounter insert failed: {err}");
+                            eprintln!("savi: ambient encounter insert failed: \
+                                 {err}");
                         }
                     }
                 }

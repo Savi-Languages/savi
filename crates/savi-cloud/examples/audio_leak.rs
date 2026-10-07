@@ -92,13 +92,15 @@ async fn main() -> anyhow::Result<()> {
             gaps[((gaps.len() - 1) as f64 * q) as usize] as f64 / 1000.0
         };
         println!(
-            "seconds from a card's last audio play to its rating: p10 {:.1}  p50 {:.1}  p90 {:.1}",
+            "seconds from a card's last audio play to its rating: p10 {:.1}  \
+                 p50 {:.1}  p90 {:.1}",
             pick(0.10),
             pick(0.50),
             pick(0.90)
         );
         println!(
-            "  within 5 min: {}   within 60 s: {}   of {} examples with any prior audio\n",
+            "  within 5 min: {}   within 60 s: {}   of {} examples with any \
+                 prior audio\n",
             gaps.iter().filter(|g| **g < 300_000).count(),
             gaps.iter().filter(|g| **g < 60_000).count(),
             gaps.len()
@@ -167,7 +169,8 @@ async fn main() -> anyhow::Result<()> {
     for (label, t) in [("AUDIO", tot[0]), ("no audio", tot[1])] {
         if t.0 > 0 {
             println!(
-                "\n{label:<10} n={:<5} mean predicted {:.3}   observed {:.3}   gap {:+.3}",
+                "\n{label:<10} n={:<5} mean predicted {:.3}   observed {:.3}   \
+                     gap {:+.3}",
                 t.0,
                 t.1 / t.0 as f64,
                 t.2 as f64 / t.0 as f64,

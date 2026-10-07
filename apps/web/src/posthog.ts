@@ -52,7 +52,8 @@ if (analyticsOn) {
   import.meta.env.VITE_POSTHOG_HOST
 ) {
   console.log(
-    "savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
+    "savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or " +
+      "prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
   );
 } else {
   console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");

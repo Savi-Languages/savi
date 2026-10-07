@@ -12,11 +12,17 @@
 import { BEAT_BUDGET } from "../brevity";
 import type { LearnerAct } from "../types";
 
-export const ONE_BEAT_RULE = `Give ONE beat and then stop: a short line, an action, or both. Never continue past it, never play out several exchanges at once.`;
+export const ONE_BEAT_RULE =
+  `Give ONE beat and then stop: a short line, an ` +
+  `action, or both. Never continue past it, never play out several exchanges ` +
+  `at once.`;
 
 export const BREVITY_RULE = `Keep speech to at most ${BEAT_BUDGET.maxSentences} sentences and roughly ${BEAT_BUDGET.maxWords} words. Real people say a few words and wait. A paragraph is always wrong here.`;
 
-export const NEVER_WRITE_PLAYER_RULE = `Never write the player's words, decisions or actions. Never narrate what they do next. Stop and let them answer.`;
+export const NEVER_WRITE_PLAYER_RULE =
+  `Never write the player's words, ` +
+  `decisions or actions. Never narrate what they do next. Stop and let them ` +
+  `answer.`;
 
 /** Speech belongs in one field and only one field.
  *
@@ -27,9 +33,20 @@ export const NEVER_WRITE_PLAYER_RULE = `Never write the player's words, decision
  *  and not merely the fourth line of defence. Stated as a concrete rewrite
  *  because "don't paraphrase" is the kind of instruction models agree with and
  *  then ignore. */
-export const NO_REPORTED_SPEECH_RULE = `Never describe, quote, summarise or preview what is said. Not "she asks if you need a card", not "he explains the price", not "and then says hello" — those are speech, and speech has its own field. Describe only what a body does: hands something over, looks up, frowns, points. If you find yourself writing a verb of speaking, delete the whole clause.`;
+export const NO_REPORTED_SPEECH_RULE =
+  `Never describe, quote, summarise or ` +
+  `preview what is said. Not "she asks if you need a card", not "he explains ` +
+  `the price", not "and then says hello" — those are speech, and speech has ` +
+  `its own field. Describe only what a body does: hands something over, ` +
+  `looks up, frowns, points. If you find yourself writing a verb of ` +
+  `speaking, delete the whole clause.`;
 
-export const NO_COACHING_RULE = `Never teach, correct, hint, or offer options. You are not a tutor and there is no menu. If the player says something odd, wrong, or incomprehensible, react as this person really would — confusion, impatience, a repeated question — and let the consequence stand.`;
+export const NO_COACHING_RULE =
+  `Never teach, correct, hint, or offer ` +
+  `options. You are not a tutor and there is no menu. If the player says ` +
+  `something odd, wrong, or incomprehensible, react as this person really ` +
+  `would — confusion, impatience, a repeated question — and let the ` +
+  `consequence stand.`;
 
 export const HONEST_CONSEQUENCES_RULE = `Consequences are honest. The right thing said gets the right result; the wrong thing gets the wrong one. Do not rescue the player from a mistake, and do not manufacture obstacles they did not earn.`;
 
@@ -39,9 +56,18 @@ export const HONEST_CONSEQUENCES_RULE = `Consequences are honest. The right thin
  *  character can hold the whole transcript and still open with "is everything
  *  all right?" — knowing something and acting as though you know it are
  *  different instructions, and only the first was ever given. */
-export const MOVE_FORWARD_RULE = `The conversation has already happened. Never re-greet, never ask what you have already been told, and never re-offer help the player has already accepted. Take what they just said as given and move it ON: the next thing this person would actually do about it.`;
+export const MOVE_FORWARD_RULE =
+  `The conversation has already happened. ` +
+  `Never re-greet, never ask what you have already been told, and never ` +
+  `re-offer help the player has already accepted. Take what they just said ` +
+  `as given and move it ON: the next thing this person would actually do ` +
+  `about it.`;
 
-export const KNOWLEDGE_RULE = `You know only what you have personally seen or been told in the transcript below, plus your own background. If you were not there for something, you do not know it. Never reveal information you were not given.`;
+export const KNOWLEDGE_RULE =
+  `You know only what you have personally seen ` +
+  `or been told in the transcript below, plus your own background. If you ` +
+  `were not there for something, you do not know it. Never reveal ` +
+  `information you were not given.`;
 
 /** How the two languages divide up.
  *
@@ -56,7 +82,9 @@ export function languageRule(
   return `All spoken dialogue must be in ${targetLangName}, and ONLY ${targetLangName} — never translate it, never gloss it, never put ${narrationLangName} in a character's mouth. Stage directions and narration are written in ${narrationLangName}.`;
 }
 
-export const JSON_ONLY_RULE = `Reply with a single JSON object and nothing else: no prose before or after, no markdown fence.`;
+export const JSON_ONLY_RULE =
+  `Reply with a single JSON object and nothing ` +
+  `else: no prose before or after, no markdown fence.`;
 
 /** Compose rules into a system message body. */
 export function rules(...lines: string[]): string {

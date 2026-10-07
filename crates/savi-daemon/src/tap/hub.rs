@@ -466,8 +466,11 @@ impl TapHub {
                         // tap hears the same output device); dropping loudly
                         // beats writing a wav at the wrong rate.
                         eprintln!(
-                            "savi: tap {} rate {} != mix rate {:?} — chunk dropped",
-                            tap.handle.bundle_id, chunk.sample_rate_hz, inner.focus_rate
+                            "savi: tap {} rate {} != mix rate {:?} — chunk \
+                                 dropped",
+                            tap.handle.bundle_id,
+                            chunk.sample_rate_hz,
+                            inner.focus_rate
                         );
                     }
                 } else if ambient_gated {

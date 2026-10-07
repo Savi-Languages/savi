@@ -216,7 +216,8 @@ pub async fn get_oauth_callback(
         return page(
             StatusCode::BAD_REQUEST,
             "Google Drive access was not granted",
-            "Savi received no access. You can retry from Savi's settings at any time.",
+            "Savi received no access. You can retry from Savi's settings at any \
+                 time.",
         );
     }
     let Some(code) = params.code else {
@@ -238,7 +239,8 @@ pub async fn get_oauth_callback(
             return page(
                 StatusCode::BAD_GATEWAY,
                 "Google Drive connection failed",
-                "The exchange with Google did not complete. Return to Savi and try again.",
+                "The exchange with Google did not complete. Return to Savi and \
+                     try again.",
             );
         }
         Err(_) => {

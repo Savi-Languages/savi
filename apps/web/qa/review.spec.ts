@@ -43,7 +43,8 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
   if (info.project.use.hasTouch) {
     const small = await page
       .locator(
-        'main button:not([aria-label^="Look up "]), main summary, main label:has(input[type=checkbox])',
+        'main button:not([aria-label^="Look up "]), main summary, main ' +
+          "label:has(input[type=checkbox])",
       )
       .evaluateAll((elements) =>
         elements
@@ -57,7 +58,8 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
     expect(small, `${name}: touch controls need 44px hit areas`).toEqual([]);
     for (const input of await page
       .locator(
-        "main textarea:not([readonly]), main input:not([type=checkbox]), main select",
+        "main textarea:not([readonly]), main input:not([type=checkbox]), " +
+          "main select",
       )
       .all()) {
       if (await input.isVisible())
@@ -70,144 +72,149 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
   }
 }
 
-test("episode review works with touch, expanded details and saved preferences", async ({
-  page,
-}, info) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/qa/");
-  await expect(
-    page.getByRole("button", { name: /Review Antihero/ }),
-  ).toBeVisible();
-  await checkLayout(page, info, "episodes");
-  await activate(page.getByText("Review preferences", { exact: true }), info);
-  await page.getByLabel("New hover items per day").selectOption("10");
-  await expect(page.getByLabel("New hover items per day")).toHaveValue("10");
-  await checkLayout(page, info, "preferences");
-  await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
-  await expect(
-    page.getByRole("button", { name: "I already know this" }),
-  ).toBeVisible();
-  await checkLayout(page, info, "question");
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
-  await activate(
-    page.getByRole("button", { name: /Play episode audio/ }),
-    info,
-  );
-  await expect(page.getByText(/This line has no saved audio/)).toBeVisible();
-  await activate(
-    page.getByRole("button", { name: "Look up 秩序", exact: true }),
-    info,
-  );
-  if (!info.project.use.hasTouch) await page.mouse.move(0, 0);
-  await expect(
-    page.getByRole("complementary", { name: "Word definition" }),
-  ).toContainText("discipline");
-  await page
-    .getByRole("complementary", { name: "Word definition" })
-    .scrollIntoViewIfNeeded();
-  await expect(
-    page.getByRole("heading", { name: "Kanji breakdown" }),
-  ).toBeVisible();
-  await activate(page.getByText("RTK story", { exact: true }), info);
-  await expect(
-    page.getByText("A sample RTK memory aid, shown only when expanded."),
-  ).toBeVisible();
-  await checkLayout(page, info, "definition");
-  await activate(
-    page.getByRole("button", { name: "Close word definition" }),
-    info,
-  );
-  await activate(
-    page.getByRole("button", { name: "Other words I don’t know", exact: true }),
-    info,
-  );
-  await activate(
-    page.getByRole("checkbox", { name: "信用", exact: true }),
-    info,
-  );
-  await page
-    .getByRole("button", { name: "Add 1 to this session" })
-    .scrollIntoViewIfNeeded();
-  await checkLayout(page, info, "unknown-words");
-  await activate(
-    page.getByRole("button", { name: "Add 1 to this session" }),
-    info,
-  );
-  await expect(page.getByText(/Saved to this episode/)).toBeVisible();
-  await activate(page.getByText("Card display", { exact: true }), info);
-  await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
-  await page.getByLabel("Example sentences", { exact: true }).check();
-  await page.getByLabel("Meaning and usage", { exact: true }).check();
-  await checkLayout(page, info, "display-options");
-  await page
-    .getByRole("heading", { name: "Screenshot", exact: true })
-    .scrollIntoViewIfNeeded();
-  await checkLayout(page, info, "screenshot");
-  await page
-    .getByRole("heading", { name: "Sentence reading", exact: true })
-    .scrollIntoViewIfNeeded();
-  await checkLayout(page, info, "sentence-reading");
-  await activate(
-    page.getByRole("button", { name: /AI prompt & teaching preferences/ }),
-    info,
-  );
-  await page
-    .getByRole("textbox", { name: "Teaching preferences", exact: true })
-    .fill("Use concise English.");
-  await activate(
-    page.getByRole("button", { name: "Regenerate explanation" }),
-    info,
-  );
-  await expect(page.getByText(/Explanation updated/)).toBeVisible();
-  await activate(
-    page.getByText("Full AI prompt · read-only", { exact: true }),
-    info,
-  );
-  await expect(
-    page.getByRole("textbox", { name: "Full AI prompt", exact: true }),
-  ).toHaveAttribute("readonly", "");
-  await checkLayout(page, info, "prompt");
-  await activate(
-    page.getByRole("button", { name: "I already know this" }),
-    info,
-  );
-  await expect(
-    page.getByRole("heading", { name: "信用", exact: true }),
-  ).toBeVisible();
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
-  await activate(
-    page.getByRole("button", { name: "Review again soon", exact: false }),
-    info,
-  );
-  await expect(
-    page.getByRole("heading", { name: "秩序", exact: true }),
-  ).toBeVisible();
-  await activate(
-    page.getByRole("button", { name: "Skip for now", exact: true }),
-    info,
-  );
-  await expect(
-    page.getByRole("heading", { name: "Episode complete" }),
-  ).toBeVisible();
-  await checkLayout(page, info, "complete");
-  await activate(
-    page.getByRole("button", { name: "Choose another episode" }),
-    info,
-  );
-  await activate(
-    page.getByRole("button", { name: /Review A show with/ }),
-    info,
-  );
-  await checkLayout(page, info, "long-title");
-  expect(errors).toEqual([]);
-});
+test(
+  "episode review works with touch, expanded details and saved " +
+    "preferences",
+  async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/qa/");
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toBeVisible();
+    await checkLayout(page, info, "episodes");
+    await activate(page.getByText("Review preferences", { exact: true }), info);
+    await page.getByLabel("New hover items per day").selectOption("10");
+    await expect(page.getByLabel("New hover items per day")).toHaveValue("10");
+    await checkLayout(page, info, "preferences");
+    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    await expect(
+      page.getByRole("button", { name: "I already know this" }),
+    ).toBeVisible();
+    await checkLayout(page, info, "question");
+    await activate(
+      page.getByRole("button", { name: "Show answer", exact: true }),
+      info,
+    );
+    await activate(
+      page.getByRole("button", { name: /Play episode audio/ }),
+      info,
+    );
+    await expect(page.getByText(/This line has no saved audio/)).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Look up 秩序", exact: true }),
+      info,
+    );
+    if (!info.project.use.hasTouch) await page.mouse.move(0, 0);
+    await expect(
+      page.getByRole("complementary", { name: "Word definition" }),
+    ).toContainText("discipline");
+    await page
+      .getByRole("complementary", { name: "Word definition" })
+      .scrollIntoViewIfNeeded();
+    await expect(
+      page.getByRole("heading", { name: "Kanji breakdown" }),
+    ).toBeVisible();
+    await activate(page.getByText("RTK story", { exact: true }), info);
+    await expect(
+      page.getByText("A sample RTK memory aid, shown only when expanded."),
+    ).toBeVisible();
+    await checkLayout(page, info, "definition");
+    await activate(
+      page.getByRole("button", { name: "Close word definition" }),
+      info,
+    );
+    await activate(
+      page.getByRole("button", {
+        name: "Other words I don’t know",
+        exact: true,
+      }),
+      info,
+    );
+    await activate(
+      page.getByRole("checkbox", { name: "信用", exact: true }),
+      info,
+    );
+    await page
+      .getByRole("button", { name: "Add 1 to this session" })
+      .scrollIntoViewIfNeeded();
+    await checkLayout(page, info, "unknown-words");
+    await activate(
+      page.getByRole("button", { name: "Add 1 to this session" }),
+      info,
+    );
+    await expect(page.getByText(/Saved to this episode/)).toBeVisible();
+    await activate(page.getByText("Card display", { exact: true }), info);
+    await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
+    await page.getByLabel("Example sentences", { exact: true }).check();
+    await page.getByLabel("Meaning and usage", { exact: true }).check();
+    await checkLayout(page, info, "display-options");
+    await page
+      .getByRole("heading", { name: "Screenshot", exact: true })
+      .scrollIntoViewIfNeeded();
+    await checkLayout(page, info, "screenshot");
+    await page
+      .getByRole("heading", { name: "Sentence reading", exact: true })
+      .scrollIntoViewIfNeeded();
+    await checkLayout(page, info, "sentence-reading");
+    await activate(
+      page.getByRole("button", { name: /AI prompt & teaching preferences/ }),
+      info,
+    );
+    await page
+      .getByRole("textbox", { name: "Teaching preferences", exact: true })
+      .fill("Use concise English.");
+    await activate(
+      page.getByRole("button", { name: "Regenerate explanation" }),
+      info,
+    );
+    await expect(page.getByText(/Explanation updated/)).toBeVisible();
+    await activate(
+      page.getByText("Full AI prompt · read-only", { exact: true }),
+      info,
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Full AI prompt", exact: true }),
+    ).toHaveAttribute("readonly", "");
+    await checkLayout(page, info, "prompt");
+    await activate(
+      page.getByRole("button", { name: "I already know this" }),
+      info,
+    );
+    await expect(
+      page.getByRole("heading", { name: "信用", exact: true }),
+    ).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Show answer", exact: true }),
+      info,
+    );
+    await activate(
+      page.getByRole("button", { name: "Review again soon", exact: false }),
+      info,
+    );
+    await expect(
+      page.getByRole("heading", { name: "秩序", exact: true }),
+    ).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Skip for now", exact: true }),
+      info,
+    );
+    await expect(
+      page.getByRole("heading", { name: "Episode complete" }),
+    ).toBeVisible();
+    await checkLayout(page, info, "complete");
+    await activate(
+      page.getByRole("button", { name: "Choose another episode" }),
+      info,
+    );
+    await activate(
+      page.getByRole("button", { name: /Review A show with/ }),
+      info,
+    );
+    await checkLayout(page, info, "long-title");
+    expect(errors).toEqual([]);
+  },
+);
 
 test("long titles and revealed Japanese remain usable with larger text", async ({
   page,

@@ -66,7 +66,8 @@ child.on("error", (err) => {
   console.error(`run-sh: could not run '${bash} ${script}': ${err.message}`);
   if (process.platform === "win32") {
     console.error(
-      "run-sh: install Git for Windows (which ships bash), or set SAVI_BASH to a bash.exe",
+      "run-sh: install Git for Windows (which ships bash), or set SAVI_BASH " +
+        "to a bash.exe"",
     );
   }
   process.exit(1);

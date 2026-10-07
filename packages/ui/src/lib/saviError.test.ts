@@ -33,18 +33,22 @@ describe("fault", () => {
     expect(f.detail).toContain("oh no");
   });
 
-  it("derives the descriptor from the code — a caller cannot supply free text", () => {
-    // Structural, not editorial: `summary` is the one field that goes to the
-    // analytics pipe besides the code, so it must be impossible to put
-    // learner text in it. There is no `summary` parameter at all.
-    const f = fault({
-      component: "x",
-      code: "brief_unparsable",
-      detail: "María's passport",
-    });
-    expect(f.summary).toBe(FAULT_SUMMARIES.brief_unparsable);
-    expect(f.summary).not.toContain("María");
-  });
+  it(
+    "derives the descriptor from the code — a caller cannot supply free " +
+      "text",
+    () => {
+      // Structural, not editorial: `summary` is the one field that goes to the
+      // analytics pipe besides the code, so it must be impossible to put
+      // learner text in it. There is no `summary` parameter at all.
+      const f = fault({
+        component: "x",
+        code: "brief_unparsable",
+        detail: "María's passport",
+      });
+      expect(f.summary).toBe(FAULT_SUMMARIES.brief_unparsable);
+      expect(f.summary).not.toContain("María");
+    },
+  );
 
   it("falls back to the code itself when the code is not in the dictionary", () => {
     const f = fault({ component: "x", code: "something_new" });
@@ -143,30 +147,34 @@ describe("toSaviError", () => {
     expect(f.detail).toContain("no model available");
   });
 
-  it("lets the SERVER's own component and code win, keeping ours as the wrapper", () => {
-    // "cloud.ai/ai_chain_failed" is what actually broke; "chat.planner/
-    // scene_unplannable" is this layer describing it. Both survive, and the
-    // UI shows the deeper one.
-    const api = new ApiError(
-      502,
-      "HTTP 502",
-      "https://x.test/v2/ai/chat",
-      "no model available",
-      "cloud.ai",
-      "ai_chain_failed",
-    );
-    const f = toSaviError(api, {
-      component: "chat.planner",
-      code: "scene_unplannable",
-    });
-    expect(f.component).toBe("chat.planner");
-    expect(f.cause?.component).toBe("cloud.ai");
-    expect(f.cause?.code).toBe("ai_chain_failed");
-    expect(f.chain().map((x) => x.code)).toEqual([
-      "scene_unplannable",
-      "ai_chain_failed",
-    ]);
-  });
+  it(
+    "lets the SERVER's own component and code win, keeping ours as the " +
+      "wrapper",
+    () => {
+      // "cloud.ai/ai_chain_failed" is what actually broke; "chat.planner/
+      // scene_unplannable" is this layer describing it. Both survive, and the
+      // UI shows the deeper one.
+      const api = new ApiError(
+        502,
+        "HTTP 502",
+        "https://x.test/v2/ai/chat",
+        "no model available",
+        "cloud.ai",
+        "ai_chain_failed",
+      );
+      const f = toSaviError(api, {
+        component: "chat.planner",
+        code: "scene_unplannable",
+      });
+      expect(f.component).toBe("chat.planner");
+      expect(f.cause?.component).toBe("cloud.ai");
+      expect(f.cause?.code).toBe("ai_chain_failed");
+      expect(f.chain().map((x) => x.code)).toEqual([
+        "scene_unplannable",
+        "ai_chain_failed",
+      ]);
+    },
+  );
 
   it("keeps the stack of a plain Error in the detail", () => {
     const f = toSaviError(new Error("boom"), { component: "x", code: "y" });

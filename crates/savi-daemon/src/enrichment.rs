@@ -242,7 +242,10 @@ pub fn episode_gist(
     // `gist_cache_key` is derived from the transcript, so the bad key is
     // stable.
     if reply.truncated {
-        eprintln!("savi ai: episode gist hit the {MAX_TOKENS}-token ceiling — returning it uncached");
+        eprintln!(
+            "savi ai: episode gist hit the {MAX_TOKENS}-token ceiling — \
+             returning it uncached"
+        );
         return Some(gist);
     }
     write_gist_cache(cache_dir, &key, &gist);
@@ -395,7 +398,10 @@ pub fn segment_line(
         Some(r) => r,
         None => {
             let snippet: String = line.chars().take(60).collect();
-            eprintln!("savi segment: chunks didn't reconcile with the line: {snippet}");
+            eprintln!(
+                "savi segment: chunks didn't reconcile with the line: \
+                 {snippet}"
+            );
             return None;
         }
     };
@@ -1264,7 +1270,8 @@ mod tests {
 
     #[test]
     fn extracts_json_from_surrounding_prose() {
-        let text = "Sure! Here's the card:\n{\"core_meaning\":\"x\",\"examples\":[]}\nHope it helps!";
+        let text = "Sure! Here's the \
+             card:\n{\"core_meaning\":\"x\",\"examples\":[]}\nHope it helps!";
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("x"));
     }
@@ -1275,7 +1282,9 @@ mod tests {
         // literal newline (invalid JSON), wrapped in a ```json fence. Before
         // the sanitizer this returned None and the card silently lost its
         // enrichment.
-        let text = "```json\n{\n\"pitch_display\": \"【LHL】 (nakadaka)\",\n\"core_meaning\": \"first line\nsecond line\"\n}\n```";
+        let text = "```json\n{\n\"pitch_display\": \"【LHL】 \
+             (nakadaka)\",\n\"core_meaning\": \"first line\nsecond \
+             line\"\n}\n```";
         let e =
             parse_enrichment(text).expect("salvaged despite the raw newline");
         assert_eq!(e.pitch_display.as_deref(), Some("【LHL】 (nakadaka)"));

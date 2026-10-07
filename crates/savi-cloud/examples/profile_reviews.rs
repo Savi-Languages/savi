@@ -25,11 +25,31 @@ async fn main() -> anyhow::Result<()> {
 
     section("totals");
     for (label, q) in [
-        ("review_events", "SELECT count(*)::bigint AS n FROM review_events"),
-        ("distinct users", "SELECT count(DISTINCT user_id)::bigint AS n FROM review_events"),
-        ("distinct lemmas", "SELECT count(DISTINCT (user_id, lang, lemma))::bigint AS n FROM review_events"),
-        ("distinct cards (lemma,sense,dir)", "SELECT count(DISTINCT (user_id, lang, lemma, sense_key, direction))::bigint AS n FROM review_events"),
-        ("token_encounters", "SELECT count(*)::bigint AS n FROM token_encounters"),
+        (
+            "review_events",
+            "SELECT count(*)::bigint AS n FROM review_events",
+        ),
+        (
+            "distinct users",
+            "SELECT count(DISTINCT user_id)::bigint AS n FROM \
+             review_events",
+        ),
+        (
+            "distinct lemmas",
+            "SELECT count(DISTINCT (user_id, lang, \
+             lemma))::bigint AS n FROM review_events",
+        ),
+        (
+            "distinct cards (lemma,sense,dir)",
+            "SELECT count(DISTINCT (user_id, \
+             lang, lemma, sense_key, direction))::bigint AS n FROM \
+             review_events",
+        ),
+        (
+            "token_encounters",
+            "SELECT count(*)::bigint AS n FROM \
+             token_encounters",
+        ),
     ] {
         let n: i64 = sqlx::query(q).fetch_one(&pool).await?.get("n");
         println!("{label:<34} {n}");
@@ -37,7 +57,8 @@ async fn main() -> anyhow::Result<()> {
 
     section("rating distribution (1=Again 2=Hard 3=Good 4=Easy)");
     let rows = sqlx::query(
-        "SELECT rating, count(*)::bigint AS n FROM review_events GROUP BY rating ORDER BY rating",
+        "SELECT rating, count(*)::bigint AS n FROM review_events GROUP BY \
+             rating ORDER BY rating",
     )
     .fetch_all(&pool)
     .await?;
@@ -115,7 +136,10 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    section("prior-encounter coverage per weight (LOWER BOUND — surface=lemma only)");
+    section(
+        "prior-encounter coverage per weight (LOWER BOUND — surface=lemma \
+         only)",
+    );
     // `token_encounters` stores SURFACE forms; surface→lemma is a read-time
     // Level-2 step (the analyzer), so a true join needs Rust. This exact-match
     // approximation undercounts inflected forms — treat as a floor. It answers

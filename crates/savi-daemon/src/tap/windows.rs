@@ -739,7 +739,8 @@ fn activate_process_loopback_client(
     }
     .map_err(|e| {
         com_err(
-            "ActivateAudioInterfaceAsync (per-process loopback needs Windows 10 build 20348+)",
+            "ActivateAudioInterfaceAsync (per-process loopback needs Windows 10 \
+                 build 20348+)",
             e,
         )
     })?;
@@ -1284,7 +1285,8 @@ mod tests {
     /// `cargo test -p savi-daemon live_ambient -- --ignored --nocapture` with
     /// any audio playing (`ffplay -f lavfi -i sine=frequency=440 -nodisp`).
     #[test]
-    #[ignore = "needs any process playing audio + Windows 10 20348+; run manually"]
+    #[ignore = "needs any process playing audio + Windows 10 20348+; run \
+         manually"]
     fn live_ambient_taps_any_playing_process() {
         let hub = super::super::hub::TapHub::system();
         let rx = hub.start_ambient();

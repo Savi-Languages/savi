@@ -63,32 +63,38 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
-it("Listen starts with text hidden, reveal is reversible, and an explicit bookmark creates no grade", async () => {
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  mocks.request.mockResolvedValue({ id: "moment" });
-  const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
-  await screen.findByRole("button", { name: "Reveal dialogue" });
-  expect(screen.queryByText("準備に手間取った")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Reveal dialogue" }));
-  expect(screen.getByText("準備に手間取った")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
-  expect(screen.queryByText("準備に手間取った")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Bookmark this moment" }));
-  await waitFor(() =>
-    expect(mocks.request).toHaveBeenCalledWith(
-      "",
-      "POST",
-      expect.objectContaining({
-        kind: "bookmark",
-        lineStartMs: 1000,
-        lineEndMs: 3000,
-      }),
-    ),
-  );
-  expect(mocks.request).toHaveBeenCalledTimes(1);
-  view.unmount();
-  expect(mocks.revoke).toHaveBeenCalled();
-});
+it(
+  "Listen starts with text hidden, reveal is reversible, and an explicit " +
+    "bookmark creates no grade",
+  async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    mocks.request.mockResolvedValue({ id: "moment" });
+    const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+    await screen.findByRole("button", { name: "Reveal dialogue" });
+    expect(screen.queryByText("準備に手間取った")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal dialogue" }));
+    expect(screen.getByText("準備に手間取った")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
+    expect(screen.queryByText("準備に手間取った")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Bookmark this moment" }),
+    );
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith(
+        "",
+        "POST",
+        expect.objectContaining({
+          kind: "bookmark",
+          lineStartMs: 1000,
+          lineEndMs: 3000,
+        }),
+      ),
+    );
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(mocks.revoke).toHaveBeenCalled();
+  },
+);
 it("provider failure stays visible and never fabricates scene results", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   mocks.request.mockRejectedValue(new Error("Strong AI is unavailable"));

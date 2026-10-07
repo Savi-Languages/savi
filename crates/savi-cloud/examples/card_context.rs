@@ -108,7 +108,10 @@ async fn main() -> anyhow::Result<()> {
 
     println!("\ncards: {}", carded.len());
     println!("  rotation has a line              {playable:>6}");
-    println!("  NO line, but the log has one     {none_but_recoverable:>6}   <- evicted");
+    println!(
+        "  NO line, but the log has one     {none_but_recoverable:>6}   <- \
+         evicted"
+    );
     println!("  NO line anywhere (ambient-only)  {none_at_all:>6}");
     println!("\nworst evictions (lines in log, lemma):");
     for (n, lemma) in worst.iter().take(15) {

@@ -134,25 +134,23 @@ it("leaves numbering changes unchecked and shows the research evidence", async (
       group,
       busy: false,
       onApply,
-      onSuggest: vi
-        .fn()
-        .mockResolvedValue({
-          ...result,
-          research: {
-            text: "A special is numbered differently.",
-            sources: [
-              { url: "https://example.com/guide", title: "Broadcaster guide" },
-            ],
-          },
-          suggestions: [
-            {
-              ...result.suggestions[0],
-              numberingChanged: true,
-              airDate: "2024-12-01",
-              overview: "A reunion special.",
-            },
+      onSuggest: vi.fn().mockResolvedValue({
+        ...result,
+        research: {
+          text: "A special is numbered differently.",
+          sources: [
+            { url: "https://example.com/guide", title: "Broadcaster guide" },
           ],
-        }),
+        },
+        suggestions: [
+          {
+            ...result.suggestions[0],
+            numberingChanged: true,
+            airDate: "2024-12-01",
+            overview: "A reunion special.",
+          },
+        ],
+      }),
     }),
   );
   fireEvent.click(

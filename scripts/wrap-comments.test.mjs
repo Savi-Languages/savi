@@ -55,7 +55,14 @@ test("reflows a long prose paragraph", () => {
   assert.equal(changed, 1);
   for (const line of text.split("\n")) assert.ok(line.length <= 80);
   // The words survive, in order.
-  assert.equal(text.replace(/\/\/ ?/g, "").split(/\s+/).join(" ").trim(), `${w(70)} ${w(60)}`);
+  assert.equal(
+    text
+      .replace(/\/\/ ?/g, "")
+      .split(/\s+/)
+      .join(" ")
+      .trim(),
+    `${w(70)} ${w(60)}`,
+  );
 });
 
 test("joins a run before re-wrapping it, so the paragraph reads right", () => {

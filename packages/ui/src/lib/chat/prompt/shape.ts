@@ -237,21 +237,26 @@ export function problems(
     out.push({
       code: "dialogue_in_action",
       instruction:
-        'Your "do" field contained spoken words in quotation marks. Everything the character SAYS goes in "say", unquoted. "do" is only what they physically do, with no dialogue in it at all.',
+        'Your "do" field contained spoken words in quotation marks. ' +
+        'Everything the character SAYS goes in "say", unquoted. "do" is ' +
+        "only what they physically do, with no dialogue in it at all.",
     });
   }
   if (ATTRIBUTION.test(say)) {
     out.push({
       code: "attribution_in_speech",
       instruction:
-        'Your "say" field began with a name and a colon. You ARE that character — write only the words they speak, with no name in front of them.',
+        'Your "say" field began with a name and a colon. You ARE that ' +
+        "character — write only the words they speak, with no name in " +
+        "front of them.",
     });
   }
   if (STAGE_IN_SPEECH.test(say)) {
     out.push({
       code: "narration_in_speech",
       instruction:
-        'Your "say" field contained an action in asterisks or brackets. Spoken words only in "say"; anything they do belongs in "do".',
+        'Your "say" field contained an action in asterisks or brackets. ' +
+        'Spoken words only in "say"; anything they do belongs in "do".',
     });
   }
   // Two attributions, or a quoted line inside speech, means the reply played
@@ -260,14 +265,19 @@ export function problems(
     out.push({
       code: "multiple_turns",
       instruction:
-        "You wrote more than one turn. Give ONE line from ONE character and stop, so the player can answer.",
+        "You wrote more than one turn. Give ONE line from ONE character and " +
+        "stop, so the player can answer.",
     });
   }
   if (reportsSpeech(did)) {
     out.push({
       code: "reported_speech",
       instruction:
-        'Your "do" field described what is said — "repeats the instruction", "explains the price", "asks if…". That is speech, and it belongs in "say", once. Describe only what the body does: hands something over, looks up, points, frowns. If a clause contains a verb of speaking, delete the whole clause.',
+        'Your "do" field described what is said — "repeats the instruction", ' +
+        '"explains the price", "asks if…". That is speech, and it belongs ' +
+        'in "say", once. Describe only what the body does: hands something ' +
+        "over, looks up, points, frowns. If a clause contains a verb of " +
+        "speaking, delete the whole clause.",
     });
   }
   // The two checks that enforce the SHAPE the prompt asks for, rather than
@@ -282,7 +292,10 @@ export function problems(
       code: "named_actor",
       instruction:
         ownName(did, opts.speakerName) === "subject"
-          ? 'Your "gesture" named you. Nobody else could be doing it, so a name there means you have written a sentence about yourself instead of an action: drop the name and give the verb phrase alone — "looks up", "hands over the form".'
+          ? 'Your "gesture" named you. Nobody else could be doing it, so a ' +
+            "name there means you have written a sentence about yourself " +
+            "instead of an action: drop the name and give the verb phrase " +
+            'alone — "looks up", "hands over the form".'
           : `Your "gesture" mentions ${opts.speakerName} — but you ARE ${opts.speakerName}. A body does not reach for its own shoulder by name. You have answered as somebody else. Answer again as ${opts.speakerName}, from inside their situation: what ${opts.speakerName} says, and what ${opts.speakerName}'s body does.`,
     });
   }

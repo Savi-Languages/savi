@@ -192,11 +192,17 @@ async fn live_engagement_grouping_preserves_totals() {
         std::env::var("DATABASE_URL"),
         std::env::var("SUPABASE_JWT_URL"),
     ) else {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live engagement e2e");
+        eprintln!(
+            "DATABASE_URL / SUPABASE_JWT_URL unset — skipping live \
+             engagement e2e"
+        );
         return;
     };
     if url.is_empty() || secret.is_empty() {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_URL empty — skipping live engagement e2e");
+        eprintln!(
+            "DATABASE_URL / SUPABASE_JWT_URL empty — skipping live \
+             engagement e2e"
+        );
         return;
     }
 
@@ -332,11 +338,17 @@ async fn live_lemma_state_round_trips_through_postgres() {
         std::env::var("DATABASE_URL"),
         std::env::var("SUPABASE_JWT_URL"),
     ) else {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live lemma_state e2e");
+        eprintln!(
+            "DATABASE_URL / SUPABASE_JWT_URL unset — skipping live \
+             lemma_state e2e"
+        );
         return;
     };
     if url.is_empty() || secret.is_empty() {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_URL empty — skipping live lemma_state e2e");
+        eprintln!(
+            "DATABASE_URL / SUPABASE_JWT_URL empty — skipping live \
+             lemma_state e2e"
+        );
         return;
     }
 

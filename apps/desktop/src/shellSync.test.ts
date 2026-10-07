@@ -37,25 +37,33 @@ describe("refreshStaleSession", () => {
     expect(push).toHaveBeenCalledWith(session);
   });
 
-  it("delivers nothing when the refresh fails (offline) — the shell asks again next tick", async () => {
-    const push = vi.fn(async () => {});
-    const delivered = await refreshStaleSession(
-      client({ error: new Error("offline") }),
-      push,
-    );
-    expect(delivered).toBe(false);
-    expect(push).not.toHaveBeenCalled();
-  });
+  it(
+    "delivers nothing when the refresh fails (offline) — the shell asks " +
+      "again next tick",
+    async () => {
+      const push = vi.fn(async () => {});
+      const delivered = await refreshStaleSession(
+        client({ error: new Error("offline") }),
+        push,
+      );
+      expect(delivered).toBe(false);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
 
-  it("delivers nothing when the refresh returns no session (signed out mid-flight)", async () => {
-    const push = vi.fn(async () => {});
-    const delivered = await refreshStaleSession(
-      client({ session: null }),
-      push,
-    );
-    expect(delivered).toBe(false);
-    expect(push).not.toHaveBeenCalled();
-  });
+  it(
+    "delivers nothing when the refresh returns no session (signed out " +
+      "mid-flight)",
+    async () => {
+      const push = vi.fn(async () => {});
+      const delivered = await refreshStaleSession(
+        client({ session: null }),
+        push,
+      );
+      expect(delivered).toBe(false);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("staleTokenHandler", () => {

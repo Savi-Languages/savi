@@ -366,10 +366,14 @@ export default function EpisodeList({
       {error === null && settled && visibleEpisodes.length === 0 && (
         <div className="center-state">
           {unwired && !audioSync.enabled
-            ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon, or turn on Google Drive audio sync in settings to play your synced library here."
+            ? "Re-listen isn't available on this device yet — episodes live " +
+              "on the desktop's local daemon, or turn on Google Drive audio " +
+              "sync in settings to play your synced library here."
             : merged.length > 0
               ? `No “${lang}” episodes — the library has ${merged.length} in other languages. Switch language in settings.`
-              : "No episodes in your library yet — capture one with the browser extension while you watch (or ingest a subtitle + audio pair) and it will show up here."}
+              : "No episodes in your library yet — capture one with the " +
+                "browser extension while you watch (or ingest a subtitle + " +
+                "audio pair) and it will show up here."}
         </div>
       )}
 
@@ -542,8 +546,10 @@ function DeleteEpisodeButton({
       aria-label={`Confirm deleting ${episode.title}`}
       title={
         driveCopy
-          ? "Removes the audio, transcript and every take — here AND from your Google Drive (to its trash). Click again to confirm."
-          : "Removes the audio, transcript and every take. Click again to confirm."
+          ? "Removes the audio, transcript and every take — here AND from " +
+            "your Google Drive (to its trash). Click again to confirm."
+          : "Removes the audio, transcript and every take. Click again to " +
+            "confirm."
       }
       onClick={() => {
         setBusy(true);

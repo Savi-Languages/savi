@@ -49,7 +49,8 @@ export default function NetflixImportPreview({
       g.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase().trim()),
   );
   const input =
-    "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border bg-surface-2 px-3 text-base text-text";
+    "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border " +
+    "bg-surface-2 px-3 text-base text-text";
   return (
     <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-3">

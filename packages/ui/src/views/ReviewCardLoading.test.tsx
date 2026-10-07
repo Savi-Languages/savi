@@ -34,7 +34,9 @@ const dictionary = {
 const enriched = {
   ...dictionary,
   enriched: true,
-  html: '<div class="section"><div class="section-title">In Context</div><p>A marked decrease.</p></div>',
+  html:
+    '<div class="section"><div class="section-title">In ' +
+    "Context</div><p>A marked decrease.</p></div>",
 };
 afterEach(() => {
   cleanup();

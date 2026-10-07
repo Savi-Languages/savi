@@ -248,7 +248,10 @@ async function speak(
         { role: "assistant", content: reply.text },
         {
           role: "user",
-          content: `That used words this person does not know yet. Say the same thing far more simply, in the most ordinary words you would use with someone still learning. Same JSON shape.`,
+          content:
+            `That used words this person does not know yet. Say the ` +
+            `same thing far more simply, in the most ordinary words you ` +
+            `would use with someone still learning. Same JSON shape.`,
         },
       ],
     });

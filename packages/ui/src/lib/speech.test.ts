@@ -39,23 +39,31 @@ describe("pickVoice", () => {
     expect(pickVoice(voices, "es-ES")?.name).toBe("Local");
   });
 
-  it("still takes an exact-locale network voice over a bare-language local one", () => {
-    const voices = [
-      v("es-ES", "ExactNetwork", false),
-      v("es-MX", "OtherLocal", true),
-    ];
-    expect(pickVoice(voices, "es-ES")?.name).toBe("ExactNetwork");
-  });
+  it(
+    "still takes an exact-locale network voice over a bare-language local " +
+      "one",
+    () => {
+      const voices = [
+        v("es-ES", "ExactNetwork", false),
+        v("es-MX", "OtherLocal", true),
+      ];
+      expect(pickVoice(voices, "es-ES")?.name).toBe("ExactNetwork");
+    },
+  );
 
   it("breaks ties on the platform default", () => {
     const voices = [v("ja-JP", "Otoya"), v("ja-JP", "Kyoko", true, true)];
     expect(pickVoice(voices, "ja")?.name).toBe("Kyoko");
   });
 
-  it("returns null when nothing matches, so the caller falls back to utterance.lang", () => {
-    expect(pickVoice([v("en-US", "Alex")], "ja")).toBeNull();
-    expect(pickVoice([], "es")).toBeNull();
-  });
+  it(
+    "returns null when nothing matches, so the caller falls back to " +
+      "utterance.lang",
+    () => {
+      expect(pickVoice([v("en-US", "Alex")], "ja")).toBeNull();
+      expect(pickVoice([], "es")).toBeNull();
+    },
+  );
 
   it("is robust to junk input", () => {
     expect(pickVoice([v("en-US", "Alex")], "")).toBeNull();

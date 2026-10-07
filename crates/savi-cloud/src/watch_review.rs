@@ -509,7 +509,8 @@ pub fn check_admission(
             })
         {
             return Err(
-                "This learning point is already in review. Keep this context as a bookmark.",
+                "This learning point is already in review. Keep this context as \
+                     a bookmark.",
             );
         }
     }
@@ -538,9 +539,11 @@ pub fn check_admission(
     let limit = if discovery { 10 } else { daily_limit.min(20) };
     if admissions >= limit {
         return Err(if discovery {
-            "Today's 10 extra discoveries are already admitted (resets at 00:00 UTC)."
+            "Today's 10 extra discoveries are already admitted (resets at 00:00 \
+                 UTC)."
         } else {
-            "Daily hover admission limit reached. This moment remains saved for later (resets at 00:00 UTC)."
+            "Daily hover admission limit reached. This moment remains saved for \
+                 later (resets at 00:00 UTC)."
         });
     }
     Ok(())
@@ -601,7 +604,10 @@ pub async fn rate(
         listening.dismissed = false;
         listening.due_at_ms = 8_000_000_000_000_000;
         listening.created_at_ms = savi_core::event::now_ms();
-        listening.reason = "You understood the meaning but reported difficulty hearing this line. Practice recognizing its sound.".into();
+        listening.reason =
+            "You understood the meaning but reported difficulty \
+             hearing this line. Practice recognizing its sound."
+                .into();
         return Ok(Json(s.store.watch_review_save(&user, listening).await?));
     }
     let limit = s
@@ -752,7 +758,9 @@ pub async fn add_targets(
         child.id = format!("{:x}", Sha256::digest(key));
         child.focus = focus.into();
         child.meaning = String::new();
-        child.reason="You selected this as another unfamiliar word or expression in the sentence.".into();
+        child.reason = "You selected this as another unfamiliar word or \
+             expression in the sentence."
+            .into();
         child.kind = "learn".into();
         child.state = "scheduled".into();
         child.feedback = None;

@@ -187,13 +187,15 @@ alone, if there is a body beat at all.
 </example>
 
 <example note="WRONG — you said the player's line">
-{"say": "<a request only the player would make, e.g. asking for the help YOU are there to give>", "gesture": ""}
+{"say": "<a request only the player would make, e.g. asking for the help YOU " +
+  "are there to give>", "gesture": ""}
 Why this is wrong: you are the person they came to. Their half of the
 exchange is theirs to speak, even when the designer's note describes it.
 </example>
 
 <example note="WRONG — the gesture written in the language you speak">
-{"say": "<one short line>", "gesture": "<a verb phrase, in the language you speak>"}
+{"say": "<one short line>", "gesture": "<a verb phrase, in the language you " +
+  "speak>"}
 Why this is wrong: the gesture is scaffolding for the learner and is always in
 the narration language. Speaking is the exercise; scaffolding is not.
 </example>
@@ -215,7 +217,8 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
   // OpenAI-compatible providers cache the same prefix automatically.
   const system = `${rules(
     `You are ${persona.name}, ${persona.role}. You speak: ${persona.voice}. You know: ${persona.knows}. You want: ${persona.wants}.`,
-    `You are a real person in a real moment, not a language teacher and not a narrator.`,
+    `You are a real person in a real moment, not a language teacher and not ` +
+      `a narrator.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
     BREVITY_RULE,

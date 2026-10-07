@@ -107,15 +107,27 @@ export function buildPlannerPrompt(
     // REAL, not COMMON: a burst pipe and a lost passport are things people
     // genuinely deal with, they are far more interesting to play, and the
     // language they demand is not the language of a ticket window.
-    `The scene must be a situation a real person genuinely ends up in, but not necessarily a common one. `,
-    `Some everyday examples include: A grocery store visit, a phone call to book an appointment, an annual checkup, `,
-    `a car maintenance, searching for where to buy a certain item, and a night at the bar. `,
-    `But don't limit yourself to them. Also consider emergency/rare situations: a lost passport, a minor injury, a major injury, `,
-    `accidentally getting caught in the front line, a plane crash, a car crash, a minor collision/scraping, a hospital waiting room, `,
-    `a misunderstanding with a neighbor, getting pulled over by the police, getting harassed by the police for no reason, and getting caught in a hurricane. `,
-    `The above examples are not exhaustive, and you are encouraged to brainstorm creative options. Rare and urgent is welcome, and often better. `,
-    `What is out of bounds is the unreal: no adventure, no fantasy, no thriller. Nothing the learner could not plausibly walk into next month.`,
-    `Vary. If you have set a scene at a service counter, set the next one somewhere else entirely.`,
+    `The scene must be a situation a real person genuinely ends up in, but ` +
+      `not necessarily a common one. `,
+    `Some everyday examples include: A grocery store visit, a phone call to ` +
+      `book an appointment, an annual checkup, `,
+    `a car maintenance, searching for where to buy a certain item, and a ` +
+      `night at the bar. `,
+    `But don't limit yourself to them. Also consider emergency/rare ` +
+      `situations: a lost passport, a minor injury, a major injury, `,
+    `accidentally getting caught in the front line, a plane crash, a car ` +
+      `crash, a minor collision/scraping, a hospital waiting room, `,
+    `a misunderstanding with a neighbor, getting pulled over by the police, ` +
+      `getting harassed by the police for no reason, and getting caught in a ` +
+      `hurricane. `,
+    `The above examples are not exhaustive, and you are encouraged to ` +
+      `brainstorm creative options. Rare and urgent is welcome, and often ` +
+      `better. `,
+    `What is out of bounds is the unreal: no adventure, no fantasy, no ` +
+      `thriller. Nothing the learner could not plausibly walk into next ` +
+      `month.`,
+    `Vary. If you have set a scene at a service counter, set the next one ` +
+      `somewhere else entirely.`,
     // Was "fewer if the situation doesn't need as many. Only include a
     // character the scene genuinely needs" — two sentences of minimising
     // against one number, and it produced a cast of one nearly every time. An
@@ -129,9 +141,14 @@ export function buildPlannerPrompt(
   const shape = `{
   "title": "<short name for the scene, in ${input.narrationLangName}>",
   "setting": "<one sentence, ${input.narrationLangName}>",
-  "goal": "<what YOU — addressing the learner — are trying to achieve, ${input.narrationLangName}. ONE sentence, at most ${GOAL_BUDGET.maxWords} words — it sits above every line of the scene. Concrete enough to say plainly whether it happened>",
-  "opening": "<the situation you find yourself in, addressed to the learner as \"you\", ${input.narrationLangName}, 2 sentences max>",
-  "present": ["<ids of the cast members who are WITH the learner as the scene opens — not the ones who arrive later>"],
+  "goal": "<what YOU — addressing the learner — are trying to achieve, " +
+    "${input.narrationLangName}. ONE sentence, at most " +
+    "${GOAL_BUDGET.maxWords} words — it sits above every line of the scene. " +
+    "Concrete enough to say plainly whether it happened>",
+  "opening": "<the situation you find yourself in, addressed to the learner " +
+    "as \"you\", ${input.narrationLangName}, 2 sentences max>",
+  "present": ["<ids of the cast members who are WITH the learner as the " +
+    "scene opens — not the ones who arrive later>"],
   "cast": [
     {
       "id": "<lowercase-slug>",
@@ -143,15 +160,21 @@ export function buildPlannerPrompt(
     }
   ],
   "beats": [
-    { "intent": "<what happens in this beat, one line, written from the SCENE\'s side — what a character does or what the world does, never the player\'s line>", "pull": ["<lemma>", "..."] }
+    { "intent": "<what happens in this beat, one line, written from the " +
+      "SCENE\'s side — what a character does or what the world does, never " +
+      "the player\'s line>", "pull": ["<lemma>", "..."] }
   ],
   "targets": ["<every lemma you actually committed to across the beats>"],
-  "lexicon": ["<every lemma from the list above that could plausibly come up in THIS situation — as many as genuinely belong, typically 15–30. Include the targets>"]
+  "lexicon": ["<every lemma from the list above that could plausibly come up " +
+    "in THIS situation — as many as genuinely belong, typically 15–30. " +
+    "Include the targets>"]
 }`;
 
   const vocab =
     input.pool.length === 0
-      ? `No words are due for this learner right now. Write the scene without a vocabulary: leave "lexicon" and "targets" empty and give every beat an empty "pull". Do not invent words.`
+      ? `No words are due for this learner right now. Write the scene ` +
+        `without a vocabulary: leave "lexicon" and "targets" empty and give ` +
+        `every beat an empty "pull". Do not invent words.`
       : `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
 
 Two lists come out of this, and they do different jobs.
@@ -166,8 +189,17 @@ ${poolLines(input.pool)}`;
     mode === "continue" && input.previous
       ? `${
           input.previous.keepGoal
-            ? `This scene is still in progress and its goal is UNCHANGED — the player has not reached it yet. What has run out is the vocabulary: every word offered so far has come up. Write fresh beats that move the same goal forward from where the story is now, and a fresh lexicon of words that fit those beats. Send the goal back exactly as it is.`
-            : `The player wants this scene to keep going rather than end. Extend it: same setting and cast unless the story has genuinely moved, a NEW goal that follows from what just happened, and fresh beats. Do not repeat beats they have already played.`
+            ? `This scene is still in progress and its goal is UNCHANGED — ` +
+              `the player has not reached it yet. What has run out is the ` +
+              `vocabulary: every word offered so far has come up. Write ` +
+              `fresh beats that move the same goal forward from where the ` +
+              `story is now, and a fresh lexicon of words that fit those ` +
+              `beats. Send the goal back exactly as it is.`
+            : `The player wants this scene to keep going rather than end. ` +
+              `Extend it: same setting and cast unless the story has ` +
+              `genuinely moved, a NEW goal that follows from what just ` +
+              `happened, and fresh beats. Do not repeat beats they have ` +
+              `already played.`
         }
 
 Scene so far — "${input.previous.brief.title}": ${input.previous.brief.setting}
@@ -360,7 +392,14 @@ export function withSmallerBrief(
       { role: "assistant", content: previous },
       {
         role: "user",
-        content: `That reply ran out of room before the JSON was finished — you can see where it stops. Send the whole brief again, complete, in less space: at most two people in "cast", at most three "beats", and one short clause for each of "role", "voice", "knows" and "wants". Keep "lexicon" as generous as before; it is cheap. A smaller scene that parses is worth more than a richer one that arrives half-written.`,
+        content:
+          `That reply ran out of room before the JSON was finished — ` +
+          `you can see where it stops. Send the whole brief again, complete, ` +
+          `in less space: at most two people in "cast", at most three ` +
+          `"beats", and one short clause for each of "role", "voice", ` +
+          `"knows" and "wants". Keep "lexicon" as generous as before; it is ` +
+          `cheap. A smaller scene that parses is worth more than a richer ` +
+          `one that arrives half-written.`,
       },
     ],
   };

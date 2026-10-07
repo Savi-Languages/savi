@@ -40,7 +40,8 @@ describe("stripCodeFences", () => {
 describe("extractJsonObject", () => {
   it("ignores prose either side of the object", () => {
     const raw =
-      'Sure! Here is the scene:\n{"say":"hola"}\nLet me know if you want changes.';
+      'Sure! Here is the scene:\n{"say":"hola"}\nLet me know if you want ' +
+      "changes.";
     expect(extractJsonObject(raw)).toBe('{"say":"hola"}');
   });
   it("handles a fence AND prose together", () => {
@@ -48,9 +49,13 @@ describe("extractJsonObject", () => {
       extractJsonObject('Here you go:\n```json\n{"say":"hola"}\n```'),
     ).toBe('{"say":"hola"}');
   });
-  it("returns the input when there is no object, so the parse fails on the real text", () => {
-    expect(extractJsonObject("no json here")).toBe("no json here");
-  });
+  it(
+    "returns the input when there is no object, so the parse fails on the " +
+      "real text",
+    () => {
+      expect(extractJsonObject("no json here")).toBe("no json here");
+    },
+  );
   it("keeps nested braces", () => {
     expect(extractJsonObject('{"a":{"b":1}}')).toBe('{"a":{"b":1}}');
   });

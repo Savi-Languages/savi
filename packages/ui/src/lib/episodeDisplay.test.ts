@@ -62,7 +62,9 @@ describe("displayTitle", () => {
   it("prefers '<Show> SxxEyy' when both are known", () => {
     expect(
       displayTitle({
-        id: "Go Live Your Way/S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
+        id:
+          "Go Live Your Way/S01E15 Episode 15 - es - Spanish (Latin " +
+          "America) [CC].nfimsc",
         title: "S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
       }),
     ).toBe("Go Live Your Way S01E15");
@@ -122,18 +124,22 @@ describe("showGroups", () => {
     expect(groups.options).toHaveLength(1);
   });
 
-  it("aliases folder-keyed episodes (pre-showId, Drive) into the showId group", () => {
-    const withId = {
-      id: "Go Live Your Way/S01E02",
-      show: "Go! Live Your Way",
-      showId: "netflix:80209013",
-    };
-    const legacy = { id: "Go Live Your Way/S01E01" }; // captured before showId existed
-    const groups = showGroups([withId, legacy]);
-    expect(groups.keyFor(legacy)).toBe("netflix:80209013");
-    expect(groups.options).toHaveLength(1);
-    expect(groups.options[0][1]).toBe("Go! Live Your Way"); // verbatim label wins
-  });
+  it(
+    "aliases folder-keyed episodes (pre-showId, Drive) into the showId " +
+      "group",
+    () => {
+      const withId = {
+        id: "Go Live Your Way/S01E02",
+        show: "Go! Live Your Way",
+        showId: "netflix:80209013",
+      };
+      const legacy = { id: "Go Live Your Way/S01E01" }; // captured before showId existed
+      const groups = showGroups([withId, legacy]);
+      expect(groups.keyFor(legacy)).toBe("netflix:80209013");
+      expect(groups.options).toHaveLength(1);
+      expect(groups.options[0][1]).toBe("Go! Live Your Way"); // verbatim label wins
+    },
+  );
 
   it("falls back to folder keys for sites without a show id", () => {
     const eps = [
@@ -177,18 +183,22 @@ describe("labelFor (latest-read show name)", () => {
   const stale = { id: "Go Live Your Way/S01E14", show: "Go! Live Your Way" }; // pre-showId capture
   const driveOnly = { id: "Go Live Your Way/S01E01" }; // folder name only
 
-  it("gives every group member the fresh showId-bearing label, regardless of order", () => {
-    for (const eps of [
-      [stale, driveOnly, bridge, fresh],
-      [fresh, bridge, driveOnly, stale],
-    ]) {
-      const groups = showGroups(eps);
-      expect(groups.labelFor(fresh)).toBe("Go! Vive a tu Manera");
-      expect(groups.labelFor(stale)).toBe("Go! Vive a tu Manera");
-      expect(groups.labelFor(driveOnly)).toBe("Go! Vive a tu Manera");
-      expect(groups.options).toHaveLength(1);
-    }
-  });
+  it(
+    "gives every group member the fresh showId-bearing label, regardless of " +
+      "order",
+    () => {
+      for (const eps of [
+        [stale, driveOnly, bridge, fresh],
+        [fresh, bridge, driveOnly, stale],
+      ]) {
+        const groups = showGroups(eps);
+        expect(groups.labelFor(fresh)).toBe("Go! Vive a tu Manera");
+        expect(groups.labelFor(stale)).toBe("Go! Vive a tu Manera");
+        expect(groups.labelFor(driveOnly)).toBe("Go! Vive a tu Manera");
+        expect(groups.options).toHaveLength(1);
+      }
+    },
+  );
 
   it("renders renamed rows uniformly via the displayTitle override", () => {
     const groups = showGroups([fresh, bridge, driveOnly]);
@@ -202,13 +212,20 @@ describe("labelFor (latest-read show name)", () => {
     expect(title).toBe("Go! Vive a tu Manera S01E01");
   });
 
-  it("is null for ungrouped episodes and override falls back to the episode's own show", () => {
-    const groups = showGroups([fresh]);
-    expect(groups.labelFor({ id: "flat-episode" })).toBeNull();
-    expect(
-      displayTitle({ id: "X/S01E02", title: "S01E02", show: "X Files" }, null),
-    ).toBe("X Files S01E02");
-  });
+  it(
+    "is null for ungrouped episodes and override falls back to the " +
+      "episode's own show",
+    () => {
+      const groups = showGroups([fresh]);
+      expect(groups.labelFor({ id: "flat-episode" })).toBeNull();
+      expect(
+        displayTitle(
+          { id: "X/S01E02", title: "S01E02", show: "X Files" },
+          null,
+        ),
+      ).toBe("X Files S01E02");
+    },
+  );
 });
 
 describe("episodeLabel", () => {

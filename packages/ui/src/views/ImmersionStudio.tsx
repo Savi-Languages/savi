@@ -26,7 +26,8 @@ type Answer = {
   alternatives: string[];
 };
 const btn =
-  "rounded-lg border border-border bg-surface-2 px-4 py-2 text-text disabled:opacity-50";
+  "rounded-lg border border-border bg-surface-2 px-4 py-2 text-text " +
+  "disabled:opacity-50";
 const panel =
   "rounded-xl border border-border bg-surface p-5 flex flex-col gap-4";
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
@@ -327,10 +328,13 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
       </div>
       <p className="text-sm text-muted">
         {mode === "watch"
-          ? "Watch quietly. Automatic target cards and hover mining stay out of the way; deliberate bookmarks remain available."
+          ? "Watch quietly. Automatic target cards and hover mining stay out " +
+            "of the way; deliberate bookmarks remain available."
           : mode === "explore"
-            ? "Explore expressions and optionally let AI assess paused hovers. Your existing hover-consent setting still applies."
-            : "Listen to the original scene first. Reveal text whenever you want, then hear it again. No penalty for needing support."}{" "}
+            ? "Explore expressions and optionally let AI assess paused " +
+              "hovers. Your existing hover-consent setting still applies."
+            : "Listen to the original scene first. Reveal text whenever you " +
+              "want, then hear it again. No penalty for needing support."}{" "}
         This preference also applies to the updated browser extension.
       </p>
       <nav className="flex flex-wrap gap-2">

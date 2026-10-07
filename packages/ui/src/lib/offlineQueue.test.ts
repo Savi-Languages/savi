@@ -118,49 +118,60 @@ describe("MemoryQueueStore via OfflineQueue.enqueue", () => {
 });
 
 describe("OfflineQueue.drain", () => {
-  it("posts queued events oldest-first, routing each kind to the right endpoint", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("markKnown", known, { id: "c", ts: 30 });
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 10 });
-    await queue.enqueue("flag", flag(1), { id: "b", ts: 20 });
+  it(
+    "posts queued events oldest-first, routing each kind to the right " +
+      "endpoint",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("markKnown", known, { id: "c", ts: 30 });
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 10 });
+      await queue.enqueue("flag", flag(1), { id: "b", ts: 20 });
 
-    const { poster, posted } = stubPoster();
-    const result = await queue.drain(poster, poster);
+      const { poster, posted } = stubPoster();
+      const result = await queue.drain(poster, poster);
 
-    expect(result).toEqual({ posted: 3, remaining: 0 });
-    expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
-    expect(posted[0].payload).toEqual(heard(0));
-    expect(await queue.count()).toBe(0);
-  });
+      expect(result).toEqual({ posted: 3, remaining: 0 });
+      expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
+      expect(posted[0].payload).toEqual(heard(0));
+      expect(await queue.count()).toBe(0);
+    },
+  );
 
-  it("routes each kind to the right backend (heardText + markKnown + review → cloud)", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue(
-      "heardText",
-      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" },
-      { id: "b", ts: 2 },
-    );
-    await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
-    await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
-    await queue.enqueue("review", rate, { id: "e", ts: 5 });
+  it(
+    "routes each kind to the right backend (heardText + markKnown + review " +
+      "→ cloud)",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+      await queue.enqueue(
+        "heardText",
+        { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" },
+        { id: "b", ts: 2 },
+      );
+      await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
+      await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
+      await queue.enqueue("review", rate, { id: "e", ts: 5 });
 
-    const cloud = stubPoster();
-    const daemon = stubPoster();
-    await queue.drain(cloud.poster, daemon.poster);
+      const cloud = stubPoster();
+      const daemon = stubPoster();
+      await queue.drain(cloud.poster, daemon.poster);
 
-    expect(daemon.posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
-    expect(cloud.posted.map((p) => p.kind).sort()).toEqual([
-      "heardText",
-      "markKnown",
-      "review",
-    ]);
-    // The rate payload arrives intact — the cloud call is what carries the
-    // client-generated UUIDs that make retries idempotent.
-    expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(
-      rate,
-    );
-  });
+      expect(daemon.posted.map((p) => p.kind).sort()).toEqual([
+        "flag",
+        "heard",
+      ]);
+      expect(cloud.posted.map((p) => p.kind).sort()).toEqual([
+        "heardText",
+        "markKnown",
+        "review",
+      ]);
+      // The rate payload arrives intact — the cloud call is what carries the
+      // client-generated UUIDs that make retries idempotent.
+      expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(
+        rate,
+      );
+    },
+  );
 
   it("stops on the first network failure and keeps the failed + later events", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
@@ -298,42 +309,46 @@ describe("engagement sessions route to the cloud", () => {
 });
 
 describe("Netflix import delivery", () => {
-  it("keeps one viewing record atomic, retries stable IDs, and refuses another account", async () => {
-    const { buildImportedSessions } = await import("./netflixImport");
-    const sessions = await buildImportedSessions(
-      { title: "Film", date: "2026-09-01", ordinal: 0, line: 2 },
-      { mediaType: "movie", tmdbId: 1, title: "Film", runtimeMinutes: 51 },
-      {
-        account: "ishaq",
-        profile: "Ishaq",
-        lang: "ja",
-        timeZone: "UTC",
-        now: Date.UTC(2026, 8, 4),
-      },
-    );
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue(
-      "netflixImport",
-      { account: "ishaq", sessions },
-      { id: "record-1" },
-    );
-    const other = { ...stubPoster().poster, token: "dev:leon" };
-    expect((await queue.drain(other, other)).remaining).toBe(1);
-    const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
-    expect((await queue.drain(failed, failed)).remaining).toBe(1);
-    const accepted = stubPoster();
-    expect(
-      await queue.drain({ ...accepted.poster, token: "dev:ishaq" }, other),
-    ).toEqual({ posted: 1, remaining: 0 });
-    expect(accepted.posted).toHaveLength(1);
-    expect(accepted.posted[0].payload).toEqual({ sessions });
-    expect(
-      (accepted.posted[0].payload as EventBatchPayload).actions,
-    ).toBeUndefined();
-    expect(
-      (accepted.posted[0].payload as EventBatchPayload).encounters,
-    ).toBeUndefined();
-  });
+  it(
+    "keeps one viewing record atomic, retries stable IDs, and refuses " +
+      "another account",
+    async () => {
+      const { buildImportedSessions } = await import("./netflixImport");
+      const sessions = await buildImportedSessions(
+        { title: "Film", date: "2026-09-01", ordinal: 0, line: 2 },
+        { mediaType: "movie", tmdbId: 1, title: "Film", runtimeMinutes: 51 },
+        {
+          account: "ishaq",
+          profile: "Ishaq",
+          lang: "ja",
+          timeZone: "UTC",
+          now: Date.UTC(2026, 8, 4),
+        },
+      );
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue(
+        "netflixImport",
+        { account: "ishaq", sessions },
+        { id: "record-1" },
+      );
+      const other = { ...stubPoster().poster, token: "dev:leon" };
+      expect((await queue.drain(other, other)).remaining).toBe(1);
+      const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
+      expect((await queue.drain(failed, failed)).remaining).toBe(1);
+      const accepted = stubPoster();
+      expect(
+        await queue.drain({ ...accepted.poster, token: "dev:ishaq" }, other),
+      ).toEqual({ posted: 1, remaining: 0 });
+      expect(accepted.posted).toHaveLength(1);
+      expect(accepted.posted[0].payload).toEqual({ sessions });
+      expect(
+        (accepted.posted[0].payload as EventBatchPayload).actions,
+      ).toBeUndefined();
+      expect(
+        (accepted.posted[0].payload as EventBatchPayload).encounters,
+      ).toBeUndefined();
+    },
+  );
 });
 
 it("retains another account import without blocking this account's queue", async () => {
@@ -357,34 +372,38 @@ it("retains another account import without blocking this account's queue", async
   expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
 });
 
-it("keeps target feedback attached to its account across retries and account changes", async () => {
-  const store = new MemoryQueueStore();
-  const queue = new OfflineQueue(store);
-  const alice = stubPoster();
-  const bob = stubPoster();
-  Object.assign(alice.poster, { token: "dev:alice" });
-  Object.assign(bob.poster, { token: "dev:bob" });
-  const actions = [
-    {
-      id: "feedback-id",
-      kind: "target_dismissed_known",
-      lang: "es",
-      lemma: "casa",
-      source: "episode:1:S1E1",
-      pos: null,
-      intervalDays: null,
-      occurredAtMs: 1,
-      createdAtMs: 1,
-    },
-  ];
-  await queue.enqueue("targetFeedback", { account: "alice", actions });
-  await queue.drain(bob.poster, bob.poster);
-  expect(bob.posted).toHaveLength(0);
-  expect(await queue.count()).toBe(1);
-  await queue.drain(alice.poster, alice.poster);
-  expect(alice.posted[0].payload).toEqual({ actions });
-  expect(await queue.count()).toBe(0);
-});
+it(
+  "keeps target feedback attached to its account across retries and account " +
+    "changes",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const alice = stubPoster();
+    const bob = stubPoster();
+    Object.assign(alice.poster, { token: "dev:alice" });
+    Object.assign(bob.poster, { token: "dev:bob" });
+    const actions = [
+      {
+        id: "feedback-id",
+        kind: "target_dismissed_known",
+        lang: "es",
+        lemma: "casa",
+        source: "episode:1:S1E1",
+        pos: null,
+        intervalDays: null,
+        occurredAtMs: 1,
+        createdAtMs: 1,
+      },
+    ];
+    await queue.enqueue("targetFeedback", { account: "alice", actions });
+    await queue.drain(bob.poster, bob.poster);
+    expect(bob.posted).toHaveLength(0);
+    expect(await queue.count()).toBe(1);
+    await queue.drain(alice.poster, alice.poster);
+    expect(alice.posted[0].payload).toEqual({ actions });
+    expect(await queue.count()).toBe(0);
+  },
+);
 
 it("overlays only this account's known and show-scoped queued dismissals", async () => {
   const queue = new OfflineQueue(new MemoryQueueStore());

@@ -721,7 +721,10 @@ impl AiState {
         let chat_providers = chat_providers_from_env();
         let deepl_keys = deepl_keys_from_env();
         if chat_providers.is_empty() && deepl_keys.is_empty() {
-            savi_notice!("ai: not configured (no provider keys) — /v2/ai routes answer 501");
+            savi_notice!(
+                "ai: not configured (no provider keys) — /v2/ai routes \
+                 answer 501"
+            );
             return None;
         }
         let mut names: Vec<&str> =
@@ -1298,7 +1301,9 @@ fn run_chat(
                 failure.attempts.push((
                     p.name.clone(),
                     p.model.clone(),
-                    "spent the whole token budget on reasoning and emitted no answer".into(),
+                    "spent the whole token budget on reasoning and emitted no \
+                         answer"
+                        .into(),
                 ));
                 continue;
             }
@@ -1412,7 +1417,8 @@ fn translate_messages(
              correct sense — translate ONLY the target text, not the context.\n\n\
              Context: {ctx}\n\nTarget text: {text}"
         ),
-        None => format!("Translate the following{from} into {target_lang}:\n\n{text}"),
+        None => format!("Translate the following{from} into \
+             {target_lang}:\n\n{text}"),
     };
     vec![
         ChatMessage {
@@ -1541,7 +1547,8 @@ pub async fn chat(
         // many words, because the fix is a model id rather than a retry.
         let code = failure.cause_code();
         let lead = if code == "ai_model_unavailable" {
-            "no configured model is available. This is a configuration fault, not an outage: "
+            "no configured model is available. This is a configuration fault, \
+                 not an outage: "
         } else {
             ""
         };
@@ -1578,7 +1585,15 @@ fn research_body(
         .iter()
         .map(|m| serde_json::json!({"role":m.role,"content":m.content}))
         .collect();
-    messages.insert(0, serde_json::json!({"role":"system","content":"Write a concise research report from the web search results supplied with this request. The report is displayed as plain text: use at most three short paragraphs, with no Markdown tables, headings, formatting markers, or HTML. Start with the answer to the specific question, then supporting evidence and uncertainty. Cite the source of each factual claim and distinguish missing information from disagreement between sources. Do not emit tool calls, search commands, or tool markup. If the results do not establish an answer, explain that uncertainty."}));
+    messages.insert(0, serde_json::json!({"role":"system","content":"Write a \
+         concise research report from the web search results supplied with this \
+         request. The report is displayed as plain text: use at most three \
+         short paragraphs, with no Markdown tables, headings, formatting \
+         markers, or HTML. Start with the answer to the specific question, then \
+         supporting evidence and uncertainty. Cite the source of each factual \
+         claim and distinguish missing information from disagreement between \
+         sources. Do not emit tool calls, search commands, or tool markup. If \
+         the results do not establish an answer, explain that uncertainty."}));
     serde_json::json!({"model":p.model,"max_tokens":2000,
         "plugins":[{"id":"web","engine":"exa","max_results":5}],
         "messages":messages})
@@ -1661,7 +1676,10 @@ pub async fn research(
             .iter()
             .any(|m| !["user", "system"].contains(&m.role.as_str()))
     {
-        return Err(ApiError::bad_request("research requires 1-4 user/system messages totaling at most 60000 bytes"));
+        return Err(ApiError::bad_request(
+            "research requires 1-4 user/system \
+             messages totaling at most 60000 bytes",
+        ));
     }
     let ai = configured(&state)?;
     let provider = ai.chat_providers.iter().find(|p| p.name == "openrouter").cloned()
@@ -2300,7 +2318,8 @@ mod tests {
                 r#"http 429: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing"}}"#)])
                 .cause_code(),
             "ai_credit_exhausted",
-            "OpenAI sends billing exhaustion as a 429 — the body decides, not the status"
+            "OpenAI sends billing exhaustion as a 429 — the body decides, not \
+                 the status"
         );
         assert_eq!(
             failed(&[("anthropic", "claude-sonnet-5",

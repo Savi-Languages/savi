@@ -1,0 +1,160 @@
+// The only thing that matters here is that a split string still SAYS the same
+// thing. These literals are prompts, SQL and log lines; a dropped space in a
+// prompt is a behaviour change no test in the repo would catch.
+//
+// So every case below asserts the rebuilt content, not just the widths.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  literalSpans,
+  piecesFor,
+  splitLine,
+  splitText,
+  verifySplit,
+} from "./split-strings.mjs";
+
+/**
+ * The invariant, stated as strongly as it can be: undoing the join points
+ * must give back the ORIGINAL LINE, byte for byte.
+ *
+ * An earlier version of this file only extracted the quoted segments and
+ * compared their concatenation, which passed happily while the script was
+ * emitting `"its text.""` — a stray closing quote lives outside every
+ * segment, so nothing looking only at segments can see it. Typecheck caught
+ * that in four files; these helpers are what should have.
+ */
+function rustRejoin(lines) {
+  // `\` + newline + the next line's indentation is removed by the compiler.
+  return lines.join("\n").replace(/\\\n\s*/g, "");
+}
+
+function tsRejoin(lines) {
+  // `" +` + newline + indentation + `"` is the concatenation join point.
+  return lines.join("\n").replace(/(["'`]) \+\n\s*\1/g, "");
+}
+
+test("finds a plain literal and its body", () => {
+  const spans = literalSpans('foo("hello world");', "rs");
+  assert.equal(spans.length, 1);
+  assert.equal(spans[0].body, "hello world");
+});
+
+test("will not touch a Rust raw string, which has no escapes", () => {
+  // A backslash in `r"…"` is a backslash, so continuation would corrupt it.
+  assert.deepEqual(literalSpans('let q = r"a b c";', "rs"), []);
+  assert.deepEqual(literalSpans('let q = r#"a "b" c"#;', "rs"), []);
+});
+
+test("will not touch a template literal with interpolation", () => {
+  assert.deepEqual(literalSpans("const s = `a ${x} b`;", "ts"), []);
+});
+
+test("ignores what is inside a line comment", () => {
+  assert.deepEqual(literalSpans('let x = 1; // "not a literal"', "rs"), []);
+});
+
+test("cuts only at spaces, and the pieces rebuild the original", () => {
+  const body = "alpha beta gamma delta";
+  const pieces = piecesFor(body, () => 12);
+  assert.ok(verifySplit(body, pieces));
+  assert.deepEqual(pieces, ["alpha beta ", "gamma delta"]);
+});
+
+test("refuses a body with no space to cut at", () => {
+  assert.equal(
+    piecesFor("x".repeat(200), () => 20),
+    null,
+  );
+});
+
+test("Rust: the continued literal still says the same thing", () => {
+  const line = `    eprintln!("savi: ${"word ".repeat(18)}done");`;
+  const out = splitLine(line, "rs", 80);
+  assert.ok(out.length > 1);
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(rustRejoin(out), line);
+});
+
+test("Rust: the space lands BEFORE the backslash, never after", () => {
+  // The whole correctness argument. `"a \` + `b"` is "a b"; `"a\` + ` b"` is
+  // "ab", because the continuation eats the next line's leading whitespace.
+  const line = `    foo("${"ab ".repeat(30)}end");`;
+  for (const l of splitLine(line, "rs", 80).slice(0, -1)) {
+    assert.ok(
+      l.endsWith(" \\"),
+      `continuation must end "space backslash": ${l}`,
+    );
+  }
+});
+
+test("TS: the concatenation still says the same thing", () => {
+  const body = `a long message ${"that goes on ".repeat(6)}and stops`;
+  const line = `  const msg = "${body}";`;
+  const out = splitLine(line, "ts", 80);
+  assert.ok(out.length > 1);
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(tsRejoin(out), line);
+});
+
+test("TS: keeps a single-quoted literal single-quoted", () => {
+  // Re-quoting with `"` broke a CSS selector and an HTML fixture, both of
+  // which hold double quotes of their own. Four files, caught by typecheck.
+  const line =
+    '  const sel = \'input, [role="textbox"], ' +
+    '[contenteditable]:not([contenteditable="false"]), select, textarea\';';
+  const out = splitLine(line, "ts", 80);
+  assert.ok(out.length > 1);
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(tsRejoin(out), line);
+});
+
+test("TS: leaves an import specifier alone, since it cannot be split", () => {
+  const line = `import X from "../../../${"a/".repeat(40)}mod";`;
+  assert.equal(splitLine(line, "ts", 80), null);
+});
+
+test("TS: leaves a JSX attribute alone rather than emit invalid syntax", () => {
+  // `className="a " + "b"` is not valid JSX; it needs braces, and adding them
+  // is a judgement this script does not make.
+  const line = `      <div className="${"klass ".repeat(20)}end">`;
+  assert.equal(splitLine(line, "ts", 80), null);
+});
+
+test("leaves a line that is already short enough", () => {
+  assert.equal(splitLine('foo("hi");', "rs", 80), null);
+});
+
+test("refuses when splitting cannot get the line under the limit", () => {
+  // The prefix alone is over: there is nothing a literal split can do.
+  const line = `${" ".repeat(78)}foo("a b c");`;
+  assert.equal(splitLine(line, "rs", 80), null);
+});
+
+test("reports what it refused, so nothing is silently skipped", () => {
+  const text = [`let x = r"${"y".repeat(90)}";`, 'let y = "ok";'].join("\n");
+  const res = splitText(text, "rs", 80);
+  assert.equal(res.split, 0);
+  assert.deepEqual(
+    res.refused.map((r) => r.line),
+    [1],
+  );
+});
+
+test("a whole file round-trips every literal it touched", () => {
+  const long =
+    "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod";
+  const text = [
+    `    eprintln!("one ${long}");`,
+    "    let k = 1;",
+    `    eprintln!("two ${long}");`,
+  ].join("\n");
+  const res = splitText(text, "rs", 80);
+  assert.equal(res.split, 2);
+  for (const l of res.text.split("\n")) assert.ok(l.length <= 80);
+  // Both literals survive intact.
+  const joined = res.text.replace(/\\\n\s*/g, "");
+  assert.ok(joined.includes(`"one ${long}"`));
+  assert.ok(joined.includes(`"two ${long}"`));
+});

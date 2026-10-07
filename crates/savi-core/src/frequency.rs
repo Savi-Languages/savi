@@ -131,7 +131,11 @@ mod tests {
             let ordinary_rank = rank(lang, ordinary).unwrap_or_else(|| {
                 panic!("`{ordinary}` must be in the {lang} top 20k")
             });
-            assert!(top_rank < ordinary_rank, "{lang}: {top} ({top_rank}) should outrank {ordinary} ({ordinary_rank})");
+            assert!(
+                top_rank < ordinary_rank,
+                "{lang}: {top} ({top_rank}) \
+                 should outrank {ordinary} ({ordinary_rank})"
+            );
             assert!(
                 top_rank < 20,
                 "{lang}: {top} should be in the top 20, was {top_rank}"

@@ -103,9 +103,26 @@ export function buildOrchestratorPrompt(
     // Observed: María asked "¿La llave de qué?", the player answered her, and
     // the orchestrator sent the answer to Don Carlos. The orchestrator is told
     // each turn who spoke last and whether they asked something.
-    `A reply goes to whoever the player is answering. By default that is the last character who spoke to them — above all if that character asked them something — unless the player names someone else or the words are plainly for someone else. Others may add a line after, but the person addressed answers first.`,
-    `You keep track of WHERE people are. Only the characters with the player hear what is said and can answer. When the player moves — up a floor, into another room, out to the street — say who goes with them and who stays; anyone who stays cannot hear the next exchange or speak in it until the story brings them back together, and when it does, say so. "present" is the list of characters with the player AFTER this turn.`,
-    `People can arrive, and HOW you bring them on decides whether they can ever speak. Someone you only describe is scenery: the player can watch them and will never hear a word from them, because only the characters listed above have a voice. So anyone the scene genuinely brings on — the player is sent to another window, a neighbour comes out, the technician finally turns up — goes in "enter" with a full sheet, and from that moment they are a real person who can answer. This is for someone the story actually produces; most turns bring nobody on.`,
+    `A reply goes to whoever the player is answering. By default that is the ` +
+      `last character who spoke to them — above all if that character asked ` +
+      `them something — unless the player names someone else or the words ` +
+      `are plainly for someone else. Others may add a line after, but the ` +
+      `person addressed answers first.`,
+    `You keep track of WHERE people are. Only the characters with the player ` +
+      `hear what is said and can answer. When the player moves — up a floor, ` +
+      `into another room, out to the street — say who goes with them and who ` +
+      `stays; anyone who stays cannot hear the next exchange or speak in it ` +
+      `until the story brings them back together, and when it does, say so. ` +
+      `"present" is the list of characters with the player AFTER this turn.`,
+    `People can arrive, and HOW you bring them on decides whether they can ` +
+      `ever speak. Someone you only describe is scenery: the player can ` +
+      `watch them and will never hear a word from them, because only the ` +
+      `characters listed above have a voice. So anyone the scene genuinely ` +
+      `brings on — the player is sent to another window, a neighbour comes ` +
+      `out, the technician finally turns up — goes in "enter" with a full ` +
+      `sheet, and from that moment they are a real person who can answer. ` +
+      `This is for someone the story actually produces; most turns bring ` +
+      `nobody on.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
     SECOND_PERSON_RULE,
@@ -113,7 +130,10 @@ export function buildOrchestratorPrompt(
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
     // Answers "is a private action considered?" — it is, here.
-    `Some acts are addressed to nobody: checking their own passport, reading a sign, counting their change. Those need NO speakers. Say what they find, leave "speakers" empty, and do not have someone comment on it — a person looking in their own bag is not being watched.`,
+    `Some acts are addressed to nobody: checking their own passport, reading ` +
+      `a sign, counting their change. Those need NO speakers. Say what they ` +
+      `find, leave "speakers" empty, and do not have someone comment on it — ` +
+      `a person looking in their own bag is not being watched.`,
     JSON_ONLY_RULE,
   );
 
@@ -142,8 +162,15 @@ When someone who was ELSEWHERE is with the player again, add "meanwhile": {"<the
   // in the system message it made the stable prefix alternate between two
   // texts, and a cache keyed on the prefix missed every time it flipped.
   const thisTurn = acted
-    ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS WHAT THEY DID: did it work, what did they find, what changed. They cannot see the world except through you, so returning nothing — or describing something else that happened instead — leaves them with no idea whether their own action landed. One short sentence, about their act.`
-    : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it. Leave "narration" empty when there is nothing the world needs to do.`;
+    ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS ` +
+      `WHAT THEY DID: did it work, what did they find, what changed. They ` +
+      `cannot see the world except through you, so returning nothing — or ` +
+      `describing something else that happened instead — leaves them with no ` +
+      `idea whether their own action landed. One short sentence, about their ` +
+      `act.`
+    : `The player SPOKE. Narration is at most one short sentence and often ` +
+      `none at all — the reply IS the beat, and narration would only pad it. ` +
+      `Leave "narration" empty when there is nothing the world needs to do.`;
 
   // The scene header is stable for the life of a brief — it changes only on
   // an extension or an arrival, both rare — so it belongs with the rules in
@@ -243,7 +270,13 @@ export function withOrchestratorNudge(req: LlmRequest): LlmRequest {
       ...req.messages,
       {
         role: "user",
-        content: `You returned no narration and no speakers, which leaves the player with no idea whether anything happened. Answer again. If they acted alone — checking their own bag, reading a sign, looking at a document — that is fine and needs no character: leave "speakers" empty and say in one short sentence what they find or what changes. Same JSON shape.`,
+        content:
+          `You returned no narration and no speakers, which leaves ` +
+          `the player with no idea whether anything happened. Answer again. ` +
+          `If they acted alone — checking their own bag, reading a sign, ` +
+          `looking at a document — that is fine and needs no character: ` +
+          `leave "speakers" empty and say in one short sentence what they ` +
+          `find or what changes. Same JSON shape.`,
       },
     ],
   };

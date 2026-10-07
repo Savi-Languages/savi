@@ -1134,7 +1134,10 @@ async fn fetch_subtitles(
                 };
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
-                    format!("no subtitles on OpenSubtitles for this {noun}. Upload a file instead"),
+                    format!(
+                        "no subtitles on OpenSubtitles for this {noun}. \
+                         Upload a file instead"
+                    ),
                 ));
             }
             Err(FetchError::Quota) => {
@@ -1215,7 +1218,8 @@ pub async fn post_parse_subtitles(
     })?;
     if lines.is_empty() {
         return Err(ApiError::bad_request(
-            "subtitle file held no usable cues: expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
+            "subtitle file held no usable cues: expected SRT, WebVTT or \
+                 TTML/DFXP (Netflix .xml)",
         ));
     }
     // Cache AFTER validation so only files that actually parse are ever
@@ -1673,7 +1677,8 @@ pub async fn post_simulate(
     // server log alone (a field report of "hung then 500" cost a diagnosis
     // round trip without this).
     savi_info!(
-        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, gained {}",
+        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — \
+             seeded {}, gained {}",
         body.episodes.len(),
         put_started.elapsed().as_millis(),
         outcome.seeded,

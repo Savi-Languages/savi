@@ -3509,7 +3509,8 @@ mod tests {
         );
         assert!(
             (flick - history).abs() < 1e-9,
-            "a sub-threshold hover and dwell-less history must be treated identically: {flick} vs {history}"
+            "a sub-threshold hover and dwell-less history must be treated \
+                 identically: {flick} vs {history}"
         );
     }
 
@@ -3539,7 +3540,8 @@ mod tests {
         let hovered = stability_after(Some("episode:e1"));
         assert!(
             tapped < hovered,
-            "a scene tap ({tapped:.3}) must lapse where a dwell-less hover ({hovered:.3}) does not"
+            "a scene tap ({tapped:.3}) must lapse where a dwell-less hover \
+                 ({hovered:.3}) does not"
         );
     }
 
@@ -3926,7 +3928,8 @@ mod tests {
         for card in &session {
             assert!(
                 card.comprehension_gain >= floor,
-                "{} was selected at gain {} but the cut is {boundary} (band floor {floor})",
+                "{} was selected at gain {} but the cut is {boundary} (band \
+                     floor {floor})",
                 card.lemma,
                 card.comprehension_gain
             );
@@ -4289,7 +4292,8 @@ mod tests {
                 .expect("weekly exposure matures eventually");
         assert!(
             weekly * 3 < daily,
-            "spaced exposure must be dramatically cheaper: {weekly} weekly vs {daily} daily"
+            "spaced exposure must be dramatically cheaper: {weekly} weekly vs \
+                 {daily} daily"
         );
     }
 
@@ -4328,7 +4332,11 @@ mod tests {
             &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
         let shown = cards.senses.values().next().expect("a sense").difficulty;
 
-        assert!(hovered > shown, "hovering ({hovered:.2}) must raise difficulty above passive ({shown:.2})");
+        assert!(
+            hovered > shown,
+            "hovering ({hovered:.2}) must raise difficulty \
+             above passive ({shown:.2})"
+        );
     }
 
     #[test]
@@ -4890,7 +4898,8 @@ mod tests {
         let drift = (many - one).abs() / one;
         assert!(
             drift < 0.01,
-            "three extra same-session grades moved stability {one} → {many} ({:.2}%)",
+            "three extra same-session grades moved stability {one} → {many} \
+                 ({:.2}%)",
             drift * 100.0
         );
     }
@@ -5473,7 +5482,8 @@ mod tests {
 
         assert_eq!(
             with_prompt[0].predicted_r, without[0].predicted_r,
-            "a card's own prompt audio must not change the prediction for that rating"
+            "a card's own prompt audio must not change the prediction for that \
+                 rating"
         );
         // And sanity: the prediction is a real decayed one, not ~1.0.
         let r = with_prompt[0].predicted_r.unwrap();
@@ -5516,8 +5526,10 @@ mod tests {
         .1;
 
         assert!(
-            with_replay[0].elapsed_days.unwrap() < without[0].elapsed_days.unwrap(),
-            "the day-5 playback should still have moved the anchor: {:?} vs {:?}",
+            with_replay[0].elapsed_days.unwrap()
+                < without[0].elapsed_days.unwrap(),
+            "the day-5 playback should still have moved the anchor: {:?} vs \
+                 {:?}",
             with_replay[0].elapsed_days,
             without[0].elapsed_days
         );
@@ -6320,7 +6332,8 @@ mod bucket_entry_tests {
         assert_eq!(
             standings["gato"].entered_at_ms,
             Some(at),
-            "it re-entered the box when it lapsed, not when it was last met on day 21"
+            "it re-entered the box when it lapsed, not when it was last met on \
+                 day 21"
         );
     }
 
@@ -6465,7 +6478,8 @@ mod bucket_entry_tests {
         );
         assert_ne!(
             delta["saber"].bucket_since_ms, full["saber"].bucket_since_ms,
-            "if this ever passes, actions no longer need the delta path's ordering guard"
+            "if this ever passes, actions no longer need the delta path's \
+                 ordering guard"
         );
     }
 

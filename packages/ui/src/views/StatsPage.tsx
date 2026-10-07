@@ -35,7 +35,8 @@ export default function StatsPage({ tab, browse }: Props) {
               }
               aria-current={tab === id ? "true" : undefined}
               className={
-                "-mb-px min-h-11 border-b-2 px-4 text-[15px] capitalize transition-colors " +
+                "-mb-px min-h-11 border-b-2 px-4 text-[15px] capitalize " +
+                "transition-colors " +
                 (tab === id
                   ? "border-accent text-accent"
                   : "border-transparent text-muted hover:text-text")

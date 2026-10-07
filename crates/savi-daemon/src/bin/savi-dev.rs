@@ -57,7 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
     println!("savi dev daemon");
     println!("  library : {}", library_dir.display());
-    println!("  url     : http://localhost:{port}  (LAN: http://<this-mac>.local:{port})");
+    println!(
+        "  url     : http://localhost:{port}  (LAN: \
+         http://<this-mac>.local:{port})"
+    );
     println!("  token   : {token}");
     println!(
         "  cloud   : {cloud_url}  (AI proxy; set SAVI_CLOUD_URL to override)"
@@ -65,7 +68,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(dir) = &static_dir {
         println!("  player  : serving {}", dir.display());
     } else {
-        println!("  player  : not served (pass a static dir, e.g. packages/player/dist)");
+        println!(
+            "  player  : not served (pass a static dir, e.g. \
+             packages/player/dist)"
+        );
     }
     println!(
         "  anki    : POST /v2/anki/import (Anki + AnkiConnect must be running)"

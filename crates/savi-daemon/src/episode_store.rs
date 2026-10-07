@@ -1453,7 +1453,8 @@ mod tests {
         assert_eq!(
             rebuild_deliverable(&store, &lib).unwrap().total_lines,
             2,
-            "first-take priority must not hide later audio behind recorded silence"
+            "first-take priority must not hide later audio behind recorded \
+                 silence"
         );
     }
 
@@ -1662,7 +1663,10 @@ mod tests {
     #[test]
     fn a_rebuild_leaves_no_scratch_wav_behind() {
         if !ffmpeg_available() {
-            eprintln!("skipping a_rebuild_leaves_no_scratch_wav_behind: ffmpeg not on PATH");
+            eprintln!(
+                "skipping a_rebuild_leaves_no_scratch_wav_behind: ffmpeg \
+                 not on PATH"
+            );
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

@@ -983,7 +983,8 @@ function RunningStep({
                   ? `All ${total} episodes use subtitles you uploaded.`
                   : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
             {isTv
-              ? "Wrong file? Replace it above — Savi remembers the last one you gave it."
+              ? "Wrong file? Replace it above — Savi remembers the last one " +
+                "you gave it."
               : "Wrong file? Replace it above."}
           </span>
           <button

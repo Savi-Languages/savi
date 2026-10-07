@@ -62,7 +62,8 @@ export default function ReviewTargetPicker({
       .catch(() => {
         if (current)
           setMessage(
-            "Word suggestions are unavailable. You can still enter an expression from the subtitle.",
+            "Word suggestions are unavailable. You can still enter an " +
+              "expression from the subtitle.",
           );
       });
     return () => {

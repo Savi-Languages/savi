@@ -92,7 +92,8 @@ export default function ReviewPromptEditor({
         setStatus("sent");
         setDirty(false);
         setMessage(
-          "Explanation updated. Preferences and the exact prompt are saved with this card on this device.",
+          "Explanation updated. Preferences and the exact prompt are saved " +
+            "with this card on this device.",
         );
       }
     } catch (e) {
@@ -239,10 +240,13 @@ export default function ReviewPromptEditor({
             </summary>
             <p className="my-2 text-muted">
               {dirty
-                ? "Preferences changed. Update the preview to see the new full prompt."
+                ? "Preferences changed. Update the preview to see the new " +
+                  "full prompt."
                 : status === "sent"
                   ? "Exact user-message prompt used for this explanation."
-                  : "Prepared prompt for the next generation. Older explanations may not have their original prompt recorded."}
+                  : "Prepared prompt for the next generation. Older " +
+                    "explanations may not have their original prompt " +
+                    "recorded."}
             </p>
             <p className="mb-2 text-xs text-muted">
               Episode context is an AI summary of the saved subtitle transcript,

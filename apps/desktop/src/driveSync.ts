@@ -344,7 +344,9 @@ export async function driveSyncCycle(
     if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
       return {
         ...empty,
-        note: "vault folder is in the Trash — restore it or choose a new folder",
+        note:
+          "vault folder is in the Trash — restore it or choose a new " +
+          "folder",
       };
     }
   } catch (e) {
@@ -773,7 +775,9 @@ export function startDriveSyncLoop(
     // place. Say which it is: "toggle is OFF" pointed a night's debugging at
     // a checkbox when the row simply hadn't loaded yet.
     if (isAudioSyncLoadFailed())
-      return "idle: settings load FAILED — cloud unreachable, sync defaults off";
+      return (
+        "idle: settings load FAILED — cloud unreachable, sync defaults " + "off"
+      );
     if (!isAudioSyncLoaded())
       return "idle: settings still loading from the cloud";
     const cfg = deps.settings();

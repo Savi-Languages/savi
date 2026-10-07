@@ -190,7 +190,9 @@ describe("the gesture's shape", () => {
     const found = problems(
       reply({
         say: "",
-        did: "María asks you to hand over any form of identification and the required documents for the procedure",
+        did:
+          "María asks you to hand over any form of identification and the " +
+          "required documents for the procedure",
       }),
       MARIA,
     ).map((p) => p.code);
@@ -209,25 +211,29 @@ describe("the gesture's shape", () => {
     }
   });
 
-  it("reads its own name anywhere in the gesture as a fault, and tells the two apart", () => {
-    // This used to assert that "hands the form to María" was fine for María —
-    // "a body doing something TO somebody". But the somebody is herself.
-    // Observed live: Martín's spawn wrote "reaches toward Martín's shoulder"
-    // and answered as the neighbour. A name in object position is not
-    // narration; it is somebody else's gesture.
-    expect(ownName("hands the form to María", "María")).toBe("mention");
-    expect(ownName("reaches toward Martín's shoulder", "Martín")).toBe(
-      "mention",
-    );
-    expect(ownName("María hands the form over", "María")).toBe("subject");
-    // Punctuation and case do not hide it.
-    expect(ownName("María, still typing, nods", "María")).toBe("subject");
-    expect(ownName("maría nods", "María")).toBe("subject");
-    // Somebody else's name is fine, and so is a name inside a longer word.
-    expect(ownName("hands the form to Rosa", "María")).toBeNull();
-    expect(ownName("waves at Mariana", "Ana")).toBeNull();
-    expect(namesOwnActor("María nods", "María")).toBe(true);
-  });
+  it(
+    "reads its own name anywhere in the gesture as a fault, and tells the " +
+      "two apart",
+    () => {
+      // This used to assert that "hands the form to María" was fine for María —
+      // "a body doing something TO somebody". But the somebody is herself.
+      // Observed live: Martín's spawn wrote "reaches toward Martín's shoulder"
+      // and answered as the neighbour. A name in object position is not
+      // narration; it is somebody else's gesture.
+      expect(ownName("hands the form to María", "María")).toBe("mention");
+      expect(ownName("reaches toward Martín's shoulder", "Martín")).toBe(
+        "mention",
+      );
+      expect(ownName("María hands the form over", "María")).toBe("subject");
+      // Punctuation and case do not hide it.
+      expect(ownName("María, still typing, nods", "María")).toBe("subject");
+      expect(ownName("maría nods", "María")).toBe("subject");
+      // Somebody else's name is fine, and so is a name inside a longer word.
+      expect(ownName("hands the form to Rosa", "María")).toBeNull();
+      expect(ownName("waves at Mariana", "Ana")).toBeNull();
+      expect(namesOwnActor("María nods", "María")).toBe(true);
+    },
+  );
 
   it("strips the name, leaving the verb phrase that was inside the sentence", () => {
     const out = repair(
@@ -323,7 +329,9 @@ describe("repair", () => {
     const out = repair(
       reply({
         say: "Póngalo en su bolso.",
-        did: "furrows his brow, points to the boarding gate sign, and repeats the instruction more slowly",
+        did:
+          "furrows his brow, points to the boarding gate sign, and " +
+          "repeats the instruction more slowly",
       }),
     );
     expect(out.did).toBe("furrows his brow, points to the boarding gate sign");

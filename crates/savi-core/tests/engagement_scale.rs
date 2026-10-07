@@ -82,7 +82,8 @@ fn engagement_fold_cost_by_session_count() {
         let elapsed = started.elapsed();
 
         println!(
-            "  {count:>8}   {days:>4}d   {bucket_count:>10}   {:>8.2?}   {:>7.2?}",
+            "  {count:>8}   {days:>4}d   {bucket_count:>10}   {:>8.2?}   \
+                 {:>7.2?}",
             elapsed,
             elapsed / count as u32
         );

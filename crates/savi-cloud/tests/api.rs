@@ -2465,7 +2465,8 @@ async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
             "/v2/gloss",
             serde_json::json!({
                 "lang": "ko", "glossLang": "en",
-                "line": "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, cada vez más.",
+                "line": "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, \
+                     cada vez más.",
                 "words": ["sé", "pasa", "siento", "aleja", "cada", "vez", "más"],
             }),
         ),
@@ -2834,7 +2835,8 @@ async fn the_overview_counts_distinct_words_reviewed_since_the_clients_midnight(
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(
         body["reviewedSince"], 2,
-        "two distinct words today; the re-shown lapse counts once and yesterday is excluded: {body}"
+        "two distinct words today; the re-shown lapse counts once and yesterday \
+             is excluded: {body}"
     );
 
     // No instant, no claim — absent rather than 0, which would read as "you
@@ -2908,7 +2910,8 @@ async fn the_overview_counts_words_the_learner_produced_in_a_scene() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(
         body["reviewedSince"], 3,
-        "quiero + facturar + maleta; the NPC's own word is not the learner's work: {body}"
+        "quiero + facturar + maleta; the NPC's own word is not the learner's \
+             work: {body}"
     );
 }
 
@@ -3037,7 +3040,8 @@ async fn ingesting_new_evidence_refolds_but_a_replay_does_not() {
     assert_eq!(
         state.deck_cache.builds("leon", "es"),
         baseline,
-        "a replayed batch stores no rows and must not invalidate (after_first={after_first})"
+        "a replayed batch stores no rows and must not invalidate \
+             (after_first={after_first})"
     );
 }
 
@@ -3060,7 +3064,8 @@ async fn the_projection_cache_is_per_user() {
         .header(header::AUTHORIZATION, "Bearer dev:khalifa")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no sabía nada.","words":["sabía"]})
+            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no sabía \
+                 nada.","words":["sabía"]})
                 .to_string(),
         ))
         .unwrap();
@@ -3069,7 +3074,8 @@ async fn the_projection_cache_is_per_user() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert!(
         body["words"][0]["skip"].is_null(),
-        "leon's marked-known word must not leak into khalifa's decisions: {body}"
+        "leon's marked-known word must not leak into khalifa's decisions: \
+             {body}"
     );
 }
 
@@ -3096,7 +3102,8 @@ async fn new_events_fold_onto_the_existing_deck_instead_of_replaying() {
     assert_eq!(
         state.deck_cache.full_folds("leon", "es"),
         full_after_prime,
-        "in-order batches must take the delta path, never a whole-history replay"
+        "in-order batches must take the delta path, never a whole-history \
+             replay"
     );
     assert!(
         state.deck_cache.builds("leon", "es") > 1,
@@ -3153,7 +3160,8 @@ async fn a_backdated_event_forces_a_rebuild_and_matches_an_uncached_fold() {
     );
     assert!(
         (a - b).abs() < 1e-9,
-        "a rebuilt deck must equal one folded from scratch\ncached:   {cached}\nuncached: {uncached}"
+        "a rebuilt deck must equal one folded from scratch\ncached:   \
+             {cached}\nuncached: {uncached}"
     );
 }
 
@@ -3212,7 +3220,8 @@ async fn a_cold_start_restores_the_fold_instead_of_replaying_the_log() {
     assert_eq!(status, StatusCode::OK, "body: {cold_body}");
     assert_eq!(
         cold_body["words"][0]["skip"], warm_body["words"][0]["skip"],
-        "a restored fold must decide identically\nwarm: {warm_body}\ncold: {cold_body}"
+        "a restored fold must decide identically\nwarm: {warm_body}\ncold: \
+             {cold_body}"
     );
     assert_eq!(
         cold.1.deck_cache.full_folds("leon", "es"),
@@ -3501,7 +3510,8 @@ async fn an_abandoned_request_still_publishes_its_fold() {
 
     assert!(
         state.deck_cache.get_stale("leon", "es").is_none(),
-        "the abort must land mid-fold — if the fold already finished this proves nothing"
+        "the abort must land mid-fold — if the fold already finished this \
+             proves nothing"
     );
 
     let mut warmed = false;
@@ -3533,7 +3543,8 @@ async fn a_panicking_fold_surfaces_as_an_error_instead_of_hanging() {
     assert_eq!(
         status,
         StatusCode::INTERNAL_SERVER_ERROR,
-        "a panicking fold must answer 500, not hang or resolve to a bogus projection"
+        "a panicking fold must answer 500, not hang or resolve to a bogus \
+             projection"
     );
 }
 
@@ -3659,7 +3670,8 @@ async fn a_lines_words_are_translated_concurrently() {
             "/v2/gloss",
             serde_json::json!({
                 "lang": "fr", "glossLang": "en",
-                "line": "Je ne sais pas ce qui se passe aujourd hui en ville maison livre route matin.",
+                "line": "Je ne sais pas ce qui se passe aujourd hui en ville \
+                     maison livre route matin.",
                 "words": words,
             }),
         ),

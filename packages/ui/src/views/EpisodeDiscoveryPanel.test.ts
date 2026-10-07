@@ -41,46 +41,52 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
-it("shows a pending indicator then ranked results without rerunning on rerenders", async () => {
-  let finish!: (r: unknown) => void;
-  mocks.status.mockResolvedValue(allowance);
-  mocks.scan.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-  const onAdded = vi.fn();
-  const view = render(
-    createElement(EpisodeDiscoveryPanel, {
-      episodes: [episode],
-      items: [],
-      onAdded,
-    }),
-  );
-  await screen.findByText(/AI is comparing/);
-  finish({
-    status: "complete",
-    added: 1,
-    summary: "One useful word.",
-    picks: [
-      {
-        id: "one",
-        rank: 1,
-        focus: "準備",
-        reason: "Useful for planning.",
-        frequency: [],
-      },
-    ],
-  });
-  await screen.findByText("1 extra item saved");
-  expect(onAdded).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByText("See ranked picks and frequency evidence"));
-  expect(screen.getByText("1. 準備")).toBeTruthy();
-  view.rerender(
-    createElement(EpisodeDiscoveryPanel, {
-      episodes: [episode],
-      items: [],
-      onAdded,
-    }),
-  );
-  expect(mocks.scan).toHaveBeenCalledOnce();
-});
+it(
+  "shows a pending indicator then ranked results without rerunning on " +
+    "rerenders",
+  async () => {
+    let finish!: (r: unknown) => void;
+    mocks.status.mockResolvedValue(allowance);
+    mocks.scan.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const onAdded = vi.fn();
+    const view = render(
+      createElement(EpisodeDiscoveryPanel, {
+        episodes: [episode],
+        items: [],
+        onAdded,
+      }),
+    );
+    await screen.findByText(/AI is comparing/);
+    finish({
+      status: "complete",
+      added: 1,
+      summary: "One useful word.",
+      picks: [
+        {
+          id: "one",
+          rank: 1,
+          focus: "準備",
+          reason: "Useful for planning.",
+          frequency: [],
+        },
+      ],
+    });
+    await screen.findByText("1 extra item saved");
+    expect(onAdded).toHaveBeenCalledOnce();
+    fireEvent.click(
+      screen.getByText("See ranked picks and frequency evidence"),
+    );
+    expect(screen.getByText("1. 準備")).toBeTruthy();
+    view.rerender(
+      createElement(EpisodeDiscoveryPanel, {
+        episodes: [episode],
+        items: [],
+        onAdded,
+      }),
+    );
+    expect(mocks.scan).toHaveBeenCalledOnce();
+  },
+);
 it("does not analyze before opting in; a failure shows retry without looping", async () => {
   mocks.status.mockResolvedValue({ ...allowance, enabled: false });
   mocks.put.mockImplementation(async () => {

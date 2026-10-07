@@ -100,7 +100,10 @@ async fn main() -> anyhow::Result<()> {
     let registry = AnalyzerRegistry::new();
     let analyzer = registry.get(&lang);
     if analyzer.is_none() {
-        anyhow::bail!("no analyzer for lang={lang}; cannot lemmatize the encounter stream");
+        anyhow::bail!(
+            "no analyzer for lang={lang}; cannot lemmatize the \
+             encounter stream"
+        );
     }
     println!("preparing dataset (lemmatizing once) …");
     let dataset = Dataset::prepare(
@@ -125,7 +128,10 @@ async fn main() -> anyhow::Result<()> {
 
     if write {
         if !report.adopt {
-            println!("\n--write ignored: no fit cleared the gates, so there is nothing to apply.");
+            println!(
+                "\n--write ignored: no fit cleared the gates, so there is \
+                 nothing to apply."
+            );
         } else {
             let path = concat!(
                 env!("CARGO_MANIFEST_DIR"),

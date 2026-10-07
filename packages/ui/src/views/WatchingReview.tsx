@@ -114,7 +114,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           }
         } else if (!background && settingsResult.status === "rejected") {
           setError(
-            "Review preferences could not be refreshed. Your practice queue is still available.",
+            "Review preferences could not be refreshed. Your practice queue " +
+              "is still available.",
           );
           return;
         }
@@ -161,7 +162,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           setRecordedEpisodes(episodes);
           setLibraryWarning(
             warnings.length
-              ? "Some recordings could not be loaded. Episodes with saved review items are still available."
+              ? "Some recordings could not be loaded. Episodes with saved " +
+                  "review items are still available."
               : "",
           );
         }
@@ -169,7 +171,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       .catch(() => {
         if (alive.current)
           setLibraryWarning(
-            "Recordings could not be loaded. Your saved review items are still available.",
+            "Recordings could not be loaded. Your saved review items are " +
+              "still available.",
           );
       });
   }
@@ -277,7 +280,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       if (
         target instanceof Element &&
         target.closest(
-          'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])',
+          'input, textarea, select, [role="textbox"], ' +
+            '[contenteditable]:not([contenteditable="false"])',
         )
       )
         return;
@@ -306,7 +310,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       if (!clip) {
         setAudioState("idle");
         setAudioMessage(
-          "This line has no saved audio on this device. You can still review its text.",
+          "This line has no saved audio on this device. You can still review " +
+            "its text.",
         );
         return;
       }
@@ -426,7 +431,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     } catch {
       if (alive.current && generation === requestGeneration.current)
         setTranslation(
-          "Translation unavailable. Replay the line and explain it in your own words; you can revisit it later.",
+          "Translation unavailable. Replay the line and explain it in your " +
+            "own words; you can revisit it later.",
         );
     } finally {
       setBusy(false);
@@ -514,9 +520,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
   }, [items, lang, recordedEpisodes, now]);
   const secondaryButton =
-    "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm font-medium text-text transition-colors hover:border-accent disabled:opacity-50";
+    "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm " +
+    "font-medium text-text transition-colors hover:border-accent " +
+    "disabled:opacity-50";
   const primaryButton =
-    "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50";
+    "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink " +
+    "transition-opacity hover:opacity-90 disabled:opacity-50";
   return (
     <div className="watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 px-3 py-6 sm:px-8 sm:py-8">
       <header className="flex flex-col gap-4">

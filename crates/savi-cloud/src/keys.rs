@@ -282,7 +282,8 @@ pub async fn post_api_key(
         let seal = state.seal_key.as_ref().ok_or_else(|| {
             ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
-                "provider keys cannot be stored on this deployment (SAVI_KEY_SEAL_SECRET is not configured)",
+                "provider keys cannot be stored on this deployment \
+                     (SAVI_KEY_SEAL_SECRET is not configured)",
             )
         })?;
         seal_value(seal, &user, &body.provider, &id, key)

@@ -603,7 +603,8 @@ mod tests {
             assert_eq!(
                 *prefix,
                 prefix.to_ascii_lowercase(),
-                "{prefix} must be lowercase — the matcher lowercases only its input"
+                "{prefix} must be lowercase — the matcher lowercases only its \
+                     input"
             );
         }
     }

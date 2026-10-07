@@ -80,14 +80,21 @@ async fn main() -> anyhow::Result<()> {
         savi_notice!("auth: Supabase asymmetric JWT verified via JWKS");
         Auth::SupabaseJwks(verifier)
     } else if let Some(secret) = secret {
-        savi_warn!("auth: Supabase HS256 shared secret (legacy — prefer SUPABASE_JWKS_URL)");
+        savi_warn!(
+            "auth: Supabase HS256 shared secret (legacy — prefer \
+             SUPABASE_JWKS_URL)"
+        );
         Auth::Supabase { secret, audience }
     } else if std::env::var("SAVI_ALLOW_DEV_AUTH").as_deref() == Ok("1") {
-        savi_warn!("DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
+        savi_warn!(
+            "DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real \
+             authentication"
+        );
         Auth::Dev
     } else {
         anyhow::bail!(
-            "set SUPABASE_JWKS_URL (preferred) or SUPABASE_JWT_SECRET; or SAVI_ALLOW_DEV_AUTH=1 for local dev only"
+            "set SUPABASE_JWKS_URL (preferred) or SUPABASE_JWT_SECRET; or \
+                 SAVI_ALLOW_DEV_AUTH=1 for local dev only"
         )
     };
 
@@ -168,7 +175,10 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
         .collect();
     let set = values.iter().filter(|v| v.is_some()).count();
     if set == 0 {
-        savi_notice!("drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive routes answer 501");
+        savi_notice!(
+            "drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive \
+             routes answer 501"
+        );
         return Ok(None);
     }
     if set < vars.len() {

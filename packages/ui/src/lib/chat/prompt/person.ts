@@ -124,7 +124,11 @@ function matchCase(from: string, to: string): string {
 /** The prompt rule. Stated as the rewrite, because "address the player
  *  directly" is the kind of instruction a model agrees with and then writes
  *  "the player must" anyway. */
-export const SECOND_PERSON_RULE = `Write to the learner as "you", never "the player" and never their name. "You need to renew your card", not "The player needs to renew their card". They are IN this situation, not reading about someone who is.`;
+export const SECOND_PERSON_RULE =
+  `Write to the learner as "you", never "the ` +
+  `player" and never their name. "You need to renew your card", not "The ` +
+  `player needs to renew their card". They are IN this situation, not ` +
+  `reading about someone who is.`;
 
 /** The rule for what language the scaffolding is written in.
  *

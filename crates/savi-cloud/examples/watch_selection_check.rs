@@ -96,7 +96,8 @@ fn main() -> anyhow::Result<()> {
             accepted && observed == expected
         };
         println!(
-            "{name}: {observed}/{category}, valid={accepted}, expected={expected}, pass={pass}"
+            "{name}: {observed}/{category}, valid={accepted}, \
+                 expected={expected}, pass={pass}"
         );
         results.push(json!({"case":name,"line":line,"model":reply["model"],"expected":expected,"pass":pass,"pick":pick,"validationError":verdict.err()}));
     }

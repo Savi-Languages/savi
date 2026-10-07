@@ -83,13 +83,17 @@ it("reads Anki locally and uploads only the compact snapshot", async () => {
   });
 });
 
-it("does not read or upload Anki until the learner enables the complete baseline", async () => {
-  mocks.getSettings.mockResolvedValue({ settings: {} });
-  await refreshAnkiKnowledge("ja", { force: true });
-  expect(mocks.daemonFetch).not.toHaveBeenCalled();
-  expect(mocks.cloudFetch).not.toHaveBeenCalled();
-  expect(getAnkiKnowledgeStatus()).toMatchObject({ state: "idle" });
-});
+it(
+  "does not read or upload Anki until the learner enables the complete " +
+    "baseline",
+  async () => {
+    mocks.getSettings.mockResolvedValue({ settings: {} });
+    await refreshAnkiKnowledge("ja", { force: true });
+    expect(mocks.daemonFetch).not.toHaveBeenCalled();
+    expect(mocks.cloudFetch).not.toHaveBeenCalled();
+    expect(getAnkiKnowledgeStatus()).toMatchObject({ state: "idle" });
+  },
+);
 
 it("keeps the cloud snapshot visible when Anki is unavailable", async () => {
   mocks.cloudFetch.mockResolvedValue(

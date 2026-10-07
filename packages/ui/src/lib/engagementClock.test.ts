@@ -213,27 +213,31 @@ describe("EngagementClock", () => {
     expect(flushes[0].engagedMs).toBe(5_000);
   });
 
-  it("keeps counting while paused if the user is interacting, and stops when they go idle", () => {
-    const { c, flushes } = clock();
-    // 10 s paused-but-hovering: interaction stays fresh.
-    run(c, 11, 1_000, (i) =>
-      inputs({ playing: false, lastInteractionAt: i * 1_000 }),
-    );
-    expect(c.openMs).toBe(10_000);
+  it(
+    "keeps counting while paused if the user is interacting, and stops when " +
+      "they go idle",
+    () => {
+      const { c, flushes } = clock();
+      // 10 s paused-but-hovering: interaction stays fresh.
+      run(c, 11, 1_000, (i) =>
+        inputs({ playing: false, lastInteractionAt: i * 1_000 }),
+      );
+      expect(c.openMs).toBe(10_000);
 
-    // Then they walk away. The block closes on the next tick after the idle
-    // window lapses (the clock is sampled, not event-driven) — and note the
-    // 60 s gap is itself discarded as an oversized delta, so walking away
-    // never retroactively credits the time spent away.
-    c.tick(
-      80_000,
-      WALL0 + 80_000,
-      inputs({ playing: false, lastInteractionAt: 10_000 }),
-    );
-    expect(flushes).toHaveLength(1);
-    expect(flushes[0].engagedMs).toBe(10_000);
-    expect(c.openMs).toBe(0);
-  });
+      // Then they walk away. The block closes on the next tick after the idle
+      // window lapses (the clock is sampled, not event-driven) — and note the
+      // 60 s gap is itself discarded as an oversized delta, so walking away
+      // never retroactively credits the time spent away.
+      c.tick(
+        80_000,
+        WALL0 + 80_000,
+        inputs({ playing: false, lastInteractionAt: 10_000 }),
+      );
+      expect(flushes).toHaveLength(1);
+      expect(flushes[0].engagedMs).toBe(10_000);
+      expect(c.openMs).toBe(0);
+    },
+  );
 
   it("splits into two blocks when the user backgrounds a playing video", () => {
     // The headline behaviour: the same video becomes `listen` the moment they

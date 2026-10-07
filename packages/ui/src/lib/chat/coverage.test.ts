@@ -31,17 +31,21 @@ const brief: SceneBrief = {
 const w = (word: string, lemma?: string): GlossWord => ({ word, lemma });
 
 describe("coverage", () => {
-  it("puts the targets first, then the rest of the lexicon, lowercased and deduped", () => {
-    const cov = startCoverage(brief);
-    expect(cov.lexicon).toEqual([
-      "maleta",
-      "facturar",
-      "mostrador",
-      "pasaporte",
-      "vuelo",
-      "puerta",
-    ]);
-  });
+  it(
+    "puts the targets first, then the rest of the lexicon, lowercased and " +
+      "deduped",
+    () => {
+      const cov = startCoverage(brief);
+      expect(cov.lexicon).toEqual([
+        "maleta",
+        "facturar",
+        "mostrador",
+        "pasaporte",
+        "vuelo",
+        "puerta",
+      ]);
+    },
+  );
 
   it("holds no denominator", () => {
     // It had two — six committed words, then a quota — and both were a number

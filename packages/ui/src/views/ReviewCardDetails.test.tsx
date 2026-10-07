@@ -11,16 +11,24 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-it("renders rich Anki markup without scripts, event handlers or external media", () => {
-  const sections = splitCardSections(
-    '<div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby onclick="alert(1)">字<rt>じ</rt></ruby><script>bad()</script><img src="https://tracking.example/a.jpg"><iframe src="https://evil.example"></iframe></div></div>',
-  );
-  const { container } = render(
-    <>{sections.furigana?.map((el, i) => safeCardNode(el, {}, i))}</>,
-  );
-  expect(screen.getByText("じ")).toBeTruthy();
-  expect(container.querySelector("script,iframe,img,[onclick]")).toBeNull();
-});
+it(
+  "renders rich Anki markup without scripts, event handlers or external " +
+    "media",
+  () => {
+    const sections = splitCardSections(
+      '<div class="section"><div class="section-title">読み方</div><div ' +
+        'class="furigana"><ruby ' +
+        'onclick="alert(1)">字<rt>じ</rt></ruby><script>bad()</script><img ' +
+        'src="https://tracking.example/a.jpg"><iframe ' +
+        'src="https://evil.example"></iframe></div></div>',
+    );
+    const { container } = render(
+      <>{sections.furigana?.map((el, i) => safeCardNode(el, {}, i))}</>,
+    );
+    expect(screen.getByText("じ")).toBeTruthy();
+    expect(container.querySelector("script,iframe,img,[onclick]")).toBeNull();
+  },
+);
 it("shows only supplied local screenshots", () => {
   const sections = splitCardSections(
     '<img class="savi-shot" src="savi_frame.jpg" onerror="bad()">',
@@ -57,7 +65,11 @@ it("lets readers choose and persist each card section", () => {
 
 it("shows RTK stories only, including when loading older cached Anki markup", () => {
   const doc = new DOMParser().parseFromString(
-    '<div class="kanji-block"><div class="kanji-story"><span class="kanji-story-src">Mine</span> Personal story</div><div class="kanji-story"><span class="kanji-story-src">RTK</span> Community story</div><div class="kanji-story">Unlabelled legacy story</div></div>',
+    '<div class="kanji-block"><div class="kanji-story"><span ' +
+      'class="kanji-story-src">Mine</span> Personal story</div><div ' +
+      'class="kanji-story"><span class="kanji-story-src">RTK</span> ' +
+      'Community story</div><div class="kanji-story">Unlabelled legacy ' +
+      "story</div></div>",
     "text/html",
   );
   const { container } = render(<>{safeCardNode(doc.body, {}, 0)}</>);

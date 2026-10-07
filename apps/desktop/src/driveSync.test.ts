@@ -284,37 +284,41 @@ describe("driveSyncCycle gates", () => {
 });
 
 describe("driveSyncCycle upload", () => {
-  it("uploads every file (audio last), verifies, then deletes the local episode", async () => {
-    const drive = new FakeDrive();
-    const { fetchFn, calls } = daemonFetch({});
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "uploads every file (audio last), verifies, then deletes the local " +
+      "episode",
+    async () => {
+      const drive = new FakeDrive();
+      const { fetchFn, calls } = daemonFetch({});
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(r.uploaded).toBe(4);
-    expect(r.deleted).toBe(1);
-    expect(r.failed).toBe(0);
+      expect(r.uploaded).toBe(4);
+      expect(r.deleted).toBe(1);
+      expect(r.failed).toBe(0);
 
-    // Upload order: subtitles, recap, sidecar, audio (audio strictly last).
-    expect(drive.created.map((c) => c.name)).toEqual([
-      "Ep1.srt",
-      "Ep1.recap.m4a",
-      "Ep1.sidecar.json",
-      "Ep1.m4a",
-    ]);
-    // Identity + metadata stamped on the audio file.
-    const audio = drive.created.find((c) => c.name === "Ep1.m4a")!;
-    expect(audio.props).toMatchObject({
-      saviV: "1",
-      saviType: "audio",
-      saviCaptureId: "netflix_81",
-      saviEpisodeId: "Show/Ep1",
-      saviLang: "ja",
-      saviDurationMs: "60000",
-      saviLineCount: "5",
-    });
-    // The delete fires only after all uploads.
-    const deleteCall = calls.find((c) => c.method === "DELETE");
-    expect(deleteCall).toBeDefined();
-  });
+      // Upload order: subtitles, recap, sidecar, audio (audio strictly last).
+      expect(drive.created.map((c) => c.name)).toEqual([
+        "Ep1.srt",
+        "Ep1.recap.m4a",
+        "Ep1.sidecar.json",
+        "Ep1.m4a",
+      ]);
+      // Identity + metadata stamped on the audio file.
+      const audio = drive.created.find((c) => c.name === "Ep1.m4a")!;
+      expect(audio.props).toMatchObject({
+        saviV: "1",
+        saviType: "audio",
+        saviCaptureId: "netflix_81",
+        saviEpisodeId: "Show/Ep1",
+        saviLang: "ja",
+        saviDurationMs: "60000",
+        saviLineCount: "5",
+      });
+      // The delete fires only after all uploads.
+      const deleteCall = calls.find((c) => c.method === "DELETE");
+      expect(deleteCall).toBeDefined();
+    },
+  );
 
   it("NEVER deletes on a checksum mismatch, and trashes the bad new file", async () => {
     const drive = new FakeDrive({ corrupt: true });
@@ -327,29 +331,33 @@ describe("driveSyncCycle upload", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
-  it("skips files already in Drive with a matching md5 but still deletes when complete", async () => {
-    // All four already present + matching → nothing re-uploaded, episode
-    // deleted.
-    const existing: DriveFile[] = KINDS.map((kind) => ({
-      id: `remote-${kind}`,
-      name: kind,
-      md5Checksum: md5For(kind),
-      createdTime: "2026-01-01T00:00:00Z",
-      appProperties: {
-        saviV: "1",
-        saviType: kind,
-        saviCaptureId: "netflix_81",
-      },
-    }));
-    const drive = new FakeDrive({ list: existing });
-    const { fetchFn, calls } = daemonFetch({});
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "skips files already in Drive with a matching md5 but still deletes " +
+      "when complete",
+    async () => {
+      // All four already present + matching → nothing re-uploaded, episode
+      // deleted.
+      const existing: DriveFile[] = KINDS.map((kind) => ({
+        id: `remote-${kind}`,
+        name: kind,
+        md5Checksum: md5For(kind),
+        createdTime: "2026-01-01T00:00:00Z",
+        appProperties: {
+          saviV: "1",
+          saviType: kind,
+          saviCaptureId: "netflix_81",
+        },
+      }));
+      const drive = new FakeDrive({ list: existing });
+      const { fetchFn, calls } = daemonFetch({});
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(r.uploaded).toBe(0);
-    expect(drive.created).toHaveLength(0);
-    expect(r.deleted).toBe(1);
-    expect(calls.some((c) => c.method === "DELETE")).toBe(true);
-  });
+      expect(r.uploaded).toBe(0);
+      expect(drive.created).toHaveLength(0);
+      expect(r.deleted).toBe(1);
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+    },
+  );
 
   it("updates (same fileId) when a remote file's md5 differs", async () => {
     const stale: DriveFile[] = [
@@ -468,39 +476,43 @@ describe("driveSyncCycle merge-back", () => {
     "cloud-sidecar": '{"spans":[]}',
   };
 
-  it("imports the differing cloud copy as a take, then uploads the merged build", async () => {
-    const drive = new FakeDrive({ list: cloudFiles(), media });
-    const { fetchFn, calls, importBodies } = daemonFetch({});
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "imports the differing cloud copy as a take, then uploads the merged " +
+      "build",
+    async () => {
+      const drive = new FakeDrive({ list: cloudFiles(), media });
+      const { fetchFn, calls, importBodies } = daemonFetch({});
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    // The import carried the cloud sidecar + audio and its md5 as the dedup
-    // key.
-    expect(importBodies).toHaveLength(1);
-    expect(importBodies[0]).toMatchObject({
-      sourceMd5: "cloud-md5",
-      sidecarJson: '{"spans":[]}',
-    });
-    expect(importBodies[0].createdAtMs).toBe(
-      Date.parse("2026-07-20T00:00:00Z"),
-    );
-    expect(typeof importBodies[0].audioBase64).toBe("string");
+      // The import carried the cloud sidecar + audio and its md5 as the dedup
+      // key.
+      expect(importBodies).toHaveLength(1);
+      expect(importBodies[0]).toMatchObject({
+        sourceMd5: "cloud-md5",
+        sidecarJson: '{"spans":[]}',
+      });
+      expect(importBodies[0].createdAtMs).toBe(
+        Date.parse("2026-07-20T00:00:00Z"),
+      );
+      expect(typeof importBodies[0].audioBase64).toBe("string");
 
-    // The manifest was re-read after the merge (fresh md5s), the cloud audio
-    // updated in place, and the (now merged) local episode deleted.
-    expect(calls.filter((c) => c.url.includes("/sync-manifest"))).toHaveLength(
-      2,
-    );
-    expect(drive.updated).toContain("cloud-audio");
-    expect(r.deleted).toBe(1);
+      // The manifest was re-read after the merge (fresh md5s), the cloud audio
+      // updated in place, and the (now merged) local episode deleted.
+      expect(
+        calls.filter((c) => c.url.includes("/sync-manifest")),
+      ).toHaveLength(2);
+      expect(drive.updated).toContain("cloud-audio");
+      expect(r.deleted).toBe(1);
 
-    // The import strictly precedes every upload byte-fetch.
-    const importIdx = calls.findIndex((c) => c.url.includes("/takes/import"));
-    const firstByteFetch = calls.findIndex(
-      (c) => c.method === "GET" && c.url.endsWith("/audio"),
-    );
-    expect(importIdx).toBeGreaterThan(-1);
-    expect(importIdx).toBeLessThan(firstByteFetch);
-  });
+      // The import strictly precedes every upload byte-fetch.
+      const importIdx = calls.findIndex((c) => c.url.includes("/takes/import"));
+      const firstByteFetch = calls.findIndex(
+        (c) => c.method === "GET" && c.url.endsWith("/audio"),
+      );
+      expect(importIdx).toBeGreaterThan(-1);
+      expect(importIdx).toBeLessThan(firstByteFetch);
+    },
+  );
 
   it("never uploads or deletes past a failed merge", async () => {
     const drive = new FakeDrive({ list: cloudFiles(), media });
@@ -753,41 +765,53 @@ describe("appProperties byte fitting", () => {
     "19番目のカルテ/S01E01 その医師が、人を、医療を、変えていく──総合診療医を描く新医療ドラマ - ja - 日本語 [CC].nfvtt";
   const bytes = (s: string): number => new TextEncoder().encode(s).length;
 
-  it("keeps every fitted property within Drive's 124-byte cap for the episode that broke sync", async () => {
-    const { fitId, fitProp } = await import("./driveSync");
-    for (const [key, fit] of [
-      ["saviCaptureId", fitId],
-      ["saviEpisodeId", fitId],
-      ["saviTitle", fitProp],
-      ["saviShow", fitProp],
-      ["saviShowId", fitId],
-    ] as const) {
-      const value = fit(
-        key,
-        key === "saviCaptureId" ? `ingest:${JA_EPISODE}` : JA_EPISODE,
+  it(
+    "keeps every fitted property within Drive's 124-byte cap for the " +
+      "episode that broke sync",
+    async () => {
+      const { fitId, fitProp } = await import("./driveSync");
+      for (const [key, fit] of [
+        ["saviCaptureId", fitId],
+        ["saviEpisodeId", fitId],
+        ["saviTitle", fitProp],
+        ["saviShow", fitProp],
+        ["saviShowId", fitId],
+      ] as const) {
+        const value = fit(
+          key,
+          key === "saviCaptureId" ? `ingest:${JA_EPISODE}` : JA_EPISODE,
+        );
+        expect(bytes(key) + bytes(value)).toBeLessThanOrEqual(124);
+      }
+    },
+  );
+
+  it(
+    "passes short values through untouched — existing Latin stamps keep " +
+      "their identity",
+    async () => {
+      const { fitId, fitProp } = await import("./driveSync");
+      expect(fitId("saviCaptureId", "ingest:Show/S01E01.srt")).toBe(
+        "ingest:Show/S01E01.srt",
       );
-      expect(bytes(key) + bytes(value)).toBeLessThanOrEqual(124);
-    }
-  });
+      expect(fitProp("saviTitle", "Episode 9")).toBe("Episode 9");
+    },
+  );
 
-  it("passes short values through untouched — existing Latin stamps keep their identity", async () => {
-    const { fitId, fitProp } = await import("./driveSync");
-    expect(fitId("saviCaptureId", "ingest:Show/S01E01.srt")).toBe(
-      "ingest:Show/S01E01.srt",
-    );
-    expect(fitProp("saviTitle", "Episode 9")).toBe("Episode 9");
-  });
-
-  it("keeps distinct long ids distinct — ids are JOIN KEYS, a shared prefix must not collide", async () => {
-    const { fitId } = await import("./driveSync");
-    const stem = "ながい".repeat(40); // 360 bytes of shared prefix
-    const a = fitId("saviCaptureId", `${stem}A`);
-    const b = fitId("saviCaptureId", `${stem}B`);
-    expect(a).not.toBe(b);
-    // Deterministic: the stamped value and every later lookup must agree.
-    expect(fitId("saviCaptureId", `${stem}A`)).toBe(a);
-    expect(a).toMatch(/~[0-9a-f]{8}$/);
-  });
+  it(
+    "keeps distinct long ids distinct — ids are JOIN KEYS, a shared prefix " +
+      "must not collide",
+    async () => {
+      const { fitId } = await import("./driveSync");
+      const stem = "ながい".repeat(40); // 360 bytes of shared prefix
+      const a = fitId("saviCaptureId", `${stem}A`);
+      const b = fitId("saviCaptureId", `${stem}B`);
+      expect(a).not.toBe(b);
+      // Deterministic: the stamped value and every later lookup must agree.
+      expect(fitId("saviCaptureId", `${stem}A`)).toBe(a);
+      expect(a).toMatch(/~[0-9a-f]{8}$/);
+    },
+  );
 
   it("carries full long identities losslessly outside fitted properties", async () => {
     const { identityDescription } = await import("./driveSync");

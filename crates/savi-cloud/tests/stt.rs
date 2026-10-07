@@ -226,7 +226,8 @@ fn the_stt_module_cannot_persist_audio() {
     {
         assert!(
             !code.contains(forbidden),
-            "stt.rs references `{forbidden}` — audio must never be written anywhere"
+            "stt.rs references `{forbidden}` — audio must never be written \
+                 anywhere"
         );
     }
 }

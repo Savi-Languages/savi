@@ -222,15 +222,37 @@ pub fn merge_compounds(
 /// etc.
 const GRAMMAR: &[(&str, &str, &str)] = &[
     // ── Particles (助詞) ──
-    ("は", "Particle", "topic marker — \"as for ~\" (pronounced wa)"),
+    (
+        "は",
+        "Particle",
+        "topic marker — \"as for ~\" (pronounced wa)",
+    ),
     ("が", "Particle", "subject marker; or \"but ~\""),
     ("を", "Particle", "direct-object marker (pronounced o)"),
-    ("に", "Particle", "to / at / in / on — destination, time, indirect object"),
+    (
+        "に",
+        "Particle",
+        "to / at / in / on — destination, time, indirect object",
+    ),
     ("へ", "Particle", "to / toward — direction (pronounced e)"),
-    ("で", "Particle", "at / in / by / with — place of action or means; also て-form after voiced sounds"),
-    ("と", "Particle", "and / with; quotation \"that ~\"; or \"when / whenever ~\""),
+    (
+        "で",
+        "Particle",
+        "at / in / by / with — place of action or means; also \
+         て-form after voiced sounds",
+    ),
+    (
+        "と",
+        "Particle",
+        "and / with; quotation \"that ~\"; or \"when / whenever \
+         ~\"",
+    ),
     ("や", "Particle", "and — a non-exhaustive list"),
-    ("の", "Particle", "possessive \"~'s\"; nominalizer; or explanatory ending"),
+    (
+        "の",
+        "Particle",
+        "possessive \"~'s\"; nominalizer; or explanatory ending",
+    ),
     ("も", "Particle", "also / too / even"),
     ("か", "Particle", "question marker; or \"or\""),
     ("から", "Particle", "from; or because / since"),
@@ -247,25 +269,80 @@ const GRAMMAR: &[(&str, &str, &str)] = &[
     ("しか", "Particle", "only — used with a negative"),
     ("ばかり", "Particle", "only / nothing but; or just (did)"),
     ("など", "Particle", "etc. / and so on"),
-    ("くらい", "Particle", "about / approximately; to the extent of"),
-    ("ぐらい", "Particle", "about / approximately; to the extent of"),
+    (
+        "くらい",
+        "Particle",
+        "about / approximately; to the extent of",
+    ),
+    (
+        "ぐらい",
+        "Particle",
+        "about / approximately; to the extent of",
+    ),
     ("ほど", "Particle", "to the extent of / about"),
-    ("って", "Particle", "casual quotation / topic — \"~ is\" / \"they say ~\""),
+    (
+        "って",
+        "Particle",
+        "casual quotation / topic — \"~ is\" / \"they say ~\"",
+    ),
     ("ながら", "Particle", "while ~ing — simultaneous action"),
-    ("たり", "Particle", "listing representative actions — \"~ and the like\""),
-    ("ね", "Particle", "sentence-final — seeking agreement, \"right?\""),
+    (
+        "たり",
+        "Particle",
+        "listing representative actions — \"~ and the like\"",
+    ),
+    (
+        "ね",
+        "Particle",
+        "sentence-final — seeking agreement, \"right?\"",
+    ),
     ("よ", "Particle", "sentence-final — emphasis / informing"),
-    ("な", "Particle", "sentence-final emotion; prohibition \"don't ~\" on a plain verb; or な-adjective ending"),
+    (
+        "な",
+        "Particle",
+        "sentence-final emotion; prohibition \"don't ~\" on a \
+         plain verb; or な-adjective ending",
+    ),
     ("わ", "Particle", "sentence-final — soft assertion"),
-    ("ぞ", "Particle", "sentence-final — strong emphasis (masculine)"),
-    ("ぜ", "Particle", "sentence-final — emphasis (masculine, casual)"),
-    ("さ", "Particle", "sentence-final — casual assertion / filler"),
+    (
+        "ぞ",
+        "Particle",
+        "sentence-final — strong emphasis (masculine)",
+    ),
+    (
+        "ぜ",
+        "Particle",
+        "sentence-final — emphasis (masculine, casual)",
+    ),
+    (
+        "さ",
+        "Particle",
+        "sentence-final — casual assertion / filler",
+    ),
     // ── Auxiliary / inflectional suffixes (助動詞) + copula ──
-    ("ない", "Auxiliary", "negative — \"not ~\" (also the adjective 無い, \"there isn't\")"),
+    (
+        "ない",
+        "Auxiliary",
+        "negative — \"not ~\" (also the adjective 無い, \"there \
+         isn't\")",
+    ),
     ("ぬ", "Auxiliary", "negative — \"not ~\" (literary / older)"),
-    ("ん", "Auxiliary", "negative — \"not ~\" (casual = ない); or nominalizer (= の)"),
-    ("た", "Auxiliary", "past tense — \"~ed\" (or completed / state)"),
-    ("だ", "Copula", "\"is / am / are\" (plain); or past = た after voiced sounds"),
+    (
+        "ん",
+        "Auxiliary",
+        "negative — \"not ~\" (casual = ない); or nominalizer (= \
+         の)",
+    ),
+    (
+        "た",
+        "Auxiliary",
+        "past tense — \"~ed\" (or completed / state)",
+    ),
+    (
+        "だ",
+        "Copula",
+        "\"is / am / are\" (plain); or past = た after voiced sounds",
+    ),
     ("です", "Copula", "\"is / am / are\" (polite)"),
     ("でした", "Copula", "\"was / were\" (polite past)"),
     ("である", "Copula", "\"is\" (formal / written)"),
@@ -273,24 +350,65 @@ const GRAMMAR: &[(&str, &str, &str)] = &[
     ("ません", "Auxiliary", "polite negative — \"do not ~\""),
     ("ました", "Auxiliary", "polite past — \"~ed\""),
     ("ましょう", "Auxiliary", "\"let's ~\" (polite volitional)"),
-    ("れる", "Auxiliary", "passive \"is ~ed\" or potential \"can ~\""),
-    ("られる", "Auxiliary", "passive / potential / honorific — \"is ~ed\" / \"can ~\""),
+    (
+        "れる",
+        "Auxiliary",
+        "passive \"is ~ed\" or potential \"can ~\"",
+    ),
+    (
+        "られる",
+        "Auxiliary",
+        "passive / potential / honorific — \"is ~ed\" / \"can \
+         ~\"",
+    ),
     ("せる", "Auxiliary", "causative — \"make / let ~ do\""),
     ("させる", "Auxiliary", "causative — \"make / let ~ do\""),
     ("たい", "Auxiliary", "desiderative — \"want to ~\""),
     ("たがる", "Auxiliary", "\"wants to ~\" (third person)"),
-    ("そう", "Auxiliary", "looks like / seems (~そうだ); or hearsay \"I heard ~\""),
-    ("よう", "Auxiliary", "seems / appears (~ようだ); or volitional \"let's ~\""),
+    (
+        "そう",
+        "Auxiliary",
+        "looks like / seems (~そうだ); or hearsay \"I heard ~\"",
+    ),
+    (
+        "よう",
+        "Auxiliary",
+        "seems / appears (~ようだ); or volitional \"let's ~\"",
+    ),
     ("らしい", "Auxiliary", "seems / apparently / \"I hear ~\""),
     ("みたい", "Auxiliary", "like / seems like / resembles"),
     ("べき", "Auxiliary", "should / ought to"),
-    ("まい", "Auxiliary", "negative volitional — \"won't ~ / probably not\""),
+    (
+        "まい",
+        "Auxiliary",
+        "negative volitional — \"won't ~ / probably not\"",
+    ),
     ("う", "Auxiliary", "volitional — \"let's ~ / I'll ~\""),
-    ("て", "Auxiliary", "て-form — connective \"~ and (then)\" / \"-ing\""),
-    ("なきゃ", "Auxiliary", "\"must / have to ~\" (casual, < なければ)"),
-    ("なくちゃ", "Auxiliary", "\"must / have to ~\" (casual, < なくては)"),
-    ("ちゃう", "Auxiliary", "do completely / unfortunately ~ (casual, < てしまう)"),
-    ("てる", "Auxiliary", "~ing / resulting state (casual, < ている)"),
+    (
+        "て",
+        "Auxiliary",
+        "て-form — connective \"~ and (then)\" / \"-ing\"",
+    ),
+    (
+        "なきゃ",
+        "Auxiliary",
+        "\"must / have to ~\" (casual, < なければ)",
+    ),
+    (
+        "なくちゃ",
+        "Auxiliary",
+        "\"must / have to ~\" (casual, < なくては)",
+    ),
+    (
+        "ちゃう",
+        "Auxiliary",
+        "do completely / unfortunately ~ (casual, < てしまう)",
+    ),
+    (
+        "てる",
+        "Auxiliary",
+        "~ing / resulting state (casual, < ている)",
+    ),
     ("とく", "Auxiliary", "do ~ in advance (casual, < ておく)"),
 ];
 

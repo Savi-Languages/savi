@@ -51,7 +51,8 @@ export async function discoverEpisode(
   ];
   if (!watchedStartsMs.length)
     throw Error(
-      "This episode has no recorded subtitle positions. No unseen lines were selected.",
+      "This episode has no recorded subtitle positions. No unseen lines were " +
+        "selected.",
     );
   let response: Response;
   if (episode.source === "drive") {
@@ -68,7 +69,8 @@ export async function discoverEpisode(
   }
   if (!response.ok)
     throw Error(
-      "Full episode subtitles are unavailable. A condensed recording is not enough for this scan.",
+      "Full episode subtitles are unavailable. A condensed recording is not " +
+        "enough for this scan.",
     );
   const subtitles = await response.text();
   if (subtitles.length > 500000)

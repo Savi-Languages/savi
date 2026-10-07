@@ -631,7 +631,9 @@ async fn auth_rejects_jwt_in_the_query_string() {
 #[tokio::test]
 async fn episode_transcript_is_stored_and_read_back() {
     let env = test_env();
-    let srt = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> 00:00:04,000\n元気ですか\n";
+    let srt =
+        "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> \
+         00:00:04,000\n元気ですか\n";
     let (status, body) = send(
         &env,
         post_json(
@@ -1893,7 +1895,8 @@ async fn ingest_condenses_and_registers_episode() {
     let srt = work.path().join("ep.srt");
     std::fs::write(
         &srt,
-        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> 00:00:06,000\nadios amigo\n",
+        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> \
+             00:00:06,000\nadios amigo\n",
     )
     .unwrap();
 
@@ -2189,12 +2192,14 @@ async fn youtube_rolling_window_collapse_against_real_asr() {
         );
         assert!(
             !current.starts_with(previous.as_str()),
-            "a rolling window survived uncollapsed: {previous:?} then {current:?}"
+            "a rolling window survived uncollapsed: {previous:?} then \
+                 {current:?}"
         );
         if previous.chars().count() >= 6 {
             assert!(
                 !current.contains(previous.as_str()),
-                "a re-emitted accumulated window survived: {previous:?} inside {current:?}"
+                "a re-emitted accumulated window survived: {previous:?} inside \
+                     {current:?}"
             );
         }
     }
@@ -2457,7 +2462,8 @@ async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
     let srt = work.path().join("ep.srt");
     std::fs::write(
         &srt,
-        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> 00:00:06,000\nadios amigo\n",
+        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> \
+             00:00:06,000\nadios amigo\n",
     )
     .unwrap();
     let (status, body) = send(
@@ -3019,9 +3025,13 @@ async fn a_capture_that_stored_no_audio_reports_it_to_analytics() {
             panic!("expected a subtitles-only event, got {:?}", codes(&events))
         });
     assert_eq!(
-        stored.properties.get("audioRequested").and_then(|v| v.as_bool()),
+        stored
+            .properties
+            .get("audioRequested")
+            .and_then(|v| v.as_bool()),
         Some(true),
-        "and it must say audio was WANTED — that is what makes it a failure rather than a mode"
+        "and it must say audio was WANTED — that is what makes it a failure \
+             rather than a mode"
     );
 }
 
@@ -3288,7 +3298,8 @@ async fn ops_dropped_because_the_tap_is_dead_are_reported_not_swallowed() {
     assert_eq!(body["audio"], "off");
     assert_eq!(
         body["audioRequested"], true,
-        "the response has to distinguish 'audio was off' from 'audio was asked for and is off': {body}"
+        "the response has to distinguish 'audio was off' from 'audio was asked \
+             for and is off': {body}"
     );
     let codes: Vec<String> = warnings
         .lock()
@@ -3298,7 +3309,8 @@ async fn ops_dropped_because_the_tap_is_dead_are_reported_not_swallowed() {
         .collect();
     assert!(
         codes.iter().any(|c| c == "audio_requested_but_off"),
-        "a session recording nothing while the user asked it to must say so: {codes:?}"
+        "a session recording nothing while the user asked it to must say so: \
+             {codes:?}"
     );
 }
 
@@ -3382,7 +3394,8 @@ async fn transcript_only_finish_says_whether_audio_was_asked_for() {
     assert_eq!(body["transcriptOnly"], true);
     assert_eq!(
         body["audioRequested"], true,
-        "audio was requested and none arrived — the client must be able to say so: {body}"
+        "audio was requested and none arrived — the client must be able to say \
+             so: {body}"
     );
 }
 
@@ -3931,8 +3944,10 @@ async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
     // The daemon restarts: same sessions on disk, a brand-new AudioEngine.
     let after = capture_test_env();
     assert!(
-        capture::CaptureManager::global(&after.state.config.library_dir).is_active(&capture_id),
-        "the reloaded manager still holds the session — this is what makes it not `sessionGone`"
+        capture::CaptureManager::global(&after.state.config.library_dir)
+            .is_active(&capture_id),
+        "the reloaded manager still holds the session — this is what makes it \
+             not `sessionGone`"
     );
 
     let (status, body) = send(
@@ -3950,7 +3965,8 @@ async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
     assert_eq!(status, StatusCode::OK, "playback-state body: {body}");
     assert_eq!(
         body["audio"], "recording",
-        "the resumed session must re-arm the tap, not report itself audio-less: {body}"
+        "the resumed session must re-arm the tap, not report itself audio-less: \
+             {body}"
     );
     assert_eq!(body["ok"], true, "body: {body}");
 }
@@ -3974,7 +3990,8 @@ async fn finish_with_subtitles_but_no_audio_is_transcript_only() {
             "/v2/capture/subtitles",
             serde_json::json!({
                 "captureId": capture_id,
-                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:03,000 --> 00:00:04,000\nadiós\n",
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola \
+                     mundo\n\n2\n00:00:03,000 --> 00:00:04,000\nadiós\n",
                 "format": "srt"
             }),
         ),
@@ -4222,7 +4239,8 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
 
     // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
     // line ("dos") at 2.6..3.0s that only the second take's audio covers.
-    let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> 00:00:03,000\ndos\n";
+    let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> \
+         00:00:03,000\ndos\n";
     let b2 = capture_take(
         &env,
         "netflix:takes-ep",
@@ -4917,7 +4935,8 @@ async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
     let id = "Import%20Show%2FEp";
 
     // Day 2's LOCAL capture: only the SECOND half (media 3..5s → line "dos").
-    let subs = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:03,600 --> 00:00:04,000\ndos\n";
+    let subs = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:03,600 --> \
+         00:00:04,000\ndos\n";
     let b = capture_take(
         &env,
         "netflix:import-ep",

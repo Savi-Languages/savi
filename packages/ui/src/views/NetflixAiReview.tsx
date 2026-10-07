@@ -68,7 +68,8 @@ export default function NetflixAiReview({
     }
   };
   const button =
-    "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-accent disabled:opacity-50";
+    "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 " +
+    "text-accent disabled:opacity-50";
   return (
     <section
       aria-label={`AI review for ${group.title}`}
@@ -94,7 +95,8 @@ export default function NetflixAiReview({
           <p role="status" className="text-muted">
             {result.suggestions.length
               ? `${result.suggestions.length} suggested match${result.suggestions.length === 1 ? "" : "es"} · ${result.unresolved} still unresolved`
-              : "No supported matches found. Use Change match or leave these records unresolved."}
+              : "No supported matches found. Use Change match or leave these " +
+                "records unresolved."}
           </p>
           {result.research && (
             <details open className="rounded-[10px] border border-border p-3">

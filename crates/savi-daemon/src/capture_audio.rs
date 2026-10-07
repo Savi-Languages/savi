@@ -392,7 +392,8 @@ impl AudioEngine {
                 }
                 // Abandoned, so take the tap rather than refuse the new one.
                 eprintln!(
-                    "savi: capture {} has been silent for {}s — handing the tap to {}",
+                    "savi: capture {} has been silent for {}s — handing the tap \
+                         to {}",
                     active.capture_id,
                     silent.as_secs(),
                     capture_id,
@@ -681,7 +682,8 @@ fn run_loop(
                     // honouring it corrupts what was already captured.
                     if retired.lock().unwrap().contains(&segment_id) {
                         eprintln!(
-                            "savi: ignoring re-open of closed segment {segment_id} (its audio is already banked)"
+                            "savi: ignoring re-open of closed segment \
+                                 {segment_id} (its audio is already banked)"
                         );
                         last_activity = Instant::now();
                         shared.touch_client();
@@ -796,12 +798,18 @@ fn run_loop(
                         // response asks the extension for a fresh id at the
                         // current playhead.
                         close_segment(&mut open, &retired, &shared, &on_closed);
-                        eprintln!("savi: reconnecting silent capture; waiting for a fresh segment");
+                        eprintln!(
+                            "savi: reconnecting silent capture; waiting \
+                             for a fresh segment"
+                        );
                         if let Err(error) = result {
                             announce(
                                 "capture_reconnect_failed",
                                 "Savi could not reconnect the recording audio",
-                                format!("Your earlier audio is saved. Pause playback and restart recording. {error}"),
+                                format!(
+                                    "Your earlier audio is saved. Pause \
+                                     playback and restart recording. {error}"
+                                ),
                             );
                         }
                         break;
@@ -1514,7 +1522,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             closed.lock().unwrap().is_empty(),
-            "a client that never keepalives must not be chopped at the normal liveness"
+            "a client that never keepalives must not be chopped at the normal \
+                 liveness"
         );
 
         // But not forever. 100ms * 10 = 1000ms, so the grace expires and the

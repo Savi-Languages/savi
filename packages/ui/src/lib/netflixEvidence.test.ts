@@ -83,26 +83,30 @@ it("accepts a supported alias without hardcoding any show or alias", () => {
     ),
   ).toHaveLength(1);
 });
-it("rejects a fabricated quote even if it appears in the generated research summary", () => {
-  const c = makeCandidate("Sample", 2, 18, "Home");
-  expect(
-    sourceEvidence(
-      "Sample: Season 2: Hometown",
-      c,
-      [{ url: "https://source.test", quote: "Sample S2E18 Hometown Home" }],
-      {
-        text: "Sample S2E18 Hometown Home",
-        sources: [
-          {
-            url: "https://source.test",
-            title: "Sample",
-            content: "A general description of the series.",
-          },
-        ],
-      },
-    ),
-  ).toEqual([]);
-});
+it(
+  "rejects a fabricated quote even if it appears in the generated research " +
+    "summary",
+  () => {
+    const c = makeCandidate("Sample", 2, 18, "Home");
+    expect(
+      sourceEvidence(
+        "Sample: Season 2: Hometown",
+        c,
+        [{ url: "https://source.test", quote: "Sample S2E18 Hometown Home" }],
+        {
+          text: "Sample S2E18 Hometown Home",
+          sources: [
+            {
+              url: "https://source.test",
+              title: "Sample",
+              content: "A general description of the series.",
+            },
+          ],
+        },
+      ),
+    ).toEqual([]);
+  },
+);
 it("rejects citation URLs without returned source content", () => {
   expect(
     sourceEvidence(
@@ -116,16 +120,20 @@ it("rejects citation URLs without returned source content", () => {
     ),
   ).toEqual([]);
 });
-it("rejects a multi-episode excerpt used to claim an unrelated correspondence", () => {
-  const quote = "Sample S2E1 Slave. Sample S2E18 The First Measure.";
-  expect(
-    check(
-      "Sample: Season 2: The First Measure",
-      makeCandidate("Sample", 2, 1, "Slave"),
-      quote,
-    ),
-  ).toEqual([]);
-});
+it(
+  "rejects a multi-episode excerpt used to claim an unrelated " +
+    "correspondence",
+  () => {
+    const quote = "Sample S2E1 Slave. Sample S2E18 The First Measure.";
+    expect(
+      check(
+        "Sample: Season 2: The First Measure",
+        makeCandidate("Sample", 2, 1, "Slave"),
+        quote,
+      ),
+    ).toEqual([]);
+  },
+);
 it("does not accept a thematically similar description as an episode alias", () => {
   expect(
     check(
@@ -230,7 +238,8 @@ it("keeps source episode and season metadata separate from unrelated prose", () 
 
 it("extracts exact source passages without model text or synthetic joins", () => {
   const content =
-    "Guide\n\n| 42 | 18 | The First Measure / The First Method |\n[...]\nSeparate entry";
+    "Guide\n\n| 42 | 18 | The First Measure / The First Method " +
+    "|\n[...]\nSeparate entry";
   const r = {
     text: "Fabricated source sentence.",
     sources: [
@@ -247,15 +256,19 @@ it("extracts exact source passages without model text or synthetic joins", () =>
   expect(passages.some((p) => p.quote.includes("Fabricated"))).toBe(false);
 });
 
-it("does not use another series even when its episode alias and coordinates match", () => {
-  expect(
-    check(
-      "Unrelated Series: Season 2: Hometown",
-      makeCandidate("Sample", 2, 18, "Home"),
-      "Sample S2E18 Hometown (Home).",
-    ),
-  ).toEqual([]);
-});
+it(
+  "does not use another series even when its episode alias and coordinates " +
+    "match",
+  () => {
+    expect(
+      check(
+        "Unrelated Series: Season 2: Hometown",
+        makeCandidate("Sample", 2, 18, "Home"),
+        "Sample S2E18 Hometown (Home).",
+      ),
+    ).toEqual([]);
+  },
+);
 it("supports explicit season-times-episode guide notation", () => {
   expect(
     check(

@@ -358,7 +358,8 @@ fn new_global_tap_description() -> Result<*mut c_void, CaptureError> {
         let class = ffi::objc_getClass(c"CATapDescription".as_ptr());
         if class.is_null() {
             return Err(unavailable(
-                "CATapDescription unavailable (Core Audio process taps need macOS 14.4+)",
+                "CATapDescription unavailable (Core Audio process taps need \
+                     macOS 14.4+)",
             ));
         }
         let alloc = ffi::send0(class, ffi::sel(c"alloc"));
@@ -513,7 +514,8 @@ fn new_process_tap_description(
         let class = ffi::objc_getClass(c"CATapDescription".as_ptr());
         if class.is_null() {
             return Err(unavailable(
-                "CATapDescription unavailable (Core Audio process taps need macOS 14.4+)",
+                "CATapDescription unavailable (Core Audio process taps need \
+                     macOS 14.4+)",
             ));
         }
         let alloc = ffi::send0(class, ffi::sel(c"alloc"));
@@ -766,7 +768,8 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
     unsafe { ffi::send0_void(desc, ffi::sel(c"release")) };
     if status != 0 || tap_id == ffi::kAudioObjectUnknown {
         return Err(unavailable(format!(
-            "AudioHardwareCreateProcessTap failed: {} (system-audio recording permission denied?)",
+            "AudioHardwareCreateProcessTap failed: {} (system-audio recording \
+                 permission denied?)",
             status_desc(status)
         )));
     }
@@ -1045,7 +1048,8 @@ mod tests {
     /// (e.g. Chrome) playing audio. Run manually:
     /// `cargo test -p savi-daemon live_hub -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs system-audio permission + a browser playing audio; run manually"]
+    #[ignore = "needs system-audio permission + a browser playing audio; run \
+         manually"]
     fn live_hub_focus_captures_browser_chunks() {
         let hub = super::super::hub::TapHub::system();
         let focus = hub

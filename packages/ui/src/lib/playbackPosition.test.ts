@@ -426,10 +426,14 @@ describe("resumePositionMs", () => {
     expect(resumePositionMs(600_000, 600_000)).toBe(0);
   });
 
-  it("starts fresh when the saved spot is past a shrunken episode (post-rebuild)", () => {
-    // Saved 9 min into a 10 min episode, but a rebuild cut it to 5 min.
-    expect(resumePositionMs(540_000, 300_000)).toBe(0);
-  });
+  it(
+    "starts fresh when the saved spot is past a shrunken episode " +
+      "(post-rebuild)",
+    () => {
+      // Saved 9 min into a 10 min episode, but a rebuild cut it to 5 min.
+      expect(resumePositionMs(540_000, 300_000)).toBe(0);
+    },
+  );
 
   it("uses the saved position as-is when duration is unknown", () => {
     expect(resumePositionMs(120_000, NaN)).toBe(120_000);

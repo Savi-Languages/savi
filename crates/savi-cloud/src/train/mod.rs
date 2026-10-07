@@ -407,7 +407,8 @@ impl TrainingReport {
         let (explore, urgency, unknown) = self.selection_counts;
         let _ = writeln!(
             s,
-            "  selection             {explore} exploration / {urgency} urgency / {unknown} unknown"
+            "  selection             {explore} exploration / {urgency} urgency \
+                 / {unknown} unknown"
         );
         if explore < 100 {
             let _ = writeln!(
@@ -425,7 +426,8 @@ impl TrainingReport {
         );
         let _ = writeln!(
             s,
-            "  days since anchor     {:.2} / {:.2} / {:.2}   ({:.0}% under one day)",
+            "  days since anchor     {:.2} / {:.2} / {:.2}   ({:.0}% under one \
+                 day)",
             st.elapsed_days_p25,
             st.elapsed_days_median,
             st.elapsed_days_p75,
@@ -440,7 +442,8 @@ impl TrainingReport {
         if !self.by_exposure.is_empty() {
             let _ = writeln!(
                 s,
-                "\n── does more exposure predict recall? (first ratings only, no model) ──"
+                "\n── does more exposure predict recall? (first ratings only, \
+                     no model) ──"
             );
             let _ = writeln!(
                 s,
@@ -494,13 +497,18 @@ impl TrainingReport {
                 );
                 return s;
             }
-            let _ = writeln!(s, "  --force: fitting anyway, for diagnosis. Nothing will be adopted.");
+            let _ = writeln!(
+                s,
+                "  --force: fitting anyway, for diagnosis. \
+                 Nothing will be adopted."
+            );
         }
 
         if let Some(sel) = &self.selection {
             let _ = writeln!(
                 s,
-                "\n── which weights the data can move (χ² bar {:.2}, uncorrected {:.2}) ──",
+                "\n── which weights the data can move (χ² bar {:.2}, \
+                     uncorrected {:.2}) ──",
                 sel.threshold, sel.threshold_uncorrected
             );
             let _ = writeln!(
@@ -592,7 +600,8 @@ impl TrainingReport {
             s,
             "\n── recommendation ──\n  {}",
             if self.adopt {
-                "ADOPT — write `recommended` into crates/savi-core/data/depth_weights.json"
+                "ADOPT — write `recommended` into \
+                     crates/savi-core/data/depth_weights.json"
             } else {
                 "KEEP ANCHORED — no change to depth_weights.json"
             }

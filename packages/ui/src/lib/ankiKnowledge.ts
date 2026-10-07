@@ -135,7 +135,9 @@ export function refreshAnkiKnowledge(
           lastUpdatedMs: null,
           entries: 0,
           truncated: false,
-          note: "Enable the complete Anki and Savi history baseline to sync Anki evidence.",
+          note:
+            "Enable the complete Anki and Savi history baseline to sync " +
+            "Anki evidence.",
         });
         return current;
       }
