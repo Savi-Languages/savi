@@ -362,7 +362,8 @@ describe("ClipBytesCache", () => {
     for (let i = 0; i < 4; i++)
       await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
     await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
-    await cache.get(ClipBytesCache.key("ep", 9, 10), load); // evicts key 1, not 0
+    // evicts key 1, not 0
+    await cache.get(ClipBytesCache.key("ep", 9, 10), load);
     expect(load).toHaveBeenCalledTimes(5);
     await cache.get(ClipBytesCache.key("ep", 0, 1), load);
     expect(load).toHaveBeenCalledTimes(5); // still warm

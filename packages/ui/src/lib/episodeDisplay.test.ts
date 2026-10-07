@@ -133,11 +133,13 @@ describe("showGroups", () => {
         show: "Go! Live Your Way",
         showId: "netflix:80209013",
       };
-      const legacy = { id: "Go Live Your Way/S01E01" }; // captured before showId existed
+      // captured before showId existed
+      const legacy = { id: "Go Live Your Way/S01E01" };
       const groups = showGroups([withId, legacy]);
       expect(groups.keyFor(legacy)).toBe("netflix:80209013");
       expect(groups.options).toHaveLength(1);
-      expect(groups.options[0][1]).toBe("Go! Live Your Way"); // verbatim label wins
+      // verbatim label wins
+      expect(groups.options[0][1]).toBe("Go! Live Your Way");
     },
   );
 
@@ -180,7 +182,8 @@ describe("labelFor (latest-read show name)", () => {
     show: "Go! Vive a tu Manera",
     showId: "netflix:80209013",
   };
-  const stale = { id: "Go Live Your Way/S01E14", show: "Go! Live Your Way" }; // pre-showId capture
+  // pre-showId capture
+  const stale = { id: "Go Live Your Way/S01E14", show: "Go! Live Your Way" };
   const driveOnly = { id: "Go Live Your Way/S01E01" }; // folder name only
 
   it(
@@ -276,7 +279,8 @@ describe("compareEpisodesLatestFirst", () => {
     // Drive restores, which wedged S02E10 between S02E07 and S02E08.
     const list = [
       ep("s/e07", "GO! Vive a tu manera S02E07", 500),
-      ep("s/e10", "GO! Vive a tu manera S02E10", 450), // older FILE, later episode
+      // older FILE, later episode
+      ep("s/e10", "GO! Vive a tu manera S02E10", 450),
       ep("s/e08", "GO! Vive a tu manera S02E08", 900),
     ];
     list.sort(compareEpisodesLatestFirst);

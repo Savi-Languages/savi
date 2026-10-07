@@ -556,9 +556,15 @@ async fn run(
             action: "admit".into(),
             at_ms: now_ms(),
         };
-        match s.store.watch_review_action(&user,action,20).await {
-            Ok(Some(item)) if item.state=="scheduled"=>added.push(json!({"id":id,"focus":p.focus,"reason":p.reason,"frequency":frequency,"rank":added.len()+1})),
-            _=>break,
+        match s.store.watch_review_action(&user, action, 20).await {
+            Ok(Some(item)) if item.state == "scheduled" => added.push(json!({
+                "id":id,
+                "focus":p.focus,
+                "reason":p.reason,
+                "frequency":frequency,
+                "rank":added.len()+1
+            })),
+            _ => break,
         }
     }
     let report = json!({"status":"complete",

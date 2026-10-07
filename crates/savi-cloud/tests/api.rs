@@ -3200,7 +3200,8 @@ async fn ingesting_new_evidence_refolds_but_a_replay_does_not() {
             "createdAtMs": T0 + 1000}],
         "actions": []
     });
-    send(&app, post("/v2/events", replay.clone())).await; // first time: stores 1
+    // first time: stores 1
+    send(&app, post("/v2/events", replay.clone())).await;
     let after_first = state.deck_cache.builds("leon", "es");
     send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
     let baseline = state.deck_cache.builds("leon", "es");
@@ -3313,7 +3314,8 @@ async fn a_backdated_event_forces_a_rebuild_and_matches_an_uncached_fold() {
         "actions": []
     });
     send(&app, post("/v2/events", recent.clone())).await;
-    send(&app, gloss_line("Una nube gris.", &["nube"])).await; // fold, watermark set
+    // fold, watermark set
+    send(&app, gloss_line("Una nube gris.", &["nube"])).await;
     let full_before = state.deck_cache.full_folds("leon", "es");
 
     // Now a batch stamped EARLIER than what is already folded.

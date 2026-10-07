@@ -330,7 +330,8 @@ impl TapHub {
     }
 
     fn run(self: Arc<Self>) {
-        let mut last_rescan = Instant::now() - self.rescan; // rescan immediately
+        // rescan immediately
+        let mut last_rescan = Instant::now() - self.rescan;
         loop {
             let mut got_audio = false;
             {
@@ -432,7 +433,8 @@ impl TapHub {
                     Ok(()) => {}
                     Err(TrySendError::Full(event)) => {
                         inner.ambient_ctrl.push_front(event);
-                        break; // consumer lagging — retry next tick, gate chunks
+                        // consumer lagging — retry next tick, gate chunks
+                        break;
                     }
                     Err(TrySendError::Disconnected(_)) => {
                         drop_ambient = true;

@@ -1190,7 +1190,8 @@ mod tests {
     #[test]
     fn collapse_of_an_empty_or_blank_list_is_empty() {
         assert!(collapse_rolling_captions(&[]).is_empty());
-        assert!(collapse_rolling_captions(&[cue(1000, 2000, "   ")]).is_empty());
+        let blank = [cue(1000, 2000, "   ")];
+        assert!(collapse_rolling_captions(&blank).is_empty());
     }
 
     #[test]

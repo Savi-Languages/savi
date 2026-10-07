@@ -988,7 +988,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seg.wav");
         let mut writer = WavWriter::create(&path, 16_000).unwrap();
-        writer.append(&[0.0, 0.5, -0.5, 1.5, -1.5]).unwrap(); // clamps the last two
+        // clamps the last two
+        writer.append(&[0.0, 0.5, -0.5, 1.5, -1.5]).unwrap();
         let total = writer.finalize().unwrap();
         assert_eq!(total, 44 + 10);
 

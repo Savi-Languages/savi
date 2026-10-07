@@ -454,7 +454,8 @@ export async function driveSyncCycle(
         const sidecarJson = await sidecarRes.text();
 
         const cloudSpans = sidecarSpans(sidecarJson);
-        let addedMs = Number.POSITIVE_INFINITY; // unreadable → import; never lose coverage
+        // unreadable → import; never lose coverage
+        let addedMs = Number.POSITIVE_INFINITY;
         if (cloudSpans !== null) {
           // Deliberately swallowed: this read only makes the merge SMARTER. If
           // the local sidecar can't be fetched or parsed we fall back to

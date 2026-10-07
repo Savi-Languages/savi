@@ -107,40 +107,160 @@ export function rejoin(lines, cont = "") {
 }
 
 /**
+ * Is this line within the limit once its trailing comment is removed?
+ *
+ * Only a trailing one counts: a line that is ALL comment is the comment
+ * wrapper's job, and a line whose code is over on its own needs real
+ * breaking.
+ */
+export function onlyCommentIsOver(line, limit = LIMIT) {
+  const at = trailingCommentAt(line);
+  if (at === -1) return false;
+  return line.slice(0, at).trimEnd().length <= limit;
+}
+
+/** Index where a trailing `//` comment starts, or -1. */
+export function trailingCommentAt(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\") i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "`") {
+      quote = c;
+      continue;
+    }
+    if (c === "'") {
+      const charLit = /^'(\\.|[^'\\])'/.exec(line.slice(i));
+      if (charLit) i += charLit[0].length - 1;
+      continue;
+    }
+    if (c === "/" && line[i + 1] === "/") {
+      // Not a trailing comment if there is no code in front of it.
+      return line.slice(0, i).trim() === "" ? -1 : i;
+    }
+  }
+  return -1;
+}
+
+/**
  * Break one line at the commas of its shallowest useful depth.
  *
  * Shallowest first, because that is where the meaningful list is: for a
  * `json!({"a": 1, "b": {"c": 2, "d": 3}})` the top-level entries are what a
  * reader wants on separate lines, not `"c"` and `"d"`.
+ *
+ * The container's own brackets go on their own lines, and that is not
+ * cosmetic. rustfmt leaves a macro body alone when it is written that way —
+ * opening brace, one entry per line, closing brace — and reflows it back onto
+ * one line when it is not, which silently undid an entire pass of this script
+ * the first time (869 lines over 80, then `cargo fmt`, then 884 again).
  */
 export function wrapLine(line, limit = LIMIT, indentWidth = 4, lang = "js") {
   if (line.replace(/\r$/, "").length <= limit) return null;
   const breaks = commaBreaks(line, lang);
   if (breaks.length === 0) return null;
+  // A line that is only over because of a TRAILING COMMENT is not this
+  // script's problem, and breaking its argument list does not fix it:
+  // rustfmt sees code that fits, rejoins it, and the comment is over again.
+  // `move-trailing-comments.mjs` is what handles these.
+  if (onlyCommentIsOver(line, limit)) return null;
   const baseIndent = /^\s*/.exec(line)[0];
   const cont = `${baseIndent}${" ".repeat(indentWidth)}`;
 
-  // Try the shallowest depth first, then deeper, until everything fits.
   const depths = [...new Set(breaks.map((b) => b.depth))].sort((a, b) => a - b);
   for (const maxDepth of depths) {
     const at = breaks.filter((b) => b.depth <= maxDepth).map((b) => b.at);
+    const container = containerAt(line, maxDepth, at[0], lang);
+    // Step back over the spaces before the closer. Cutting at `close - 1`
+    // left `jwt: &jwt ` with a trailing space, and rustfmt refuses to format
+    // a file at all once one of those exists ("left behind trailing
+    // whitespace"). The spaces move to the START of the closing line, where
+    // they are indistinguishable from indentation and rustfmt tidies them.
+    let beforeClose = container ? container.close - 1 : -1;
+    while (beforeClose > 0 && line[beforeClose] === " ") beforeClose -= 1;
+    const cuts = container ? [container.open, ...at, beforeClose] : [...at];
     const out = [];
     let start = 0;
-    for (const comma of at) {
-      const piece = line.slice(start, comma + 1);
+    for (const cut of [...new Set(cuts)].sort((a, b) => a - b)) {
+      if (cut < start) continue;
+      const piece = line.slice(start, cut + 1);
+      if (piece === "") continue;
       out.push(start === 0 ? piece : `${cont}${piece}`);
-      start = comma + 1;
+      start = cut + 1;
     }
     const tail = line.slice(start);
-    if (tail.trim() !== "") out.push(`${cont}${tail}`);
+    // The closer and whatever follows it return to the OUTER indentation,
+    // which is what makes the shape rustfmt-stable.
+    if (tail.trim() !== "") out.push(`${baseIndent}${tail}`);
     if (out.length < 2) continue;
     if (out.some((l) => l.length > limit)) continue;
     // The newline-plus-indent this adds is the ONLY difference, or the line
     // is left alone. Nothing here is clever enough to be trusted otherwise.
-    if (rejoin(out, cont) !== line) continue;
+    if (rejoinMixed(out, cont, baseIndent) !== line) continue;
     return out;
   }
   return null;
+}
+
+/**
+ * The bracket pair whose entries sit at `depth`, if the first break is inside
+ * one. `open` is the index of the opening bracket, `close` of its match.
+ */
+export function containerAt(line, depth, firstBreak, lang = "js") {
+  let d = 0;
+  let quote = null;
+  let open = -1;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\") i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "/" && line[i + 1] === "/") break;
+    if (c === "/" && lang === "js") {
+      const past = skipRegex(line, i);
+      if (past !== null) {
+        i = past - 1;
+        continue;
+      }
+    }
+    if (c === '"' || c === "`") {
+      quote = c;
+      continue;
+    }
+    if (c === "'") {
+      const charLit = /^'(\\.|[^'\\])'/.exec(line.slice(i));
+      if (charLit) i += charLit[0].length - 1;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") {
+      d += 1;
+      if (d === depth && i < firstBreak) open = i;
+      continue;
+    }
+    if (c === ")" || c === "]" || c === "}") {
+      if (d === depth && open !== -1) return { open, close: i };
+      d -= 1;
+    }
+  }
+  return null;
+}
+
+/** As `rejoin`, but the closing line is at the OUTER indentation. */
+export function rejoinMixed(lines, cont, baseIndent) {
+  return lines
+    .map((l, i) => {
+      if (i === 0) return l;
+      if (l.startsWith(cont)) return l.slice(cont.length);
+      if (l.startsWith(baseIndent)) return l.slice(baseIndent.length);
+      return l;
+    })
+    .join("");
 }
 
 export function wrapText(text, limit = LIMIT, indentWidth = 4, lang = "js") {
@@ -162,7 +282,20 @@ export function wrapText(text, limit = LIMIT, indentWidth = 4, lang = "js") {
   return { text: out.join("\n"), wrapped, refused };
 }
 
-const WIDTH = { ".rs": 4, ".ts": 2, ".tsx": 2, ".mjs": 2, ".js": 2 };
+/**
+ * Rust only, and that is a finding rather than a limitation.
+ *
+ * prettier is a full formatter: it decides argument layout itself, so a line
+ * still over 80 after prettier is one prettier has already concluded it
+ * cannot improve — and breaking it here just gets rejoined on the next
+ * `--write`. Measured: 205 lines wrapped, prettier undid all 205, total
+ * unchanged at 811, three rounds running.
+ *
+ * rustfmt is different only because it leaves MACRO BODIES alone, which is
+ * where Rust's unbreakable lines live (`json!` fixtures). Everywhere rustfmt
+ * does own the layout, this script has nothing to add there either.
+ */
+const WIDTH = { ".rs": 4 };
 
 function main(argv) {
   const report = argv.includes("--report");

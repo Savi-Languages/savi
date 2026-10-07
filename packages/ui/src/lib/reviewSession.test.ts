@@ -99,7 +99,8 @@ describe("keyAction", () => {
     const unflipped = startSession([multi]);
     expect(keyAction(unflipped, " ")).toEqual({ type: "flip" });
     expect(keyAction(unflipped, "Enter")).toEqual({ type: "flip" });
-    expect(keyAction(unflipped, "3")).toBeNull(); // grades need the answer visible
+    // grades need the answer visible
+    expect(keyAction(unflipped, "3")).toBeNull();
 
     const flipped = flip(unflipped);
     expect(keyAction(flipped, "1")).toEqual({ type: "rate", rating: 1 });

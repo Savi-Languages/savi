@@ -21,7 +21,8 @@ describe("against real daemon-produced bytes", () => {
     // The fixture IS the init segment, so a moof begins exactly at its end.
     const withMoof = new Uint8Array(REAL_INIT.byteLength + 8);
     withMoof.set(REAL_INIT);
-    withMoof.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], REAL_INIT.byteLength); // "moof"
+    // "moof"
+    withMoof.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], REAL_INIT.byteLength);
     expect(initSegmentEnd(withMoof)).toBe(709);
   });
 

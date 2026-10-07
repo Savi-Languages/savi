@@ -93,7 +93,8 @@ export class EpisodeCache {
       ? { authorization: `Bearer ${token}` }
       : {};
 
-    const sidecarUrl = base + sidecarPath(episodeId); // token-free keys by construction
+    // token-free keys by construction
+    const sidecarUrl = base + sidecarPath(episodeId);
     const audioUrl = base + audioPath(episodeId);
 
     const cache = await cs.open(episodeCacheName(episodeId));

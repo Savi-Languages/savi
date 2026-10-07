@@ -54,7 +54,8 @@ export class SelfAudioReporter {
     }
     let released = false;
     return () => {
-      if (released) return; // an effect cleanup and an audio event can both fire
+      // an effect cleanup and an audio event can both fire
+      if (released) return;
       released = true;
       this.holders -= 1;
       if (this.holders === 0) {

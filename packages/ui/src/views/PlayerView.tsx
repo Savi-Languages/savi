@@ -274,8 +274,10 @@ export default function PlayerView({
   const recoveringRef = useRef(false);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
-  const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
-  const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+  // wall-clock of the last throttled currentMs update
+  const sampleAtRef = useRef(0);
+  // a seek requested before metadata loaded
+  const pendingSeekRef = useRef<number | null>(null);
   // Whether `pendingSeekRef` holds an AUTOMATIC restore — the open's resume
   // point, or a followed cloud position — rather than the listener's own
   // seek or a recovery's spot. A newer cloud answer may replace an automatic

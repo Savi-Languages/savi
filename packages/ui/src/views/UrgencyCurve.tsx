@@ -38,7 +38,8 @@ import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
  *  reachable zero each morning. The backlog is still fully visible as the
  *  curve underneath; only the headline number changed. */
 function reviewedHeading(count: number | undefined): string {
-  if (count === undefined) return "Reviewed today"; // older cloud: no number to claim
+  // older cloud: no number to claim
+  if (count === undefined) return "Reviewed today";
   return count === 1
     ? "Reviewed 1 word today"
     : `Reviewed ${count} words today`;

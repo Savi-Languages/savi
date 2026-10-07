@@ -327,7 +327,8 @@ describe("driveSyncCycle upload", () => {
 
     expect(r.deleted).toBe(0);
     expect(r.failed).toBe(1);
-    expect(drive.trashed.length).toBeGreaterThan(0); // the corrupt upload was trashed
+    // the corrupt upload was trashed
+    expect(drive.trashed.length).toBeGreaterThan(0);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
@@ -597,7 +598,8 @@ describe("driveSyncCycle merge-back", () => {
       list: cloudFiles(),
       media: { ...media, "cloud-sidecar": cloud },
     });
-    const { fetchFn, importBodies } = daemonFetch({}); // /sidecar → non-JSON bytes
+    // /sidecar → non-JSON bytes
+    const { fetchFn, importBodies } = daemonFetch({});
     await driveSyncCycle(deps({ drive, fetchFn }));
     expect(importBodies).toHaveLength(1);
   });

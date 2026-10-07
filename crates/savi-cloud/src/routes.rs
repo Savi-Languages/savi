@@ -2455,10 +2455,12 @@ pub async fn get_words_list(
                 a.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
                 b.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
             ),
-            "proficiency" => cmp_f(b.proficiency, a.proficiency), // weakest first
+            // weakest first
+            "proficiency" => cmp_f(b.proficiency, a.proficiency),
             "recent" => b.last_seen_ms.cmp(&a.last_seen_ms),
             "exposures" => b.exposures.cmp(&a.exposures),
-            _ => std::cmp::Ordering::Equal, // "alpha" — the tie-break IS the sort
+            // "alpha" — the tie-break IS the sort
+            _ => std::cmp::Ordering::Equal,
         };
         primary.then_with(|| a.lemma.cmp(&b.lemma))
     });

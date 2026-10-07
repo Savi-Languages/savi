@@ -295,7 +295,8 @@ async fn episode_subtitles_without_a_key_is_412() {
 
 #[tokio::test]
 async fn episode_subtitles_not_found_is_404() {
-    let subs = Arc::new(FakeOpenSubtitles::new()); // nothing scripted = no subtitles
+    // nothing scripted = no subtitles
+    let subs = Arc::new(FakeOpenSubtitles::new());
     let app = app_with_subs(subs);
     add_key(&app, "key1").await;
     let (status, _) =

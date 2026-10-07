@@ -838,7 +838,8 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
         0.0,
     ) {
         Ok(rate) if rate > 0.0 => rate.round() as u32,
-        _ => sample_rate_hz, // query failed — the tap format is the best guess left
+        // query failed — the tap format is the best guess left
+        _ => sample_rate_hz,
     };
 
     let (tx, rx) = std::sync::mpsc::sync_channel(CHANNEL_CAPACITY);

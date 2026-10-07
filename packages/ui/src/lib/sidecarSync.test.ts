@@ -34,7 +34,8 @@ describe("findActiveLineIndex", () => {
   it("returns the containing line (startMs inclusive, endMs exclusive)", () => {
     expect(findActiveLineIndex(LINES, 1000)).toBe(0);
     expect(findActiveLineIndex(LINES, 2999)).toBe(0);
-    expect(findActiveLineIndex(LINES, 3000)).toBe(1); // adjacent boundary goes to the next line
+    // adjacent boundary goes to the next line
+    expect(findActiveLineIndex(LINES, 3000)).toBe(1);
     expect(findActiveLineIndex(LINES, 4500)).toBe(1);
     expect(findActiveLineIndex(LINES, 7000)).toBe(2);
     expect(findActiveLineIndex(LINES, 8999)).toBe(2);
@@ -44,7 +45,8 @@ describe("findActiveLineIndex", () => {
     expect(findActiveLineIndex(LINES, 5000)).toBe(1); // just past line 1's end
     expect(findActiveLineIndex(LINES, 6500)).toBe(1); // exactly endMs + 1500
     expect(findActiveLineIndex(LINES, 6501)).toBe(-1); // past the linger window
-    expect(findActiveLineIndex(LINES, 6999)).toBe(-1); // still in the gap, no longer lingering
+    // still in the gap, no longer lingering
+    expect(findActiveLineIndex(LINES, 6999)).toBe(-1);
   });
 
   it("lingers after the last line, then returns -1", () => {
@@ -99,22 +101,27 @@ describe("prevLineStart", () => {
     "jumps to the previous line when within the grace window of the current " +
       "start",
     () => {
-      expect(prevLineStart(LINES, 3300)).toBe(1000); // 300ms into line 1 -> line 0
-      expect(prevLineStart(LINES, 7100)).toBe(3000); // 100ms into line 2 -> line 1
+      // 300ms into line 1 -> line 0
+      expect(prevLineStart(LINES, 3300)).toBe(1000);
+      // 100ms into line 2 -> line 1
+      expect(prevLineStart(LINES, 7100)).toBe(3000);
     },
   );
 
   it("clamps to the first line instead of going negative", () => {
-    expect(prevLineStart(LINES, 1400)).toBe(1000); // within grace but no earlier line
+    // within grace but no earlier line
+    expect(prevLineStart(LINES, 1400)).toBe(1000);
   });
 
   it("returns null before any line; honors custom grace", () => {
     expect(prevLineStart(LINES, 500)).toBe(null);
     expect(prevLineStart([], 500)).toBe(null);
-    expect(prevLineStart(LINES, 3300, 100)).toBe(3000); // tighter grace -> restart instead
+    // tighter grace -> restart instead
+    expect(prevLineStart(LINES, 3300, 100)).toBe(3000);
   });
 
   it("targets the lingering line from inside a gap", () => {
-    expect(prevLineStart(LINES, 6000)).toBe(3000); // gap after line 1 -> restart line 1
+    // gap after line 1 -> restart line 1
+    expect(prevLineStart(LINES, 6000)).toBe(3000);
   });
 });

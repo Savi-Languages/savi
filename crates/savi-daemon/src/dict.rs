@@ -164,7 +164,8 @@ pub fn merge_compounds(
     if lang != "ja" {
         return tokens;
     }
-    const MAX_MERGE: usize = 4; // longest compound (in tokens) we'll try to rebuild
+    // longest compound (in tokens) we'll try to rebuild
+    const MAX_MERGE: usize = 4;
     let mut out: Vec<AnnotatedToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {

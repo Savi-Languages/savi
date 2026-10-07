@@ -131,7 +131,8 @@ sw.addEventListener("message", (event) => {
 
 sw.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return; // writes pass through — offlineQueue owns them
+  // writes pass through — offlineQueue owns them
+  if (request.method !== "GET") return;
 
   const url = new URL(request.url);
 

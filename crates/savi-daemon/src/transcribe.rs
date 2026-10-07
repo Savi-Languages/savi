@@ -323,7 +323,8 @@ mod tests {
         ]);
         assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es");
         assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().text, "hello cat");
-        assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es"); // wraps
+        // wraps
+        assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es");
         assert_eq!(fake.calls(), 3);
     }
 }

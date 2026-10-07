@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** Cloud API base URL the web client points at (e.g. https://api.savi.app). */
+  //api.savi.app). */
+  /** Cloud API base URL the web client points at (e.g. https:
   readonly VITE_SAVI_API_URL?: string;
   readonly VITE_POSTHOG_KEY?: string;
   readonly VITE_POSTHOG_HOST?: string;

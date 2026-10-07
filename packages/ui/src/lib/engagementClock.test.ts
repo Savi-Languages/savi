@@ -244,7 +244,8 @@ describe("EngagementClock", () => {
     // stop watching it, because they're only hearing it now.
     const { c, flushes } = clock();
     run(c, 11, 1_000, () => inputs({ playing: true })); // 10 s watching
-    run(c, 10, 1_000, () => inputs({ playing: true, visible: false }), 10_000); // 9 s hearing
+    // 9 s hearing
+    run(c, 10, 1_000, () => inputs({ playing: true, visible: false }), 10_000);
     c.flush();
 
     expect(flushes.map((f) => [f.kind, f.engagedMs])).toEqual([

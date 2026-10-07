@@ -18,7 +18,8 @@ describe("driveAudioFileId", () => {
   it("is null for non-drive paths, empty ids, or nested paths", () => {
     expect(driveAudioFileId("/v2/episodes/x/audio")).toBeNull();
     expect(driveAudioFileId(DRIVE_AUDIO_PREFIX)).toBeNull();
-    expect(driveAudioFileId(`${DRIVE_AUDIO_PREFIX}a/b`)).toBeNull(); // no traversal
+    // no traversal
+    expect(driveAudioFileId(`${DRIVE_AUDIO_PREFIX}a/b`)).toBeNull();
   });
 
   it("round-trips with driveAudioUrl", () => {

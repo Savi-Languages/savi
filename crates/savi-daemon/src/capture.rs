@@ -1756,7 +1756,8 @@ mod tests {
             .unwrap();
 
         mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
-        mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap(); // appended: meta ignored
+        // appended: meta ignored
+        mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap();
         mgr.append_chunk(&id, "seg1", 60_000, 1.25, b"xyz").unwrap();
         mgr.set_subtitles(
             &id,
@@ -2961,7 +2962,8 @@ mod tests {
                 )
                 .unwrap();
             mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
-            mgr.append_chunk(&id, "seg0", 0, 1.0, b"def").unwrap(); // append: bytes accumulate
+            // append: bytes accumulate
+            mgr.append_chunk(&id, "seg0", 0, 1.0, b"def").unwrap();
             mgr.append_chunk(&id, "seg1", 5_000, 1.25, b"xyz").unwrap();
             mgr.set_subtitles(
                 &id,

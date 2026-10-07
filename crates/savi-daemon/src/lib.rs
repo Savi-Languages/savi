@@ -2679,10 +2679,12 @@ async fn post_segment(
     Json(body): Json<SegmentBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let lang = normalize_lang(&body.lang);
-    let analyzer = state.analyzer(&lang)?; // 400 for unsupported langs (matches tokenize)
+    // 400 for unsupported langs (matches tokenize)
+    let analyzer = state.analyzer(&lang)?;
     let library_dir = state.config.library_dir.clone();
     let cloud_url = state.config.cloud_url.clone();
-    let lang_for_task = lang.clone(); // moved into the blocking task; `lang` stays for the response
+    // moved into the blocking task; `lang` stays for the response
+    let lang_for_task = lang.clone();
     let SegmentBody {
         text,
         prev_lines,
@@ -4629,7 +4631,12 @@ async fn post_review_card(
         // An exact existing card keeps the learner's own explanations and
         // captured media.
         if !body.prompt_only && body.instructions.is_none() {
-        if let Some(saved) = anki_client::saved_review_card(&state.config.anki_url, &body.line_text, &body.term, &body.episode_id) {
+        if let Some(
+            saved
+            ) = anki_client::saved_review_card(&state.config.anki_url,
+             &body.line_text,
+             &body.term,
+         &body.episode_id) {
             return Ok(saved);
         }
         }
@@ -4661,7 +4668,10 @@ async fn post_review_card(
             prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt,
                  instructions);
             if body.enrich {
-                let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
+                let cloud = enrichment::Cloud {
+                     base_url: &state.config.cloud_url,
+                     jwt: &jwt
+                 };
                 prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, &prepared.ai_prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
                 "sent"
             } else { "prepared" }
@@ -4756,7 +4766,8 @@ fn prepare_card(
             let ch = k.kanji.chars().next().unwrap_or(' ');
             let examples = crate::dict::words_with_kanji(ch, 6)
                 .into_iter()
-                .filter(|e| e.word != args.term) // don't list the mined word itself
+                // don't list the mined word itself
+                .filter(|e| e.word != args.term)
                 .take(3)
                 .map(|e| crate::card::CardKanjiExample {
                     word: e.word,

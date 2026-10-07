@@ -2433,7 +2433,8 @@ mod pg {
         /// makes one instance migrate while the others wait, then find nothing
         /// to do. The constant is arbitrary but must never change.
         pub async fn migrate(&self) -> anyhow::Result<()> {
-            const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001; // "SAVI MIGR" + version
+            // "SAVI MIGR" + version
+            const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001;
 
             sqlx::raw_sql(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -2716,7 +2717,8 @@ mod pg {
                 sqlx::query_scalar::<_, i32>("SELECT 1")
                     .fetch_one(&self.pool)
                     .await?;
-                fixed = fixed.min(t.elapsed()); // best of three — worst is noise
+                // best of three — worst is noise
+                fixed = fixed.min(t.elapsed());
             }
 
             self.deallocate_all().await?;
@@ -3851,7 +3853,7 @@ mod pg {
             // none reads another's output; the stitching below is what joins
             // them, in memory. `.persistent(false)` keeps each self-contained
             // across the pooler's multiplexed backends.
-            let (state_rows, sense_rows, form_rows, exposure_rows, review_rows) =
+            let (state_rows, sense_rows, form_rows, exposures, review_rows) =
                 tokio::try_join!(
                 sqlx::query(
                     "SELECT lemma, surface_upper, surface_total, exposures,
@@ -3984,7 +3986,7 @@ mod pg {
                 });
             }
 
-            for r in &exposure_rows {
+            for r in &exposures {
                 if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
                     row.agg.exposure_days.insert(r.get("day"));
                 }
@@ -5415,7 +5417,8 @@ mod tests {
     async fn simulation_put_replaces_the_same_movie() {
         let store = InMemoryStore::default();
         let first = movie_row("a");
-        let second = movie_row("b"); // same user/lang/tmdb/media_type, no season
+        // same user/lang/tmdb/media_type, no season
+        let second = movie_row("b");
         store.simulation_put("u", first, &[], &[]).await.unwrap();
         store.simulation_put("u", second, &[], &[]).await.unwrap();
         let rows = store.simulations("u", "es").await.unwrap();
@@ -6120,7 +6123,8 @@ mod rollup_tests {
     /// so this is the only guard the default suite can offer.
     #[test]
     fn a_pre_epoch_instant_floors_like_savi_core() {
-        let before_epoch = -DEFAULT_BUCKET_MS / 2; // inside the last bucket of 1969
+        // inside the last bucket of 1969
+        let before_epoch = -DEFAULT_BUCKET_MS / 2;
         let mut s =
             EngagementSession::new(ActivityKind::Ambient, "es", 1_000, None);
         s.started_at_ms = before_epoch;

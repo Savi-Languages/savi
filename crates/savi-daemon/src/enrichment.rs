@@ -396,7 +396,8 @@ pub fn segment_line(
         .iter()
         .map(|c| RawChunk {
             surface: c.surface.clone(),
-            reading: None, // resolved after reconciliation (gaps may be spliced)
+            // resolved after reconciliation (gaps may be spliced)
+            reading: None,
             lemma: c.lemma.clone().filter(|s| !s.is_empty()),
         })
         .collect();

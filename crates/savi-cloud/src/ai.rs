@@ -2754,7 +2754,8 @@ mod tests {
         // LlmTransport>).
         let fake = Arc::new(
             FakeLlm::new()
-                .with_deepl("k1", Err(429)) // rate limit → retry once, still fails
+                // rate limit → retry once, still fails
+                .with_deepl("k1", Err(429))
                 .with_deepl("k2", Ok(("hola", None))),
         );
         let ai = AiState::from_parts(
@@ -2953,7 +2954,11 @@ mod research_tests {
             serde_json::json!({"content":"Searching now",
                  "tool_calls":[{"id":"call_1"}]}),
         ] {
-            assert!(parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"stop","message":message}]})).is_err());
+            assert!(parse_research_response(&serde_json::json!({"choices":[{
+                "finish_reason":"stop",
+                "message":message
+            }]}))
+            .is_err());
         }
     }
     #[test]

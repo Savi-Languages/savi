@@ -560,7 +560,11 @@ mod drain_tests {
         // The ack carries only the ids — including the (empty) sessions.
         assert_eq!(
             calls[2].2,
-            json!({ "encounterIds": ["e1", "e2"], "actionIds": ["a1"], "sessionIds": [] })
+            json!({
+                "encounterIds": ["e1", "e2"],
+                "actionIds": ["a1"],
+                "sessionIds": []
+            })
         );
     }
 
@@ -589,7 +593,11 @@ mod drain_tests {
         // the drain-until-empty loop on the same two rows forever.
         assert_eq!(
             calls[2].2,
-            json!({ "encounterIds": [], "actionIds": [], "sessionIds": ["s1", "s2"] })
+            json!({
+                "encounterIds": [],
+                "actionIds": [],
+                "sessionIds": ["s1", "s2"]
+            })
         );
     }
 
@@ -642,7 +650,10 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("push failed")),
+            matches!(
+                err,
+                 DrainError::Other(ref m) if m.contains("push failed")
+            ),
             "{err:?}"
         );
         assert!(
@@ -680,7 +691,11 @@ mod drain_tests {
         let seen = Arc::new(Seen::default());
         let daemon = fake_daemon(
             seen.clone(),
-            json!({ "encounters": [{ "id": "e1" }], "actions": [], "sessions": [] }),
+            json!({
+                "encounters": [{ "id": "e1" }],
+                "actions": [],
+                "sessions": []
+            }),
             StatusCode::INTERNAL_SERVER_ERROR,
         )
         .await;

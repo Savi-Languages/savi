@@ -77,9 +77,11 @@ fn make_state_with_factory(
         library_dir,
         token: TOKEN.into(),
         default_lang: "xx".into(),
-        anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
-        cloud_url: String::new(), // no cloud in unit tests → AI features are off
-        whisper_model: None,      // ambient pipeline off in unit tests
+        // nothing listens — upstream errors only
+        anki_url: "http://127.0.0.1:1".into(),
+        // no cloud in unit tests → AI features are off
+        cloud_url: String::new(),
+        whisper_model: None, // ambient pipeline off in unit tests
         ambient_langs: vec!["es".into(), "ja".into()],
     };
     let store = EventStore::open(&config.db_path).unwrap();
@@ -1940,7 +1942,8 @@ async fn ingest_condenses_and_registers_episode() {
     let (status, report) =
         send(&env, get("/v2/episodes/ep-test/synthesis")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(report["new"].as_array().unwrap().len(), 4); // hola mundo adios amigo
+    // hola mundo adios amigo
+    assert_eq!(report["new"].as_array().unwrap().len(), 4);
 }
 
 // ── YouTube ingest ───────────────────────────────────────────────────────
@@ -5455,7 +5458,8 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         .unwrap()
         .pending_actions(100)
         .unwrap();
-    assert_eq!(actions[0].occurred_at_ms, at); // Later knowledge evidence must keep winning.
+    // Later knowledge evidence must keep winning.
+    assert_eq!(actions[0].occurred_at_ms, at);
     let reopened = EventStore::open(&env.state.config.db_path).unwrap();
     assert!(reopened
         .target_mine_get(&actions[0].id, "owner-sub")
@@ -5545,7 +5549,8 @@ async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply
                     false
                 );
                 added = true;
-                return None; // Anki committed the note, but the response was lost.
+                // Anki committed the note, but the response was lost.
+                return None;
             }
             other => panic!("unexpected action {other}"),
         };

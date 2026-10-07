@@ -608,7 +608,8 @@ mod tests {
     fn sanitize_tolerates_small_jitter_against_the_span() {
         let now = 1_700_000_000_000;
         let mut s = session(ActivityKind::Relisten, now, 61_000);
-        s.ended_at_ms = s.started_at_ms + 60_000; // 1s over — monotonic-vs-wall drift
+        // 1s over — monotonic-vs-wall drift
+        s.ended_at_ms = s.started_at_ms + 60_000;
         assert!(s.sanitize(now));
         assert_eq!(
             s.engaged_ms, 61_000,

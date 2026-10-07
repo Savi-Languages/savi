@@ -47,12 +47,14 @@ describe("sequential playback", () => {
   });
 
   it("does not fire when less than 50% of the line played", () => {
-    tickAll([600, 850, 1000, 1250]); // only 400ms of L0 heard before the transition
+    // only 400ms of L0 heard before the transition
+    tickAll([600, 850, 1000, 1250]);
     expect(heard).toEqual([]);
   });
 
   it("fires the final line when playback runs past its end", () => {
-    tickAll([2000, 2500, 3000, 3500, 4000]); // 4000 is past L2's end -> index -1
+    // 4000 is past L2's end -> index -1
+    tickAll([2000, 2500, 3000, 3500, 4000]);
     expect(heard.map((h) => h.lineIndex)).toEqual([2]);
   });
 
@@ -94,7 +96,8 @@ describe("seeks", () => {
 
     tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
     tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
-    tracker.tick(5000); // leave via a big forward seek (delta > 2000, uncredited)
+    // leave via a big forward seek (delta > 2000, uncredited)
+    tracker.tick(5000);
     expect(heard.map((h) => h.lineIndex)).toEqual([1]);
   });
 
@@ -114,7 +117,8 @@ describe("flush", () => {
     "fires a qualified in-progress line (episode ended mid-line) exactly " +
       "once",
     () => {
-      tickAll([2000, 2500, 3000, 3900]); // 1900ms of L2 (>= 1000ms), still inside it
+      // 1900ms of L2 (>= 1000ms), still inside it
+      tickAll([2000, 2500, 3000, 3900]);
       expect(heard).toEqual([]);
       tracker.flush();
       expect(heard.map((h) => h.lineIndex)).toEqual([2]);
@@ -159,7 +163,8 @@ describe("options", () => {
     });
     t.tick(0);
     t.tick(600); // delta 600 > 100 -> treated as a seek, nothing accumulates
-    t.tick(1100); // delta 500 > 100 -> same; transition out of L0 without credit
+    // delta 500 > 100 -> same; transition out of L0 without credit
+    t.tick(1100);
     expect(fired).toEqual([]);
   });
 });

@@ -1180,7 +1180,20 @@ fn discovery_and_hover_admission_budgets_are_separate() {
 #[tokio::test]
 async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
     use serde_json::json;
-    let pick = |index: usize, focus: &str, lemma: &str| json!({"lineIndex":index,"decision":"save","category":"new_word","focus":focus,"quote":if index==0 {"準備が必要です。"}else{"約束を守る。"},"meaning":"Useful contextual meaning","reason":"Useful in everyday planning","novelty":"","confidence":0.95,"targetLemmas":[lemma]});
+    let pick = |index: usize, focus: &str, lemma: &str| {
+        json!({
+            "lineIndex":index,
+            "decision":"save",
+            "category":"new_word",
+            "focus":focus,
+            "quote":if index==0 {"準備が必要です。"}else{"約束を守る。"},
+            "meaning":"Useful contextual meaning",
+            "reason":"Useful in everyday planning",
+            "novelty":"",
+            "confidence":0.95,
+            "targetLemmas":[lemma]
+        })
+    };
     let completion = json!({"picks":[pick(0,"準備","準備"),
         pick(0,"必要","必要"),
         pick(1,"約束","約束"),

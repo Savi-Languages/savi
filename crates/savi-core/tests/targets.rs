@@ -82,7 +82,8 @@ fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence()
     assert!((ranked[0].score - 3.4).abs() < 1e-9);
     assert!((ranked[1].score - 2.1).abs() < 1e-9);
     assert_eq!(ranked[1].episodes_away, 1);
-    assert_eq!(ranked[1].band, None); // Missing frequency data is neutral, not off-list.
+    // Missing frequency data is neutral, not off-list.
+    assert_eq!(ranked[1].band, None);
 }
 
 #[test]

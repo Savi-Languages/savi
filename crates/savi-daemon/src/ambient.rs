@@ -497,7 +497,8 @@ pub fn start_ambient_engine(
                                     {
                                         continue;
                                     }
-                                    q.pop_front(); // drop the OLDEST — freshest wins
+                                    // drop the OLDEST — freshest wins
+                                    q.pop_front();
                                     dropped += 1;
                                 }
                                 q.push_back((
@@ -1084,8 +1085,10 @@ mod tests {
     #[test]
     fn gate_emits_a_window_after_a_silence_gap_and_reports_short_blips() {
         let mut gate = SpeechGate::new(16_000);
-        assert!(gate.push(&silence(1.0, 16_000), 0).is_none()); // leading silence discarded
-        assert!(gate.push(&tone(3.0, 16_000), 1_000).is_none()); // speech accumulating
+        // leading silence discarded
+        assert!(gate.push(&silence(1.0, 16_000), 0).is_none());
+        // speech accumulating
+        assert!(gate.push(&tone(3.0, 16_000), 1_000).is_none());
         let w = window(gate.push(&silence(1.5, 16_000), 4_000));
         assert_eq!(w.started_at_ms, 1_000);
         assert!(

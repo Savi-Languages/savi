@@ -26,7 +26,8 @@ export default defineConfig({
   },
   build: {
     outDir,
-    emptyOutDir: false, // the main build already populated dist/ — don't wipe it
+    // the main build already populated dist/ — don't wipe it
+    emptyOutDir: false,
     rollupOptions: {
       input: fileURLToPath(
         new URL("../../packages/ui/src/sw.ts", import.meta.url),

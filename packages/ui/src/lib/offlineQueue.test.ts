@@ -218,7 +218,8 @@ describe("OfflineQueue.drain", () => {
     };
 
     const first = queue.drain(slowPoster, slowPoster);
-    const second = await queue.drain(slowPoster, slowPoster); // returns immediately, no double-post
+    // returns immediately, no double-post
+    const second = await queue.drain(slowPoster, slowPoster);
     expect(second.posted).toBe(0);
     release();
     expect(await first).toEqual({ posted: 1, remaining: 0 });

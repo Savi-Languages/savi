@@ -76,7 +76,8 @@ describe("difficulty", () => {
   });
 
   it("honours the learner's own thresholds", () => {
-    const line = [known("a"), known("b"), unknown("c"), unknown("d")]; // ratio 0.5
+    // ratio 0.5
+    const line = [known("a"), known("b"), unknown("c"), unknown("d")];
     expect(tooHard(line, { ...DEFAULT_THRESHOLDS, unknownRatio: 0.6 })).toBe(
       false,
     );
