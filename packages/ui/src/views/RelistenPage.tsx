@@ -69,7 +69,12 @@ export default function RelistenPage({ onOpenShow }: Props) {
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-8 text-center text-[15px] text-muted">
+    <div
+      className={
+        "rounded-card border border-dashed border-border bg-surface p-8 " +
+        "text-center text-[15px] text-muted"
+      }
+    >
       {children}
     </div>
   );
@@ -102,7 +107,11 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
       className="group flex w-full flex-col gap-2 text-left"
     >
       <div
-        className="relative aspect-video w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
+        className={
+          "relative aspect-video w-full overflow-hidden rounded-card border " +
+          "border-border transition-[border-color,transform] " +
+          "group-hover:-translate-y-0.5 group-hover:border-accent"
+        }
         style={art ? undefined : { background: tile.background }}
       >
         {art ? (
@@ -112,7 +121,10 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
                 src={art}
                 alt=""
                 aria-hidden
-                className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl saturate-150"
+                className={
+                  "absolute inset-0 h-full w-full scale-110 object-cover " +
+                  "blur-xl saturate-150"
+                }
               />
             )}
             <img
@@ -130,16 +142,33 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
                 scrim is near-opaque at the base and reaches high: thumbnails
                 are frequently bright right where the text lands. `pr-10`
                 reserves the count badge's corner. */}
-            <span className="absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 pt-8 text-sm font-medium text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
+            <span
+              className={
+                "absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t " +
+                "from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 " +
+                "pt-8 text-sm font-medium text-white " +
+                "[text-shadow:0_1px_3px_rgb(0_0_0/0.9)]"
+              }
+            >
               {show.label}
             </span>
           </>
         ) : (
-          <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xl font-semibold text-text/80">
+          <span
+            className={
+              "absolute inset-0 flex items-center justify-center px-3 " +
+              "text-center text-xl font-semibold text-text/80"
+            }
+          >
             {show.label}
           </span>
         )}
-        <span className="absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 text-xs tabular-nums text-muted backdrop-blur-sm">
+        <span
+          className={
+            "absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 " +
+            "text-xs tabular-nums text-muted backdrop-blur-sm"
+          }
+        >
           {show.episodeCount}
         </span>
       </div>

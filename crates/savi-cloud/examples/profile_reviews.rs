@@ -99,10 +99,12 @@ async fn main() -> anyhow::Result<()> {
     section("reviews per card — how many ratings are a card's FIRST?");
     let rows = sqlx::query(
         "WITH per_card AS (
-           SELECT user_id, lang, lemma, sense_key, direction, count(*)::bigint AS n
+           SELECT user_id, lang, lemma, sense_key, direction, count(*)::bigint \
+            AS n
            FROM review_events GROUP BY 1,2,3,4,5
          )
-         SELECT n AS reviews_on_card, count(*)::bigint AS cards, (n * count(*))::bigint AS ratings
+         SELECT n AS reviews_on_card, count(*)::bigint AS cards, (n * \
+          count(*))::bigint AS ratings
          FROM per_card GROUP BY n ORDER BY n",
     )
     .fetch_all(&pool)
@@ -151,10 +153,12 @@ async fn main() -> anyhow::Result<()> {
          )
          SELECT e.encounter_context,
                 count(*)::bigint AS encounters,
-                count(DISTINCT (e.user_id, e.lang, lower(e.surface)))::bigint AS lemmas
+                count(DISTINCT (e.user_id, e.lang, lower(e.surface)))::bigint \
+                 AS lemmas
          FROM token_encounters e
          JOIN firsts f
-           ON f.user_id = e.user_id AND f.lang = e.lang AND f.lemma = lower(e.surface)
+           ON f.user_id = e.user_id AND f.lang = e.lang AND f.lemma = \
+            lower(e.surface)
          WHERE e.occurred_at_ms < f.t0 AND e.occurred_at_ms > 1577836800000
          GROUP BY 1 ORDER BY encounters DESC",
     )
@@ -196,11 +200,13 @@ async fn main() -> anyhow::Result<()> {
         "WITH ordered AS (
            SELECT surface, source, occurred_at_ms,
                   lag(occurred_at_ms) OVER (
-                    PARTITION BY user_id, lang, surface, source ORDER BY occurred_at_ms
+                    PARTITION BY user_id, lang, surface, source ORDER BY \
+                     occurred_at_ms
                   ) AS prev
            FROM token_encounters WHERE occurred_at_ms > 1577836800000
          )
-         SELECT count(*) FILTER (WHERE occurred_at_ms - prev < 5000)::bigint AS within_5s,
+         SELECT count(*) FILTER (WHERE occurred_at_ms - prev < 5000)::bigint \
+          AS within_5s,
                 count(*)::bigint AS total
          FROM ordered WHERE prev IS NOT NULL",
     )
@@ -217,7 +223,8 @@ async fn main() -> anyhow::Result<()> {
 
     section("review timeline (for a time-based holdout split)");
     let rows = sqlx::query(
-        "SELECT to_char(to_timestamp(occurred_at_ms / 1000), 'YYYY-MM') AS month,
+        "SELECT to_char(to_timestamp(occurred_at_ms / 1000), 'YYYY-MM') AS \
+         month,
                 count(*)::bigint AS n
          FROM review_events GROUP BY 1 ORDER BY 1",
     )

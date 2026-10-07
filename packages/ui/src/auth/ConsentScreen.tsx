@@ -56,7 +56,12 @@ export default function ConsentScreen({ onDecline }: Props) {
 
   return (
     <div className="flex min-h-dvh items-center justify-center p-6">
-      <div className="flex w-full max-w-lg flex-col gap-5 rounded-card border border-border bg-surface p-6 md:p-8">
+      <div
+        className={
+          "flex w-full max-w-lg flex-col gap-5 rounded-card border " +
+          "border-border bg-surface p-6 md:p-8"
+        }
+      >
         <header className="flex flex-col gap-1">
           <h1 className="text-xl font-semibold tracking-tight text-text">
             Savi learns from what you listen to
@@ -125,7 +130,11 @@ export default function ConsentScreen({ onDecline }: Props) {
             type="button"
             onClick={() => void accept()}
             disabled={busy}
-            className="min-h-11 rounded-[10px] bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 sm:flex-1"
+            className={
+              "min-h-11 rounded-[10px] bg-accent px-4 py-2 text-sm " +
+              "font-medium text-accent-ink transition-opacity " +
+              "hover:opacity-90 disabled:opacity-60 sm:flex-1"
+            }
           >
             {busy ? "Saving…" : "I understand — start listening"}
           </button>
@@ -133,7 +142,11 @@ export default function ConsentScreen({ onDecline }: Props) {
             type="button"
             onClick={onDecline}
             disabled={busy}
-            className="min-h-11 rounded-[10px] border border-border px-4 py-2 text-sm text-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+            className={
+              "min-h-11 rounded-[10px] border border-border px-4 py-2 " +
+              "text-sm text-muted transition-colors hover:border-accent " +
+              "hover:text-accent disabled:opacity-60"
+            }
           >
             Not now — sign out
           </button>

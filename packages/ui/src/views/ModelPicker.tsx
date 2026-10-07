@@ -44,7 +44,10 @@ export default function ModelPicker({
       onChange={(e) =>
         e.target.value === CUSTOM ? setTyping(true) : onChoose(e.target.value)
       }
-      className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
+      className={
+        "min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 " +
+        "text-sm text-text"
+      }
     >
       {modelChoices(spec, value, lead).map((m) => (
         <option key={m} value={m}>
@@ -79,7 +82,10 @@ function ModelInput({ onDone }: { onDone(model: string): void }) {
         if (e.key === "Escape") onDone("");
       }}
       placeholder="model id"
-      className="min-w-0 flex-1 rounded-md border border-accent bg-bg px-2 py-1.5 text-sm text-text"
+      className={
+        "min-w-0 flex-1 rounded-md border border-accent bg-bg px-2 py-1.5 " +
+        "text-sm text-text"
+      }
     />
   );
 }

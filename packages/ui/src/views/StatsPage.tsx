@@ -57,7 +57,10 @@ export default function StatsPage({ tab, browse }: Props) {
             onClick={() =>
               navigate({ page: "stats", tab: "words", browse: true })
             }
-            className="min-h-11 self-start rounded-[10px] border border-border px-4 text-[15px] text-muted hover:bg-surface-2 hover:text-text"
+            className={
+              "min-h-11 self-start rounded-[10px] border border-border px-4 " +
+              "text-[15px] text-muted hover:bg-surface-2 hover:text-text"
+            }
           >
             Browse all words
           </button>

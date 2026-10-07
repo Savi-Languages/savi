@@ -49,7 +49,10 @@ fn claim_run_marker(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     if let Err(e) = std::fs::write(&path, version) {
-        eprintln!("savi: could not write the run marker ({e}); an unclean exit will go unreported");
+        eprintln!(
+            "savi: could not write the run marker ({e}); an unclean exit \
+             will go unreported"
+        );
     }
     previous
 }
@@ -58,7 +61,10 @@ fn clear_run_marker(config_dir: &std::path::Path) {
     let path = config_dir.join(UNCLEAN_MARKER);
     if let Err(e) = std::fs::remove_file(&path) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("savi: could not clear the run marker ({e}); the next start will report a false unclean exit");
+            eprintln!(
+                "savi: could not clear the run marker ({e}); the next \
+                 start will report a false unclean exit"
+            );
         }
     }
 }
@@ -182,14 +188,16 @@ const WHISPER_MODEL_MIN_BYTES: u64 = 100 * 1024 * 1024;
 /// The shell already owns the app-data directory and already resolves this
 /// path before handing it over, so the responsibility is where it was anyway.
 fn spawn_model_download(dest: PathBuf) {
-    std::thread::spawn(move || {
-        match download_model(&dest) {
-        Ok(bytes) => eprintln!("savi: whisper model ready ({bytes} bytes) — ambient capture will start shortly"),
+    std::thread::spawn(move || match download_model(&dest) {
+        Ok(bytes) => eprintln!(
+            "savi: whisper model ready ({bytes} bytes) — \
+             ambient capture will start shortly"
+        ),
         Err(e) => eprintln!(
-            "savi: whisper model download failed ({e}); ambient stays off. Drop a GGML model at {} to enable it.",
+            "savi: whisper model download failed ({e}); ambient stays off. \
+                 Drop a GGML model at {} to enable it.",
             dest.display()
         ),
-    }
     });
 }
 
@@ -314,7 +322,10 @@ fn pick_port(preferred: u16) -> u16 {
     for candidate in walk {
         if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             if candidate != preferred {
-                eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
+                eprintln!(
+                    "[savi] port {preferred} is taken — daemon moving to \
+                     {candidate}"
+                );
             }
             return candidate;
         }
@@ -561,14 +572,17 @@ pub fn run() {
             // Before anything else can crash: stake this run's marker and pick
             // up whatever the previous one left. Held for the webview to ask
             // for, rather than emitted now — nothing is listening this early.
-            let previous_unclean = claim_run_marker(&config_dir, env!("CARGO_PKG_VERSION"));
+            let previous_unclean =
+                claim_run_marker(&config_dir, env!("CARGO_PKG_VERSION"));
             if let Some(version) = &previous_unclean {
                 eprintln!(
-                    "savi: the previous run (v{version}) did not exit cleanly — reporting it once"
+                    "savi: the previous run (v{version}) did not exit cleanly \
+                         — reporting it once"
                 );
             }
             app.manage(PreviousExit(std::sync::Mutex::new(previous_unclean)));
-            let settings = DaemonSettings::load_or_create(&config_dir, &data_dir)?;
+            let settings =
+                DaemonSettings::load_or_create(&config_dir, &data_dir)?;
 
             let tls = match (&settings.tls_cert, &settings.tls_key) {
                 (Some(c), Some(k)) => Some((c.clone(), k.clone())),
@@ -599,7 +613,10 @@ pub fn run() {
             // whether or not the file is there yet — the daemon waits for it,
             // and the download below may still be running.
             let whisper_model = settings.whisper_model.clone().or_else(|| {
-                app.path().app_data_dir().ok().map(|d| d.join("models").join("ggml-small.bin"))
+                app.path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join("models").join("ggml-small.bin"))
             });
             if let Some(model) = whisper_model.clone() {
                 if !model.exists() && settings.auto_download_model {
@@ -631,7 +648,9 @@ pub fn run() {
             let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {
+                if let Err(e) =
+                    savi_daemon::serve(state, addr, tls, static_dir).await
+                {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });
@@ -640,11 +659,24 @@ pub fn run() {
             // waiting" is one tray click away instead of invisible. The wedge
             // this answers sat unnoticed for three weeks precisely because an
             // idle courier and a healthy one looked identical.
-            let sync_status_i =
-                MenuItem::with_id(app, "sync-status", "Cloud sync: starting…", false, None::<&str>)?;
-            let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
+            let sync_status_i = MenuItem::with_id(
+                app,
+                "sync-status",
+                "Cloud sync: starting…",
+                false,
+                None::<&str>,
+            )?;
+            let show_i = MenuItem::with_id(
+                app,
+                "show",
+                "Show Savi",
+                true,
+                None::<&str>,
+            )?;
+            let quit_i =
+                MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu =
+                Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
             TrayIconBuilder::with_id("savi-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -666,7 +698,8 @@ pub fn run() {
             // Runs for the life of the process; drains once the webview hands
             // a session over (`sync_set_session`), and keeps draining with the
             // window hidden — which is when a tray app actually lives.
-            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::default());
+            let sync_state =
+                std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
             cloud_sync::spawn_loop(
                 app.handle().clone(),

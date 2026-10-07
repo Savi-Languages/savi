@@ -41,7 +41,8 @@ async fn report_link_speed() {
         Err(e) if e.to_string().contains("EMAXCONNSESSION") => {
             println!(
                 "\n  POOLER SATURATED — {e}\n  \
-                 Every process sharing this DATABASE_URL draws from one small pool.\n  \
+                 Every process sharing this DATABASE_URL draws from one small \
+                  pool.\n  \
                  Stop the dev cloud (or other psql sessions) and re-run.\n"
             );
             return;

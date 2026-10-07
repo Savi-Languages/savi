@@ -194,7 +194,8 @@ pub enum CaptureError {
     /// is wrong with the audio pipeline — there was no audio.
     #[error(
         "all {announced} recorded segments were lost \
-         ({silent} empty: the tap captured nothing, {missing} missing, {unreadable} unreadable)"
+         ({silent} empty: the tap captured nothing, {missing} missing, \
+          {unreadable} unreadable)"
     )]
     AllSegmentsLost {
         announced: usize,
@@ -222,13 +223,21 @@ pub enum CaptureError {
 /// marker and daemon log, never in a native dialog or browser error toast.
 pub fn finish_failure_message(error: &CaptureError) -> String {
     let reason = match error {
-        CaptureError::Ffmpeg { .. } | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg { .. }) =>
-            "Savi couldn't combine the recorded audio.",
-        CaptureError::Condense(crate::condense::CondenseError::NoAudibleAudio) =>
-            "No audible audio was captured. Check recording permission and that \
-                 the browser isn't muted.",
-        CaptureError::Io(_) => "Savi couldn't write the recording. Check free \
-             disk space and library access.",
+        CaptureError::Ffmpeg { .. }
+        | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg {
+            ..
+        }) => "Savi couldn't combine the recorded audio.",
+        CaptureError::Condense(
+            crate::condense::CondenseError::NoAudibleAudio,
+        ) => {
+            "No audible audio was captured. Check recording permission and \
+             that \
+                 the browser isn't muted."
+        }
+        CaptureError::Io(_) => {
+            "Savi couldn't write the recording. Check free \
+             disk space and library access."
+        }
         CaptureError::NoSubtitles => "The recording is missing its subtitles.",
         _ => "Savi couldn't finish processing this recording.",
     };
@@ -1371,7 +1380,8 @@ pub fn suspicious_condense(
     let fraction = kept_ms as f64 / covered_ms as f64;
     if total_lines == 0 || fraction < MIN_KEPT_FRACTION {
         Some(format!(
-            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the recording was \
+            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the \
+             recording was \
              probably silent for most of the session",
             kept_ms as f64 / 1000.0,
             total_lines,
@@ -1444,9 +1454,12 @@ pub fn finish_session(
         {
             silent += 1;
             eprintln!(
-                "savi: segment {} is EMPTY ({size} bytes) — the tap delivered no audio for it; \
-                 skipping. This is a CAPTURE problem, not a file problem: check that the tap \
-                 matched the browser (the start line names the source app it found).",
+                "savi: segment {} is EMPTY ({size} bytes) — the tap delivered \
+                 no audio for it; \
+                 skipping. This is a CAPTURE problem, not a file problem: \
+                  check that the tap \
+                 matched the browser (the start line names the source app it \
+                  found).",
                 meta.segment_id,
             );
             continue;
@@ -1454,7 +1467,8 @@ pub fn finish_session(
         if !meta.path.exists() {
             missing += 1;
             eprintln!(
-                "savi: segment {} is MISSING on disk ({}) — announced but never \
+                "savi: segment {} is MISSING on disk ({}) — announced but \
+                 never \
                      written; skipping",
                 meta.segment_id,
                 meta.path.display()
@@ -2915,8 +2929,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             new.media_time_ms, 1_122_000,
-            "the segment must carry the media time it was actually recorded at, not the \
-             previous session's; otherwise this audio is filed under the wrong minutes"
+            "the segment must carry the media time it was actually recorded \
+             at, not the \
+             previous session's; otherwise this audio is filed under the wrong \
+              minutes"
         );
         // Session 1's segment is still there, still pointing at its own audio.
         let old = session

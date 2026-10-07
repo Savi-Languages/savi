@@ -35,9 +35,18 @@ function ReviewOption({
       <button
         type="button"
         onClick={onClick}
-        className="flex w-full items-center gap-4 rounded-card border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-2"
+        className={
+          "flex w-full items-center gap-4 rounded-card border border-border " +
+          "bg-surface p-4 text-left transition-colors hover:border-accent " +
+          "hover:bg-surface-2"
+        }
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-dim text-accent">
+        <span
+          className={
+            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full " +
+            "bg-accent-dim text-accent"
+          }
+        >
           <Icon name={OPTION_ICONS[option]} size={24} />
         </span>
         <span className="min-w-0 flex-1">
@@ -82,25 +91,37 @@ export default function ReviewPage() {
         <ReviewOption
           option="watching"
           title="Review by episode"
-          description="Choose an episode and practice its saved words, expressions, and subtitle moments."
+          description={
+            "Choose an episode and practice its saved words, expressions, " +
+            "and subtitle moments."
+          }
           onClick={() => setOpen("watching")}
         />
         <ReviewOption
           option="words"
           title="Flashcards"
-          description="Anki-style flashcards over the words you've met, scheduled by urgency."
+          description={
+            "Anki-style flashcards over the words you've met, scheduled by " +
+            "urgency."
+          }
           onClick={() => setOpen("words")}
         />
         <ReviewOption
           option="immersion"
           title="Keep the language close"
-          description="Familiar audio, scene search, connected watching, and optional speaking practice."
+          description={
+            "Familiar audio, scene search, connected watching, and optional " +
+            "speaking practice."
+          }
           onClick={() => setOpen("immersion")}
         />
         <ReviewOption
           option="chat"
           title="Situation practice"
-          description="Talk your way through a scene built from the words you owe review on."
+          description={
+            "Talk your way through a scene built from the words you owe " +
+            "review on."
+          }
           onClick={() => setOpen("chat")}
         />
       </ul>

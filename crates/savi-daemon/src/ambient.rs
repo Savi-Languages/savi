@@ -438,67 +438,85 @@ pub fn start_ambient_engine(
         let stop = stop.clone();
         let queue = queue.clone();
         let state = state.clone();
-        let _ = std::thread::Builder::new().name("savi-ambient-gate".into()).spawn(move || {
-            let mut gates: HashMap<String, SpeechGate> = HashMap::new();
-            // Drops are reported as a COUNT on an interval, not one line each.
-            // A backlog drops windows as fast as the gate produces them, so
-            // per-drop logging buried the terminal in identical lines and still
-            // did not answer the only useful question — how much is being lost.
-            let mut dropped: u64 = 0;
-            let mut last_report = Instant::now();
-            loop {
-                if dropped > 0 && last_report.elapsed() >= DROP_REPORT_EVERY {
-                    eprintln!(
-                        "savi: ambient transcription backlog — dropped {dropped} window(s) in the last {}s; \
+        let _ = std::thread::Builder::new()
+            .name("savi-ambient-gate".into())
+            .spawn(move || {
+                let mut gates: HashMap<String, SpeechGate> = HashMap::new();
+                // Drops are reported as a COUNT on an interval, not one line
+                // each. A backlog drops windows as fast as the gate produces
+                // them, so per-drop logging buried the terminal in identical
+                // lines and still did not answer the only useful question — how
+                // much is being lost.
+                let mut dropped: u64 = 0;
+                let mut last_report = Instant::now();
+                loop {
+                    if dropped > 0 && last_report.elapsed() >= DROP_REPORT_EVERY
+                    {
+                        eprintln!(
+                            "savi: ambient transcription backlog — dropped \
+                         {dropped} window(s) in the last {}s; \
                          that speech was not counted",
-                        last_report.elapsed().as_secs()
-                    );
-                    dropped = 0;
-                    last_report = Instant::now();
-                }
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                match events.recv_timeout(Duration::from_millis(100)) {
-                    Ok(AmbientEvent::Chunk(tagged)) => {
-                        // Excluded audio is dropped before it reaches a gate,
-                        // not after windowing: gates are keyed by bundle id,
-                        // and several apps legitimately share one (every
-                        // WKWebView host reports `com.apple.WebKit.GPU`). Let
-                        // our own webview into the gate and its speech rides
-                        // out inside a window tagged as somebody else's.
-                        if state.ambient_should_skip(&tagged.bundle_id, tagged.owner) {
-                            continue;
-                        }
-                        let rate = tagged.chunk.sample_rate_hz;
-                        let gate = gates
-                            .entry(tagged.bundle_id.clone())
-                            .or_insert_with(|| SpeechGate::new(rate));
-                        if let Some(output) =
-                            gate.push(&tagged.chunk.samples, tagged.chunk.captured_at_ms)
-                        {
-                            let mut q = queue.lock().unwrap();
-                            if q.len() >= QUEUE_CAP {
-                                // A full queue means whisper is behind on REAL
-                                // windows. A blip is engagement bookkeeping —
-                                // never worth evicting speech for.
-                                if matches!(output, GateOutput::Blip { .. }) {
-                                    continue;
-                                }
-                                q.pop_front(); // drop the OLDEST — freshest wins
-                                dropped += 1;
-                            }
-                            q.push_back((tagged.bundle_id, tagged.owner, output));
-                        }
+                            last_report.elapsed().as_secs()
+                        );
+                        dropped = 0;
+                        last_report = Instant::now();
                     }
-                    // A capture focus began/ended: partial windows must never
-                    // carry audio across a session — clean slate either way.
-                    Ok(AmbientEvent::Paused) | Ok(AmbientEvent::Resumed) => gates.clear(),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    match events.recv_timeout(Duration::from_millis(100)) {
+                        Ok(AmbientEvent::Chunk(tagged)) => {
+                            // Excluded audio is dropped before it reaches a
+                            // gate, not after windowing: gates are keyed by
+                            // bundle id, and several apps legitimately share
+                            // one (every WKWebView host reports
+                            // `com.apple.WebKit.GPU`). Let our own webview into
+                            // the gate and its speech rides out inside a window
+                            // tagged as somebody else's.
+                            if state.ambient_should_skip(
+                                &tagged.bundle_id,
+                                tagged.owner,
+                            ) {
+                                continue;
+                            }
+                            let rate = tagged.chunk.sample_rate_hz;
+                            let gate = gates
+                                .entry(tagged.bundle_id.clone())
+                                .or_insert_with(|| SpeechGate::new(rate));
+                            if let Some(output) = gate.push(
+                                &tagged.chunk.samples,
+                                tagged.chunk.captured_at_ms,
+                            ) {
+                                let mut q = queue.lock().unwrap();
+                                if q.len() >= QUEUE_CAP {
+                                    // A full queue means whisper is behind on
+                                    // REAL windows. A blip is engagement
+                                    // bookkeeping — never worth evicting speech
+                                    // for.
+                                    if matches!(output, GateOutput::Blip { .. })
+                                    {
+                                        continue;
+                                    }
+                                    q.pop_front(); // drop the OLDEST — freshest wins
+                                    dropped += 1;
+                                }
+                                q.push_back((
+                                    tagged.bundle_id,
+                                    tagged.owner,
+                                    output,
+                                ));
+                            }
+                        }
+                        // A capture focus began/ended: partial windows must
+                        // never carry audio across a session — clean slate
+                        // either way.
+                        Ok(AmbientEvent::Paused)
+                        | Ok(AmbientEvent::Resumed) => gates.clear(),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
                 }
-            }
-        });
+            });
     }
 
     // Worker thread: window → whisper → analyzer → TokenEncounters. Raw audio

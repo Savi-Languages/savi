@@ -131,7 +131,10 @@ export default function AiProvidersSection() {
         <select
           value={provider}
           onChange={(e) => setProvider(e.target.value)}
-          className="rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
+          className={
+            "rounded-md border border-border bg-bg px-2 py-1.5 text-sm " +
+            "text-text"
+          }
         >
           {AI_PROVIDERS.map((p) => (
             <option key={p.id} value={p.id}>
@@ -147,13 +150,20 @@ export default function AiProvidersSection() {
           // anyway, so there is nothing to reveal later.
           type="password"
           autoComplete="off"
-          className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-1.5 text-sm text-text"
+          className={
+            "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
+            "py-1.5 text-sm text-text"
+          }
         />
 
         <button
           type="submit"
           disabled={adding || newKey.trim() === ""}
-          className="rounded-[10px] border border-border px-3 py-1.5 text-sm text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+          className={
+            "rounded-[10px] border border-border px-3 py-1.5 text-sm " +
+            "text-text transition-colors hover:border-accent " +
+            "hover:text-accent disabled:opacity-50"
+          }
         >
           {adding ? "Adding…" : "Add"}
         </button>

@@ -145,20 +145,30 @@ impl TrustState {
             ..Self::default()
         };
         match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<PersistedTrust>(&bytes) {
+            Ok(bytes) => match serde_json::from_slice::<PersistedTrust>(&bytes)
+            {
                 Ok(p) => match state.install_in_memory(&p.jwks, &p.owner_sub) {
                     Ok(n) => eprintln!(
-                        "savi auth: restored account trust from {} ({n} key(s), \
+                        "savi auth: restored account trust from {} ({n} \
+                         key(s), \
                              owner {})",
                         path.display(),
                         p.owner_sub
                     ),
-                    Err(e) => eprintln!("savi auth: ignoring {} — {e}", path.display()),
+                    Err(e) => eprintln!(
+                        "savi auth: ignoring {} — {e}",
+                        path.display()
+                    ),
                 },
-                Err(e) => eprintln!("savi auth: ignoring {} — unreadable: {e}", path.display()),
+                Err(e) => eprintln!(
+                    "savi auth: ignoring {} — unreadable: {e}",
+                    path.display()
+                ),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => eprintln!("savi auth: could not read {}: {e}", path.display()),
+            Err(e) => {
+                eprintln!("savi auth: could not read {}: {e}", path.display())
+            }
         }
         state
     }

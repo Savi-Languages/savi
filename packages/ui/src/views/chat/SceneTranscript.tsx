@@ -105,7 +105,12 @@ function Beat({
     return (
       <li className="flex flex-col items-end gap-0.5">
         {line.didFirst && accompanying}
-        <span className="max-w-[85%] rounded-card rounded-br-sm bg-accent-dim px-3 py-2 text-[15px] text-text">
+        <span
+          className={
+            "max-w-[85%] rounded-card rounded-br-sm bg-accent-dim px-3 py-2 " +
+            "text-[15px] text-text"
+          }
+        >
           {line.say || <span className="italic text-muted">{line.did}</span>}
         </span>
         {!line.didFirst && accompanying}
@@ -139,12 +144,21 @@ function Beat({
         <button
           type="button"
           onClick={() => setRevealed(true)}
-          className="self-start rounded-card border border-dashed border-border px-3 py-2 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
+          className={
+            "self-start rounded-card border border-dashed border-border px-3 " +
+            "py-2 text-sm text-muted transition-colors hover:border-accent " +
+            "hover:text-accent"
+          }
         >
           Show what they said
         </button>
       ) : (
-        <p className="max-w-[85%] rounded-card rounded-bl-sm bg-surface px-3 py-2 text-[15px] leading-relaxed text-text">
+        <p
+          className={
+            "max-w-[85%] rounded-card rounded-bl-sm bg-surface px-3 py-2 " +
+            "text-[15px] leading-relaxed text-text"
+          }
+        >
           {tokenize(line.say).map((token, i) =>
             token.word ? (
               <Word
@@ -198,7 +212,10 @@ function Word({
           setState(got || info?.gloss ? "shown" : "empty");
         });
       }}
-      className="relative cursor-help rounded-sm px-0.5 transition-colors hover:bg-surface-2"
+      className={
+        "relative cursor-help rounded-sm px-0.5 transition-colors " +
+        "hover:bg-surface-2"
+      }
     >
       {visible && label ? (
         <ruby>

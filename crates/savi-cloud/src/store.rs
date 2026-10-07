@@ -2452,27 +2452,33 @@ mod pg {
 
             let result = async {
                 let applied: std::collections::HashSet<String> =
-                    sqlx::query_scalar::<_, String>("SELECT name FROM \
-                         schema_migrations")
-                        .fetch_all(&mut *conn)
-                        .await?
-                        .into_iter()
-                        .collect();
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT name FROM \
+                         schema_migrations",
+                    )
+                    .fetch_all(&mut *conn)
+                    .await?
+                    .into_iter()
+                    .collect();
 
                 for (name, sql) in super::MIGRATIONS {
                     if applied.contains(*name) {
                         continue;
                     }
-                    sqlx::raw_sql(sql)
-                        .execute(&mut *conn)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("migration {name} failed: \
-                             {e}"))?;
+                    sqlx::raw_sql(sql).execute(&mut *conn).await.map_err(
+                        |e| {
+                            anyhow::anyhow!(
+                                "migration {name} failed: \
+                             {e}"
+                            )
+                        },
+                    )?;
                     // Recorded only after it succeeded, so a failure part-way
                     // through leaves it un-recorded and it is retried next
                     // start rather than silently skipped.
                     sqlx::query(
-                        "INSERT INTO schema_migrations (name, applied_at_ms) VALUES ($1, $2)
+                        "INSERT INTO schema_migrations (name, applied_at_ms) \
+                         VALUES ($1, $2)
                          ON CONFLICT (name) DO NOTHING",
                     )
                     .bind(*name)
@@ -2533,7 +2539,8 @@ mod pg {
                 // here made the two backends disagree on exactly the case
                 // savi-core documents twice. Integer-only, so no float
                 // rounding on epoch milliseconds.
-                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
+                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS \
+                 bucket_start,
                         kind, lang, source,
                         -- ::bigint because SUM(bigint) yields NUMERIC in
                         -- Postgres (it widens to avoid overflow), and decoding
@@ -2542,7 +2549,8 @@ mod pg {
                         SUM(engaged_ms)::bigint             AS engaged_ms,
                         MAX(ended_at_ms)                    AS ended_at_ms,
                         SUM(speaking_ms)::bigint            AS speaking_ms,
-                        SUM(spoken_token_count)::bigint     AS spoken_token_count
+                        SUM(spoken_token_count)::bigint     AS \
+                         spoken_token_count
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3
@@ -2714,13 +2722,14 @@ mod pg {
             self.deallocate_all().await?;
             let t = Instant::now();
             let rows = sqlx::query(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+                "SELECT id, lang, surface, reading, pos, source, \
+             encounter_context, gloss,
                     hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters ORDER BY seq DESC LIMIT $1",
-        )
-        .bind(sample_rows)
-        .fetch_all(&self.pool)
-        .await?;
+            )
+            .bind(sample_rows)
+            .fetch_all(&self.pool)
+            .await?;
             Ok((fixed, rows.len(), t.elapsed()))
         }
 
@@ -2764,7 +2773,8 @@ mod pg {
             .fetch_one(&self.pool)
             .await?;
             let max_seq: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = \
+            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id \
+             = \
                  $1 AND lang = $2",
         )
         .bind(&user_id)
@@ -2789,26 +2799,36 @@ mod pg {
             let probes: [(&str, &str); 4] = [
             (
                 "encounters since seq",
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
-                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                "SELECT id, lang, surface, reading, pos, source, \
+                 encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
+                 created_at_ms, seq
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND \
+                  seq > $3 ORDER BY occurred_at_ms ASC",
             ),
             (
                 "actions since seq",
-                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
-                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+                 occurred_at_ms, created_at_ms, seq
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND \
+                  seq > $3 ORDER BY occurred_at_ms ASC",
             ),
             (
                 "reviews since seq",
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
-                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, \
+                 selection, occurred_at_ms, created_at_ms, seq
+                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > \
+                  $3 ORDER BY occurred_at_ms ASC",
             ),
             (
                 "three-table COUNT(*)",
                 // `$3 * 0` only so this shares the three-bind shape of the
                 // others — the count has no seq predicate of its own.
-                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = \
+                 $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id \
+                       = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id \
+                       = $1 AND lang = $2)
                    + ($3 * 0)",
             ),
         ];
@@ -3183,11 +3203,19 @@ mod pg {
                     // list one-for-one — INSERT maps positionally, so a `u.*`
                     // with `$2` appended would shift every column by one.
                     "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-                     SELECT u.id, $2, u.lang, u.surface, u.reading, u.pos, u.source, u.encounter_context, u.gloss, u.hover_dwell_ms, u.occurred_at_ms, u.created_at_ms
+                       (id, user_id, lang, surface, reading, pos, source, \
+                        encounter_context, gloss, hover_dwell_ms, \
+                        occurred_at_ms, created_at_ms)
+                     SELECT u.id, $2, u.lang, u.surface, u.reading, u.pos, \
+                      u.source, u.encounter_context, u.gloss, \
+                      u.hover_dwell_ms, u.occurred_at_ms, u.created_at_ms
                      FROM UNNEST
-                       ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::bigint[], $11::bigint[], $12::bigint[])
-                       AS u(id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+                       ($1::text[], $3::text[], $4::text[], $5::text[], \
+                        $6::text[], $7::text[], $8::text[], $9::text[], \
+                        $10::bigint[], $11::bigint[], $12::bigint[])
+                       AS u(id, lang, surface, reading, pos, source, \
+                        encounter_context, gloss, hover_dwell_ms, \
+                        occurred_at_ms, created_at_ms)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&id)
@@ -3243,11 +3271,17 @@ mod pg {
                 }
                 let res = sqlx::query(
                     "INSERT INTO learning_actions
-                       (id, user_id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
-                     SELECT u.id, $2, u.kind, u.lang, u.lemma, u.pos, u.source, u.interval_days, u.occurred_at_ms, u.created_at_ms
+                       (id, user_id, kind, lang, lemma, pos, source, \
+                        interval_days, occurred_at_ms, created_at_ms)
+                     SELECT u.id, $2, u.kind, u.lang, u.lemma, u.pos, \
+                      u.source, u.interval_days, u.occurred_at_ms, \
+                      u.created_at_ms
                      FROM UNNEST
-                       ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[], $9::bigint[], $10::bigint[])
-                       AS u(id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+                       ($1::text[], $3::text[], $4::text[], $5::text[], \
+                        $6::text[], $7::text[], $8::bigint[], $9::bigint[], \
+                        $10::bigint[])
+                       AS u(id, kind, lang, lemma, pos, source, interval_days, \
+                        occurred_at_ms, created_at_ms)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&id)
@@ -3324,13 +3358,22 @@ mod pg {
                 }
                 let res = sqlx::query(
                     "INSERT INTO engagement_sessions
-                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
-                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
-                     SELECT u.id, $2, u.kind, u.lang, u.source, u.engaged_ms, u.started_at_ms, u.ended_at_ms, u.tz_offset_min,
-                            u.speaking_ms, u.spoken_token_count, u.gloss_mode, u.created_at_ms
+                       (id, user_id, kind, lang, source, engaged_ms, \
+                        started_at_ms, ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, \
+                         created_at_ms)
+                     SELECT u.id, $2, u.kind, u.lang, u.source, u.engaged_ms, \
+                      u.started_at_ms, u.ended_at_ms, u.tz_offset_min,
+                            u.speaking_ms, u.spoken_token_count, u.gloss_mode, \
+                             u.created_at_ms
                      FROM UNNEST
-                       ($1::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::bigint[], $8::bigint[], $9::int[], $10::bigint[], $11::bigint[], $12::text[], $13::bigint[])
-                       AS u(id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
+                       ($1::text[], $3::text[], $4::text[], $5::text[], \
+                        $6::bigint[], $7::bigint[], $8::bigint[], $9::int[], \
+                        $10::bigint[], $11::bigint[], $12::text[], \
+                        $13::bigint[])
+                       AS u(id, kind, lang, source, engaged_ms, started_at_ms, \
+                        ended_at_ms, tz_offset_min, speaking_ms, \
+                        spoken_token_count, gloss_mode, created_at_ms)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&id)
@@ -3390,11 +3433,17 @@ mod pg {
                 }
                 let res = sqlx::query(
                     "INSERT INTO review_events
-                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms)
-                     SELECT u.id, $2, u.lang, u.lemma, u.sense_key, u.gloss, u.direction, u.rating, u.selection, u.occurred_at_ms, u.created_at_ms
+                       (id, user_id, lang, lemma, sense_key, gloss, direction, \
+                        rating, selection, occurred_at_ms, created_at_ms)
+                     SELECT u.id, $2, u.lang, u.lemma, u.sense_key, u.gloss, \
+                      u.direction, u.rating, u.selection, u.occurred_at_ms, \
+                      u.created_at_ms
                      FROM UNNEST
-                       ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::smallint[], $9::text[], $10::bigint[], $11::bigint[])
-                       AS u(id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms)
+                       ($1::text[], $3::text[], $4::text[], $5::text[], \
+                        $6::text[], $7::text[], $8::smallint[], $9::text[], \
+                        $10::bigint[], $11::bigint[])
+                       AS u(id, lang, lemma, sense_key, gloss, direction, \
+                        rating, selection, occurred_at_ms, created_at_ms)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&id)
@@ -3429,24 +3478,31 @@ mod pg {
         ) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
-                 FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+                "SELECT id, lang, surface, reading, pos, source, \
+                 encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
+                 created_at_ms
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER \
+                  BY occurred_at_ms ASC",
             )
             .bind(user_id)
             .bind(lang)
             .fetch_all(&self.pool)
             .await?;
             let act_rows = sqlx::query(
-                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
-                 FROM learning_actions WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+                 occurred_at_ms, created_at_ms
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 ORDER \
+                  BY occurred_at_ms ASC",
             )
             .bind(user_id)
             .bind(lang)
             .fetch_all(&self.pool)
             .await?;
             let rev_rows = sqlx::query(
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms
-                 FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, \
+                 selection, occurred_at_ms, created_at_ms
+                 FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY \
+                  occurred_at_ms ASC",
             )
             .bind(user_id)
             .bind(lang)
@@ -3487,8 +3543,11 @@ mod pg {
             // four queries rather than growing.
             let (enc_rows, act_rows, rev_rows, total_rows) = tokio::try_join!(
                 sqlx::query(
-                    "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
-                     FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                    "SELECT id, lang, surface, reading, pos, source, \
+                     encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
+                     created_at_ms, seq
+                     FROM token_encounters WHERE user_id = $1 AND lang = $2 \
+                      AND seq > $3 ORDER BY occurred_at_ms ASC",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -3496,8 +3555,10 @@ mod pg {
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
-                     FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                    "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+                     occurred_at_ms, created_at_ms, seq
+                     FROM learning_actions WHERE user_id = $1 AND lang = $2 \
+                      AND seq > $3 ORDER BY occurred_at_ms ASC",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -3505,8 +3566,10 @@ mod pg {
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
-                     FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                    "SELECT id, lang, lemma, sense_key, gloss, direction, \
+                     rating, selection, occurred_at_ms, created_at_ms, seq
+                     FROM review_events WHERE user_id = $1 AND lang = $2 AND \
+                      seq > $3 ORDER BY occurred_at_ms ASC",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -3517,9 +3580,12 @@ mod pg {
                 // caught however it was skipped. Each predicate rides the
                 // existing (user_id, lang, occurred_at_ms) index.
                 sqlx::query_scalar::<_, i64>(
-                    "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
-                          + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
-                          + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+                    "SELECT (SELECT COUNT(*) FROM token_encounters WHERE \
+                     user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM learning_actions  WHERE \
+                           user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM review_events     WHERE \
+                           user_id = $1 AND lang = $2)",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -3567,13 +3633,19 @@ mod pg {
             // other half would cost a full RTT.
             let row: (Option<i64>, i64) = sqlx::query_as(
                 "SELECT GREATEST(
-                          (SELECT MAX(seq) FROM token_encounters WHERE user_id = $1 AND lang = $2),
-                          (SELECT MAX(seq) FROM learning_actions  WHERE user_id = $1 AND lang = $2),
-                          (SELECT MAX(seq) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                          (SELECT MAX(seq) FROM token_encounters WHERE user_id \
+                           = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM learning_actions  WHERE \
+                           user_id = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM review_events     WHERE \
+                           user_id = $1 AND lang = $2)
                         ),
-                        (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+                        (SELECT COUNT(*) FROM token_encounters WHERE user_id = \
+                         $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id \
+                       = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id \
+                       = $1 AND lang = $2)",
             )
             .bind(user_id)
             .bind(lang)
@@ -3619,7 +3691,8 @@ mod pg {
             let rows: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT surface FROM token_encounters
                  WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3
-                   AND (source LIKE 'chat:spoken:%' OR source LIKE 'chat:echo:%')",
+                   AND (source LIKE 'chat:spoken:%' OR source LIKE \
+                    'chat:echo:%')",
             )
             .bind(user_id)
             .bind(lang)
@@ -3639,8 +3712,10 @@ mod pg {
         ) -> anyhow::Result<Vec<EngagementSession>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
-                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms
+                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, \
+                 ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, \
+                         created_at_ms
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3
@@ -3678,8 +3753,10 @@ mod pg {
             // degrade to ambient there, and forking that fallback into SQL is
             // how the two rules would drift apart.
             let rows = sqlx::query(
-                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
-                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms
+                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, \
+                 ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, \
+                         created_at_ms
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3
@@ -3689,7 +3766,8 @@ mod pg {
                    AND EXISTS (
                          SELECT 1 FROM UNNEST($5::text[]) AS d(app)
                          WHERE starts_with(lower(source), 'ambient:' || d.app)
-                            OR starts_with(lower(source), 'ambient:maccatalyst.' || d.app)
+                            OR starts_with(lower(source), \
+                             'ambient:maccatalyst.' || d.app)
                        )
                  ORDER BY started_at_ms ASC",
             )
@@ -3773,10 +3851,12 @@ mod pg {
             // none reads another's output; the stitching below is what joins
             // them, in memory. `.persistent(false)` keeps each self-contained
             // across the pooler's multiplexed backends.
-            let (state_rows, sense_rows, form_rows, exposure_rows, review_rows) = tokio::try_join!(
+            let (state_rows, sense_rows, form_rows, exposure_rows, review_rows) =
+                tokio::try_join!(
                 sqlx::query(
                     "SELECT lemma, surface_upper, surface_total, exposures,
-                            first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                            first_seen_ms, last_seen_ms, latest_known_at, \
+                             latest_box_at,
                             bucket_since_ms, mature_since_ms, de_matured_at_ms
                      FROM lemma_state WHERE user_id = $1 AND lang = $2",
                 )
@@ -3795,7 +3875,8 @@ mod pg {
                 .fetch_all(&self.pool),
                 sqlx::query(
                     "SELECT lemma, surface, source, at_ms FROM lemma_form
-                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
+                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position \
+                      ASC",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -3810,7 +3891,8 @@ mod pg {
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 \
+                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = \
+                     $1 \
                          AND lang = $2",
                 )
                 .bind(user_id)
@@ -3928,7 +4010,8 @@ mod pg {
             let rows: Vec<_> = rows.into_values().collect();
             if rows.is_empty() && folded_rows > 0 {
                 savi_warn!(
-                    "lemma_state cursor claims {folded_rows} folded events but no rows — \
+                    "lemma_state cursor claims {folded_rows} folded events but \
+                     no rows — \
                      re-folding from the log"
                 );
                 return Ok(None);
@@ -4003,11 +4086,15 @@ mod pg {
             if !lemmas.is_empty() {
                 sqlx::query(
                     "INSERT INTO lemma_state
-                       (user_id, lang, lemma, surface_upper, surface_total, exposures,
-                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                       (user_id, lang, lemma, surface_upper, surface_total, \
+                        exposures,
+                        first_seen_ms, last_seen_ms, latest_known_at, \
+                         latest_box_at,
                         bucket_since_ms, mature_since_ms, de_matured_at_ms)
-                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[], $5::bigint[],
-                        $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[],
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[], \
+                      $5::bigint[],
+                        $6::bigint[], $7::bigint[], $8::bigint[], \
+                         $9::bigint[], $10::bigint[],
                         $11::bigint[], $12::bigint[], $13::bigint[])",
                 )
                 .bind(user_id)
@@ -4053,10 +4140,13 @@ mod pg {
             if !sl.is_empty() {
                 sqlx::query(
                     "INSERT INTO lemma_sense_state
-                       (user_id, lang, lemma, direction, sense_key, stability, difficulty,
+                       (user_id, lang, lemma, direction, sense_key, stability, \
+                        difficulty,
                         anchor_ms, reviews, exposure, label)
-                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::text[],
-                        $6::float8[], $7::float8[], $8::bigint[], $9::int[], $10::bigint[],
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], \
+                      $5::text[],
+                        $6::float8[], $7::float8[], $8::bigint[], $9::int[], \
+                         $10::bigint[],
                         $11::text[])",
                 )
                 .bind(user_id)
@@ -4087,8 +4177,10 @@ mod pg {
             }
             if !fl.is_empty() {
                 sqlx::query(
-                    "INSERT INTO lemma_form (user_id, lang, lemma, surface, position, source, at_ms)
-                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::smallint[],
+                    "INSERT INTO lemma_form (user_id, lang, lemma, surface, \
+                     position, source, at_ms)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], \
+                      $5::smallint[],
                         $6::text[], $7::bigint[])",
                 )
                 .bind(user_id)
@@ -4207,7 +4299,8 @@ mod pg {
                 "SELECT COALESCE(MAX(updated_at_ms), 0) AS max_ts,
                         COALESCE(MAX(version), 0) AS max_ver,
                         COUNT(*) AS n
-                 FROM settings WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
+                 FROM settings WHERE user_id = $1 AND (key = $2 OR \
+                  starts_with(key, $2 || '.'))",
             )
             .bind(user_id)
             .bind(key)
@@ -4228,7 +4321,8 @@ mod pg {
                 .await?;
                 for (leaf_key, val, vtype) in &leaves {
                     sqlx::query(
-                        "INSERT INTO settings (user_id, key, value, value_type, version, updated_at_ms)
+                        "INSERT INTO settings (user_id, key, value, \
+                         value_type, version, updated_at_ms)
                          VALUES ($1, $2, $3, $4, $5, $6)",
                     )
                     .bind(user_id)
@@ -4243,8 +4337,10 @@ mod pg {
             }
             // Read back the winning state under `key` and reassemble it.
             let rows = sqlx::query(
-                "SELECT key, value, value_type, version, updated_at_ms FROM settings
-                 WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
+                "SELECT key, value, value_type, version, updated_at_ms FROM \
+                 settings
+                 WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || \
+                  '.'))",
             )
             .bind(user_id)
             .bind(key)
@@ -4320,7 +4416,8 @@ mod pg {
         ) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
-                "SELECT refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms
+                "SELECT refresh_token_enc, google_email, confirmed, scope, \
+                 created_at_ms, updated_at_ms
                  FROM drive_tokens WHERE user_id = $1",
             )
             .bind(user_id)
@@ -4340,7 +4437,8 @@ mod pg {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO drive_tokens
-                   (user_id, refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms)
+                   (user_id, refresh_token_enc, google_email, confirmed, \
+                    scope, created_at_ms, updated_at_ms)
                  VALUES ($1, $2, $3, FALSE, $4, $5, $5)
                  ON CONFLICT (user_id) DO UPDATE
                    SET refresh_token_enc = EXCLUDED.refresh_token_enc,
@@ -4366,7 +4464,8 @@ mod pg {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "UPDATE drive_tokens SET confirmed = TRUE WHERE user_id = $1
-                 RETURNING refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms",
+                 RETURNING refresh_token_enc, google_email, confirmed, scope, \
+                  created_at_ms, updated_at_ms",
             )
             .bind(user_id)
             .fetch_optional(&self.pool)
@@ -4401,7 +4500,8 @@ mod pg {
             .execute(&self.pool)
             .await?;
             sqlx::query(
-                "INSERT INTO drive_oauth_states (state, user_id, pkce_verifier, created_at_ms)
+                "INSERT INTO drive_oauth_states (state, user_id, \
+                 pkce_verifier, created_at_ms)
                  VALUES ($1, $2, $3, $4)",
             )
             .bind(state)
@@ -4438,7 +4538,8 @@ mod pg {
         ) -> anyhow::Result<Option<PosterRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
-                "SELECT show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind,
+                "SELECT show_key, title, year, poster_path, backdrop_path, \
+                 tmdb_id, tmdb_kind,
                         miss, fetched_at_ms
                  FROM show_posters WHERE show_key = $1",
             )
@@ -4464,11 +4565,13 @@ mod pg {
             // than accumulating one per lookup.
             sqlx::query(
                 "INSERT INTO show_posters
-                   (show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind, miss, fetched_at_ms)
+                   (show_key, title, year, poster_path, backdrop_path, \
+                    tmdb_id, tmdb_kind, miss, fetched_at_ms)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                  ON CONFLICT (show_key) DO UPDATE SET
                    title = EXCLUDED.title, year = EXCLUDED.year,
-                   poster_path = EXCLUDED.poster_path, backdrop_path = EXCLUDED.backdrop_path,
+                   poster_path = EXCLUDED.poster_path, backdrop_path = \
+                    EXCLUDED.backdrop_path,
                    tmdb_id = EXCLUDED.tmdb_id, tmdb_kind = EXCLUDED.tmdb_kind,
                    miss = EXCLUDED.miss, fetched_at_ms = EXCLUDED.fetched_at_ms",
             )
@@ -4493,7 +4596,8 @@ mod pg {
         ) -> anyhow::Result<Vec<ApiKeyRow>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed, model
+                "SELECT id, provider, key_value, label, exhausted_until_ms, \
+                 created_at_ms, sealed, model
                  FROM api_keys
                  WHERE user_id = $1 AND ($2::text IS NULL OR provider = $2)
                  ORDER BY created_at_ms ASC, id ASC",
@@ -4513,7 +4617,8 @@ mod pg {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO api_keys
-                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed, model)
+                   (id, user_id, provider, key_value, label, \
+                    exhausted_until_ms, created_at_ms, sealed, model)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             )
             .bind(&row.id)
@@ -4540,7 +4645,8 @@ mod pg {
             // save after the first would otherwise collide on the primary key.
             sqlx::query(
                 "INSERT INTO chat_sessions
-                   (id, user_id, lang, title, goal, target_lemmas, covered_lemmas,
+                   (id, user_id, lang, title, goal, target_lemmas, \
+                    covered_lemmas,
                     turn_count, outcome, object_key, part_count, started_at_ms,
                     ended_at_ms, updated_at_ms)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
@@ -4554,7 +4660,8 @@ mod pg {
                    -- Never DOWN. Re-planning a scene rewrites the head and
                    -- calls this again; taking the incoming value would strand
                    -- every turn already appended, unreadable and undeletable.
-                   part_count = GREATEST(chat_sessions.part_count, EXCLUDED.part_count),
+                   part_count = GREATEST(chat_sessions.part_count, \
+                    EXCLUDED.part_count),
                    ended_at_ms = EXCLUDED.ended_at_ms,
                    updated_at_ms = EXCLUDED.updated_at_ms",
             )
@@ -4584,8 +4691,10 @@ mod pg {
         ) -> anyhow::Result<Vec<ChatSessionRow>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
-                        outcome, object_key, part_count, started_at_ms, ended_at_ms, updated_at_ms
+                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, \
+                 turn_count,
+                        outcome, object_key, part_count, started_at_ms, \
+                         ended_at_ms, updated_at_ms
                  FROM chat_sessions
                  WHERE user_id = $1 AND ($2::text IS NULL OR lang = $2)
                  ORDER BY started_at_ms DESC, id ASC",
@@ -4604,8 +4713,10 @@ mod pg {
         ) -> anyhow::Result<Option<ChatSessionRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
-                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
-                        outcome, object_key, part_count, started_at_ms, ended_at_ms, updated_at_ms
+                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, \
+                 turn_count,
+                        outcome, object_key, part_count, started_at_ms, \
+                         ended_at_ms, updated_at_ms
                  FROM chat_sessions WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id)
@@ -4655,7 +4766,8 @@ mod pg {
         ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
-                "UPDATE api_keys SET exhausted_until_ms = $3 WHERE user_id = $1 \
+                "UPDATE api_keys SET exhausted_until_ms = $3 WHERE user_id = \
+                 $1 \
                      AND id = $2",
             )
             .bind(user_id)
@@ -4677,7 +4789,8 @@ mod pg {
                    (user_id, lang, tmdb_id, season_number, episode_number,
                     file_name, content, created_at_ms)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-                 ON CONFLICT (user_id, lang, tmdb_id, season_number, episode_number)
+                 ON CONFLICT (user_id, lang, tmdb_id, season_number, \
+                  episode_number)
                  DO UPDATE SET file_name = EXCLUDED.file_name,
                                content = EXCLUDED.content,
                                created_at_ms = EXCLUDED.created_at_ms",
@@ -4747,7 +4860,8 @@ mod pg {
             // NULL) still replace one another the way two runs of a season do.
             sqlx::query(
                 "DELETE FROM show_simulations
-                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND media_type = $4
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND \
+                  media_type = $4
                    AND COALESCE(season_number, -1) = COALESCE($5::int, -1)
                    AND watch_glossed = $6",
             )
@@ -4761,10 +4875,14 @@ mod pg {
             .await?;
             sqlx::query(
                 "INSERT INTO show_simulations
-                   (id, user_id, lang, tmdb_id, media_type, season_number, title, poster_url,
-                    rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
-                    gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
-                    reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
+                   (id, user_id, lang, tmdb_id, media_type, season_number, \
+                    title, poster_url,
+                    rating, episode_count, total_runtime_minutes, known_ratio, \
+                     gain_per_hour,
+                    gained_count, seeded_count, words_per_minute, speaking_ms, \
+                     token_count,
+                    reviews_per_day, view_minutes_per_day, watch_glossed, \
+                     sim_days, created_at_ms)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
             )
             .bind(&row.id)
@@ -4820,9 +4938,11 @@ mod pg {
                     gains.iter().map(|g| g.supersense.as_deref()).collect();
                 sqlx::query(
                     "INSERT INTO show_simulation_gains
-                       (simulation_id, lemma, end_stability_days, band, supersense)
+                       (simulation_id, lemma, end_stability_days, band, \
+                        supersense)
                      SELECT $1, t.lemma, t.stability, t.band, t.supersense
-                     FROM UNNEST($2::text[], $3::double precision[], $4::int[], $5::text[])
+                     FROM UNNEST($2::text[], $3::double precision[], \
+                      $4::int[], $5::text[])
                        AS t(lemma, stability, band, supersense)
                      ON CONFLICT DO NOTHING",
                 )
@@ -4898,7 +5018,8 @@ mod pg {
             let Some(row) = row else { return Ok(None) };
             let sim = row_to_simulation(&row);
             let genres: Vec<String> = sqlx::query(
-                "SELECT genre FROM show_simulation_genres WHERE simulation_id = \
+                "SELECT genre FROM show_simulation_genres WHERE simulation_id \
+                 = \
                      $1 ORDER BY genre ASC",
             )
             .bind(id)
@@ -4909,7 +5030,8 @@ mod pg {
             .collect();
             let gains: Vec<SimGainRow> = sqlx::query(
                 "SELECT lemma, end_stability_days, band, supersense
-                 FROM show_simulation_gains WHERE simulation_id = $1 ORDER BY lemma ASC",
+                 FROM show_simulation_gains WHERE simulation_id = $1 ORDER BY \
+                  lemma ASC",
             )
             .bind(id)
             .fetch_all(&self.pool)
@@ -4944,9 +5066,12 @@ mod pg {
 
     /// The `show_simulations` column list, shared by the list and get reads so
     /// the two can't drift.
-    const SIM_COLUMNS: &str = "id, lang, tmdb_id, media_type, season_number, title, poster_url, \
-         rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
-         seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
+    const SIM_COLUMNS: &str = "id, lang, tmdb_id, media_type, season_number, \
+     title, poster_url, \
+         rating, episode_count, total_runtime_minutes, known_ratio, \
+          gain_per_hour, gained_count, \
+         seeded_count, words_per_minute, speaking_ms, token_count, \
+          reviews_per_day, \
          view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
 
     fn row_to_simulation(row: &PgRow) -> ShowSimulationRow {

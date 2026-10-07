@@ -255,13 +255,17 @@ pub fn report(fit: &Fit, horizon_days: f64) -> String {
     }
     s.push_str(
         "\n  A single-dispersion negative binomial misfits both tails — it \n\
-         \x20 under-predicts zeros at low lambda and over-predicts them at high.\n\
-         \x20 Read the low-lambda row first: that is the band the reviewer competes\n\
+         \x20 under-predicts zeros at low lambda and over-predicts them at \
+          high.\n\
+         \x20 Read the low-lambda row first: that is the band the reviewer \
+          competes\n\
          \x20 over, and the one the mean would lie about.\n",
     );
     s.push_str(
-        "\n  NOT fitted here: `passive_efficacy`. It describes what an encounter\n\
-         \x20 DOES, not how many arrive, and its ground truth is review outcomes.\n\
+        "\n  NOT fitted here: `passive_efficacy`. It describes what an \
+         encounter\n\
+         \x20 DOES, not how many arrive, and its ground truth is review \
+          outcomes.\n\
          \x20 See docs/review-algorithm.md.\n",
     );
     s

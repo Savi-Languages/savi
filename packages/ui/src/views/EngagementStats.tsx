@@ -305,7 +305,12 @@ export default function EngagementStats() {
               answers the question someone actually has about today: when did I
               do it, and is there still room left in the evening. */}
           {importedTotal > 0 && (
-            <p className="rounded-card border border-border bg-surface p-3 text-sm text-muted">
+            <p
+              className={
+                "rounded-card border border-border bg-surface p-3 text-sm " +
+                "text-muted"
+              }
+            >
               {formatDuration(importedTotal)} imported runtime estimate. Netflix
               supplies dates, so this time is excluded from hourly activity,
               streaks, and measured engagement.
@@ -350,7 +355,12 @@ export default function EngagementStats() {
 
 function Panel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-8 text-center text-[15px] text-muted">
+    <div
+      className={
+        "rounded-card border border-dashed border-border bg-surface p-8 " +
+        "text-center text-[15px] text-muted"
+      }
+    >
       {children}
     </div>
   );
@@ -446,7 +456,12 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
               const row = payload[0].payload as { totalMs: number };
               if (row.totalMs === 0) return null;
               return (
-                <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
+                <div
+                  className={
+                    "rounded-[10px] border border-border bg-surface-2 p-2 " +
+                    "text-xs shadow-lg"
+                  }
+                >
                   <div className="mb-1 font-medium text-text">{label}:00</div>
                   {[...payload]
                     .reverse()
@@ -469,7 +484,12 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
                         </span>
                       </div>
                     ))}
-                  <div className="mt-1 border-t border-border pt-1 text-right tabular-nums text-text">
+                  <div
+                    className={
+                      "mt-1 border-t border-border pt-1 text-right " +
+                      "tabular-nums text-text"
+                    }
+                  >
                     {formatDuration(row.totalMs)}
                   </div>
                 </div>
@@ -548,7 +568,12 @@ function DailyChart({
               if (!active || !payload?.length) return null;
               const row = payload[0].payload as { totalMs: number };
               return (
-                <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
+                <div
+                  className={
+                    "rounded-[10px] border border-border bg-surface-2 p-2 " +
+                    "text-xs shadow-lg"
+                  }
+                >
                   <div className="mb-1 font-medium text-text">{label}</div>
                   {[...payload]
                     .reverse()
@@ -572,7 +597,12 @@ function DailyChart({
                         </span>
                       </div>
                     ))}
-                  <div className="mt-1 border-t border-border pt-1 text-right tabular-nums text-text">
+                  <div
+                    className={
+                      "mt-1 border-t border-border pt-1 text-right " +
+                      "tabular-nums text-text"
+                    }
+                  >
                     {formatDuration(row.totalMs)}
                   </div>
                 </div>

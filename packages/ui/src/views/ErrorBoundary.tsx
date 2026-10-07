@@ -57,13 +57,21 @@ export default class ErrorBoundary extends Component<Props, State> {
           keeps happening, the most common cause is a backend older than this
           build: restart the local cloud so it matches.
         </p>
-        <pre className="overflow-x-auto rounded-card border border-border bg-surface p-3 text-xs text-muted">
+        <pre
+          className={
+            "overflow-x-auto rounded-card border border-border bg-surface p-3 " +
+            "text-xs text-muted"
+          }
+        >
           {error.message || String(error)}
         </pre>
         <button
           type="button"
           onClick={() => this.setState({ error: null })}
-          className="min-h-11 self-start rounded-[10px] border border-border px-4 text-[15px] text-accent hover:bg-surface-2"
+          className={
+            "min-h-11 self-start rounded-[10px] border border-border px-4 " +
+            "text-[15px] text-accent hover:bg-surface-2"
+          }
         >
           Try again
         </button>

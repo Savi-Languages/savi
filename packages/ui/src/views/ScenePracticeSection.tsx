@@ -102,7 +102,10 @@ export default function ScenePracticeSection() {
       />
       <Toggle
         label="Narrate in the language you're learning"
-        hint="Stage directions and descriptions. Speech is always in the target language."
+        hint={
+          "Stage directions and descriptions. Speech is always in the target " +
+          "language."
+        }
         checked={settings.narrationInTarget}
         disabled={!loaded}
         onChange={(v) => set({ narrationInTarget: v })}

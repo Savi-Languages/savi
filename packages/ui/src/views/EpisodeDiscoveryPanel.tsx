@@ -146,7 +146,10 @@ export default function EpisodeDiscoveryPanel({
                 disabled={busy}
                 value={episode?.id ?? ""}
                 onChange={(e) => setSelected(e.target.value)}
-                className="mt-2 block min-h-11 w-full min-w-0 rounded-lg border border-border bg-surface-2 p-2 text-base"
+                className={
+                  "mt-2 block min-h-11 w-full min-w-0 rounded-lg border " +
+                  "border-border bg-surface-2 p-2 text-base"
+                }
               >
                 {choices.map((e) => (
                   <option key={e.id} value={e.id}>
@@ -162,13 +165,21 @@ export default function EpisodeDiscoveryPanel({
             </p>
           )}
           {busy ? (
-            <ReviewLoadingIndicator label="AI is comparing the episode with your knowledge and hover choices…" />
+            <ReviewLoadingIndicator
+              label={
+                "AI is comparing the episode with your knowledge and hover " +
+                "choices…"
+              }
+            />
           ) : (
             <button
               type="button"
               disabled={saving || !episode || status.remaining === 0}
               onClick={() => void scan()}
-              className="min-h-11 rounded-xl bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50"
+              className={
+                "min-h-11 rounded-xl bg-accent px-4 py-3 font-medium " +
+                "text-accent-ink disabled:opacity-50"
+              }
             >
               {status.remaining === 0
                 ? "Today’s 10 discoveries are saved"

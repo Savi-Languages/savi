@@ -326,9 +326,9 @@ describe("mergeLibrary", () => {
     "shows BOTH when a new local episode reclaimed a synced episode's freed " +
       "path",
     () => {
-      // The old episode (cap-old) is in Drive at Show/Ep1; a new, distinct local
-      // episode (cap-new) reclaimed the freed Show/Ep1 path. The old one must NOT
-      // be covered up — different capture ids, so both stay visible.
+      // The old episode (cap-old) is in Drive at Show/Ep1; a new, distinct
+      // local episode (cap-new) reclaimed the freed Show/Ep1 path. The old one
+      // must NOT be covered up — different capture ids, so both stay visible.
       const merged = mergeLibrary(
         [localEp("Show/Ep1", "cap-new")],
         [driveEp("Show/Ep1", "cap-old")],

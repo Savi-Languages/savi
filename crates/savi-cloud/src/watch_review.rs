@@ -509,7 +509,8 @@ pub fn check_admission(
             })
         {
             return Err(
-                "This learning point is already in review. Keep this context as \
+                "This learning point is already in review. Keep this context \
+                 as \
                      a bookmark.",
             );
         }
@@ -539,10 +540,12 @@ pub fn check_admission(
     let limit = if discovery { 10 } else { daily_limit.min(20) };
     if admissions >= limit {
         return Err(if discovery {
-            "Today's 10 extra discoveries are already admitted (resets at 00:00 \
+            "Today's 10 extra discoveries are already admitted (resets at \
+             00:00 \
                  UTC)."
         } else {
-            "Daily hover admission limit reached. This moment remains saved for \
+            "Daily hover admission limit reached. This moment remains saved \
+             for \
                  later (resets at 00:00 UTC)."
         });
     }

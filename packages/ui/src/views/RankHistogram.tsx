@@ -120,7 +120,12 @@ export default function RankHistogram({
               if (!active || !payload?.length) return null;
               const bin = (payload[0].payload as { __bin: HistogramBin }).__bin;
               return (
-                <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
+                <div
+                  className={
+                    "rounded-[10px] border border-border bg-surface-2 p-2 " +
+                    "text-xs shadow-lg"
+                  }
+                >
                   <div className="mb-1 font-medium text-text">{bin.label}</div>
                   {/* Reversed so the rows read top-down in the same order the
                       segments stack bottom-up. */}

@@ -3965,7 +3965,8 @@ async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
     assert_eq!(status, StatusCode::OK, "playback-state body: {body}");
     assert_eq!(
         body["audio"], "recording",
-        "the resumed session must re-arm the tap, not report itself audio-less: \
+        "the resumed session must re-arm the tap, not report itself \
+         audio-less: \
              {body}"
     );
     assert_eq!(body["ok"], true, "body: {body}");

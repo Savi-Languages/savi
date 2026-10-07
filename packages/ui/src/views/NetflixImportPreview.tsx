@@ -97,7 +97,10 @@ export default function NetflixImportPreview({
             <button
               type="button"
               aria-expanded={open}
-              className="flex min-h-14 w-full items-center gap-3 bg-surface-2 p-3 text-left"
+              className={
+                "flex min-h-14 w-full items-center gap-3 bg-surface-2 p-3 " +
+                "text-left"
+              }
               onClick={() =>
                 setExpanded((old) => {
                   const next = new Set(old);
@@ -264,7 +267,12 @@ export default function NetflixImportPreview({
                           {["needs-capture-match", "already-captured"].includes(
                             r.status,
                           ) && (
-                            <label className="flex min-h-11 items-center gap-2 text-xs text-muted">
+                            <label
+                              className={
+                                "flex min-h-11 items-center gap-2 text-xs " +
+                                "text-muted"
+                              }
+                            >
                               <input
                                 type="checkbox"
                                 disabled={busy}
@@ -282,7 +290,12 @@ export default function NetflixImportPreview({
                             "already-imported",
                             "queued",
                           ].includes(r.status) && (
-                            <label className="flex min-h-11 items-center gap-2 text-xs text-muted">
+                            <label
+                              className={
+                                "flex min-h-11 items-center gap-2 text-xs " +
+                                "text-muted"
+                              }
+                            >
                               <input
                                 type="checkbox"
                                 disabled={busy}

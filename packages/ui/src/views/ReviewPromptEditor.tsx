@@ -133,7 +133,10 @@ export default function ReviewPromptEditor({
       <button
         type="button"
         disabled={disabled || busy}
-        className="flex w-full items-center justify-between gap-3 text-accent disabled:opacity-50"
+        className={
+          "flex w-full items-center justify-between gap-3 text-accent " +
+          "disabled:opacity-50"
+        }
         aria-expanded={open}
         onClick={() => {
           setOpen(!open);
@@ -204,13 +207,19 @@ export default function ReviewPromptEditor({
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="none"
-              placeholder="For example: use simpler English, focus on grammar, or keep explanations shorter."
+              placeholder={
+                "For example: use simpler English, focus on grammar, or keep " +
+                "explanations shorter."
+              }
               onChange={(e) => {
                 setDraft(e.target.value);
                 setDirty(true);
                 setMessage("");
               }}
-              className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 text-base leading-relaxed"
+              className={
+                "mt-2 w-full rounded-lg border border-border bg-surface-2 " +
+                "p-3 text-base leading-relaxed"
+              }
             />
           </label>
           <p className="text-xs text-muted">
@@ -221,7 +230,10 @@ export default function ReviewPromptEditor({
               type="button"
               disabled={busy || !prompt}
               onClick={() => void regenerate()}
-              className="rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50"
+              className={
+                "rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink " +
+                "disabled:opacity-50"
+              }
             >
               {busy ? "Working…" : "Regenerate explanation"}
             </button>
@@ -258,7 +270,10 @@ export default function ReviewPromptEditor({
               readOnly
               rows={14}
               value={prompt}
-              className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-base leading-relaxed"
+              className={
+                "w-full rounded-lg border border-border bg-surface-2 p-3 " +
+                "font-mono text-base leading-relaxed"
+              }
             />
             <button
               type="button"

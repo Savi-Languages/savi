@@ -33,8 +33,7 @@ test("every command that compiles the desktop crate ensures ffmpeg first", () =>
   assert.match(
     read("scripts/build-desktop.mjs"),
     /ensureBundledFfmpeg/,
-    "build-desktop.mjs must go through the same helper, so the remedy is " +
-      "worded once"",
+    "build-desktop.mjs must go through the same helper, so the remedy is worded once",
   );
 });
 

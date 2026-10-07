@@ -32,7 +32,11 @@ export default function PageHeader({
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] text-2xl leading-none text-muted hover:bg-surface-2 hover:text-text"
+          className={
+            "-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] " +
+            "text-2xl leading-none text-muted hover:bg-surface-2 " +
+            "hover:text-text"
+          }
         >
           ‹
         </button>

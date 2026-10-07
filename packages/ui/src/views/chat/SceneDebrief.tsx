@@ -113,7 +113,12 @@ export default function SceneDebrief({
       {error !== null && <FaultNotice fault={error} />}
 
       {debrief && (
-        <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+        <section
+          className={
+            "flex flex-col gap-3 rounded-card border border-border bg-surface " +
+            "p-4"
+          }
+        >
           {debrief.summary !== "" && (
             <p className="text-[15px] text-text">{debrief.summary}</p>
           )}
@@ -137,7 +142,11 @@ export default function SceneDebrief({
           type="button"
           onClick={onKeepGoing}
           disabled={busy}
-          className="min-h-11 rounded-[10px] border border-border px-4 text-[15px] text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+          className={
+            "min-h-11 rounded-[10px] border border-border px-4 text-[15px] " +
+            "text-text transition-colors hover:border-accent " +
+            "hover:text-accent disabled:opacity-50"
+          }
         >
           {busy ? "Working…" : "Keep going"}
         </button>
@@ -145,7 +154,11 @@ export default function SceneDebrief({
           type="button"
           onClick={onNewScene}
           disabled={busy}
-          className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={
+            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
+            "text-accent-ink transition-opacity hover:opacity-90 " +
+            "disabled:opacity-50"
+          }
         >
           New scene
         </button>

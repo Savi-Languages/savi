@@ -376,10 +376,15 @@ impl TapHub {
                     let seen: Vec<&str> =
                         all.iter().map(|h| h.bundle_id.as_str()).collect();
                     eprintln!(
-                        "savi: capture tap matched NO process — nothing will be recorded.\n  \
+                        "savi: capture tap matched NO process — nothing will \
+                         be recorded.\n  \
                          looked for: {prefixes:?}\n  \
                          audio processes seen: {}",
-                        if seen.is_empty() { "(none)".to_string() } else { seen.join(", ") },
+                        if seen.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            seen.join(", ")
+                        },
                     );
                 }
                 if !matched.is_empty() {

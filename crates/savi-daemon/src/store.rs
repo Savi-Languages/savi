@@ -181,7 +181,8 @@ impl EventStore {
             conn.execute_batch(
                 "ALTER TABLE token_encounters
                     ADD COLUMN encounter_context TEXT NOT NULL DEFAULT 'bare';
-                UPDATE token_encounters SET encounter_context = 'glossed' WHERE glossed = 1;
+                UPDATE token_encounters SET encounter_context = 'glossed' \
+                 WHERE glossed = 1;
                 ALTER TABLE token_encounters DROP COLUMN glossed;
                 PRAGMA user_version = 5;",
             )?;
@@ -260,10 +261,13 @@ impl EventStore {
             conn.execute_batch("PRAGMA user_version = 9;")?;
         }
         if version < 10 {
-            conn.execute_batch("CREATE TABLE IF NOT EXISTS target_mines (
-                id TEXT PRIMARY KEY, account TEXT NOT NULL, payload TEXT NOT NULL,
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS target_mines (
+                id TEXT PRIMARY KEY, account TEXT NOT NULL, payload TEXT NOT \
+                 NULL,
                 anki_note_id INTEGER, created_at_ms INTEGER NOT NULL
-            ); PRAGMA user_version = 10;")?;
+            ); PRAGMA user_version = 10;",
+            )?;
         }
         Ok(())
     }
@@ -317,7 +321,8 @@ impl EventStore {
 
     pub fn insert(&self, ev: &LearningEvent) -> rusqlite::Result<()> {
         self.conn.execute(
-            "INSERT INTO events (id, kind, source_app, lang, text, heard_at_ms, created_at_ms)
+            "INSERT INTO events (id, kind, source_app, lang, text, \
+             heard_at_ms, created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 ev.id,
@@ -372,7 +377,8 @@ impl EventStore {
     pub fn insert_word_event(&self, ev: &WordEvent) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO word_events
-                 (id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+                 (id, kind, lang, lemma, pos, source, interval_days, \
+                  occurred_at_ms, created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 ev.id,
@@ -395,7 +401,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+                 (id, lang, surface, reading, pos, source, encounter_context, \
+                  gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 e.id,
@@ -418,7 +425,8 @@ impl EventStore {
     pub fn insert_action(&self, a: &LearningAction) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO learning_actions
-                 (id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+                 (id, kind, lang, lemma, pos, source, interval_days, \
+                  occurred_at_ms, created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 a.id,
@@ -446,7 +454,8 @@ impl EventStore {
     ) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO engagement_sessions
-                 (id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+                 (id, kind, lang, source, engaged_ms, started_at_ms, \
+                  ended_at_ms, tz_offset_min,
                   speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
@@ -475,7 +484,9 @@ impl EventStore {
         limit: u32,
     ) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, \
+             encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
+             created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -491,7 +502,8 @@ impl EventStore {
         limit: u32,
     ) -> rusqlite::Result<Vec<LearningAction>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
+            "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+             occurred_at_ms, created_at_ms
              FROM learning_actions
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -508,7 +520,8 @@ impl EventStore {
     ) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
-            "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = \
+            "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms \
+             = \
                  ?2 WHERE id = ?1",
         )?;
         for id in ids {
@@ -521,7 +534,8 @@ impl EventStore {
     pub fn mark_actions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
-            "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms = \
+            "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms \
+             = \
                  ?2 WHERE id = ?1",
         )?;
         for id in ids {
@@ -536,7 +550,8 @@ impl EventStore {
         limit: u32,
     ) -> rusqlite::Result<Vec<EngagementSession>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, \
+             ended_at_ms, tz_offset_min,
                     speaking_ms, spoken_token_count, gloss_mode, created_at_ms
              FROM engagement_sessions
              WHERE sync_status = 'pending'
@@ -570,7 +585,8 @@ impl EventStore {
         to_ms: i64,
     ) -> rusqlite::Result<Vec<EngagementSession>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, \
+             ended_at_ms, tz_offset_min,
                     speaking_ms, spoken_token_count, gloss_mode, created_at_ms
              FROM engagement_sessions
              WHERE started_at_ms >= ?1 AND started_at_ms < ?2
@@ -640,9 +656,11 @@ impl EventStore {
                            OR (kind = 'anki_seed' AND (interval_days IS NULL
                                OR interval_days < ?2))
                     THEN occurred_at_ms END) AS box_at,
-                COUNT(CASE WHEN kind IN ('heard', 'read') THEN 1 END) AS exposures,
+                COUNT(CASE WHEN kind IN ('heard', 'read') THEN 1 END) AS \
+                 exposures,
                 COUNT(DISTINCT CASE WHEN kind IN ('heard', 'read')
-                    THEN date(occurred_at_ms / 1000, 'unixepoch') END) AS exposure_days,
+                    THEN date(occurred_at_ms / 1000, 'unixepoch') END) AS \
+                     exposure_days,
                 MAX(occurred_at_ms) AS last_seen
              FROM word_events
              WHERE lang = ?1
@@ -787,7 +805,9 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, \
+             encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
+             created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -798,7 +818,8 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn actions(&self, lang: &str) -> rusqlite::Result<Vec<LearningAction>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
+            "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+             occurred_at_ms, created_at_ms
              FROM learning_actions
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -1571,7 +1592,8 @@ mod tests {
                 .conn
                 .execute_batch(
                     "ALTER TABLE engagement_sessions DROP COLUMN speaking_ms;
-                     ALTER TABLE engagement_sessions DROP COLUMN spoken_token_count;
+                     ALTER TABLE engagement_sessions DROP COLUMN \
+                      spoken_token_count;
                      ALTER TABLE engagement_sessions DROP COLUMN gloss_mode;
                      PRAGMA user_version = 7;",
                 )

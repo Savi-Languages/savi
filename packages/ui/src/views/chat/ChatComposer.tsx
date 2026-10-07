@@ -240,7 +240,10 @@ export default function ChatComposer({
             type="button"
             onClick={() => onAskHow(speechValue.trim())}
             disabled={busy}
-            className="ml-auto text-xs text-muted transition-colors hover:text-accent disabled:opacity-50"
+            className={
+              "ml-auto text-xs text-muted transition-colors " +
+              "hover:text-accent disabled:opacity-50"
+            }
           >
             How do I say…?
           </button>
@@ -303,7 +306,10 @@ export default function ChatComposer({
               type="button"
               onClick={() => setExtra(null)}
               aria-label="Drop it"
-              className="min-h-11 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-danger"
+              className={
+                "min-h-11 rounded-[10px] px-2 text-sm text-muted " +
+                "transition-colors hover:text-danger"
+              }
             >
               <Icon name="x" size={16} />
             </button>
@@ -313,7 +319,11 @@ export default function ChatComposer({
         <button
           type="submit"
           disabled={busy || text.trim() === ""}
-          className="min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={
+            "min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] " +
+            "font-medium text-accent-ink transition-opacity hover:opacity-90 " +
+            "disabled:opacity-50"
+          }
         >
           {busy ? "…" : "Send"}
         </button>

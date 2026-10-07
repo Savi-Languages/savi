@@ -39,7 +39,8 @@ pub async fn load(
     seq: i64,
 ) -> Result<Snapshot> {
     let enc_rows = sqlx::query(
-        "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+        "SELECT id, lang, surface, reading, pos, source, encounter_context, \
+         gloss,
                 occurred_at_ms, created_at_ms
          FROM token_encounters
          WHERE lang = $1 AND seq <= $2 AND ($3::text IS NULL OR user_id = $3)

@@ -216,7 +216,8 @@ pub async fn get_oauth_callback(
         return page(
             StatusCode::BAD_REQUEST,
             "Google Drive access was not granted",
-            "Savi received no access. You can retry from Savi's settings at any \
+            "Savi received no access. You can retry from Savi's settings at \
+             any \
                  time.",
         );
     }
@@ -317,11 +318,13 @@ pub async fn post_confirm(
 /// ever interpolated, so nothing can echo a code or token.
 fn page(status: StatusCode, title: &str, detail: &str) -> Response {
     let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
+         content=\"width=device-width\">\
          <title>Savi — {title}</title>\
          <body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:80vh;margin:0\">\
          <div style=\"text-align:center;max-width:26rem;padding:1rem\">\
-         <h1 style=\"font-size:1.25rem\">{title}</h1><p style=\"color:#555\">{detail}</p></div>"
+         <h1 style=\"font-size:1.25rem\">{title}</h1><p \
+          style=\"color:#555\">{detail}</p></div>"
     );
     (
         status,

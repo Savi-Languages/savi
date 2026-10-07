@@ -276,7 +276,10 @@ export default function ReviewCardDetails({
           type="button"
           disabled={enriching || editing}
           onClick={() => void generateDetails()}
-          className="w-full rounded-xl bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto"
+          className={
+            "w-full rounded-xl bg-accent px-4 py-3 font-medium " +
+            "text-accent-ink disabled:opacity-50 sm:w-auto"
+          }
         >
           {enriching
             ? "Generating AI details…"

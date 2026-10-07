@@ -1173,7 +1173,8 @@ fn all_keys_exhausted(keys: &[crate::store::ApiKeyRow]) -> ApiError {
     ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         format!(
-            "every OpenSubtitles key has hit its daily download quota. Resets at UTC midnight \
+            "every OpenSubtitles key has hit its daily download quota. Resets \
+             at UTC midnight \
              (epoch ms {reset}); add another key in Settings to continue now"
         ),
     )

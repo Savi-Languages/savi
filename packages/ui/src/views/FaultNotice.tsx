@@ -36,12 +36,23 @@ export default function FaultNotice({
       <p className={colour}>{faultHeadline(fault)}</p>
       {hasDetail(fault) && (
         <details className="group">
-          <summary className="cursor-pointer list-none text-xs text-muted transition-colors hover:text-accent">
+          <summary
+            className={
+              "cursor-pointer list-none text-xs text-muted transition-colors " +
+              "hover:text-accent"
+            }
+          >
             <span className="group-open:hidden">Details</span>
             <span className="hidden group-open:inline">Hide details</span>
             <span className="ml-2 font-mono opacity-70">{faultTag(fault)}</span>
           </summary>
-          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-2 p-2 text-xs text-muted">
+          <pre
+            className={
+              "mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words " +
+              "rounded-md border border-border bg-surface-2 p-2 text-xs " +
+              "text-muted"
+            }
+          >
             {fault.toText()}
           </pre>
           <button

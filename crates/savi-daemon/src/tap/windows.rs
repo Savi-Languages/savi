@@ -426,8 +426,10 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     if handles.is_empty() && !is_ordinary_idle(skipped_system, skipped_unnamed)
     {
         enum_problem(format_args!(
-            "the endpoint reported {total} audio session(s) and none produced a process \
-             ({skipped_expired} expired, {skipped_system} system-sounds, {skipped_unnamed} \
+            "the endpoint reported {total} audio session(s) and none produced \
+             a process \
+             ({skipped_expired} expired, {skipped_system} system-sounds, \
+              {skipped_unnamed} \
              with no process name)",
         ));
     }
@@ -739,7 +741,8 @@ fn activate_process_loopback_client(
     }
     .map_err(|e| {
         com_err(
-            "ActivateAudioInterfaceAsync (per-process loopback needs Windows 10 \
+            "ActivateAudioInterfaceAsync (per-process loopback needs Windows \
+             10 \
                  build 20348+)",
             e,
         )

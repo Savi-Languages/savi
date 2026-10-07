@@ -40,8 +40,7 @@ export async function ensureBundledFfmpeg({
     // Not fatal: an unrecognised host has no configured sidecar either, and
     // the daemon resolves ffmpeg from PATH.
     log(
-      "ensure-ffmpeg: could not determine the host target — ffmpeg will " +
-        "resolve from PATH"",
+      "ensure-ffmpeg: could not determine the host target — ffmpeg will resolve from PATH",
     );
     return { ok: true };
   }
@@ -54,10 +53,8 @@ export async function ensureBundledFfmpeg({
       ok: false,
       message:
         `ensure-ffmpeg: could not fetch ffmpeg for ${target}: ${e.message}\n` +
-        "  Run `pnpm fetch:ffmpeg` once you have network, or drop the " +
-          "binaries into\n"" +
-        "  apps/desktop/src-tauri/binaries/ yourself (see " +
-          "scripts/fetch-ffmpeg.mjs)."",
+        "  Run `pnpm fetch:ffmpeg` once you have network, or drop the binaries into\n" +
+        "  apps/desktop/src-tauri/binaries/ yourself (see scripts/fetch-ffmpeg.mjs).",
     };
   }
 

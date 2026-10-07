@@ -132,7 +132,10 @@ export default function CoverageBands() {
           Coverage by frequency band
         </h2>
         <span
-          className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
+          className={
+            "cursor-help text-xs text-muted/70 decoration-dotted " +
+            "underline-offset-2 hover:underline"
+          }
           title={
             "Each bin covers 1000 ranks of a frequency list, but holds fewer " +
             "than 1000 bars' worth of words — two reasons. " +
@@ -154,8 +157,16 @@ export default function CoverageBands() {
             Without the qualifier the two read as a contradiction. */}
         {totals.total > 0 && (
           <span
-            className="ml-auto cursor-help text-sm text-muted decoration-dotted underline-offset-2 hover:underline"
-            title="Counts only words inside the frequency bands charted below. The Known figure above also includes words too rare for the list — proper nouns, jargon, and anything past the top few thousand."
+            className={
+              "ml-auto cursor-help text-sm text-muted decoration-dotted " +
+              "underline-offset-2 hover:underline"
+            }
+            title={
+              "Counts only words inside the frequency bands charted below. " +
+              "The Known figure above also includes words too rare for the " +
+              "list — proper nouns, jargon, and anything past the top few " +
+              "thousand."
+            }
           >
             <span className="tabular-nums text-text">{totals.known}</span> of{" "}
             <span className="tabular-nums text-text">{totals.total}</span> known
@@ -234,17 +245,26 @@ function Summary({
         <Stat
           label="Known"
           value={known}
-          title="Words whose every sense holds for 21+ days — Anki's mature-card line."
+          title={
+            "Words whose every sense holds for 21+ days — Anki's mature-card " +
+            "line."
+          }
         />
         <Stat
           label="Learning"
           value={wordBox}
-          title="Met more than once, or flagged/mined, but not yet holding for 21 days. Most of an active vocabulary lives here."
+          title={
+            "Met more than once, or flagged/mined, but not yet holding for " +
+            "21 days. Most of an active vocabulary lives here."
+          }
         />
         <Stat
           label="Seen once"
           value={seenOnce}
-          title="A single exposure and no deliberate evidence — first encounters that haven't repeated yet."
+          title={
+            "A single exposure and no deliberate evidence — first encounters " +
+            "that haven't repeated yet."
+          }
         />
       </div>
 
@@ -253,8 +273,16 @@ function Summary({
           <header className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-medium text-muted">Words gained</h2>
             <span
-              className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
-              title="Words that MOVED INTO each state during the period, not words sitting in it. A word that was seen-once last week and is learning today counts as learning gained — once, under its new state, not twice."
+              className={
+                "cursor-help text-xs text-muted/70 decoration-dotted " +
+                "underline-offset-2 hover:underline"
+              }
+              title={
+                "Words that MOVED INTO each state during the period, not " +
+                "words sitting in it. A word that was seen-once last week " +
+                "and is learning today counts as learning gained — once, " +
+                "under its new state, not twice."
+              }
             >
               what moved, not what's there
             </span>
@@ -330,7 +358,10 @@ function Gain({
   return (
     <div className="flex items-baseline gap-2">
       <span
-        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-border"
+        className={
+          "inline-block h-2.5 w-2.5 shrink-0 rounded-full border " +
+          "border-border"
+        }
         style={{ background: color }}
         aria-hidden
       />
@@ -369,7 +400,12 @@ function Stat({
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-6 text-center text-sm text-muted">
+    <div
+      className={
+        "rounded-card border border-dashed border-border bg-surface p-6 " +
+        "text-center text-sm text-muted"
+      }
+    >
       {children}
     </div>
   );
@@ -532,7 +568,10 @@ function Legend() {
       {items.map(([color, label, definition]) => (
         <li
           key={label}
-          className="flex cursor-help items-center gap-1.5 decoration-dotted underline-offset-2 hover:underline"
+          className={
+            "flex cursor-help items-center gap-1.5 decoration-dotted " +
+            "underline-offset-2 hover:underline"
+          }
           title={definition}
         >
           <span

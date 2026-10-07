@@ -145,7 +145,11 @@ export default function WordList({ onBack }: Props) {
           type="button"
           onClick={onBack}
           aria-label="Back to word stats"
-          className="-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] text-2xl leading-none text-muted hover:bg-surface-2 hover:text-text"
+          className={
+            "-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] " +
+            "text-2xl leading-none text-muted hover:bg-surface-2 " +
+            "hover:text-text"
+          }
         >
           ‹
         </button>
@@ -155,13 +159,20 @@ export default function WordList({ onBack }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search words…"
           aria-label="Search words"
-          className="min-h-11 min-w-40 flex-1 rounded-[10px] border border-border bg-surface px-3 text-[15px] text-text placeholder:text-muted/70 focus:border-accent focus:outline-none"
+          className={
+            "min-h-11 min-w-40 flex-1 rounded-[10px] border border-border " +
+            "bg-surface px-3 text-[15px] text-text placeholder:text-muted/70 " +
+            "focus:border-accent focus:outline-none"
+          }
         />
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as WordListSort)}
           aria-label="Sort words"
-          className="min-h-11 rounded-[10px] border border-border bg-surface px-2 text-[15px] text-text focus:border-accent focus:outline-none"
+          className={
+            "min-h-11 rounded-[10px] border border-border bg-surface px-2 " +
+            "text-[15px] text-text focus:border-accent focus:outline-none"
+          }
         >
           {SORTS.map(([id, label]) => (
             <option key={id} value={id}>
@@ -206,7 +217,12 @@ export default function WordList({ onBack }: Props) {
             : "No words tracked yet for this language."}
         </Note>
       ) : (
-        <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-card border border-border">
+        <ul
+          className={
+            "flex flex-col divide-y divide-border overflow-hidden rounded-card " +
+            "border border-border"
+          }
+        >
           {rows.map((w) => (
             <WordRow key={w.lemma} word={w} />
           ))}
@@ -281,14 +297,23 @@ function WordRow({ word }: { word: WordListRow }) {
               <Figure
                 label="difficulty"
                 value={`${word.difficulty.toFixed(1)}/10`}
-                title="How much work each review buys for this word. Intrinsic to the item and your history with it — unlike recall, it doesn't decay while you're away."
+                title={
+                  "How much work each review buys for this word. Intrinsic " +
+                  "to the item and your history with it — unlike recall, it " +
+                  "doesn't decay while you're away."
+                }
               />
             )}
             {word.urgency !== null && (
               <Figure
                 label="urgency"
                 value={word.urgency.toFixed(2)}
-                title="How much more this word gains from being reviewed NOW rather than whenever it would come up on its own. Unitless — only the ordering is meaningful, and it's the order the flashcard queue uses."
+                title={
+                  "How much more this word gains from being reviewed NOW " +
+                  "rather than whenever it would come up on its own. " +
+                  "Unitless — only the ordering is meaningful, and it's the " +
+                  "order the flashcard queue uses."
+                }
               />
             )}
           </div>
@@ -343,7 +368,10 @@ function ProficiencyMeter({ value }: { value: number }) {
           what is being measured, and this one is a specific claim — the
           scheduler's probability that you'd retrieve the word right now. */}
       <span
-        className="cursor-help text-xs text-muted decoration-dotted underline-offset-2 hover:underline"
+        className={
+          "cursor-help text-xs text-muted decoration-dotted " +
+          "underline-offset-2 hover:underline"
+        }
         title={`Retrievability: a ${pct}% chance you'd recall this word right now. Falls as time passes and jumps back up when you meet or review it.`}
       >
         recall <span className="tabular-nums text-text/80">{pct}%</span>
@@ -395,7 +423,12 @@ export function relativeDay(ms: number, now = Date.now()): string {
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-6 text-center text-sm text-muted">
+    <div
+      className={
+        "rounded-card border border-dashed border-border bg-surface p-6 " +
+        "text-center text-sm text-muted"
+      }
+    >
       {children}
     </div>
   );

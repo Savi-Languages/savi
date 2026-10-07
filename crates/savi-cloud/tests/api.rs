@@ -2835,7 +2835,8 @@ async fn the_overview_counts_distinct_words_reviewed_since_the_clients_midnight(
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(
         body["reviewedSince"], 2,
-        "two distinct words today; the re-shown lapse counts once and yesterday \
+        "two distinct words today; the re-shown lapse counts once and \
+         yesterday \
              is excluded: {body}"
     );
 
@@ -3064,9 +3065,10 @@ async fn the_projection_cache_is_per_user() {
         .header(header::AUTHORIZATION, "Bearer dev:khalifa")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no sabía \
+            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no \
+             sabía \
                  nada.","words":["sabía"]})
-                .to_string(),
+            .to_string(),
         ))
         .unwrap();
     let (status, body) = send(&app, other).await;

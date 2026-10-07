@@ -331,8 +331,10 @@ pub fn run(
     // than its depth weights, and fitting them would paper over it.
     if anchored_stats.log_loss >= base_rate.log_loss {
         report.halted = Some(format!(
-            "the anchored model ({:.4} nats) does not beat a constant predictor ({:.4} nats). \
-             The calibration table below shows where the memory model is mispredicting.",
+            "the anchored model ({:.4} nats) does not beat a constant \
+             predictor ({:.4} nats). \
+             The calibration table below shows where the memory model is \
+              mispredicting.",
             anchored_stats.log_loss, base_rate.log_loss
         ));
         if !force {
@@ -413,8 +415,10 @@ impl TrainingReport {
         if explore < 100 {
             let _ = writeln!(
                 s,
-                "    ⚠ every result below describes words the SCHEDULER chose to ask about.\n      \
-                 The exploration slice is the only unbiased sample; it needs to grow\n      \
+                "    ⚠ every result below describes words the SCHEDULER chose \
+                 to ask about.\n      \
+                 The exploration slice is the only unbiased sample; it needs \
+                  to grow\n      \
                  before any of this can be called a measurement of the model."
             );
         }

@@ -1852,24 +1852,27 @@ async fn delete_episode(
                      '{id}'"
                     )));
                 }
-                // A store holding a DISABLED take is not recoverable from the cloud.
+                // A store holding a DISABLED take is not recoverable from the
+                // cloud.
                 //
-                // What syncs to Drive is the deliverable, rebuilt from the ENABLED
-                // takes. For a fully-enabled store the deliverable therefore already
-                // contains everything audible, and reclaiming costs only the ability to
-                // re-cut later — a trade the founder took deliberately (0.44.8) to get
-                // the space back, since NOTHING was being reclaimed: every episode in a
-                // real library had drifted past one take.
+                // What syncs to Drive is the deliverable, rebuilt from the
+                // ENABLED takes. For a fully-enabled store the deliverable
+                // therefore already contains everything audible, and reclaiming
+                // costs only the ability to re-cut later — a trade the founder
+                // took deliberately (0.44.8) to get the space back, since
+                // NOTHING was being reclaimed: every episode in a real library
+                // had drifted past one take.
                 //
-                // A disabled take is different in kind. It is a decision that exists
-                // nowhere else — the deliverable is precisely the version WITHOUT it,
-                // so the cloud cannot answer what was excluded or let the user undo it.
-                // That is the case 0.32.1 was really protecting: the founder opened a
-                // two-take episode's takes view, reordered, and the rebuild answered
-                // 404 because the sync loop had removed the store underneath them.
+                // A disabled take is different in kind. It is a decision that
+                // exists nowhere else — the deliverable is precisely the
+                // version WITHOUT it, so the cloud cannot answer what was
+                // excluded or let the user undo it. That is the case 0.32.1 was
+                // really protecting: the founder opened a two-take episode's
+                // takes view, reordered, and the rebuild answered 404 because
+                // the sync loop had removed the store underneath them.
                 //
-                // `?force=true` remains the deliberate override, used by the user's own
-                // delete button.
+                // `?force=true` remains the deliberate override, used by the
+                // user's own delete button.
                 if !force
                     && s.takes()
                         .map(|t| t.iter().any(|k| !k.enabled))
@@ -3255,7 +3258,8 @@ async fn post_ingest_youtube(
     if let Err(e) = std::fs::remove_dir_all(&work_dir) {
         if e.kind() != std::io::ErrorKind::NotFound {
             eprintln!(
-                "savi youtube: could not remove scratch dir {} — the raw download is still on \
+                "savi youtube: could not remove scratch dir {} — the raw \
+                 download is still on \
                  disk: {e}",
                 work_dir.display()
             );
@@ -3648,8 +3652,10 @@ async fn post_capture_playback_state(
             state.report_warning(CaptureWarning {
                 code: "audio_requested_but_off".into(),
                 message: format!(
-                    "\"{}\": audio recording was requested but no tap is live — segment ops are being \
-                     discarded and this session will finish with subtitles only.",
+                    "\"{}\": audio recording was requested but no tap is live \
+                     — segment ops are being \
+                     discarded and this session will finish with subtitles \
+                      only.",
                     body.capture_id
                 ),
                 properties: serde_json::json!({ "captureId": body.capture_id }),
@@ -3877,13 +3883,14 @@ async fn finish_capture_session(
         // and cleanup, not merely through the audio stitch attempt.
         let _finish_permit = finish_permit;
         let capture_id: &str = &owned_id;
-        let manager = capture::CaptureManager::global(&state.config.library_dir);
+        let manager =
+            capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
         let result = tokio::task::spawn_blocking(move || {
             capture::finish_session_and_reclaim(session, &library, manager)
         })
-            .await
-            .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
+        .await
+        .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
         match result {
             Ok(output) => {
                 // The outcome, on the one path that had nothing to say about
@@ -3948,7 +3955,10 @@ async fn finish_capture_session(
                     "condenseWarning": suspicious,
                 }))
             }
-            Err(no_audio @ (capture::CaptureError::NoSegments | capture::CaptureError::AllSegmentsLost { .. })) => {
+            Err(
+                no_audio @ (capture::CaptureError::NoSegments
+                | capture::CaptureError::AllSegmentsLost { .. }),
+            ) => {
                 // Two very different reasons to have no audio to stitch, one
                 // outcome: keep the transcript. `NoSegments` is the expected
                 // quiet case (recording off / tap unavailable).
@@ -3972,20 +3982,28 @@ async fn finish_capture_session(
                         // the files were fine and empty, so the thing that
                         // failed is the tap, and "unreadable" sent at least one
                         // reader off to audit the wav writer instead.
-                        let why = if *silent > 0 && *missing == 0 && *unreadable == 0 {
-                            format!(
-                                "recorded {announced} audio segment(s) and kept none — every one was EMPTY, \
-                                 meaning the tap captured no audio at all for this session (not a damaged file). \
-                                 Check which source app the tap matched; the capture start line names it. \
+                        let why =
+                            if *silent > 0 && *missing == 0 && *unreadable == 0
+                            {
+                                format!(
+                                "recorded {announced} audio segment(s) and \
+                                 kept none — every one was EMPTY, \
+                                 meaning the tap captured no audio at all for \
+                                  this session (not a damaged file). \
+                                 Check which source app the tap matched; the \
+                                  capture start line names it. \
                                  The transcript was kept."
                             )
-                        } else {
-                            format!(
-                                "recorded {announced} audio segment(s) and kept none — {silent} empty (the tap \
-                                 captured nothing), {missing} missing on disk, {unreadable} unreadable. \
-                                 Audio for this session is lost; the transcript was kept."
+                            } else {
+                                format!(
+                                "recorded {announced} audio segment(s) and \
+                                 kept none — {silent} empty (the tap \
+                                 captured nothing), {missing} missing on disk, \
+                                  {unreadable} unreadable. \
+                                 Audio for this session is lost; the \
+                                  transcript was kept."
                             )
-                        };
+                            };
                         state.report_warning(CaptureWarning {
                             code: "all_segments_lost".into(),
                             message: format!("\"{display_name}\": {why}"),
@@ -4001,33 +4019,56 @@ async fn finish_capture_session(
                     _ => None,
                 };
                 let (content, format) = transcript.ok_or_else(|| {
-                    ApiError::bad_request("capture has no subtitles and no \
-                         audio segments")
+                    ApiError::bad_request(
+                        "capture has no subtitles and no \
+                         audio segments",
+                    )
                 })?;
                 let ext = match format.as_str() {
                     "vtt" => "vtt",
                     _ => "srt",
                 };
-                let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
-                let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+                let total_lines = crate::condense::parse_subtitles(&content)
+                    .map(|l| l.len())
+                    .unwrap_or(0);
+                let dir = state
+                    .config
+                    .library_dir
+                    .join(".episodes")
+                    .join(capture::safe(&episode_id));
                 let working_dir = session_dir.clone();
                 let finish_id = owned_id.clone();
                 tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                     std::fs::create_dir_all(&dir)?;
-                    std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                    std::fs::write(
+                        dir.join(format!("subtitles.{ext}")),
+                        content.as_bytes(),
+                    )?;
                     // File deletion is blocking too, so keep the complete
                     // transcript-only write/reclaim path off the async worker.
-                    capture::reclaim_working_dir(&manager, &finish_id, &working_dir);
+                    capture::reclaim_working_dir(
+                        &manager,
+                        &finish_id,
+                        &working_dir,
+                    );
                     Ok(())
                 })
                 .await
-                .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
-                .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
+                .map_err(|e| {
+                    ApiError::internal(format!("transcript task: {e}"))
+                })?
+                .map_err(|e| {
+                    ApiError::internal(format!("write transcript: {e}"))
+                })?;
                 eprintln!(
                     "savi: capture {capture_id} stored SUBTITLES ONLY — \
                          {total_lines} line(s), no audio episode{}",
-                    if audio_requested { " (audio was requested and none was \
-                         recorded)" } else { "" }
+                    if audio_requested {
+                        " (audio was requested and none was \
+                         recorded)"
+                    } else {
+                        ""
+                    }
                 );
                 // `audioRequested` is the whole point: false is a mode, true is
                 // a watched episode that produced no take. Without this the two

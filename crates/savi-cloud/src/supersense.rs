@@ -269,7 +269,8 @@ mod tests {
             let pct = (covered * 100) / checked;
             assert!(
                 pct >= floor,
-                "{lang}: supersense coverage of common vocabulary is only {pct}% \
+                "{lang}: supersense coverage of common vocabulary is only \
+                 {pct}% \
                  ({covered}/{checked}) — a domain chart drawn from this would \
                  misrepresent what the user knows"
             );

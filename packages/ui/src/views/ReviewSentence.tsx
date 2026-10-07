@@ -111,7 +111,10 @@ export default function ReviewSentence({
     >
       <p
         lang={lang}
-        className="whitespace-pre-wrap text-xl font-medium leading-relaxed sm:text-2xl"
+        className={
+          "whitespace-pre-wrap text-xl font-medium leading-relaxed " +
+          "sm:text-2xl"
+        }
       >
         {tokens.length
           ? tokens.map((t, index) =>
@@ -212,7 +215,10 @@ export default function ReviewSentence({
                 {lookup.kanji.map((k) => (
                   <div
                     key={k.kanji}
-                    className="min-w-0 space-y-2 rounded-lg bg-surface-2 p-3 text-sm [overflow-wrap:anywhere]"
+                    className={
+                      "min-w-0 space-y-2 rounded-lg bg-surface-2 p-3 text-sm " +
+                      "[overflow-wrap:anywhere]"
+                    }
                   >
                     <div className="flex items-baseline gap-3">
                       <strong lang="ja" className="text-2xl">

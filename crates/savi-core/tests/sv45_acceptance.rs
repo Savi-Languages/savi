@@ -333,9 +333,12 @@ fn a_word_you_got_right_is_reviewed_again() {
         .collect();
     assert!(
         early.is_empty(),
-        "{} ranked cards were shown while still above the {DESIRED_RETENTION} retention \
-         line — the learner was in no danger of forgetting them, and FSRS grants less \
-         stability the earlier a card is reviewed, so this wastes the slot twice",
+        "{} ranked cards were shown while still above the {DESIRED_RETENTION} \
+         retention \
+         line — the learner was in no danger of forgetting them, and FSRS \
+          grants less \
+         stability the earlier a card is reviewed, so this wastes the slot \
+          twice",
         early.len()
     );
 
@@ -367,9 +370,12 @@ fn a_word_you_got_right_is_reviewed_again() {
     let m = median(repeats);
     assert!(
         (0.70..=0.97).contains(&m),
-        "repeat reviews land at median retrievability {m:.3}; the desired-retention \
-         line is {DESIRED_RETENTION}. Below the band means words are left to decay \
-         before being asked about, above it means the scheduler is re-showing cards \
+        "repeat reviews land at median retrievability {m:.3}; the \
+         desired-retention \
+         line is {DESIRED_RETENTION}. Below the band means words are left to \
+          decay \
+         before being asked about, above it means the scheduler is re-showing \
+          cards \
          that were not at risk."
     );
 
@@ -379,8 +385,10 @@ fn a_word_you_got_right_is_reviewed_again() {
     // trip it, and well above the broken regime it exists to catch.
     assert!(
         o.pass_return >= 40.0,
-        "words passed on their first review come back only {:.0}% of the time — \
-         SV-45 is not fixed (the rule this replaced scored 5% here, 6% in production)",
+        "words passed on their first review come back only {:.0}% of the time \
+         — \
+         SV-45 is not fixed (the rule this replaced scored 5% here, 6% in \
+          production)",
         o.pass_return
     );
 
@@ -391,7 +399,8 @@ fn a_word_you_got_right_is_reviewed_again() {
     assert!(
         o.hard_return >= 85.0,
         "words FAILED on their first review come back only {:.0}% of the time; \
-         the rule this replaced managed 83%, so the scheduler is now abandoning \
+         the rule this replaced managed 83%, so the scheduler is now \
+          abandoning \
          hard words to chase cheap gains",
         o.hard_return
     );
@@ -446,7 +455,8 @@ fn a_deck_with_nothing_due_yields_a_short_session_rather_than_filler() {
     );
     assert!(
         session.is_empty(),
-        "every card was reviewed seconds ago and is at R ~ 1, so nothing is due; \
+        "every card was reviewed seconds ago and is at R ~ 1, so nothing is \
+         due; \
          got {} cards instead",
         session.len()
     );

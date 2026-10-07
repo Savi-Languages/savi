@@ -392,7 +392,8 @@ impl AudioEngine {
                 }
                 // Abandoned, so take the tap rather than refuse the new one.
                 eprintln!(
-                    "savi: capture {} has been silent for {}s — handing the tap \
+                    "savi: capture {} has been silent for {}s — handing the \
+                     tap \
                          to {}",
                     active.capture_id,
                     silent.as_secs(),
@@ -593,7 +594,8 @@ pub fn remedy_for(e: &std::io::Error) -> &'static str {
     if full {
         "Your disk is full. Free some space, then start the recording again."
     } else {
-        "Check that Savi's library folder still exists and is writable, then start the \
+        "Check that Savi's library folder still exists and is writable, then \
+         start the \
          recording again."
     }
 }
@@ -748,15 +750,17 @@ fn run_loop(
                         Ok(writer) => seg.writer.insert(writer),
                         Err(e) => {
                             announce(
-                            "segment_create_failed",
-                            "Savi can't record this episode",
-                            format!(
-                                "Couldn't create the audio file ({e}). Recording has stopped for \
-                                 this episode — anything you watch now is not being saved. \
+                                "segment_create_failed",
+                                "Savi can't record this episode",
+                                format!(
+                                    "Couldn't create the audio file ({e}). \
+                                 Recording has stopped for \
+                                 this episode — anything you watch now is not \
+                                  being saved. \
                                  {}",
-                                remedy_for(&e)
-                            ),
-                        );
+                                    remedy_for(&e)
+                                ),
+                            );
                             vanished = true;
                             // Abandon the whole drain, not just this chunk:
                             // every remaining one fails identically, and
@@ -772,7 +776,8 @@ fn run_loop(
                     "segment_write_failed",
                     "Savi stopped recording this episode",
                     format!(
-                        "Couldn't write audio ({e}). What was captured up to this point is kept; \
+                        "Couldn't write audio ({e}). What was captured up to \
+                         this point is kept; \
                          everything after it is not. {}",
                         remedy_for(&e)
                     ),

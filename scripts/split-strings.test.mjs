@@ -9,6 +9,8 @@ import test from "node:test";
 
 import {
   literalSpans,
+  rustStateAfter,
+  splitInsideRustString,
   piecesFor,
   splitLine,
   splitText,
@@ -27,6 +29,10 @@ import {
  */
 function rustRejoin(lines) {
   // `\` + newline + the next line's indentation is removed by the compiler.
+  return lines.join("\n").replace(/\\\n\s*/g, "");
+}
+
+function rustRejoin2(lines) {
   return lines.join("\n").replace(/\\\n\s*/g, "");
 }
 
@@ -60,6 +66,17 @@ test("cuts only at spaces, and the pieces rebuild the original", () => {
   const pieces = piecesFor(body, () => 12);
   assert.ok(verifySplit(body, pieces));
   assert.deepEqual(pieces, ["alpha beta ", "gamma delta"]);
+});
+
+test("never returns a piece over budget, not even by one", () => {
+  // Off by one here puts every line it builds at exactly 81 columns.
+  for (let budget = 4; budget <= 40; budget += 1) {
+    const pieces = piecesFor("ab cd ef gh ij kl mn op qr st", () => budget);
+    if (!pieces) continue;
+    for (const piece of pieces) {
+      assert.ok(piece.length <= budget, `${piece.length} > ${budget}`);
+    }
+  }
 });
 
 test("refuses a body with no space to cut at", () => {
@@ -115,11 +132,34 @@ test("TS: leaves an import specifier alone, since it cannot be split", () => {
   assert.equal(splitLine(line, "ts", 80), null);
 });
 
-test("TS: leaves a JSX attribute alone rather than emit invalid syntax", () => {
-  // `className="a " + "b"` is not valid JSX; it needs braces, and adding them
-  // is a judgement this script does not make.
+test("TS: leaves a JSX attribute alone, because .ts has no JSX", () => {
   const line = `      <div className="${"klass ".repeat(20)}end">`;
   assert.equal(splitLine(line, "ts", 80), null);
+});
+
+test("TSX: gives a JSX attribute the braces an expression needs", () => {
+  // `className="a " + "b"` is not valid; `className={"a " + "b"}` is. The
+  // Tailwind class lists are the largest group of long lines in the .tsx
+  // files, and they cannot be split any other way.
+  const line = `      <div className="${"klass ".repeat(20)}end">`;
+  const out = splitLine(line, "tsx", 80);
+  assert.ok(out, "a className should be splittable in tsx");
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.match(out[0], /className=\{$/);
+  assert.match(out[out.length - 1], /^\s*\}>$/);
+  // The class list itself is untouched: join the pieces and it is the same.
+  const classes = out
+    .slice(1, -1)
+    .map((l) => l.trim().replace(/^"|" \+$|"$/g, ""))
+    .join("");
+  assert.equal(classes, `${"klass ".repeat(20)}end`);
+});
+
+test("TSX: a self-closing tag keeps its slash outside the braces", () => {
+  const line = `      <img className="${"k ".repeat(45)}end" />`;
+  const out = splitLine(line, "tsx", 80);
+  assert.ok(out);
+  assert.match(out[out.length - 1], /^\s*\} \/>$/);
 });
 
 test("leaves a line that is already short enough", () => {
@@ -157,4 +197,60 @@ test("a whole file round-trips every literal it touched", () => {
   const joined = res.text.replace(/\\\n\s*/g, "");
   assert.ok(joined.includes(`"one ${long}"`));
   assert.ok(joined.includes(`"two ${long}"`));
+});
+
+// ── Multi-line literals ─────────────────────────────────────────────────────
+//
+// The largest group left after the one-line pass: SQL written across several
+// physical lines. `literalSpans` cannot help there, because it only ever sees
+// one line and so cannot tell an unterminated literal from a syntax error.
+
+test("tracks which literal a line leaves open", () => {
+  assert.equal(rustStateAfter('let x = "done";'), "code");
+  assert.equal(rustStateAfter('let x = "SELECT a,'), "plain");
+  assert.equal(rustStateAfter('     FROM t";', "plain"), "code");
+  // A raw string carries its own terminator, however many hashes it has.
+  assert.equal(rustStateAfter('let q = r#"SELECT a,'), '"#');
+  assert.equal(rustStateAfter('  FROM t"#;', '"#'), "code");
+  // An apostrophe in prose is not a char literal, and a comment is not code.
+  assert.equal(rustStateAfter("// it's fine"), "code");
+});
+
+test("a literal closed and reopened on one line ends as open", () => {
+  assert.equal(rustStateAfter('f("a", "b'), "plain");
+});
+
+test("splits a continuation line, preserving its leading space", () => {
+  // The indentation on a continuation line is part of the STRING, and the
+  // backslash eats the next line's indentation, so the content survives only
+  // if the cut leaves the space on the upper piece.
+  const line =
+    `     FROM token_encounters WHERE user_id = $1 AND lang = $2 ` +
+    `ORDER BY occurred_at_ms";`;
+  const out = splitInsideRustString(line, 80);
+  assert.ok(out.length > 1);
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(rustRejoin2(out), line);
+});
+
+test("leaves a raw multi-line literal entirely alone", () => {
+  const text = [`let q = r#"SELECT ${"a, ".repeat(30)}`, `  FROM t"#;`].join(
+    "\n",
+  );
+  const res = splitText(text, "rs", 80);
+  assert.equal(res.split, 0);
+});
+
+test("a multi-line plain literal round-trips", () => {
+  const text = [
+    `        "SELECT id, lang, surface, reading, pos, source, context, ` +
+      `gloss, dwell, hover,`,
+    `         occurred_at_ms FROM token_encounters WHERE user_id = $1 AND ` +
+      `lang = $2 ORDER BY seq",`,
+  ].join("\n");
+  const res = splitText(text, "rs", 80);
+  assert.ok(res.split > 0);
+  for (const l of res.text.split("\n")) assert.ok(l.length <= 80, l);
+  // Undo the continuations and the original two lines come back.
+  assert.equal(res.text.replace(/\\\n\s*/g, ""), text.replace(/\\\n\s*/g, ""));
 });

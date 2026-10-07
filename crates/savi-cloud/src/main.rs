@@ -223,8 +223,10 @@ async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
     // to boot on the known-broken config instead of failing at request time.
     if url.contains(":6543") {
         anyhow::bail!(
-            "DATABASE_URL points at the Supabase TRANSACTION pooler (:6543), which breaks \
-             sqlx prepared statements — use the SESSION pooler (same host, port 5432)"
+            "DATABASE_URL points at the Supabase TRANSACTION pooler (:6543), \
+             which breaks \
+             sqlx prepared statements — use the SESSION pooler (same host, \
+              port 5432)"
         );
     }
     let store = savi_cloud::store::PgStore::connect(&url).await?;

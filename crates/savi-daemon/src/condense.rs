@@ -153,8 +153,10 @@ pub enum CondenseError {
     /// the actual fault was a tap recording digital silence for a whole
     /// episode. If the audio is dead, say the audio is dead.
     #[error(
-        "nothing audible was captured: the recording contains only silence, so there is no \
-         audio to keep (check System Settings → Privacy & Security → Screen & System Audio \
+        "nothing audible was captured: the recording contains only silence, so \
+         there is no \
+         audio to keep (check System Settings → Privacy & Security → Screen & \
+          System Audio \
          Recording, and that the tab is not muted)"
     )]
     NoAudibleAudio,
@@ -1970,7 +1972,8 @@ mod tests {
     fn batched_condense_stitches_chunks_with_the_concat_demuxer() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
             eprintln!(
-                "skipping batched_condense_stitches_chunks_with_the_concat_demuxer: \
+                "skipping \
+                 batched_condense_stitches_chunks_with_the_concat_demuxer: \
                  ffmpeg/ffprobe not on PATH"
             );
             return;

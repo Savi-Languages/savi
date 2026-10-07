@@ -46,7 +46,12 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
         </p>
       </div>
 
-      <section className="flex flex-col gap-4 rounded-card border border-border bg-surface p-4 text-sm">
+      <section
+        className={
+          "flex flex-col gap-4 rounded-card border border-border bg-surface " +
+          "p-4 text-sm"
+        }
+      >
         <div>
           <h2 className="font-medium text-text">
             Your conversations are saved in the cloud
@@ -91,7 +96,11 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
           type="button"
           onClick={accept}
           disabled={busy}
-          className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={
+            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
+            "text-accent-ink transition-opacity hover:opacity-90 " +
+            "disabled:opacity-50"
+          }
         >
           {busy ? "Saving…" : "Got it"}
         </button>

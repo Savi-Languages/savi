@@ -226,7 +226,10 @@ export default function TargetWordsPanel({
   }, [playing, result, identity, lang, accepted, source]);
   return (
     <section
-      className="mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border border-border bg-surface p-4"
+      className={
+        "mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border " +
+        "border-border bg-surface p-4"
+      }
       aria-label="Target words"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

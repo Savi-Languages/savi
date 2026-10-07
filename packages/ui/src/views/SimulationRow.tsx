@@ -101,7 +101,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-4 p-3 text-left transition-colors hover:bg-surface-2 md:p-4"
+        className={
+          "flex w-full items-center gap-4 p-3 text-left transition-colors " +
+          "hover:bg-surface-2 md:p-4"
+        }
       >
         {/* Poster: the persisted CDN URL, else the deterministic tile. */}
         {sim.posterUrl !== null ? (
@@ -115,7 +118,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           <span
             aria-hidden
             style={{ background: tile.background }}
-            className="flex h-20 w-14 shrink-0 items-center justify-center rounded-md text-lg font-semibold text-white/80"
+            className={
+              "flex h-20 w-14 shrink-0 items-center justify-center " +
+              "rounded-md text-lg font-semibold text-white/80"
+            }
           >
             {tile.initials}
           </span>
@@ -277,7 +283,11 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             <button
               type="button"
               onClick={() => onRerun(sim)}
-              className="rounded-[10px] border border-border px-3 py-1.5 text-sm text-text transition-colors hover:border-accent hover:text-accent"
+              className={
+                "rounded-[10px] border border-border px-3 py-1.5 text-sm " +
+                "text-text transition-colors hover:border-accent " +
+                "hover:text-accent"
+              }
             >
               Re-run with current data
             </button>

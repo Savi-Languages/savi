@@ -126,9 +126,12 @@ export function piecesFor(body, budgets) {
       pieces.push(rest);
       break;
     }
-    // The last space at or before the budget. `+ 1` keeps it on this piece,
-    // which is what makes the join exact.
-    const cut = rest.lastIndexOf(" ", budget);
+    // The last space that leaves the piece within budget. `+ 1` below keeps
+    // the space ON this piece, which is what makes the join exact — so the
+    // cut has to be at `budget - 1` at the latest, not at `budget`. Searching
+    // from `budget` returned pieces one character too long, and every line
+    // built from one came out at exactly 81.
+    const cut = rest.lastIndexOf(" ", budget - 1);
     if (cut <= 0) return null;
     pieces.push(rest.slice(0, cut + 1));
     rest = rest.slice(cut + 1);
@@ -149,8 +152,9 @@ export function verifySplit(body, pieces) {
  * in Rust and two in TS, matching what each formatter does elsewhere.
  */
 export function splitLine(line, lang, limit = LIMIT) {
+  const isJsx = lang === "tsx";
   if (line.length <= limit) return null;
-  const spans = literalSpans(line, lang);
+  const spans = literalSpans(line, lang === "tsx" ? "ts" : lang);
   if (spans.length === 0) return null;
   // The longest candidate: splitting a short one cannot bring the line under.
   const span = spans.reduce((a, b) => (b.body.length > a.body.length ? b : a));
@@ -177,10 +181,21 @@ export function splitLine(line, lang, limit = LIMIT) {
     return out;
   }
 
-  // TS/JS: adjacent-literal concatenation. Not valid in an import specifier,
-  // and `+` inside a JSX attribute needs braces this script will not add.
+  // TS/JS: adjacent-literal concatenation. Never valid in an import
+  // specifier, which is why those are declined outright.
   if (/^\s*(import|export)\b/.test(line) && /\bfrom\b/.test(line)) return null;
-  if (/=["'`]/.test(line.slice(0, span.open + 1))) return null;
+
+  // A JSX attribute value needs braces before it can hold an expression:
+  // `className="a " + "b"` is not valid, `className={"a " + "b"}` is. These
+  // are the Tailwind class lists, which are the single largest group of
+  // over-long lines left in the .tsx files.
+  //
+  // `attr=` with NO space is the tell. An assignment is written `x = "…"` in
+  // this repo (prettier guarantees it), an object entry uses `:`, and a
+  // default parameter likewise has spaces, so the no-space form is a JSX
+  // attribute or nothing.
+  const jsxAttr = /\w=$/.test(line.slice(0, span.open));
+  if (jsxAttr && !isJsx) return null;
   // The literal's OWN quote, never a preferred one. Re-quoting a
   // single-quoted literal with `"` broke every one that contained a double
   // quote, and this repo has several: a CSS selector
@@ -190,21 +205,194 @@ export function splitLine(line, lang, limit = LIMIT) {
   const q = span.quote;
   const cont = `${baseIndent}  `;
   const budgets = (n) =>
-    (n === 0 ? limit - prefix.length : limit - cont.length - 1) - 4;
+    jsxAttr
+      ? limit - `${baseIndent}  `.length - 4
+      : (n === 0 ? limit - prefix.length : limit - cont.length - 1) - 4;
   const pieces = piecesFor(span.body, budgets);
   if (!pieces || !verifySplit(span.body, pieces)) return null;
   const out = [];
+  // `className=` -> `className={` on its own line, then the pieces indented
+  // inside, then a closing `}`. Prettier is left to settle the final shape.
+  const attrPrefix = jsxAttr ? `${prefix.slice(0, -1)}{` : null;
+  const inner = jsxAttr ? `${baseIndent}  ` : cont;
   pieces.forEach((piece, n) => {
-    const open = n === 0 ? prefix : `${cont}${q}`;
+    const open = jsxAttr ? `${inner}${q}` : n === 0 ? prefix : `${cont}${q}`;
     const isLast = n === pieces.length - 1;
     // `suffix` already STARTS with the original closing quote, so the last
     // piece must not add one. Adding it produced `"its text.""` across four
     // files, which typecheck caught and `out.some(l => l.length > limit)`
     // did not: a stray quote is one column, and these lines had one to spare.
-    const close = isLast ? suffix : `${q} +`;
+    const close = isLast ? (jsxAttr ? q : suffix) : `${q} +`;
     out.push(`${open}${piece}${close}`);
   });
+  if (jsxAttr) {
+    // suffix still holds the original closing quote; everything after it
+    // (`>`, `/>`, a space) belongs outside the braces.
+    out.unshift(attrPrefix);
+    out.push(`${baseIndent}}${suffix.slice(1)}`);
+  }
   if (out.some((l) => l.length > limit)) return null;
+  return out;
+}
+
+/**
+ * Walk a Rust line and report what string state it LEAVES behind.
+ *
+ * Needed because the biggest group of over-long lines left in this repo is
+ * multi-line SQL: literals written across several physical lines, which
+ * `literalSpans` declines to touch because it only ever looks at one line and
+ * cannot see where such a literal ends.
+ *
+ * Returns `"code"`, `"plain"` (inside a `"…"`), or a raw-string terminator
+ * like `"#` (inside `r#"…"#`), which is what the next line must find to close.
+ */
+export function rustStateAfter(line, state = "code") {
+  let i = 0;
+  if (state !== "code") {
+    if (state === "plain") {
+      // A line that ends with a backslash continues the literal.
+      i = 0;
+      while (i < line.length) {
+        if (line[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (line[i] === '"') return rustStateAfter(line.slice(i + 1), "code");
+        i += 1;
+      }
+      return "plain";
+    }
+    const end = line.indexOf(state);
+    if (end === -1) return state;
+    return rustStateAfter(line.slice(end + state.length), "code");
+  }
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c === "/" && line[i + 1] === "/") return "code";
+    const raw = /^[rb]+(#*)"/.exec(line.slice(i));
+    if (raw && /[rb]/.test(c)) {
+      const close = `"${raw[1]}`;
+      const end = line.indexOf(close, i + raw[0].length);
+      if (end === -1) return close;
+      i = end + close.length;
+      continue;
+    }
+    if (c === "'") {
+      i += 1;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (line[j] === '"') break;
+        j += 1;
+      }
+      if (j >= line.length) return "plain";
+      i = j + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return "code";
+}
+
+/**
+ * Index of the quote that opens a plain literal this line never closes, or
+ * -1. The third case: a multi-line SQL string's FIRST line, which is code up
+ * to the quote and string from there on.
+ */
+export function unterminatedPlainOpen(line) {
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c === "/" && line[i + 1] === "/") return -1;
+    const raw = /^[rb]+(#*)"/.exec(line.slice(i));
+    if (raw && /[rb]/.test(c)) {
+      const close = `"${raw[1]}`;
+      const end = line.indexOf(close, i + raw[0].length);
+      if (end === -1) return -1;
+      i = end + close.length;
+      continue;
+    }
+    if (c === "'") {
+      i += 1;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (line[j] === '"') break;
+        j += 1;
+      }
+      if (j >= line.length) return i;
+      i = j + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/**
+ * Split an over-long line that sits INSIDE a plain Rust literal.
+ *
+ * The leading whitespace on such a line is part of the string, and the
+ * backslash continuation removes the newline and the next line's indentation
+ * — so cutting at a space and leaving the space on the upper piece preserves
+ * the content exactly, the same argument as everywhere else here.
+ */
+export function splitInsideRustString(line, limit = LIMIT, bodyStart = 0) {
+  if (line.length <= limit) return null;
+  // Where the literal ends on this line, if it does. A trailing backslash is
+  // an existing continuation and belongs to the suffix.
+  let close = -1;
+  for (let i = bodyStart; i < line.length; i += 1) {
+    if (line[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (line[i] === '"') {
+      close = i;
+      break;
+    }
+  }
+  const endsWithContinuation = /\\$/.test(line);
+  const bodyEnd =
+    close === -1
+      ? endsWithContinuation
+        ? line.length - 1
+        : line.length
+      : close;
+  const head = line.slice(0, bodyStart);
+  const body = line.slice(bodyStart, bodyEnd);
+  const suffix = line.slice(bodyEnd);
+  if (!body.includes(" ")) return null;
+  const indent = `${/^\s*/.exec(line)[0]} `;
+  const budgets = (n) =>
+    n === 0 ? limit - head.length - 1 : limit - indent.length - 1;
+  const pieces = piecesFor(body, budgets);
+  if (!pieces || !verifySplit(body, pieces)) return null;
+  const last = pieces[pieces.length - 1];
+  if (indent.length + last.length + suffix.length > limit) return null;
+  const out = [`${head}${pieces[0]}\\`];
+  for (const piece of pieces.slice(1, -1)) out.push(`${indent}${piece}\\`);
+  out.push(`${indent}${last}${suffix}`);
   return out;
 }
 
@@ -212,14 +400,35 @@ export function splitText(text, lang, limit = LIMIT) {
   const lines = text.split("\n");
   const out = [];
   let split = 0;
-  let refused = [];
+  const refused = [];
+  // Rust only: which literal, if any, the previous line left open.
+  let state = "code";
   lines.forEach((line, i) => {
+    const entering = state;
+    if (lang === "rs") state = rustStateAfter(line, state);
     const width = line.replace(/\r$/, "").length;
     if (width <= limit) {
       out.push(line);
       return;
     }
-    const replacement = splitLine(line, lang, limit);
+    // Inside a plain literal the whole line is content, so the one-line
+    // scanner is no use; inside a RAW one nothing can be done, since a
+    // backslash there is just a backslash.
+    let replacement = null;
+    if (lang === "rs" && entering === "plain") {
+      replacement = splitInsideRustString(line, limit);
+    } else if (lang === "rs" && entering !== "code") {
+      // A raw literal: a backslash in there is just a backslash.
+      replacement = null;
+    } else if (lang === "rs" && state === "plain") {
+      // The line OPENS a multi-line literal: code up to the quote, string
+      // from there on, so the body does not start at column zero.
+      const open = unterminatedPlainOpen(line);
+      replacement =
+        open === -1 ? null : splitInsideRustString(line, limit, open + 1);
+    } else {
+      replacement = splitLine(line, lang, limit);
+    }
     if (replacement) {
       out.push(...replacement);
       split += 1;
@@ -234,7 +443,7 @@ export function splitText(text, lang, limit = LIMIT) {
 const LANG = {
   ".rs": "rs",
   ".ts": "ts",
-  ".tsx": "ts",
+  ".tsx": "tsx",
   ".mjs": "ts",
   ".js": "ts",
 };

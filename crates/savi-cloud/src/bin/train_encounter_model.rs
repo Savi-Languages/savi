@@ -72,7 +72,8 @@ async fn main() -> anyhow::Result<()> {
     let rows = sqlx::query(
         "SELECT surface, occurred_at_ms FROM token_encounters
          WHERE user_id = $1 AND lang = $2
-           AND encounter_context NOT IN ('review_comprehension','review_production')
+           AND encounter_context NOT IN \
+            ('review_comprehension','review_production')
            AND occurred_at_ms >= $3
          ORDER BY occurred_at_ms",
     )
@@ -121,8 +122,10 @@ async fn main() -> anyhow::Result<()> {
     );
     if span_days < horizon_days * 2.0 {
         println!(
-            "\nWARNING: the log spans {span_days:.0} days and the horizon is {horizon_days:.0}. \
-             A cut leaves only {:.0} days of history to forecast FROM, which is not enough \
+            "\nWARNING: the log spans {span_days:.0} days and the horizon is \
+             {horizon_days:.0}. \
+             A cut leaves only {:.0} days of history to forecast FROM, which \
+              is not enough \
              to trust. Shorten --horizon or wait for more log.",
             span_days - horizon_days
         );
@@ -171,7 +174,8 @@ async fn main() -> anyhow::Result<()> {
          \x20   \"meanScale\": {:.3},\n\
          \x20   \"dispersion\": {:.3},\n\
          \x20   \"passiveEfficacy\": {:.3}\n\
-         \x20 and the provenance block must say which horizon it was fitted at.\n\
+         \x20 and the provenance block must say which horizon it was fitted \
+          at.\n\
          \x20 Nothing is written for you.",
         fit.mean_scale, fit.dispersion, current.passive_efficacy
     );

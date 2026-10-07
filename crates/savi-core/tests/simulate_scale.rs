@@ -141,8 +141,10 @@ fn dogfood_scale_timing() {
     // `.github/workflows/test.yml`, for the real invocation).
     #[cfg(debug_assertions)]
     panic!(
-        "dogfood_scale_timing ran in a DEBUG build ({elapsed:?} elapsed) — this proves \
+        "dogfood_scale_timing ran in a DEBUG build ({elapsed:?} elapsed) — \
+         this proves \
          nothing about the 60s production ceiling (see SV-48). Re-run with: \
-         cargo test -p savi-core --release --test simulate_scale -- --ignored --nocapture"
+         cargo test -p savi-core --release --test simulate_scale -- --ignored \
+          --nocapture"
     );
 }

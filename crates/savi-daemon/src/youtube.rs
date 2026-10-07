@@ -130,13 +130,17 @@ pub enum YoutubeError {
         auto: String,
     },
     #[error(
-        "only auto-generated {lang} captions exist. Pass allowAutoCaptions to accept them \
-         (no punctuation, unreliable segmentation, and often word-level timings)"
+        "only auto-generated {lang} captions exist. Pass allowAutoCaptions to \
+         accept them \
+         (no punctuation, unreliable segmentation, and often word-level \
+          timings)"
     )]
     AutoNotAllowed { lang: String },
     #[error(
-        "the only {lang} track is machine-TRANSLATED from {from:?} ASR, and refusing it: its text \
-         does not match the audio, and importing it would permanently pollute word buckets"
+        "the only {lang} track is machine-TRANSLATED from {from:?} ASR, and \
+         refusing it: its text \
+         does not match the audio, and importing it would permanently pollute \
+          word buckets"
     )]
     TranslatedRefused { lang: String, from: Option<String> },
     #[error("yt-dlp produced no {what} file in {dir}")]

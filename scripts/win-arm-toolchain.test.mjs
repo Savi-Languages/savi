@@ -103,8 +103,7 @@ test("PATH spelled Windows-style is extended in place, not duplicated", () => {
   assert.equal(env.PATH, undefined, "no second PATH key in a different case");
 });
 
-test("a developer who sets CC keeps it — this fills gaps, it does not " +
-  "overrule"", () => {
+test("a developer who sets CC keeps it — this fills gaps, it does not overrule", () => {
   const { env } = onArm({ CC: "my-clang-cl", PATH: "" });
   assert.equal(env.CC, undefined);
   assert.equal(env.CXX, undefined, "CC and CXX move as a pair");
@@ -248,8 +247,7 @@ test("a broken install's resource dir is threaded through to the compiler", () =
   );
 });
 
-test("missing resource headers with no override warns before the build " +
-  "starts"", () => {
+test("missing resource headers with no override warns before the build starts", () => {
   const { warnings } = onArm(
     { PATH: "" },
     { ...FOUND, resourceHeadersOk: false },

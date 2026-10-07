@@ -1478,7 +1478,8 @@ async fn build_projections(
             };
             if total_rows == stale.folded_rows && seq_unchanged {
                 savi_info!(
-                    "savi: projections {lang} — unchanged at {total_rows} events \
+                    "savi: projections {lang} — unchanged at {total_rows} \
+                     events \
                      ({:?}, {:?} total)",
                     stage.elapsed(),
                     started.elapsed()
@@ -1592,7 +1593,8 @@ async fn build_projections(
                 }
             }
             savi_info!(
-                "savi: projections {lang} — delta: {new_rows} new events ({:?}, \
+                "savi: projections {lang} — delta: {new_rows} new events \
+                 ({:?}, \
                      {:?} total)",
                 stage.elapsed(),
                 started.elapsed()

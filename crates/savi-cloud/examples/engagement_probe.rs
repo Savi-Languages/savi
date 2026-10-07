@@ -84,10 +84,12 @@ async fn main() -> anyhow::Result<()> {
 
     println!("\n== review-context token_encounters in window ==");
     let rows = sqlx::query(
-        "SELECT count(*)::bigint AS n, min(occurred_at_ms) AS lo, max(occurred_at_ms) AS hi
+        "SELECT count(*)::bigint AS n, min(occurred_at_ms) AS lo, \
+         max(occurred_at_ms) AS hi
          FROM token_encounters
          WHERE occurred_at_ms BETWEEN $1 AND $2
-           AND encounter_context IN ('review_comprehension', 'review_production')",
+           AND encounter_context IN ('review_comprehension', \
+            'review_production')",
     )
     .bind(from)
     .bind(to)

@@ -152,18 +152,28 @@ export default function ApiKeysSection() {
           value={newKey}
           onChange={(e) => setNewKey(e.target.value)}
           placeholder="API key"
-          className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-1.5 text-sm text-text"
+          className={
+            "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
+            "py-1.5 text-sm text-text"
+          }
         />
         <input
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
           placeholder="label (optional)"
-          className="w-36 rounded-md border border-border bg-bg px-3 py-1.5 text-sm text-text"
+          className={
+            "w-36 rounded-md border border-border bg-bg px-3 py-1.5 text-sm " +
+            "text-text"
+          }
         />
         <button
           type="submit"
           disabled={adding || newKey.trim() === ""}
-          className="rounded-[10px] border border-border px-3 py-1.5 text-sm text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+          className={
+            "rounded-[10px] border border-border px-3 py-1.5 text-sm " +
+            "text-text transition-colors hover:border-accent " +
+            "hover:text-accent disabled:opacity-50"
+          }
         >
           {adding ? "Adding…" : "Add"}
         </button>

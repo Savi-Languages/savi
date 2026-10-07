@@ -387,7 +387,10 @@ export default function NetflixImportSection() {
   ).length;
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-4"
+      className={
+        "flex min-w-0 flex-col gap-3 rounded-card border border-border " +
+        "bg-surface p-4"
+      }
       aria-label="Import Netflix history"
     >
       <h2 className="font-medium">Import Netflix history</h2>
@@ -598,7 +601,10 @@ export default function NetflixImportSection() {
           <button
             type="button"
             disabled={busy || !ready}
-            className="min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg disabled:opacity-50"
+            className={
+              "min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg " +
+              "disabled:opacity-50"
+            }
             onClick={() => void importRows()}
           >
             Import {ready} viewing record{ready === 1 ? "" : "s"}

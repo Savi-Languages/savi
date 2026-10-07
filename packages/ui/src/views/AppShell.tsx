@@ -35,7 +35,12 @@ const PAGE_ICONS: Record<PageId, IconName> = {
 function Badge({ count }: { count: number }): ReactNode {
   if (count <= 0) return null;
   return (
-    <span className="ml-auto min-w-5 rounded-full bg-accent px-1.5 py-0.5 text-center text-xs font-semibold text-accent-ink tabular-nums">
+    <span
+      className={
+        "ml-auto min-w-5 rounded-full bg-accent px-1.5 py-0.5 text-center " +
+        "text-xs font-semibold text-accent-ink tabular-nums"
+      }
+    >
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -79,7 +84,10 @@ export default function AppShell({ route, badges, children }: Props) {
       {/* Sidebar — wide viewports only. */}
       <nav
         aria-label="Main"
-        className="hidden w-56 shrink-0 flex-col gap-1 border-r border-border bg-surface p-3 md:flex"
+        className={
+          "hidden w-56 shrink-0 flex-col gap-1 border-r border-border " +
+          "bg-surface p-3 md:flex"
+        }
       >
         <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">
           savi
@@ -97,7 +105,11 @@ export default function AppShell({ route, badges, children }: Props) {
           where the home indicator would otherwise sit on top of the labels. */}
       <nav
         aria-label="Main"
-        className="flex shrink-0 items-stretch gap-1 border-t border-border bg-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+        className={
+          "flex shrink-0 items-stretch gap-1 border-t border-border " +
+          "bg-surface px-2 pt-1 " +
+          "pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+        }
       >
         {PAGES.map((p) => item(p, "bottom"))}
       </nav>

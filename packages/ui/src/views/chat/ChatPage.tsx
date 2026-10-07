@@ -244,7 +244,12 @@ export default function ChatPage({
           </div>
 
           {correction && (
-            <div className="rounded-card border border-accent/40 bg-accent-dim px-3 py-2 text-sm">
+            <div
+              className={
+                "rounded-card border border-accent/40 bg-accent-dim px-3 py-2 " +
+                "text-sm"
+              }
+            >
               <p className="text-text">{correction.say}</p>
               {correction.why !== "" && (
                 <p className="mt-0.5 text-xs text-muted">{correction.why}</p>
@@ -271,7 +276,12 @@ export default function ChatPage({
           )}
 
           {chat.ending !== null ? (
-            <div className="flex flex-wrap items-center gap-3 border-t border-border bg-bg pt-3">
+            <div
+              className={
+                "flex flex-wrap items-center gap-3 border-t border-border " +
+                "bg-bg pt-3"
+              }
+            >
               <p className="text-sm text-text">
                 {chat.ending.outcome === "succeeded"
                   ? "You got what you came for."
@@ -282,7 +292,11 @@ export default function ChatPage({
               <button
                 type="button"
                 onClick={() => setShowDebrief(true)}
-                className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90"
+                className={
+                  "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] " +
+                  "font-medium text-accent-ink transition-opacity " +
+                  "hover:opacity-90"
+                }
               >
                 See how it went
               </button>
@@ -292,14 +306,22 @@ export default function ChatPage({
                 type="button"
                 onClick={() => void chat.keepGoing(plannerInput)}
                 disabled={chat.busy}
-                className="min-h-11 rounded-[10px] border border-border px-3 text-[15px] text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                className={
+                  "min-h-11 rounded-[10px] border border-border px-3 " +
+                  "text-[15px] text-text transition-colors " +
+                  "hover:border-accent hover:text-accent disabled:opacity-50"
+                }
               >
                 Keep going
               </button>
               <button
                 type="button"
                 onClick={chat.reset}
-                className="min-h-11 rounded-[10px] border border-border px-3 text-[15px] text-muted transition-colors hover:border-accent hover:text-accent"
+                className={
+                  "min-h-11 rounded-[10px] border border-border px-3 " +
+                  "text-[15px] text-muted transition-colors " +
+                  "hover:border-accent hover:text-accent"
+                }
               >
                 New scene
               </button>
@@ -314,7 +336,10 @@ export default function ChatPage({
               <button
                 type="button"
                 onClick={chat.finish}
-                className="self-end text-xs text-muted transition-colors hover:text-accent"
+                className={
+                  "self-end text-xs text-muted transition-colors " +
+                  "hover:text-accent"
+                }
               >
                 End the scene
               </button>

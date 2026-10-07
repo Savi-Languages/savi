@@ -63,7 +63,8 @@ async fn main() -> anyhow::Result<()> {
     }
     if reviewers.len() == 1 && user.is_none() {
         println!(
-            "  NOTE: one reviewer only — a fit from this data is that user's weights, \
+            "  NOTE: one reviewer only — a fit from this data is that user's \
+             weights, \
              not a population fit."
         );
     }
@@ -74,15 +75,18 @@ async fn main() -> anyhow::Result<()> {
     // plainly rather than surfacing a bare "column does not exist".
     let has_selection: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns
-                        WHERE table_name = 'review_events' AND column_name = 'selection')",
+                        WHERE table_name = 'review_events' AND column_name = \
+                         'selection')",
     )
     .fetch_one(&pool)
     .await?;
     if !has_selection {
         anyhow::bail!(
-            "review_events.selection is missing — migration 0018_review_selection.sql \
+            "review_events.selection is missing — migration \
+             0018_review_selection.sql \
              has not been applied to this database.\n\
-             Migrations run when the cloud starts, so either deploy, or run it once \
+             Migrations run when the cloud starts, so either deploy, or run it \
+              once \
              against this database:\n    \
              set -a && . crates/savi-cloud/.env && set +a \\\n    \
              && cargo run -p savi-cloud --features postgres"
@@ -138,10 +142,14 @@ async fn main() -> anyhow::Result<()> {
                 "/../savi-core/data/depth_weights.json"
             );
             let file = serde_json::json!({
-                "_comment": "The ACTIVE depth weights (savi_core::review::DepthWeights). \
-                             Produced by `cargo run -p savi-cloud --bin train-weights` (SV-23) \
-                             and committed by a human after reading the report. Parameters the \
-                             fit could not identify keep their DepthWeights::ANCHORED value. \
+                "_comment": "The ACTIVE depth weights \
+                 (savi_core::review::DepthWeights). \
+                             Produced by `cargo run -p savi-cloud --bin \
+                              train-weights` (SV-23) \
+                             and committed by a human after reading the \
+                              report. Parameters the \
+                             fit could not identify keep their \
+                              DepthWeights::ANCHORED value. \
                              Omitted fields fall back to ANCHORED.",
                 "weights": report.recommended,
                 "provenance": {

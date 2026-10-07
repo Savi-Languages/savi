@@ -104,8 +104,14 @@ export default function SceneSetup({
           <input
             value={request}
             onChange={(e) => setRequest(e.target.value)}
-            placeholder="at a pharmacy / something to do with flying / a scene that goes well…"
-            className="min-h-11 rounded-md border border-border bg-surface px-3 text-[15px] text-text placeholder:text-muted"
+            placeholder={
+              "at a pharmacy / something to do with flying / a scene that " +
+              "goes well…"
+            }
+            className={
+              "min-h-11 rounded-md border border-border bg-surface px-3 " +
+              "text-[15px] text-text placeholder:text-muted"
+            }
           />
         </label>
 
@@ -118,7 +124,11 @@ export default function SceneSetup({
         <button
           type="submit"
           disabled={busy || poolSize === null}
-          className="min-h-11 self-start rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          className={
+            "min-h-11 self-start rounded-[10px] bg-accent px-4 text-[15px] " +
+            "font-medium text-accent-ink transition-opacity hover:opacity-90 " +
+            "disabled:opacity-50"
+          }
         >
           {busy
             ? "Setting the scene…"
@@ -146,7 +156,12 @@ export default function SceneSetup({
                   type="button"
                   onClick={() => onResume(session.id)}
                   disabled={busy}
-                  className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 rounded-card border border-border bg-surface px-3 py-2 text-left text-sm transition-colors hover:border-accent disabled:opacity-50"
+                  className={
+                    "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 " +
+                    "rounded-card border border-border bg-surface px-3 py-2 " +
+                    "text-left text-sm transition-colors hover:border-accent " +
+                    "disabled:opacity-50"
+                  }
                 >
                   <span className="truncate text-text">{session.title}</span>
                   <span className="shrink-0 text-xs text-muted">

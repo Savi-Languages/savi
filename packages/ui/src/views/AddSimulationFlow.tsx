@@ -366,7 +366,10 @@ export default function AddSimulationFlow({
     <div
       data-testid="add-simulation-flow"
       data-phase={phase}
-      className="flex flex-col gap-4 rounded-card border border-accent/40 bg-surface p-4"
+      className={
+        "flex flex-col gap-4 rounded-card border border-accent/40 bg-surface " +
+        "p-4"
+      }
     >
       <div className="flex items-center justify-between">
         <h2 className="text-[15px] font-medium text-text">
@@ -536,12 +539,18 @@ function SearchStep({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={isTv ? "Show name…" : "Film name…"}
           autoFocus
-          className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-text"
+          className={
+            "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 " +
+            "text-sm text-text"
+          }
         />
         <button
           type="submit"
           disabled={state === "busy"}
-          className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink disabled:opacity-50"
+          className={
+            "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
+            "text-accent-ink disabled:opacity-50"
+          }
         >
           {state === "busy" ? "Searching…" : "Search"}
         </button>
@@ -564,7 +573,11 @@ function SearchStep({
               <button
                 type="button"
                 onClick={() => onPick(hit)}
-                className="flex w-full items-center gap-2 rounded-md border border-border bg-bg p-2 text-left text-sm transition-colors hover:border-accent"
+                className={
+                  "flex w-full items-center gap-2 rounded-md border " +
+                  "border-border bg-bg p-2 text-left text-sm " +
+                  "transition-colors hover:border-accent"
+                }
               >
                 {hit.posterUrl !== null && (
                   <img
@@ -663,7 +676,10 @@ function SetupStep(props: {
                   onChange={(e) =>
                     props.setSeasonNumber(Number(e.target.value))
                   }
-                  className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+                  className={
+                    "rounded-md border border-border bg-surface px-2 py-1 " +
+                    "text-text"
+                  }
                 >
                   {Array.from(
                     { length: Math.max(1, setup.seasonCount) },
@@ -708,7 +724,10 @@ function SetupStep(props: {
                     Math.max(5, Number(e.target.value) || 5),
                   )
                 }
-                className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+                className={
+                  "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
+                  "text-text"
+                }
               />
               minutes{isTv ? " each" : ""}.
             </label>
@@ -727,7 +746,10 @@ function SetupStep(props: {
                     Math.max(0, Number(e.target.value) || 0),
                   )
                 }
-                className="w-20 rounded-md border border-border bg-surface px-2 py-1 text-text"
+                className={
+                  "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
+                  "text-text"
+                }
               />
               {props.reviewsEstimated && (
                 <span className="text-xs">(estimated)</span>
@@ -744,12 +766,19 @@ function SetupStep(props: {
                     Math.max(5, Number(e.target.value) || 5),
                   )
                 }
-                className="w-20 rounded-md border border-border bg-surface px-2 py-1 text-text"
+                className={
+                  "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
+                  "text-text"
+                }
               />
             </label>
             <label
               className="flex items-center gap-1.5 text-muted"
-              title="Glossed watching restudies unknown words inline; unglossed is harder but unaided. The choice changes how the known-% reads and is shown on the watchlist row."
+              title={
+                "Glossed watching restudies unknown words inline; unglossed " +
+                "is harder but unaided. The choice changes how the known-% " +
+                "reads and is shown on the watchlist row."
+              }
             >
               <input
                 type="checkbox"
@@ -761,12 +790,20 @@ function SetupStep(props: {
           </div>
 
           {props.hasKeys === false && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg p-3 text-sm text-muted">
+            <div
+              className={
+                "flex flex-wrap items-center gap-2 rounded-md border " +
+                "border-border bg-bg p-3 text-sm text-muted"
+              }
+            >
               Fetching subtitles needs your OpenSubtitles API key.
               <button
                 type="button"
                 onClick={() => navigate({ page: "settings" })}
-                className="rounded-md border border-border px-2 py-1 text-text hover:border-accent hover:text-accent"
+                className={
+                  "rounded-md border border-border px-2 py-1 text-text " +
+                  "hover:border-accent hover:text-accent"
+                }
               >
                 Add a key in Settings
               </button>
@@ -778,7 +815,10 @@ function SetupStep(props: {
               <button
                 type="button"
                 onClick={props.onBack}
-                className="rounded-[10px] border border-border px-3 py-2 text-sm text-muted hover:text-text"
+                className={
+                  "rounded-[10px] border border-border px-3 py-2 text-sm " +
+                  "text-muted hover:text-text"
+                }
               >
                 Back
               </button>
@@ -786,7 +826,10 @@ function SetupStep(props: {
             <button
               type="button"
               onClick={props.onRun}
-              className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
+              className={
+                "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
+                "text-accent-ink"
+              }
             >
               Fetch subtitles & simulate
             </button>
@@ -859,12 +902,20 @@ function RunningStep({
       )}
 
       {run.halt?.kind === "noKey" && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-bg p-3 text-sm">
+        <div
+          className={
+            "flex flex-wrap items-center gap-2 rounded-md border " +
+            "border-danger/40 bg-bg p-3 text-sm"
+          }
+        >
           <span className="text-danger">No OpenSubtitles API key.</span>
           <button
             type="button"
             onClick={() => navigate({ page: "settings" })}
-            className="rounded-md border border-border px-2 py-1 text-text hover:border-accent"
+            className={
+              "rounded-md border border-border px-2 py-1 text-text " +
+              "hover:border-accent"
+            }
           >
             Add one in Settings
           </button>
@@ -878,7 +929,12 @@ function RunningStep({
         </div>
       )}
       {run.halt?.kind === "quota" && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-bg p-3 text-sm">
+        <div
+          className={
+            "flex flex-wrap items-center gap-2 rounded-md border " +
+            "border-danger/40 bg-bg p-3 text-sm"
+          }
+        >
           <span className="text-danger">{faultHeadline(run.halt.fault)}</span>
           <button
             type="button"
@@ -922,7 +978,12 @@ function RunningStep({
                     {ep.payload.subtitleFileName !== null &&
                       ` (${ep.payload.subtitleFileName})`}
                   </span>
-                  <label className="cursor-pointer rounded-md border border-border px-2 py-0.5 text-text hover:border-accent">
+                  <label
+                    className={
+                      "cursor-pointer rounded-md border border-border px-2 " +
+                      "py-0.5 text-text hover:border-accent"
+                    }
+                  >
                     replace
                     <input
                       type="file"
@@ -939,7 +1000,12 @@ function RunningStep({
               {ep.status === "needsUpload" && (
                 <>
                   <span className="text-danger">not on OpenSubtitles</span>
-                  <label className="cursor-pointer rounded-md border border-border px-2 py-0.5 text-text hover:border-accent">
+                  <label
+                    className={
+                      "cursor-pointer rounded-md border border-border px-2 " +
+                      "py-0.5 text-text hover:border-accent"
+                    }
+                  >
                     upload {lang.toUpperCase()} subtitles
                     <input
                       type="file"
@@ -961,7 +1027,10 @@ function RunningStep({
                   <button
                     type="button"
                     onClick={() => onRetry(n)}
-                    className="rounded-md border border-border px-2 py-0.5 text-text hover:border-accent"
+                    className={
+                      "rounded-md border border-border px-2 py-0.5 text-text " +
+                      "hover:border-accent"
+                    }
                   >
                     retry
                   </button>
@@ -973,7 +1042,12 @@ function RunningStep({
       </ul>
 
       {awaitingConfirm && (
-        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-bg p-3 text-sm">
+        <div
+          className={
+            "flex flex-wrap items-center gap-3 rounded-md border border-border " +
+            "bg-bg p-3 text-sm"
+          }
+        >
           <span className="text-muted">
             {!isTv
               ? "This film uses subtitles you uploaded."
@@ -990,7 +1064,10 @@ function RunningStep({
           <button
             type="button"
             onClick={onConfirmUploads}
-            className="rounded-md border border-accent px-3 py-1 text-accent hover:bg-accent-dim"
+            className={
+              "rounded-md border border-accent px-3 py-1 text-accent " +
+              "hover:bg-accent-dim"
+            }
           >
             Start simulation
           </button>

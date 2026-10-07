@@ -60,8 +60,18 @@ function CurveSkeleton() {
         <span className="h-4 w-8 rounded bg-surface-2" />
         <span className="ml-auto h-3 w-40 rounded bg-surface-2" />
       </div>
-      <div className="h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 to-surface-2/20" />
-      <div className="grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs text-muted">
+      <div
+        className={
+          "h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 " +
+          "to-surface-2/20"
+        }
+      />
+      <div
+        className={
+          "grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs " +
+          "text-muted"
+        }
+      >
         <span>remembered</span>
         <span className="hidden text-center text-muted/70 sm:block">
           how faded your words are
@@ -217,7 +227,12 @@ export default function UrgencyCurve({ lang, mode }: Props) {
                 if (!active || !payload?.length) return null;
                 const p = payload[0].payload as { count: number; x: number };
                 return (
-                  <div className="rounded-[10px] border border-border bg-surface-2 px-2 py-1 text-xs">
+                  <div
+                    className={
+                      "rounded-[10px] border border-border bg-surface-2 px-2 " +
+                      "py-1 text-xs"
+                    }
+                  >
                     <span className="tabular-nums text-text">{p.count}</span>
                     <span className="text-muted">
                       {" "}
@@ -248,11 +263,23 @@ export default function UrgencyCurve({ lang, mode }: Props) {
           they changed), and the caption is the piece that yields — below `sm`
           it drops out entirely, because "remembered"/"forgotten" are what make
           the chart readable and the caption merely explains it. */}
-      <div className="grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs text-muted">
+      <div
+        className={
+          "grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs " +
+          "text-muted"
+        }
+      >
         <span>remembered</span>
         <span
-          className="hidden cursor-help truncate text-center text-muted/70 decoration-dotted underline-offset-2 hover:underline sm:block"
-          title="Every word you're tracking, placed by how faded it is right now. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it."
+          className={
+            "hidden cursor-help truncate text-center text-muted/70 " +
+            "decoration-dotted underline-offset-2 hover:underline sm:block"
+          }
+          title={
+            "Every word you're tracking, placed by how faded it is right " +
+            "now. Reviewing a word sends it to the far left, so the whole " +
+            "shape drifts leftwards as you work through it."
+          }
         >
           how faded your words are
         </span>

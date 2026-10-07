@@ -6260,7 +6260,8 @@ mod bucket_entry_tests {
         assert!(mature, "spaced successful reviews mature a word");
         assert!(
             at > EPOCH + 40 * DAY,
-            "the FIRST review is ~13 days of stability, short of the 21-day line — \
+            "the FIRST review is ~13 days of stability, short of the 21-day \
+             line — \
              maturity cannot be dated to it"
         );
         assert_eq!(

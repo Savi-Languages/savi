@@ -100,7 +100,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </label>
         <select
           id="savi-lang"
-          className="min-h-11 w-full max-w-56 rounded-[10px] border border-border bg-surface-2 px-3 text-text"
+          className={
+            "min-h-11 w-full max-w-56 rounded-[10px] border border-border " +
+            "bg-surface-2 px-3 text-text"
+          }
           value={lang}
           onChange={(e) => setAppLang(e.target.value, api)}
         >
@@ -185,7 +188,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
               )
               .catch(() => {})
           }
-          className="min-h-11 w-full rounded-[10px] border border-border bg-surface-2 px-3 text-text"
+          className={
+            "min-h-11 w-full rounded-[10px] border border-border " +
+            "bg-surface-2 px-3 text-text"
+          }
         />
         <p className="text-sm text-muted">
           Comma-separated app ids. Audio Savi hears from these counts as focused
@@ -216,12 +222,20 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         />
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
+          "border border-border bg-surface p-4"
+        }
+      >
         <span className="text-[15px]">
           {queued} event{queued === 1 ? "" : "s"} queued offline
         </span>
         <button
-          className="min-h-11 rounded-[10px] border border-border px-4 text-accent hover:bg-surface-2"
+          className={
+            "min-h-11 rounded-[10px] border border-border px-4 text-accent " +
+            "hover:bg-surface-2"
+          }
           onClick={() => void syncNow()}
         >
           Sync now
@@ -242,7 +256,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
 
       {onSignOut && (
         <button
-          className="min-h-11 self-start rounded-[10px] border border-border px-4 text-danger hover:bg-surface-2"
+          className={
+            "min-h-11 self-start rounded-[10px] border border-border px-4 " +
+            "text-danger hover:bg-surface-2"
+          }
           onClick={onSignOut}
         >
           Sign out
@@ -309,7 +326,10 @@ function HeardApps({
             key={app}
             type="button"
             onClick={() => onAdd(app)}
-            className="min-h-9 rounded-full border border-border px-3 text-sm text-muted hover:border-accent hover:text-text"
+            className={
+              "min-h-9 rounded-full border border-border px-3 text-sm " +
+              "text-muted hover:border-accent hover:text-text"
+            }
           >
             + {app}
           </button>

@@ -309,7 +309,10 @@ async fn tick(
                 ),
             },
             Err(e) => {
-                eprintln!("[savi] cloud sync: daemon unreachable while counting outbox: {e}");
+                eprintln!(
+                    "[savi] cloud sync: daemon unreachable while \
+                     counting outbox: {e}"
+                );
                 set_status(status, last_status, "daemon unreachable");
             }
         }
@@ -353,7 +356,10 @@ async fn tick(
                 return true;
             }
             Err(e) => {
-                eprintln!("[savi] cloud sync: {e} — events stay queued; retrying next tick");
+                eprintln!(
+                    "[savi] cloud sync: {e} — events stay queued; \
+                     retrying next tick"
+                );
                 set_status(status, last_status, "retrying…");
                 return false;
             }
@@ -685,7 +691,8 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: HTTP 500")),
+            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: \
+                 HTTP 500")),
             "{err:?}"
         );
         // The push DID happen before the ack was refused.

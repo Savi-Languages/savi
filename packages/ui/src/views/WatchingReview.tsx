@@ -527,7 +527,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink " +
     "transition-opacity hover:opacity-90 disabled:opacity-50";
   return (
-    <div className="watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 px-3 py-6 sm:px-8 sm:py-8">
+    <div
+      className={
+        "watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 " +
+        "px-3 py-6 sm:px-8 sm:py-8"
+      }
+    >
       <header className="flex flex-col gap-4">
         <button
           className="self-start text-sm font-medium text-muted hover:text-text"
@@ -553,7 +558,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       {error && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-xl border border-warning bg-surface px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+          className={
+            "flex flex-col gap-3 rounded-xl border border-warning bg-surface " +
+            "px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+          }
         >
           <span>{error}</span>
           <button className={secondaryButton} onClick={() => void load()}>
@@ -607,9 +615,17 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               groupedItems.map((show) => (
                 <div
                   key={show.show}
-                  className="overflow-hidden rounded-2xl border border-border bg-surface"
+                  className={
+                    "overflow-hidden rounded-2xl border border-border " +
+                    "bg-surface"
+                  }
                 >
-                  <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
+                  <div
+                    className={
+                      "flex items-center justify-between gap-3 bg-surface-2 " +
+                      "px-5 py-4"
+                    }
+                  >
                     <h2 className="font-semibold">{show.show}</h2>
                     <span className="text-sm text-muted">
                       {show.episodes.length}{" "}
@@ -621,7 +637,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                       <button
                         key={episode.id}
                         aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
-                        className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
+                        className={
+                          "flex min-h-20 w-full items-center justify-between " +
+                          "gap-4 px-5 py-4 text-left transition-colors " +
+                          "hover:bg-surface-2 disabled:cursor-default " +
+                          "disabled:opacity-60"
+                        }
                         disabled={busy || episode.ready.length === 0}
                         onClick={() =>
                           startEpisode(
@@ -677,9 +698,17 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       ) : (
         <section
           ref={practicePanel}
-          className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm"
+          className={
+            "scroll-mt-4 overflow-hidden rounded-2xl border border-border " +
+            "bg-surface shadow-sm"
+          }
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-2 px-5 py-4">
+          <div
+            className={
+              "flex flex-wrap items-center justify-between gap-3 border-b " +
+              "border-border bg-surface-2 px-5 py-4"
+            }
+          >
             <span className="text-sm font-semibold">Episode session</span>
             <span role="status" className="text-sm text-muted">
               {item
@@ -711,7 +740,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               key={item.id}
               ref={reviewCard}
               tabIndex={-1}
-              className="flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none sm:p-6"
+              className={
+                "flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none " +
+                "sm:p-6"
+              }
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
@@ -772,7 +804,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 )}
                 <kbd
                   aria-hidden="true"
-                  className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal"
+                  className={
+                    "review-shortcut ml-3 rounded border border-current/30 " +
+                    "px-1.5 py-0.5 text-xs font-normal"
+                  }
                 >
                   S
                 </kbd>
@@ -854,7 +889,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   )}
                   {item.reason && (
                     <details className="text-sm">
-                      <summary className="cursor-pointer font-medium text-muted hover:text-text">
+                      <summary
+                        className={
+                          "cursor-pointer font-medium text-muted " +
+                          "hover:text-text"
+                        }
+                      >
                         Why Savi picked this
                       </summary>
                       <p className="mt-3 leading-relaxed text-muted">
@@ -866,7 +906,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               )}
 
               <button
-                className="self-end py-2 text-sm text-muted hover:text-text disabled:opacity-50"
+                className={
+                  "self-end py-2 text-sm text-muted hover:text-text " +
+                  "disabled:opacity-50"
+                }
                 disabled={busy}
                 onClick={() => {
                   finishItem(item.id);
@@ -893,7 +936,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 <ReviewCardDetails item={item} display={cardDisplay} />
               )}
               <details className="border-t border-border pt-5">
-                <summary className="cursor-pointer text-sm font-medium text-muted hover:text-text">
+                <summary
+                  className={
+                    "cursor-pointer text-sm font-medium text-muted " +
+                    "hover:text-text"
+                  }
+                >
                   More options
                 </summary>
                 <div className="mt-4 flex flex-col gap-4">
@@ -948,7 +996,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </article>
           ) : (
             <div className="flex flex-col items-center gap-3 p-10 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-dim text-accent">
+              <div
+                className={
+                  "flex h-12 w-12 items-center justify-center rounded-full " +
+                  "bg-accent-dim text-accent"
+                }
+              >
                 <Icon name="check" size={24} />
               </div>
               <h2 className="text-xl font-semibold">Episode complete</h2>
@@ -973,7 +1026,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {!session && (
         <details className="rounded-2xl border border-border bg-surface">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 marker:hidden">
+          <summary
+            className={
+              "flex cursor-pointer list-none items-center justify-between " +
+              "gap-4 p-5 marker:hidden"
+            }
+          >
             <div>
               <h2 className="font-semibold">Review preferences</h2>
               <p className="mt-1 text-sm text-muted">
@@ -985,7 +1043,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </span>
           </summary>
           <div className="flex flex-col gap-6 border-t border-border p-5">
-            <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <label
+              className={
+                "flex flex-col gap-2 sm:flex-row sm:items-center " +
+                "sm:justify-between"
+              }
+            >
               <span>
                 <strong className="block text-sm">
                   New hover items per day

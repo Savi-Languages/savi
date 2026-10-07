@@ -135,14 +135,23 @@ export default function ReviewTargetPicker({
     <section className="space-y-3">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 rounded-lg py-1 text-left text-sm text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        className={
+          "flex w-full items-center justify-between gap-3 rounded-lg py-1 " +
+          "text-left text-sm text-accent focus-visible:outline " +
+          "focus-visible:outline-2 focus-visible:outline-accent"
+        }
         aria-label="Other words I don’t know"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((v) => !v)}
       >
         <span>Other words I don’t know</span>
-        <span className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 font-medium">
+        <span
+          className={
+            "inline-flex shrink-0 items-center gap-2 rounded-lg border " +
+            "border-border bg-surface-2 px-3 py-2 font-medium"
+          }
+        >
           {open ? "Collapse" : "Expand"}
           <svg
             aria-hidden="true"
@@ -187,7 +196,10 @@ export default function ReviewTargetPicker({
           <label className="block text-sm">
             Another word or expression
             <input
-              className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2 text-base"
+              className={
+                "mt-1 w-full rounded-lg border border-border bg-surface-2 " +
+                "p-2 text-base"
+              }
               value={phrase}
               disabled={busy}
               onChange={(e) => setPhrase(e.target.value)}
@@ -214,7 +226,10 @@ export default function ReviewTargetPicker({
           )}
           <button
             type="button"
-            className="block rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50"
+            className={
+              "block rounded-lg bg-accent px-4 py-2 font-medium " +
+              "text-accent-ink disabled:opacity-50"
+            }
             disabled={busy || !selected.length}
             onClick={() => void save()}
           >

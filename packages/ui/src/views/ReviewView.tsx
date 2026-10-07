@@ -1035,7 +1035,11 @@ function CardStage({
                   {s.generated && (
                     <span
                       className="review-generic-badge"
-                      title="Generic definition — this word has no gloss from your own subtitles yet, so it may not be the sense you heard."
+                      title={
+                        "Generic definition — this word has no gloss from " +
+                        "your own subtitles yet, so it may not be the sense " +
+                        "you heard."
+                      }
                     >
                       generic
                     </span>
@@ -1045,7 +1049,11 @@ function CardStage({
                       retrieval attempt. Dotted underline because a bare number
                       with a silent tooltip reads as unexplained. */}
                   <span
-                    className="ml-auto shrink-0 cursor-help text-xs tabular-nums text-muted decoration-dotted underline-offset-2 hover:underline"
+                    className={
+                      "ml-auto shrink-0 cursor-help text-xs tabular-nums " +
+                      "text-muted decoration-dotted underline-offset-2 " +
+                      "hover:underline"
+                    }
                     title="Your chance of recalling this, before this review."
                   >
                     {Math.round(s.retrievability * 100)}%

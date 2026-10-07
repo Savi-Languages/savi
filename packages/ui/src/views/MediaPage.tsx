@@ -188,7 +188,11 @@ export default function MediaPage({ tab }: Props) {
               aria-controls="media-explainer"
               aria-label="What is a simulation?"
               title="What is a simulation?"
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-[10px] border border-border text-muted transition-colors hover:border-accent hover:text-accent"
+              className={
+                "flex min-h-11 min-w-11 items-center justify-center " +
+                "rounded-[10px] border border-border text-muted " +
+                "transition-colors hover:border-accent hover:text-accent"
+              }
             >
               <svg
                 viewBox="0 0 24 24"
@@ -209,7 +213,10 @@ export default function MediaPage({ tab }: Props) {
             <button
               type="button"
               onClick={() => setFlow({ open: true, prefill: null })}
-              className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
+              className={
+                "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
+                "text-accent-ink transition-opacity hover:opacity-90"
+              }
             >
               {simulateLabel}
             </button>
@@ -255,7 +262,12 @@ export default function MediaPage({ tab }: Props) {
       )}
 
       {error !== null && (
-        <div className="rounded-card border border-border bg-surface p-4 text-sm text-danger">
+        <div
+          className={
+            "rounded-card border border-border bg-surface p-4 text-sm " +
+            "text-danger"
+          }
+        >
           <FaultNotice fault={error} />
           <button type="button" onClick={load} className="ml-2 underline">
             Retry
@@ -268,7 +280,12 @@ export default function MediaPage({ tab }: Props) {
       )}
 
       {tabSims !== null && tabSims.length === 0 && !flow.open && (
-        <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
+        <div
+          className={
+            "flex flex-col items-center gap-3 rounded-card border " +
+            "border-dashed border-border bg-surface p-10 text-center"
+          }
+        >
           <p className="text-[15px] text-text">Nothing simulated yet.</p>
           <p className="max-w-md text-sm text-muted">
             {tabMediaType === "movie"
@@ -284,7 +301,10 @@ export default function MediaPage({ tab }: Props) {
           <button
             type="button"
             onClick={() => setFlow({ open: true, prefill: null })}
-            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
+            className={
+              "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
+              "text-accent-ink"
+            }
           >
             {simulateLabel}
           </button>
@@ -355,7 +375,10 @@ export function SimulationExplainer({
   return (
     <section
       id="media-explainer"
-      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 text-sm text-muted"
+      className={
+        "flex flex-col gap-3 rounded-card border border-border bg-surface " +
+        "p-4 text-sm text-muted"
+      }
     >
       <p>
         A simulation answers one question:{" "}
@@ -498,7 +521,10 @@ function SortFilterBar({
               minKnownRatio: pct === null ? null : pct / 100,
             });
           }}
-          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+          className={
+            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
+            "text-text"
+          }
         />
       </label>
 
@@ -512,7 +538,10 @@ function SortFilterBar({
           onChange={(e) =>
             onFilters({ ...filters, maxWpm: numeric(e.target.value) })
           }
-          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+          className={
+            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
+            "text-text"
+          }
         />
       </label>
 
@@ -528,7 +557,10 @@ function SortFilterBar({
           onChange={(e) =>
             onFilters({ ...filters, minRating: numeric(e.target.value) })
           }
-          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+          className={
+            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
+            "text-text"
+          }
         />
       </label>
     </div>

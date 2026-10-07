@@ -16,7 +16,8 @@ it(
     expect(quota.code).toBe("quota_exhausted");
     expect(quota.summary).toContain("midnight UTC");
 
-    // Anything else keeps its own text as detail — on screen, never transmitted.
+    // Anything else keeps its own text as detail — on screen, never
+    // transmitted.
     const other = targetPreparationError(new Error("Offline"));
     expect(other.code).toBe("load_failed");
     expect(other.detail).toContain("Offline");
