@@ -15,7 +15,7 @@ Path params: None. Query params: None. JSON body:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `messages` | `{ role, content, cache? }[]` | Required, non-empty. `role` is `system` / `user` / `assistant`. `cache` (optional, default `false`) ends a prompt-cache prefix after this message — see below. |
-| `maxTokens` | number? | Completion budget (default 2048, hard cap 4096). |
+| `maxTokens` | number? | Completion budget (default 2048, hard cap 8192). |
 | `profile` | `"quality"` \| `"fast"`? | Provider ordering. `fast` pulls Groq/Cerebras first (sub-second, for interactive segment/explain); `quality` (default) keeps the configured order — OpenRouter's Qwen first — for card enrichment + the episode gist. |
 | `model` | `{ "<provider>": "<model id>" }`? | Per-provider model for **this call**: when the named provider serves it, it uses this model instead of the everyday one (`ai.model.<provider>`). A provider not named keeps its usual model; blanks are ignored. The client's choice for a purpose the cloud knows nothing about — scene practice keeps its own model (`chat.model.<provider>`), so scenes can run on Sonnet 5, where the prompt cache works, while everything else stays on Haiku. |
 
@@ -69,6 +69,7 @@ The numbers, for a scene turn (measured on SV-10): the character prompt's system
 `max_tokens` bounds **thinking plus answer**, so on a reasoning model a tight ceiling does not shorten the reply — it deletes it, at random, whenever the model thinks for longer than usual. Two consequences:
 
 - `reasoning_effort: "low"` is sent to providers where it has been measured (Groq today). It is opt-in per provider, because it is a real parameter on some APIs and an unknown field on others, and an unknown field is a `400` on the strict ones.
+- **The cap is a guard rail, not a budget for the answer.** It was 4096, which is where the scene planner — the largest answer in the product at ~900 tokens of JSON, and the hardest think — ended up sitting exactly, and it came back cut off mid-brief with ~2000 tokens gone to reasoning. A cap the biggest legitimate caller has to sit at is not a guard rail, so it is 8192 and that caller asks for 6000. Raising it costs nothing on its own: a call is billed on what it emits, and the callers' own constants decide that.
 - An **empty and truncated** reply now falls through to the next provider. It used to abort the chain, on the argument that "the ceiling is ours, so every provider would hit it" — but whether the ceiling is hit depends on how much the *model* thinks, and the next provider may not be a reasoning model at all.
 
 ### `truncated` — the completion hit `maxTokens`

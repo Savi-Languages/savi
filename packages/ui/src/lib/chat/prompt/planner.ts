@@ -43,13 +43,15 @@ export const SOFT_NPC_CAP = 5;
  * back cut off mid-beat after 1622 characters: ~480 tokens of answer, so
  * ~2000 went to reasoning, and the ceiling deleted the rest of the scene.
  *
- * 4096 is the cloud's `MAX_TOKENS_CAP`, so this is as much headroom as the
- * endpoint can currently give. It is a COST bound with room to spare, not a
+ * 6000 gives the reasoning ~5x the answer's size before it can starve it,
+ * which is the margin `BEAT_MAX_TOKENS` and `ORCHESTRATOR_MAX_TOKENS` already
+ * carry for far smaller answers. It is a COST bound with room to spare, not a
  * length control — brevity is enforced by the layers that measure the reply
  * (`goalWithinBudget` here, `brevity.ts` for lines), which is the only kind
- * that works on a model whose thinking is not ours to see.
+ * that works on a model whose thinking is not ours to see. The cloud's
+ * `MAX_TOKENS_CAP` sits above it at 8192, as a guard rail should.
  */
-export const PLANNER_MAX_TOKENS = 4096;
+export const PLANNER_MAX_TOKENS = 6000;
 
 export interface PlannerInput {
   targetLangName: string;

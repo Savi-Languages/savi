@@ -344,12 +344,34 @@ pub async fn get_session(
     .await
     .map_err(|e| ApiError::internal(format!("object task: {e}")))?;
 
-    let transcript = read
-        .0
-        .map_err(|e| ApiError::internal(format!("could not read the transcript: {e}")))?
-        .and_then(|b| serde_json::from_slice(&b).ok());
+    // `None` means the object is ABSENT — the row outlived it, which is a real
+    // and permanent state of the world, and the client is told so.
+    //
+    // Bytes that will not parse are NOT that. This used to be
+    // `from_slice(&b).ok()`, which made corruption indistinguishable from
+    // absence: both arrived as `transcript: null`, and no amount of care on
+    // the client could tell them apart, so the one honest thing it could say
+    // was "missing or unusable". Absence is the client's business; a head
+    // object we wrote and cannot read back is ours, and it belongs in the
+    // Cloud Run logs with a 500 against it.
+    let transcript = match read.0 {
+        Err(e) => {
+            return Err(ApiError::internal(format!("could not read the transcript: {e}")));
+        }
+        Ok(None) => None,
+        Ok(Some(bytes)) => Some(serde_json::from_slice(&bytes).map_err(|e| {
+            ApiError::internal(format!("the stored transcript is not valid JSON: {e}"))
+                .at("cloud.chat", "scene_head_malformed")
+        })?),
+    };
     // A part that will not read is `null` IN PLACE. Dropping it would shift
     // every later turn up and silently rewrite the conversation.
+    //
+    // Deliberately NOT the head's treatment, and the asymmetry is the point: a
+    // scene with no head cannot be opened at all, so failing loudly costs
+    // nothing and buys a log line. A scene with one corrupt turn out of twelve
+    // is still worth reading, and a 500 there would throw away eleven good
+    // turns to report the twelfth.
     let parts = read
         .1
         .into_iter()

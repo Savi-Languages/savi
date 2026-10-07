@@ -230,6 +230,42 @@ async fn a_row_whose_object_vanished_still_opens() {
 }
 
 #[tokio::test]
+async fn a_head_that_will_not_parse_is_a_500_rather_than_another_null() {
+    // Absence and corruption used to arrive as the same `transcript: null`,
+    // because the handler read the bytes and then did `.ok()` on the parse.
+    // The client then had to describe its own ignorance: "the row exists but
+    // its head object is missing or unusable". Absence is a real state of the
+    // world and the client's business; a head we wrote and cannot read back is
+    // ours, and it belongs in the logs with a 500 against it.
+    let (app, objects) = app();
+    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    objects.put("chat/leon/s1/head.json", b"{not json".to_vec(), "application/json").unwrap();
+
+    let (status, body) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["code"], "scene_head_malformed");
+}
+
+#[tokio::test]
+async fn one_corrupt_turn_does_not_cost_the_eleven_good_ones() {
+    // The deliberate asymmetry with the head: a scene with no head cannot be
+    // opened at all, so failing loudly there is free. A scene with one bad
+    // turn is still worth reading, and a 500 would discard the rest of the
+    // conversation in order to report it.
+    let (app, objects) = app();
+    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "uno")))).await;
+    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(1, "dos")))).await;
+    objects.put("chat/leon/s1/t0.json", b"]]garbled".to_vec(), "application/json").unwrap();
+
+    let (status, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let parts = detail["parts"].as_array().unwrap();
+    assert!(parts[0].is_null());
+    assert_eq!(parts[1]["lines"][0]["say"], "dos");
+}
+
+#[tokio::test]
 async fn a_transcript_is_stored_under_its_owner() {
     // Keys are namespaced by user, so a listing or a cleanup can never mix two
     // people's conversations.

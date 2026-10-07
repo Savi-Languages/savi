@@ -71,9 +71,22 @@ const OPENROUTER_TIMEOUT: Duration = Duration::from_secs(25);
 const DEEPL_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Default completion budget when the caller omits `maxTokens`, and the hard
-/// cap we clamp any request to (a card runs ~3000; nothing legit needs more).
+/// cap we clamp any request to.
+///
+/// The cap is a guard rail against a client asking for a 200k-token
+/// completion, not a length control, and on a reasoning model it is not even
+/// a budget for the ANSWER: `max_tokens` bounds thinking plus answer, so the
+/// share the answer gets is whatever the model did not spend deliberating.
+/// It was 4096, and the scene planner — the largest answer in the product at
+/// ~900 tokens of JSON, and the hardest think — came back cut off mid-brief
+/// with ~2000 tokens gone to reasoning. A cap that the biggest legitimate
+/// caller has to sit exactly at is not a guard rail.
+///
+/// 8192 leaves that caller (6000) room to grow and still refuses anything
+/// absurd. Raising it costs nothing by itself: every call is billed on what
+/// it actually emits, and the callers' own constants are what decide that.
 const DEFAULT_CHAT_MAX_TOKENS: u32 = 2048;
-const MAX_TOKENS_CAP: u32 = 4096;
+const MAX_TOKENS_CAP: u32 = 8192;
 /// A gloss is a word or short phrase — a tight budget keeps the LLM fallback
 /// cheap AND stops a chatty model from rambling a paragraph of senses instead of
 /// answering with the translation (SV-12/13).
