@@ -176,7 +176,7 @@ pub fn client_segment_id(generation: u32, key: &str) -> String {
 pub enum CaptureError {
     #[error("unknown capture session")]
     UnknownSession,
-    #[error("capture has no subtitles — POST /v2/capture/subtitles first")]
+    #[error("capture has no subtitles. POST /v2/capture/subtitles first")]
     NoSubtitles,
     #[error("capture has no audio segments")]
     NoSegments,
@@ -191,10 +191,10 @@ pub enum CaptureError {
     /// is wrong with the audio pipeline — there was no audio.
     #[error(
         "all {announced} recorded segments were lost \
-         ({silent} empty — the tap captured nothing, {missing} missing, {unreadable} unreadable)"
+         ({silent} empty: the tap captured nothing, {missing} missing, {unreadable} unreadable)"
     )]
     AllSegmentsLost { announced: usize, missing: usize, unreadable: usize, silent: usize },
-    #[error("segment rate {0} outside atempo range 0.5-2.0 — timeline-suspect")]
+    #[error("segment rate {0} outside atempo range 0.5-2.0: timeline-suspect")]
     RateOutOfRange(f32),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
@@ -206,7 +206,7 @@ pub enum CaptureError {
     Manifest(#[from] serde_json::Error),
     #[error("unknown take {0}")]
     UnknownTake(String),
-    #[error("no takes are enabled — enable at least one")]
+    #[error("no takes are enabled. Enable at least one")]
     NoEnabledTakes,
 }
 

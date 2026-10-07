@@ -324,7 +324,7 @@ pub async fn get_token(
             drive.cache_drop(&user);
             return Err(ApiError::new(
                 StatusCode::GONE,
-                "google drive access was revoked — reconnect required",
+                "google drive access was revoked: reconnect required",
             ));
         }
         Err(e) => return Err(ApiError::new(StatusCode::BAD_GATEWAY, e.to_string())),

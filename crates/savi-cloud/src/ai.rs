@@ -939,7 +939,7 @@ impl ChainFailure {
             .iter()
             .map(|(provider, model, reason)| format!("{provider} ({model}): {reason}"))
             .collect();
-        format!("every provider failed — {}", parts.join("; "))
+        format!("every provider failed: {}", parts.join("; "))
     }
 
     /// True when EVERY provider rejected the model itself rather than failing
@@ -1248,7 +1248,7 @@ pub async fn chat(
         // many words, because the fix is a model id rather than a retry.
         let code = failure.cause_code();
         let lead = if code == "ai_model_unavailable" {
-            "no configured model is available — this is a configuration fault, not an outage: "
+            "no configured model is available. This is a configuration fault, not an outage: "
         } else {
             ""
         };

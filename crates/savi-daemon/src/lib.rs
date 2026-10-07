@@ -1674,7 +1674,7 @@ async fn delete_episode(
         // delete button.
             if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
                 return Err(ApiError::conflict(format!(
-                    "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
+                    "'{id}' has a disabled take: deleting would discard a choice the cloud copy cannot express"
                 )));
             }
         }

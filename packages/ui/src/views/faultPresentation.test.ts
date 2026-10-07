@@ -10,8 +10,8 @@ describe("faultHeadline", () => {
     const low = fault({ component: "cloud.ai", code: "ai_credit_exhausted" });
     const high = fault({ component: "chat.planner", code: "scene_unplannable", cause: low });
     expect(faultHeadline(high)).toBe(
-      "The scene could not be planned — every stored AI key is out of credit — top one up, " +
-        "or add another provider's key in Settings.",
+      "The scene could not be planned: Every stored AI key is out of credit. " +
+        "Top one up, or add another provider's key in Settings.",
     );
   });
 

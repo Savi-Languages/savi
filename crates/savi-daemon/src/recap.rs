@@ -155,15 +155,15 @@ pub enum RecapError {
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid episode id {0:?} — must be a plain file stem (no path separators)")]
+    #[error("invalid episode id {0:?}: must be a plain file stem (no path separators)")]
     InvalidEpisodeId(String),
-    #[error("condensed audio not found at {0} — ingest the episode before building a recap")]
+    #[error("condensed audio not found at {0}. Ingest the episode before building a recap")]
     AudioNotFound(PathBuf),
-    #[error("empty reel plan — nothing to assemble")]
+    #[error("empty reel plan: nothing to assemble")]
     EmptyPlan,
     #[error("reel segment {index} has a non-positive duration: {segment:?}")]
     InvalidSegment { index: usize, segment: ReelSegment },
-    #[error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")]
+    #[error("ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)")]
     FfmpegNotFound,
     #[error("failed to launch ffmpeg: {0}")]
     FfmpegSpawn(#[source] std::io::Error),

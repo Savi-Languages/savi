@@ -124,16 +124,18 @@ export function hostOf(url: string): string {
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
     const where = e.url ? ` (${hostOf(e.url)})` : "";
-    if (e.unreachable) return `couldn't reach the server${where} — is it running?`;
-    if (e.status === 401 || e.status === 403) return `not authorized${where} — try signing in again`;
-    if (e.status === 404) return `not found${where} — that endpoint isn't there`;
+    if (e.unreachable) return `Couldn't reach the server${where}. Is it running?`;
+    if (e.status === 401 || e.status === 403) {
+      return `Not authorized${where}. Try signing in again`;
+    }
+    if (e.status === 404) return `Not found${where}. That endpoint isn't there`;
     // A 5xx the server explained is not a mystery, so do not present it as
     // one. Three stale model ids once surfaced as a bare "server error 502"
     // while the server was already saying exactly which models were gone.
     if (e.status >= 500) {
-      return e.detail ? `${e.detail}${where}` : `server error ${e.status}${where}`;
+      return e.detail ? `${e.detail}${where}` : `Server error ${e.status}${where}`;
     }
-    return `request failed (${e.status})${where}`;
+    return `Request failed (${e.status})${where}`;
   }
   return e instanceof Error ? e.message : String(e);
 }
@@ -306,8 +308,14 @@ export class ApiClient {
       let component: string | undefined;
       let code: string | undefined;
       try {
-        const body = (await res.json()) as { error?: unknown; component?: unknown; code?: unknown };
-        if (typeof body?.error === "string" && body.error.trim()) detail = ` — ${body.error}`;
+        const body = (await res.json()) as {
+          error?: unknown;
+          component?: unknown;
+          code?: unknown;
+        };
+        if (typeof body?.error === "string" && body.error.trim()) {
+          detail = body.error;
+        }
         // The server's own component/code, when it sent them (CLAUDE.md →
         // Errors). Carried through so a cloud failure reaches the UI as
         // `cloud.ai/ai_chain_failed` rather than as "HTTP 502".
@@ -316,11 +324,15 @@ export class ApiClient {
       } catch {
         /* not JSON; the status alone will have to do */
       }
+      // Colon, not a dash: house style is that no message anywhere in the
+      // repo contains an em dash (CLAUDE.md → Errors), and this is one of the
+      // two places a message is ASSEMBLED rather than written out.
+      const where = `${hostOf(url)}${path}`;
       throw new ApiError(
         res.status,
-        `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`,
+        `HTTP ${res.status} from ${where}${detail === "" ? "" : `: ${detail}`}`,
         url,
-        detail === "" ? undefined : detail.replace(/^ — /, ""),
+        detail === "" ? undefined : detail,
         component,
         code,
       );

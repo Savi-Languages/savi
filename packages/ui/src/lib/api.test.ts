@@ -423,13 +423,13 @@ describe("granular request errors", () => {
 describe("describeError", () => {
   it("names the backend host and the failure kind", () => {
     expect(describeError(new ApiError(0, "x", "http://localhost:4670/v2/episodes"))).toMatch(
-      /couldn't reach.*localhost:4670/,
+      /Couldn't reach.*localhost:4670/,
     );
     expect(describeError(new ApiError(404, "x", "https://api.run.app/v2/episodes"))).toMatch(
-      /not found.*api\.run\.app/,
+      /Not found.*api\.run\.app/,
     );
-    expect(describeError(new ApiError(401, "x"))).toMatch(/not authorized/);
-    expect(describeError(new ApiError(503, "x", "https://api.run.app/x"))).toMatch(/server error 503/);
+    expect(describeError(new ApiError(401, "x"))).toMatch(/Not authorized/);
+    expect(describeError(new ApiError(503, "x", "https://api.run.app/x"))).toMatch(/Server error 503/);
   });
 
   it("passes through non-ApiError values", () => {
@@ -445,29 +445,29 @@ describe("describeError on an explained 5xx", () => {
   it("shows the server's own explanation instead of the status", () => {
     const e = new ApiError(
       502,
-      "HTTP 502 from localhost:8080/v2/ai/chat — no configured model is available",
+      "HTTP 502 from localhost:8080/v2/ai/chat: no configured model is available",
       "http://localhost:8080/v2/ai/chat",
       "no configured model is available",
     );
     const described = describeError(e);
     expect(described).toContain("no configured model is available");
     expect(described).toContain("localhost:8080");
-    expect(described).not.toBe("server error 502 (localhost:8080)");
+    expect(described).not.toBe("Server error 502 (localhost:8080)");
   });
 
   it("falls back to the status when the server said nothing", () => {
     const e = new ApiError(500, "HTTP 500", "http://localhost:8080/v2/ai/chat");
-    expect(describeError(e)).toBe("server error 500 (localhost:8080)");
+    expect(describeError(e)).toBe("Server error 500 (localhost:8080)");
   });
 
   it("captures the detail off the wire", async () => {
     const { client } = makeClient(() => ({
       status: 502,
-      json: { error: "every provider failed — groq (gone): http 404" },
+      json: { error: "every provider failed: groq (gone): http 404" },
     }));
     await expect(client.aiChat({ messages: [{ role: "user", content: "hi" }] })).rejects.toMatchObject({
       status: 502,
-      detail: "every provider failed — groq (gone): http 404",
+      detail: "every provider failed: groq (gone): http 404",
     });
   });
 });

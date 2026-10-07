@@ -94,76 +94,82 @@ export interface FaultInit {
 export const FAULT_SUMMARIES: Record<string, string> = {
   // ══ ACTIVITY ══ what the learner was doing. Never the whole story; these
   // are the wrapper a cause hangs under. See the note above.
-  load_failed: "that could not be loaded",
-  save_failed: "that change could not be saved",
-  delete_failed: "that could not be deleted",
-  action_failed: "that did not work",
-  gloss_failed: "word lookup failed",
-  correction_failed: "that could not be checked",
-  playback_failed: "playback failed",
-  scene_unplannable: "the scene could not be planned",
-  turn_failed: "the turn could not be played",
-  scene_unsaved: "the scene could not be saved",
-  scene_unreadable: "the saved scene could not be reopened",
-  words_unloadable: "your words could not be loaded",
-  coverage_unloadable: "coverage could not be loaded",
-  engagement_unloadable: "your learning time could not be loaded",
-  episodes_unloadable: "those episodes could not be loaded",
-  watchlist_unloadable: "your watchlist could not be loaded",
-  synthesis_unloadable: "that synthesis could not be loaded",
-  audio_unloadable: "that audio could not be loaded",
-  consent_unsaved: "your choice could not be recorded",
-  settings_unsaved: "the setting could not be saved",
+  load_failed: "That could not be loaded",
+  save_failed: "That change could not be saved",
+  delete_failed: "That could not be deleted",
+  action_failed: "That did not work",
+  gloss_failed: "Word lookup failed",
+  correction_failed: "That could not be checked",
+  playback_failed: "Playback failed",
+  scene_unplannable: "The scene could not be planned",
+  turn_failed: "The turn could not be played",
+  scene_unsaved: "The scene could not be saved",
+  scene_unreadable: "The saved scene could not be reopened",
+  words_unloadable: "Your words could not be loaded",
+  coverage_unloadable: "Coverage could not be loaded",
+  engagement_unloadable: "Your learning time could not be loaded",
+  episodes_unloadable: "Those episodes could not be loaded",
+  watchlist_unloadable: "Your watchlist could not be loaded",
+  synthesis_unloadable: "That synthesis could not be loaded",
+  audio_unloadable: "That audio could not be loaded",
+  consent_unsaved: "Your choice could not be recorded",
+  settings_unsaved: "The setting could not be saved",
 
   // ══ CAUSE: the account ══ someone has to change something they own.
   ai_credit_exhausted:
-    "every stored AI key is out of credit — top one up, or add another provider's key in Settings",
-  ai_key_rejected: "the stored AI key was rejected — replace it in Settings",
-  opensubs_key_missing: "add an OpenSubtitles API key in Settings to prepare target words",
-  quota_exhausted: "every stored key is out of quota — try again after midnight UTC",
-  unauthorized: "not signed in, or the session expired",
-  forbidden: "not allowed",
+    "Every stored AI key is out of credit. Top one up, or add " +
+    "another provider's key in Settings",
+  ai_key_rejected: "The stored AI key was rejected. Replace it in Settings",
+  opensubs_key_missing:
+    "Add an OpenSubtitles API key in Settings to prepare target words",
+  quota_exhausted:
+    "Every stored key is out of quota. Try again after midnight UTC",
+  unauthorized: "Not signed in, or the session expired",
+  forbidden: "Not allowed",
 
   // ══ CAUSE: configuration ══ the deployment, not the learner.
-  ai_not_configured: "this deployment has no AI provider configured",
+  ai_not_configured: "This deployment has no AI provider configured",
   ai_model_unavailable:
-    "every provider rejected the model it was asked for — the fix is a model id, not a retry",
-  stt_not_configured: "this deployment has no speech-to-text provider configured",
-  store_not_configured: "this deployment has no scene storage configured",
-  not_configured: "that feature is not configured on this deployment",
+    "Every provider rejected the model it was asked for. The fix is a " +
+    "model id, not a retry",
+  stt_not_configured:
+    "This deployment has no speech-to-text provider configured",
+  store_not_configured: "This deployment has no scene storage configured",
+  not_configured: "That feature is not configured on this deployment",
 
   // ══ CAUSE: the far end, right now ══ wait, or try again.
-  ai_rate_limited: "the AI provider is rate-limiting this key — wait a moment",
-  ai_provider_down: "the AI provider is down or overloaded",
-  rate_limited: "too many requests — wait a moment",
-  unavailable: "the server is temporarily unavailable",
-  unreachable: "could not reach the server",
-  upstream_failed: "something the server depends on failed",
+  ai_rate_limited:
+    "The AI provider is rate-limiting this key. Wait a moment, then retry",
+  ai_provider_down: "The AI provider is down or overloaded",
+  rate_limited: "Too many requests. Wait a moment, then retry",
+  unavailable: "The server is temporarily unavailable",
+  unreachable: "Could not reach the server",
+  upstream_failed: "Something the server depends on failed",
 
   // ══ CAUSE: what was sent ══ the request itself was wrong.
-  ai_context_too_long: "the conversation is longer than the model accepts",
-  too_large: "that was larger than the server accepts",
-  bad_request: "the server rejected the request",
-  not_found: "that resource does not exist",
+  ai_context_too_long: "The conversation is longer than the model accepts",
+  too_large: "That was larger than the server accepts",
+  bad_request: "The server rejected the request",
+  not_found: "That resource does not exist",
 
   // ══ CAUSE: the reply ══ it arrived and was unusable.
-  brief_unparsable: "the planner's reply was not a usable scene",
-  ai_reply_unusable: "the model's reply could not be used",
-  stt_failed: "that recording could not be transcribed",
+  brief_unparsable: "The planner's reply was not a usable scene",
+  ai_reply_unusable: "The model's reply could not be used",
+  stt_failed: "That recording could not be transcribed",
 
   // ══ CAUSE: the microphone ══
-  mic_too_short: "didn't catch that — hold the button down while you speak",
-  mic_unavailable: "speaking isn't available here — type your turn instead",
-  mic_failed: "the microphone could not be used",
+  mic_too_short: "Didn't catch that. Hold the button down while you speak",
+  mic_unavailable: "Speaking isn't available here. Type your turn instead",
+  mic_failed: "The microphone could not be used",
 
   // ══ CAUSE: last resorts ══ reached only when nothing more specific was
   // known. A code landing here often means a layer below swallowed a reason.
-  ai_chain_failed: "every AI provider failed, for different reasons",
-  http_error: "the server returned an error",
-  internal: "the server hit an unexpected error",
-  store_failed: "the local database could not be read or written",
-  request_failed: "the request failed",
-  unknown: "something went wrong",
+  ai_chain_failed: "Every AI provider failed, for different reasons",
+  http_error: "The server returned an error",
+  internal: "The server hit an unexpected error",
+  store_failed: "The local database could not be read or written",
+  request_failed: "The request failed",
+  unknown: "Something went wrong",
 };
 
 export function summaryFor(code: string): string {

@@ -184,3 +184,40 @@ describe("SaviError as a class", () => {
     }).toThrow(SaviError);
   });
 });
+
+// ── House style, enforced rather than reviewed ───────────────────────────────
+//
+// Both of these were editorial conventions for about a day, and both broke the
+// same way: a dictionary swept clean by hand grows a dash back on the next
+// entry somebody adds, and a summary written as a fragment reads fine alone
+// and wrong the moment `faultHeadline` puts something in front of it.
+
+describe("FAULT_SUMMARIES, as copy", () => {
+  it("contains no em dash anywhere", () => {
+    // Not a typographic preference: the joiner in faultPresentation.ts is a
+    // colon precisely so that a two-layer headline cannot invent one either,
+    // and a dash inside a summary would put it back.
+    const offenders = Object.entries(FAULT_SUMMARIES).filter(([, s]) =>
+      s.includes("—"),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("is written as sentences, capital and all", () => {
+    // Several summaries are TWO sentences ("...is out of credit. Top one
+    // up..."), and a renderer that uppercases the first character cannot fix
+    // the second one. So the dictionary carries the capital and the renderer
+    // only adds the final full stop.
+    const offenders = Object.entries(FAULT_SUMMARIES).filter(
+      ([, s]) => s[0] !== s[0].toUpperCase(),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("leaves the final full stop to the renderer", () => {
+    const offenders = Object.entries(FAULT_SUMMARIES).filter(([, s]) =>
+      s.endsWith("."),
+    );
+    expect(offenders).toEqual([]);
+  });
+});

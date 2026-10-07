@@ -190,7 +190,7 @@ pub async fn post_api_key(
 ) -> ApiResult<Json<ApiKeyDto>> {
     if !PROVIDERS.contains(&body.provider.as_str()) {
         return Err(ApiError::bad_request(format!(
-            "unknown provider {:?} — expected one of {PROVIDERS:?}",
+            "unknown provider {:?}: expected one of {PROVIDERS:?}",
             body.provider
         )));
     }

@@ -565,7 +565,7 @@ pub fn remedy_for(e: &std::io::Error) -> &'static str {
     let full = matches!(e.raw_os_error(), Some(28)) && cfg!(unix)
         || matches!(e.raw_os_error(), Some(112)) && cfg!(windows);
     if full {
-        "Your disk is full — free some space, then start the recording again."
+        "Your disk is full. Free some space, then start the recording again."
     } else {
         "Check that Savi's library folder still exists and is writable, then start the \
          recording again."

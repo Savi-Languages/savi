@@ -850,7 +850,7 @@ async fn fetch_subtitles(
     if keys.is_empty() {
         return Err(ApiError::new(
             StatusCode::PRECONDITION_FAILED,
-            "no OpenSubtitles API key — add one in Settings",
+            "no OpenSubtitles API key. Add one in Settings",
         ));
     }
     let now = now_ms();
@@ -891,7 +891,7 @@ async fn fetch_subtitles(
                 };
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
-                    format!("no subtitles on OpenSubtitles for this {noun} — upload a file instead"),
+                    format!("no subtitles on OpenSubtitles for this {noun}. Upload a file instead"),
                 ));
             }
             Err(FetchError::Quota) => {
@@ -913,7 +913,7 @@ fn all_keys_exhausted(keys: &[crate::store::ApiKeyRow]) -> ApiError {
     ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         format!(
-            "every OpenSubtitles key has hit its daily download quota — resets at UTC midnight \
+            "every OpenSubtitles key has hit its daily download quota. Resets at UTC midnight \
              (epoch ms {reset}); add another key in Settings to continue now"
         ),
     )
@@ -955,7 +955,7 @@ pub async fn post_parse_subtitles(
         .map_err(|e| ApiError::bad_request(format!("could not parse subtitle file: {e}")))?;
     if lines.is_empty() {
         return Err(ApiError::bad_request(
-            "subtitle file held no usable cues — expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
+            "subtitle file held no usable cues: expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
         ));
     }
     // Cache AFTER validation so only files that actually parse are ever

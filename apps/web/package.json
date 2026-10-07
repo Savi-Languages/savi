@@ -1,7 +1,7 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.77.38",
+  "version": "0.77.39",
   "type": "module",
   "scripts": {
     "test:mobile": "playwright test",

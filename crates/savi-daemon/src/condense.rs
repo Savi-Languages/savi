@@ -143,7 +143,7 @@ pub enum CondenseError {
     },
     #[error("subtitle parse error: {0}")]
     Parse(String),
-    #[error("no dialogue spans to keep — the subtitle file produced no usable cues")]
+    #[error("no dialogue spans to keep: the subtitle file produced no usable cues")]
     NoSpans,
     /// Distinct from [`NoSpans`] on purpose. Both end with an empty span list,
     /// but the causes have nothing in common and neither does the remedy — and
@@ -151,21 +151,21 @@ pub enum CondenseError {
     /// the actual fault was a tap recording digital silence for a whole
     /// episode. If the audio is dead, say the audio is dead.
     #[error(
-        "nothing audible was captured — the recording contains only silence, so there is no \
+        "nothing audible was captured: the recording contains only silence, so there is no \
          audio to keep (check System Settings → Privacy & Security → Screen & System Audio \
          Recording, and that the tab is not muted)"
     )]
     NoAudibleAudio,
-    #[error("invalid episode id {0:?} — must be a plain file stem (no path separators)")]
+    #[error("invalid episode id {0:?}: must be a plain file stem (no path separators)")]
     InvalidEpisodeId(String),
-    #[error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")]
+    #[error("ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)")]
     FfmpegNotFound,
     #[error("failed to launch ffmpeg: {0}")]
     FfmpegSpawn(#[source] std::io::Error),
     #[error("ffmpeg exited with status {status}: {stderr}")]
     Ffmpeg { status: i32, stderr: String },
     #[error(
-        "subtitle line {index} falls outside every span — lines and spans must \
+        "subtitle line {index} falls outside every span: lines and spans must \
          come from the same merge_spans call"
     )]
     LineOutsideSpans { index: usize },

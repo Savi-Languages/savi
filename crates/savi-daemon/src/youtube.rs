@@ -108,7 +108,7 @@ pub struct YoutubeFetch {
 pub enum YoutubeError {
     #[error("not a YouTube video URL or id: {0:?}")]
     NotAYoutubeUrl(String),
-    #[error("yt-dlp not found on PATH — install it (e.g. `brew install yt-dlp`)")]
+    #[error("yt-dlp not found on PATH. Install it (e.g. `brew install yt-dlp`)")]
     YtDlpNotFound,
     #[error("failed to launch yt-dlp: {0}")]
     Spawn(#[source] std::io::Error),
@@ -117,17 +117,17 @@ pub enum YoutubeError {
     #[error("could not parse yt-dlp metadata: {0}")]
     Metadata(String),
     #[error(
-        "no {lang} captions on this video (human: [{manual}], auto: [{auto}]) — \
-         transcribe it with the ASR path instead"
+        "no {lang} captions on this video (human: [{manual}], auto: [{auto}]). \
+         Transcribe it with the ASR path instead"
     )]
     NoTrack { lang: String, manual: String, auto: String },
     #[error(
-        "only auto-generated {lang} captions exist — pass allowAutoCaptions to accept them \
+        "only auto-generated {lang} captions exist. Pass allowAutoCaptions to accept them \
          (no punctuation, unreliable segmentation, and often word-level timings)"
     )]
     AutoNotAllowed { lang: String },
     #[error(
-        "the only {lang} track is machine-TRANSLATED from {from:?} ASR — refusing: its text \
+        "the only {lang} track is machine-TRANSLATED from {from:?} ASR, and refusing it: its text \
          does not match the audio, and importing it would permanently pollute word buckets"
     )]
     TranslatedRefused { lang: String, from: Option<String> },
