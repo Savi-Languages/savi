@@ -98,7 +98,9 @@ fn call_cloud(
         return None; // LAN-token caller (not signed in) or no cloud → AI off
     }
     let url = format!("{}/v2/ai/chat", cloud.base_url.trim_end_matches('/'));
-    let body = serde_json::json!({ "messages": messages, "maxTokens": max_tokens, "profile": profile });
+    let body = serde_json::json!({ "messages": messages,
+         "maxTokens": max_tokens,
+         "profile": profile });
     let resp: serde_json::Value = match ureq::post(&url)
         .timeout(CLOUD_TIMEOUT)
         .set("authorization", &format!("Bearer {}", cloud.jwt))
@@ -1177,7 +1179,9 @@ mod tests {
         // must not read as truncated, or nothing would ever cache again.
         let cache = tempfile::tempdir().unwrap();
         let out = explain_against(
-            serde_json::json!({ "text": "Older cloud build.", "provider": "groq", "model": "m" }),
+            serde_json::json!({ "text": "Older cloud build.",
+                 "provider": "groq",
+                 "model": "m" }),
             cache.path(),
         );
         assert_eq!(out.as_deref(), Some("Older cloud build."));
@@ -1211,7 +1215,9 @@ mod tests {
             "pitch_display": "【LHL】 (nakadaka)",
             "core_meaning": "the right to remain silent",
             "metaphorical": "",
-            "examples": [{"jp":"黙秘する","reading":"もくひする","en":"to remain silent"}],
+            "examples": [{"jp":"黙秘する",
+                "reading":"もくひする",
+                "en":"to remain silent"}],
             "similar": [{"word":"沈黙","reading":"ちんもく","meaning":"silence"}],
             "opposites": [{"word":"自白","reading":"じはく","meaning":"confession"}],
             "interesting": "a legal term",
@@ -1404,8 +1410,16 @@ mod tests {
     #[test]
     fn parse_segmentation_reads_chunks() {
         let text = r#"{"chunks":[
-            {"surface":"でも","reading":"でも","lemma":"でも","meaning":"but/however","grammar":"conjunction"},
-            {"surface":"ね","reading":"ね","lemma":"ね","meaning":"right?","grammar":"sentence-final particle"}
+            {"surface":"でも",
+                "reading":"でも",
+                "lemma":"でも",
+                "meaning":"but/however",
+                "grammar":"conjunction"},
+            {"surface":"ね",
+                "reading":"ね",
+                "lemma":"ね",
+                "meaning":"right?",
+                "grammar":"sentence-final particle"}
         ]}"#;
         let raw = parse_segmentation(text).expect("parses");
         assert_eq!(raw.len(), 2);

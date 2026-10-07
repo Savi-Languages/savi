@@ -576,7 +576,8 @@ pub fn start_ambient_engine(
                         continue;
                     }
                 };
-                let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
+                let samples = resample_to_16k(&window.samples,
+                     window.sample_rate_hz);
                 let transcription = match transcriber.transcribe(&samples) {
                     Ok(t) => t,
                     Err(e) => {
@@ -619,7 +620,9 @@ pub fn start_ambient_engine(
                     }
                     let store = state.store.lock().unwrap();
                     for token in analyzer.reportable_lemmas(&transcription.text) {
-                        let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
+                        let mut e = TokenEncounter::new(&lang,
+                             &token.surface,
+                             source.clone());
                         e.reading = token.reading;
                         e.pos = Some(token.pos);
                         e.occurred_at_ms = window.started_at_ms;

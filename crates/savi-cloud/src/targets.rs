@@ -258,7 +258,8 @@ pub async fn get_episode_targets(
             }
         }
     }
-    let learner_level = serde_json::json!({"knownByFrequencyBand":known_by_band,"hasFrequencyData":bands.is_some()});
+    let learner_level = serde_json::json!({"knownByFrequencyBand":known_by_band,
+        "hasFrequencyData":bands.is_some()});
     let mut source = "rules";
     if let Some(ai) = state.ai.clone() {
         let candidates = shortlist.clone();
@@ -267,8 +268,17 @@ pub async fn get_episode_targets(
         if let Ok(Some(picked)) = tokio::task::spawn_blocking(move || {
             let show = shows
                 .and_then(|metadata| metadata.show_detail(tmdb).ok())
-                .map(|show| serde_json::json!({"title":show.title,"genres":show.genres}));
-            crate::ai::pick_targets(&ai, &language, &candidates, &learner_level, show.as_ref())
+                .map(|show| {
+                    serde_json::json!({"title":show.title,
+                    "genres":show.genres})
+                });
+            crate::ai::pick_targets(
+                &ai,
+                &language,
+                &candidates,
+                &learner_level,
+                show.as_ref(),
+            )
         })
         .await
         {
@@ -469,7 +479,7 @@ pub async fn check_targets(
     let export = settings
         .get("saviAutoMineToAnki")
         .is_some_and(|row| row.value == serde_json::json!(true));
-    Ok(Json(
-        serde_json::json!({"account":user,"eligible":eligible,"autoMineToAnki":export}),
-    ))
+    Ok(Json(serde_json::json!({"account":user,
+            "eligible":eligible,
+            "autoMineToAnki":export})))
 }

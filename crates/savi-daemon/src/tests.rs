@@ -368,7 +368,8 @@ async fn auth_trust_provisions_owner_jwt_auth() {
         &env,
         post_json(
             "/v2/auth/trust",
-            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(),
+                 "ownerSub": "owner-sub" }),
         ),
     )
     .await;
@@ -425,7 +426,8 @@ async fn provision_owner(env: &TestEnv, owner_sub: &str) {
         env,
         post_json(
             "/v2/auth/trust",
-            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": owner_sub }),
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(),
+                 "ownerSub": owner_sub }),
         ),
     )
     .await;
@@ -569,7 +571,9 @@ async fn auth_trust_requires_a_credential_and_valid_body() {
         .uri("/v2/auth/trust")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "x" }).to_string(),
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(),
+                 "ownerSub": "x" })
+            .to_string(),
         ))
         .unwrap();
     let (status, _) = send(&env, unauthed).await;
@@ -589,7 +593,8 @@ async fn auth_trust_requires_a_credential_and_valid_body() {
         &env,
         post_json(
             "/v2/auth/trust",
-            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "" }),
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(),
+                 "ownerSub": "" }),
         ),
     )
     .await;
@@ -612,7 +617,8 @@ async fn auth_rejects_jwt_in_the_query_string() {
         &env,
         post_json(
             "/v2/auth/trust",
-            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(),
+                 "ownerSub": "owner-sub" }),
         ),
     )
     .await;
@@ -638,7 +644,9 @@ async fn episode_transcript_is_stored_and_read_back() {
         &env,
         post_json(
             "/v2/episode/transcript",
-            serde_json::json!({ "episodeId": "netflix:12345", "content": srt, "format": "srt" }),
+            serde_json::json!({ "episodeId": "netflix:12345",
+                 "content": srt,
+                 "format": "srt" }),
         ),
     )
     .await;
@@ -925,7 +933,9 @@ async fn heard_writes_exposures_for_all_reportable_lemmas() {
         &env,
         post_json(
             "/v2/events/heard",
-            serde_json::json!({ "episodeId": "ep1", "lineId": 0, "mediaTimeMs": 500 }),
+            serde_json::json!({ "episodeId": "ep1",
+                 "lineId": 0,
+                 "mediaTimeMs": 500 }),
         ),
     )
     .await;
@@ -1262,7 +1272,8 @@ async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
                 "lang": "xx",
                 "text": "llevar nube keigo",
                 "glossedWords": [{ "word": "llevar", "gloss": "to carry" }],
-                "hoverGlossedWords": [{ "word": "nube", "gloss": "  cloud " }, "keigo"],
+                "hoverGlossedWords": [{ "word": "nube", "gloss": "  cloud " },
+                     "keigo"],
             }),
         ),
     )
@@ -1975,7 +1986,8 @@ async fn youtube_ingest_rejects_a_traversing_episode_id() {
             &env,
             post_json(
                 "/v2/ingest/youtube",
-                serde_json::json!({ "url": "dQw4w9WgXcQ", "episodeId": bad_id }),
+                serde_json::json!({ "url": "dQw4w9WgXcQ",
+                     "episodeId": bad_id }),
             ),
         )
         .await;
@@ -2247,7 +2259,9 @@ async fn youtube_ingest_refuses_a_machine_translated_track() {
         &env,
         post_json(
             "/v2/ingest/youtube",
-            serde_json::json!({ "url": "dQw4w9WgXcQ", "lang": "cy", "allowAutoCaptions": true }),
+            serde_json::json!({ "url": "dQw4w9WgXcQ",
+                 "lang": "cy",
+                 "allowAutoCaptions": true }),
         ),
     )
     .await;
@@ -2287,7 +2301,8 @@ async fn outbox_drains_pending_events_and_ack_clears_them() {
         &env,
         post_json(
             "/v2/outbox/ack",
-            serde_json::json!({ "encounterIds": [enc_id], "actionIds": [act_id] }),
+            serde_json::json!({ "encounterIds": [enc_id],
+                 "actionIds": [act_id] }),
         ),
     )
     .await;
@@ -2808,7 +2823,10 @@ async fn finish_names_lost_audio_instead_of_finishing_quietly() {
             serde_json::json!({
                 "captureId": capture_id, "seq": 1,
                 "ops": [
-                    {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}},
+                    {"op": "segment-start",
+                         "segment": {"segmentId": "s0",
+                         "mediaTimeMs": 0,
+                         "rate": 1.0}},
                     {"op": "segment-end"}
                 ]
             }),
@@ -2877,7 +2895,9 @@ async fn finish_with_audio_off_stays_quiet() {
         &env,
         post_json(
             "/v2/capture/subtitles",
-            serde_json::json!({ "captureId": capture_id, "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n", "format": "srt" }),
+            serde_json::json!({ "captureId": capture_id,
+                 "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n",
+                 "format": "srt" }),
         ),
     )
     .await;
@@ -2952,7 +2972,9 @@ async fn start_capture_expecting_audio(
         env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": episode_id, "title": episode_id, "audio": true }),
+            serde_json::json!({ "episodeId": episode_id,
+                 "title": episode_id,
+                 "audio": true }),
         ),
     )
     .await;
@@ -3268,7 +3290,11 @@ async fn ops_dropped_because_the_tap_is_dead_are_reported_not_swallowed() {
 
     let (_, body) = send(
         &env,
-        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-ops-dropped", "audio": true })),
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-ops-dropped",
+             "audio": true }),
+        ),
     )
     .await;
     let capture_id = body["captureId"].as_str().unwrap().to_string();
@@ -3284,7 +3310,10 @@ async fn ops_dropped_because_the_tap_is_dead_are_reported_not_swallowed() {
             serde_json::json!({
                 "captureId": capture_id,
                 "seq": 1,
-                "ops": [{ "op": "segment-start", "segment": { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0 } }],
+                "ops": [{ "op": "segment-start",
+                     "segment": { "segmentId": "s0",
+                     "mediaTimeMs": 0,
+                     "rate": 1.0 } }],
             }),
         ),
     )
@@ -3341,7 +3370,10 @@ async fn the_dropped_ops_warning_fires_once_per_session_not_per_op() {
                 serde_json::json!({
                     "captureId": capture_id,
                     "seq": seq,
-                    "ops": [{ "op": "segment-start", "segment": { "segmentId": format!("s{seq}"), "mediaTimeMs": seq * 1000, "rate": 1.0 } }],
+                    "ops": [{ "op": "segment-start",
+                         "segment": { "segmentId": format!("s{seq}"),
+                         "mediaTimeMs": seq * 1000,
+                         "rate": 1.0 } }],
                 }),
             ),
         )
@@ -3367,7 +3399,11 @@ async fn transcript_only_finish_says_whether_audio_was_asked_for() {
     let env = capture_test_env_with_factory(dead_tap_factory());
     let (_, body) = send(
         &env,
-        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-wanted-audio", "audio": true })),
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-wanted-audio",
+             "audio": true }),
+        ),
     )
     .await;
     let capture_id = body["captureId"].as_str().unwrap().to_string();
@@ -3375,7 +3411,9 @@ async fn transcript_only_finish_says_whether_audio_was_asked_for() {
         &env,
         post_json(
             "/v2/capture/subtitles",
-            serde_json::json!({ "captureId": capture_id, "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n", "format": "srt" }),
+            serde_json::json!({ "captureId": capture_id,
+                 "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n",
+                 "format": "srt" }),
         ),
     )
     .await;
@@ -3546,7 +3584,9 @@ async fn capture_start_reports_audio_states() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "cap-audio-on", "audio": true, "browser": "chrome" }),
+            serde_json::json!({ "episodeId": "cap-audio-on",
+                 "audio": true,
+                 "browser": "chrome" }),
         ),
     )
     .await;
@@ -3566,7 +3606,8 @@ async fn capture_start_reports_audio_states() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "cap-audio-second", "audio": true }),
+            serde_json::json!({ "episodeId": "cap-audio-second",
+                 "audio": true }),
         ),
     )
     .await;
@@ -3636,7 +3677,10 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
         "captureId": capture_id,
         "seq": 1,
         "ops": [
-            {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 100, "rate": 1.5}},
+            {"op": "segment-start",
+                 "segment": {"segmentId": "s0",
+                 "mediaTimeMs": 100,
+                 "rate": 1.5}},
             {"op": "segment-end"}
         ]
     });
@@ -3719,7 +3763,9 @@ async fn playback_state_reports_which_segment_is_open() {
     let batch = |seq: u64, ops: serde_json::Value| {
         post_json(
             "/v2/capture/playback-state",
-            serde_json::json!({ "captureId": capture_id, "seq": seq, "ops": ops }),
+            serde_json::json!({ "captureId": capture_id,
+                 "seq": seq,
+                 "ops": ops }),
         )
     };
 
@@ -3728,7 +3774,10 @@ async fn playback_state_reports_which_segment_is_open() {
         batch(
             1,
             serde_json::json!([
-                {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}
+                {"op": "segment-start",
+                     "segment": {"segmentId": "s0",
+                     "mediaTimeMs": 0,
+                     "rate": 1.0}}
             ]),
         ),
     )
@@ -3799,7 +3848,8 @@ async fn a_resumed_capture_namespaces_segments_but_answers_in_client_ids() {
     let start = || {
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "netflix:resume-seg", "audio": true }),
+            serde_json::json!({ "episodeId": "netflix:resume-seg",
+                 "audio": true }),
         )
     };
     let (_, body) = send(&env, start()).await;
@@ -3811,7 +3861,10 @@ async fn a_resumed_capture_namespaces_segments_but_answers_in_client_ids() {
             serde_json::json!({
                 "captureId": capture_id,
                 "seq": seq,
-                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": media, "rate": 1.0}}]
+                "ops": [{"op": "segment-start",
+                     "segment": {"segmentId": "s0",
+                     "mediaTimeMs": media,
+                     "rate": 1.0}}]
             }),
         )
     };
@@ -3878,7 +3931,8 @@ async fn playback_state_is_a_noop_when_audio_is_off() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "cap-playback-off", "audio": false }),
+            serde_json::json!({ "episodeId": "cap-playback-off",
+                 "audio": false }),
         ),
     )
     .await;
@@ -3891,7 +3945,10 @@ async fn playback_state_is_a_noop_when_audio_is_off() {
             serde_json::json!({
                 "captureId": capture_id,
                 "seq": 1,
-                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}]
+                "ops": [{"op": "segment-start",
+                     "segment": {"segmentId": "s0",
+                     "mediaTimeMs": 0,
+                     "rate": 1.0}}]
             }),
         ),
     )
@@ -3957,7 +4014,10 @@ async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
             serde_json::json!({
                 "captureId": capture_id,
                 "seq": 1,
-                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}]
+                "ops": [{"op": "segment-start",
+                     "segment": {"segmentId": "s0",
+                     "mediaTimeMs": 0,
+                     "rate": 1.0}}]
             }),
         ),
     )
@@ -3979,7 +4039,8 @@ async fn finish_with_subtitles_but_no_audio_is_transcript_only() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "cap-transcript-only", "audio": false }),
+            serde_json::json!({ "episodeId": "cap-transcript-only",
+                 "audio": false }),
         ),
     )
     .await;
@@ -4175,7 +4236,9 @@ async fn capture_take(
         env,
         post_json(
             "/v2/capture/subtitles",
-            serde_json::json!({ "captureId": capture_id, "content": subtitles, "format": "srt" }),
+            serde_json::json!({ "captureId": capture_id,
+                 "content": subtitles,
+                 "format": "srt" }),
         ),
     )
     .await;
@@ -4329,7 +4392,8 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
         &env,
         post_json(
             &format!("/v2/episodes/{id}/takes/select"),
-            serde_json::json!({ "order": ["take-0002", "take-0001"], "enabled": { "take-0002": true } }),
+            serde_json::json!({ "order": ["take-0002", "take-0001"],
+                 "enabled": { "take-0002": true } }),
         ),
     )
     .await;
@@ -4365,7 +4429,9 @@ async fn anki_routes_map_connection_failure_to_bad_gateway() {
         &env,
         post_json(
             "/v2/anki/import",
-            serde_json::json!({ "lang": "xx", "deck": "Mining", "wordField": "Word" }),
+            serde_json::json!({ "lang": "xx",
+                 "deck": "Mining",
+                 "wordField": "Word" }),
         ),
     )
     .await;
@@ -4783,7 +4849,11 @@ async fn restore_writes_a_synced_episode_back_to_disk() {
     let sidecar = serde_json::json!({
         "title": "Restored Ep", "source": null, "lang": "ja",
         "spans": [],
-        "lines": [{ "index": 0, "text": "hi", "startMs": 0, "endMs": 1000, "sourceStartMs": 0 }]
+        "lines": [{ "index": 0,
+             "text": "hi",
+             "startMs": 0,
+             "endMs": 1000,
+             "sourceStartMs": 0 }]
     });
     let body = serde_json::json!({
         "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
@@ -4843,7 +4913,11 @@ async fn restore_rejects_bad_input() {
     );
 
     // Non-base64 audio → 400.
-    let sidecar = serde_json::json!({ "title": "T", "source": null, "lang": "ja", "spans": [], "lines": [] });
+    let sidecar = serde_json::json!({ "title": "T",
+         "source": null,
+         "lang": "ja",
+         "spans": [],
+         "lines": [] });
     let bad_audio = serde_json::json!({
         "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
         "audioBase64": "!!! not base64 !!!",
@@ -4883,7 +4957,9 @@ async fn delete_episode_conflicts_with_an_active_capture() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "netflix:conflict-ep", "show": "NineShow", "title": "Conflict" }),
+            serde_json::json!({ "episodeId": "netflix:conflict-ep",
+                 "show": "NineShow",
+                 "title": "Conflict" }),
         ),
     )
     .await;
@@ -4980,7 +5056,9 @@ async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
         .encode(std::fs::read(&remote).unwrap());
     let sidecar_json = serde_json::json!({
         "title": "Ep", "source": null, "lang": "xx",
-        "spans": [{ "sourceStartMs": 0, "sourceEndMs": 2000, "condensedStartMs": 0 }],
+        "spans": [{ "sourceStartMs": 0,
+             "sourceEndMs": 2000,
+             "condensedStartMs": 0 }],
         "lines": []
     })
     .to_string();
@@ -5138,7 +5216,10 @@ async fn orphan_sweep_finishes_idle_sessions_and_ops_report_session_gone() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "netflix:orphan-ep", "show": "Orphan Show", "title": "Ep", "lang": "xx" }),
+            serde_json::json!({ "episodeId": "netflix:orphan-ep",
+                 "show": "Orphan Show",
+                 "title": "Ep",
+                 "lang": "xx" }),
         ),
     )
     .await;
@@ -5230,7 +5311,9 @@ async fn orphan_sweep_releases_an_empty_session() {
         &env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "netflix:empty-orphan", "title": "Ep", "lang": "xx" }),
+            serde_json::json!({ "episodeId": "netflix:empty-orphan",
+                 "title": "Ep",
+                 "lang": "xx" }),
         ),
     )
     .await;
@@ -5315,7 +5398,16 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         .install(&auth_jwt::test_keys::jwks(), "owner-sub")
         .unwrap();
     let at = savi_core::event::now_ms();
-    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","gloss":"house"});
+    let body = serde_json::json!({"account":"owner-sub",
+        "episodeId":"netflix:1",
+        "tmdb":1,
+        "lineStartMs":1000,
+        "occurredAtMs":at,
+        "lang":"xx",
+        "lineText":"casa grande",
+        "surface":"casa",
+        "lemma":"casa",
+        "gloss":"house"});
     let (status, _) = send(
         &env,
         post_json_split("/v2/targets/mine", &jwt, body.clone()),
@@ -5385,7 +5477,16 @@ async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply
         .install(&auth_jwt::test_keys::jwks(), "owner-sub")
         .unwrap();
     let at = savi_core::event::now_ms();
-    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","exportToAnki":true});
+    let body = serde_json::json!({"account":"owner-sub",
+        "episodeId":"netflix:1",
+        "tmdb":1,
+        "lineStartMs":1000,
+        "occurredAtMs":at,
+        "lang":"xx",
+        "lineText":"casa grande",
+        "surface":"casa",
+        "lemma":"casa",
+        "exportToAnki":true});
     let mut e =
         TokenEncounter::new("xx", "casa", Some("watch:netflix:1:1000".into()));
     e.occurred_at_ms = at;
@@ -5401,7 +5502,10 @@ async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply
     ] {
         Arc::get_mut(&mut env.state).unwrap().config.cloud_url =
             crate::test_http::one_shot_json_cloud(move |_| {
-                serde_json::json!({"account":account,"eligible":[],"autoMineToAnki":true}).to_string()
+                serde_json::json!({"account":account,
+                    "eligible":[],
+                    "autoMineToAnki":true})
+                .to_string()
             });
         let (status, _) = send(
             &env,
@@ -5449,7 +5553,12 @@ async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply
     });
     Arc::get_mut(&mut env.state).unwrap().config.anki_url = anki;
     let (cloud, cloud_server) = crate::test_http::json_exchanges(2, |_| {
-        Some(serde_json::json!({"account":"owner-sub","eligible":["casa"],"autoMineToAnki":true}).to_string())
+        Some(
+            serde_json::json!({"account":"owner-sub",
+            "eligible":["casa"],
+            "autoMineToAnki":true})
+            .to_string(),
+        )
     });
     Arc::get_mut(&mut env.state).unwrap().config.cloud_url = cloud;
     // Concurrent replays exercise both the durable artifact and export

@@ -96,7 +96,11 @@ pub async fn status(
         })
         .count();
     Ok(Json(
-        json!({"enabled":is_enabled(&s.store.settings(&user).await?),"used":used,"limit":10,"remaining":10usize.saturating_sub(used),"resetsAtMs":start+86400000}),
+        json!({"enabled":is_enabled(&s.store.settings(&user).await?),
+            "used":used,
+            "limit":10,
+            "remaining":10usize.saturating_sub(used),
+            "resetsAtMs":start+86400000}),
     ))
 }
 
@@ -557,7 +561,16 @@ async fn run(
             _=>break,
         }
     }
-    let report = json!({"status":"complete","added":added.len(),"summary":reply.summary,"picks":added,"rejected":rejected,"model":response.model,"checkedAtMs":now_ms(),"fullTranscriptLines":lines.len(),"eligibleWords":candidates.len(),"ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)});
+    let report = json!({"status":"complete",
+        "added":added.len(),
+        "summary":reply.summary,
+        "picks":added,
+        "rejected":rejected,
+        "model":response.model,
+        "checkedAtMs":now_ms(),
+        "fullTranscriptLines":lines.len(),
+        "eligibleWords":candidates.len(),
+        "ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)});
     s.store
         .watch_context_put(&user, &key, &report.to_string())
         .await?;

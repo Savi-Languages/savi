@@ -432,7 +432,8 @@ mod tests {
                 { "attributes": { "download_count": 900,
                     "files": [{ "file_id": 2, "file_name": "great.srt" }] } },
                 { "attributes": { "download_count": 900,
-                    "files": [{ "file_id": 3, "file_name": "tied-later.srt" }] } }
+                    "files": [{ "file_id": 3,
+                         "file_name": "tied-later.srt" }] } }
             ]
         });
         let (file_id, name, downloads) = best_file(&body).unwrap();

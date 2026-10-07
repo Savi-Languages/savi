@@ -829,7 +829,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
         <div className="center-state">
           <div>
             <p>Building your session…</p>
-            {/* Not filler, and not a promise: session selection really does rank
+            {/* Not filler,
+               and not a promise: session selection really does rank
                 by urgency — the stability a review buys NOW versus the same
                 review later — rather than by due date (docs/review-algorithm.md,
                 "Modification 3"). Saying so is the difference between a wait

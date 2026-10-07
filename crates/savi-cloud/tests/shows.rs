@@ -267,7 +267,10 @@ async fn season_of_unknown_show_is_404() {
 // ── episode subtitles ────────────────────────────────────────────────────
 
 fn fetch_body() -> serde_json::Value {
-    json!({ "lang": "es", "tmdbId": 70523, "seasonNumber": 1, "episodeNumber": 3 })
+    json!({ "lang": "es",
+         "tmdbId": 70523,
+         "seasonNumber": 1,
+         "episodeNumber": 3 })
 }
 
 async fn add_key(app: &axum::Router, key: &str) {
@@ -424,7 +427,10 @@ async fn episode_subtitles_upstream_failure_is_502_and_never_marks_the_key() {
 async fn episode_subtitles_unknown_language_is_501() {
     let app = app_with_subs(inert_subs());
     add_key(&app, "key1").await;
-    let body = json!({ "lang": "xx", "tmdbId": 70523, "seasonNumber": 1, "episodeNumber": 3 });
+    let body = json!({ "lang": "xx",
+         "tmdbId": 70523,
+         "seasonNumber": 1,
+         "episodeNumber": 3 });
     let (status, _) =
         send(&app, post("/v2/shows/episode-subtitles", body)).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
@@ -435,7 +441,10 @@ async fn episode_subtitles_unknown_language_is_501() {
 #[tokio::test]
 async fn parse_subtitles_processes_an_uploaded_file() {
     let app = app_with_subs(inert_subs());
-    let body = json!({ "lang": "es", "episodeNumber": 5, "fileName": "ep5.srt", "content": SRT });
+    let body = json!({ "lang": "es",
+         "episodeNumber": 5,
+         "fileName": "ep5.srt",
+         "content": SRT });
     let (status, payload) =
         send(&app, post("/v2/shows/parse-subtitles", body)).await;
     assert_eq!(status, StatusCode::OK, "body: {payload}");
@@ -454,7 +463,10 @@ async fn parse_subtitles_scrubs_cc_noise_and_tallies_capitalization() {
     let srt =
         "1\n00:00:01,000 --> 00:00:03,000\n[risas] LUPE: Hola, Lupe canta\n\n\
                2\n00:00:05,000 --> 00:00:06,500\n(SUSPIRA) Vamos con Lupe\n";
-    let body = json!({ "lang": "es", "episodeNumber": 1, "fileName": "e1.srt", "content": srt });
+    let body = json!({ "lang": "es",
+         "episodeNumber": 1,
+         "fileName": "e1.srt",
+         "content": srt });
     let (status, payload) =
         send(&app, post("/v2/shows/parse-subtitles", body)).await;
     assert_eq!(status, StatusCode::OK, "body: {payload}");
@@ -500,7 +512,10 @@ async fn parse_subtitles_rejects_garbage_and_empty_files() {
         "",
         "just some prose\n",
     ] {
-        let body = json!({ "lang": "es", "episodeNumber": 1, "fileName": "x.srt", "content": content });
+        let body = json!({ "lang": "es",
+             "episodeNumber": 1,
+             "fileName": "x.srt",
+             "content": content });
         let (status, res) =
             send(&app, post("/v2/shows/parse-subtitles", body)).await;
         assert_eq!(
@@ -640,7 +655,10 @@ async fn cached_uploads_are_scoped_to_user_and_episode_identity() {
 async fn upload_without_show_identity_parses_but_caches_nothing() {
     let app = app_with_subs(inert_subs());
     // The pre-cache contract (no tmdbId/seasonNumber) still parses fine…
-    let body = json!({ "lang": "es", "episodeNumber": 3, "fileName": "ep3.srt", "content": SRT });
+    let body = json!({ "lang": "es",
+         "episodeNumber": 3,
+         "fileName": "ep3.srt",
+         "content": SRT });
     let (status, payload) =
         send(&app, post("/v2/shows/parse-subtitles", body)).await;
     assert_eq!(status, StatusCode::OK, "body: {payload}");
@@ -735,9 +753,9 @@ async fn a_film_fetches_subtitles_without_a_season() {
     // The Movie arm reached the provider — no season/episode identity at all.
     let calls = subs.calls();
     assert_eq!(calls.len(), 1);
-    assert!(
-        matches!(&calls[0].1, savi_cloud::opensubs::SubtitleQuery::Movie { tmdb_id, .. } if *tmdb_id == 1417)
-    );
+    assert!(matches!(&calls[0].1,
+             savi_cloud::opensubs::SubtitleQuery::Movie { tmdb_id,
+             .. } if *tmdb_id == 1417));
 }
 
 #[tokio::test]
@@ -787,7 +805,10 @@ async fn media_subtitles_tv_shape_behaves_like_the_legacy_episode_route() {
 #[tokio::test]
 async fn media_parse_subtitles_is_the_same_route_as_the_legacy_one() {
     let app = app_with_subs(inert_subs());
-    let body = json!({ "lang": "es", "episodeNumber": 5, "fileName": "ep5.srt", "content": SRT });
+    let body = json!({ "lang": "es",
+         "episodeNumber": 5,
+         "fileName": "ep5.srt",
+         "content": SRT });
     let (status, payload) =
         send(&app, post("/v2/media/parse-subtitles", body)).await;
     assert_eq!(status, StatusCode::OK, "body: {payload}");

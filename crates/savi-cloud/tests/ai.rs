@@ -330,10 +330,26 @@ async fn research_preserves_sources_and_rejects_oversized_input() {
         vec![],
         Arc::new(ResearchOnly),
     )));
-    let (status, body) = send(&app, post("/v2/ai/research",serde_json::json!({"messages":[{"role":"user","content":"series numbering"}]}))).await;
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/ai/research",
+            serde_json::json!({"messages":[{"role":"user",
+        "content":"series numbering"}]}),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["sources"][0]["url"], "https://example.com/guide");
-    let (status, _) = send(&app, post("/v2/ai/research",serde_json::json!({"messages":[{"role":"user","content":"x".repeat(60001)}]}))).await;
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/ai/research",
+            serde_json::json!({"messages":[{"role":"user",
+        "content":"x".repeat(60001)}]}),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 

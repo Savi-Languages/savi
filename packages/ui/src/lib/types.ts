@@ -909,7 +909,8 @@ export interface WordListRow {
   /** Distinct UTC days with an exposure. */
   exposureDays: number;
   lastSeenMs: number;
-  /** Exposure-weighted mean retrievability, [0, 1]. `0` with no memory state. */
+  /** Exposure-weighted mean retrievability, [0,
+     1]. `0` with no memory state. */
   proficiency: number;
   /** FSRS stability in days — how long the memory holds, and what the 21-day
    *  Known line is compared against. From the GOVERNING sense (the lowest

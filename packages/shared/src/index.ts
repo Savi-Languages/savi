@@ -213,7 +213,8 @@ export interface SpeechByKind {
 // The server does UTC only: no date strings, no calendar arithmetic. Clients
 // cut local days out of these buckets with a real IANA timezone.
 
-/** Engaged ms for one (bucket, kind) pair. Sparse — empty buckets are absent. */
+/** Engaged ms for one (bucket,
+   kind) pair. Sparse — empty buckets are absent. */
 export interface EngagementBucket {
   /** Epoch ms (UTC) of the bucket start; a multiple of the bucket width. */
   bucketStartMs: number;

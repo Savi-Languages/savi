@@ -53,7 +53,17 @@ async fn req(
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 fn item() -> serde_json::Value {
-    serde_json::json!({"lang":"ja","episodeId":"netflix:1","show":"Show","episodeTitle":"Episode 1","lineStartMs":2000,"lineEndMs":4000,"lineText":"準備に手間取った","focus":"手間取る","meaning":"Took longer than expected","reason":"Useful expression","kind":"learn"})
+    serde_json::json!({"lang":"ja",
+        "episodeId":"netflix:1",
+        "show":"Show",
+        "episodeTitle":"Episode 1",
+        "lineStartMs":2000,
+        "lineEndMs":4000,
+        "lineText":"準備に手間取った",
+        "focus":"手間取る",
+        "meaning":"Took longer than expected",
+        "reason":"Useful expression",
+        "kind":"learn"})
 }
 #[tokio::test]
 async fn interest_is_private_deduplicated_and_does_not_reset_a_review() {
@@ -343,7 +353,13 @@ async fn known_ordinary_hover_is_skipped_cached_and_private() {
         vec![],
         fake.clone(),
     )));
-    let snap = serde_json::json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"準備","method":"highlighted target","intervalDays":60,"suspended":false,"reviewed":true}]});
+    let snap = serde_json::json!({"lang":"ja",
+        "observedAtMs":savi_core::event::now_ms(),
+        "entries":[{"text":"準備",
+        "method":"highlighted target",
+        "intervalDays":60,
+        "suspended":false,
+        "reviewed":true}]});
     assert_eq!(
         req(&a, "", "PUT", "/v2/watch-review/knowledge", snap.clone())
             .await
@@ -446,7 +462,8 @@ async fn candidates_are_not_due_and_actions_are_idempotent() {
         "Bearer dev:a",
         "PUT",
         &path,
-        serde_json::json!({"rating":"candidate","actionId":uuid::Uuid::new_v4()}),
+        serde_json::json!({"rating":"candidate",
+            "actionId":uuid::Uuid::new_v4()}),
     )
     .await;
     assert_eq!(candidate["state"], "candidate");
@@ -628,7 +645,15 @@ impl savi_cloud::ai::LlmTransport for BaselineTutor {
         let answer = if complete {
             serde_json::json!({"decision":"save","category":"new_word","focus":"手間取る","quote":"手間取った","meaning":"to take time or have trouble doing something","reason":"This useful verb has no prior matching study or encounter history in the chosen baseline","novelty":"","confidence":0.95,"targetLemmas":["手間取る"]})
         } else {
-            serde_json::json!({"decision":"defer","category":"uncertain","focus":"","quote":"","meaning":"","reason":"The learner's baseline is not declared complete","novelty":"","confidence":0.6,"targetLemmas":[]})
+            serde_json::json!({"decision":"defer",
+                "category":"uncertain",
+                "focus":"",
+                "quote":"",
+                "meaning":"",
+                "reason":"The learner's baseline is not declared complete",
+                "novelty":"",
+                "confidence":0.6,
+                "targetLemmas":[]})
         };
         Ok(savi_cloud::ai::Completion {
             text: answer.to_string(),
@@ -667,7 +692,20 @@ async fn complete_history_is_account_scoped_and_rechecks_cached_pending() {
             serde_json::json!({"value":true,"updatedAtMs":1}),
         )
         .await;
-        req(&a,user,"PUT","/v2/watch-review/knowledge",serde_json::json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"準備","method":"highlighted target","intervalDays":60,"suspended":false,"reviewed":true}]})).await;
+        req(
+            &a,
+            user,
+            "PUT",
+            "/v2/watch-review/knowledge",
+            serde_json::json!({"lang":"ja",
+            "observedAtMs":savi_core::event::now_ms(),
+            "entries":[{"text":"準備",
+            "method":"highlighted target",
+            "intervalDays":60,
+            "suspended":false,
+            "reviewed":true}]}),
+        )
+        .await;
     }
     let mut hover = item();
     hover["kind"] = "hover".into();
@@ -817,13 +855,41 @@ async fn anki_examples_prefer_exact_targets_and_drop_trivial_duplicate_matches()
             "lang":"ja",
             "observedAtMs":savi_core::event::now_ms(),
             "entries":[
-                {"text":"手","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
-                {"text":"手間","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
-                {"text":"気","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
-                {"text":"準備に手間取った","method":"whole card prompt","intervalDays":10,"suspended":false,"reviewed":true},
-                {"text":"手間取る","method":"highlighted target","intervalDays":1,"suspended":true,"reviewed":false},
-                {"text":"手間取る","method":"highlighted target","intervalDays":60,"suspended":false,"reviewed":true},
-                {"text":"仕事に手間取る","method":"whole card prompt","intervalDays":30,"suspended":false,"reviewed":true}
+                {"text":"手",
+                    "method":"highlighted target",
+                    "intervalDays":100,
+                    "suspended":false,
+                    "reviewed":true},
+                {"text":"手間",
+                    "method":"highlighted target",
+                    "intervalDays":100,
+                    "suspended":false,
+                    "reviewed":true},
+                {"text":"気",
+                    "method":"highlighted target",
+                    "intervalDays":100,
+                    "suspended":false,
+                    "reviewed":true},
+                {"text":"準備に手間取った",
+                    "method":"whole card prompt",
+                    "intervalDays":10,
+                    "suspended":false,
+                    "reviewed":true},
+                {"text":"手間取る",
+                    "method":"highlighted target",
+                    "intervalDays":1,
+                    "suspended":true,
+                    "reviewed":false},
+                {"text":"手間取る",
+                    "method":"highlighted target",
+                    "intervalDays":60,
+                    "suspended":false,
+                    "reviewed":true},
+                {"text":"仕事に手間取る",
+                    "method":"whole card prompt",
+                    "intervalDays":30,
+                    "suspended":false,
+                    "reviewed":true}
             ]
         }),
     )
@@ -883,7 +949,8 @@ async fn explicit_episode_grade_admits_and_rates_once_without_a_separate_admit()
         req(&a, "Bearer dev:a", "POST", "/v2/watch-review", input).await;
     let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
     assert_eq!(row["state"], "bookmark");
-    let action = serde_json::json!({"rating":"episode_good", "actionId":uuid::Uuid::new_v4()});
+    let action = serde_json::json!({"rating":"episode_good",
+         "actionId":uuid::Uuid::new_v4()});
     let (status, rated) =
         req(&a, "Bearer dev:a", "PUT", &path, action.clone()).await;
     assert_eq!(status, StatusCode::OK);
@@ -916,7 +983,8 @@ async fn known_feedback_updates_exact_focus_knowledge_and_retry_is_safe() {
     let (_, saved) =
         req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
     let id = saved["id"].as_str().unwrap();
-    let body = serde_json::json!({"rating":"already_known","actionId":uuid::Uuid::new_v4()});
+    let body = serde_json::json!({"rating":"already_known",
+        "actionId":uuid::Uuid::new_v4()});
     for _ in 0..2 {
         assert_eq!(
             req(
@@ -967,7 +1035,8 @@ async fn adds_multiple_learning_targets_from_one_line_without_resetting_existing
         "/v2/watch-review/{}/targets",
         parent["id"].as_str().unwrap()
     );
-    let selected = serde_json::json!({"targets":[{"quote":"検察官","focus":"検察官"},{"quote":"義務付けられる","focus":"義務付ける"}]});
+    let selected = serde_json::json!({"targets":[{"quote":"検察官","focus":"検察官"},
+        {"quote":"義務付けられる","focus":"義務付ける"}]});
     assert_eq!(
         req(&a, "Bearer dev:b", "POST", &path, selected.clone())
             .await
@@ -1112,7 +1181,12 @@ fn discovery_and_hover_admission_budgets_are_separate() {
 async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
     use serde_json::json;
     let pick = |index: usize, focus: &str, lemma: &str| json!({"lineIndex":index,"decision":"save","category":"new_word","focus":focus,"quote":if index==0 {"準備が必要です。"}else{"約束を守る。"},"meaning":"Useful contextual meaning","reason":"Useful in everyday planning","novelty":"","confidence":0.95,"targetLemmas":[lemma]});
-    let completion=json!({"picks":[pick(0,"準備","準備"),pick(0,"必要","必要"),pick(1,"約束","約束"),pick(0,"猫","準備")],"summary":"One useful gap."}).to_string();
+    let completion = json!({"picks":[pick(0,"準備","準備"),
+        pick(0,"必要","必要"),
+        pick(1,"約束","約束"),
+        pick(0,"猫","準備")],
+        "summary":"One useful gap."})
+    .to_string();
     let fake = Arc::new(
         savi_cloud::ai::FakeLlm::default()
             .with_chat("episode-discovery-openrouter", Ok(&completion)),
@@ -1154,7 +1228,20 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
         json!({"value":true,"updatedAtMs":1}),
     )
     .await;
-    req(&a,"Bearer dev:a","PUT","/v2/watch-review/knowledge",json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"必要","method":"word","intervalDays":60,"reviewed":true,"suspended":false}]})).await;
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/watch-review/knowledge",
+        json!({"lang":"ja",
+        "observedAtMs":savi_core::event::now_ms(),
+        "entries":[{"text":"必要",
+        "method":"word",
+        "intervalDays":60,
+        "reviewed":true,
+        "suspended":false}]}),
+    )
+    .await;
     let (status, result) = req(
         &a,
         "Bearer dev:a",
@@ -1255,7 +1342,10 @@ async fn discoveries_exclude_saved_targets_and_allow_zero_results() {
     let mut saved = item();
     saved["focus"] = json!("準備");
     req(&a, "Bearer dev:a", "POST", "/v2/watch-review", saved).await;
-    let body = json!({"lang":"ja","episodeId":"test-zero","subtitles":"1\n00:00:01,000 --> 00:00:02,000\n準備。\n","watchedStartsMs":[1000]});
+    let body = json!({"lang":"ja",
+        "episodeId":"test-zero",
+        "subtitles":"1\n00:00:01,000 --> 00:00:02,000\n準備。\n",
+        "watchedStartsMs":[1000]});
     let (status, r) = req(
         &a,
         "Bearer dev:a",

@@ -86,7 +86,8 @@ export async function resolveAudioUrl(
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }
 
-/** Fetch the sidecar for an episode (daemon JSON, or the Drive sidecar file). */
+/** Fetch the sidecar for an episode (daemon JSON,
+   or the Drive sidecar file). */
 export async function resolveSidecar(
   episode: LibraryEpisode,
 ): Promise<Sidecar> {

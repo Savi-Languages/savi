@@ -99,7 +99,9 @@ mod tests {
     fn saved_prompt_is_scoped_to_owner_and_card() {
         let dir = tempfile::tempdir().unwrap();
         let p = path(dir.path(), &jwt("a"), "ep", "語", "語だ").unwrap();
-        let value = serde_json::json!({"prompt":"Exact prompt", "html":"answer", "promptStatus":"sent"});
+        let value = serde_json::json!({"prompt":"Exact prompt",
+             "html":"answer",
+             "promptStatus":"sent"});
         save(&p, &value).unwrap();
         assert_eq!(load(&p), Some(value));
         assert_ne!(p, path(dir.path(), &jwt("b"), "ep", "語", "語だ").unwrap());

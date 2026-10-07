@@ -45,6 +45,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LIMIT, isChecked } from "./line-width.mjs";
+import { skipRegex } from "./jsscan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -67,6 +68,15 @@ export function literalSpans(line, lang) {
     }
     // A line comment ends the search; nothing after it is code.
     if (c === "/" && line[i + 1] === "/") break;
+    // A regex literal can hold quotes — `/["']/` has two — and is not a
+    // string. Skipping it keeps those out of the candidate list.
+    if (c === "/" && lang !== "rs") {
+      const past = skipRegex(line, i);
+      if (past !== null) {
+        i = past;
+        continue;
+      }
+    }
     if (lang === "rs" && c === "#" && line[i + 1] === "!") break;
     // Rust raw/byte string: skip the whole thing, it cannot take a backslash.
     if (

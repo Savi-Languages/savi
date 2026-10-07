@@ -212,9 +212,15 @@ async fn a_movie_media_simulate_request_with_more_than_one_episode_is_rejected()
     body["mediaType"] = "movie".into();
     body.as_object_mut().unwrap().remove("seasonNumber");
     body["episodes"] = serde_json::json!([
-        { "episodeNumber": 1, "runtimeMinutes": 60.0, "tokenCount": 100, "speakingMs": 60000,
+        { "episodeNumber": 1,
+             "runtimeMinutes": 60.0,
+             "tokenCount": 100,
+             "speakingMs": 60000,
           "lemmaCounts": lemma_counts() },
-        { "episodeNumber": 2, "runtimeMinutes": 58.0, "tokenCount": 100, "speakingMs": 60000,
+        { "episodeNumber": 2,
+             "runtimeMinutes": 58.0,
+             "tokenCount": 100,
+             "speakingMs": 60000,
           "lemmaCounts": lemma_counts() },
     ]);
     let (status, res) =
@@ -568,7 +574,8 @@ async fn simulate_japanese_serves_frequency_distribution_with_core_metrics() {
         "episodes": [{
             "episodeNumber": 1, "runtimeMinutes": 24.0,
             "tokenCount": 900, "speakingMs": 300000,
-            "lemmaCounts": [{ "lemma": "行く", "count": 3 }, { "lemma": "食べる", "count": 5 }]
+            "lemmaCounts": [{ "lemma": "行く", "count": 3 },
+                 { "lemma": "食べる", "count": 5 }]
         }]
     });
     let (status, detail) =
@@ -719,10 +726,19 @@ async fn corpus_proper_nouns_are_not_seeded_or_gained() {
             "episodeNumber": 1, "runtimeMinutes": 45.0,
             "tokenCount": 500, "speakingMs": 900000,
             "lemmaCounts": [
-                { "lemma": "lupe", "count": 12, "midCueCount": 9, "midCueUpper": 9 },
-                { "lemma": "oscuridad", "count": 3, "midCueCount": 2, "midCueUpper": 0 },
+                { "lemma": "lupe",
+                     "count": 12,
+                     "midCueCount": 9,
+                     "midCueUpper": 9 },
+                { "lemma": "oscuridad",
+                     "count": 3,
+                     "midCueCount": 2,
+                     "midCueUpper": 0 },
                 // Capitalized mid-cue but only twice — too little evidence.
-                { "lemma": "irupé", "count": 2, "midCueCount": 2, "midCueUpper": 2 }
+                { "lemma": "irupé",
+                     "count": 2,
+                     "midCueCount": 2,
+                     "midCueUpper": 2 }
             ]
         }]
     });

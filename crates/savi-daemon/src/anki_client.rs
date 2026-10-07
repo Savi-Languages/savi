@@ -68,7 +68,9 @@ pub fn deck_names(url: &str) -> Result<Vec<String>, String> {
 pub const SAVI_MODEL: &str = "savi";
 
 const SAVI_MODEL_CSS: &str = r#"
-.card { font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-size: 19px;
+.card { font-family: "Hiragino Mincho ProN",
+     "Yu Mincho",
+     serif; font-size: 19px;
         text-align: center; background: #202020; color: #F0EDE8; padding: 18px; line-height: 1.75; }
 .sentence-front { font-size: 24px; line-height: 1.85; }
 .word { font-size: 40px; margin-bottom: 6px; }
@@ -161,14 +163,16 @@ pub fn ensure_savi_model(url: &str) -> Result<(), String> {
         serde_json::json!({
             "model": {
                 "name": SAVI_MODEL,
-                "templates": { "Recognition": { "Front": "{{Front}}", "Back": "{{Front}}<hr>{{Back}}" } }
+                "templates": { "Recognition": { "Front": "{{Front}}",
+                     "Back": "{{Front}}<hr>{{Back}}" } }
             }
         }),
     )?;
     call_unit(
         url,
         "updateModelStyling",
-        serde_json::json!({ "model": { "name": SAVI_MODEL, "css": SAVI_MODEL_CSS } }),
+        serde_json::json!({ "model": { "name": SAVI_MODEL,
+             "css": SAVI_MODEL_CSS } }),
     )
 }
 
@@ -184,7 +188,9 @@ pub fn store_media_file(
     call(
         url,
         "storeMediaFile",
-        serde_json::json!({ "filename": filename, "path": abs_path, "deleteExisting": true }),
+        serde_json::json!({ "filename": filename,
+             "path": abs_path,
+             "deleteExisting": true }),
     )
 }
 
@@ -198,7 +204,9 @@ pub fn store_media_file_data(
     call(
         url,
         "storeMediaFile",
-        serde_json::json!({ "filename": filename, "data": base64, "deleteExisting": true }),
+        serde_json::json!({ "filename": filename,
+             "data": base64,
+             "deleteExisting": true }),
     )
 }
 
@@ -383,9 +391,10 @@ pub fn saved_review_card(
                 );
             }
         }
-        return Some(
-            serde_json::json!({"html":back,"source":"anki","enriched":true,"media":media}),
-        );
+        return Some(serde_json::json!({"html":back,
+                "source":"anki",
+                "enriched":true,
+                "media":media}));
     }
     None
 }
@@ -394,8 +403,12 @@ pub fn saved_review_card(
 // its entire base64 representation in the Savi process.
 fn small_media_file(url: &str, filename: &str) -> Option<String> {
     use std::io::Read;
-    let response = ureq::post(url).timeout(std::time::Duration::from_secs(10))
-        .send_json(serde_json::json!({"action":"retrieveMediaFile","version":6,"params":{"filename":filename}})).ok()?;
+    let response = ureq::post(url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send_json(serde_json::json!({"action":"retrieveMediaFile",
+            "version":6,
+            "params":{"filename":filename}}))
+        .ok()?;
     let mut bytes = Vec::new();
     response
         .into_reader()

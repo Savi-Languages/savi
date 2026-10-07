@@ -167,15 +167,21 @@ Reply with ONE JSON object and nothing else:
  */
 const EXAMPLES = `<examples>
 <example note="ordinary reply, with a small action after it">
-{"say": "<one short line, in the language you speak>", "gesture": "<verb phrase, no subject>", "when": "after"}
+{"say": "<one short line, in the language you speak>",
+   "gesture": "<verb phrase, no subject>",
+   "when": "after"}
 </example>
 
 <example note="you check something first, then answer">
-{"say": "<your answer, in the language you speak>", "gesture": "<verb phrase, no subject>", "when": "before"}
+{"say": "<your answer, in the language you speak>",
+   "gesture": "<verb phrase, no subject>",
+   "when": "before"}
 </example>
 
 <example note="you only speak — no action at all">
-{"say": "<one short line, in the language you speak>", "gesture": "", "when": "after"}
+{"say": "<one short line, in the language you speak>",
+   "gesture": "",
+   "when": "after"}
 </example>
 
 <example note="WRONG — a sentence, with a subject, narrating instead of acting">

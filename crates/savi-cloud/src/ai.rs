@@ -384,7 +384,8 @@ impl LlmError {
     /// (DeepL quota exhausted) or 403 (bad key) — those never recover, so we
     /// fall straight through to the next key/provider.
     fn is_transient(&self) -> bool {
-        matches!(self, LlmError::Status(s, _) if *s == 429 || (500..600).contains(s))
+        matches!(self,
+             LlmError::Status(s, _) if *s == 429 || (500..600).contains(s))
     }
 }
 
@@ -499,7 +500,9 @@ fn openai_body(
     msgs: Vec<serde_json::Value>,
     max_tokens: u32,
 ) -> serde_json::Value {
-    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    let mut body = serde_json::json!({ "model": p.model,
+         "max_tokens": max_tokens,
+         "messages": msgs });
     if p.low_reasoning {
         // `max_tokens` bounds reasoning AND answer on a thinking model, so a
         // tight ceiling does not shorten the reply — it randomly deletes it.
@@ -584,7 +587,9 @@ fn anthropic_body(
         .filter(|m| m.role != "system")
         .map(|m| serde_json::json!({ "role": m.role, "content": [block(m)] }))
         .collect();
-    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    let mut body = serde_json::json!({ "model": p.model,
+         "max_tokens": max_tokens,
+         "messages": msgs });
     if !system.is_empty() {
         body["system"] = serde_json::Value::Array(system);
     }
@@ -2162,7 +2167,8 @@ mod tests {
     #[test]
     fn openai_length_finish_reason_is_truncation() {
         let cut = serde_json::json!({
-            "choices": [{ "message": { "content": "half a thou" }, "finish_reason": "length" }]
+            "choices": [{ "message": { "content": "half a thou" },
+                 "finish_reason": "length" }]
         });
         assert!(openai_truncated(&cut));
     }
@@ -2177,7 +2183,8 @@ mod tests {
             serde_json::json!(null),
         ] {
             let resp = serde_json::json!({
-                "choices": [{ "message": { "content": "done" }, "finish_reason": reason }]
+                "choices": [{ "message": { "content": "done" },
+                     "finish_reason": reason }]
             });
             assert!(
                 !openai_truncated(&resp),
@@ -2436,7 +2443,8 @@ mod tests {
             "prompt_tokens_details": { "cached_tokens": 1280 }
         }});
         assert_eq!(openai_usage(&resp).unwrap().cache_read_tokens, 1280);
-        let bare = serde_json::json!({ "usage": { "prompt_tokens": 10, "completion_tokens": 2 } });
+        let bare = serde_json::json!({ "usage": { "prompt_tokens": 10,
+             "completion_tokens": 2 } });
         assert_eq!(openai_usage(&bare).unwrap().cache_read_tokens, 0);
     }
 
@@ -2827,7 +2835,9 @@ pub fn pick_targets(
         return Some(Vec::new());
     }
     let messages = vec![
-        ChatMessage { role:"system".into(), content:"Select up to 12 useful \
+        ChatMessage {
+            role: "system".into(),
+            content: "Select up to 12 useful \
              words to notice while watching. The supplied candidates are \
              ranked by expected comprehension benefit. Exclude names, \
              artifacts and contextually unhelpful words; do not fill a quota. \
@@ -2836,8 +2846,19 @@ pub fn pick_targets(
              reason}. Use only supplied lemmas. Gloss in English in the \
              example's sense; give the target-language reading, or null when \
              unnecessary. Keep each gloss and reason to one short line. \
-             Preserve the candidate ranking.".into(), cache: false },
-        ChatMessage { role:"user".into(), content:serde_json::json!({"lang":lang,"candidates":candidates,"learnerLevel":learner_level,"show":show}).to_string(), cache: false },
+             Preserve the candidate ranking."
+                .into(),
+            cache: false,
+        },
+        ChatMessage {
+            role: "user".into(),
+            content: serde_json::json!({"lang":lang,
+            "candidates":candidates,
+            "learnerLevel":learner_level,
+            "show":show})
+            .to_string(),
+            cache: false,
+        },
     ];
     let response = run_chat(
         ai.transport.as_ref(),
@@ -2897,11 +2918,18 @@ mod research_tests {
     use super::*;
     #[test]
     fn research_preserves_bounded_provider_excerpts_not_generated_prose() {
-        let body = serde_json::json!({"choices":[{"finish_reason":"stop","message":{
+        let body = serde_json::json!({"choices":[{"finish_reason":"stop",
+            "message":{
             "content":"Unverified model claim", "annotations":[
-                {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Guide","content":"Source episode evidence"}},
-                {"type":"url_citation","url_citation":{"url":"https://large.test","content":"界".repeat(7000)}},
-                {"type":"url_citation","url_citation":{"url":"https://missing.test"}}
+                {"type":"url_citation",
+                    "url_citation":{"url":"https://source.test",
+                    "title":"Guide",
+                    "content":"Source episode evidence"}},
+                {"type":"url_citation",
+                    "url_citation":{"url":"https://large.test",
+                    "content":"界".repeat(7000)}},
+                {"type":"url_citation",
+                    "url_citation":{"url":"https://missing.test"}}
             ]
         }}]});
         let result =
@@ -2922,7 +2950,8 @@ mod research_tests {
     fn research_rejects_unexecuted_tool_calls() {
         for message in [
             serde_json::json!({"content":"<|tool_call_start|>[google(query='show')]<|tool_call_end|>"}),
-            serde_json::json!({"content":"Searching now", "tool_calls":[{"id":"call_1"}]}),
+            serde_json::json!({"content":"Searching now",
+                 "tool_calls":[{"id":"call_1"}]}),
         ] {
             assert!(parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"stop","message":message}]})).is_err());
         }
@@ -2940,9 +2969,12 @@ mod research_tests {
         assert_eq!(request["plugins"][0]["max_results"], 5);
         assert_eq!(request["plugins"][0]["engine"], "exa");
         let result = parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"length","message":{"content":"See https://invented.test","annotations":[
-          {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Source"}},
-          {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Duplicate"}},
-          {"type":"url_citation","url_citation":{"url":"javascript:alert(1)","title":"Unsafe"}}
+          {"type":"url_citation",
+              "url_citation":{"url":"https://source.test","title":"Source"}},
+          {"type":"url_citation",
+              "url_citation":{"url":"https://source.test","title":"Duplicate"}},
+          {"type":"url_citation",
+              "url_citation":{"url":"javascript:alert(1)","title":"Unsafe"}}
         ]}}]})).unwrap();
         assert!(result.truncated);
         assert_eq!(

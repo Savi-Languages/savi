@@ -86,7 +86,8 @@ fn scene(id: &str) -> serde_json::Value {
         "coveredLemmas": ["maleta"],
         "turnCount": 4,
         "startedAtMs": 1_700_000_000_000i64,
-        "transcript": { "beats": [{ "speaker": "agent", "say": "¿Su pasaporte?" }] }
+        "transcript": { "beats": [{ "speaker": "agent",
+             "say": "¿Su pasaporte?" }] }
     })
 }
 

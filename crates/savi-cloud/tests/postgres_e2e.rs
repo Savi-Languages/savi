@@ -129,8 +129,22 @@ async fn live_auth_and_postgres_roundtrip() {
     let e2 = uuid::Uuid::new_v4().to_string();
     let batch = serde_json::json!({
         "encounters": [
-            {"id": e1, "lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1,"createdAtMs":1},
-            {"id": e2, "lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":2,"createdAtMs":2}
+            {"id": e1,
+                 "lang":"ja",
+                "surface":"黙秘",
+                "reading":null,
+                "pos":null,
+                "source":null,
+                "occurredAtMs":1,
+                "createdAtMs":1},
+            {"id": e2,
+                 "lang":"ja",
+                "surface":"黙秘",
+                "reading":null,
+                "pos":null,
+                "source":null,
+                "occurredAtMs":2,
+                "createdAtMs":2}
         ],
         "actions": []
     });
@@ -242,13 +256,22 @@ async fn live_engagement_grouping_preserves_totals() {
     // merging them would destroy the per-app axis.
     let sessions = serde_json::json!({
         "sessions": [
-            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep1",
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "kind":"watch",
+                "lang":"es",
+                "source":"watch:ep1",
              "engagedMs": 60_000, "startedAtMs": T0, "endedAtMs": T0 + 60_000,
              "tzOffsetMin": -180, "createdAtMs": T0},
-            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep1",
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "kind":"watch",
+                "lang":"es",
+                "source":"watch:ep1",
              "engagedMs": 30_000, "startedAtMs": T0 + 120_000, "endedAtMs": T0 + 150_000,
              "tzOffsetMin": -180, "createdAtMs": T0},
-            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep2",
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "kind":"watch",
+                "lang":"es",
+                "source":"watch:ep2",
              "engagedMs": 15_000, "startedAtMs": T0 + 180_000, "endedAtMs": T0 + 195_000,
              "tzOffsetMin": -180, "createdAtMs": T0}
         ]
@@ -387,15 +410,24 @@ async fn live_lemma_state_round_trips_through_postgres() {
     // (exercising the sense state and the review-day set).
     let batch = serde_json::json!({
         "encounters": [
-            {"id": uuid::Uuid::new_v4().to_string(), "lang":"es","surface":"sabía","reading":null,
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "lang":"es",
+                "surface":"sabía",
+                "reading":null,
              "pos":null,"source":"episode:1:line:2","encounterContext":"glossed","gloss":"knew",
              "occurredAtMs": T0, "createdAtMs": T0},
-            {"id": uuid::Uuid::new_v4().to_string(), "lang":"es","surface":"sabes","reading":null,
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "lang":"es",
+                "surface":"sabes",
+                "reading":null,
              "pos":null,"source":"episode:1:line:9","occurredAtMs": T0 + 86_400_000,
              "createdAtMs": T0 + 86_400_000}
         ],
         "actions": [
-            {"id": uuid::Uuid::new_v4().to_string(), "kind":"flagged","lang":"es","lemma":"nube",
+            {"id": uuid::Uuid::new_v4().to_string(),
+                 "kind":"flagged",
+                "lang":"es",
+                "lemma":"nube",
              "pos":null,"source":null,"intervalDays":null,
              "occurredAtMs": T0 + 1000, "createdAtMs": T0 + 1000}
         ]

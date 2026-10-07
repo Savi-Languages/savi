@@ -288,7 +288,8 @@ impl LearningAction {
         match self.kind {
             ActionKind::MarkedKnown | ActionKind::TargetDismissedKnown => true,
             ActionKind::AnkiSeed => {
-                matches!(self.interval_days, Some(d) if d >= MATURE_INTERVAL_DAYS)
+                matches!(self.interval_days,
+                     Some(d) if d >= MATURE_INTERVAL_DAYS)
             }
             _ => false,
         }

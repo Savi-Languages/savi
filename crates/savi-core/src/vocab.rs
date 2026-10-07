@@ -150,7 +150,8 @@ impl WordEvent {
         match self.kind {
             WordEventKind::MarkedKnown => true,
             WordEventKind::AnkiSeed => {
-                matches!(self.interval_days, Some(d) if d >= MATURE_INTERVAL_DAYS)
+                matches!(self.interval_days,
+                     Some(d) if d >= MATURE_INTERVAL_DAYS)
             }
             _ => false,
         }

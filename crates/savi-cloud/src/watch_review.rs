@@ -229,9 +229,8 @@ async fn save_inner(
                     && old.status == "skipped"
                     && now - old.checked_at_ms < 86400000
                 {
-                    return Ok(Json(
-                        serde_json::json!({"decision":"skipped","reason":old.reason}),
-                    ));
+                    return Ok(Json(serde_json::json!({"decision":"skipped",
+                            "reason":old.reason})));
                 }
                 if evidence_unchanged
                     && old.status == "pending"
@@ -255,9 +254,8 @@ async fn save_inner(
                 )
                 .await?;
             if checked.status == "skipped" {
-                return Ok(Json(
-                    serde_json::json!({"decision":"skipped","reason":checked.reason}),
-                ));
+                return Ok(Json(serde_json::json!({"decision":"skipped",
+                        "reason":checked.reason})));
             }
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,

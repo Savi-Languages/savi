@@ -1792,7 +1792,8 @@ mod tests {
         let body = serde_json::json!({
             "id": 70523, "name": "Dark", "first_air_date": "2017-12-01",
             "poster_path": "/dark.jpg", "vote_average": 8.4,
-            "genres": [{ "id": 18, "name": "Drama" }, { "id": 10765, "name": "Sci-Fi & Fantasy" }],
+            "genres": [{ "id": 18, "name": "Drama" },
+                 { "id": 10765, "name": "Sci-Fi & Fantasy" }],
             "number_of_seasons": 3
         });
         let detail = parse_detail(&body).unwrap();
@@ -1826,8 +1827,12 @@ mod tests {
     fn parses_catalog_aliases_season_labels_and_episode_dates() {
         let body = serde_json::json!({
             "id": 123, "name": "Catalog Title", "original_name": "原題",
-            "alternative_titles": {"results": [{"title": "Netflix Alias"}, {"iso_3166_1": "JP"}]},
-            "seasons": [{"season_number": 3, "name": "Forest Arc", "episode_count": 11, "air_date": "2024-04-01"}]
+            "alternative_titles": {"results": [{"title": "Netflix Alias"},
+                 {"iso_3166_1": "JP"}]},
+            "seasons": [{"season_number": 3,
+                 "name": "Forest Arc",
+                 "episode_count": 11,
+                 "air_date": "2024-04-01"}]
         });
         let show = parse_detail(&body).unwrap();
         assert_eq!(show.aliases, vec!["原題", "Netflix Alias"]);
@@ -1835,7 +1840,9 @@ mod tests {
         assert_eq!(show.seasons[0].name, "Forest Arc");
         assert_eq!(show.seasons[0].air_date.as_deref(), Some("2024-04-01"));
         let episodes = parse_season(&serde_json::json!({"episodes": [
-            {"episode_number": 1, "air_date": "2024-04-01"}, {"episode_number": 2, "air_date": null}
+            {"episode_number": 1,
+                 "air_date": "2024-04-01"}, {"episode_number": 2,
+                 "air_date": null}
         ]}));
         assert_eq!(episodes[0].air_date.as_deref(), Some("2024-04-01"));
         assert_eq!(episodes[1].air_date, None);
@@ -1849,7 +1856,9 @@ mod tests {
         // `release_date` not `first_air_date`.
         let body = serde_json::json!({
             "results": [
-                { "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+                { "id": 1417,
+                     "title": "Pan's Labyrinth",
+                     "release_date": "2006-05-27",
                   "poster_path": "/pan.jpg" },
                 { "title": "no id, skipped" }
             ]

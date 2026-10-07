@@ -146,7 +146,9 @@ fn mine_blocking(
     ))
     .timeout(std::time::Duration::from_secs(30))
     .set("Authorization", &format!("Bearer {jwt}"))
-    .send_json(serde_json::json!({"lang":body.lang,"tmdb":body.tmdb,"lemmas":[body.lemma]}))
+    .send_json(serde_json::json!({"lang":body.lang,
+        "tmdb":body.tmdb,
+        "lemmas":[body.lemma]}))
     .map_err(|e| ApiError::upstream(e.to_string()))?
     .into_json()
     .map_err(error)?;
@@ -219,9 +221,12 @@ fn mine_blocking(
             } // Own review was saved; only export remains retryable.
         }
     }
-    Ok(
-        serde_json::json!({"ok":true,"created":created,"noteId":note,"ankiPending":pending,"hadAudio":artifact.audio_file.is_some(),"hadImage":artifact.image_file.is_some()}),
-    )
+    Ok(serde_json::json!({"ok":true,
+            "created":created,
+            "noteId":note,
+            "ankiPending":pending,
+            "hadAudio":artifact.audio_file.is_some(),
+            "hadImage":artifact.image_file.is_some()}))
 }
 fn prepare_artifact(
     state: &AppState,

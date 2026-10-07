@@ -330,7 +330,9 @@ mod tests {
         // Movies use title/release_date where TV uses name/first_air_date;
         // reading only the TV spelling would silently lose both.
         let body = serde_json::json!({
-            "results": [{ "id": 27205, "title": "Inception", "release_date": "2010-07-15" }]
+            "results": [{ "id": 27205,
+                 "title": "Inception",
+                 "release_date": "2010-07-15" }]
         });
         let m = parse_first_result(&body, "movie").unwrap();
         assert_eq!(m.title.as_deref(), Some("Inception"));
@@ -356,7 +358,9 @@ mod tests {
         .is_none());
         // A malformed date must not take the whole match down with it.
         let m = parse_first_result(
-            &serde_json::json!({ "results": [{ "id": 1, "name": "X", "first_air_date": "" }] }),
+            &serde_json::json!({ "results": [{ "id": 1,
+                 "name": "X",
+                 "first_air_date": "" }] }),
             "tv",
         )
         .unwrap();

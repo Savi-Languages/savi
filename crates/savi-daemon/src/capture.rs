@@ -3134,7 +3134,11 @@ mod tests {
               "lang": "es",
               "subtitles": null,
               "segments": [
-                { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0, "bytes": 5, "file": "s0.wav" }
+                { "segmentId": "s0",
+                     "mediaTimeMs": 0,
+                     "rate": 1.0,
+                     "bytes": 5,
+                     "file": "s0.wav" }
               ]
             }"#,
         )

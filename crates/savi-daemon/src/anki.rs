@@ -679,8 +679,10 @@ mod tests {
                 "modelName": "JP Mining Note",
                 "tags": ["mining", "drama"],
                 "fields": {
-                    "Word": {"value": " 黙秘[もくひ][sound:mokuhi_word.mp3]", "order": 0},
-                    "Sentence": {"value": "容疑者は 黙秘[もくひ]を 続[つづ]けています。", "order": 1},
+                    "Word": {"value": " 黙秘[もくひ][sound:mokuhi_word.mp3]",
+                         "order": 0},
+                    "Sentence": {"value": "容疑者は 黙秘[もくひ]を 続[つづ]けています。",
+                         "order": 1},
                     "Meaning": {"value": "keeping silent", "order": 2}
                 },
                 "mod": 1717286400,
@@ -694,7 +696,8 @@ mod tests {
                 "fields": {
                     "Word": {"value": "容疑者は黙秘を続けています。", "order": 0},
                     "Sentence": {"value": "", "order": 1},
-                    "Meaning": {"value": "(accidental sentence card)", "order": 2}
+                    "Meaning": {"value": "(accidental sentence card)",
+                         "order": 2}
                 },
                 "mod": 1717286401,
                 "cards": [1714329600102]

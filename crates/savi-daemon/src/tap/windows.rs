@@ -368,7 +368,8 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
             };
             // An expired session's process is gone; tapping it would fail on
             // every rescan for as long as Windows keeps the record around.
-            if matches!(control.GetState(), Ok(state) if state == AudioSessionStateExpired)
+            if matches!(control.GetState(),
+                 Ok(state) if state == AudioSessionStateExpired)
             {
                 skipped_expired += 1;
                 continue;

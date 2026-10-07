@@ -360,7 +360,8 @@ function orchestrate(
 /** Bring on whoever the orchestrator says has arrived.
  *
  *  Both halves are needed and they are easy to get half-right: the BRIEF's
- *  cast is what the orchestrator and the UI read (who is here, whose name is on a
+ *  cast is what the orchestrator and the UI read (who is here,
+    whose name is on a
  *  line), and the CAST is what `spawnBriefFor` reads (who has a persona and a
  *  channel, i.e. who can be asked to speak). A person in one and not the other
  *  is exactly the mute newcomer this fixes.

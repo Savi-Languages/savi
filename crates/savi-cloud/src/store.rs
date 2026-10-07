@@ -4883,7 +4883,29 @@ mod pg {
                      token_count,
                     reviews_per_day, view_minutes_per_day, watch_glossed, \
                      sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
+                 VALUES ($1,
+                     $2,
+                     $3,
+                     $4,
+                     $5,
+                     $6,
+                     $7,
+                     $8,
+                     $9,
+                     $10,
+                     $11,
+                     $12,
+                     $13,
+                     $14,
+                     $15,
+                     $16,
+                     $17,
+                     $18,
+                     $19,
+                     $20,
+                     $21,
+                     $22,
+                     $23)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -5651,7 +5673,9 @@ mod tests {
         };
         let batch = EventBatch {
             sessions: vec![
-                mk("hit", ActivityKind::Ambient, Some("ambient:com.rosettastone.Learn")),
+                mk("hit",
+                     ActivityKind::Ambient,
+                     Some("ambient:com.rosettastone.Learn")),
                 // The Catalyst wrapper must not hide a named app.
                 mk(
                     "wrapped",
@@ -5659,8 +5683,12 @@ mod tests {
                     Some("ambient:maccatalyst.com.rosettastone.totale.companionhd"),
                 ),
                 // A prefix match is case-insensitive on the bundle.
-                mk("cased", ActivityKind::Ambient, Some("ambient:com.Rosettastone.Other")),
-                mk("other-app", ActivityKind::Ambient, Some("ambient:com.spotify.client")),
+                mk("cased",
+                     ActivityKind::Ambient,
+                     Some("ambient:com.Rosettastone.Other")),
+                mk("other-app",
+                     ActivityKind::Ambient,
+                     Some("ambient:com.spotify.client")),
                 // Not an `ambient:` source — bridging strips that prefix, so a
                 // row without it can never be used.
                 mk("not-ambient-src", ActivityKind::Watch, Some("watch:ep1")),
@@ -5841,7 +5869,9 @@ mod tests {
 
     #[test]
     fn flatten_and_reassemble_round_trip_an_object() {
-        let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
+        let v = serde_json::json!({ "enabled": true,
+             "vaultPath": "Learning/Savi",
+             "vaultFolderId": null });
         let leaves = flatten("audioSync", &v).unwrap();
         let keys: Vec<_> = leaves.iter().map(|(k, _, _)| k.as_str()).collect();
         assert!(keys.contains(&"audioSync.enabled"));
@@ -5893,7 +5923,9 @@ mod tests {
     #[tokio::test]
     async fn in_memory_settings_decompose_and_reassemble() {
         let store = InMemoryStore::default();
-        let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
+        let v = serde_json::json!({ "enabled": true,
+             "vaultPath": "Learning/Savi",
+             "vaultFolderId": null });
         let row = store
             .put_setting("u1", "audioSync", v.clone(), 100)
             .await

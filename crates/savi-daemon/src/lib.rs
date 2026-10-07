@@ -2030,7 +2030,8 @@ async fn post_take_import(
 
     let lock_key = store.capture_id().to_string();
     let imported = tokio::task::spawn_blocking(
-        move || -> Result<Option<(String, Vec<(i64, i64)>)>, capture::CaptureError> {
+        move || -> Result<Option<(String,
+             Vec<(i64, i64)>)>, capture::CaptureError> {
             // Appending the imported take and rebuilding is one read-modify-
             // write of the store, so it takes the store's lock like a finish
             // does — the 409 above only rules out a capture session that is
@@ -2038,7 +2039,8 @@ async fn post_take_import(
             // condense. See `episode_store::store_lock`.
             let lock = episode_store::store_lock(&lock_key);
             let _serialized = lock.lock();
-            let Some(mut store) = episode_store::EpisodeStore::open(&library, &lock_key)? else {
+            let Some(mut store) = episode_store::EpisodeStore::open(&library,
+                 &lock_key)? else {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
                     format!("take store '{lock_key}' disappeared while \
@@ -2049,15 +2051,21 @@ async fn post_take_import(
             if store.has_import(&source_md5)? {
                 return Ok(None);
             }
-            let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
+            let scratch = library.join(format!(".import-{}",
+                 uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&scratch)?;
             let result = (|| {
                 let condensed = scratch.join("condensed.m4a");
                 std::fs::write(&condensed, &audio)?;
                 let take = scratch.join("take.m4a");
-                let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
+                let covered = episode_store::reconstruct_media_true(&sidecar,
+                     &condensed,
+                     &take)?;
                 let take_id =
-                    store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
+                    store.add_imported_take(&take,
+                         covered.clone(),
+                         created_at_ms,
+                         &source_md5)?;
                 episode_store::rebuild_deliverable(&store, &library)?;
                 Ok(Some((take_id, covered)))
             })();
@@ -2304,9 +2312,9 @@ async fn post_watched(
         store.insert_encounter(&e)?;
         n += 1;
     }
-    Ok(Json(
-        serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n }),
-    ))
+    Ok(Json(serde_json::json!({ "tokens": n,
+             "glossed": glossed_n,
+             "hoverGlossed": hover_n })))
 }
 
 #[derive(Deserialize)]
@@ -2398,9 +2406,9 @@ async fn post_events_session(
     let engaged_ms = session.engaged_ms;
     let store = state.store.lock().unwrap();
     store.insert_session(&session)?;
-    Ok(Json(
-        serde_json::json!({ "ok": true, "stored": true, "engagedMs": engaged_ms }),
-    ))
+    Ok(Json(serde_json::json!({ "ok": true,
+             "stored": true,
+             "engagedMs": engaged_ms })))
 }
 
 #[derive(Deserialize)]
@@ -2561,9 +2569,10 @@ async fn get_dict(
     } else {
         (Vec::new(), Vec::new())
     };
-    Ok(Json(
-        serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji }),
-    ))
+    Ok(Json(serde_json::json!({ "lang": base,
+             "term": term,
+             "entries": entries,
+             "kanji": kanji })))
 }
 
 #[derive(Serialize)]
@@ -2639,9 +2648,9 @@ async fn post_tokenize(
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
-    Ok(Json(
-        serde_json::json!({ "lang": lang, "tokens": tokens, "rawTokens": raw_tokens }),
-    ))
+    Ok(Json(serde_json::json!({ "lang": lang,
+             "tokens": tokens,
+             "rawTokens": raw_tokens })))
 }
 
 #[derive(Deserialize)]
@@ -3354,7 +3363,9 @@ fn audio_status_json(
     reason: Option<String>,
     source_app: Option<String>,
 ) -> serde_json::Value {
-    serde_json::json!({ "state": state, "reason": reason, "sourceApp": source_app })
+    serde_json::json!({ "state": state,
+         "reason": reason,
+         "sourceApp": source_app })
 }
 
 /// The engine's close callback: record final wav sizes into the session
@@ -3402,7 +3413,10 @@ async fn get_capture_state(
     let active: Vec<serde_json::Value> = manager
         .active_sessions()
         .into_iter()
-        .map(|(capture_id, episode_id)| serde_json::json!({ "captureId": capture_id, "episodeId": episode_id }))
+        .map(|(capture_id, episode_id)| {
+            serde_json::json!({ "captureId": capture_id,
+             "episodeId": episode_id })
+        })
         .collect();
     Json(serde_json::json!({ "active": active }))
 }
@@ -4604,7 +4618,11 @@ async fn post_review_card(
         }
     }
     let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
-        let saved_path = review_prompt::path(&state.config.library_dir, &jwt, &body.episode_id, &body.term, &body.line_text);
+        let saved_path = review_prompt::path(&state.config.library_dir,
+             &jwt,
+             &body.episode_id,
+             &body.term,
+             &body.line_text);
         if body.instructions.is_none() && !body.default_prompt {
             if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
         }
@@ -4619,7 +4637,8 @@ async fn post_review_card(
             let id = resolve_library_id(&root, &body.episode_id);
             (valid_id(&id) && root.join(format!("{id}.sidecar.json")).is_file() && root.join(format!("{id}.m4a")).is_file()).then_some((root,id))
         });
-        let sidecar = source.as_ref().and_then(|(root,id)|std::fs::read(root.join(format!("{id}.sidecar.json"))).ok())
+        let sidecar = source.as_ref().and_then(|(root,
+            id)|std::fs::read(root.join(format!("{id}.sidecar.json"))).ok())
             .and_then(|raw|serde_json::from_slice::<Sidecar>(&raw).ok());
         let matched = sidecar.as_ref().and_then(|s| s.lines.iter().position(|l| normalize_ws(&l.text) == normalize_ws(&body.line_text)));
         let (prev, next) = match (sidecar.as_ref(), matched) {
@@ -4630,14 +4649,17 @@ async fn post_review_card(
         };
         let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.instructions.is_none() { &jwt } else { "" } };
         let analyzer = state.analyzer("ja").ok();
-        let audio_path = source.as_ref().map(|(root,id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
-        let args = MineArgs { anki_url: &state.config.anki_url, library_dir: &state.config.library_dir,
+        let audio_path = source.as_ref().map(|(root,
+            id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
+        let args = MineArgs { anki_url: &state.config.anki_url,
+             library_dir: &state.config.library_dir,
             cloud: &cloud, audio_path: &audio_path, episode_id: &body.episode_id, sidecar: sidecar.as_ref(),
             analyzer: analyzer.as_deref(), line_text: &body.line_text, surface: Some(&body.term),
             term: &body.term, reading: None, image_base64: None, deck: "savi" };
         let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
         let prompt_status = if let Some(instructions) = &body.instructions {
-            prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt, instructions);
+            prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt,
+                 instructions);
             if body.enrich {
                 let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
                 prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, &prepared.ai_prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
@@ -4650,7 +4672,10 @@ async fn post_review_card(
             entries: &prepared.entries, kanji: &prepared.kanji, furigana: &prepared.furigana,
             enrichment: prepared.ai_enrichment.as_ref(), image_filename: None, audio_filename: None,
         });
-        let result = serde_json::json!({"html":card.back, "source":"savi", "enriched":prepared.ai_enrichment.is_some(), "media":{},
+        let result = serde_json::json!({"html":card.back,
+             "source":"savi",
+             "enriched":prepared.ai_enrichment.is_some(),
+             "media":{},
             "prompt":prepared.ai_prompt, "promptStatus":prompt_status, "instructions":body.instructions.as_deref().unwrap_or("")});
         if body.instructions.is_some() && body.enrich {
             let path = saved_path.ok_or("Could not identify the signed-in owner")?;
