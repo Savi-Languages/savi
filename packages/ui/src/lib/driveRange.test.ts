@@ -89,12 +89,15 @@ describe("driveAudioHeaders", () => {
     expect(DRIVE_AUDIO_MIME).toBe("audio/mp4");
   });
 
-  it("advertises range support and the full length for a whole-file plan", () => {
-    const headers = driveAudioHeaders({ kind: "full" }, TOTAL);
-    expect(headers["accept-ranges"]).toBe("bytes");
-    expect(headers["content-length"]).toBe("5000");
-    expect(headers["content-range"]).toBeUndefined();
-  });
+  it(
+    "advertises range support and the " + "full length for a whole-file plan",
+    () => {
+      const headers = driveAudioHeaders({ kind: "full" }, TOTAL);
+      expect(headers["accept-ranges"]).toBe("bytes");
+      expect(headers["content-length"]).toBe("5000");
+      expect(headers["content-range"]).toBeUndefined();
+    },
+  );
 
   it("claims neither ranges nor a length when the size is unknown", () => {
     const headers = driveAudioHeaders({ kind: "full" }, null);

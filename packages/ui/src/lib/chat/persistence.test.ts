@@ -74,11 +74,14 @@ describe("toSaveBody", () => {
     expect(body.turnCount).toBe(3);
   });
 
-  it("keeps the glosses, so a resumed scene need not re-gloss (or re-bill)", () => {
-    expect(toSaveBody(scene, glossed, null).transcript.glossed).toEqual(
-      glossed,
-    );
-  });
+  it(
+    "keeps the glosses, " + "so a resumed scene need not re-gloss (or re-bill)",
+    () => {
+      expect(toSaveBody(scene, glossed, null).transcript.glossed).toEqual(
+        glossed,
+      );
+    },
+  );
 });
 
 describe("fromSaveBody", () => {
@@ -369,31 +372,34 @@ describe("a scene that was extended", () => {
 });
 
 describe("where people were", () => {
-  it("rebuilds each character's channel from who actually heard each line", () => {
-    // Before presence, a restored scene handed every character every line.
-    const heardByAgent = {
-      id: "l3",
-      speaker: PLAYER,
-      say: "solo para el agente",
-      did: "",
-      atMs: 30,
-      heardBy: [PLAYER, "agent"],
-    };
-    const part = toTurnBody(
-      { ...scene, present: ["agent"] },
-      3,
-      [heardByAgent],
-      {},
-      null,
-    ).part;
-    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
-    expect(restored.scene.cast.channels.agent.some((l) => l.id === "l3")).toBe(
-      true,
-    );
-    expect(
-      restored.scene.cast.channels.officer.some((l) => l.id === "l3"),
-    ).toBe(false);
-  });
+  it(
+    "rebuilds each character's channel " + "from who actually heard each line",
+    () => {
+      // Before presence, a restored scene handed every character every line.
+      const heardByAgent = {
+        id: "l3",
+        speaker: PLAYER,
+        say: "solo para el agente",
+        did: "",
+        atMs: 30,
+        heardBy: [PLAYER, "agent"],
+      };
+      const part = toTurnBody(
+        { ...scene, present: ["agent"] },
+        3,
+        [heardByAgent],
+        {},
+        null,
+      ).part;
+      const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
+      expect(
+        restored.scene.cast.channels.agent.some((l) => l.id === "l3"),
+      ).toBe(true);
+      expect(
+        restored.scene.cast.channels.officer.some((l) => l.id === "l3"),
+      ).toBe(false);
+    },
+  );
 
   it("reopens with people where they were at the last save", () => {
     const part = toTurnBody(

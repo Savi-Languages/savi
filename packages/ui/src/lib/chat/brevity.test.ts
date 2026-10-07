@@ -18,9 +18,12 @@ describe("sentencesOf", () => {
   it("does not split an ellipsis into three", () => {
     expect(sentencesOf("Bueno... no sé.")).toEqual(["Bueno... no sé."]);
   });
-  it("treats a Spanish opening ¿ as part of its sentence, not a terminator", () => {
-    expect(sentencesOf("¿Tiene equipaje?")).toHaveLength(1);
-  });
+  it(
+    "treats a Spanish opening ¿ as part of its sentence, " + "not a terminator",
+    () => {
+      expect(sentencesOf("¿Tiene equipaje?")).toHaveLength(1);
+    },
+  );
   it("splits Japanese on 。", () => {
     expect(sentencesOf("はい。わかりました。", "ja")).toEqual([
       "はい。",
@@ -107,15 +110,20 @@ describe("truncateAtSentence", () => {
     expect(r.text).not.toMatch(/palab$/);
   });
 
-  it("keeps ONE over-budget sentence whole rather than producing a fragment", () => {
-    // A beat ending "and then the officer—" reads as a bug to the learner and
-    // as an unfinished thought to the next turn's model.
-    const oneLong = `${"palabra ".repeat(80).trim()}.`;
-    const r = truncateAtSentence(oneLong, "es");
-    expect(r.text).toBe(oneLong);
-    // Reported as truncated=false: nothing was dropped, the budget simply lost.
-    expect(r.truncated).toBe(false);
-  });
+  it(
+    "keeps ONE over-budget sentence whole " +
+      "rather than producing a fragment",
+    () => {
+      // A beat ending "and then the officer—" reads as a bug to the learner and
+      // as an unfinished thought to the next turn's model.
+      const oneLong = `${"palabra ".repeat(80).trim()}.`;
+      const r = truncateAtSentence(oneLong, "es");
+      expect(r.text).toBe(oneLong);
+      // Reported as truncated=false: nothing was dropped, the budget simply
+      // lost.
+      expect(r.truncated).toBe(false);
+    },
+  );
 
   it("truncates Japanese on 。", () => {
     const long = `${"あ".repeat(80)}。${"い".repeat(80)}。`;

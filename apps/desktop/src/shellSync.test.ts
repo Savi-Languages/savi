@@ -67,29 +67,32 @@ describe("refreshStaleSession", () => {
 });
 
 describe("staleTokenHandler", () => {
-  it("coalesces repeated stale events while a refresh is in flight", async () => {
-    let finish!: (value: {
-      data: { session: Session | null };
-      error: unknown;
-    }) => void;
-    const refreshSession = vi.fn(
-      () =>
-        new Promise<{ data: { session: Session | null }; error: unknown }>(
-          (resolve) => {
-            finish = resolve;
-          },
-        ),
-    );
-    const push = vi.fn(async () => {});
-    const handle = staleTokenHandler({ auth: { refreshSession } }, push);
+  it(
+    "coalesces repeated stale events " + "while a refresh is in flight",
+    async () => {
+      let finish!: (value: {
+        data: { session: Session | null };
+        error: unknown;
+      }) => void;
+      const refreshSession = vi.fn(
+        () =>
+          new Promise<{ data: { session: Session | null }; error: unknown }>(
+            (resolve) => {
+              finish = resolve;
+            },
+          ),
+      );
+      const push = vi.fn(async () => {});
+      const handle = staleTokenHandler({ auth: { refreshSession } }, push);
 
-    handle();
-    handle();
-    expect(refreshSession).toHaveBeenCalledTimes(1);
+      handle();
+      handle();
+      expect(refreshSession).toHaveBeenCalledTimes(1);
 
-    finish({ data: { session }, error: null });
-    await vi.waitFor(() => expect(push).toHaveBeenCalledWith(session));
-    handle();
-    expect(refreshSession).toHaveBeenCalledTimes(2);
-  });
+      finish({ data: { session }, error: null });
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith(session));
+      handle();
+      expect(refreshSession).toHaveBeenCalledTimes(2);
+    },
+  );
 });

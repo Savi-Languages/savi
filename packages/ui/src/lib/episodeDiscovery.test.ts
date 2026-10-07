@@ -27,39 +27,45 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.request.mockResolvedValue({ added: 0 });
 });
-it("sends the complete track but only actual recorded cue positions", async () => {
-  mocks.sidecar.mockResolvedValue({
-    lines: [
-      { sourceStartMs: 3000, text: "recorded" },
-      { sourceStartMs: 3000 },
-      { startMs: 9000, text: "legacy with no source" },
-    ],
-  });
-  mocks.fetch.mockResolvedValue(
-    new Response("FULL TRACK including unrecorded scenes"),
-  );
-  await discoverEpisode(ep, []);
-  expect(mocks.request).toHaveBeenCalledWith(
-    "/discover",
-    "POST",
-    expect.objectContaining({
-      episodeId: "netflix_1",
-      subtitles: "FULL TRACK including unrecorded scenes",
-      watchedStartsMs: [3000],
-    }),
-  );
-  expect(mocks.fetch.mock.calls[0][0]).toContain("Show%2FEp1/subtitles");
-});
-it("never substitutes a condensed sidecar for a missing full track", async () => {
-  mocks.sidecar.mockResolvedValue({
-    lines: [{ sourceStartMs: 3000, text: "recorded" }],
-  });
-  mocks.fetch.mockResolvedValue(new Response("", { status: 404 }));
-  await expect(discoverEpisode(ep, [])).rejects.toThrow(
-    "Full episode subtitles are unavailable",
-  );
-  expect(mocks.request).not.toHaveBeenCalled();
-});
+it(
+  "sends the complete track but only " + "actual recorded cue positions",
+  async () => {
+    mocks.sidecar.mockResolvedValue({
+      lines: [
+        { sourceStartMs: 3000, text: "recorded" },
+        { sourceStartMs: 3000 },
+        { startMs: 9000, text: "legacy with no source" },
+      ],
+    });
+    mocks.fetch.mockResolvedValue(
+      new Response("FULL TRACK including unrecorded scenes"),
+    );
+    await discoverEpisode(ep, []);
+    expect(mocks.request).toHaveBeenCalledWith(
+      "/discover",
+      "POST",
+      expect.objectContaining({
+        episodeId: "netflix_1",
+        subtitles: "FULL TRACK including unrecorded scenes",
+        watchedStartsMs: [3000],
+      }),
+    );
+    expect(mocks.fetch.mock.calls[0][0]).toContain("Show%2FEp1/subtitles");
+  },
+);
+it(
+  "never substitutes a condensed " + "sidecar for a missing full track",
+  async () => {
+    mocks.sidecar.mockResolvedValue({
+      lines: [{ sourceStartMs: 3000, text: "recorded" }],
+    });
+    mocks.fetch.mockResolvedValue(new Response("", { status: 404 }));
+    await expect(discoverEpisode(ep, [])).rejects.toThrow(
+      "Full episode subtitles are unavailable",
+    );
+    expect(mocks.request).not.toHaveBeenCalled();
+  },
+);
 it("does not upload subtitles with no recorded source timing", async () => {
   mocks.sidecar.mockResolvedValue({ lines: [{ startMs: 0, text: "legacy" }] });
   await expect(discoverEpisode(ep, [])).rejects.toThrow(

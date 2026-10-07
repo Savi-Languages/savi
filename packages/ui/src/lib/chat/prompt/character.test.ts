@@ -92,15 +92,18 @@ describe("buildCharacterPrompt", () => {
     expect(sayField).toContain("Never English");
   });
 
-  it("shows worked examples, including the failures seen in real scenes", () => {
-    const p = prompt();
-    expect(p).toContain("<examples>");
-    // Every wrong example carries its reason. A rejected example with no
-    // explanation teaches the shape without the rule.
-    const wrong = (p.match(/note="WRONG/g) ?? []).length;
-    expect(wrong).toBeGreaterThanOrEqual(3);
-    expect((p.match(/Why this is wrong/g) ?? []).length).toBe(wrong);
-  });
+  it(
+    "shows worked examples, " + "including the failures seen in real scenes",
+    () => {
+      const p = prompt();
+      expect(p).toContain("<examples>");
+      // Every wrong example carries its reason. A rejected example with no
+      // explanation teaches the shape without the rule.
+      const wrong = (p.match(/note="WRONG/g) ?? []).length;
+      expect(wrong).toBeGreaterThanOrEqual(3);
+      expect((p.match(/Why this is wrong/g) ?? []).length).toBe(wrong);
+    },
+  );
 
   it("keeps the examples free of target-language text", () => {
     // The pair of languages varies per learner, so a Spanish example in front
@@ -278,11 +281,14 @@ describe("the cacheable prefix", () => {
     expect(a).toBe(b);
   });
 
-  it("marks the system message as the cache breakpoint, and nothing else", () => {
-    const req = build([], "the player says hola");
-    expect(req.messages[0].cache).toBe(true);
-    expect(req.messages.slice(1).every((m) => !m.cache)).toBe(true);
-  });
+  it(
+    "marks the system message as the cache breakpoint, " + "and nothing else",
+    () => {
+      const req = build([], "the player says hola");
+      expect(req.messages[0].cache).toBe(true);
+      expect(req.messages.slice(1).every((m) => !m.cache)).toBe(true);
+    },
+  );
 });
 
 describe("the focus word", () => {

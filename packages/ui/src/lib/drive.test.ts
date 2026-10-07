@@ -304,18 +304,21 @@ describe("DriveError classification", () => {
     },
   );
 
-  it("a 403 with an unreadable body stays conservative (backs off)", async () => {
-    const { DriveError } = await import("./drive");
-    const res = {
-      status: 403,
-      ok: false,
-      json: async () => {
-        throw new Error("html");
-      },
-    } as unknown as Response;
-    const e = await DriveError.fromResponse(res, "Drive upload");
-    expect(e.rateLimited).toBe(true);
-  });
+  it(
+    "a 403 with an unreadable body " + "stays conservative (backs off)",
+    async () => {
+      const { DriveError } = await import("./drive");
+      const res = {
+        status: 403,
+        ok: false,
+        json: async () => {
+          throw new Error("html");
+        },
+      } as unknown as Response;
+      const e = await DriveError.fromResponse(res, "Drive upload");
+      expect(e.rateLimited).toBe(true);
+    },
+  );
 
   it("429 is always a rate limit; 500 never is", async () => {
     const { DriveError } = await import("./drive");

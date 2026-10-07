@@ -80,21 +80,29 @@ describe("activeKind — the truth table IS the spec", () => {
     expect(activeKind(inputs({ playing: true }), 0, opts)).toBe("watch");
   });
 
-  it("playing + hidden or unfocused → background (audio still reaches them)", () => {
-    expect(activeKind(inputs({ playing: true, visible: false }), 0, opts)).toBe(
-      "listen",
-    );
-    expect(activeKind(inputs({ playing: true, focused: false }), 0, opts)).toBe(
-      "listen",
-    );
-  });
+  it(
+    "playing + hidden or unfocused → " +
+      "background (audio still reaches them)",
+    () => {
+      expect(
+        activeKind(inputs({ playing: true, visible: false }), 0, opts),
+      ).toBe("listen");
+      expect(
+        activeKind(inputs({ playing: true, focused: false }), 0, opts),
+      ).toBe("listen");
+    },
+  );
 
-  it("paused + attended + recently interacted → foreground (studying a line)", () => {
-    const i = inputs({ playing: false, lastInteractionAt: 0 });
-    expect(activeKind(i, 59_000, opts)).toBe("watch");
-    // The idle window is INCLUSIVE at its edge.
-    expect(activeKind(i, 60_000, opts)).toBe("watch");
-  });
+  it(
+    "paused + attended + recently interacted " +
+      "→ foreground (studying a line)",
+    () => {
+      const i = inputs({ playing: false, lastInteractionAt: 0 });
+      expect(activeKind(i, 59_000, opts)).toBe("watch");
+      // The idle window is INCLUSIVE at its edge.
+      expect(activeKind(i, 60_000, opts)).toBe("watch");
+    },
+  );
 
   it("paused + attended + idle → nothing", () => {
     expect(
@@ -145,34 +153,40 @@ describe("activeKind — the truth table IS the spec", () => {
     expect(activeKind(i, 1_000, opts)).toBe("watch");
   });
 
-  it("omitting the media flags preserves the reviewer, which has no media", () => {
-    // `everPlayed` defaults true and `ended` false precisely so a surface with
-    // nothing to play is unaffected — presence IS the activity there.
-    const reviewer = {
-      foregroundKind: "flashcard" as const,
-      backgroundKind: null,
-      idleMs: 60_000,
-    };
-    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe(
-      "flashcard",
-    );
-  });
+  it(
+    "omitting the media flags preserves the reviewer, " + "which has no media",
+    () => {
+      // `everPlayed` defaults true and `ended` false precisely so a surface
+      // with nothing to play is unaffected — presence IS the activity there.
+      const reviewer = {
+        foregroundKind: "flashcard" as const,
+        backgroundKind: null,
+        idleMs: 60_000,
+      };
+      expect(
+        activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer),
+      ).toBe("flashcard");
+    },
+  );
 
-  it("a null backgroundKind means an unattended surface accrues nothing", () => {
-    // The reviewer's configuration: a hidden tab is not reviewing.
-    const reviewer = {
-      foregroundKind: "flashcard" as const,
-      backgroundKind: null,
-      idleMs: 60_000,
-    };
-    expect(
-      activeKind(inputs({ playing: true, visible: false }), 0, reviewer),
-    ).toBeNull();
-    // …but present-and-typing still counts, with playing:false throughout.
-    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe(
-      "flashcard",
-    );
-  });
+  it(
+    "a null backgroundKind means an " + "unattended surface accrues nothing",
+    () => {
+      // The reviewer's configuration: a hidden tab is not reviewing.
+      const reviewer = {
+        foregroundKind: "flashcard" as const,
+        backgroundKind: null,
+        idleMs: 60_000,
+      };
+      expect(
+        activeKind(inputs({ playing: true, visible: false }), 0, reviewer),
+      ).toBeNull();
+      // …but present-and-typing still counts, with playing:false throughout.
+      expect(
+        activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer),
+      ).toBe("flashcard");
+    },
+  );
 });
 
 describe("EngagementClock", () => {
@@ -294,22 +308,26 @@ describe("EngagementClock", () => {
     expect(flushes).toHaveLength(1);
   });
 
-  it("ignores a backward wall clock — credit comes from the monotonic clock", () => {
-    // An NTP correction mid-session moves Date.now() backwards by an hour.
-    // Duration must be unaffected; only the stamps move.
-    const { c, flushes } = clock({ minSessionMs: 1_000 });
-    c.tick(0, WALL0, inputs({ playing: true }));
-    c.tick(1_000, WALL0 - 3_600_000, inputs({ playing: true }));
-    c.tick(2_000, WALL0 - 3_600_000 + 1_000, inputs({ playing: true }));
-    c.flush();
+  it(
+    "ignores a backward wall clock — " +
+      "credit comes from the monotonic clock",
+    () => {
+      // An NTP correction mid-session moves Date.now() backwards by an hour.
+      // Duration must be unaffected; only the stamps move.
+      const { c, flushes } = clock({ minSessionMs: 1_000 });
+      c.tick(0, WALL0, inputs({ playing: true }));
+      c.tick(1_000, WALL0 - 3_600_000, inputs({ playing: true }));
+      c.tick(2_000, WALL0 - 3_600_000 + 1_000, inputs({ playing: true }));
+      c.flush();
 
-    expect(flushes).toHaveLength(1);
-    expect(flushes[0].engagedMs).toBe(2_000);
-    // The span the stamps describe is now nonsense (ended < started), which
-    // is exactly the case savi-core's sanitize() repairs by rebuilding the
-    // span from the credit rather than discarding it.
-    expect(flushes[0].endedAtMs).toBeLessThan(flushes[0].startedAtMs);
-  });
+      expect(flushes).toHaveLength(1);
+      expect(flushes[0].engagedMs).toBe(2_000);
+      // The span the stamps describe is now nonsense (ended < started), which
+      // is exactly the case savi-core's sanitize() repairs by rebuilding the
+      // span from the credit rather than discarding it.
+      expect(flushes[0].endedAtMs).toBeLessThan(flushes[0].startedAtMs);
+    },
+  );
 
   it("tolerates repeated ticks at the same instant", () => {
     // PlayerView ticks from both an interval and timeupdate; the two can land
@@ -321,31 +339,35 @@ describe("EngagementClock", () => {
     expect(c.openMs).toBe(1_000);
   });
 
-  it("never credits more than the wall time that actually elapsed (fuzz)", () => {
-    // The invariant the server also enforces: engagedMs <= the span it covers.
-    const { c, flushes } = clock({ maxSessionMs: 30_000 });
-    const rand = mulberry32(0xbeef);
-    let now = 0;
-    for (let i = 0; i < 200; i++) {
-      const step = Math.floor(rand() * 9_000); // straddles maxTickDeltaMs
-      now += step;
-      c.tick(now, WALL0 + now, {
-        playing: rand() > 0.4,
-        visible: rand() > 0.2,
-        focused: rand() > 0.2,
-        lastInteractionAt: now - Math.floor(rand() * 90_000),
-      });
-    }
-    c.flush();
+  it(
+    "never credits more than the wall " + "time that actually elapsed (fuzz)",
+    () => {
+      // The invariant the server also enforces: engagedMs <= the span it
+      // covers.
+      const { c, flushes } = clock({ maxSessionMs: 30_000 });
+      const rand = mulberry32(0xbeef);
+      let now = 0;
+      for (let i = 0; i < 200; i++) {
+        const step = Math.floor(rand() * 9_000); // straddles maxTickDeltaMs
+        now += step;
+        c.tick(now, WALL0 + now, {
+          playing: rand() > 0.4,
+          visible: rand() > 0.2,
+          focused: rand() > 0.2,
+          lastInteractionAt: now - Math.floor(rand() * 90_000),
+        });
+      }
+      c.flush();
 
-    const total = flushes.reduce((n, f) => n + f.engagedMs, 0);
-    expect(total).toBeLessThanOrEqual(now);
-    for (const f of flushes) {
-      expect(f.engagedMs).toBeGreaterThan(0);
-      expect(f.engagedMs).toBeLessThanOrEqual(f.endedAtMs - f.startedAtMs);
-      expect(f.engagedMs).toBeLessThanOrEqual(30_000);
-    }
-  });
+      const total = flushes.reduce((n, f) => n + f.engagedMs, 0);
+      expect(total).toBeLessThanOrEqual(now);
+      for (const f of flushes) {
+        expect(f.engagedMs).toBeGreaterThan(0);
+        expect(f.engagedMs).toBeLessThanOrEqual(f.endedAtMs - f.startedAtMs);
+        expect(f.engagedMs).toBeLessThanOrEqual(30_000);
+      }
+    },
+  );
 
   it("emits blocks the daemon route will accept unchanged", () => {
     // Guards the seam against savi-core's sanitize(): anything this clock

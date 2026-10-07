@@ -108,22 +108,25 @@ describe("coverage", () => {
     ]);
   });
 
-  it("is exhausted only when there WAS a register and all of it came up", () => {
-    // One of the two reasons the scene re-plans. A scene that never had a
-    // lexicon has nothing to run out of.
-    expect(exhausted(startCoverage(brief))).toBe(false);
-    const all = noteSurfaced(
-      startCoverage(brief),
-      brief.lexicon.map((l) => w(l)),
-      "npc",
-    );
-    expect(exhausted(all)).toBe(true);
-    expect(
-      exhausted(
-        startCoverage({ ...brief, targets: [], beats: [], lexicon: [] }),
-      ),
-    ).toBe(false);
-  });
+  it(
+    "is exhausted only when there WAS " + "a register and all of it came up",
+    () => {
+      // One of the two reasons the scene re-plans. A scene that never had a
+      // lexicon has nothing to run out of.
+      expect(exhausted(startCoverage(brief))).toBe(false);
+      const all = noteSurfaced(
+        startCoverage(brief),
+        brief.lexicon.map((l) => w(l)),
+        "npc",
+      );
+      expect(exhausted(all)).toBe(true);
+      expect(
+        exhausted(
+          startCoverage({ ...brief, targets: [], beats: [], lexicon: [] }),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("offers this beat's own words first, then the rest of the lexicon", () => {
     const cov = startCoverage(brief);

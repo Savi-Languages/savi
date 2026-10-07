@@ -28,25 +28,28 @@ describe("watching review", () => {
       expect(locateReviewAudio(sidecar, 200)).toBeNull();
     },
   );
-  it("keeps later, dismissed and other-language items out of today's queue", () => {
-    const base = {
-      id: "a",
-      lang: "ja",
-      dueAtMs: 0,
-      createdAtMs: 0,
-      dismissed: false,
-    } as WatchReviewItem;
-    expect(
-      dueWatchItems(
-        [
-          base,
-          { ...base, id: "b", dismissed: true },
-          { ...base, id: "c", dueAtMs: 200 },
-          { ...base, id: "d", lang: "es" },
-        ],
-        "ja",
-        100,
-      ).map((i) => i.id),
-    ).toEqual(["a"]);
-  });
+  it(
+    "keeps later, " + "dismissed and other-language items out of today's queue",
+    () => {
+      const base = {
+        id: "a",
+        lang: "ja",
+        dueAtMs: 0,
+        createdAtMs: 0,
+        dismissed: false,
+      } as WatchReviewItem;
+      expect(
+        dueWatchItems(
+          [
+            base,
+            { ...base, id: "b", dismissed: true },
+            { ...base, id: "c", dueAtMs: 200 },
+            { ...base, id: "d", lang: "es" },
+          ],
+          "ja",
+          100,
+        ).map((i) => i.id),
+      ).toEqual(["a"]);
+    },
+  );
 });

@@ -161,25 +161,28 @@ it(
     ).toBeTruthy();
   },
 );
-it("does not advance on failure and reuses the grade action ID on retry", async () => {
-  setup();
-  let attempts = 0;
-  mocks.request.mockImplementation(async (_p = "", method = "GET") => {
-    if (method !== "PUT")
-      return { items: [first, second], savePausedHovers: false };
-    if (++attempts === 1) throw Error("Temporary failure");
-    return { ...first, dueAtMs: Date.now() + 600000 };
-  });
-  await enter();
-  grade();
-  await screen.findByRole("alert");
-  expect(screen.getByText("Item 1 of 2")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
-  await screen.findByRole("heading", { name: "Second moment" });
-  const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
-  expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
-  expect(document.activeElement).toBe(screen.getByRole("article"));
-});
+it(
+  "does not advance on failure and " + "reuses the grade action ID on retry",
+  async () => {
+    setup();
+    let attempts = 0;
+    mocks.request.mockImplementation(async (_p = "", method = "GET") => {
+      if (method !== "PUT")
+        return { items: [first, second], savePausedHovers: false };
+      if (++attempts === 1) throw Error("Temporary failure");
+      return { ...first, dueAtMs: Date.now() + 600000 };
+    });
+    await enter();
+    grade();
+    await screen.findByRole("alert");
+    expect(screen.getByText("Item 1 of 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
+    await screen.findByRole("heading", { name: "Second moment" });
+    const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
+    expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
+    expect(document.activeElement).toBe(screen.getByRole("article"));
+  },
+);
 it("rates a candidate directly without an admission step", async () => {
   const candidate = { ...first, state: "candidate" };
   setup([candidate]);
@@ -202,41 +205,48 @@ it("skips locally without rating the learner", async () => {
   expect(screen.getAllByText(/1 skipped/).length).toBeGreaterThan(0);
   expect(mocks.request.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
 });
-it("keeps the session finite during background additions and removals", async () => {
-  let refresh: (() => void) | undefined;
-  vi.spyOn(window, "setInterval").mockImplementation(((
-    cb: TimerHandler,
-    delay?: number,
-  ) => {
-    if (delay === 15000) refresh = cb as () => void;
-    return 1;
-  }) as typeof window.setInterval);
-  setup([first, other]);
-  await enter();
-  mocks.request.mockResolvedValue({
-    items: [other, second],
-    savePausedHovers: false,
-  });
-  await act(async () => refresh?.());
-  await screen.findByRole("heading", { name: "Episode complete" });
-  expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
-});
-it("includes zero-item recorded episodes and excludes archived review items", async () => {
-  mocks.library.mockResolvedValue({
-    episodes: [
-      { id: "empty", title: "Episode 3", show: "Antihero", lang: "ja" },
-    ],
-    warnings: [],
-  });
-  setup([{ ...first, dismissed: true }, other]);
-  const empty = await screen.findByRole("button", {
-    name: /Antihero.*Episode 3/,
-  });
-  expect((empty as HTMLButtonElement).disabled).toBe(true);
-  expect(empty.textContent).toContain("0 items");
-  expect(screen.queryByRole("button", { name: /Episode 10/ })).toBeNull();
-});
+it(
+  "keeps the session finite during " + "background additions and removals",
+  async () => {
+    let refresh: (() => void) | undefined;
+    vi.spyOn(window, "setInterval").mockImplementation(((
+      cb: TimerHandler,
+      delay?: number,
+    ) => {
+      if (delay === 15000) refresh = cb as () => void;
+      return 1;
+    }) as typeof window.setInterval);
+    setup([first, other]);
+    await enter();
+    mocks.request.mockResolvedValue({
+      items: [other, second],
+      savePausedHovers: false,
+    });
+    await act(async () => refresh?.());
+    await screen.findByRole("heading", { name: "Episode complete" });
+    expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
+  },
+);
+it(
+  "includes zero-item recorded episodes " +
+    "and excludes archived review items",
+  async () => {
+    mocks.library.mockResolvedValue({
+      episodes: [
+        { id: "empty", title: "Episode 3", show: "Antihero", lang: "ja" },
+      ],
+      warnings: [],
+    });
+    setup([{ ...first, dismissed: true }, other]);
+    const empty = await screen.findByRole("button", {
+      name: /Antihero.*Episode 3/,
+    });
+    expect((empty as HTMLButtonElement).disabled).toBe(true);
+    expect(empty.textContent).toContain("0 items");
+    expect(screen.queryByRole("button", { name: /Episode 10/ })).toBeNull();
+  },
+);
 it("cancels pending playback when leaving the episode", async () => {
   let resolve!: (v: unknown) => void;
   const revoke = vi.fn();
@@ -376,66 +386,73 @@ it(
   },
 );
 
-it("S replays current card audio from its start even while playing", async () => {
-  const audios: Array<{ currentTime: number; pause: () => void }> = [];
-  class FakeAudio extends EventTarget {
-    currentTime = 0;
-    constructor() {
-      super();
-      audios.push(this);
+it(
+  "S replays current card audio from " + "its start even while playing",
+  async () => {
+    const audios: Array<{ currentTime: number; pause: () => void }> = [];
+    class FakeAudio extends EventTarget {
+      currentTime = 0;
+      constructor() {
+        super();
+        audios.push(this);
+      }
+      load() {
+        this.dispatchEvent(new Event("loadedmetadata"));
+      }
+      play() {
+        this.dispatchEvent(new Event("playing"));
+        return Promise.resolve();
+      }
+      pause() {
+        this.dispatchEvent(new Event("pause"));
+      }
     }
-    load() {
-      this.dispatchEvent(new Event("loadedmetadata"));
+    vi.stubGlobal("Audio", FakeAudio);
+    mocks.reviewAudio.mockResolvedValue({
+      url: "clip",
+      startMs: 4000,
+      endMs: 6000,
+    });
+    setup([first]);
+    await enter();
+    fireEvent.keyDown(window, { key: "s" });
+    await waitFor(() => expect(audios).toHaveLength(1));
+    expect(audios[0].currentTime).toBe(4);
+    audios[0].currentTime = 5;
+    fireEvent.keyDown(window, { key: "s" });
+    await waitFor(() => expect(audios).toHaveLength(2));
+    expect(audios[1].currentTime).toBe(4);
+    expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
+  },
+);
+it(
+  "ignores S in editors, during composition, " +
+    "repeats and modified shortcuts",
+  async () => {
+    setup([first]);
+    await enter();
+    for (const tag of ["input", "textarea", "select", "div"]) {
+      const editor = document.createElement(tag);
+      if (tag === "div") editor.setAttribute("contenteditable", "true");
+      document.body.append(editor);
+      fireEvent.keyDown(editor, { key: "s" });
+      editor.remove();
     }
-    play() {
-      this.dispatchEvent(new Event("playing"));
-      return Promise.resolve();
-    }
-    pause() {
-      this.dispatchEvent(new Event("pause"));
-    }
-  }
-  vi.stubGlobal("Audio", FakeAudio);
-  mocks.reviewAudio.mockResolvedValue({
-    url: "clip",
-    startMs: 4000,
-    endMs: 6000,
-  });
-  setup([first]);
-  await enter();
-  fireEvent.keyDown(window, { key: "s" });
-  await waitFor(() => expect(audios).toHaveLength(1));
-  expect(audios[0].currentTime).toBe(4);
-  audios[0].currentTime = 5;
-  fireEvent.keyDown(window, { key: "s" });
-  await waitFor(() => expect(audios).toHaveLength(2));
-  expect(audios[1].currentTime).toBe(4);
-  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
-});
-it("ignores S in editors, during composition, repeats and modified shortcuts", async () => {
-  setup([first]);
-  await enter();
-  for (const tag of ["input", "textarea", "select", "div"]) {
-    const editor = document.createElement(tag);
-    if (tag === "div") editor.setAttribute("contenteditable", "true");
-    document.body.append(editor);
-    fireEvent.keyDown(editor, { key: "s" });
-    editor.remove();
-  }
-  for (const options of [
-    { ctrlKey: true },
-    { metaKey: true },
-    { altKey: true },
-    { repeat: true },
-    { isComposing: true },
-  ])
-    fireEvent.keyDown(window, { key: "s", ...options });
-  expect(mocks.reviewAudio).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
-  fireEvent.keyDown(window, { key: "s" });
-  expect(mocks.reviewAudio).not.toHaveBeenCalled();
-});
+    for (const options of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { repeat: true },
+      { isComposing: true },
+    ])
+      fireEvent.keyDown(window, { key: "s", ...options });
+    expect(mocks.reviewAudio).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+    fireEvent.keyDown(window, { key: "s" });
+    expect(mocks.reviewAudio).not.toHaveBeenCalled();
+  },
+);
 
 it(
   "keeps a remembered card out after leaving, syncing and remounting until " +
@@ -496,37 +513,40 @@ it("excludes future scheduled cards but includes new candidates", async () => {
   expect(screen.getByText("Item 1 of 1")).toBeTruthy();
 });
 
-it("does not let an older background refresh overwrite a saved rating", async () => {
-  let refresh: (() => void) | undefined;
-  vi.spyOn(window, "setInterval").mockImplementation(((
-    cb: TimerHandler,
-    delay?: number,
-  ) => {
-    if (delay === 15000) refresh = cb as () => void;
-    return 1;
-  }) as typeof window.setInterval);
-  setup([first]);
-  await enter();
-  let resolve!: (v: unknown) => void;
-  mocks.request.mockImplementation(async (_path = "", method = "GET") =>
-    method === "PUT"
-      ? { ...first, dueAtMs: Date.now() + 86400000 }
-      : new Promise((r) => {
-          resolve = r;
-        }),
-  );
-  act(() => refresh?.());
-  grade();
-  await screen.findByRole("heading", { name: "Episode complete" });
-  await act(async () => resolve({ items: [first], savePausedHovers: false }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Choose another episode" }),
-  );
-  expect(
-    (
-      screen.getByRole("button", {
-        name: /Review Trillion Game.*Episode 10/,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-});
+it(
+  "does not let an older background " + "refresh overwrite a saved rating",
+  async () => {
+    let refresh: (() => void) | undefined;
+    vi.spyOn(window, "setInterval").mockImplementation(((
+      cb: TimerHandler,
+      delay?: number,
+    ) => {
+      if (delay === 15000) refresh = cb as () => void;
+      return 1;
+    }) as typeof window.setInterval);
+    setup([first]);
+    await enter();
+    let resolve!: (v: unknown) => void;
+    mocks.request.mockImplementation(async (_path = "", method = "GET") =>
+      method === "PUT"
+        ? { ...first, dueAtMs: Date.now() + 86400000 }
+        : new Promise((r) => {
+            resolve = r;
+          }),
+    );
+    act(() => refresh?.());
+    grade();
+    await screen.findByRole("heading", { name: "Episode complete" });
+    await act(async () => resolve({ items: [first], savePausedHovers: false }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose another episode" }),
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: /Review Trillion Game.*Episode 10/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  },
+);

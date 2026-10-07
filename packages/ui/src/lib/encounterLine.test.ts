@@ -109,35 +109,38 @@ describe("resolveEncounterLine", () => {
     ).toBeNull();
   });
 
-  it("resolves a `watch:` ref by capture id and original media time", async () => {
-    vi.mocked(resolveSidecar).mockReset();
-    vi.mocked(resolveSidecar).mockResolvedValue(
-      sidecar([
-        { index: 0, text: "Primera línea.", sourceStartMs: 1000 },
-        { index: 9, text: "No es mía.", sourceStartMs: 412000 },
-      ]),
-    );
-    // Watching names the PLATFORM id and a media time; the library episode is
-    // keyed by capture id and keeps `sourceStartMs` through the condense.
-    const ep = {
-      ...episode("Show/Ep"),
-      captureId: "netflix_80220493",
-    } as LibraryEpisode;
-    const cache = new SidecarCache([ep]);
-    const clip = await resolveEncounterLine(
-      "watch:netflix:80220493:412000",
-      cache,
-    );
-    expect(clip?.text).toBe("No es mía.");
-    // The timings and episode come back too, so the caller can play the REAL
-    // audio for the line instead of synthesising it.
-    expect(clip?.startMs).toBe(0);
-    expect(clip?.episode.id).toBe("Show/Ep");
-    // A line cut by the condense simply has no text to show.
-    expect(
-      await resolveEncounterLine("watch:netflix:80220493:999", cache),
-    ).toBeNull();
-  });
+  it(
+    "resolves a `watch:` ref by capture " + "id and original media time",
+    async () => {
+      vi.mocked(resolveSidecar).mockReset();
+      vi.mocked(resolveSidecar).mockResolvedValue(
+        sidecar([
+          { index: 0, text: "Primera línea.", sourceStartMs: 1000 },
+          { index: 9, text: "No es mía.", sourceStartMs: 412000 },
+        ]),
+      );
+      // Watching names the PLATFORM id and a media time; the library episode is
+      // keyed by capture id and keeps `sourceStartMs` through the condense.
+      const ep = {
+        ...episode("Show/Ep"),
+        captureId: "netflix_80220493",
+      } as LibraryEpisode;
+      const cache = new SidecarCache([ep]);
+      const clip = await resolveEncounterLine(
+        "watch:netflix:80220493:412000",
+        cache,
+      );
+      expect(clip?.text).toBe("No es mía.");
+      // The timings and episode come back too, so the caller can play the REAL
+      // audio for the line instead of synthesising it.
+      expect(clip?.startMs).toBe(0);
+      expect(clip?.episode.id).toBe("Show/Ep");
+      // A line cut by the condense simply has no text to show.
+      expect(
+        await resolveEncounterLine("watch:netflix:80220493:999", cache),
+      ).toBeNull();
+    },
+  );
 
   it("fetches each episode's sidecar once, including failures", async () => {
     vi.mocked(resolveSidecar).mockReset();

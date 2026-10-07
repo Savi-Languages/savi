@@ -63,11 +63,15 @@ describe("histogramAxis", () => {
       endRank: (i + 1) * 1000,
     }));
 
-  it("spans the full rank range and ticks every bin edge when there are few", () => {
-    const { domain, ticks } = histogramAxis(bins(4));
-    expect(domain).toEqual([0, 4000]);
-    expect(ticks).toEqual([0, 1000, 2000, 3000, 4000]);
-  });
+  it(
+    "spans the full rank range and ticks " +
+      "every bin edge when there are few",
+    () => {
+      const { domain, ticks } = histogramAxis(bins(4));
+      expect(domain).toEqual([0, 4000]);
+      expect(ticks).toEqual([0, 1000, 2000, 3000, 4000]);
+    },
+  );
 
   // Ticks are EDGES, not bar centres — that is what makes it read as a
   // continuous axis rather than four labelled columns.

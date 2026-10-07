@@ -20,18 +20,21 @@ beforeEach(() => {
 afterEach(() => unsubscribe());
 
 describe("fault", () => {
-  it("carries the component, the code, a descriptor, and the full detail", () => {
-    const f = fault({
-      component: "chat.planner",
-      code: "brief_unparsable",
-      detail: "second attempt returned: ```json\n{oh no",
-    });
-    expect(f).toBeInstanceOf(Error);
-    expect(f.component).toBe("chat.planner");
-    expect(f.code).toBe("brief_unparsable");
-    expect(f.summary).toBe(FAULT_SUMMARIES.brief_unparsable);
-    expect(f.detail).toContain("oh no");
-  });
+  it(
+    "carries the component, the code, " + "a descriptor, and the full detail",
+    () => {
+      const f = fault({
+        component: "chat.planner",
+        code: "brief_unparsable",
+        detail: "second attempt returned: ```json\n{oh no",
+      });
+      expect(f).toBeInstanceOf(Error);
+      expect(f.component).toBe("chat.planner");
+      expect(f.code).toBe("brief_unparsable");
+      expect(f.summary).toBe(FAULT_SUMMARIES.brief_unparsable);
+      expect(f.detail).toContain("oh no");
+    },
+  );
 
   it(
     "derives the descriptor from the code — a caller cannot supply free " +
@@ -50,10 +53,13 @@ describe("fault", () => {
     },
   );
 
-  it("falls back to the code itself when the code is not in the dictionary", () => {
-    const f = fault({ component: "x", code: "something_new" });
-    expect(f.summary).toBe("something_new");
-  });
+  it(
+    "falls back to the code itself when " + "the code is not in the dictionary",
+    () => {
+      const f = fault({ component: "x", code: "something_new" });
+      expect(f.summary).toBe("something_new");
+    },
+  );
 
   it("reads as one line, component first, for a log or a toast", () => {
     const f = fault({ component: "chat.planner", code: "brief_unparsable" });

@@ -64,19 +64,22 @@ describe("cast", () => {
     expect(transcriptFor(cast, PLAYER)).toHaveLength(1);
   });
 
-  it("delivers a private line to its speaker even if they were not listed", () => {
-    // A character who cannot remember what they just said is a worse bug than
-    // one extra recipient.
-    let cast = createCast([persona("maria"), persona("officer")]);
-    cast = appendToChannel(
-      cast,
-      { kind: "private", participants: ["officer"] },
-      line("maria", "shh"),
-    );
-    expect(transcriptFor(cast, "maria")).toHaveLength(1);
-    expect(transcriptFor(cast, "officer")).toHaveLength(1);
-    expect(transcriptFor(cast, PLAYER)).toHaveLength(0);
-  });
+  it(
+    "delivers a private line to its " + "speaker even if they were not listed",
+    () => {
+      // A character who cannot remember what they just said is a worse bug than
+      // one extra recipient.
+      let cast = createCast([persona("maria"), persona("officer")]);
+      cast = appendToChannel(
+        cast,
+        { kind: "private", participants: ["officer"] },
+        line("maria", "shh"),
+      );
+      expect(transcriptFor(cast, "maria")).toHaveLength(1);
+      expect(transcriptFor(cast, "officer")).toHaveLength(1);
+      expect(transcriptFor(cast, PLAYER)).toHaveLength(0);
+    },
+  );
 
   it("ignores participants who are not in the scene", () => {
     let cast = createCast([persona("maria")]);

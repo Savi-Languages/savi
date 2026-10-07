@@ -320,17 +320,20 @@ describe("driveSyncCycle upload", () => {
     },
   );
 
-  it("NEVER deletes on a checksum mismatch, and trashes the bad new file", async () => {
-    const drive = new FakeDrive({ corrupt: true });
-    const { fetchFn, calls } = daemonFetch({});
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "NEVER deletes on a checksum mismatch, " + "and trashes the bad new file",
+    async () => {
+      const drive = new FakeDrive({ corrupt: true });
+      const { fetchFn, calls } = daemonFetch({});
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(r.deleted).toBe(0);
-    expect(r.failed).toBe(1);
-    // the corrupt upload was trashed
-    expect(drive.trashed.length).toBeGreaterThan(0);
-    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-  });
+      expect(r.deleted).toBe(0);
+      expect(r.failed).toBe(1);
+      // the corrupt upload was trashed
+      expect(drive.trashed.length).toBeGreaterThan(0);
+      expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    },
+  );
 
   it(
     "skips files already in Drive with a matching md5 but still deletes " +
@@ -384,32 +387,38 @@ describe("driveSyncCycle upload", () => {
 });
 
 describe("driveSyncCycle skip rules", () => {
-  it("skips an episode with an active capture (counts it as waiting)", async () => {
-    const drive = new FakeDrive();
-    const { fetchFn } = daemonFetch({
-      manifests: { "Show/Ep1": manifest({ capturing: true }) },
-    });
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
-    expect(r.uploaded).toBe(0);
-    expect(r.waiting).toBe(1);
-    expect(drive.created).toHaveLength(0);
-  });
+  it(
+    "skips an episode with an active " + "capture (counts it as waiting)",
+    async () => {
+      const drive = new FakeDrive();
+      const { fetchFn } = daemonFetch({
+        manifests: { "Show/Ep1": manifest({ capturing: true }) },
+      });
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
+      expect(r.uploaded).toBe(0);
+      expect(r.waiting).toBe(1);
+      expect(drive.created).toHaveLength(0);
+    },
+  );
 
-  it("defers the verified-delete while the player has the episode open", async () => {
-    // Reclaiming under an open player leaves it staring at daemon 404s
-    // ("0 lines · 0:00", play errors). Uploads still run — only the
-    // destructive step waits for the user to navigate away.
-    const drive = new FakeDrive();
-    const { fetchFn, calls } = daemonFetch({});
-    const r = await driveSyncCycle(
-      deps({ drive, fetchFn, openEpisodes: () => ["Show/Ep1"] }),
-    );
-    expect(r.uploaded).toBe(4);
-    expect(r.deleted).toBe(0);
-    expect(r.keptLocal).toBe(1);
-    expect(r.failed).toBe(0);
-    expect(calls.find((c) => c.method === "DELETE")).toBeUndefined();
-  });
+  it(
+    "defers the verified-delete while " + "the player has the episode open",
+    async () => {
+      // Reclaiming under an open player leaves it staring at daemon 404s
+      // ("0 lines · 0:00", play errors). Uploads still run — only the
+      // destructive step waits for the user to navigate away.
+      const drive = new FakeDrive();
+      const { fetchFn, calls } = daemonFetch({});
+      const r = await driveSyncCycle(
+        deps({ drive, fetchFn, openEpisodes: () => ["Show/Ep1"] }),
+      );
+      expect(r.uploaded).toBe(4);
+      expect(r.deleted).toBe(0);
+      expect(r.keptLocal).toBe(1);
+      expect(r.failed).toBe(0);
+      expect(calls.find((c) => c.method === "DELETE")).toBeUndefined();
+    },
+  );
 
   it("deletes as usual when the open episode is a different one", async () => {
     const drive = new FakeDrive();
@@ -421,19 +430,22 @@ describe("driveSyncCycle skip rules", () => {
     expect(r.keptLocal).toBe(0);
   });
 
-  it("syncs a just-finished episode immediately — no quiescence window", async () => {
-    // Merge-back made early sync safe: a re-capture pulls the cloud copy back
-    // in, so waiting 10 minutes buys nothing anymore.
-    const now = 1_000_000_000;
-    const drive = new FakeDrive();
-    const { fetchFn } = daemonFetch({
-      manifests: { "Show/Ep1": manifest({ lastTakeAtMs: now - 5_000 }) },
-    });
-    const r = await driveSyncCycle(deps({ drive, fetchFn, now: () => now }));
-    expect(r.uploaded).toBe(4);
-    expect(r.deleted).toBe(1);
-    expect(r.waiting).toBe(0);
-  });
+  it(
+    "syncs a just-finished episode " + "immediately — no quiescence window",
+    async () => {
+      // Merge-back made early sync safe: a re-capture pulls the cloud copy back
+      // in, so waiting 10 minutes buys nothing anymore.
+      const now = 1_000_000_000;
+      const drive = new FakeDrive();
+      const { fetchFn } = daemonFetch({
+        manifests: { "Show/Ep1": manifest({ lastTakeAtMs: now - 5_000 }) },
+      });
+      const r = await driveSyncCycle(deps({ drive, fetchFn, now: () => now }));
+      expect(r.uploaded).toBe(4);
+      expect(r.deleted).toBe(1);
+      expect(r.waiting).toBe(0);
+    },
+  );
 
   it("skips an episode missing audio or sidecar", async () => {
     const drive = new FakeDrive();
@@ -542,79 +554,91 @@ describe("driveSyncCycle merge-back", () => {
       ),
     });
 
-  it("does NOT re-import our own stale upload as a duplicate take", async () => {
-    // The regression: a differing audio md5 means "cloud ≠ local", which is
-    // ALSO true the moment we capture another take — our own upload goes stale
-    // instantly. Importing on md5 alone added a redundant take every cycle, and
-    // it compounded: each import changed the deliverable, so the next cycle
-    // differed again. Real episodes reached eight and ten takes.
-    const local = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
-    const cloud = sidecarOf([span(0, 1_122_000)]); // a subset — adds nothing
-    const drive = new FakeDrive({
-      list: cloudFiles(),
-      media: { ...media, "cloud-sidecar": cloud },
-    });
-    const { fetchFn, importBodies } = daemonFetch({
-      localSidecarJson: local,
-      manifests: { "Show/Ep1": manifestWithSidecar(local) },
-    });
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "does NOT re-import our own stale " + "upload as a duplicate take",
+    async () => {
+      // The regression: a differing audio md5 means "cloud ≠ local", which is
+      // ALSO true the moment we capture another take — our own upload goes
+      // stale instantly. Importing on md5 alone added a redundant take every
+      // cycle, and it compounded: each import changed the deliverable, so the
+      // next cycle differed again. Real episodes reached eight and ten takes.
+      const local = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
+      const cloud = sidecarOf([span(0, 1_122_000)]); // a subset — adds nothing
+      const drive = new FakeDrive({
+        list: cloudFiles(),
+        media: { ...media, "cloud-sidecar": cloud },
+      });
+      const { fetchFn, importBodies } = daemonFetch({
+        localSidecarJson: local,
+        manifests: { "Show/Ep1": manifestWithSidecar(local) },
+      });
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(importBodies).toHaveLength(0);
-    // Decided from the sidecar alone — the episode-sized audio was never
-    // pulled.
-    expect(drive.fetched).toContain("cloud-sidecar");
-    expect(drive.fetched).not.toContain("cloud-audio");
-    // The richer local build still replaces the stale cloud copy.
-    expect(drive.updated).toContain("cloud-audio");
-    expect(r.deleted).toBe(1);
-  });
+      expect(importBodies).toHaveLength(0);
+      // Decided from the sidecar alone — the episode-sized audio was never
+      // pulled.
+      expect(drive.fetched).toContain("cloud-sidecar");
+      expect(drive.fetched).not.toContain("cloud-audio");
+      // The richer local build still replaces the stale cloud copy.
+      expect(drive.updated).toContain("cloud-audio");
+      expect(r.deleted).toBe(1);
+    },
+  );
 
-  it("still imports when the cloud genuinely holds minutes we lack", async () => {
-    const local = sidecarOf([span(0, 1_122_000)]);
-    const cloud = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
-    const drive = new FakeDrive({
-      list: cloudFiles(),
-      media: { ...media, "cloud-sidecar": cloud },
-    });
-    const { fetchFn, importBodies } = daemonFetch({
-      localSidecarJson: local,
-      manifests: { "Show/Ep1": manifestWithSidecar(local) },
-    });
-    await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "still imports when the cloud " + "genuinely holds minutes we lack",
+    async () => {
+      const local = sidecarOf([span(0, 1_122_000)]);
+      const cloud = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
+      const drive = new FakeDrive({
+        list: cloudFiles(),
+        media: { ...media, "cloud-sidecar": cloud },
+      });
+      const { fetchFn, importBodies } = daemonFetch({
+        localSidecarJson: local,
+        manifests: { "Show/Ep1": manifestWithSidecar(local) },
+      });
+      await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(importBodies).toHaveLength(1);
-    expect(importBodies[0]).toMatchObject({
-      sourceMd5: "cloud-md5",
-      sidecarJson: cloud,
-    });
-    expect(drive.fetched).toContain("cloud-audio");
-  });
+      expect(importBodies).toHaveLength(1);
+      expect(importBodies[0]).toMatchObject({
+        sourceMd5: "cloud-md5",
+        sidecarJson: cloud,
+      });
+      expect(drive.fetched).toContain("cloud-audio");
+    },
+  );
 
-  it("imports when the local sidecar can't be read, rather than guessing", async () => {
-    // Unreadable local coverage must never silently drop cloud audio.
-    const cloud = sidecarOf([span(0, 1_122_000)]);
-    const drive = new FakeDrive({
-      list: cloudFiles(),
-      media: { ...media, "cloud-sidecar": cloud },
-    });
-    // /sidecar → non-JSON bytes
-    const { fetchFn, importBodies } = daemonFetch({});
-    await driveSyncCycle(deps({ drive, fetchFn }));
-    expect(importBodies).toHaveLength(1);
-  });
+  it(
+    "imports when the local sidecar can't be read, " + "rather than guessing",
+    async () => {
+      // Unreadable local coverage must never silently drop cloud audio.
+      const cloud = sidecarOf([span(0, 1_122_000)]);
+      const drive = new FakeDrive({
+        list: cloudFiles(),
+        media: { ...media, "cloud-sidecar": cloud },
+      });
+      // /sidecar → non-JSON bytes
+      const { fetchFn, importBodies } = daemonFetch({});
+      await driveSyncCycle(deps({ drive, fetchFn }));
+      expect(importBodies).toHaveLength(1);
+    },
+  );
 
-  it("skips the merge when the cloud has no sidecar to reconstruct from", async () => {
-    // Audio-only cloud entry (mid-upload leftovers) → nothing to import;
-    // normal update-in-place proceeds.
-    const audioOnly = [cloudFiles()[0]];
-    const drive = new FakeDrive({ list: audioOnly, media });
-    const { fetchFn, importBodies } = daemonFetch({});
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
-    expect(importBodies).toHaveLength(0);
-    expect(drive.updated).toContain("cloud-audio");
-    expect(r.deleted).toBe(1);
-  });
+  it(
+    "skips the merge when the cloud has " + "no sidecar to reconstruct from",
+    async () => {
+      // Audio-only cloud entry (mid-upload leftovers) → nothing to import;
+      // normal update-in-place proceeds.
+      const audioOnly = [cloudFiles()[0]];
+      const drive = new FakeDrive({ list: audioOnly, media });
+      const { fetchFn, importBodies } = daemonFetch({});
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
+      expect(importBodies).toHaveLength(0);
+      expect(drive.updated).toContain("cloud-audio");
+      expect(r.deleted).toBe(1);
+    },
+  );
 });
 
 describe("driveSyncCycle show identity", () => {
@@ -637,32 +661,36 @@ describe("driveSyncCycle show identity", () => {
     expect(audio.props.saviShowId).toBe("netflix:80209013");
   });
 
-  it("backfills show identity onto already-synced files without re-uploading", async () => {
-    const existing: DriveFile[] = KINDS.map((kind) => ({
-      id: `remote-${kind}`,
-      name: kind,
-      md5Checksum: md5For(kind),
-      createdTime: "2026-01-01T00:00:00Z",
-      // Uploaded before the show identity existed (or under the old name).
-      appProperties: {
-        saviV: "1",
-        saviType: kind,
-        saviCaptureId: "netflix_81",
-      },
-    }));
-    const drive = new FakeDrive({ list: existing });
-    const { fetchFn } = daemonFetch({ episodes: [showEpisode] });
-    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+  it(
+    "backfills show identity onto " +
+      "already-synced files without re-uploading",
+    async () => {
+      const existing: DriveFile[] = KINDS.map((kind) => ({
+        id: `remote-${kind}`,
+        name: kind,
+        md5Checksum: md5For(kind),
+        createdTime: "2026-01-01T00:00:00Z",
+        // Uploaded before the show identity existed (or under the old name).
+        appProperties: {
+          saviV: "1",
+          saviType: kind,
+          saviCaptureId: "netflix_81",
+        },
+      }));
+      const drive = new FakeDrive({ list: existing });
+      const { fetchFn } = daemonFetch({ episodes: [showEpisode] });
+      const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
-    expect(r.uploaded).toBe(0);
-    expect(drive.created).toHaveLength(0);
-    const audioPatch = drive.metadataUpdates.find(
-      (u) => u.id === "remote-audio",
-    );
-    expect(audioPatch?.props?.saviShowId).toBe("netflix:80209013");
-    expect(audioPatch?.props?.saviShow).toBe("Go! Vive a tu Manera");
-    expect(r.deleted).toBe(1);
-  });
+      expect(r.uploaded).toBe(0);
+      expect(drive.created).toHaveLength(0);
+      const audioPatch = drive.metadataUpdates.find(
+        (u) => u.id === "remote-audio",
+      );
+      expect(audioPatch?.props?.saviShowId).toBe("netflix:80209013");
+      expect(audioPatch?.props?.saviShow).toBe("Go! Vive a tu Manera");
+      expect(r.deleted).toBe(1);
+    },
+  );
 });
 
 describe("driveSyncCycle backoff", () => {
@@ -678,17 +706,21 @@ describe("driveSyncCycle backoff", () => {
 describe("coverageAddedMs", () => {
   const s = (a: number, b: number) => ({ sourceStartMs: a, sourceEndMs: b });
 
-  it("is zero when the incoming spans add nothing — the duplicate-take case", () => {
-    // Our own last upload: a subset of what we now hold locally.
-    expect(
-      coverageAddedMs(
-        [s(0, 1_000_000)],
-        [s(0, 1_000_000), s(2_000_000, 2_500_000)],
-      ),
-    ).toBe(0);
-    expect(coverageAddedMs([s(100, 900)], [s(0, 1_000)])).toBe(0);
-    expect(coverageAddedMs([], [s(0, 1_000)])).toBe(0);
-  });
+  it(
+    "is zero when the incoming spans add " +
+      "nothing — the duplicate-take case",
+    () => {
+      // Our own last upload: a subset of what we now hold locally.
+      expect(
+        coverageAddedMs(
+          [s(0, 1_000_000)],
+          [s(0, 1_000_000), s(2_000_000, 2_500_000)],
+        ),
+      ).toBe(0);
+      expect(coverageAddedMs([s(100, 900)], [s(0, 1_000)])).toBe(0);
+      expect(coverageAddedMs([], [s(0, 1_000)])).toBe(0);
+    },
+  );
 
   it("counts only the part that is genuinely new", () => {
     expect(coverageAddedMs([s(0, 2_000)], [s(0, 1_000)])).toBe(1_000);
@@ -815,15 +847,18 @@ describe("appProperties byte fitting", () => {
     },
   );
 
-  it("carries full long identities losslessly outside fitted properties", async () => {
-    const { identityDescription } = await import("./driveSync");
-    const captureId = `capture:${"長".repeat(100)}`;
-    const episodeId = `番組/${"話".repeat(100)}`;
-    expect(JSON.parse(identityDescription(captureId, episodeId))).toEqual({
-      saviCaptureId: captureId,
-      saviEpisodeId: episodeId,
-    });
-  });
+  it(
+    "carries full long identities " + "losslessly outside fitted properties",
+    async () => {
+      const { identityDescription } = await import("./driveSync");
+      const captureId = `capture:${"長".repeat(100)}`;
+      const episodeId = `番組/${"話".repeat(100)}`;
+      expect(JSON.parse(identityDescription(captureId, episodeId))).toEqual({
+        saviCaptureId: captureId,
+        saviEpisodeId: episodeId,
+      });
+    },
+  );
 
   it("never cuts a character in half", async () => {
     const { fitProp } = await import("./driveSync");

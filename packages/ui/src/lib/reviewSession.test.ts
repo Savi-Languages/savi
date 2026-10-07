@@ -95,20 +95,23 @@ describe("session flow", () => {
 });
 
 describe("keyAction", () => {
-  it("maps Space/Enter to flip when unflipped, 1-4 to rate when flipped", () => {
-    const unflipped = startSession([multi]);
-    expect(keyAction(unflipped, " ")).toEqual({ type: "flip" });
-    expect(keyAction(unflipped, "Enter")).toEqual({ type: "flip" });
-    // grades need the answer visible
-    expect(keyAction(unflipped, "3")).toBeNull();
+  it(
+    "maps Space/Enter to flip when unflipped, " + "1-4 to rate when flipped",
+    () => {
+      const unflipped = startSession([multi]);
+      expect(keyAction(unflipped, " ")).toEqual({ type: "flip" });
+      expect(keyAction(unflipped, "Enter")).toEqual({ type: "flip" });
+      // grades need the answer visible
+      expect(keyAction(unflipped, "3")).toBeNull();
 
-    const flipped = flip(unflipped);
-    expect(keyAction(flipped, "1")).toEqual({ type: "rate", rating: 1 });
-    expect(keyAction(flipped, "4")).toEqual({ type: "rate", rating: 4 });
-    // Space on a flipped card = Good (fast path).
-    expect(keyAction(flipped, " ")).toEqual({ type: "rate", rating: 3 });
-    expect(keyAction(flipped, "x")).toBeNull();
-  });
+      const flipped = flip(unflipped);
+      expect(keyAction(flipped, "1")).toEqual({ type: "rate", rating: 1 });
+      expect(keyAction(flipped, "4")).toEqual({ type: "rate", rating: 4 });
+      // Space on a flipped card = Good (fast path).
+      expect(keyAction(flipped, " ")).toEqual({ type: "rate", rating: 3 });
+      expect(keyAction(flipped, "x")).toBeNull();
+    },
+  );
 
   it("returns null when the session is over", () => {
     const done = rate(flip(startSession([single])), 3).state;
@@ -130,20 +133,24 @@ describe("summarize", () => {
 });
 
 describe("selection provenance (SV-23)", () => {
-  it("carries a card's exploration flag onto the rating and into the payload", () => {
-    // The whole point of the exploration slice is that the resulting ratings
-    // are IDENTIFIABLE later. If the flag is dropped anywhere along
-    // card -> rating -> payload, the unbiased subsample is unrecoverable and
-    // the feature silently does nothing.
-    const explored: ReviewCard = { ...single, exploration: true };
-    let s = startSession([explored]);
-    s = flip(s);
-    const { rated } = rate(s, 4);
-    expect(rated?.selection).toBe("exploration");
+  it(
+    "carries a card's exploration flag " +
+      "onto the rating and into the payload",
+    () => {
+      // The whole point of the exploration slice is that the resulting ratings
+      // are IDENTIFIABLE later. If the flag is dropped anywhere along
+      // card -> rating -> payload, the unbiased subsample is unrecoverable and
+      // the feature silently does nothing.
+      const explored: ReviewCard = { ...single, exploration: true };
+      let s = startSession([explored]);
+      s = flip(s);
+      const { rated } = rate(s, 4);
+      expect(rated?.selection).toBe("exploration");
 
-    const payload = buildRatePayload(rated!, "es", 1234, "rid", "eid");
-    expect(payload.review.selection).toBe("exploration");
-  });
+      const payload = buildRatePayload(rated!, "es", 1234, "rid", "eid");
+      expect(payload.review.selection).toBe("exploration");
+    },
+  );
 
   it("defaults to urgency when the server sends no flag", () => {
     // An older cloud omits `exploration`. That must read as urgency-selected —
@@ -235,17 +242,21 @@ describe("undo", () => {
     expect(state.slot).toBe(0);
   });
 
-  it("steps back across a card boundary into the previous card's LAST sense", () => {
-    let s = flip(startSession([multi, single]));
-    s = rate(s, 3).state; // carry
-    s = rate(s, 3).state; // wear → advances to card 2
-    expect(s.pos).toBe(1);
+  it(
+    "steps back across a card boundary " +
+      "into the previous card's LAST sense",
+    () => {
+      let s = flip(startSession([multi, single]));
+      s = rate(s, 3).state; // carry
+      s = rate(s, 3).state; // wear → advances to card 2
+      expect(s.pos).toBe(1);
 
-    const { state } = undo(s);
-    expect(state.pos).toBe(0);
-    // The second sense of llevar, not the first.
-    expect(state.slot).toBe(1);
-  });
+      const { state } = undo(s);
+      expect(state.pos).toBe(0);
+      // The second sense of llevar, not the first.
+      expect(state.slot).toBe(1);
+    },
+  );
 
   it("is a no-op with nothing rated yet", () => {
     const s = startSession([single]);

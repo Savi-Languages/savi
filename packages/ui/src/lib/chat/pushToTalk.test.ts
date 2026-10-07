@@ -54,17 +54,20 @@ describe("createPushToTalk", () => {
     expect(ptt.held()).toBe(false);
   });
 
-  it("is idempotent on release, because mouseup and mouseleave both fire", async () => {
-    const ptt = createPushToTalk();
-    const { rec, stop } = fakeRecording();
-    ptt.press(async () => rec);
-    await opened();
-    expect((await ptt.release()).kind).toBe("clip");
-    // IDLE, not "too short". Folding these together made every successful
-    // recording end with "Didn't catch that" as the pointer left the button.
-    expect(await ptt.release()).toEqual({ kind: "idle" });
-    expect(stop).toHaveBeenCalledOnce();
-  });
+  it(
+    "is idempotent on release, " + "because mouseup and mouseleave both fire",
+    async () => {
+      const ptt = createPushToTalk();
+      const { rec, stop } = fakeRecording();
+      ptt.press(async () => rec);
+      await opened();
+      expect((await ptt.release()).kind).toBe("clip");
+      // IDLE, not "too short". Folding these together made every successful
+      // recording end with "Didn't catch that" as the pointer left the button.
+      expect(await ptt.release()).toEqual({ kind: "idle" });
+      expect(stop).toHaveBeenCalledOnce();
+    },
+  );
 
   it("ignores a second press while one is held", async () => {
     const ptt = createPushToTalk();

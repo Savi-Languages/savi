@@ -90,12 +90,15 @@ describe("aiProviders", () => {
 });
 
 describe("modelChoices for the learning chain", () => {
-  it("leads with the strong default, and still offers the everyday list", () => {
-    const anthropic = AI_PROVIDERS.find((p) => p.id === "anthropic")!;
-    const out = modelChoices(anthropic, undefined, "learning");
-    expect(out[0]).toBe("claude-opus-5");
-    expect(out).toContain(anthropic.defaultModel);
-  });
+  it(
+    "leads with the strong default, " + "and still offers the everyday list",
+    () => {
+      const anthropic = AI_PROVIDERS.find((p) => p.id === "anthropic")!;
+      const out = modelChoices(anthropic, undefined, "learning");
+      expect(out[0]).toBe("claude-opus-5");
+      expect(out).toContain(anthropic.defaultModel);
+    },
+  );
   it("only the strong chain's providers have a learning default", () => {
     expect(
       AI_PROVIDERS.filter((p) => p.learningModel)

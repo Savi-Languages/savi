@@ -48,9 +48,12 @@ describe("pickMimeType", () => {
     expect(pickMimeType((t) => t === "audio/mp4")).toBe("audio/mp4");
   });
 
-  it("returns undefined rather than forcing a type the browser rejected", () => {
-    expect(pickMimeType(() => false)).toBeUndefined();
-  });
+  it(
+    "returns undefined rather than " + "forcing a type the browser rejected",
+    () => {
+      expect(pickMimeType(() => false)).toBeUndefined();
+    },
+  );
 });
 
 describe("startRecording", () => {
@@ -76,19 +79,22 @@ describe("startRecording", () => {
     expect(stopped).toHaveLength(1);
   });
 
-  it("releases the microphone when the recorder cannot be constructed", async () => {
-    // getUserMedia has already succeeded here, so the mic is live; failing to
-    // build the recorder must not leave it that way.
-    const { deps: d, stopped } = deps({
-      Recorder: class {
-        constructor() {
-          throw new Error("nope");
-        }
-      } as unknown as typeof MediaRecorder,
-    });
-    await expect(startRecording(d)).rejects.toThrow(MicError);
-    expect(stopped).toHaveLength(1);
-  });
+  it(
+    "releases the microphone when the " + "recorder cannot be constructed",
+    async () => {
+      // getUserMedia has already succeeded here, so the mic is live; failing to
+      // build the recorder must not leave it that way.
+      const { deps: d, stopped } = deps({
+        Recorder: class {
+          constructor() {
+            throw new Error("nope");
+          }
+        } as unknown as typeof MediaRecorder,
+      });
+      await expect(startRecording(d)).rejects.toThrow(MicError);
+      expect(stopped).toHaveLength(1);
+    },
+  );
 
   it("stops itself at the duration cap", async () => {
     vi.useFakeTimers();

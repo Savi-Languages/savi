@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 
 describe("settledWithin", () => {
-  it("resolves as soon as the promise does, without waiting out the bound", async () => {
-    const started = Date.now();
-    await settledWithin(Promise.resolve(), 10_000);
-    expect(Date.now() - started).toBeLessThan(1_000);
-  });
+  it(
+    "resolves as soon as the promise does, " + "without waiting out the bound",
+    async () => {
+      const started = Date.now();
+      await settledWithin(Promise.resolve(), 10_000);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    },
+  );
 
   it("resolves on the deadline when nothing ever settles", async () => {
     // The case the bound exists for: a platform that never reports the end of

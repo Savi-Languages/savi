@@ -22,17 +22,20 @@ const unknown = (word: string, gloss = `g:${word}`): GlossWord => ({
 const fn = (word: string): GlossWord => ({ word, skip: "function-word" });
 
 describe("difficulty", () => {
-  it("excludes function words and unanalyzable tokens from the denominator", () => {
-    // Otherwise "¿Señor García?" reads as 100% unknown and triggers an endless
-    // simplify loop on a line that is not hard at all.
-    const line = [
-      fn("el"),
-      { word: "García", skip: "untokenized" as const },
-      known("hombre"),
-    ];
-    expect(contentWords(line)).toHaveLength(1);
-    expect(unknownRatio(line, 0.8)).toBe(0);
-  });
+  it(
+    "excludes function words and unanalyzable " + "tokens from the denominator",
+    () => {
+      // Otherwise "¿Señor García?" reads as 100% unknown and triggers an
+      // endless simplify loop on a line that is not hard at all.
+      const line = [
+        fn("el"),
+        { word: "García", skip: "untokenized" as const },
+        known("hombre"),
+      ];
+      expect(contentWords(line)).toHaveLength(1);
+      expect(unknownRatio(line, 0.8)).toBe(0);
+    },
+  );
 
   it("counts a whole-line analyzer failure as nothing, not everything", () => {
     const line = [
@@ -43,10 +46,13 @@ describe("difficulty", () => {
     expect(tooHard(line, DEFAULT_THRESHOLDS)).toBe(false);
   });
 
-  it("measures the fraction of content words below the recall threshold", () => {
-    const line = [known("a"), known("b"), unknown("c"), unknown("d")];
-    expect(unknownRatio(line, 0.8)).toBe(0.5);
-  });
+  it(
+    "measures the fraction of content " + "words below the recall threshold",
+    () => {
+      const line = [known("a"), known("b"), unknown("c"), unknown("d")];
+      expect(unknownRatio(line, 0.8)).toBe(0.5);
+    },
+  );
 
   it("treats a word marked known as known regardless of its number", () => {
     // The `known` bucket covers marked-known and mature Anki imports, whose

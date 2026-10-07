@@ -54,39 +54,42 @@ const result = {
   candidates: 24,
   unresolved: 0,
 };
-it("shows evidence without applying until the user explicitly accepts", async () => {
-  const apply = vi.fn().mockResolvedValue(undefined);
-  const suggest = vi.fn().mockResolvedValue(result);
-  render(
-    createElement(NetflixAiReview, {
-      group,
-      busy: false,
-      onSuggest: suggest,
-      onApply: apply,
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Suggest matches with AI" }),
-  );
-  await screen.findByText("Equivalent translated name");
-  expect(apply).not.toHaveBeenCalled();
-  expect(screen.getByText(/S2E1.*Home.*24 min/)).toBeTruthy();
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-    false,
-  );
-  expect(
-    (
-      screen.getByRole("button", {
-        name: "Apply 0 selected matches",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Apply 1 selected match" }),
-  );
-  await waitFor(() => expect(apply).toHaveBeenCalledWith(result.suggestions));
-});
+it(
+  "shows evidence without applying " + "until the user explicitly accepts",
+  async () => {
+    const apply = vi.fn().mockResolvedValue(undefined);
+    const suggest = vi.fn().mockResolvedValue(result);
+    render(
+      createElement(NetflixAiReview, {
+        group,
+        busy: false,
+        onSuggest: suggest,
+        onApply: apply,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Suggest matches with AI" }),
+    );
+    await screen.findByText("Equivalent translated name");
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByText(/S2E1.*Home.*24 min/)).toBeTruthy();
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Apply 0 selected matches",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply 1 selected match" }),
+    );
+    await waitFor(() => expect(apply).toHaveBeenCalledWith(result.suggestions));
+  },
+);
 it("surfaces provider failures and permits retry", async () => {
   const suggest = vi
     .fn()
@@ -127,50 +130,53 @@ it("disables starting or applying AI review during another write", () => {
     ).disabled,
   ).toBe(true);
 });
-it("leaves numbering changes unchecked and shows the research evidence", async () => {
-  const onApply = vi.fn();
-  render(
-    createElement(NetflixAiReview, {
-      group,
-      busy: false,
-      onApply,
-      onSuggest: vi.fn().mockResolvedValue({
-        ...result,
-        research: {
-          text: "A special is numbered differently.",
-          sources: [
-            { url: "https://example.com/guide", title: "Broadcaster guide" },
-          ],
-        },
-        suggestions: [
-          {
-            ...result.suggestions[0],
-            numberingChanged: true,
-            airDate: "2024-12-01",
-            overview: "A reunion special.",
+it(
+  "leaves numbering changes unchecked " + "and shows the research evidence",
+  async () => {
+    const onApply = vi.fn();
+    render(
+      createElement(NetflixAiReview, {
+        group,
+        busy: false,
+        onApply,
+        onSuggest: vi.fn().mockResolvedValue({
+          ...result,
+          research: {
+            text: "A special is numbered differently.",
+            sources: [
+              { url: "https://example.com/guide", title: "Broadcaster guide" },
+            ],
           },
-        ],
+          suggestions: [
+            {
+              ...result.suggestions[0],
+              numberingChanged: true,
+              airDate: "2024-12-01",
+              overview: "A reunion special.",
+            },
+          ],
+        }),
       }),
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Suggest matches with AI" }),
-  );
-  await screen.findByText("A special is numbered differently.");
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-    false,
-  );
-  expect(
-    (
-      screen.getByRole("button", {
-        name: "Apply 0 selected matches",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
-    screen
-      .getByRole("link", { name: "Broadcaster guide" })
-      .getAttribute("href"),
-  ).toBe("https://example.com/guide");
-  expect(onApply).not.toHaveBeenCalled();
-});
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Suggest matches with AI" }),
+    );
+    await screen.findByText("A special is numbered differently.");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Apply 0 selected matches",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      screen
+        .getByRole("link", { name: "Broadcaster guide" })
+        .getAttribute("href"),
+    ).toBe("https://example.com/guide");
+    expect(onApply).not.toHaveBeenCalled();
+  },
+);

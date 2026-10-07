@@ -216,18 +216,19 @@ test(
   },
 );
 
-test("long titles and revealed Japanese remain usable with larger text", async ({
-  page,
-}, info) => {
-  await page.goto("/qa/");
-  await page.addStyleTag({ content: "html { font-size: 20px; }" });
-  await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
-  await checkLayout(page, info, "larger-text");
-});
+test(
+  "long titles and revealed Japanese " + "remain usable with larger text",
+  async ({ page }, info) => {
+    await page.goto("/qa/");
+    await page.addStyleTag({ content: "html { font-size: 20px; }" });
+    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    await activate(
+      page.getByRole("button", { name: "Show answer", exact: true }),
+      info,
+    );
+    await checkLayout(page, info, "larger-text");
+  },
+);
 
 test("Netflix history form and grouped episode estimates fit a phone", async ({
   page,
@@ -340,73 +341,78 @@ test("AI generation and regeneration show a visible loading indicator", async ({
   await expect(page.getByText(/Explanation updated/)).toBeVisible();
 });
 
-test("remembered cards stay out of episode review until their due time", async ({
-  page,
-}, info) => {
-  await page.clock.install();
-  await page.goto("/qa/");
-  await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
-  await activate(page.getByRole("button", { name: /I remembered it/ }), info);
-  await expect(
-    page.getByRole("heading", { name: "秩序", exact: true }),
-  ).toBeVisible();
-  await activate(page.getByRole("button", { name: "Back to episodes" }), info);
-  await expect(
-    page.getByRole("button", { name: /Review Antihero/ }),
-  ).toHaveAccessibleName(/1 items ready/);
-  await activate(page.getByRole("button", { name: "Sync now" }), info);
-  await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
-  await expect(
-    page.getByRole("heading", { name: "秩序", exact: true }),
-  ).toBeVisible();
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
-  await activate(page.getByRole("button", { name: /I remembered it/ }), info);
-  await expect(
-    page.getByRole("heading", { name: "Episode complete" }),
-  ).toBeVisible();
-  await activate(
-    page.getByRole("button", { name: "Choose another episode" }),
-    info,
-  );
-  await expect(
-    page.getByRole("button", { name: /Review Antihero/ }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: /Review Antihero/ }),
-  ).toContainText("Next review");
-  await checkLayout(page, info, "waiting-until-due");
-  await page.clock.fastForward(615000);
-  await expect(
-    page.getByRole("button", { name: /Review Antihero/ }),
-  ).toBeEnabled();
-});
+test(
+  "remembered cards stay out of " + "episode review until their due time",
+  async ({ page }, info) => {
+    await page.clock.install();
+    await page.goto("/qa/");
+    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    await activate(
+      page.getByRole("button", { name: "Show answer", exact: true }),
+      info,
+    );
+    await activate(page.getByRole("button", { name: /I remembered it/ }), info);
+    await expect(
+      page.getByRole("heading", { name: "秩序", exact: true }),
+    ).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Back to episodes" }),
+      info,
+    );
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toHaveAccessibleName(/1 items ready/);
+    await activate(page.getByRole("button", { name: "Sync now" }), info);
+    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    await expect(
+      page.getByRole("heading", { name: "秩序", exact: true }),
+    ).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Show answer", exact: true }),
+      info,
+    );
+    await activate(page.getByRole("button", { name: /I remembered it/ }), info);
+    await expect(
+      page.getByRole("heading", { name: "Episode complete" }),
+    ).toBeVisible();
+    await activate(
+      page.getByRole("button", { name: "Choose another episode" }),
+      info,
+    );
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toContainText("Next review");
+    await checkLayout(page, info, "waiting-until-due");
+    await page.clock.fastForward(615000);
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toBeEnabled();
+  },
+);
 
-test("extra discoveries show opt-in, pending and ranked source evidence", async ({
-  page,
-}, info) => {
-  await page.goto("/qa/?discover=1");
-  await page
-    .getByRole("checkbox", { name: /Find extra words when I open/ })
-    .check();
-  await expect(page.getByText(/AI is comparing the episode/)).toBeVisible();
-  await checkLayout(page, info, "discovering");
-  await expect(page.getByText("1 extra item saved")).toBeVisible();
-  await activate(
-    page.getByText("See ranked picks and frequency evidence"),
-    info,
-  );
-  await expect(page.getByText("1. 信用", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Newspaper rank band 1001–1500/)).toBeVisible();
-  await page.getByText("1. 信用", { exact: true }).scrollIntoViewIfNeeded();
-  await checkLayout(page, info, "discovered");
-});
+test(
+  "extra discoveries show opt-in, " + "pending and ranked source evidence",
+  async ({ page }, info) => {
+    await page.goto("/qa/?discover=1");
+    await page
+      .getByRole("checkbox", { name: /Find extra words when I open/ })
+      .check();
+    await expect(page.getByText(/AI is comparing the episode/)).toBeVisible();
+    await checkLayout(page, info, "discovering");
+    await expect(page.getByText("1 extra item saved")).toBeVisible();
+    await activate(
+      page.getByText("See ranked picks and frequency evidence"),
+      info,
+    );
+    await expect(page.getByText("1. 信用", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Newspaper rank band 1001–1500/)).toBeVisible();
+    await page.getByText("1. 信用", { exact: true }).scrollIntoViewIfNeeded();
+    await checkLayout(page, info, "discovered");
+  },
+);
 
 test("the review menu renders every option in one card style", async ({
   page,

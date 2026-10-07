@@ -95,66 +95,72 @@ it(
     expect(mocks.revoke).toHaveBeenCalled();
   },
 );
-it("provider failure stays visible and never fabricates scene results", async () => {
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  mocks.request.mockRejectedValue(new Error("Strong AI is unavailable"));
-  render(createElement(ImmersionStudio, { onBack: () => {} }));
-  await screen.findByRole("button", { name: "Reveal dialogue" });
-  fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
-    target: { value: "say something took longer" },
-  });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Search my recorded dialogue" }),
-  );
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Strong AI is unavailable",
-  );
-  expect(screen.queryByText("準備に手間取った")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-it("ignores a late search result after moving to speaking practice", async () => {
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  let resolve!: (v: unknown) => void;
-  mocks.request.mockImplementation(
-    () =>
-      new Promise((r) => {
-        resolve = r;
-      }),
-  );
-  render(createElement(ImmersionStudio, { onBack: () => {} }));
-  await screen.findByRole("button", { name: "Reveal dialogue" });
-  fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
-    target: { value: "refuse politely" },
-  });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Search my recorded dialogue" }),
-  );
-  await waitFor(() => expect(mocks.request).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
-  resolve({
-    answer: {
-      sourceIds: [],
-      explanation: "Stale search explanation",
-      prompt: "",
-      feedback: "",
-      alternatives: [],
-    },
-    model: "test",
-  });
-  await waitFor(() =>
-    expect(screen.queryByText("Stale search explanation")).toBeNull(),
-  );
-  expect(
-    (
-      screen.getByRole("button", {
-        name: "Give me a situation from this scene",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
-});
+it(
+  "provider failure stays visible and " + "never fabricates scene results",
+  async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    mocks.request.mockRejectedValue(new Error("Strong AI is unavailable"));
+    render(createElement(ImmersionStudio, { onBack: () => {} }));
+    await screen.findByRole("button", { name: "Reveal dialogue" });
+    fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
+      target: { value: "say something took longer" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Search my recorded dialogue" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Strong AI is unavailable",
+    );
+    expect(screen.queryByText("準備に手間取った")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+it(
+  "ignores a late search result " + "after moving to speaking practice",
+  async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    let resolve!: (v: unknown) => void;
+    mocks.request.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    render(createElement(ImmersionStudio, { onBack: () => {} }));
+    await screen.findByRole("button", { name: "Reveal dialogue" });
+    fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
+      target: { value: "refuse politely" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Search my recorded dialogue" }),
+    );
+    await waitFor(() => expect(mocks.request).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
+    resolve({
+      answer: {
+        sourceIds: [],
+        explanation: "Stale search explanation",
+        prompt: "",
+        feedback: "",
+        alternatives: [],
+      },
+      model: "test",
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Stale search explanation")).toBeNull(),
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Give me a situation from this scene",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  },
+);
 
 it("Explore lets the learner hide dialogue after revealing it", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});

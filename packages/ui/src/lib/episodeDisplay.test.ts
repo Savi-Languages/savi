@@ -25,11 +25,14 @@ describe("showOf", () => {
     expect(showOf({ id: "x/y", show: null })).toBe("x");
   });
 
-  it("is null for flat ids and the Unknown Show placeholder (either field)", () => {
-    expect(showOf({ id: "ep1" })).toBeNull();
-    expect(showOf({ id: "Unknown Show/Something" })).toBeNull();
-    expect(showOf({ id: "ep1", show: "Unknown Show" })).toBeNull();
-  });
+  it(
+    "is null for flat ids and the Unknown " + "Show placeholder (either field)",
+    () => {
+      expect(showOf({ id: "ep1" })).toBeNull();
+      expect(showOf({ id: "Unknown Show/Something" })).toBeNull();
+      expect(showOf({ id: "ep1", show: "Unknown Show" })).toBeNull();
+    },
+  );
 });
 
 describe("cleanTitle", () => {
@@ -314,19 +317,22 @@ describe("compareEpisodesLatestFirst", () => {
     expect(list[0].title).toContain("S01E11");
   });
 
-  it("markerless episodes sort after numbered ones, newest capture first", () => {
-    const list = [
-      ep("s/x", "Especial de Navidad", 100),
-      ep("s/e1", "S01E01", null),
-      ep("s/y", "Detrás de cámaras", 900),
-    ];
-    list.sort(compareEpisodesLatestFirst);
-    expect(list.map((e) => e.title)).toEqual([
-      "S01E01",
-      "Detrás de cámaras",
-      "Especial de Navidad",
-    ]);
-  });
+  it(
+    "markerless episodes sort after numbered ones, " + "newest capture first",
+    () => {
+      const list = [
+        ep("s/x", "Especial de Navidad", 100),
+        ep("s/e1", "S01E01", null),
+        ep("s/y", "Detrás de cámaras", 900),
+      ];
+      list.sort(compareEpisodesLatestFirst);
+      expect(list.map((e) => e.title)).toEqual([
+        "S01E01",
+        "Detrás de cámaras",
+        "Especial de Navidad",
+      ]);
+    },
+  );
 
   it("undated markerless episodes sort last, deterministically", () => {
     const list = [ep("s/alpha", "Alpha", null), ep("s/beta", "Beta", 100)];

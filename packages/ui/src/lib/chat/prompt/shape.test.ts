@@ -235,13 +235,17 @@ describe("the gesture's shape", () => {
     },
   );
 
-  it("strips the name, leaving the verb phrase that was inside the sentence", () => {
-    const out = repair(
-      reply({ say: "Sí.", did: "María looks up from the screen" }),
-      MARIA,
-    );
-    expect(out.did).toBe("looks up from the screen");
-  });
+  it(
+    "strips the name, " +
+      "leaving the verb phrase that was inside the sentence",
+    () => {
+      const out = repair(
+        reply({ say: "Sí.", did: "María looks up from the screen" }),
+        MARIA,
+      );
+      expect(out.did).toBe("looks up from the screen");
+    },
+  );
 
   it("drops a gesture that was somebody else's", () => {
     // Nothing to salvage: "reaches toward Martín's shoulder" is not a thing
@@ -308,18 +312,22 @@ describe("repair", () => {
     });
   });
 
-  it("removes dialogue duplicated into the direction, keeping the real line", () => {
-    const out = repair(
-      reply({
-        say: "Vale, un momento.",
-        did: 'she says "Vale, un momento." and turns away',
-      }),
-    );
-    expect(out.say).toBe("Vale, un momento.");
-    // "she says" goes too — it reports speech, which is a fault of its own.
-    // What is left is the half that describes a body.
-    expect(out.did).toBe("turns away");
-  });
+  it(
+    "removes dialogue duplicated into the direction, " +
+      "keeping the real line",
+    () => {
+      const out = repair(
+        reply({
+          say: "Vale, un momento.",
+          did: 'she says "Vale, un momento." and turns away',
+        }),
+      );
+      expect(out.say).toBe("Vale, un momento.");
+      // "she says" goes too — it reports speech, which is a fault of its own.
+      // What is left is the half that describes a body.
+      expect(out.did).toBe("turns away");
+    },
+  );
 
   it("deletes reported speech, keeping the rest of the direction", () => {
     // Observed: "furrows his brow, points to the sign, and repeats the

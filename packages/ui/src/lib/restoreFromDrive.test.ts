@@ -50,30 +50,33 @@ describe("bytesToBase64", () => {
 });
 
 describe("restoreEpisodeFromDrive", () => {
-  it("downloads audio + sidecar (+ recap) and posts them to the daemon", async () => {
-    const drive = {
-      getMedia: vi.fn(async (id: string) => {
-        if (id === "audio-1") return res(new Uint8Array([1, 2, 3]));
-        if (id === "sidecar-1") return res('{"title":"Ep 1"}');
-        if (id === "recap-1") return res(new Uint8Array([9, 9]));
-        throw new Error(`unexpected ${id}`);
-      }),
-    };
-    const daemonApi = { restoreEpisode: restoreStub() };
+  it(
+    "downloads audio + sidecar (+ recap) " + "and posts them to the daemon",
+    async () => {
+      const drive = {
+        getMedia: vi.fn(async (id: string) => {
+          if (id === "audio-1") return res(new Uint8Array([1, 2, 3]));
+          if (id === "sidecar-1") return res('{"title":"Ep 1"}');
+          if (id === "recap-1") return res(new Uint8Array([9, 9]));
+          throw new Error(`unexpected ${id}`);
+        }),
+      };
+      const daemonApi = { restoreEpisode: restoreStub() };
 
-    await restoreEpisodeFromDrive(
-      drive,
-      daemonApi,
-      episode({ recapFileId: "recap-1" }),
-    );
+      await restoreEpisodeFromDrive(
+        drive,
+        daemonApi,
+        episode({ recapFileId: "recap-1" }),
+      );
 
-    expect(daemonApi.restoreEpisode).toHaveBeenCalledOnce();
-    const [id, body] = daemonApi.restoreEpisode.mock.calls[0];
-    expect(id).toBe("Show/Ep1");
-    expect(body.sidecarJson).toBe('{"title":"Ep 1"}');
-    expect(body.audioBase64).toBe(bytesToBase64(new Uint8Array([1, 2, 3])));
-    expect(body.recapBase64).toBe(bytesToBase64(new Uint8Array([9, 9])));
-  });
+      expect(daemonApi.restoreEpisode).toHaveBeenCalledOnce();
+      const [id, body] = daemonApi.restoreEpisode.mock.calls[0];
+      expect(id).toBe("Show/Ep1");
+      expect(body.sidecarJson).toBe('{"title":"Ep 1"}');
+      expect(body.audioBase64).toBe(bytesToBase64(new Uint8Array([1, 2, 3])));
+      expect(body.recapBase64).toBe(bytesToBase64(new Uint8Array([9, 9])));
+    },
+  );
 
   it("omits recap when the episode has none", async () => {
     const drive = {

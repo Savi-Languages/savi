@@ -418,19 +418,22 @@ describe("focus", () => {
     expect(out.focus).toEqual({ jorge: "medida" });
   });
 
-  it("drops a word outside the register, and a speaker who was not named", () => {
-    const out = parseOrchestratorReply(
-      JSON.stringify({
-        narration: "",
-        speakers: ["jorge"],
-        focus: { jorge: "tubería", maria: "riesgo" },
-        goal: "open",
-      }),
-      cast,
-      register,
-    )!;
-    expect(out.focus).toEqual({});
-  });
+  it(
+    "drops a word outside the register, " + "and a speaker who was not named",
+    () => {
+      const out = parseOrchestratorReply(
+        JSON.stringify({
+          narration: "",
+          speakers: ["jorge"],
+          focus: { jorge: "tubería", maria: "riesgo" },
+          goal: "open",
+        }),
+        cast,
+        register,
+      )!;
+      expect(out.focus).toEqual({});
+    },
+  );
 
   it("is empty when absent", () => {
     expect(

@@ -58,10 +58,13 @@ describe("sequential playback", () => {
     expect(heard.map((h) => h.lineIndex)).toEqual([2]);
   });
 
-  it("handles repeated identical ticks without crashing or double-firing", () => {
-    tickAll([0, 0, 500, 500, 1000, 1000]);
-    expect(heard.map((h) => h.lineIndex)).toEqual([0]);
-  });
+  it(
+    "handles repeated identical ticks " + "without crashing or double-firing",
+    () => {
+      tickAll([0, 0, 500, 500, 1000, 1000]);
+      expect(heard.map((h) => h.lineIndex)).toEqual([0]);
+    },
+  );
 });
 
 describe("seeks", () => {
@@ -88,18 +91,23 @@ describe("seeks", () => {
     expect(heard.map((h) => h.lineIndex)).toEqual([0, 0, 1]);
   });
 
-  it("spends the credit on firing, so a scrub back does not re-fire for free", () => {
-    // The failure this guards: L1 has already banked 100% of its duration, so
-    // without consuming that credit, dipping into it for 1ms would emit again.
-    tickAll([1000, 1500, 2000]); // L1 played in full -> fires
-    expect(heard.map((h) => h.lineIndex)).toEqual([1]);
+  it(
+    "spends the credit on firing, " +
+      "so a scrub back does not re-fire for free",
+    () => {
+      // The failure this guards: L1 has already banked 100% of its duration, so
+      // without consuming that credit, dipping into it for 1ms would emit
+      // again.
+      tickAll([1000, 1500, 2000]); // L1 played in full -> fires
+      expect(heard.map((h) => h.lineIndex)).toEqual([1]);
 
-    tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
-    tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
-    // leave via a big forward seek (delta > 2000, uncredited)
-    tracker.tick(5000);
-    expect(heard.map((h) => h.lineIndex)).toEqual([1]);
-  });
+      tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
+      tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
+      // leave via a big forward seek (delta > 2000, uncredited)
+      tracker.tick(5000);
+      expect(heard.map((h) => h.lineIndex)).toEqual([1]);
+    },
+  );
 
   it("skipping across a line never fires it", () => {
     // Seek deltas are never credited, so scrubbing through the episode

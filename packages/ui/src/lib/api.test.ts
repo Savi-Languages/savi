@@ -342,15 +342,18 @@ describe("getAnnotated", () => {
     expect(out.lang).toBe("ja");
   });
 
-  it("surfaces a 400 (no analyzer) as ApiError so the caller can fall back", async () => {
-    const { client } = makeClient(() => ({
-      status: 400,
-      json: { error: "no analyzer" },
-    }));
-    const err = await client.getAnnotated("ep1").catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApiError);
-    expect((err as ApiError).status).toBe(400);
-  });
+  it(
+    "surfaces a 400 (no analyzer) as " + "ApiError so the caller can fall back",
+    async () => {
+      const { client } = makeClient(() => ({
+        status: 400,
+        json: { error: "no analyzer" },
+      }));
+      const err = await client.getAnnotated("ep1").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(400);
+    },
+  );
 });
 
 describe("buildRecap", () => {
@@ -385,15 +388,18 @@ describe("buildRecap", () => {
     });
   });
 
-  it("surfaces the daemon's 400 (no recap-worthy words) as ApiError", async () => {
-    const { client } = makeClient(() => ({
-      status: 400,
-      json: { error: "empty" },
-    }));
-    const err = await client.buildRecap("ep1").catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApiError);
-    expect((err as ApiError).status).toBe(400);
-  });
+  it(
+    "surfaces the daemon's 400 (no " + "recap-worthy words) as ApiError",
+    async () => {
+      const { client } = makeClient(() => ({
+        status: 400,
+        json: { error: "empty" },
+      }));
+      const err = await client.buildRecap("ep1").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(400);
+    },
+  );
 });
 
 describe("typed endpoint helpers", () => {
@@ -473,24 +479,27 @@ describe("storage prefixes", () => {
 });
 
 describe("granular request errors", () => {
-  it("throws ApiError(0) with the URL when the host is unreachable", async () => {
-    const storage = new MemoryStorage();
-    storage.setItem(BASE_URL_KEY, "https://cloud.example");
-    const boom = (() =>
-      Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
-    const client = new ApiClient({
-      fetchFn: boom,
-      storage,
-      defaultOrigin: "http://default.local",
-    });
-    const err = (await client
-      .getJson("/v2/words/ja/report")
-      .catch((e) => e)) as ApiError;
-    expect(err).toBeInstanceOf(ApiError);
-    expect(err.status).toBe(0);
-    expect(err.unreachable).toBe(true);
-    expect(err.url).toBe("https://cloud.example/v2/words/ja/report");
-  });
+  it(
+    "throws ApiError(0) with the URL " + "when the host is unreachable",
+    async () => {
+      const storage = new MemoryStorage();
+      storage.setItem(BASE_URL_KEY, "https://cloud.example");
+      const boom = (() =>
+        Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
+      const client = new ApiClient({
+        fetchFn: boom,
+        storage,
+        defaultOrigin: "http://default.local",
+      });
+      const err = (await client
+        .getJson("/v2/words/ja/report")
+        .catch((e) => e)) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.status).toBe(0);
+      expect(err.unreachable).toBe(true);
+      expect(err.url).toBe("https://cloud.example/v2/words/ja/report");
+    },
+  );
 
   it("throws ApiError(status) with the URL on an HTTP error", async () => {
     const { client, storage } = makeClient(() => ({ status: 404 }));

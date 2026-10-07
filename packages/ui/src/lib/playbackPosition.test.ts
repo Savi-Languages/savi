@@ -421,10 +421,14 @@ describe("resumePositionMs", () => {
     expect(resumePositionMs(120_000, 600_000)).toBe(120_000);
   });
 
-  it("starts fresh when within END_GUARD_MS of the end (counts as finished)", () => {
-    expect(resumePositionMs(600_000 - END_GUARD_MS + 1, 600_000)).toBe(0);
-    expect(resumePositionMs(600_000, 600_000)).toBe(0);
-  });
+  it(
+    "starts fresh when within END_GUARD_MS " +
+      "of the end (counts as finished)",
+    () => {
+      expect(resumePositionMs(600_000 - END_GUARD_MS + 1, 600_000)).toBe(0);
+      expect(resumePositionMs(600_000, 600_000)).toBe(0);
+    },
+  );
 
   it(
     "starts fresh when the saved spot is past a shrunken episode " +

@@ -125,53 +125,63 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
 }
 
 describe("AddSimulationFlow — SV-48 movie path", () => {
-  it("a film goes straight from search to setup, with no season step", async () => {
-    const searchResponse: ShowSearchResponse = {
-      results: [
-        { tmdbId: 1417, title: "Pan's Labyrinth", year: 2006, posterUrl: null },
-      ],
-    };
-    vi.spyOn(api, "mediaSearch").mockResolvedValue(searchResponse);
-    const movieDetail: MediaMovieDetail = {
-      tmdbId: 1417,
-      title: "Pan's Labyrinth",
-      year: 2006,
-      posterUrl: null,
-      rating: 8.2,
-      genres: ["Fantasy", "Drama"],
-      runtimeMinutes: 118,
-    };
-    vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
+  it(
+    "a film goes straight from search to setup, " + "with no season step",
+    async () => {
+      const searchResponse: ShowSearchResponse = {
+        results: [
+          {
+            tmdbId: 1417,
+            title: "Pan's Labyrinth",
+            year: 2006,
+            posterUrl: null,
+          },
+        ],
+      };
+      vi.spyOn(api, "mediaSearch").mockResolvedValue(searchResponse);
+      const movieDetail: MediaMovieDetail = {
+        tmdbId: 1417,
+        title: "Pan's Labyrinth",
+        year: 2006,
+        posterUrl: null,
+        rating: 8.2,
+        genres: ["Fantasy", "Drama"],
+        runtimeMinutes: 118,
+      };
+      vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
 
-    const flow = renderFlow({ mediaType: "movie" });
-    // The search screen itself must read as a film picker, not a show
-    // picker — this is the copy the render test originally missed, since
-    // it only asserted on the season-picker testid past this point.
-    expect(flow.header()).toBe("Simulate a film");
-    expect(flow.placeholder()).toBe("Film name…");
+      const flow = renderFlow({ mediaType: "movie" });
+      // The search screen itself must read as a film picker, not a show
+      // picker — this is the copy the render test originally missed, since
+      // it only asserted on the season-picker testid past this point.
+      expect(flow.header()).toBe("Simulate a film");
+      expect(flow.placeholder()).toBe("Film name…");
 
-    await flow.search("pan's labyrinth");
-    await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
+      await flow.search("pan's labyrinth");
+      await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
 
-    expect(flow.phase()).toBe("setup");
-    expect(flow.queryByTestId("season-picker")).toBeNull();
-    expect(flow.queryByTestId("episode-list")).toBeNull();
-    expect(api.movieDetail).toHaveBeenCalledWith(1417);
-    // SV-48: the setup screen is where the decision to simulate gets made —
-    // a film's runtime (the design doc's own "one film at 118 minutes"
-    // comparison) must be visible there, not just on the finished watchlist
-    // row. `metaParts` used to push the episode count only for TV, leaving a
-    // film's setup screen with rating and genres but no length at all.
-    expect(flow.queryByText(/118 min/)).toBeTruthy();
+      expect(flow.phase()).toBe("setup");
+      expect(flow.queryByTestId("season-picker")).toBeNull();
+      expect(flow.queryByTestId("episode-list")).toBeNull();
+      expect(api.movieDetail).toHaveBeenCalledWith(1417);
+      // SV-48: the setup screen is where the decision to simulate gets made —
+      // a film's runtime (the design doc's own "one film at 118 minutes"
+      // comparison) must be visible there, not just on the finished watchlist
+      // row. `metaParts` used to push the episode count only for TV, leaving a
+      // film's setup screen with rating and genres but no length at all.
+      expect(flow.queryByText(/118 min/)).toBeTruthy();
 
-    // Never resolves — pins the running step's copy at "fetching", where the
-    // show-only "N/M episodes" and per-item "E1" chip used to leak through.
-    vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(new Promise(() => {}));
-    await flow.startRun();
-    expect(flow.queryByText("Fetching the film's subtitles")).toBeTruthy();
-    expect(flow.queryByText(/\d+\/\d+ episodes?/)).toBeNull();
-    expect(flow.queryByText("E1")).toBeNull();
-  });
+      // Never resolves — pins the running step's copy at "fetching", where the
+      // show-only "N/M episodes" and per-item "E1" chip used to leak through.
+      vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(
+        new Promise(() => {}),
+      );
+      await flow.startRun();
+      expect(flow.queryByText("Fetching the film's subtitles")).toBeTruthy();
+      expect(flow.queryByText(/\d+\/\d+ episodes?/)).toBeNull();
+      expect(flow.queryByText("E1")).toBeNull();
+    },
+  );
 
   it("a series still stops at the season picker", async () => {
     const searchResponse: ShowSearchResponse = {

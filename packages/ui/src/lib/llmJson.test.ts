@@ -127,9 +127,13 @@ describe("parseLlmJson", () => {
     expect(parseLlmJson('{"speech":"hola"}', asLine)).toBeNull();
   });
 
-  it("returns null for a blank string value — three spaces is not an answer", () => {
-    expect(parseLlmJson('{"say":"   "}', asLine)).toBeNull();
-  });
+  it(
+    "returns null for a blank string value " +
+      "— three spaces is not an answer",
+    () => {
+      expect(parseLlmJson('{"say":"   "}', asLine)).toBeNull();
+    },
+  );
 
   it("returns null for smart quotes rather than trying to repair them", () => {
     // Deliberately NOT handled: rewriting quotes is a rabbit hole that risks

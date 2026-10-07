@@ -211,16 +211,19 @@ describe("foldToLocalDays", () => {
     expect(asExperienced[0].day).toBe("2026-07-25");
   });
 
-  it("falls back to the viewer's zone when a bucket has no recorded offset", () => {
-    // Rows written before tz_offset_min existed, or a client that omitted it.
-    const instant = Date.parse("2026-07-26T01:30:00Z");
-    const days = foldToLocalDays([bucket(instant)], {
-      timeZone: BA,
-      mode: "captured",
-      offsetsByBucket: new Map(),
-    });
-    expect(days[0].day).toBe("2026-07-25");
-  });
+  it(
+    "falls back to the viewer's zone when " + "a bucket has no recorded offset",
+    () => {
+      // Rows written before tz_offset_min existed, or a client that omitted it.
+      const instant = Date.parse("2026-07-26T01:30:00Z");
+      const days = foldToLocalDays([bucket(instant)], {
+        timeZone: BA,
+        mode: "captured",
+        offsetsByBucket: new Map(),
+      });
+      expect(days[0].day).toBe("2026-07-25");
+    },
+  );
 
   it("handles a half-hour capture offset", () => {
     const instant = Date.parse("2026-07-25T18:45:00Z");

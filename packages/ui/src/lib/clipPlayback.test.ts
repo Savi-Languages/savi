@@ -71,12 +71,16 @@ describe("readEpisodeAudioMeta", () => {
     });
   });
 
-  it("returns null for a plain (unfragmented) MP4 instead of guessing", async () => {
-    // An un-migrated Drive file. The caller must fall back, not fetch garbage.
-    const plain = new Uint8Array(REAL_FILE_SIZE);
-    plain.set(REAL_INIT, 0);
-    expect(await readEpisodeAudioMeta(fetcherOver(plain))).toBeNull();
-  });
+  it(
+    "returns null for a plain " + "(unfragmented) MP4 instead of guessing",
+    async () => {
+      // An un-migrated Drive file. The caller must fall back, not fetch
+      // garbage.
+      const plain = new Uint8Array(REAL_FILE_SIZE);
+      plain.set(REAL_INIT, 0);
+      expect(await readEpisodeAudioMeta(fetcherOver(plain))).toBeNull();
+    },
+  );
 
   it("returns null when the index is missing", async () => {
     // Fragmented but written with skip_trailer: no random-access index, so
@@ -218,32 +222,35 @@ describe("EpisodeAudioCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1); // head only — no moof, so it stops
   });
 
-  it("retries after a fetch that THREW, so one bad moment is not permanent", async () => {
-    // The failure this exists for: an episode is probed while `condense` is
-    // still writing it, the fetch fails, and every card from that episode then
-    // played synthetic speech for the rest of the session — while the very
-    // same episode played perfectly in the library. Nothing about the episode
-    // was wrong; the probe was just early.
-    const cache = new EpisodeAudioCache();
-    let live = false;
-    const real = fetcherOver(fakeFile());
-    const flaky = vi.fn(async (start: number, end: number) => {
-      if (!live) throw new Error("episode audio 404");
-      return real(start, end);
-    });
+  it(
+    "retries after a fetch that THREW, " + "so one bad moment is not permanent",
+    async () => {
+      // The failure this exists for: an episode is probed while `condense` is
+      // still writing it, the fetch fails, and every card from that episode
+      // then played synthetic speech for the rest of the session — while the
+      // very same episode played perfectly in the library. Nothing about the
+      // episode was wrong; the probe was just early.
+      const cache = new EpisodeAudioCache();
+      let live = false;
+      const real = fetcherOver(fakeFile());
+      const flaky = vi.fn(async (start: number, end: number) => {
+        if (!live) throw new Error("episode audio 404");
+        return real(start, end);
+      });
 
-    const first = await cache.get("ep", flaky as never);
-    expect(first.meta).toBeNull();
-    // The REASON survives: reporting a failed fetch as "not fragmented" is a
-    // claim about the file, and it cost two rounds of investigation aimed at
-    // the audio format when the bug was in which fetch the caller used.
-    expect(String((first.error as Error).message)).toContain("404");
+      const first = await cache.get("ep", flaky as never);
+      expect(first.meta).toBeNull();
+      // The REASON survives: reporting a failed fetch as "not fragmented" is a
+      // claim about the file, and it cost two rounds of investigation aimed at
+      // the audio format when the bug was in which fetch the caller used.
+      expect(String((first.error as Error).message)).toContain("404");
 
-    live = true; // condense finishes
-    const meta = (await cache.get("ep", flaky as never)).meta;
-    expect(meta).not.toBeNull();
-    expect(meta!.index.entries).toHaveLength(95);
-  });
+      live = true; // condense finishes
+      const meta = (await cache.get("ep", flaky as never)).meta;
+      expect(meta).not.toBeNull();
+      expect(meta!.index.entries).toHaveLength(95);
+    },
+  );
 
   it("shares one in-flight probe even when it is going to fail", async () => {
     // Retrying must not become a stampede: cards resolve together, so a whole
@@ -356,18 +363,21 @@ describe("ClipBytesCache", () => {
     expect(load).toHaveBeenCalledTimes(7);
   });
 
-  it("re-reads recency on a hit, so a replayed clip is not evicted", async () => {
-    const cache = new ClipBytesCache();
-    const load = vi.fn(async () => clip(0));
-    for (let i = 0; i < 4; i++)
-      await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
-    await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
-    // evicts key 1, not 0
-    await cache.get(ClipBytesCache.key("ep", 9, 10), load);
-    expect(load).toHaveBeenCalledTimes(5);
-    await cache.get(ClipBytesCache.key("ep", 0, 1), load);
-    expect(load).toHaveBeenCalledTimes(5); // still warm
-  });
+  it(
+    "re-reads recency on a hit, " + "so a replayed clip is not evicted",
+    async () => {
+      const cache = new ClipBytesCache();
+      const load = vi.fn(async () => clip(0));
+      for (let i = 0; i < 4; i++)
+        await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+      await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
+      // evicts key 1, not 0
+      await cache.get(ClipBytesCache.key("ep", 9, 10), load);
+      expect(load).toHaveBeenCalledTimes(5);
+      await cache.get(ClipBytesCache.key("ep", 0, 1), load);
+      expect(load).toHaveBeenCalledTimes(5); // still warm
+    },
+  );
 
   it("does not remember a failed fetch as 'no clip'", async () => {
     // Same rule as the index probe: a transient failure must not make the

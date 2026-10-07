@@ -75,17 +75,20 @@ describe("loadAppLang", () => {
     expect(getAppLang()).toBe("es");
   });
 
-  it("keeps the local value when the cloud has no targetLanguage row", async () => {
-    setAppLang("es");
-    const api = client(() => ({
-      json: {
-        settings: { audioSync: { value: {}, version: 1, updatedAtMs: 1 } },
-      },
-    }));
+  it(
+    "keeps the local value when the " + "cloud has no targetLanguage row",
+    async () => {
+      setAppLang("es");
+      const api = client(() => ({
+        json: {
+          settings: { audioSync: { value: {}, version: 1, updatedAtMs: 1 } },
+        },
+      }));
 
-    await loadAppLang(api);
-    expect(getAppLang()).toBe("es");
-  });
+      await loadAppLang(api);
+      expect(getAppLang()).toBe("es");
+    },
+  );
 
   it("keeps the local value when the cloud is unreachable", async () => {
     setAppLang("fr");
@@ -97,35 +100,40 @@ describe("loadAppLang", () => {
 });
 
 describe("setAppLang", () => {
-  it("writes through to the targetLanguage key with the client clock", async () => {
-    let putPath: string | undefined;
-    let putBody: unknown;
-    const api = client((method, path, body) => {
-      if (method === "PUT") {
-        putPath = path;
-        putBody = body;
-        return {
-          json: {
-            value: (body as { value: unknown }).value,
-            version: 2,
-            updatedAtMs: 999,
-          },
-        };
-      }
-      return {};
-    });
+  it(
+    "writes through to the targetLanguage " + "key with the client clock",
+    async () => {
+      let putPath: string | undefined;
+      let putBody: unknown;
+      const api = client((method, path, body) => {
+        if (method === "PUT") {
+          putPath = path;
+          putBody = body;
+          return {
+            json: {
+              value: (body as { value: unknown }).value,
+              version: 2,
+              updatedAtMs: 999,
+            },
+          };
+        }
+        return {};
+      });
 
-    setAppLang("es", api);
-    expect(getAppLang()).toBe("es"); // updated synchronously
+      setAppLang("es", api);
+      expect(getAppLang()).toBe("es"); // updated synchronously
 
-    await flush();
-    expect(putPath).toBe("/v2/settings/targetLanguage");
-    expect((putBody as { value: string }).value).toBe("es");
-    expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
-      "number",
-    );
-    expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(0);
-  });
+      await flush();
+      expect(putPath).toBe("/v2/settings/targetLanguage");
+      expect((putBody as { value: string }).value).toBe("es");
+      expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
+        "number",
+      );
+      expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(
+        0,
+      );
+    },
+  );
 
   it("does not touch the cloud when no api is passed", async () => {
     let called = false;

@@ -11,11 +11,14 @@ describe("languageName", () => {
     expect(languageName("es-MX")).toMatch(/Spanish/);
   });
 
-  it("falls back to the tag rather than throwing on something unrecognised", () => {
-    // Intl.DisplayNames throws on a malformed tag; the notice must still
-    // render.
-    expect(languageName("!!not-a-tag!!")).toBe("!!not-a-tag!!");
-  });
+  it(
+    "falls back to the tag rather than " + "throwing on something unrecognised",
+    () => {
+      // Intl.DisplayNames throws on a malformed tag; the notice must still
+      // render.
+      expect(languageName("!!not-a-tag!!")).toBe("!!not-a-tag!!");
+    },
+  );
 
   it("says something sensible when no language is set at all", () => {
     expect(languageName("")).toBe("this language");

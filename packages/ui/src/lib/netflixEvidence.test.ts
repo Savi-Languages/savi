@@ -134,15 +134,18 @@ it(
     ).toEqual([]);
   },
 );
-it("does not accept a thematically similar description as an episode alias", () => {
-  expect(
-    check(
-      "Sample: Season 2: Cause",
-      makeCandidate("Sample", 2, 3, "Snake"),
-      "Sample S2E3 Snake. The cause of his hardship becomes apparent.",
-    ),
-  ).toEqual([]);
-});
+it(
+  "does not accept a thematically similar " + "description as an episode alias",
+  () => {
+    expect(
+      check(
+        "Sample: Season 2: Cause",
+        makeCandidate("Sample", 2, 3, "Snake"),
+        "Sample S2E3 Snake. The cause of his hardship becomes apparent.",
+      ),
+    ).toEqual([]);
+  },
+);
 it("does not transfer a source to a different series", () => {
   const c = makeCandidate("Sample", 2, 18, "Home");
   expect(
@@ -164,97 +167,111 @@ it("does not transfer a source to a different series", () => {
   ).toEqual([]);
 });
 
-it("reads an alias from a labeled episode table on a season-specific source", () => {
-  const quote =
-    '| 42 | 18 | "The First Measure" / "The First Method" | May 9, 2023 |';
-  const research = {
-    text: "",
-    sources: [
-      {
-        url: "https://source.test",
-        title: "Vinland Saga season 2",
-        content:
-          "| No. overall | No. in season | Title | Original release date |\n" +
-          quote,
-      },
-    ],
-  };
-  const proof = [{ url: "https://source.test", quote }];
-  expect(
-    sourceEvidence(
-      "Vinland Saga: Season 2: The First Measure",
-      makeCandidate("Vinland Saga", 2, 18, "The First Method"),
-      proof,
-      research,
-    ),
-  ).toHaveLength(1);
-  expect(
-    sourceEvidence(
-      "Vinland Saga: Season 2: The First Measure",
-      makeCandidate("Vinland Saga", 2, 42, "The First Method"),
-      proof,
-      research,
-    ),
-  ).toEqual([]);
-  expect(
-    sourceEvidence(
-      "Vinland Saga: Season 1: The First Measure",
-      makeCandidate("Vinland Saga", 1, 18, "The First Method"),
-      proof,
-      research,
-    ),
-  ).toEqual([]);
-});
-it("does not guess table column meaning or season from unlabeled numbers", () => {
-  const quote = '| 42 | 18 | "The First Measure" / "The First Method" |';
-  expect(
-    check(
-      "Vinland Saga: Season 2: The First Measure",
-      makeCandidate("Vinland Saga", 2, 18, "The First Method"),
-      quote,
-    ),
-  ).toEqual([]);
-});
-it("keeps source episode and season metadata separate from unrelated prose", () => {
-  const quote = "Episode 18: The First Measure (The First Method).";
-  expect(
-    sourceEvidence(
-      "Vinland Saga: Season 2: The First Measure",
-      makeCandidate("Vinland Saga", 2, 18, "The First Method"),
-      [{ url: "https://source.test", quote }],
-      {
-        text: "",
-        sources: [
-          {
-            url: "https://source.test",
-            title: "Vinland Saga season 2",
-            content: quote,
-          },
-        ],
-      },
-    ),
-  ).toHaveLength(1);
-});
+it(
+  "reads an alias from a labeled episode " +
+    "table on a season-specific source",
+  () => {
+    const quote =
+      '| 42 | 18 | "The First Measure" / "The First Method" | May 9, 2023 |';
+    const research = {
+      text: "",
+      sources: [
+        {
+          url: "https://source.test",
+          title: "Vinland Saga season 2",
+          content:
+            "| No. overall | No. in season | Title | Original release date " +
+            "|\n" +
+            quote,
+        },
+      ],
+    };
+    const proof = [{ url: "https://source.test", quote }];
+    expect(
+      sourceEvidence(
+        "Vinland Saga: Season 2: The First Measure",
+        makeCandidate("Vinland Saga", 2, 18, "The First Method"),
+        proof,
+        research,
+      ),
+    ).toHaveLength(1);
+    expect(
+      sourceEvidence(
+        "Vinland Saga: Season 2: The First Measure",
+        makeCandidate("Vinland Saga", 2, 42, "The First Method"),
+        proof,
+        research,
+      ),
+    ).toEqual([]);
+    expect(
+      sourceEvidence(
+        "Vinland Saga: Season 1: The First Measure",
+        makeCandidate("Vinland Saga", 1, 18, "The First Method"),
+        proof,
+        research,
+      ),
+    ).toEqual([]);
+  },
+);
+it(
+  "does not guess table column meaning " + "or season from unlabeled numbers",
+  () => {
+    const quote = '| 42 | 18 | "The First Measure" / "The First Method" |';
+    expect(
+      check(
+        "Vinland Saga: Season 2: The First Measure",
+        makeCandidate("Vinland Saga", 2, 18, "The First Method"),
+        quote,
+      ),
+    ).toEqual([]);
+  },
+);
+it(
+  "keeps source episode and season " + "metadata separate from unrelated prose",
+  () => {
+    const quote = "Episode 18: The First Measure (The First Method).";
+    expect(
+      sourceEvidence(
+        "Vinland Saga: Season 2: The First Measure",
+        makeCandidate("Vinland Saga", 2, 18, "The First Method"),
+        [{ url: "https://source.test", quote }],
+        {
+          text: "",
+          sources: [
+            {
+              url: "https://source.test",
+              title: "Vinland Saga season 2",
+              content: quote,
+            },
+          ],
+        },
+      ),
+    ).toHaveLength(1);
+  },
+);
 
-it("extracts exact source passages without model text or synthetic joins", () => {
-  const content =
-    "Guide\n\n| 42 | 18 | The First Measure / The First Method " +
-    "|\n[...]\nSeparate entry";
-  const r = {
-    text: "Fabricated source sentence.",
-    sources: [
-      { url: "https://source.test", title: "Vinland Saga season 2", content },
-    ],
-  };
-  const passages = sourcePassages(r);
-  expect(
-    passages.some(
-      (p) => p.quote === "| 42 | 18 | The First Measure / The First Method |",
-    ),
-  ).toBe(true);
-  expect(passages.every((p) => content.includes(p.quote))).toBe(true);
-  expect(passages.some((p) => p.quote.includes("Fabricated"))).toBe(false);
-});
+it(
+  "extracts exact source passages " + "without model text or synthetic joins",
+  () => {
+    const content =
+      "Guide\n\n| 42 | 18 | The First Measure / The First Method " +
+      "|\n[...]\nSeparate entry";
+    const r = {
+      text: "Fabricated source sentence.",
+      sources: [
+        { url: "https://source.test", title: "Vinland Saga season 2", content },
+      ],
+    };
+    const passages = sourcePassages(r);
+    expect(
+      passages.some(
+        (p) => p.quote === "| 42 | 18 | The First Measure / The First Method |",
+      ),
+    ).toBe(true);
+    expect(passages.every((p) => content.includes(p.quote))).toBe(true);
+    expect(passages.some((p) => p.quote.includes("Fabricated"))).toBe(false);
+  },
+);
 
 it(
   "does not use another series even when its episode alias and coordinates " +

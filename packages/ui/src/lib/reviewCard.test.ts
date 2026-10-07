@@ -43,24 +43,27 @@ it(
     expect(daemon.fetchRaw).toHaveBeenCalledTimes(2);
   },
 );
-it("never promotes an in-flight result into a different account cache", async () => {
-  const { loadReviewCard } = await import("./reviewCard");
-  let finish!: (value: ReturnType<typeof response>) => void;
-  daemon.fetchRaw
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    )
-    .mockResolvedValueOnce(response(dictionary));
-  const old = loadReviewCard(item, true);
-  daemon.token = "account-b";
-  finish(response(enriched));
-  await old;
-  expect(await loadReviewCard(item)).toEqual(dictionary);
-  expect(daemon.fetchRaw).toHaveBeenCalledTimes(2);
-});
+it(
+  "never promotes an in-flight result " + "into a different account cache",
+  async () => {
+    const { loadReviewCard } = await import("./reviewCard");
+    let finish!: (value: ReturnType<typeof response>) => void;
+    daemon.fetchRaw
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(response(dictionary));
+    const old = loadReviewCard(item, true);
+    daemon.token = "account-b";
+    finish(response(enriched));
+    await old;
+    expect(await loadReviewCard(item)).toEqual(dictionary);
+    expect(daemon.fetchRaw).toHaveBeenCalledTimes(2);
+  },
+);
 it(
   "does not restore stale details after a newer regeneration clears the " +
     "cache",

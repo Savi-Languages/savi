@@ -85,13 +85,17 @@ describe("buildDebriefPrompt", () => {
     expect(text).toContain("¿Su pasaporte?");
   });
 
-  it("marks which turns are the learner's, since only those are correctable", () => {
-    const text = buildDebriefPrompt(input)
-      .messages.map((m) => m.content)
-      .join("\n");
-    expect(text).toMatch(/LEARNER: "Aquí tiene mi maleta"/);
-    expect(text).toMatch(/only\s+ones you may correct/i);
-  });
+  it(
+    "marks which turns are the learner's, " +
+      "since only those are correctable",
+    () => {
+      const text = buildDebriefPrompt(input)
+        .messages.map((m) => m.content)
+        .join("\n");
+      expect(text).toMatch(/LEARNER: "Aquí tiene mi maleta"/);
+      expect(text).toMatch(/only\s+ones you may correct/i);
+    },
+  );
 
   it("gives the scene's own goal, so a line can be judged against it", () => {
     const text = buildDebriefPrompt(input)

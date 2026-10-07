@@ -108,24 +108,27 @@ describe("the goal's budget", () => {
       "entirely.",
   };
 
-  it("retries once when the goal is a paragraph, and keeps the shorter one", async () => {
-    // It sits in the header above every line of the scene, so a four-clause
-    // goal is three rows of chrome over every beat.
-    const short = {
-      ...brief,
-      goal: "Get the manager to evacuate the building now.",
-    };
-    const llm = new FakeLlm().on(
-      "planner",
-      JSON.stringify(wordy),
-      JSON.stringify(short),
-    );
-    const state = (await planScene(plannerInput, ports(llm), "es"))!;
-    expect(state.brief.goal).toBe(
-      "Get the manager to evacuate the building now.",
-    );
-    expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
-  });
+  it(
+    "retries once when the goal is a paragraph, " + "and keeps the shorter one",
+    async () => {
+      // It sits in the header above every line of the scene, so a four-clause
+      // goal is three rows of chrome over every beat.
+      const short = {
+        ...brief,
+        goal: "Get the manager to evacuate the building now.",
+      };
+      const llm = new FakeLlm().on(
+        "planner",
+        JSON.stringify(wordy),
+        JSON.stringify(short),
+      );
+      const state = (await planScene(plannerInput, ports(llm), "es"))!;
+      expect(state.brief.goal).toBe(
+        "Get the manager to evacuate the building now.",
+      );
+      expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
+    },
+  );
 
   it("drops the extra sentence when the retry does not help", async () => {
     const twoSentence = {
@@ -264,19 +267,26 @@ describe("replanReason", () => {
     expect(replanReason(at("succeeded", ["a"], { a: "player" }))).toBe("goal");
   });
 
-  it("is `words` when the register is used up and the goal is still open", () => {
-    expect(replanReason(at(null, ["a", "b"], { a: "player", b: "npc" }))).toBe(
-      "words",
-    );
-  });
+  it(
+    "is `words` when the register is " + "used up and the goal is still open",
+    () => {
+      expect(
+        replanReason(at(null, ["a", "b"], { a: "player", b: "npc" })),
+      ).toBe("words");
+    },
+  );
 
   it("is null while there is a goal and words to offer", () => {
     expect(replanReason(at(null, ["a", "b"], { a: "player" }))).toBeNull();
   });
 
-  it("is null for a scene that never had a register — nothing to run out of", () => {
-    expect(replanReason(at(null, [], {}))).toBeNull();
-  });
+  it(
+    "is null for a scene that never had " +
+      "a register — nothing to run out of",
+    () => {
+      expect(replanReason(at(null, [], {}))).toBeNull();
+    },
+  );
 
   it("never fires for running long — there is no turn ceiling", () => {
     // There was a hint at turn 20 telling the orchestrator to look for an
@@ -305,37 +315,44 @@ describe("continueScene", () => {
     targets: ["puerta"],
   };
 
-  it("keeps the same scene, transcript and clock, with a new goal", async () => {
-    const llm = new FakeLlm().on("planner", JSON.stringify(second));
-    const p = ports(llm);
-    const first = sceneFrom(brief, "es", p);
-    const next = (await continueScene(first, plannerInput, p))!;
+  it(
+    "keeps the same scene, " + "transcript and clock, with a new goal",
+    async () => {
+      const llm = new FakeLlm().on("planner", JSON.stringify(second));
+      const p = ports(llm);
+      const first = sceneFrom(brief, "es", p);
+      const next = (await continueScene(first, plannerInput, p))!;
 
-    expect(next.id).toBe(first.id);
-    expect(next.startedAtMs).toBe(first.startedAtMs);
-    expect(next.brief.goal).toBe("Board before the doors close.");
-    expect(next.outcome).toBeNull();
-    // The evening continues: nothing already said is thrown away.
-    expect(next.transcript.length).toBeGreaterThan(first.transcript.length);
-    expect(next.transcript[0].did).toContain("You reach the counter");
-  });
+      expect(next.id).toBe(first.id);
+      expect(next.startedAtMs).toBe(first.startedAtMs);
+      expect(next.brief.goal).toBe("Board before the doors close.");
+      expect(next.outcome).toBeNull();
+      // The evening continues: nothing already said is thrown away.
+      expect(next.transcript.length).toBeGreaterThan(first.transcript.length);
+      expect(next.transcript[0].did).toContain("You reach the counter");
+    },
+  );
 
-  it("tells the planner what has already been used, so it reaches elsewhere", async () => {
-    const llm = new FakeLlm().on("planner", JSON.stringify(second));
-    const p = ports(llm);
-    const first = sceneFrom(brief, "es", p);
-    await continueScene(
-      {
-        ...first,
-        coverage: { lexicon: ["maleta"], surfaced: { maleta: "player" } },
-      },
-      plannerInput,
-      p,
-    );
-    expect(llm.promptsFor("planner").join()).toMatch(
-      /prefer other words: maleta/,
-    );
-  });
+  it(
+    "tells the planner what has already been used, " +
+      "so it reaches elsewhere",
+    async () => {
+      const llm = new FakeLlm().on("planner", JSON.stringify(second));
+      const p = ports(llm);
+      const first = sceneFrom(brief, "es", p);
+      await continueScene(
+        {
+          ...first,
+          coverage: { lexicon: ["maleta"], surfaced: { maleta: "player" } },
+        },
+        plannerInput,
+        p,
+      );
+      expect(llm.promptsFor("planner").join()).toMatch(
+        /prefer other words: maleta/,
+      );
+    },
+  );
 
   it("does not wipe a returning character's memory", async () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(second));
@@ -345,24 +362,27 @@ describe("continueScene", () => {
     expect(next.cast.channels.agent.length).toBeGreaterThan(0);
   });
 
-  it("re-bases the plan so the new brief's beats are actually read", async () => {
-    // `turn` deliberately keeps climbing — the scene HAS run this long, and
-    // the soft ceiling must still know it — while the new brief's beats start
-    // at zero. Without the offset, an extension's beats[0] was looked up at
-    // beats[12]: every turn of the extension ran with no intent and no word
-    // plan at all, which is what a scene reads like when it drifts.
-    const llm = new FakeLlm().on("planner", JSON.stringify(second));
-    const p = ports(llm);
-    const first = { ...sceneFrom(brief, "es", p), turn: 12 };
-    const next = (await continueScene(first, plannerInput, p))!;
+  it(
+    "re-bases the plan so the new " + "brief's beats are actually read",
+    async () => {
+      // `turn` deliberately keeps climbing — the scene HAS run this long, and
+      // the soft ceiling must still know it — while the new brief's beats start
+      // at zero. Without the offset, an extension's beats[0] was looked up at
+      // beats[12]: every turn of the extension ran with no intent and no word
+      // plan at all, which is what a scene reads like when it drifts.
+      const llm = new FakeLlm().on("planner", JSON.stringify(second));
+      const p = ports(llm);
+      const first = { ...sceneFrom(brief, "es", p), turn: 12 };
+      const next = (await continueScene(first, plannerInput, p))!;
 
-    expect(next.turn).toBe(12);
-    expect(next.planFrom).toBe(12);
-    // Read the way beat.ts reads it: index zero of the NEW plan.
-    expect(next.brief.beats[next.turn - (next.planFrom ?? 0)].intent).toContain(
-      "scans your pass",
-    );
-  });
+      expect(next.turn).toBe(12);
+      expect(next.planFrom).toBe(12);
+      // Read the way beat.ts reads it: index zero of the NEW plan.
+      expect(
+        next.brief.beats[next.turn - (next.planFrom ?? 0)].intent,
+      ).toContain("scans your pass");
+    },
+  );
 
   it("says why when the continuation cannot be planned", async () => {
     const llm = new FakeLlm().on("planner", "nope");
@@ -394,31 +414,34 @@ describe("a words-only re-plan", () => {
     lexicon: ["etiqueta", "cinta"],
   };
 
-  it("keeps the goal and the title, in code, whatever the planner wrote", async () => {
-    // Swapping the header out from under a learner who is mid-errand is the
-    // one thing worse than an empty register. The prompt asks the planner to
-    // send the goal back unchanged; this is what happens when it does not.
-    const llm = new FakeLlm().on("planner", JSON.stringify(second));
-    const p = ports(llm);
-    const first = sceneFrom(brief, "es", p);
-    const wider = {
-      ...plannerInput,
-      pool: [
-        ...pool,
-        {
-          lemma: "etiqueta",
-          gloss: "tag",
-          direction: "comprehension" as const,
-        },
-      ],
-    };
-    const next = (await continueScene(first, wider, p, "words"))!;
-    expect(next.brief.goal).toBe(brief.goal);
-    expect(next.brief.title).toBe(brief.title);
-    // …but the words and beats are the fresh ones.
-    expect(next.brief.beats[0].intent).toContain("checks the tag");
-    expect(next.coverage.lexicon).toContain("etiqueta");
-  });
+  it(
+    "keeps the goal and the title, " + "in code, whatever the planner wrote",
+    async () => {
+      // Swapping the header out from under a learner who is mid-errand is the
+      // one thing worse than an empty register. The prompt asks the planner to
+      // send the goal back unchanged; this is what happens when it does not.
+      const llm = new FakeLlm().on("planner", JSON.stringify(second));
+      const p = ports(llm);
+      const first = sceneFrom(brief, "es", p);
+      const wider = {
+        ...plannerInput,
+        pool: [
+          ...pool,
+          {
+            lemma: "etiqueta",
+            gloss: "tag",
+            direction: "comprehension" as const,
+          },
+        ],
+      };
+      const next = (await continueScene(first, wider, p, "words"))!;
+      expect(next.brief.goal).toBe(brief.goal);
+      expect(next.brief.title).toBe(brief.title);
+      // …but the words and beats are the fresh ones.
+      expect(next.brief.beats[0].intent).toContain("checks the tag");
+      expect(next.coverage.lexicon).toContain("etiqueta");
+    },
+  );
 
   it("tells the planner the goal is unchanged", async () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(second));
@@ -497,31 +520,37 @@ describe("when a scene cannot be planned", () => {
   // The founder kept seeing "Couldn't build a scene just now — try again."
   // Four unrelated failures reached that one sentence, because planScene
   // returned `SceneState | null` and the reason died at the boundary.
-  it("says the planner's reply was not a usable scene, and how many tries", async () => {
-    const llm = new FakeLlm().on(
-      "planner",
-      "I'm sorry, I can't help with that",
-    );
-    await expect(
-      planScene(plannerInput, ports(llm), "es"),
-    ).rejects.toMatchObject({
-      component: "chat.planner",
-      code: "brief_unparsable",
-      facts: { attempts: 2 },
-    });
-  });
+  it(
+    "says the planner's reply was not a usable scene, " + "and how many tries",
+    async () => {
+      const llm = new FakeLlm().on(
+        "planner",
+        "I'm sorry, I can't help with that",
+      );
+      await expect(
+        planScene(plannerInput, ports(llm), "es"),
+      ).rejects.toMatchObject({
+        component: "chat.planner",
+        code: "brief_unparsable",
+        facts: { attempts: 2 },
+      });
+    },
+  );
 
-  it("does not bury the provider's own failure under a parse error", async () => {
-    // An unscripted FakeLlm throws. That is a transport failure, and saying
-    // "the planner's reply was not usable" about it would be a lie.
-    const llm = new FakeLlm();
-    await expect(
-      planScene(plannerInput, ports(llm), "es"),
-    ).rejects.toMatchObject({
-      component: "chat.planner",
-      code: "scene_unplannable",
-    });
-  });
+  it(
+    "does not bury the provider's " + "own failure under a parse error",
+    async () => {
+      // An unscripted FakeLlm throws. That is a transport failure, and saying
+      // "the planner's reply was not usable" about it would be a lie.
+      const llm = new FakeLlm();
+      await expect(
+        planScene(plannerInput, ports(llm), "es"),
+      ).rejects.toMatchObject({
+        component: "chat.planner",
+        code: "scene_unplannable",
+      });
+    },
+  );
 
   it("keeps the whole chain, so the UI can show where it started", async () => {
     const llm = new FakeLlm();
@@ -550,22 +579,25 @@ describe("planScene when the reply is cut off", () => {
     '{"title":"Half a brief","setting":"x","goal":"y","opening":"z",' +
     '"cast":[{"id":"a","name":"A"}],"beats":[{"intent":"i","pull":["mal';
 
-  it("names running out of room, not a reply that would not parse", async () => {
-    // `brief_unparsable` sends a reader to the prompt. The fix here is a
-    // token ceiling, and nothing about "not a usable scene" says so.
-    const llm = { complete: async () => cutOff(halfBrief) };
-    await expect(
-      planScene(
-        plannerInput,
-        { ...ports(new FakeLlm()), llm } as ScenePorts,
-        "es",
-      ),
-    ).rejects.toMatchObject({
-      component: "chat.planner",
-      code: "brief_truncated",
-      facts: { truncated: true },
-    });
-  });
+  it(
+    "names running out of room, " + "not a reply that would not parse",
+    async () => {
+      // `brief_unparsable` sends a reader to the prompt. The fix here is a
+      // token ceiling, and nothing about "not a usable scene" says so.
+      const llm = { complete: async () => cutOff(halfBrief) };
+      await expect(
+        planScene(
+          plannerInput,
+          { ...ports(new FakeLlm()), llm } as ScenePorts,
+          "es",
+        ),
+      ).rejects.toMatchObject({
+        component: "chat.planner",
+        code: "brief_truncated",
+        facts: { truncated: true },
+      });
+    },
+  );
 
   it("asks the second attempt for a SMALLER brief", async () => {
     // The retry used to send the identical request, so a ceiling that cut the
@@ -633,28 +665,31 @@ describe("planScene when the reply is cut off", () => {
     expect(scene.brief.title).toBe("Smaller");
   });
 
-  it("carries the output token count, so the next one diagnoses itself", async () => {
-    // The whole point of the facts: "truncated" says it hit the ceiling and
-    // `outputTokens` says how much of the ceiling the ANSWER got. A small
-    // number against a large ceiling is reasoning eating the budget, and
-    // there is no other way to tell that from a dashboard.
-    const llm = {
-      complete: async () => ({
-        ...cutOff(halfBrief),
-        usage: {
-          inputTokens: 3200,
-          outputTokens: 480,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
-      }),
-    };
-    await expect(
-      planScene(
-        plannerInput,
-        { ...ports(new FakeLlm()), llm } as ScenePorts,
-        "es",
-      ),
-    ).rejects.toMatchObject({ facts: { outputTokens: 480 } });
-  });
+  it(
+    "carries the output token count, " + "so the next one diagnoses itself",
+    async () => {
+      // The whole point of the facts: "truncated" says it hit the ceiling and
+      // `outputTokens` says how much of the ceiling the ANSWER got. A small
+      // number against a large ceiling is reasoning eating the budget, and
+      // there is no other way to tell that from a dashboard.
+      const llm = {
+        complete: async () => ({
+          ...cutOff(halfBrief),
+          usage: {
+            inputTokens: 3200,
+            outputTokens: 480,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        }),
+      };
+      await expect(
+        planScene(
+          plannerInput,
+          { ...ports(new FakeLlm()), llm } as ScenePorts,
+          "es",
+        ),
+      ).rejects.toMatchObject({ facts: { outputTokens: 480 } });
+    },
+  );
 });

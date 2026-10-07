@@ -118,15 +118,18 @@ describe("loadAudioSync", () => {
 });
 
 describe("a load that FAILED is not a load that found nothing", () => {
-  it("records the failure rather than passing the default off as truth", async () => {
-    // The screen must be able to tell "no vault configured" from "could not
-    // ask" — offering setup on the latter overwrites the real cloud row.
-    const api = client(() => ({ status: 500 }));
-    await loadAudioSync(api);
-    expect(isAudioSyncLoaded()).toBe(true);
-    expect(isAudioSyncLoadFailed()).toBe(true);
-    expect(getAudioSync().vaultFolderId).toBeNull();
-  });
+  it(
+    "records the failure rather than " + "passing the default off as truth",
+    async () => {
+      // The screen must be able to tell "no vault configured" from "could not
+      // ask" — offering setup on the latter overwrites the real cloud row.
+      const api = client(() => ({ status: 500 }));
+      await loadAudioSync(api);
+      expect(isAudioSyncLoaded()).toBe(true);
+      expect(isAudioSyncLoadFailed()).toBe(true);
+      expect(getAudioSync().vaultFolderId).toBeNull();
+    },
+  );
 
   it("clears the flag once a load succeeds", async () => {
     const failing = client(() => ({ status: 500 }));
@@ -166,54 +169,62 @@ describe("a load that FAILED is not a load that found nothing", () => {
 });
 
 describe("updateAudioSync", () => {
-  it("writes through with the client clock and adopts the winning row", async () => {
-    let putBody: unknown;
-    const api = client((method, path, body) => {
-      if (method === "PUT" && path === "/v2/settings/audioSync") {
-        putBody = body;
-        // The cloud echoes the winning row.
-        return {
-          json: {
-            value: (body as { value: unknown }).value,
-            version: 2,
-            updatedAtMs: 999,
-          },
-        };
-      }
-      return {};
-    });
+  it(
+    "writes through with the client " + "clock and adopts the winning row",
+    async () => {
+      let putBody: unknown;
+      const api = client((method, path, body) => {
+        if (method === "PUT" && path === "/v2/settings/audioSync") {
+          putBody = body;
+          // The cloud echoes the winning row.
+          return {
+            json: {
+              value: (body as { value: unknown }).value,
+              version: 2,
+              updatedAtMs: 999,
+            },
+          };
+        }
+        return {};
+      });
 
-    const next = await updateAudioSync(api, {
-      enabled: true,
-      vaultFolderId: "fx",
-    });
-    expect(next.enabled).toBe(true);
-    expect(next.vaultFolderId).toBe("fx");
-    // updatedAtMs is the client's clock (a positive number), the LWW
-    // tiebreaker.
-    expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
-      "number",
-    );
-    expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(0);
-  });
+      const next = await updateAudioSync(api, {
+        enabled: true,
+        vaultFolderId: "fx",
+      });
+      expect(next.enabled).toBe(true);
+      expect(next.vaultFolderId).toBe("fx");
+      // updatedAtMs is the client's clock (a positive number), the LWW
+      // tiebreaker.
+      expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
+        "number",
+      );
+      expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(
+        0,
+      );
+    },
+  );
 
-  it("reflects the cloud's winning value when this write lost the LWW race", async () => {
-    const api = client(() => ({
-      // Server rejects our write and returns the previously-stored row.
-      json: {
-        value: { enabled: false, vaultPath: "Other", vaultFolderId: null },
-        version: 5,
-        updatedAtMs: 10_000,
-      },
-    }));
-    const next = await updateAudioSync(api, { enabled: true });
-    expect(next).toEqual({
-      enabled: false,
-      vaultPath: "Other",
-      vaultFolderId: null,
-      fragmentMigratedAtMs: null,
-    });
-  });
+  it(
+    "reflects the cloud's winning value " + "when this write lost the LWW race",
+    async () => {
+      const api = client(() => ({
+        // Server rejects our write and returns the previously-stored row.
+        json: {
+          value: { enabled: false, vaultPath: "Other", vaultFolderId: null },
+          version: 5,
+          updatedAtMs: 10_000,
+        },
+      }));
+      const next = await updateAudioSync(api, { enabled: true });
+      expect(next).toEqual({
+        enabled: false,
+        vaultPath: "Other",
+        vaultFolderId: null,
+        fragmentMigratedAtMs: null,
+      });
+    },
+  );
 });
 
 describe("loadAudioSync sequencing", () => {

@@ -87,33 +87,37 @@ it(
     expect(mocks.scan).toHaveBeenCalledOnce();
   },
 );
-it("does not analyze before opting in; a failure shows retry without looping", async () => {
-  mocks.status.mockResolvedValue({ ...allowance, enabled: false });
-  mocks.put.mockImplementation(async () => {
-    mocks.status.mockResolvedValue(allowance);
-  });
-  mocks.scan.mockRejectedValue(Error("Full subtitles unavailable"));
-  render(
-    createElement(EpisodeDiscoveryPanel, {
-      episodes: [episode],
-      items: [],
-      onAdded: () => {},
-    }),
-  );
-  const toggle = await screen.findByRole("checkbox");
-  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
-  expect(mocks.scan).not.toHaveBeenCalled();
-  fireEvent.click(toggle);
-  await screen.findByRole("alert");
-  expect(
-    screen.getByRole("button", { name: "Retry episode analysis" }),
-  ).toBeTruthy();
-  expect(mocks.scan).toHaveBeenCalledOnce();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Retry episode analysis" }),
-  );
-  await waitFor(() => expect(mocks.scan).toHaveBeenCalledTimes(2));
-});
+it(
+  "does not analyze before opting in; a " +
+    "failure shows retry without looping",
+  async () => {
+    mocks.status.mockResolvedValue({ ...allowance, enabled: false });
+    mocks.put.mockImplementation(async () => {
+      mocks.status.mockResolvedValue(allowance);
+    });
+    mocks.scan.mockRejectedValue(Error("Full subtitles unavailable"));
+    render(
+      createElement(EpisodeDiscoveryPanel, {
+        episodes: [episode],
+        items: [],
+        onAdded: () => {},
+      }),
+    );
+    const toggle = await screen.findByRole("checkbox");
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    expect(mocks.scan).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    await screen.findByRole("alert");
+    expect(
+      screen.getByRole("button", { name: "Retry episode analysis" }),
+    ).toBeTruthy();
+    expect(mocks.scan).toHaveBeenCalledOnce();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry episode analysis" }),
+    );
+    await waitFor(() => expect(mocks.scan).toHaveBeenCalledTimes(2));
+  },
+);
 it("does not request AI when the daily allowance is used", async () => {
   mocks.status.mockResolvedValue({ ...allowance, used: 10, remaining: 0 });
   render(

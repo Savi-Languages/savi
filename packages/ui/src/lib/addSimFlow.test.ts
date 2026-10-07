@@ -56,23 +56,33 @@ describe("the staged-fetch run state", () => {
     expect(state.sampleMs).toEqual([1200]);
   });
 
-  it("a 404 flips the episode to needs-upload and the run continues past it", () => {
-    const state = run(
-      { type: "fetching", episode: 1 },
-      { type: "notFound", episode: 1 },
-    );
-    expect(state.episodes[1]).toEqual({ status: "needsUpload" });
-    expect(nextPending(state)).toBe(2);
-  });
+  it(
+    "a 404 flips the episode to needs-upload " +
+      "and the run continues past it",
+    () => {
+      const state = run(
+        { type: "fetching", episode: 1 },
+        { type: "notFound", episode: 1 },
+      );
+      expect(state.episodes[1]).toEqual({ status: "needsUpload" });
+      expect(nextPending(state)).toBe(2);
+    },
+  );
 
-  it("an upload resolves a needs-upload episode without polluting the ETA", () => {
-    const state = run(
-      { type: "notFound", episode: 1 },
-      { type: "uploaded", episode: 1, payload: payload(1) },
-    );
-    expect(state.episodes[1]).toEqual({ status: "done", payload: payload(1) });
-    expect(state.sampleMs).toEqual([]);
-  });
+  it(
+    "an upload resolves a needs-upload " + "episode without polluting the ETA",
+    () => {
+      const state = run(
+        { type: "notFound", episode: 1 },
+        { type: "uploaded", episode: 1, payload: payload(1) },
+      );
+      expect(state.episodes[1]).toEqual({
+        status: "done",
+        payload: payload(1),
+      });
+      expect(state.sampleMs).toEqual([]);
+    },
+  );
 
   // Cached uploads (v0.37.0) answer episode-subtitles BEFORE OpenSubtitles,
   // so a wrong file resolves as `done` and the 404-gated upload control never
@@ -126,28 +136,36 @@ describe("the staged-fetch run state", () => {
     expect(nextPending(state)).toBe(1);
   });
 
-  it("a missing key halts the whole run and rolls the in-flight episode back", () => {
-    const state = run({ type: "fetching", episode: 1 }, { type: "noKey" });
-    expect(state.halt).toEqual({ kind: "noKey" });
-    expect(state.episodes[1]).toEqual({ status: "pending" });
-    expect(nextPending(state)).toBeNull();
-  });
+  it(
+    "a missing key halts the whole run " +
+      "and rolls the in-flight episode back",
+    () => {
+      const state = run({ type: "fetching", episode: 1 }, { type: "noKey" });
+      expect(state.halt).toEqual({ kind: "noKey" });
+      expect(state.episodes[1]).toEqual({ status: "pending" });
+      expect(nextPending(state)).toBeNull();
+    },
+  );
 
-  it("quota exhaustion halts with the server's message, and resume continues", () => {
-    let state = run(
-      { type: "fetching", episode: 1 },
-      { type: "fetched", episode: 1, payload: payload(1), elapsedMs: 900 },
-      { type: "fetching", episode: 2 },
-      { type: "quota", fault: boom },
-    );
-    expect(state.halt).toEqual({ kind: "quota", fault: boom });
-    expect(nextPending(state)).toBeNull();
-    state = runReducer(state, { type: "resume" });
-    expect(state.halt).toBeNull();
-    // The rolled-back episode goes again; completed work survives the halt.
-    expect(nextPending(state)).toBe(2);
-    expect(doneCount(state)).toBe(1);
-  });
+  it(
+    "quota exhaustion halts with the server's message, " +
+      "and resume continues",
+    () => {
+      let state = run(
+        { type: "fetching", episode: 1 },
+        { type: "fetched", episode: 1, payload: payload(1), elapsedMs: 900 },
+        { type: "fetching", episode: 2 },
+        { type: "quota", fault: boom },
+      );
+      expect(state.halt).toEqual({ kind: "quota", fault: boom });
+      expect(nextPending(state)).toBeNull();
+      state = runReducer(state, { type: "resume" });
+      expect(state.halt).toBeNull();
+      // The rolled-back episode goes again; completed work survives the halt.
+      expect(nextPending(state)).toBe(2);
+      expect(doneCount(state)).toBe(1);
+    },
+  );
 
   it("payloads assemble in season order once everything is done", () => {
     const state = run(

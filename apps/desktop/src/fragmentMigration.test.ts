@@ -164,25 +164,29 @@ describe("fragmentDriveAudio", () => {
     expect(d.marked).toEqual([1_700_000_000_000]);
   });
 
-  it("indexes files in the OLD fragmented format — fragmented is no longer done", async () => {
-    const d = deps({
-      drive: {
-        getMedia: async () => new Response(FRAG),
-        resumableUpdate: vi.fn(async (id: string, bytes: Uint8Array) => {
-          d.updates.push({ id, bytes, metadata: null });
-          return {} as never;
-        }),
-      } as never,
-    });
-    const r = await fragmentDriveAudio(d);
-    expect(r).toMatchObject({
-      converted: 1,
-      alreadyCurrent: 0,
-      failed: 0,
-      completed: true,
-    });
-    expect(isIndexedFragmentedMp4(d.updates[0].bytes)).toBe(true);
-  });
+  it(
+    "indexes files in the OLD fragmented " +
+      "format — fragmented is no longer done",
+    async () => {
+      const d = deps({
+        drive: {
+          getMedia: async () => new Response(FRAG),
+          resumableUpdate: vi.fn(async (id: string, bytes: Uint8Array) => {
+            d.updates.push({ id, bytes, metadata: null });
+            return {} as never;
+          }),
+        } as never,
+      });
+      const r = await fragmentDriveAudio(d);
+      expect(r).toMatchObject({
+        converted: 1,
+        alreadyCurrent: 0,
+        failed: 0,
+        completed: true,
+      });
+      expect(isIndexedFragmentedMp4(d.updates[0].bytes)).toBe(true);
+    },
+  );
 
   it("skips files already current after reading only their head", async () => {
     const getMedia = vi.fn(async () => new Response(INDEXED));
@@ -223,38 +227,45 @@ describe("fragmentDriveAudio", () => {
     expect(d.updates).toEqual([]);
   });
 
-  it("refuses to upload audio the daemon did not actually bring to the current format", async () => {
-    // Otherwise a silently-inert step produces a clean run that stamps itself
-    // done, and the migration can never be retried. An OLD daemon (0.76.5)
-    // returns fragmented-but-unindexed audio: that must count as a failure.
-    for (const returned of [PLAIN, FRAG]) {
+  it(
+    "refuses to upload audio the daemon did " +
+      "not actually bring to the current format",
+    async () => {
+      // Otherwise a silently-inert step produces a clean run that stamps itself
+      // done, and the migration can never be retried. An OLD daemon (0.76.5)
+      // returns fragmented-but-unindexed audio: that must count as a failure.
+      for (const returned of [PLAIN, FRAG]) {
+        const d = deps({
+          fetchFn: (async () => new Response(returned)) as never,
+        });
+        const r = await fragmentDriveAudio(d);
+        expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
+        expect(d.updates).toEqual([]);
+      }
+    },
+  );
+
+  it(
+    "keeps going after one bad file, " + "so one dud cannot block the rest",
+    async () => {
       const d = deps({
-        fetchFn: (async () => new Response(returned)) as never,
+        files: async () => [file("a1", "audio"), file("a2", "audio")],
+        drive: {
+          getMedia: async (id: string) =>
+            id === "a1"
+              ? new Response("x", { status: 404 })
+              : new Response(PLAIN),
+          resumableUpdate: vi.fn(async (id: string) => {
+            d.updates.push({ id, bytes: INDEXED, metadata: null });
+            return {} as never;
+          }),
+        } as never,
       });
       const r = await fragmentDriveAudio(d);
-      expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
-      expect(d.updates).toEqual([]);
-    }
-  });
-
-  it("keeps going after one bad file, so one dud cannot block the rest", async () => {
-    const d = deps({
-      files: async () => [file("a1", "audio"), file("a2", "audio")],
-      drive: {
-        getMedia: async (id: string) =>
-          id === "a1"
-            ? new Response("x", { status: 404 })
-            : new Response(PLAIN),
-        resumableUpdate: vi.fn(async (id: string) => {
-          d.updates.push({ id, bytes: INDEXED, metadata: null });
-          return {} as never;
-        }),
-      } as never,
-    });
-    const r = await fragmentDriveAudio(d);
-    expect(r).toMatchObject({ converted: 1, failed: 1, completed: false });
-    expect(d.updates.map((u) => u.id)).toEqual(["a2"]);
-  });
+      expect(r).toMatchObject({ converted: 1, failed: 1, completed: false });
+      expect(d.updates.map((u) => u.id)).toEqual(["a2"]);
+    },
+  );
 });
 
 describe("startFragmentMigration status reporting", () => {
@@ -283,23 +294,30 @@ describe("startFragmentMigration status reporting", () => {
 });
 
 describe("startFragmentMigration gating", () => {
-  it("does nothing but report done when this Drive's pass already completed", async () => {
-    vi.useFakeTimers();
-    const ui = await import("@savi/ui");
-    vi.spyOn(ui, "getAudioSync").mockReturnValue({
-      enabled: true,
-      vaultPath: "Savi",
-      vaultFolderId: "F",
-      fragmentMigratedAtMs: null,
-    });
-    Object.defineProperty(ui.api, "token", { value: "t", configurable: true });
-    const status = vi.spyOn(ui, "setDriveSyncStatus");
-    const d = deps({ isDone: async () => true });
-    const stop = startFragmentMigration(d);
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(d.drive.getMedia).not.toHaveBeenCalled();
-    expect(status).toHaveBeenCalledWith({ fragmentMigration: "done" });
-    stop();
-    vi.useRealTimers();
-  });
+  it(
+    "does nothing but report done when " +
+      "this Drive's pass already completed",
+    async () => {
+      vi.useFakeTimers();
+      const ui = await import("@savi/ui");
+      vi.spyOn(ui, "getAudioSync").mockReturnValue({
+        enabled: true,
+        vaultPath: "Savi",
+        vaultFolderId: "F",
+        fragmentMigratedAtMs: null,
+      });
+      Object.defineProperty(ui.api, "token", {
+        value: "t",
+        configurable: true,
+      });
+      const status = vi.spyOn(ui, "setDriveSyncStatus");
+      const d = deps({ isDone: async () => true });
+      const stop = startFragmentMigration(d);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(d.drive.getMedia).not.toHaveBeenCalled();
+      expect(status).toHaveBeenCalledWith({ fragmentMigration: "done" });
+      stop();
+      vi.useRealTimers();
+    },
+  );
 });

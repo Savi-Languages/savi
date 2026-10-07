@@ -75,18 +75,21 @@ it("ignores a slow definition after moving to another word", async () => {
   await act(async () => resolve(response(entry("stale meaning"))));
   expect(screen.queryByText("stale meaning")).toBeNull();
 });
-it("keeps the original sentence when tokenization fails and retries", async () => {
-  fetchRaw
-    .mockResolvedValueOnce({ ok: false })
-    .mockResolvedValueOnce(response({ tokens }));
-  render(<ReviewSentence text="手中に ある？" lang="ja" />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Word lookup unavailable/ }),
-  );
-  expect(
-    await screen.findByRole("button", { name: "Look up 手中" }),
-  ).toBeTruthy();
-});
+it(
+  "keeps the original sentence when " + "tokenization fails and retries",
+  async () => {
+    fetchRaw
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce(response({ tokens }));
+    render(<ReviewSentence text="手中に ある？" lang="ja" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Word lookup unavailable/ }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Look up 手中" }),
+    ).toBeTruthy();
+  },
+);
 it("reports lookup failures and lets the same word retry", async () => {
   fetchRaw
     .mockResolvedValueOnce(response({ tokens }))

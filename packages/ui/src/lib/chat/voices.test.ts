@@ -29,10 +29,14 @@ describe("voicesFor", () => {
 });
 
 describe("assignVoices", () => {
-  it("gives two characters different real voices when the platform has them", () => {
-    const out = assignVoices(["agent", "officer"], catalogue, "es");
-    expect(out.agent.voiceName).not.toBe(out.officer.voiceName);
-  });
+  it(
+    "gives two characters different real " +
+      "voices when the platform has them",
+    () => {
+      const out = assignVoices(["agent", "officer"], catalogue, "es");
+      expect(out.agent.voiceName).not.toBe(out.officer.voiceName);
+    },
+  );
 
   it("falls back to pitch and rate when there is only one voice", () => {
     // The common case: most platforms ship exactly one voice per language, so

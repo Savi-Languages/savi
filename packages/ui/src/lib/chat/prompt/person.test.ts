@@ -152,14 +152,17 @@ describe("toCharacterPerspective", () => {
     ).toBe("Rosa nods and moves toward you, but he sits up");
   });
 
-  it("leaves other people's names and a name inside a longer word alone", () => {
-    expect(toCharacterPerspective("Rosa takes the thermometer", "Martín")).toBe(
-      "Rosa takes the thermometer",
-    );
-    expect(toCharacterPerspective("Mariana waves", "Ana")).toBe(
-      "Mariana waves",
-    );
-  });
+  it(
+    "leaves other people's names and a " + "name inside a longer word alone",
+    () => {
+      expect(
+        toCharacterPerspective("Rosa takes the thermometer", "Martín"),
+      ).toBe("Rosa takes the thermometer");
+      expect(toCharacterPerspective("Mariana waves", "Ana")).toBe(
+        "Mariana waves",
+      );
+    },
+  );
 
   it("capitalises at the start of a sentence", () => {
     expect(

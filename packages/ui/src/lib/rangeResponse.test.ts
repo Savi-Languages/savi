@@ -164,24 +164,27 @@ describe("buildRangeResponse — unsatisfiable ranges → 416", () => {
   });
 });
 
-describe("buildRangeResponse — malformed/unsupported headers → 200 full", () => {
-  it.each([
-    "bites=0-99", // wrong unit
-    "bytes=", // nothing after the unit
-    "bytes=-", // no positions at all
-    "bytes=a-b", // non-numeric
-    "bytes=5", // missing dash
-    "bytes=0-1,5-9", // multipart ranges unsupported → ignored
-    "bytes=5-2", // end before start → invalid spec, header ignored
-    "bytes = 0-99", // illegal internal whitespace
-    "0-99", // missing unit entirely
-  ])("%s falls back to a 200 full response", (header) => {
-    const r = buildRangeResponse(body, header, "audio/mp4");
-    expect(r.status).toBe(200);
-    expect(r.headers["content-length"]).toBe("1000");
-    expect(bytesOf(r.body)).toHaveLength(1000);
-  });
-});
+describe(
+  "buildRangeResponse — " + "malformed/unsupported headers → 200 full",
+  () => {
+    it.each([
+      "bites=0-99", // wrong unit
+      "bytes=", // nothing after the unit
+      "bytes=-", // no positions at all
+      "bytes=a-b", // non-numeric
+      "bytes=5", // missing dash
+      "bytes=0-1,5-9", // multipart ranges unsupported → ignored
+      "bytes=5-2", // end before start → invalid spec, header ignored
+      "bytes = 0-99", // illegal internal whitespace
+      "0-99", // missing unit entirely
+    ])("%s falls back to a 200 full response", (header) => {
+      const r = buildRangeResponse(body, header, "audio/mp4");
+      expect(r.status).toBe(200);
+      expect(r.headers["content-length"]).toBe("1000");
+      expect(bytesOf(r.body)).toHaveLength(1000);
+    });
+  },
+);
 
 describe("parseRangeHeader", () => {
   it("returns null for an absent header", () => {

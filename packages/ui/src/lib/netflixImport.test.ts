@@ -114,84 +114,95 @@ describe("Netflix CSV", () => {
       );
     },
   );
-  it("keeps a >4h film on its single date and handles historical DST offsets", async () => {
-    const winter = await buildImportedSessions(
-      { ...row, date: "2026-01-01" },
-      {
-        mediaType: "movie",
-        tmdbId: 1,
-        title: "Long film",
-        runtimeMinutes: 300,
-      },
-      options,
-    );
-    expect(new Set(winter.map((s) => s.startedAtMs)).size).toBe(1);
-    expect(winter[0].tzOffsetMin).toBe(-480);
-    await expect(
-      buildImportedSessions(
-        row,
-        { ...identity, runtimeMinutes: null },
+  it(
+    "keeps a >4h film on its single date " +
+      "and handles historical DST offsets",
+    async () => {
+      const winter = await buildImportedSessions(
+        { ...row, date: "2026-01-01" },
+        {
+          mediaType: "movie",
+          tmdbId: 1,
+          title: "Long film",
+          runtimeMinutes: 300,
+        },
         options,
-      ),
-    ).rejects.toThrow(/runtime/i);
-    await expect(
-      buildImportedSessions({ ...row, date: "2030-01-01" }, identity, options),
-    ).rejects.toThrow(/future/i);
-  });
-  it("dedupes by row ID, never guesses unknown captured identities", async () => {
-    const sessions = await buildImportedSessions(row, identity, options);
-    expect(await classifyImport(row, identity, sessions, {}, options)).toBe(
-      "already-imported",
-    );
-    expect(await classifyImport(row, null, sessions, {}, options)).toBe(
-      "already-imported",
-    );
-    expect(
-      await classifyImport(
-        { ...row, date: "2030-01-01" },
-        identity,
-        [],
-        {},
-        options,
-      ),
-    ).toBe("future-date");
-    expect(
-      await classifyImport(
-        row,
-        { ...identity, runtimeMinutes: 1441 },
-        [],
-        {},
-        options,
-      ),
-    ).toBe("needs-runtime");
-    const captured = [
-      { ...sessions[0], id: "capture", source: "watch:netflix:123" },
-    ];
-    expect(
-      await classifyImport(
-        row,
-        identity,
-        captured,
-        { "netflix:123": identity },
-        options,
-      ),
-    ).toBe("already-captured");
-    expect(await classifyImport(row, identity, captured, {}, options)).toBe(
-      "needs-capture-match",
-    );
-    expect(
-      await classifyImport(
-        { ...row, date: "2026-09-02" },
-        identity,
-        captured,
-        { "netflix:123": identity },
-        options,
-      ),
-    ).toBe("needs-capture-match");
-    expect(await classifyImport(row, null, [], {}, options)).toBe(
-      "needs-match",
-    );
-  });
+      );
+      expect(new Set(winter.map((s) => s.startedAtMs)).size).toBe(1);
+      expect(winter[0].tzOffsetMin).toBe(-480);
+      await expect(
+        buildImportedSessions(
+          row,
+          { ...identity, runtimeMinutes: null },
+          options,
+        ),
+      ).rejects.toThrow(/runtime/i);
+      await expect(
+        buildImportedSessions(
+          { ...row, date: "2030-01-01" },
+          identity,
+          options,
+        ),
+      ).rejects.toThrow(/future/i);
+    },
+  );
+  it(
+    "dedupes by row ID, " + "never guesses unknown captured identities",
+    async () => {
+      const sessions = await buildImportedSessions(row, identity, options);
+      expect(await classifyImport(row, identity, sessions, {}, options)).toBe(
+        "already-imported",
+      );
+      expect(await classifyImport(row, null, sessions, {}, options)).toBe(
+        "already-imported",
+      );
+      expect(
+        await classifyImport(
+          { ...row, date: "2030-01-01" },
+          identity,
+          [],
+          {},
+          options,
+        ),
+      ).toBe("future-date");
+      expect(
+        await classifyImport(
+          row,
+          { ...identity, runtimeMinutes: 1441 },
+          [],
+          {},
+          options,
+        ),
+      ).toBe("needs-runtime");
+      const captured = [
+        { ...sessions[0], id: "capture", source: "watch:netflix:123" },
+      ];
+      expect(
+        await classifyImport(
+          row,
+          identity,
+          captured,
+          { "netflix:123": identity },
+          options,
+        ),
+      ).toBe("already-captured");
+      expect(await classifyImport(row, identity, captured, {}, options)).toBe(
+        "needs-capture-match",
+      );
+      expect(
+        await classifyImport(
+          { ...row, date: "2026-09-02" },
+          identity,
+          captured,
+          { "netflix:123": identity },
+          options,
+        ),
+      ).toBe("needs-capture-match");
+      expect(await classifyImport(row, null, [], {}, options)).toBe(
+        "needs-match",
+      );
+    },
+  );
   it("uses authenticated subject rather than rotating JWT bytes", () => {
     expect(importAccount("dev:ishaq")).toBe("ishaq");
     expect(() => importAccount("")).toThrow(/sign in/i);

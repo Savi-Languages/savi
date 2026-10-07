@@ -173,58 +173,66 @@ describe("OfflineQueue.drain", () => {
     },
   );
 
-  it("stops on the first network failure and keeps the failed + later events", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
-    await queue.enqueue("heard", heard(2), { id: "c", ts: 3 });
+  it(
+    "stops on the first network failure " +
+      "and keeps the failed + later events",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+      await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
+      await queue.enqueue("heard", heard(2), { id: "c", ts: 3 });
 
-    const { poster, posted } = stubPoster((rec) => rec.kind === "flag");
-    const result = await queue.drain(poster, poster);
+      const { poster, posted } = stubPoster((rec) => rec.kind === "flag");
+      const result = await queue.drain(poster, poster);
 
-    expect(result).toEqual({ posted: 1, remaining: 2 });
-    expect(posted.map((p) => p.kind)).toEqual(["heard"]);
-    expect(await queue.count()).toBe(2);
+      expect(result).toEqual({ posted: 1, remaining: 2 });
+      expect(posted.map((p) => p.kind)).toEqual(["heard"]);
+      expect(await queue.count()).toBe(2);
 
-    // Recovery: a later drain with a healthy poster flushes the rest, in order.
-    const retry = stubPoster();
-    expect(await queue.drain(retry.poster, retry.poster)).toEqual({
-      posted: 2,
-      remaining: 0,
-    });
-    expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
-  });
+      // Recovery: a later drain with a healthy poster flushes the rest, in
+      // order.
+      const retry = stubPoster();
+      expect(await queue.drain(retry.poster, retry.poster)).toEqual({
+        posted: 2,
+        remaining: 0,
+      });
+      expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
+    },
+  );
 
-  it("is single-flight: a drain started while one is running posts nothing", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+  it(
+    "is single-flight: a drain started " + "while one is running posts nothing",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
 
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const posted: PostedRecord[] = [];
-    const slowPoster: EventPoster = {
-      postHeard: async (p) => {
-        await gate;
-        posted.push({ kind: "heard", payload: p });
-        return { lemmas: 0 };
-      },
-      postHeardText: async () => ({ lemmas: 0 }),
-      postFlag: async () => ({ flagged: [] }),
-      markKnown: async () => ({ ok: true }),
-      postEvents: async () => ({ stored: 1, maxSeq: 1 }),
-      postReviewRate: async () => ({ stored: 0, maxSeq: 0 }),
-    };
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const posted: PostedRecord[] = [];
+      const slowPoster: EventPoster = {
+        postHeard: async (p) => {
+          await gate;
+          posted.push({ kind: "heard", payload: p });
+          return { lemmas: 0 };
+        },
+        postHeardText: async () => ({ lemmas: 0 }),
+        postFlag: async () => ({ flagged: [] }),
+        markKnown: async () => ({ ok: true }),
+        postEvents: async () => ({ stored: 1, maxSeq: 1 }),
+        postReviewRate: async () => ({ stored: 0, maxSeq: 0 }),
+      };
 
-    const first = queue.drain(slowPoster, slowPoster);
-    // returns immediately, no double-post
-    const second = await queue.drain(slowPoster, slowPoster);
-    expect(second.posted).toBe(0);
-    release();
-    expect(await first).toEqual({ posted: 1, remaining: 0 });
-    expect(posted).toHaveLength(1);
-  });
+      const first = queue.drain(slowPoster, slowPoster);
+      // returns immediately, no double-post
+      const second = await queue.drain(slowPoster, slowPoster);
+      expect(second.posted).toBe(0);
+      release();
+      expect(await first).toEqual({ posted: 1, remaining: 0 });
+      expect(posted).toHaveLength(1);
+    },
+  );
 
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
@@ -238,10 +246,14 @@ describe("OfflineQueue.drain", () => {
 });
 
 describe("createQueueStore", () => {
-  it("falls back to the in-memory store when indexedDB is unavailable (node)", () => {
-    expect(typeof indexedDB).toBe("undefined");
-    expect(createQueueStore()).toBeInstanceOf(MemoryQueueStore);
-  });
+  it(
+    "falls back to the in-memory store " +
+      "when indexedDB is unavailable (node)",
+    () => {
+      expect(typeof indexedDB).toBe("undefined");
+      expect(createQueueStore()).toBeInstanceOf(MemoryQueueStore);
+    },
+  );
 });
 
 describe("engagement sessions route to the cloud", () => {
@@ -352,26 +364,29 @@ describe("Netflix import delivery", () => {
   );
 });
 
-it("retains another account import without blocking this account's queue", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue(
-    "netflixImport",
-    { account: "old", sessions: [] },
-    { ts: 1 },
-  );
-  await queue.enqueue(
-    "netflixImport",
-    { account: "current", sessions: [] },
-    { ts: 2 },
-  );
-  const current = { ...stubPoster().poster, token: "dev:current" };
-  expect(await queue.drain(current, current)).toEqual({
-    posted: 1,
-    remaining: 1,
-  });
-  const old = { ...stubPoster().poster, token: "dev:old" };
-  expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
-});
+it(
+  "retains another account import " + "without blocking this account's queue",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue(
+      "netflixImport",
+      { account: "old", sessions: [] },
+      { ts: 1 },
+    );
+    await queue.enqueue(
+      "netflixImport",
+      { account: "current", sessions: [] },
+      { ts: 2 },
+    );
+    const current = { ...stubPoster().poster, token: "dev:current" };
+    expect(await queue.drain(current, current)).toEqual({
+      posted: 1,
+      remaining: 1,
+    });
+    const old = { ...stubPoster().poster, token: "dev:old" };
+    expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
+  },
+);
 
 it(
   "keeps target feedback attached to its account across retries and account " +
@@ -406,41 +421,44 @@ it(
   },
 );
 
-it("overlays only this account's known and show-scoped queued dismissals", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue("targetFeedback", {
-    account: "alice",
-    actions: [
-      {
-        kind: "target_dismissed_known",
-        lang: "es",
-        lemma: "casa",
-        source: "episode:2:S1E1",
-      },
-      {
-        kind: "target_dismissed_not_this",
-        lang: "es",
-        lemma: "gato",
-        source: "episode:1:S1E1",
-      },
-      {
-        kind: "target_dismissed_not_this",
-        lang: "es",
-        lemma: "perro",
-        source: "episode:10:S1E1",
-      },
-      {
-        kind: "target_accepted",
-        lang: "es",
-        lemma: "mesa",
-        source: "episode:1:S1E1",
-      },
-    ],
-  });
-  expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
-    new Set(["casa", "gato"]),
-  );
-  expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
-    new Set(),
-  );
-});
+it(
+  "overlays only this account's known " + "and show-scoped queued dismissals",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("targetFeedback", {
+      account: "alice",
+      actions: [
+        {
+          kind: "target_dismissed_known",
+          lang: "es",
+          lemma: "casa",
+          source: "episode:2:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "gato",
+          source: "episode:1:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "perro",
+          source: "episode:10:S1E1",
+        },
+        {
+          kind: "target_accepted",
+          lang: "es",
+          lemma: "mesa",
+          source: "episode:1:S1E1",
+        },
+      ],
+    });
+    expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
+      new Set(["casa", "gato"]),
+    );
+    expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
+      new Set(),
+    );
+  },
+);

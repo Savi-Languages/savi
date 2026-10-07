@@ -70,17 +70,20 @@ describe("grouped Netflix preview", () => {
     };
     expect(groupNetflixRows([row("Show: Episode 1", 1), film])).toHaveLength(2);
   });
-  it("summarizes imported and skipped records separately from review needs", () => {
-    const rows = [
-      row("Show: Episode 1", 1, 1, "already-imported"),
-      row("Show: Episode 2", 1, 2, "needs-runtime"),
-      { ...row("Show: Episode 3", 1, 3, "needs-match"), skip: true },
-    ];
-    expect(groupNetflixRows(rows)[0]).toMatchObject({
-      imported: 1,
-      needsReview: 1,
-      skipped: 1,
-      ready: 0,
-    });
-  });
+  it(
+    "summarizes imported and skipped " + "records separately from review needs",
+    () => {
+      const rows = [
+        row("Show: Episode 1", 1, 1, "already-imported"),
+        row("Show: Episode 2", 1, 2, "needs-runtime"),
+        { ...row("Show: Episode 3", 1, 3, "needs-match"), skip: true },
+      ];
+      expect(groupNetflixRows(rows)[0]).toMatchObject({
+        imported: 1,
+        needsReview: 1,
+        skipped: 1,
+        ready: 0,
+      });
+    },
+  );
 });

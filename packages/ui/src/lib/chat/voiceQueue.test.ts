@@ -28,19 +28,22 @@ function engine() {
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe("voiceQueue", () => {
-  it("does not start the second line until the first has finished", async () => {
-    // The bug: two characters answered in one turn and the learner heard only
-    // the later one, because `speak` cancels whatever is sounding.
-    const e = engine();
-    const q = voiceQueue(e.speak, e.cancel);
-    void q.say("uno", {});
-    void q.say("dos", {});
-    await tick();
-    expect(e.spoken).toEqual(["uno"]);
-    e.finish();
-    await tick();
-    expect(e.spoken).toEqual(["uno", "dos"]);
-  });
+  it(
+    "does not start the second line " + "until the first has finished",
+    async () => {
+      // The bug: two characters answered in one turn and the learner heard only
+      // the later one, because `speak` cancels whatever is sounding.
+      const e = engine();
+      const q = voiceQueue(e.speak, e.cancel);
+      void q.say("uno", {});
+      void q.say("dos", {});
+      await tick();
+      expect(e.spoken).toEqual(["uno"]);
+      e.finish();
+      await tick();
+      expect(e.spoken).toEqual(["uno", "dos"]);
+    },
+  );
 
   it("settles only when the LAST line has finished", async () => {
     const e = engine();

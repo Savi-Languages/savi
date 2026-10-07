@@ -49,41 +49,46 @@ function response(
 }
 
 describe("episodeRangeFetcher", () => {
-  it("reads daemon audio through the client, NEVER the global fetch", async () => {
-    // The bug this pins cost four rounds of investigation.
-    //
-    // The daemon serves no `Access-Control-*` headers, so a webview-origin
-    // `fetch` to it is rejected before a byte is readable:
-    //
-    //   Origin http://localhost:1420 is not allowed by
-    //   Access-Control-Allow-Origin. Status code: 206
-    //
-    // The desktop injects a Tauri HTTP fetch into the client, which issues
-    // from Rust and is exempt. Reaching for the global `fetch` here therefore
-    // broke LOCAL episodes only, while Drive ones kept working — and the
-    // failure surfaced as "not fragmented", a claim about the audio format.
-    // Nothing about the symptom pointed at the transport.
-    const globalFetch = vi.fn(async () => {
-      throw new TypeError("Load failed"); // what a CORS rejection looks like
-    });
-    const prev = globalThis.fetch;
-    globalThis.fetch = globalFetch as unknown as typeof fetch;
-    try {
-      fetchRaw.mockResolvedValueOnce(
-        response(new Uint8Array([1, 2]), 206, "bytes 0-1/900"),
-      );
-      const r = await episodeRangeFetcher(daemonEpisode)(0, 1);
-      expect(r.totalSize).toBe(900);
-      expect(Array.from(r.bytes)).toEqual([1, 2]);
-      expect(fetchRaw).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchRaw.mock.calls[0] as [string, RequestInit];
-      expect(url).toContain("/audio/");
-      expect((init.headers as Record<string, string>).Range).toBe("bytes=0-1");
-      expect(globalFetch).not.toHaveBeenCalled();
-    } finally {
-      globalThis.fetch = prev;
-    }
-  });
+  it(
+    "reads daemon audio through the client, " + "NEVER the global fetch",
+    async () => {
+      // The bug this pins cost four rounds of investigation.
+      //
+      // The daemon serves no `Access-Control-*` headers, so a webview-origin
+      // `fetch` to it is rejected before a byte is readable:
+      //
+      //   Origin http://localhost:1420 is not allowed by
+      //   Access-Control-Allow-Origin. Status code: 206
+      //
+      // The desktop injects a Tauri HTTP fetch into the client, which issues
+      // from Rust and is exempt. Reaching for the global `fetch` here therefore
+      // broke LOCAL episodes only, while Drive ones kept working — and the
+      // failure surfaced as "not fragmented", a claim about the audio format.
+      // Nothing about the symptom pointed at the transport.
+      const globalFetch = vi.fn(async () => {
+        throw new TypeError("Load failed"); // what a CORS rejection looks like
+      });
+      const prev = globalThis.fetch;
+      globalThis.fetch = globalFetch as unknown as typeof fetch;
+      try {
+        fetchRaw.mockResolvedValueOnce(
+          response(new Uint8Array([1, 2]), 206, "bytes 0-1/900"),
+        );
+        const r = await episodeRangeFetcher(daemonEpisode)(0, 1);
+        expect(r.totalSize).toBe(900);
+        expect(Array.from(r.bytes)).toEqual([1, 2]);
+        expect(fetchRaw).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchRaw.mock.calls[0] as [string, RequestInit];
+        expect(url).toContain("/audio/");
+        expect((init.headers as Record<string, string>).Range).toBe(
+          "bytes=0-1",
+        );
+        expect(globalFetch).not.toHaveBeenCalled();
+      } finally {
+        globalThis.fetch = prev;
+      }
+    },
+  );
 
   it("returns the window and the true total from a 206", async () => {
     const window = new Uint8Array([9, 9, 9, 9]);
@@ -93,21 +98,25 @@ describe("episodeRangeFetcher", () => {
     expect(r.totalSize).toBe(5000);
   });
 
-  it("slices locally when the server IGNORES Range and sends the whole file", async () => {
-    // The founder's worst symptom: clips that played the episode's intro
-    // music instead of the line. A 200 with the whole file, appended in
-    // `sequence` mode (which lays media at zero regardless of its internal
-    // timestamps), starts playback at the beginning of the episode —
-    // confidently, with no error anywhere.
-    const whole = new Uint8Array(5000).map((_, i) => i % 251);
-    getMedia.mockResolvedValueOnce(response(whole, 200));
-    const r = await episodeRangeFetcher(driveEpisode)(100, 103);
-    // The requested window, not the file.
-    expect(r.bytes.byteLength).toBe(4);
-    expect(Array.from(r.bytes)).toEqual([100, 101, 102, 103]);
-    // The total is still right, so index offsets stay correct.
-    expect(r.totalSize).toBe(5000);
-  });
+  it(
+    "slices locally when the server IGNORES " +
+      "Range and sends the whole file",
+    async () => {
+      // The founder's worst symptom: clips that played the episode's intro
+      // music instead of the line. A 200 with the whole file, appended in
+      // `sequence` mode (which lays media at zero regardless of its internal
+      // timestamps), starts playback at the beginning of the episode —
+      // confidently, with no error anywhere.
+      const whole = new Uint8Array(5000).map((_, i) => i % 251);
+      getMedia.mockResolvedValueOnce(response(whole, 200));
+      const r = await episodeRangeFetcher(driveEpisode)(100, 103);
+      // The requested window, not the file.
+      expect(r.bytes.byteLength).toBe(4);
+      expect(Array.from(r.bytes)).toEqual([100, 101, 102, 103]);
+      // The total is still right, so index offsets stay correct.
+      expect(r.totalSize).toBe(5000);
+    },
+  );
 
   it("rejects a 206 whose payload is not the window asked for", async () => {
     // Every offset computed from an oversized 206 is wrong by an unknown
@@ -179,15 +188,18 @@ describe("episodeRangeFetcher", () => {
     },
   );
 
-  it("keeps the direct Drive request when no service worker is present", async () => {
-    // The Tauri webview has no service worker and needs none — its injected
-    // fetch issues from Rust, exempt from CORS response filtering.
-    getMedia.mockClear();
-    getMedia.mockResolvedValueOnce(
-      response(new Uint8Array([1]), 206, "bytes 5-5/50"),
-    );
-    const r = await episodeRangeFetcher(driveEpisode)(5, 5);
-    expect(r.totalSize).toBe(50);
-    expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
-  });
+  it(
+    "keeps the direct Drive request " + "when no service worker is present",
+    async () => {
+      // The Tauri webview has no service worker and needs none — its injected
+      // fetch issues from Rust, exempt from CORS response filtering.
+      getMedia.mockClear();
+      getMedia.mockResolvedValueOnce(
+        response(new Uint8Array([1]), 206, "bytes 5-5/50"),
+      );
+      const r = await episodeRangeFetcher(driveEpisode)(5, 5);
+      expect(r.totalSize).toBe(50);
+      expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
+    },
+  );
 });
