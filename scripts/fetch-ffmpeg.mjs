@@ -33,7 +33,13 @@ import { spawn } from "node:child_process";
 const repoRoot = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Where tauri.conf.json's `externalBin` entries point. */
-export const BIN_DIR = join(repoRoot, "apps", "desktop", "src-tauri", "binaries");
+export const BIN_DIR = join(
+  repoRoot,
+  "apps",
+  "desktop",
+  "src-tauri",
+  "binaries",
+);
 
 /**
  * One entry per Rust target triple we ship.
@@ -84,7 +90,9 @@ export function sidecarName(tool, target, exeSuffix) {
 /** The host's Rust target triple, so a plain run does the useful default. */
 export async function hostTarget() {
   return new Promise((ok) => {
-    const child = spawn("rustc", ["-vV"], { stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn("rustc", ["-vV"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.on("error", () => ok(null));
@@ -111,7 +119,9 @@ async function download(url, dest) {
     const pump = () =>
       reader
         .read()
-        .then(({ done, value }) => (done ? file.end(ok) : (file.write(value), pump())))
+        .then(({ done, value }) =>
+          done ? file.end(ok) : (file.write(value), pump()),
+        )
         .catch(fail);
     file.on("error", fail);
     pump();
@@ -131,12 +141,19 @@ async function unpack(archiveName, cwd) {
   // Git Bash puts first on PATH is GNU tar, which does NOT — it reports "this
   // does not look like a tar archive" on a perfectly good zip. Name the
   // system one explicitly rather than depending on PATH order.
-  const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-  const bin = process.platform === "win32" && (await exists(system32)) ? system32 : "tar";
+  const system32 = join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "tar.exe",
+  );
+  const bin =
+    process.platform === "win32" && (await exists(system32)) ? system32 : "tar";
   await new Promise((ok, fail) => {
     const child = spawn(bin, ["-xf", archiveName], { stdio: "inherit", cwd });
     child.on("error", fail);
-    child.on("close", (code) => (code === 0 ? ok() : fail(new Error(`tar exited ${code}`))));
+    child.on("close", (code) =>
+      code === 0 ? ok() : fail(new Error(`tar exited ${code}`)),
+    );
   });
 }
 
@@ -168,7 +185,9 @@ export async function ensureSidecars(target) {
   if (!TARGETS[target]) return { skipped: true, target };
   const spec = TARGETS[target];
   const present = await Promise.all(
-    TOOLS.map((t) => exists(join(BIN_DIR, sidecarName(t, target, spec.exeSuffix)))),
+    TOOLS.map((t) =>
+      exists(join(BIN_DIR, sidecarName(t, target, spec.exeSuffix))),
+    ),
   );
   if (present.every(Boolean)) return { skipped: false, fetched: false, target };
   await fetchTarget(target, { force: false });
@@ -191,19 +210,28 @@ export async function fetchTarget(target, { force }) {
     tool: t,
     dest: join(BIN_DIR, sidecarName(t, target, spec.exeSuffix)),
   }));
-  if (!force && (await Promise.all(wanted.map((w) => exists(w.dest)))).every(Boolean)) {
+  if (
+    !force &&
+    (await Promise.all(wanted.map((w) => exists(w.dest)))).every(Boolean)
+  ) {
     console.log(`fetch-ffmpeg: ${target} already present (--force to replace)`);
     return;
   }
 
   // A target with no prebuilt compiles one instead (macOS — see TARGETS).
   if (spec.build) {
-    console.log(`fetch-ffmpeg: building ffmpeg for ${target} (no LGPL prebuilt exists)`);
+    console.log(
+      `fetch-ffmpeg: building ffmpeg for ${target} (no LGPL prebuilt exists)`,
+    );
     await new Promise((ok, fail) => {
-      const child = spawn("bash", [join(repoRoot, spec.build), target, BIN_DIR], {
-        stdio: "inherit",
-        cwd: repoRoot,
-      });
+      const child = spawn(
+        "bash",
+        [join(repoRoot, spec.build), target, BIN_DIR],
+        {
+          stdio: "inherit",
+          cwd: repoRoot,
+        },
+      );
       child.on("error", fail);
       child.on("close", (code) =>
         code === 0 ? ok() : fail(new Error(`${spec.build} exited ${code}`)),
@@ -223,7 +251,10 @@ export async function fetchTarget(target, { force }) {
 
     for (const { tool, dest } of wanted) {
       const found = await findBinary(work, `${tool}${spec.exeSuffix}`);
-      if (!found) throw new Error(`${tool}${spec.exeSuffix} not found inside the archive`);
+      if (!found)
+        throw new Error(
+          `${tool}${spec.exeSuffix} not found inside the archive`,
+        );
       await rm(dest, { force: true });
       await rename(found, dest);
       await chmod(dest, 0o755); // a no-op on Windows, required on POSIX
@@ -240,7 +271,9 @@ if (fileURLToPath(import.meta.url) === resolvePath(process.argv[1] ?? "")) {
   const at = argv.indexOf("--target");
   const target = at !== -1 ? argv[at + 1] : await hostTarget();
   if (!target) {
-    console.error("fetch-ffmpeg: could not determine the host target; pass --target <triple>");
+    console.error(
+      "fetch-ffmpeg: could not determine the host target; pass --target <triple>",
+    );
     process.exit(2);
   }
   try {
@@ -257,7 +290,9 @@ if (fileURLToPath(import.meta.url) === resolvePath(process.argv[1] ?? "")) {
           `fetch-ffmpeg: no bundled ffmpeg configured for ${target} — it will resolve from PATH`,
         );
       } else if (!result.fetched) {
-        console.log(`fetch-ffmpeg: ${target} already present (--force to replace)`);
+        console.log(
+          `fetch-ffmpeg: ${target} already present (--force to replace)`,
+        );
       }
     }
   } catch (e) {

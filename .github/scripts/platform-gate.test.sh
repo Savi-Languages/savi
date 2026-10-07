@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Blackbox tests for platform-gate.sh, against a throwaway git repo built
-# here — one commit per scenario — so they do not depend on this repo's
-# history and run anywhere in seconds:  bash .github/scripts/platform-gate.test.sh
+# Blackbox tests for platform-gate.sh, against a throwaway git repo built here —
+# one commit per scenario — so they do not depend on this repo's history and run
+# anywhere in seconds: bash .github/scripts/platform-gate.test.sh
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/platform-gate.sh"

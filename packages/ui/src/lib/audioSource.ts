@@ -22,7 +22,10 @@ export interface ResolvedAudio {
 }
 
 function hasServiceWorker(): boolean {
-  return typeof navigator !== "undefined" && Boolean(navigator.serviceWorker?.controller);
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.serviceWorker?.controller)
+  );
 }
 
 let answering = false;
@@ -45,7 +48,10 @@ export async function primeServiceWorkerToken(): Promise<void> {
     });
   }
   const { accessToken } = await daemonApiDriveToken();
-  navigator.serviceWorker.controller?.postMessage({ type: DRIVE_TOKEN, token: accessToken });
+  navigator.serviceWorker.controller?.postMessage({
+    type: DRIVE_TOKEN,
+    token: accessToken,
+  });
 }
 
 // The Drive token is minted by the CLOUD client (`api`), not the daemon — but
@@ -58,7 +64,9 @@ async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
 
 /** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
  *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
-export async function resolveAudioUrl(episode: LibraryEpisode): Promise<ResolvedAudio> {
+export async function resolveAudioUrl(
+  episode: LibraryEpisode,
+): Promise<ResolvedAudio> {
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
@@ -79,7 +87,9 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
 }
 
 /** Fetch the sidecar for an episode (daemon JSON, or the Drive sidecar file). */
-export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+export async function resolveSidecar(
+  episode: LibraryEpisode,
+): Promise<Sidecar> {
   if (episode.source === "daemon") return daemonApi.getSidecar(episode.id);
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);
@@ -103,7 +113,11 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
  * worker — the Tauri webview, or SW-less dev (run `--sw` when touching
  * playback) — the direct request stays.
  */
-async function driveRangeResponse(fileId: string, range: string, signal?: AbortSignal): Promise<Response> {
+async function driveRangeResponse(
+  fileId: string,
+  range: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!hasServiceWorker()) {
     return drive.getMedia(fileId, range, signal);
   }
@@ -178,7 +192,9 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
       // A 206 whose payload is not the window we asked for is worse than an
       // error: every offset computed from it is wrong by an unknown amount.
       if (bytes.byteLength > askedFor) {
-        throw new Error(`range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`);
+        throw new Error(
+          `range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`,
+        );
       }
       return { bytes, totalSize: total };
     }

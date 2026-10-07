@@ -63,7 +63,8 @@ pub const MAX_TRANSCRIPT_BYTES: usize = 1024 * 1024;
 fn is_safe_key_segment(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Where a scene's transcript lives.
@@ -90,13 +91,26 @@ fn head_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
 
 /// One turn's object. `seq` is the turn index, so re-posting a turn replaces
 /// it rather than duplicating it — the same idempotence the event log has.
-fn part_key(user_id: &str, session_id: &str, seq: i32) -> Result<String, ApiError> {
-    Ok(format!("{}/t{seq}.json", scene_prefix(user_id, session_id)?))
+fn part_key(
+    user_id: &str,
+    session_id: &str,
+    seq: i32,
+) -> Result<String, ApiError> {
+    Ok(format!(
+        "{}/t{seq}.json",
+        scene_prefix(user_id, session_id)?
+    ))
 }
 
-fn store(state: &AppState) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
+fn store(
+    state: &AppState,
+) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
     state.objects.clone().ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_IMPLEMENTED, "scene storage is not configured on this deployment").at("cloud.chat", "store_not_configured")
+        ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "scene storage is not configured on this deployment",
+        )
+        .at("cloud.chat", "store_not_configured")
     })
 }
 
@@ -119,7 +133,11 @@ pub struct ChatSessionDto {
 }
 
 fn split(list: &str) -> Vec<String> {
-    list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+    list.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 impl From<ChatSessionRow> for ChatSessionDto {
@@ -221,20 +239,30 @@ pub async fn post_session(
     // Validated BEFORE anything is written, because it becomes a path segment.
     let key = head_key(&user, &body.id)?;
 
-    let bytes = serde_json::to_vec(&body.transcript)
-        .map_err(|e| ApiError::bad_request(format!("transcript is not serializable: {e}")))?;
+    let bytes = serde_json::to_vec(&body.transcript).map_err(|e| {
+        ApiError::bad_request(format!("transcript is not serializable: {e}"))
+    })?;
     if bytes.len() > MAX_TRANSCRIPT_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "transcript too large").at("cloud.chat", "too_large"));
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "transcript too large",
+        )
+        .at("cloud.chat", "too_large"));
     }
 
     // Object BEFORE row, deliberately. A row pointing at nothing is a scene
     // that lists but will not open; an object with no row is invisible and
     // harmless. Fail in the direction that leaves nothing broken on screen.
     let put_key = key.clone();
-    tokio::task::spawn_blocking(move || objects.put(&put_key, bytes, "application/json"))
-        .await
-        .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("could not store the transcript: {e}")).at("cloud.chat", "scene_unsaved"))?;
+    tokio::task::spawn_blocking(move || {
+        objects.put(&put_key, bytes, "application/json")
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("object task: {e}")))?
+    .map_err(|e| {
+        ApiError::internal(format!("could not store the transcript: {e}"))
+            .at("cloud.chat", "scene_unsaved")
+    })?;
 
     let row = ChatSessionRow {
         id: body.id,
@@ -270,7 +298,9 @@ pub async fn post_turn(
 ) -> ApiResult<Json<ChatSessionDto>> {
     let objects = store(&state)?;
     if body.seq < 0 || body.seq >= MAX_PARTS {
-        return Err(ApiError::bad_request(format!("seq must be within 0..{MAX_PARTS}")));
+        return Err(ApiError::bad_request(format!(
+            "seq must be within 0..{MAX_PARTS}"
+        )));
     }
     let key = part_key(&user, &id, body.seq)?;
 
@@ -278,19 +308,27 @@ pub async fn post_turn(
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such scene"));
     };
 
-    let bytes = serde_json::to_vec(&body.part)
-        .map_err(|e| ApiError::bad_request(format!("turn is not serializable: {e}")))?;
+    let bytes = serde_json::to_vec(&body.part).map_err(|e| {
+        ApiError::bad_request(format!("turn is not serializable: {e}"))
+    })?;
     if bytes.len() > MAX_TRANSCRIPT_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "turn too large"));
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "turn too large",
+        ));
     }
 
     // Object before row, as everywhere here: a `part_count` that outruns the
     // objects it counts would make the whole scene unreadable, where an object
     // the count has not reached yet is simply not read.
-    tokio::task::spawn_blocking(move || objects.put(&key, bytes, "application/json"))
-        .await
-        .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("could not store the turn: {e}")))?;
+    tokio::task::spawn_blocking(move || {
+        objects.put(&key, bytes, "application/json")
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("object task: {e}")))?
+    .map_err(|e| {
+        ApiError::internal(format!("could not store the turn: {e}"))
+    })?;
 
     let updated = ChatSessionRow {
         covered_lemmas: body.covered_lemmas.join(","),
@@ -312,7 +350,8 @@ pub async fn get_sessions(
     Query(q): Query<SessionsQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let rows = state.store.chat_sessions(&user, q.lang.as_deref()).await?;
-    let sessions: Vec<ChatSessionDto> = rows.into_iter().map(ChatSessionDto::from).collect();
+    let sessions: Vec<ChatSessionDto> =
+        rows.into_iter().map(ChatSessionDto::from).collect();
     Ok(Json(serde_json::json!({ "sessions": sessions })))
 }
 
@@ -323,11 +362,10 @@ pub async fn get_session(
     Path(id): Path<String>,
 ) -> ApiResult<Json<SessionDetail>> {
     let objects = store(&state)?;
-    let row = state
-        .store
-        .chat_session(&user, &id)
-        .await?
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such scene"))?;
+    let row =
+        state.store.chat_session(&user, &id).await?.ok_or_else(|| {
+            ApiError::new(StatusCode::NOT_FOUND, "no such scene")
+        })?;
 
     // Every object for this scene in one blocking hop: the store is a
     // same-region HTTP call, so N small reads is N fast reads, and doing them
@@ -356,13 +394,19 @@ pub async fn get_session(
     // Cloud Run logs with a 500 against it.
     let transcript = match read.0 {
         Err(e) => {
-            return Err(ApiError::internal(format!("could not read the transcript: {e}")));
+            return Err(ApiError::internal(format!(
+                "could not read the transcript: {e}"
+            )));
         }
         Ok(None) => None,
-        Ok(Some(bytes)) => Some(serde_json::from_slice(&bytes).map_err(|e| {
-            ApiError::internal(format!("the stored transcript is not valid JSON: {e}"))
+        Ok(Some(bytes)) => {
+            Some(serde_json::from_slice(&bytes).map_err(|e| {
+                ApiError::internal(format!(
+                    "the stored transcript is not valid JSON: {e}"
+                ))
                 .at("cloud.chat", "scene_head_malformed")
-        })?),
+            })?)
+        }
     };
     // A part that will not read is `null` IN PLACE. Dropping it would shift
     // every later turn up and silently rewrite the conversation.
@@ -375,9 +419,17 @@ pub async fn get_session(
     let parts = read
         .1
         .into_iter()
-        .map(|r| r.ok().flatten().and_then(|b| serde_json::from_slice(&b).ok()))
+        .map(|r| {
+            r.ok()
+                .flatten()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+        })
         .collect();
-    Ok(Json(SessionDetail { session: row.into(), transcript, parts }))
+    Ok(Json(SessionDetail {
+        session: row.into(),
+        transcript,
+        parts,
+    }))
 }
 
 /// `DELETE /v2/chat/sessions/{id}` — remove the row AND the transcript.
@@ -410,7 +462,9 @@ pub async fn delete_session(
     })
     .await
     .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-    .map_err(|e| ApiError::internal(format!("could not delete the transcript: {e}")))?;
+    .map_err(|e| {
+        ApiError::internal(format!("could not delete the transcript: {e}"))
+    })?;
 
     state.store.chat_session_delete(&user, &id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))

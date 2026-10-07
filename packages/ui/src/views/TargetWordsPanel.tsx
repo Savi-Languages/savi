@@ -118,7 +118,8 @@ export default function TargetWordsPanel({
       const response = await guardedApi.getJson<TargetResponse>(
         episodeTargetsPath(media, lang),
       );
-      // Playback pins its current list, even if this request began while paused.
+      // Playback pins its current list, even if this request began while
+      // paused.
       if (stale()) return;
       const pendingAfter = await queue.pendingTargetDismissals(
         accountSubject(accountToken),
@@ -140,7 +141,9 @@ export default function TargetWordsPanel({
       if (generation === revision.current) setBusy(false);
     }
   };
-  useEffect(() => { void prepare(undefined, true); }, [source, lang]);
+  useEffect(() => {
+    void prepare(undefined, true);
+  }, [source, lang]);
   const decide = async (lemma: string, kind: TargetDecision) => {
     if (!identity || !result || deciding.current) return;
     deciding.current = true;
@@ -169,7 +172,13 @@ export default function TargetWordsPanel({
       }
       drainSoon();
     } catch (e) {
-      if (generation === revision.current) setError(toSaviError(e, { component: "ui.targetWordsPanel", code: "save_failed" }));
+      if (generation === revision.current)
+        setError(
+          toSaviError(e, {
+            component: "ui.targetWordsPanel",
+            code: "save_failed",
+          }),
+        );
     } finally {
       deciding.current = false;
       setDecisionBusy(false);
@@ -207,7 +216,12 @@ export default function TargetWordsPanel({
       })
       .catch((e) => {
         playbackAccepted.current.delete(snapshot);
-        setError(toSaviError(e, { component: "ui.targetWordsPanel", code: "save_failed" }));
+        setError(
+          toSaviError(e, {
+            component: "ui.targetWordsPanel",
+            code: "save_failed",
+          }),
+        );
       });
   }, [playing, result, identity, lang, accepted, source]);
   return (

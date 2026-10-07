@@ -2,7 +2,14 @@
 
 import { describe, expect, it } from "vitest";
 import { GESTURE_MAX_WORDS } from "./character";
-import { namesOwnActor, ownName, problems, repair, repairAsk, reportsSpeech } from "./shape";
+import {
+  namesOwnActor,
+  ownName,
+  problems,
+  repair,
+  repairAsk,
+  reportsSpeech,
+} from "./shape";
 import type { CharacterReply } from "./character";
 
 const reply = (over: Partial<CharacterReply> = {}): CharacterReply => ({
@@ -26,18 +33,27 @@ describe("problems", () => {
     // The one seen in the field: the line was never spoken, never glossed,
     // never counted, and rendered in the wrong language.
     expect(
-      codes(reply({ say: "", did: 'María frunce el ceño y dice, "¿Podría repetir?"' })),
+      codes(
+        reply({
+          say: "",
+          did: 'María frunce el ceño y dice, "¿Podría repetir?"',
+        }),
+      ),
     ).toContain("dialogue_in_action");
   });
 
   it("catches a script attribution in speech", () => {
-    expect(codes(reply({ say: "María: Buenos días." }))).toContain("attribution_in_speech");
+    expect(codes(reply({ say: "María: Buenos días." }))).toContain(
+      "attribution_in_speech",
+    );
   });
 
   it("does not mistake an ordinary colon for an attribution", () => {
     // "I'll tell you one thing: I can't." A false positive costs a round trip
     // AND teaches the model to mangle a line that was fine.
-    expect(codes(reply({ say: "Te digo una cosa: no puedo hacerlo." }))).toEqual([]);
+    expect(
+      codes(reply({ say: "Te digo una cosa: no puedo hacerlo." })),
+    ).toEqual([]);
     expect(codes(reply({ say: "Son las 10:15." }))).toEqual([]);
   });
 
@@ -45,22 +61,28 @@ describe("problems", () => {
     expect(codes(reply({ say: "*se encoge de hombros* No sé." }))).toContain(
       "narration_in_speech",
     );
-    expect(codes(reply({ say: "Claro. (she smiles)" }))).toContain("narration_in_speech");
+    expect(codes(reply({ say: "Claro. (she smiles)" }))).toContain(
+      "narration_in_speech",
+    );
   });
 
   it("catches speech reported in the action field", () => {
-    expect(codes(reply({ did: "repeats the instruction more slowly" }))).toContain(
+    expect(
+      codes(reply({ did: "repeats the instruction more slowly" })),
+    ).toContain("reported_speech");
+    expect(codes(reply({ did: "explains that the desk is closed" }))).toContain(
       "reported_speech",
     );
-    expect(codes(reply({ did: "explains that the desk is closed" }))).toContain("reported_speech");
     // A body is a body.
-    expect(codes(reply({ did: "points to the sign and hands over a form" }))).toEqual([]);
+    expect(
+      codes(reply({ did: "points to the sign and hands over a form" })),
+    ).toEqual([]);
   });
 
   it("catches an exchange played out in one beat", () => {
-    expect(
-      codes(reply({ say: 'María: "¿Sí?"\nCliente: "Nada."' })),
-    ).toContain("multiple_turns");
+    expect(codes(reply({ say: 'María: "¿Sí?"\nCliente: "Nada."' }))).toContain(
+      "multiple_turns",
+    );
   });
 
   it("folds length in, so one retry fixes everything at once", () => {
@@ -151,7 +173,9 @@ describe("reportsSpeech", () => {
   it("needs BOTH signals — the noun alone is not speech either", () => {
     // "the instruction" appears here with no verb of speaking; a body can
     // point at an instruction without uttering it.
-    expect(reportsSpeech("points at the instruction on the screen")).toBe(false);
+    expect(reportsSpeech("points at the instruction on the screen")).toBe(
+      false,
+    );
   });
 });
 
@@ -192,7 +216,9 @@ describe("the gesture's shape", () => {
     // and answered as the neighbour. A name in object position is not
     // narration; it is somebody else's gesture.
     expect(ownName("hands the form to María", "María")).toBe("mention");
-    expect(ownName("reaches toward Martín's shoulder", "Martín")).toBe("mention");
+    expect(ownName("reaches toward Martín's shoulder", "Martín")).toBe(
+      "mention",
+    );
     expect(ownName("María hands the form over", "María")).toBe("subject");
     // Punctuation and case do not hide it.
     expect(ownName("María, still typing, nods", "María")).toBe("subject");
@@ -204,25 +230,34 @@ describe("the gesture's shape", () => {
   });
 
   it("strips the name, leaving the verb phrase that was inside the sentence", () => {
-    const out = repair(reply({ say: "Sí.", did: "María looks up from the screen" }), MARIA);
+    const out = repair(
+      reply({ say: "Sí.", did: "María looks up from the screen" }),
+      MARIA,
+    );
     expect(out.did).toBe("looks up from the screen");
   });
 
   it("drops a gesture that was somebody else's", () => {
     // Nothing to salvage: "reaches toward Martín's shoulder" is not a thing
     // Martín's body did. The line stays — the retry was its chance.
-    const out = repair(reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }), {
-      speakerName: "Martín",
-    });
+    const out = repair(
+      reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }),
+      {
+        speakerName: "Martín",
+      },
+    );
     expect(out.did).toBe("");
     expect(out.say).toBe("Sí, vamos.");
   });
 
   it("asks the model to answer as itself when it slipped", () => {
-    const found = problems(reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }), {
-      speakerName: "Martín",
-      withinBudget: true,
-    });
+    const found = problems(
+      reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }),
+      {
+        speakerName: "Martín",
+        withinBudget: true,
+      },
+    );
     expect(found.map((f) => f.code)).toContain("named_actor");
     expect(repairAsk(found)).toMatch(/you ARE Martín/);
   });
@@ -238,7 +273,10 @@ describe("the gesture's shape", () => {
   });
 
   it("bounds the gesture as a phrase, not a sentence", () => {
-    const long = Array.from({ length: GESTURE_MAX_WORDS + 1 }, () => "step").join(" ");
+    const long = Array.from(
+      { length: GESTURE_MAX_WORDS + 1 },
+      () => "step",
+    ).join(" ");
     expect(problems(reply({ did: long }), MARIA).map((p) => p.code)).toContain(
       "gesture_too_long",
     );
@@ -248,7 +286,10 @@ describe("the gesture's shape", () => {
 describe("repair", () => {
   it("lifts dialogue out of the action field and closes the seam", () => {
     const out = repair(
-      reply({ say: "", did: 'María frunce el ceño y dice, "¿Podría repetir, por favor?"' }),
+      reply({
+        say: "",
+        did: 'María frunce el ceño y dice, "¿Podría repetir, por favor?"',
+      }),
     );
     expect(out.say).toBe("¿Podría repetir, por favor?");
     expect(out.did).toBe("María frunce el ceño y dice");
@@ -263,7 +304,10 @@ describe("repair", () => {
 
   it("removes dialogue duplicated into the direction, keeping the real line", () => {
     const out = repair(
-      reply({ say: "Vale, un momento.", did: 'she says "Vale, un momento." and turns away' }),
+      reply({
+        say: "Vale, un momento.",
+        did: 'she says "Vale, un momento." and turns away',
+      }),
     );
     expect(out.say).toBe("Vale, un momento.");
     // "she says" goes too — it reports speech, which is a fault of its own.
@@ -286,7 +330,10 @@ describe("repair", () => {
   });
 
   it("keeps a direction whose verbs are about a body, not a mouth", () => {
-    const r = reply({ say: "Aquí.", did: "points to the sign and shows the form" });
+    const r = reply({
+      say: "Aquí.",
+      did: "points to the sign and shows the form",
+    });
     expect(repair(r).did).toBe("points to the sign and shows the form");
   });
 
@@ -299,19 +346,25 @@ describe("repair", () => {
   });
 
   it("strips a script attribution", () => {
-    expect(repair(reply({ say: "María: Buenos días." })).say).toBe("Buenos días.");
+    expect(repair(reply({ say: "María: Buenos días." })).say).toBe(
+      "Buenos días.",
+    );
   });
 
   it("MOVES an action out of speech rather than deleting it", () => {
     // It is real information in the wrong field. Deleting it would lose the
     // beat's only physical detail.
-    const out = repair(reply({ say: "*se encoge de hombros* No sé.", did: "" }));
+    const out = repair(
+      reply({ say: "*se encoge de hombros* No sé.", did: "" }),
+    );
     expect(out.say).toBe("No sé.");
     expect(out.did).toBe("se encoge de hombros");
   });
 
   it("appends a lifted action to a direction that already exists", () => {
-    const out = repair(reply({ say: "Claro. (she smiles)", did: "she looks up" }));
+    const out = repair(
+      reply({ say: "Claro. (she smiles)", did: "she looks up" }),
+    );
     expect(out.say).toBe("Claro.");
     expect(out.did).toBe("she looks up; she smiles");
   });

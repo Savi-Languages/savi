@@ -11,7 +11,12 @@ import {
   StaleAudioMetaError,
   type RangeFetcher,
 } from "./clipPlayback";
-import { REAL_FILE_SIZE, REAL_INIT, REAL_MFRA, REAL_MFRA_OFFSET } from "./__fixtures__/realFragmentedMp4";
+import {
+  REAL_FILE_SIZE,
+  REAL_INIT,
+  REAL_MFRA,
+  REAL_MFRA_OFFSET,
+} from "./__fixtures__/realFragmentedMp4";
 import { clipFailureReason } from "../views/ReviewView";
 
 /**
@@ -29,7 +34,9 @@ function fakeFile(): Uint8Array {
   return f;
 }
 
-function fetcherOver(file: Uint8Array): RangeFetcher & { calls: Array<[number, number]> } {
+function fetcherOver(
+  file: Uint8Array,
+): RangeFetcher & { calls: Array<[number, number]> } {
   const calls: Array<[number, number]> = [];
   const fn = (async (start: number, end: number) => {
     calls.push([start, end]);
@@ -264,21 +271,29 @@ describe("clipFailureReason", () => {
     // WebKit says "Load failed", Chromium "Failed to fetch". Distinguishing
     // it from a format problem is the entire diagnosis.
     expect(clipFailureReason(new TypeError("Load failed"))).toBe("transport");
-    expect(clipFailureReason(new TypeError("Failed to fetch"))).toBe("transport");
+    expect(clipFailureReason(new TypeError("Failed to fetch"))).toBe(
+      "transport",
+    );
   });
 
   it("separates the four ways this path actually fails", () => {
     expect(clipFailureReason(new Error("not fragmented"))).toBe("no_index");
     expect(clipFailureReason(new Error("clip not placeable"))).toBe("no_index");
-    expect(clipFailureReason(new Error("clip decoded to an empty buffer"))).toBe("decode");
+    expect(
+      clipFailureReason(new Error("clip decoded to an empty buffer")),
+    ).toBe("decode");
     expect(clipFailureReason(new Error("clip timed out"))).toBe("timeout");
-    expect(clipFailureReason(new Error("episode audio 404"))).toBe("http_error");
+    expect(clipFailureReason(new Error("episode audio 404"))).toBe(
+      "http_error",
+    );
   });
 
   it("falls back to a code, never to the message", () => {
     // The failure mode that matters: an unrecognised error must not leak its
     // text into an analytics property.
-    const reason = clipFailureReason(new Error("GO! Vive a tu manera/S01E03 exploded"));
+    const reason = clipFailureReason(
+      new Error("GO! Vive a tu manera/S01E03 exploded"),
+    );
     expect(reason).toBe("other");
     expect(reason).not.toContain("Vive");
   });
@@ -291,7 +306,11 @@ describe("clipFailureReason", () => {
 
 describe("ClipBytesCache", () => {
   const clip = (n: number) =>
-    ({ init: new Uint8Array([n]), fragments: new Uint8Array([n]), fragmentStartMs: n }) as never;
+    ({
+      init: new Uint8Array([n]),
+      fragments: new Uint8Array([n]),
+      fragmentStartMs: n,
+    }) as never;
 
   it("fetches one clip once, and shares an in-flight request", async () => {
     // The point of the whole thing: the prefetch for the card on screen and
@@ -300,7 +319,10 @@ describe("ClipBytesCache", () => {
     const cache = new ClipBytesCache();
     const load = vi.fn(async () => clip(1));
     const key = ClipBytesCache.key("ep", 100, 200);
-    const [a, b] = await Promise.all([cache.get(key, load), cache.get(key, load)]);
+    const [a, b] = await Promise.all([
+      cache.get(key, load),
+      cache.get(key, load),
+    ]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(a).toBe(b);
     await cache.get(key, load); // and afterwards it is simply warm
@@ -324,7 +346,8 @@ describe("ClipBytesCache", () => {
     // that mostly does not come.
     const cache = new ClipBytesCache();
     const load = vi.fn(async () => clip(0));
-    for (let i = 0; i < 6; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+    for (let i = 0; i < 6; i++)
+      await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
     expect(load).toHaveBeenCalledTimes(6);
     // The newest four survive; the first two were evicted and re-fetch.
     await cache.get(ClipBytesCache.key("ep", 5, 6), load);
@@ -336,7 +359,8 @@ describe("ClipBytesCache", () => {
   it("re-reads recency on a hit, so a replayed clip is not evicted", async () => {
     const cache = new ClipBytesCache();
     const load = vi.fn(async () => clip(0));
-    for (let i = 0; i < 4; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+    for (let i = 0; i < 4; i++)
+      await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
     await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
     await cache.get(ClipBytesCache.key("ep", 9, 10), load); // evicts key 1, not 0
     expect(load).toHaveBeenCalledTimes(5);
@@ -480,7 +504,11 @@ describe("playClip rebases the clip to time zero", () => {
     } as unknown as HTMLAudioElement;
 
     await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 90_883,
+      },
       90_920,
       92_260,
       audio,
@@ -511,7 +539,10 @@ describe("playClip rebases the clip to time zero", () => {
     g.MediaSource = function () {
       return media;
     };
-    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: (u: string) => revoked.push(u) };
+    g.URL = {
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: (u: string) => revoked.push(u),
+    };
 
     const calls: string[] = [];
     const audio = {
@@ -526,7 +557,11 @@ describe("playClip rebases the clip to time zero", () => {
     } as unknown as HTMLAudioElement;
 
     const playing = await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 90_883,
+      },
       90_920,
       92_260,
       audio,
@@ -576,7 +611,11 @@ describe("playClip rebases the clip to time zero", () => {
 
     // A line reaching 3 s, but only 0.5 s buffered — the clamped case.
     await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 0,
+      },
       400,
       3_000,
       audio,
@@ -616,7 +655,11 @@ describe("playClip rebases the clip to time zero", () => {
 
     await expect(
       playClip(
-        { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+        {
+          init: new Uint8Array([1]),
+          fragments: new Uint8Array([2]),
+          fragmentStartMs: 0,
+        },
         0,
         1_000,
         audio,
@@ -635,8 +678,14 @@ describe("playLineClip never hangs", () => {
     // used to leave the reviewer with a dead key. A rejection the caller can
     // hear as speech beats a promise that never settles.
     vi.useFakeTimers();
-    const meta = { init: new Uint8Array(), index: { entries: [], timescale: 44100 }, totalSize: 0, mediaEnd: 0 };
-    const stuck = (() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    const meta = {
+      init: new Uint8Array(),
+      index: { entries: [], timescale: 44100 },
+      totalSize: 0,
+      mediaEnd: 0,
+    };
+    const stuck = (() =>
+      new Promise<never>(() => {})) as unknown as RangeFetcher;
     const p = playLineClip(meta, stuck, 0, 1_000);
     const assertion = expect(p).rejects.toThrow(/timed out|not placeable/);
     await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 100);
@@ -655,7 +704,9 @@ describe("playLineClip never hangs", () => {
       totalSize: 0,
       mediaEnd: 0,
     };
-    const stuck = vi.fn(() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    const stuck = vi.fn(
+      () => new Promise<never>(() => {}),
+    ) as unknown as RangeFetcher;
     // A prefetch that resolved to "not placeable" still SHORT-CIRCUITS —
     // proving the fetcher was never consulted, without needing a live MSE.
     await expect(

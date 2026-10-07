@@ -33,9 +33,13 @@ pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 /// `speaking_ms` / `spoken_token_count` stay both-or-neither: `sanitize` drops
 /// a lone half, and downstream code relies on that. A group contributes speech
 /// only if at least one member had it.
-pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<EngagementSession> {
+pub fn roll_up_sessions(
+    sessions: &[EngagementSession],
+    bucket_ms: i64,
+) -> Vec<EngagementSession> {
     use std::collections::BTreeMap;
-    let mut groups: BTreeMap<(i64, String, Option<String>), EngagementSession> = BTreeMap::new();
+    let mut groups: BTreeMap<(i64, String, Option<String>), EngagementSession> =
+        BTreeMap::new();
     for s in sessions {
         let bucket = s.started_at_ms.div_euclid(bucket_ms) * bucket_ms;
         let key = (bucket, format!("{:?}", s.kind), s.source.clone());
@@ -45,9 +49,12 @@ pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<E
                 // Keep the widest span the group covers; nothing reads it in
                 // the stats projection, but a truthful row beats a stale one.
                 acc.ended_at_ms = acc.ended_at_ms.max(s.ended_at_ms);
-                if let (Some(ms), Some(tok)) = (s.speaking_ms, s.spoken_token_count) {
+                if let (Some(ms), Some(tok)) =
+                    (s.speaking_ms, s.spoken_token_count)
+                {
                     acc.speaking_ms = Some(acc.speaking_ms.unwrap_or(0) + ms);
-                    acc.spoken_token_count = Some(acc.spoken_token_count.unwrap_or(0) + tok);
+                    acc.spoken_token_count =
+                        Some(acc.spoken_token_count.unwrap_or(0) + tok);
                 }
             }
             None => {
@@ -85,26 +92,33 @@ pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<E
 /// is what keeps them one rule.
 pub fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
     let unwrapped = bundle.strip_prefix("maccatalyst.").unwrap_or(bundle);
-    deliberate
-        .iter()
-        .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
+    deliberate.iter().any(|app| {
+        bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str())
+    })
 }
 
-/// The `source` prefix test behind [`Store::sessions_rolled_up_by_source_prefix`]
-/// — case-sensitive, like the SQL's `starts_with`. A session with no source
-/// never matches.
+/// The `source` prefix test behind
+/// [`Store::sessions_rolled_up_by_source_prefix`] — case-sensitive, like the
+/// SQL's `starts_with`. A session with no source never matches.
 fn source_has_prefix(s: &EngagementSession, prefix: &str) -> bool {
-    s.source.as_deref().is_some_and(|source| source.starts_with(prefix))
+    s.source
+        .as_deref()
+        .is_some_and(|source| source.starts_with(prefix))
 }
 
 /// Row predicate for [`Store::deliberate_ambient_sessions`]: an `ambient:`
 /// source whose bundle matches one of the (already-lowercased) deliberate
 /// apps. Deliberately says nothing about `kind` — see the trait method's doc.
-fn session_is_deliberate_ambient(s: &EngagementSession, bundles: &[String]) -> bool {
+fn session_is_deliberate_ambient(
+    s: &EngagementSession,
+    bundles: &[String],
+) -> bool {
     s.source
         .as_deref()
         .and_then(|src| src.strip_prefix("ambient:"))
-        .is_some_and(|bundle| is_deliberate_bundle(&bundle.to_ascii_lowercase(), bundles))
+        .is_some_and(|bundle| {
+            is_deliberate_bundle(&bundle.to_ascii_lowercase(), bundles)
+        })
 }
 
 /// A folded Level-2 projection as it crosses the store boundary (SV-26) —
@@ -142,8 +156,9 @@ pub struct StreamDelta {
 }
 
 /// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
-/// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
-/// (SV-16 chore) — see the `settings` table doc and `flatten`/`reassemble` below.
+/// The wire shape is unchanged; the STORAGE is decomposed into typed scalar
+/// rows (SV-16 chore) — see the `settings` table doc and `flatten`/`reassemble`
+/// below.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingRow {
@@ -171,13 +186,14 @@ pub struct PlaybackPositionRow {
 
 // ── Settings decomposition (SV-16: no raw JSON persisted) ────────────────────
 //
-// A setting value is stored NOT as one JSON blob but as one row per scalar leaf:
-// `key` is the flattened dotted path (`audioSync.enabled`), `value` the scalar
-// as text, `value_type` its JSON type. On read the leaves reassemble into the
-// original nested value, so the `/v2/settings` contract is unchanged.
+// A setting value is stored NOT as one JSON blob but as one row per scalar
+// leaf: `key` is the flattened dotted path (`audioSync.enabled`), `value` the
+// scalar as text, `value_type` its JSON type. On read the leaves reassemble
+// into the original nested value, so the `/v2/settings` contract is unchanged.
 
 /// A stored leaf: dotted key + typed scalar + LWW meta. All leaves of one
-/// top-level key share a `version` and `updated_at_ms` (they are written atomically).
+/// top-level key share a `version` and `updated_at_ms` (they are written
+/// atomically).
 #[derive(Debug, Clone)]
 pub(crate) struct Leaf {
     pub key: String,
@@ -247,14 +263,19 @@ fn leaf_to_json(value: &str, value_type: &str) -> serde_json::Value {
     }
 }
 
-fn insert_path(map: &mut serde_json::Map<String, serde_json::Value>, path: &str, value: serde_json::Value) {
+fn insert_path(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    path: &str,
+    value: serde_json::Value,
+) {
     match path.split_once('.') {
         None => {
             map.insert(path.to_string(), value);
         }
         Some((head, rest)) => {
-            let entry =
-                map.entry(head.to_string()).or_insert_with(|| serde_json::Value::Object(Default::default()));
+            let entry = map.entry(head.to_string()).or_insert_with(|| {
+                serde_json::Value::Object(Default::default())
+            });
             if let serde_json::Value::Object(child) = entry {
                 insert_path(child, rest, value);
             }
@@ -263,7 +284,8 @@ fn insert_path(map: &mut serde_json::Map<String, serde_json::Value>, path: &str,
 }
 
 /// Reassemble the leaves of ONE top-level key into its nested value. A single
-/// leaf keyed exactly `top_key` is a scalar; otherwise dotted keys build objects.
+/// leaf keyed exactly `top_key` is a scalar; otherwise dotted keys build
+/// objects.
 fn reassemble(top_key: &str, leaves: &[Leaf]) -> serde_json::Value {
     if leaves.len() == 1 && leaves[0].key == top_key {
         return leaf_to_json(&leaves[0].value, &leaves[0].value_type);
@@ -272,19 +294,37 @@ fn reassemble(top_key: &str, leaves: &[Leaf]) -> serde_json::Value {
     let mut root = serde_json::Map::new();
     for leaf in leaves {
         let path = leaf.key.strip_prefix(&prefix).unwrap_or(&leaf.key);
-        insert_path(&mut root, path, leaf_to_json(&leaf.value, &leaf.value_type));
+        insert_path(
+            &mut root,
+            path,
+            leaf_to_json(&leaf.value, &leaf.value_type),
+        );
     }
     serde_json::Value::Object(root)
 }
 
 /// Build the returned `SettingRow` from a top-level key's current leaves. Empty
-/// leaves (an empty object was stored) reassemble to `{}`; `fallback_*` seed the
-/// meta so a just-applied empty write still reports a sane version/timestamp.
-fn setting_row_from_leaves(top_key: &str, leaves: &[Leaf], fallback_version: i64, fallback_ts: i64) -> SettingRow {
+/// leaves (an empty object was stored) reassemble to `{}`; `fallback_*` seed
+/// the meta so a just-applied empty write still reports a sane
+/// version/timestamp.
+fn setting_row_from_leaves(
+    top_key: &str,
+    leaves: &[Leaf],
+    fallback_version: i64,
+    fallback_ts: i64,
+) -> SettingRow {
     SettingRow {
         value: reassemble(top_key, leaves),
-        version: leaves.iter().map(|l| l.version).max().unwrap_or(fallback_version),
-        updated_at_ms: leaves.iter().map(|l| l.updated_at_ms).max().unwrap_or(fallback_ts),
+        version: leaves
+            .iter()
+            .map(|l| l.version)
+            .max()
+            .unwrap_or(fallback_version),
+        updated_at_ms: leaves
+            .iter()
+            .map(|l| l.updated_at_ms)
+            .max()
+            .unwrap_or(fallback_ts),
     }
 }
 
@@ -465,28 +505,85 @@ pub fn is_scene_production(source: &str) -> bool {
 
 #[async_trait]
 pub trait Store: Send + Sync {
-    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
-    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
-    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
-    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
-    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
-    async fn watch_review_action(&self, user: &str, action: crate::watch_review::WatchAction, daily_limit: usize) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+    async fn watch_context_get(
+        &self,
+        user: &str,
+        key: &str,
+    ) -> anyhow::Result<Option<String>>;
+    async fn watch_context_put(
+        &self,
+        user: &str,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()>;
+    async fn watch_context_recent(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<String>>;
+    async fn watch_review_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(
+        &self,
+        user: &str,
+        item: crate::watch_review::WatchItem,
+    ) -> anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_action(
+        &self,
+        user: &str,
+        action: crate::watch_review::WatchAction,
+        daily_limit: usize,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
 
-    /// Rebuildable public-provider profile and per-account target snapshot caches.
-    /// Show-scoped attention decisions, ordered by event time then UUID.
-    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>>;
-    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>>;
-    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>>;
-    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()>;
-    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
-    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+    /// Rebuildable public-provider profile and per-account target snapshot
+    /// caches. Show-scoped attention decisions, ordered by event time then
+    /// UUID.
+    async fn target_feedback(
+        &self,
+        user: &str,
+        lang: &str,
+        tmdb: i64,
+    ) -> anyhow::Result<Vec<LearningAction>>;
+    async fn target_season_profiles(
+        &self,
+        prefix: &str,
+    ) -> anyhow::Result<Vec<(String, String)>>;
+    async fn target_profile_get(
+        &self,
+        key: &str,
+    ) -> anyhow::Result<Option<String>>;
+    async fn target_profile_put(
+        &self,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()>;
+    async fn target_pick_get(
+        &self,
+        user: &str,
+        key: &str,
+    ) -> anyhow::Result<Option<String>>;
+    async fn target_pick_put(
+        &self,
+        user: &str,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()>;
 
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
     /// monotonic server `seq` to each newly stored row.
-    async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
+    async fn ingest(
+        &self,
+        user_id: &str,
+        batch: EventBatch,
+    ) -> anyhow::Result<PushResponse>;
 
     /// Raw encounter + action streams for one user + language.
-    async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
+    async fn streams(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<Streams>;
 
     /// Events for this user+language ABOVE `after_seq`, for the SV-26 delta
     /// fold — plus the two numbers that let the caller decide whether a delta
@@ -645,8 +742,13 @@ pub trait Store: Send + Sync {
         bucket_ms: i64,
         source_prefix: &str,
     ) -> anyhow::Result<Vec<EngagementSession>> {
-        let rolled = self.sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms).await?;
-        Ok(rolled.into_iter().filter(|s| source_has_prefix(s, source_prefix)).collect())
+        let rolled = self
+            .sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms)
+            .await?;
+        Ok(rolled
+            .into_iter()
+            .filter(|s| source_has_prefix(s, source_prefix))
+            .collect())
     }
 
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
@@ -691,11 +793,17 @@ pub trait Store: Send + Sync {
         bundles: &[String],
     ) -> anyhow::Result<Vec<EngagementSession>> {
         let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
-        Ok(raw.into_iter().filter(|s| session_is_deliberate_ambient(s, bundles)).collect())
+        Ok(raw
+            .into_iter()
+            .filter(|s| session_is_deliberate_ambient(s, bundles))
+            .collect())
     }
 
     /// All settings rows for one user, keyed by setting name.
-    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>>;
+    async fn settings(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<BTreeMap<String, SettingRow>>;
 
     /// Last-write-wins upsert: applied iff `updated_at_ms >=` the stored
     /// timestamp (ties accept — two builders' devices, not a consensus
@@ -727,7 +835,10 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<PlaybackPositionRow>;
 
     /// The user's sealed Drive refresh token, if connected.
-    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
+    async fn drive_token_get(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<Option<DriveTokenRow>>;
 
     /// Upsert the sealed refresh token as UNCONFIRMED (re-connect replaces and
     /// resets confirmation; `created_at_ms` is preserved on replace).
@@ -742,7 +853,10 @@ pub trait Store: Send + Sync {
 
     /// Mark the user's pending link confirmed. Returns the row, or `None`
     /// when there is nothing to confirm. Idempotent.
-    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
+    async fn drive_token_confirm(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<Option<DriveTokenRow>>;
 
     async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()>;
 
@@ -758,44 +872,87 @@ pub trait Store: Send + Sync {
     /// SINGLE-USE take: removes and returns the row (None = unknown or
     /// already used). Expiry (OAUTH_STATE_TTL_MS) is the caller's check so the
     /// row is consumed either way.
-    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>>;
+    async fn oauth_state_take(
+        &self,
+        state: &str,
+    ) -> anyhow::Result<Option<OauthStateRow>>;
 
     /// A cached artwork lookup. GLOBAL, not per-user — a show's poster is a
     /// fact about the show.
-    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>>;
+    async fn poster_get(
+        &self,
+        show_key: &str,
+    ) -> anyhow::Result<Option<PosterRow>>;
 
     /// Upsert a lookup (a match or a recorded miss).
     async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()>;
 
     /// The user's stored API keys, optionally one provider, oldest first —
     /// the rotation order the subtitle fetch path uses.
-    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>>;
+    async fn api_keys(
+        &self,
+        user_id: &str,
+        provider: Option<&str>,
+    ) -> anyhow::Result<Vec<ApiKeyRow>>;
 
-    async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()>;
+    async fn api_key_put(
+        &self,
+        user_id: &str,
+        row: ApiKeyRow,
+    ) -> anyhow::Result<()>;
 
     /// True when a row was deleted (false = unknown id, or another user's).
-    async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
+    async fn api_key_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool>;
 
     /// Quota bookkeeping: skip this key until `until_ms`. A no-op for a
     /// foreign or unknown id.
-    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()>;
+    async fn api_key_mark_exhausted(
+        &self,
+        user_id: &str,
+        id: &str,
+        until_ms: i64,
+    ) -> anyhow::Result<()>;
 
     /// Upsert one saved scene (SV-10). A scene is saved repeatedly as it is
     /// played, so this replaces rather than inserts.
-    async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()>;
+    async fn chat_session_put(
+        &self,
+        user_id: &str,
+        row: ChatSessionRow,
+    ) -> anyhow::Result<()>;
 
     /// This user's scenes, newest first. `lang` filters when given.
-    async fn chat_sessions(&self, user_id: &str, lang: Option<&str>) -> anyhow::Result<Vec<ChatSessionRow>>;
+    async fn chat_sessions(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+    ) -> anyhow::Result<Vec<ChatSessionRow>>;
 
-    async fn chat_session(&self, user_id: &str, id: &str) -> anyhow::Result<Option<ChatSessionRow>>;
+    async fn chat_session(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<ChatSessionRow>>;
 
     /// `true` when a row was removed. The caller deletes the object too.
-    async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
+    async fn chat_session_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool>;
 
     /// REPLACE-upsert one uploaded subtitle file under its episode identity
     /// (user + lang + tmdb + season + episode) — the simulate flow's upload
     /// cache.
-    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()>;
+    async fn subtitle_upload_put(
+        &self,
+        user_id: &str,
+        row: SubtitleUploadRow,
+    ) -> anyhow::Result<()>;
 
     /// The cached upload for one episode, if any.
     async fn subtitle_upload_get(
@@ -838,7 +995,11 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>>;
 
     /// True when a row was deleted (children cascade with it).
-    async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
+    async fn simulation_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -855,11 +1016,11 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
-    watch_context: HashMap<(String,String),(String,i64)>,
+    watch_context: HashMap<(String, String), (String, i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
-    watch_review: HashMap<(String,String),crate::watch_review::WatchItem>,
-    target_profiles: HashMap<String,String>,
-    target_picks: HashMap<(String,String),String>,
+    watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
+    target_profiles: HashMap<String, String>,
+    target_picks: HashMap<(String, String), String>,
     /// (user_id, lang) → the materialised Level-2 projection (SV-26).
     lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
@@ -869,7 +1030,8 @@ struct Inner {
     reviews: Vec<(String, i64, ReviewEvent)>,
     seen: HashSet<String>,
     /// (user_id, leaf_key) → leaf. Settings are stored decomposed into typed
-    /// scalar leaves (SV-16), same as the Postgres table; reads reassemble them.
+    /// scalar leaves (SV-16), same as the Postgres table; reads reassemble
+    /// them.
     settings: HashMap<(String, String), Leaf>,
     /// (user_id, episode_key) → resume point.
     playback_positions: HashMap<(String, String), PlaybackPositionRow>,
@@ -920,24 +1082,29 @@ pub struct InMemoryStore {
 impl InMemoryStore {
     /// How many times a caller fetched events to bring a fold up to date.
     pub fn streams_since_calls(&self) -> u64 {
-        self.streams_since_calls.load(std::sync::atomic::Ordering::Relaxed)
+        self.streams_since_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// See [`Self::stream_delay_ms`]. Test-only knob, like
     /// [`Self::streams_since_calls`].
     pub fn set_stream_delay(&self, delay: std::time::Duration) {
-        self.stream_delay_ms
-            .store(delay.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self.stream_delay_ms.store(
+            delay.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// See [`Self::panic_on_streams`]. Test-only knob.
     pub fn set_panic_on_streams(&self, panic: bool) {
-        self.panic_on_streams.store(panic, std::sync::atomic::Ordering::Relaxed);
+        self.panic_on_streams
+            .store(panic, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Engagement rows returned by the session reads so far. See the field.
     pub fn session_rows_served(&self) -> u64 {
-        self.session_rows_served.load(std::sync::atomic::Ordering::Relaxed)
+        self.session_rows_served
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The window/lang scan behind every session read — uncounted, so each
@@ -967,13 +1134,18 @@ impl InMemoryStore {
     }
 
     fn count_served(&self, rows: usize) {
-        self.session_rows_served.fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
+        self.session_rows_served
+            .fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 #[async_trait]
 impl Store for InMemoryStore {
-    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+    async fn watch_context_get(
+        &self,
+        user: &str,
+        key: &str,
+    ) -> anyhow::Result<Option<String>> {
         Ok(self
             .inner
             .lock()
@@ -982,14 +1154,22 @@ impl Store for InMemoryStore {
             .get(&(user.into(), key.into()))
             .map(|v| v.0.clone()))
     }
-    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+    async fn watch_context_put(
+        &self,
+        user: &str,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()> {
         self.inner.lock().unwrap().watch_context.insert(
             (user.into(), key.into()),
             (payload.into(), savi_core::event::now_ms()),
         );
         Ok(())
     }
-    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+    async fn watch_context_recent(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<String>> {
         let inner = self.inner.lock().unwrap();
         let mut rows: Vec<_> = inner
             .watch_context
@@ -1000,52 +1180,186 @@ impl Store for InMemoryStore {
         rows.sort_by_key(|v| std::cmp::Reverse(v.1));
         Ok(rows.into_iter().take(100).map(|v| v.0).collect())
     }
- async fn watch_review_list(&self, user: &str) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    let inner = self.inner.lock().unwrap();
-    let mut rows: Vec<_> = inner.watch_review.iter().filter(|((u,_),_)| u == user).map(|(_,v)|v.clone()).collect();
-    crate::watch_review::fold_actions(&mut rows, inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[]));
-    rows.sort_by_key(|r|r.due_at_ms); Ok(rows)
- }
- async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{
-    let mut inner=self.inner.lock().unwrap();
-    let mut saved=inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone();
-    crate::watch_review::fold_actions(std::slice::from_mut(&mut saved),inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[])); Ok(saved)
- }
- async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
-    let mut inner=self.inner.lock().unwrap();
-    let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();
-    let actions=inner.watch_actions.entry(user.into()).or_default();
-    crate::watch_review::fold_actions(&mut rows, actions);
-    let Some(index)=rows.iter().position(|i|i.id==action.item_id) else {return Ok(None)};
-    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
-        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
-        return Ok(Some(rows[index].clone()));
+    async fn watch_review_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect();
+        crate::watch_review::fold_actions(
+            &mut rows,
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        rows.sort_by_key(|r| r.due_at_ms);
+        Ok(rows)
     }
-    if action.action=="admit" && rows[index].state=="scheduled" && !rows[index].dismissed {return Ok(Some(rows[index].clone()));}
-    crate::watch_review::check_admission(&rows,actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
-    crate::watch_review::apply_action(&mut rows[index],&action).map_err(anyhow::Error::msg)?;
-    actions.push(action); Ok(Some(rows[index].clone()))
- }
-
-
-    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
-    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
-    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
-        Ok(self.inner.lock().unwrap().target_profiles.iter().filter(|(key,_)| key.starts_with(prefix)).map(|(k,v)|(k.clone(),v.clone())).collect())
+    async fn watch_review_save(
+        &self,
+        user: &str,
+        item: crate::watch_review::WatchItem,
+    ) -> anyhow::Result<crate::watch_review::WatchItem> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut saved = inner
+            .watch_review
+            .entry((user.into(), item.id.clone()))
+            .or_insert(item)
+            .clone();
+        crate::watch_review::fold_actions(
+            std::slice::from_mut(&mut saved),
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        Ok(saved)
     }
-    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+    async fn watch_review_action(
+        &self,
+        user: &str,
+        action: crate::watch_review::WatchAction,
+        daily_limit: usize,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, v)| v.clone())
+            .collect();
+        let actions = inner.watch_actions.entry(user.into()).or_default();
+        crate::watch_review::fold_actions(&mut rows, actions);
+        let Some(index) = rows.iter().position(|i| i.id == action.item_id)
+        else {
+            return Ok(None);
+        };
+        if let Some(old) = actions.iter().find(|a| a.id == action.id) {
+            anyhow::ensure!(
+                old.item_id == action.item_id && old.action == action.action,
+                "Action ID already used for a different action"
+            );
+            return Ok(Some(rows[index].clone()));
+        }
+        if action.action == "admit"
+            && rows[index].state == "scheduled"
+            && !rows[index].dismissed
+        {
+            return Ok(Some(rows[index].clone()));
+        }
+        crate::watch_review::check_admission(
+            &rows,
+            actions,
+            &action,
+            daily_limit,
+        )
+        .map_err(anyhow::Error::msg)?;
+        crate::watch_review::apply_action(&mut rows[index], &action)
+            .map_err(anyhow::Error::msg)?;
+        actions.push(action);
+        Ok(Some(rows[index].clone()))
+    }
+
+    async fn target_profile_get(
+        &self,
+        key: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned())
+    }
+    async fn target_profile_put(
+        &self,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .lock()
+            .unwrap()
+            .target_profiles
+            .insert(key.into(), payload.into());
+        Ok(())
+    }
+    async fn target_season_profiles(
+        &self,
+        prefix: &str,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .target_profiles
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
+    }
+    async fn target_feedback(
+        &self,
+        user: &str,
+        lang: &str,
+        tmdb: i64,
+    ) -> anyhow::Result<Vec<LearningAction>> {
         let prefix = format!("episode:{tmdb}:S");
-        let mut actions: Vec<_> = self.inner.lock().unwrap().actions.iter()
-            .filter(|(u, _, a)| u == user && a.lang == lang && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
-                && a.kind == ActionKind::TargetDismissedNotThis)
-            .map(|(_, _, a)| a.clone()).collect();
-        actions.sort_by(|a,b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
+        let mut actions: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .actions
+            .iter()
+            .filter(|(u, _, a)| {
+                u == user
+                    && a.lang == lang
+                    && a.source
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with(&prefix))
+                    && a.kind == ActionKind::TargetDismissedNotThis
+            })
+            .map(|(_, _, a)| a.clone())
+            .collect();
+        actions.sort_by(|a, b| {
+            (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id))
+        });
         Ok(actions)
     }
-    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_picks.get(&(user.into(),key.into())).cloned()) }
-    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_picks.insert((user.into(),key.into()),payload.into()); Ok(()) }
+    async fn target_pick_get(
+        &self,
+        user: &str,
+        key: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .target_picks
+            .get(&(user.into(), key.into()))
+            .cloned())
+    }
+    async fn target_pick_put(
+        &self,
+        user: &str,
+        key: &str,
+        payload: &str,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .lock()
+            .unwrap()
+            .target_picks
+            .insert((user.into(), key.into()), payload.into());
+        Ok(())
+    }
 
-    async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
+    async fn ingest(
+        &self,
+        user_id: &str,
+        batch: EventBatch,
+    ) -> anyhow::Result<PushResponse> {
         let mut inner = self.inner.lock().unwrap();
         let mut stored = 0;
         for e in batch.encounters {
@@ -1086,7 +1400,10 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
-        Ok(PushResponse { stored, max_seq: inner.seq })
+        Ok(PushResponse {
+            stored,
+            max_seq: inner.seq,
+        })
     }
 
     async fn sessions(
@@ -1166,7 +1483,10 @@ impl Store for InMemoryStore {
         projection_version: i32,
     ) -> anyhow::Result<Option<PersistedProjection>> {
         let inner = self.inner.lock().unwrap();
-        let Some(saved) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) else {
+        let Some(saved) = inner
+            .lemma_state
+            .get(&(user_id.to_string(), lang.to_string()))
+        else {
             return Ok(None);
         };
         if saved.version != projection_version {
@@ -1201,7 +1521,11 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
-    async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
+    async fn streams(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<Streams> {
         let inner = self.inner.lock().unwrap();
         let encs = inner
             .encounters
@@ -1230,14 +1554,20 @@ impl Store for InMemoryStore {
         lang: &str,
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta> {
-        if self.panic_on_streams.load(std::sync::atomic::Ordering::Relaxed) {
+        if self
+            .panic_on_streams
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             panic!("streams_since: test-induced panic");
         }
-        let delay = self.stream_delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let delay = self
+            .stream_delay_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
         if delay > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         }
-        self.streams_since_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.streams_since_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let inner = self.inner.lock().unwrap();
         let mut max_seq = after_seq;
         let mut total_rows = 0i64;
@@ -1274,7 +1604,11 @@ impl Store for InMemoryStore {
                 revs.push(r.clone());
             }
         }
-        Ok(StreamDelta { streams: (encs, acts, revs), max_seq, total_rows })
+        Ok(StreamDelta {
+            streams: (encs, acts, revs),
+            max_seq,
+            total_rows,
+        })
     }
 
     async fn event_watermark(
@@ -1317,7 +1651,9 @@ impl Store for InMemoryStore {
         let distinct: std::collections::BTreeSet<String> = inner
             .reviews
             .iter()
-            .filter(|(u, _, r)| u == user_id && r.lang == lang && r.occurred_at_ms >= since_ms)
+            .filter(|(u, _, r)| {
+                u == user_id && r.lang == lang && r.occurred_at_ms >= since_ms
+            })
             .map(|(_, _, r)| r.lemma.clone())
             .collect();
         Ok(distinct.into_iter().collect())
@@ -1344,13 +1680,19 @@ impl Store for InMemoryStore {
         Ok(distinct.into_iter().collect())
     }
 
-    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
+    async fn settings(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<BTreeMap<String, SettingRow>> {
         let inner = self.inner.lock().unwrap();
         // Group this user's leaves by top-level key, reassemble each.
         let mut groups: BTreeMap<String, Vec<Leaf>> = BTreeMap::new();
         for ((u, leaf_key), leaf) in inner.settings.iter() {
             if u == user_id {
-                groups.entry(top_key_of(leaf_key).to_string()).or_default().push(leaf.clone());
+                groups
+                    .entry(top_key_of(leaf_key).to_string())
+                    .or_default()
+                    .push(leaf.clone());
             }
         }
         Ok(groups
@@ -1371,17 +1713,28 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<SettingRow> {
         let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
         let mut inner = self.inner.lock().unwrap();
-        // Top-key-level LWW: the whole object replaces atomically iff its clock is
-        // >= the newest stored leaf under this key (leaves move in lockstep).
+        // Top-key-level LWW: the whole object replaces atomically iff its clock
+        // is >= the newest stored leaf under this key (leaves move in
+        // lockstep).
         let prefix = format!("{key}.");
         let existing: Vec<(String, String)> = inner
             .settings
             .keys()
-            .filter(|(u, k)| u == user_id && (k == key || k.starts_with(&prefix)))
+            .filter(|(u, k)| {
+                u == user_id && (k == key || k.starts_with(&prefix))
+            })
             .cloned()
             .collect();
-        let cur_max_ts = existing.iter().map(|k| inner.settings[k].updated_at_ms).max();
-        let new_version = existing.iter().map(|k| inner.settings[k].version).max().unwrap_or(0) + 1;
+        let cur_max_ts = existing
+            .iter()
+            .map(|k| inner.settings[k].updated_at_ms)
+            .max();
+        let new_version = existing
+            .iter()
+            .map(|k| inner.settings[k].version)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let apply = cur_max_ts.map(|t| updated_at_ms >= t).unwrap_or(true);
         if apply {
             for k in &existing {
@@ -1400,14 +1753,22 @@ impl Store for InMemoryStore {
                 );
             }
         }
-        // Reassemble the current (post-write) state under `key` — the winning row.
+        // Reassemble the current (post-write) state under `key` — the winning
+        // row.
         let current: Vec<Leaf> = inner
             .settings
             .iter()
-            .filter(|((u, k), _)| u == user_id && (k == key || k.starts_with(&prefix)))
+            .filter(|((u, k), _)| {
+                u == user_id && (k == key || k.starts_with(&prefix))
+            })
             .map(|(_, leaf)| leaf.clone())
             .collect();
-        Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
+        Ok(setting_row_from_leaves(
+            key,
+            &current,
+            new_version,
+            updated_at_ms,
+        ))
     }
 
     async fn playback_position(
@@ -1416,7 +1777,10 @@ impl Store for InMemoryStore {
         episode_key: &str,
     ) -> anyhow::Result<Option<PlaybackPositionRow>> {
         let inner = self.inner.lock().unwrap();
-        Ok(inner.playback_positions.get(&(user_id.to_string(), episode_key.to_string())).cloned())
+        Ok(inner
+            .playback_positions
+            .get(&(user_id.to_string(), episode_key.to_string()))
+            .cloned())
     }
 
     async fn put_playback_position(
@@ -1428,7 +1792,9 @@ impl Store for InMemoryStore {
         let mut inner = self.inner.lock().unwrap();
         let k = (user_id.to_string(), episode_key.to_string());
         match inner.playback_positions.get(&k) {
-            Some(cur) if row.updated_at_ms < cur.updated_at_ms => Ok(cur.clone()),
+            Some(cur) if row.updated_at_ms < cur.updated_at_ms => {
+                Ok(cur.clone())
+            }
             _ => {
                 inner.playback_positions.insert(k, row.clone());
                 Ok(row)
@@ -1436,8 +1802,17 @@ impl Store for InMemoryStore {
         }
     }
 
-    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
-        Ok(self.inner.lock().unwrap().drive_tokens.get(user_id).cloned())
+    async fn drive_token_get(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<Option<DriveTokenRow>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .drive_tokens
+            .get(user_id)
+            .cloned())
     }
 
     async fn drive_token_put(
@@ -1449,8 +1824,11 @@ impl Store for InMemoryStore {
         now_ms: i64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
-        let created_at_ms =
-            inner.drive_tokens.get(user_id).map(|r| r.created_at_ms).unwrap_or(now_ms);
+        let created_at_ms = inner
+            .drive_tokens
+            .get(user_id)
+            .map(|r| r.created_at_ms)
+            .unwrap_or(now_ms);
         inner.drive_tokens.insert(
             user_id.to_string(),
             DriveTokenRow {
@@ -1465,7 +1843,10 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
-    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+    async fn drive_token_confirm(
+        &self,
+        user_id: &str,
+    ) -> anyhow::Result<Option<DriveTokenRow>> {
         let mut inner = self.inner.lock().unwrap();
         Ok(inner.drive_tokens.get_mut(user_id).map(|row| {
             row.confirmed = true;
@@ -1486,7 +1867,9 @@ impl Store for InMemoryStore {
         now_ms: i64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
-        inner.oauth_states.retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
+        inner
+            .oauth_states
+            .retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
         inner.oauth_states.insert(
             state.to_string(),
             OauthStateRow {
@@ -1498,25 +1881,41 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
-    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+    async fn oauth_state_take(
+        &self,
+        state: &str,
+    ) -> anyhow::Result<Option<OauthStateRow>> {
         Ok(self.inner.lock().unwrap().oauth_states.remove(state))
     }
 
-    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+    async fn poster_get(
+        &self,
+        show_key: &str,
+    ) -> anyhow::Result<Option<PosterRow>> {
         Ok(self.inner.lock().unwrap().posters.get(show_key).cloned())
     }
 
     async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
-        self.inner.lock().unwrap().posters.insert(row.show_key.clone(), row);
+        self.inner
+            .lock()
+            .unwrap()
+            .posters
+            .insert(row.show_key.clone(), row);
         Ok(())
     }
 
-    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>> {
+    async fn api_keys(
+        &self,
+        user_id: &str,
+        provider: Option<&str>,
+    ) -> anyhow::Result<Vec<ApiKeyRow>> {
         let inner = self.inner.lock().unwrap();
         let mut out: Vec<ApiKeyRow> = inner
             .api_keys
             .iter()
-            .filter(|(u, row)| u == user_id && provider.is_none_or(|p| row.provider == p))
+            .filter(|(u, row)| {
+                u == user_id && provider.is_none_or(|p| row.provider == p)
+            })
             .map(|(_, row)| row.clone())
             .collect();
         // Stable sort: same-instant keys keep insertion order.
@@ -1524,32 +1923,60 @@ impl Store for InMemoryStore {
         Ok(out)
     }
 
-    async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()> {
-        self.inner.lock().unwrap().api_keys.push((user_id.to_string(), row));
+    async fn api_key_put(
+        &self,
+        user_id: &str,
+        row: ApiKeyRow,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .lock()
+            .unwrap()
+            .api_keys
+            .push((user_id.to_string(), row));
         Ok(())
     }
 
-    async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+    async fn api_key_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.api_keys.len();
-        inner.api_keys.retain(|(u, row)| !(u == user_id && row.id == id));
+        inner
+            .api_keys
+            .retain(|(u, row)| !(u == user_id && row.id == id));
         Ok(inner.api_keys.len() < before)
     }
 
-    async fn chat_session_put(&self, user_id: &str, mut row: ChatSessionRow) -> anyhow::Result<()> {
+    async fn chat_session_put(
+        &self,
+        user_id: &str,
+        mut row: ChatSessionRow,
+    ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         // Mirrors the Postgres `GREATEST`: part_count never goes down, so a
         // re-plan that rewrites the head cannot strand the turns already
         // appended.
-        if let Some((_, existing)) = inner.chat_sessions.iter().find(|(u, r)| u == user_id && r.id == row.id) {
+        if let Some((_, existing)) = inner
+            .chat_sessions
+            .iter()
+            .find(|(u, r)| u == user_id && r.id == row.id)
+        {
             row.part_count = row.part_count.max(existing.part_count);
         }
-        inner.chat_sessions.retain(|(u, r)| !(u == user_id && r.id == row.id));
+        inner
+            .chat_sessions
+            .retain(|(u, r)| !(u == user_id && r.id == row.id));
         inner.chat_sessions.push((user_id.to_string(), row));
         Ok(())
     }
 
-    async fn chat_sessions(&self, user_id: &str, lang: Option<&str>) -> anyhow::Result<Vec<ChatSessionRow>> {
+    async fn chat_sessions(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+    ) -> anyhow::Result<Vec<ChatSessionRow>> {
         let inner = self.inner.lock().unwrap();
         let mut out: Vec<ChatSessionRow> = inner
             .chat_sessions
@@ -1557,11 +1984,17 @@ impl Store for InMemoryStore {
             .filter(|(u, r)| u == user_id && lang.is_none_or(|l| r.lang == l))
             .map(|(_, r)| r.clone())
             .collect();
-        out.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms).then(a.id.cmp(&b.id)));
+        out.sort_by(|a, b| {
+            b.started_at_ms.cmp(&a.started_at_ms).then(a.id.cmp(&b.id))
+        });
         Ok(out)
     }
 
-    async fn chat_session(&self, user_id: &str, id: &str) -> anyhow::Result<Option<ChatSessionRow>> {
+    async fn chat_session(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<ChatSessionRow>> {
         let inner = self.inner.lock().unwrap();
         Ok(inner
             .chat_sessions
@@ -1570,14 +2003,25 @@ impl Store for InMemoryStore {
             .map(|(_, r)| r.clone()))
     }
 
-    async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+    async fn chat_session_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.chat_sessions.len();
-        inner.chat_sessions.retain(|(u, r)| !(u == user_id && r.id == id));
+        inner
+            .chat_sessions
+            .retain(|(u, r)| !(u == user_id && r.id == id));
         Ok(inner.chat_sessions.len() < before)
     }
 
-    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()> {
+    async fn api_key_mark_exhausted(
+        &self,
+        user_id: &str,
+        id: &str,
+        until_ms: i64,
+    ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         for (u, row) in inner.api_keys.iter_mut() {
             if u == user_id && row.id == id {
@@ -1587,7 +2031,11 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
-    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+    async fn subtitle_upload_put(
+        &self,
+        user_id: &str,
+        row: SubtitleUploadRow,
+    ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         // Same REPLACE semantics as Pg's composite-PK upsert.
         inner.subtitle_uploads.retain(|(u, r)| {
@@ -1644,12 +2092,18 @@ impl Store for InMemoryStore {
                 && r.lang == row.lang
                 && r.tmdb_id == row.tmdb_id
                 && r.media_type == row.media_type
-                && r.season_number.unwrap_or(-1) == row.season_number.unwrap_or(-1)
+                && r.season_number.unwrap_or(-1)
+                    == row.season_number.unwrap_or(-1)
                 && r.watch_glossed == row.watch_glossed)
         });
         let mut gains = gains.to_vec();
         gains.sort_by(|a, b| a.lemma.cmp(&b.lemma));
-        inner.simulations.push((user_id.to_string(), row, genres.to_vec(), gains));
+        inner.simulations.push((
+            user_id.to_string(),
+            row,
+            genres.to_vec(),
+            gains,
+        ));
         Ok(())
     }
 
@@ -1665,7 +2119,11 @@ impl Store for InMemoryStore {
             .filter(|(u, r, _, _)| u == user_id && r.lang == lang)
             .map(|(_, r, genres, _)| (r.clone(), genres.clone()))
             .collect();
-        out.sort_by(|a, b| b.0.created_at_ms.cmp(&a.0.created_at_ms).then_with(|| a.0.id.cmp(&b.0.id)));
+        out.sort_by(|a, b| {
+            b.0.created_at_ms
+                .cmp(&a.0.created_at_ms)
+                .then_with(|| a.0.id.cmp(&b.0.id))
+        });
         Ok(out)
     }
 
@@ -1673,19 +2131,28 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
         id: &str,
-    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>> {
+    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>>
+    {
         let inner = self.inner.lock().unwrap();
         Ok(inner
             .simulations
             .iter()
             .find(|(u, r, _, _)| u == user_id && r.id == id)
-            .map(|(_, r, genres, gains)| (r.clone(), genres.clone(), gains.clone())))
+            .map(|(_, r, genres, gains)| {
+                (r.clone(), genres.clone(), gains.clone())
+            }))
     }
 
-    async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+    async fn simulation_delete(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<bool> {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.simulations.len();
-        inner.simulations.retain(|(u, r, _, _)| !(u == user_id && r.id == id));
+        inner
+            .simulations
+            .retain(|(u, r, _, _)| !(u == user_id && r.id == id));
         Ok(inner.simulations.len() < before)
     }
 }
@@ -1710,25 +2177,55 @@ impl Store for InMemoryStore {
 #[cfg(any(feature = "postgres", test))]
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
-    ("0002_drive.sql", include_str!("../migrations/0002_drive.sql")),
-    ("0003_settings_kv.sql", include_str!("../migrations/0003_settings_kv.sql")),
-    ("0004_encounters_glossed.sql", include_str!("../migrations/0004_encounters_glossed.sql")),
-    ("0005_engagement_sessions.sql", include_str!("../migrations/0005_engagement_sessions.sql")),
-    ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
+    (
+        "0002_drive.sql",
+        include_str!("../migrations/0002_drive.sql"),
+    ),
+    (
+        "0003_settings_kv.sql",
+        include_str!("../migrations/0003_settings_kv.sql"),
+    ),
+    (
+        "0004_encounters_glossed.sql",
+        include_str!("../migrations/0004_encounters_glossed.sql"),
+    ),
+    (
+        "0005_engagement_sessions.sql",
+        include_str!("../migrations/0005_engagement_sessions.sql"),
+    ),
+    (
+        "0006_show_posters.sql",
+        include_str!("../migrations/0006_show_posters.sql"),
+    ),
     // SV-20 authored this as 0005, colliding with SV-21's engagement_sessions —
     // the two branches never saw each other. Renumbered on merge, which is safe
     // because every migration here is idempotent — a rename before a database
     // has recorded the old name under the `schema_migrations` ledger (see
     // `migrate`, below) just applies it once under the new one instead.
-    ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
-    ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
-    ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
+    (
+        "0007_review.sql",
+        include_str!("../migrations/0007_review.sql"),
+    ),
+    (
+        "0008_show_selector.sql",
+        include_str!("../migrations/0008_show_selector.sql"),
+    ),
+    (
+        "0009_simulation_seeded.sql",
+        include_str!("../migrations/0009_simulation_seeded.sql"),
+    ),
     (
         "0010_simulation_glossing_identity.sql",
         include_str!("../migrations/0010_simulation_glossing_identity.sql"),
     ),
-    ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
-    ("0012_subtitle_uploads.sql", include_str!("../migrations/0012_subtitle_uploads.sql")),
+    (
+        "0011_engagement_speech.sql",
+        include_str!("../migrations/0011_engagement_speech.sql"),
+    ),
+    (
+        "0012_subtitle_uploads.sql",
+        include_str!("../migrations/0012_subtitle_uploads.sql"),
+    ),
     // Replaces the original 0013, which ADDed these columns (the short-lived
     // v0.37.0 recall-delta headline) — see the migration file's comment.
     (
@@ -1737,7 +2234,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     // The materialised Level-2 projection (SV-26). A cache: both tables are
     // derivable from the event log and safe to TRUNCATE.
-    ("0014_lemma_state.sql", include_str!("../migrations/0014_lemma_state.sql")),
+    (
+        "0014_lemma_state.sql",
+        include_str!("../migrations/0014_lemma_state.sql"),
+    ),
     // Replaces 0014's JSONB columns with real relational structure. Safe to
     // drop-and-recreate: these tables are a cache, rebuilt from the log.
     (
@@ -1778,13 +2278,31 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_media_simulations.sql",
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
-    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
-    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
-    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
-    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
-    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
+    (
+        "0021_targets.sql",
+        include_str!("../migrations/0021_targets.sql"),
+    ),
+    (
+        "0022_watch_review.sql",
+        include_str!("../migrations/0022_watch_review.sql"),
+    ),
+    (
+        "0023_watch_review_context.sql",
+        include_str!("../migrations/0023_watch_review_context.sql"),
+    ),
+    (
+        "0024_watch_review_actions.sql",
+        include_str!("../migrations/0024_watch_review_actions.sql"),
+    ),
+    (
+        "0025_watch_review_known.sql",
+        include_str!("../migrations/0025_watch_review_known.sql"),
+    ),
     // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
-    ("0026_playback_positions.sql", include_str!("../migrations/0026_playback_positions.sql")),
+    (
+        "0026_playback_positions.sql",
+        include_str!("../migrations/0026_playback_positions.sql"),
+    ),
     // SV-10's four were authored as 0021–0024 and collided with SV-49's
     // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
     // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
@@ -1856,7 +2374,9 @@ mod pg {
         /// One apiece keeps the whole suite under the cap with room for a dev
         /// server alongside. Tests are sequential inside themselves, so a
         /// single connection costs them nothing.
-        pub async fn connect_for_tests(database_url: &str) -> anyhow::Result<Self> {
+        pub async fn connect_for_tests(
+            database_url: &str,
+        ) -> anyhow::Result<Self> {
             Self::connect_with_pool_size(database_url, 1).await
         }
 
@@ -1881,14 +2401,17 @@ mod pg {
         ) -> anyhow::Result<Self> {
             // Supabase's transaction-mode pooler multiplexes server backends,
             // which breaks sqlx's assumption that a prepared statement persists
-            // on "its" connection. `statement_cache_capacity(0)` stops sqlx from
-            // caching prepared statements, so it never relies on one still
+            // on "its" connection. `statement_cache_capacity(0)` stops sqlx
+            // from caching prepared statements, so it never relies on one still
             // existing server-side — which is what makes the per-operation
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
-            let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
-            let pool =
-                PgPoolOptions::new().max_connections(max_connections).connect_with(opts).await?;
+            let opts = PgConnectOptions::from_str(database_url)?
+                .statement_cache_capacity(0);
+            let pool = PgPoolOptions::new()
+                .max_connections(max_connections)
+                .connect_with(opts)
+                .await?;
             Ok(Self { pool })
         }
 
@@ -1972,9 +2495,9 @@ mod pg {
         /// Supabase's transaction pooler multiplexes server backends, so sqlx's
         /// named prepared statements leak across runs and collide ("sqlx_s_N
         /// already exists"). `DEALLOCATE ALL` runs over the SIMPLE protocol (no
-        /// Parse, so it can't itself collide) and wipes the slate. Called at the
-        /// start of each operation; the pool hands sequential calls the same
-        /// (MRU) connection, so the just-cleared backend carries into the
+        /// Parse, so it can't itself collide) and wipes the slate. Called at
+        /// the start of each operation; the pool hands sequential calls the
+        /// same (MRU) connection, so the just-cleared backend carries into the
         /// queries that follow.
         async fn deallocate_all(&self) -> anyhow::Result<()> {
             sqlx::raw_sql("DEALLOCATE ALL").execute(&self.pool).await?;
@@ -2041,12 +2564,12 @@ mod pg {
                 .iter()
                 .map(|r| {
                     let started_at_ms: i64 = r.get("bucket_start");
-                    // An unknown kind (a row written by a newer deploy) degrades
-                    // to the shallowest bucket rather than failing the whole
-                    // stats read — same rule as `row_to_session`.
+                    // An unknown kind (a row written by a newer deploy)
+                    // degrades to the shallowest bucket rather than failing the
+                    // whole stats read — same rule as `row_to_session`.
                     let kind_str: String = r.get("kind");
-                    let kind =
-                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
+                    let kind = ActivityKind::parse(&kind_str)
+                        .unwrap_or(ActivityKind::Ambient);
                     let mut s = EngagementSession::new(
                         kind,
                         r.get("lang"),
@@ -2054,7 +2577,9 @@ mod pg {
                         r.get("source"),
                     );
                     s.started_at_ms = started_at_ms;
-                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    s.ended_at_ms = r
+                        .get::<Option<i64>, _>("ended_at_ms")
+                        .unwrap_or(started_at_ms);
                     // Both-or-neither, matching `sanitize`: SUM over a group
                     // where nobody measured speech is NULL, not 0, so the pair
                     // stays absent rather than claiming zero WPM.
@@ -2132,7 +2657,9 @@ mod pg {
             speaking_ms: row.get("speaking_ms"),
             spoken_token_count: row.get("spoken_token_count"),
             // Same posture as `kind`: an unknown mode degrades, never fails.
-            gloss_mode: gloss.as_deref().and_then(savi_core::engagement::GlossMode::parse),
+            gloss_mode: gloss
+                .as_deref()
+                .and_then(savi_core::engagement::GlossMode::parse),
             created_at_ms: row.get("created_at_ms"),
         }
     }
@@ -2153,34 +2680,38 @@ mod pg {
     }
 
     impl PgStore {
-    /// Measure the link to this database: fixed per-query cost, and row
-    /// throughput on the table the Level-2 fold actually reads.
-    ///
-    /// Not a toy. Every cold Level-2 read transfers the user's whole encounter
-    /// history, so this link's throughput — not the query plan, and not the
-    /// fold — is what decides whether a cold read completes at all. A laptop
-    /// on a bad path to the Supabase pooler has been measured at ~9 KB/s,
-    /// which turns a 4.5 MB history into a seven-minute transfer.
-    ///
-    /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
-    pub async fn measure_link(
-        &self,
-        sample_rows: i64,
-    ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)> {
-        use std::time::Instant;
-        // Fixed cost: a trivial query, so the number is round-trip + the
-        // per-operation DEALLOCATE ALL, with no payload.
-        let mut fixed = std::time::Duration::MAX;
-        for _ in 0..3 {
+        /// Measure the link to this database: fixed per-query cost, and row
+        /// throughput on the table the Level-2 fold actually reads.
+        ///
+        /// Not a toy. Every cold Level-2 read transfers the user's whole
+        /// encounter history, so this link's throughput — not the query plan,
+        /// and not the fold — is what decides whether a cold read completes at
+        /// all. A laptop on a bad path to the Supabase pooler has been measured
+        /// at ~9 KB/s, which turns a 4.5 MB history into a seven-minute
+        /// transfer.
+        ///
+        /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
+        pub async fn measure_link(
+            &self,
+            sample_rows: i64,
+        ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)>
+        {
+            use std::time::Instant;
+            // Fixed cost: a trivial query, so the number is round-trip + the
+            // per-operation DEALLOCATE ALL, with no payload.
+            let mut fixed = std::time::Duration::MAX;
+            for _ in 0..3 {
+                self.deallocate_all().await?;
+                let t = Instant::now();
+                sqlx::query_scalar::<_, i32>("SELECT 1")
+                    .fetch_one(&self.pool)
+                    .await?;
+                fixed = fixed.min(t.elapsed()); // best of three — worst is noise
+            }
+
             self.deallocate_all().await?;
             let t = Instant::now();
-            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool).await?;
-            fixed = fixed.min(t.elapsed()); // best of three — worst is noise
-        }
-
-        self.deallocate_all().await?;
-        let t = Instant::now();
-        let rows = sqlx::query(
+            let rows = sqlx::query(
             "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
                     hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters ORDER BY seq DESC LIMIT $1",
@@ -2188,48 +2719,49 @@ mod pg {
         .bind(sample_rows)
         .fetch_all(&self.pool)
         .await?;
-        Ok((fixed, rows.len(), t.elapsed()))
-    }
+            Ok((fixed, rows.len(), t.elapsed()))
+        }
 
-    /// Server-side cost of the delta read's four queries, against the largest
-    /// user in the database, with the wall-clock round trip beside it.
-    ///
-    /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION: a
-    /// query whose `EXPLAIN ANALYZE` execution time is 8ms but whose round trip
-    /// is 5s is a wire problem; one where the two match is a plan problem. The
-    /// two want opposite fixes, and this project has twice spent real time
-    /// guessing which it had.
-    ///
-    /// `seq > (max - 40)` approximates the delta a warm read actually issues —
-    /// a handful of new rows out of tens of thousands, which is the shape where
-    /// a plan that satisfies `ORDER BY occurred_at_ms` from the wrong index
-    /// stops being free.
-    pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
-        use std::fmt::Write as _;
-        use std::time::Instant;
+        /// Server-side cost of the delta read's four queries, against the
+        /// largest user in the database, with the wall-clock round trip beside
+        /// it.
+        ///
+        /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION:
+        /// a query whose `EXPLAIN ANALYZE` execution time is 8ms but whose
+        /// round trip is 5s is a wire problem; one where the two match is a
+        /// plan problem. The two want opposite fixes, and this project has
+        /// twice spent real time guessing which it had.
+        ///
+        /// `seq > (max - 40)` approximates the delta a warm read actually
+        /// issues — a handful of new rows out of tens of thousands, which is
+        /// the shape where a plan that satisfies `ORDER BY occurred_at_ms` from
+        /// the wrong index stops being free.
+        pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
+            use std::fmt::Write as _;
+            use std::time::Instant;
 
-        self.deallocate_all().await?;
-        // The largest user: a plan that is fine on five rows is exactly the
-        // plan that falls over on forty thousand.
-        let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
-            "SELECT user_id, COUNT(*) AS n FROM token_encounters
+            self.deallocate_all().await?;
+            // The largest user: a plan that is fine on five rows is exactly the
+            // plan that falls over on forty thousand.
+            let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
+                "SELECT user_id, COUNT(*) AS n FROM token_encounters
              GROUP BY user_id ORDER BY n DESC LIMIT 1",
-        )
-        .persistent(false)
-        .fetch_optional(&self.pool)
-        .await?
-        else {
-            return Ok("  no encounters in this database\n".into());
-        };
-        let lang: String = sqlx::query_scalar(
-            "SELECT lang FROM token_encounters WHERE user_id = $1
+            )
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?
+            else {
+                return Ok("  no encounters in this database\n".into());
+            };
+            let lang: String = sqlx::query_scalar(
+                "SELECT lang FROM token_encounters WHERE user_id = $1
              GROUP BY lang ORDER BY COUNT(*) DESC LIMIT 1",
-        )
-        .bind(&user_id)
-        .persistent(false)
-        .fetch_one(&self.pool)
-        .await?;
-        let max_seq: i64 = sqlx::query_scalar(
+            )
+            .bind(&user_id)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            let max_seq: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = $1 AND lang = $2",
         )
         .bind(&user_id)
@@ -2237,14 +2769,21 @@ mod pg {
         .persistent(false)
         .fetch_one(&self.pool)
         .await?;
-        let after = max_seq - 40;
+            let after = max_seq - 40;
 
-        let mut out = String::new();
-        let _ = writeln!(out, "  ── delta read plans ──────────────────────────");
-        let _ = writeln!(out, "  user …{} / {lang} / {rows} encounters", &user_id[user_id.len().saturating_sub(6)..]);
-        let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
+            let mut out = String::new();
+            let _ = writeln!(
+                out,
+                "  ── delta read plans ──────────────────────────"
+            );
+            let _ = writeln!(
+                out,
+                "  user …{} / {lang} / {rows} encounters",
+                &user_id[user_id.len().saturating_sub(6)..]
+            );
+            let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
 
-        let probes: [(&str, &str); 4] = [
+            let probes: [(&str, &str); 4] = [
             (
                 "encounters since seq",
                 "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
@@ -2271,84 +2810,99 @@ mod pg {
             ),
         ];
 
-        for (label, sql) in probes {
-            let trip = Instant::now();
-            let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS) {sql}"))
+            for (label, sql) in probes {
+                let trip = Instant::now();
+                let plan: Vec<String> = sqlx::query_scalar(&format!(
+                    "EXPLAIN (ANALYZE, BUFFERS) {sql}"
+                ))
                 .bind(&user_id)
                 .bind(&lang)
                 .bind(after)
                 .persistent(false)
                 .fetch_all(&self.pool)
                 .await?;
-            let trip = trip.elapsed();
-            let server: f64 = plan
-                .iter()
-                .find_map(|l| l.trim().strip_prefix("Execution Time:"))
-                .and_then(|l| l.trim().strip_suffix(" ms"))
-                .and_then(|l| l.parse().ok())
-                .unwrap_or(f64::NAN);
-            let _ = writeln!(
+                let trip = trip.elapsed();
+                let server: f64 = plan
+                    .iter()
+                    .find_map(|l| l.trim().strip_prefix("Execution Time:"))
+                    .and_then(|l| l.trim().strip_suffix(" ms"))
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(f64::NAN);
+                let _ = writeln!(
                 out,
                 "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
                 trip.as_secs_f64() * 1000.0 - server
             );
-            // The scan line is the one that says whether an index was used.
-            for line in plan.iter().filter(|l| {
-                let t = l.trim_start();
-                t.starts_with("->") || t.starts_with("Index") || t.starts_with("Seq")
-                    || t.starts_with("Bitmap") || t.starts_with("Sort")
-            }) {
-                let _ = writeln!(out, "      {}", line.trim());
+                // The scan line is the one that says whether an index was used.
+                for line in plan.iter().filter(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("->")
+                        || t.starts_with("Index")
+                        || t.starts_with("Seq")
+                        || t.starts_with("Bitmap")
+                        || t.starts_with("Sort")
+                }) {
+                    let _ = writeln!(out, "      {}", line.trim());
+                }
             }
+            let _ = writeln!(
+                out,
+                "  ─────────────────────────────────────────────"
+            );
+            Ok(out)
         }
-        let _ = writeln!(out, "  ─────────────────────────────────────────────");
-        Ok(out)
-    }
 
-    /// Delete one user's event log and materialised projection.
-    ///
-    /// Exists for the live e2e suite, which writes to a REAL database and
-    /// must not accumulate rows across runs. Deliberately NOT on the
-    /// `Store` trait: the event log is append-only by product design, and
-    /// a delete belongs to operations, not to the projection path.
-    ///
-    /// **Scope is exactly what the e2e tests create** — the three event
-    /// streams, engagement sessions, and the lemma_state family. This is
-    /// NOT account deletion: settings, drive tokens, API keys and show
-    /// simulations are untouched, and calling it that would be a lie a
-    /// future reader might rely on.
-    ///
-    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
-    /// a wildcard here could reach a real account whose id merely starts
-    /// the same way. The caller passes the exact id it generated.
-    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
-        self.deallocate_all().await?;
-        let mut tx = self.pool.begin().await?;
-        for table in [
-            "token_encounters",
-            "learning_actions",
-            "review_events",
-            "engagement_sessions",
-            "lemma_state",
-            "lemma_sense_state",
-            "lemma_form",
-            "lemma_exposure_day",
-            "lemma_review_day",
-            "lemma_state_cursor",
-        ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
+        /// Delete one user's event log and materialised projection.
+        ///
+        /// Exists for the live e2e suite, which writes to a REAL database and
+        /// must not accumulate rows across runs. Deliberately NOT on the
+        /// `Store` trait: the event log is append-only by product design, and
+        /// a delete belongs to operations, not to the projection path.
+        ///
+        /// **Scope is exactly what the e2e tests create** — the three event
+        /// streams, engagement sessions, and the lemma_state family. This is
+        /// NOT account deletion: settings, drive tokens, API keys and show
+        /// simulations are untouched, and calling it that would be a lie a
+        /// future reader might rely on.
+        ///
+        /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
+        /// a wildcard here could reach a real account whose id merely starts
+        /// the same way. The caller passes the exact id it generated.
+        pub async fn purge_user_events_and_projection(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+            for table in [
+                "token_encounters",
+                "learning_actions",
+                "review_events",
+                "engagement_sessions",
+                "lemma_state",
+                "lemma_sense_state",
+                "lemma_form",
+                "lemma_exposure_day",
+                "lemma_review_day",
+                "lemma_state_cursor",
+            ] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            Ok(())
         }
-        tx.commit().await?;
-        Ok(())
-    }
     }
 
     #[async_trait]
     impl Store for PgStore {
-        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        async fn watch_context_get(
+            &self,
+            user: &str,
+            key: &str,
+        ) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar(
                 "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
             )
@@ -2357,68 +2911,174 @@ mod pg {
             .fetch_optional(&self.pool)
             .await?)
         }
-        async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        async fn watch_context_put(
+            &self,
+            user: &str,
+            key: &str,
+            payload: &str,
+        ) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;
             Ok(())
         }
-        async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+        async fn watch_context_recent(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<String>> {
             Ok(sqlx::query_scalar("SELECT payload FROM watch_review_context WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY updated_at_ms DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?)
         }
- async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
-    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r| -> anyhow::Result<_> {let mut item=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect::<anyhow::Result<_>>()?;
-    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
-    let actions=raw.iter().map(|r|serde_json::from_str(r)).collect::<Result<Vec<_>,_>>()?;
-    crate::watch_review::fold_actions(&mut items,&actions); Ok(items)
- }
- async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem> {
-    sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
-    self.watch_review_list(user).await?.into_iter().find(|i|i.id==item.id).ok_or_else(||anyhow::anyhow!("Review item unavailable"))
- }
- async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
-    let mut tx=self.pool.begin().await?;
-    // Serialize admission and grading across cloud instances, not just processes.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 42))").bind(user).execute(&mut *tx).await?;
-    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
-    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r|->anyhow::Result<_>{let mut i=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;i.due_at_ms=r.get("due_at_ms");i.dismissed=r.get("dismissed");Ok(i)}).collect::<anyhow::Result<_>>()?;
-    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
-    let actions=raw.iter().map(|r|serde_json::from_str::<crate::watch_review::WatchAction>(r)).collect::<Result<Vec<_>,_>>()?;
-    crate::watch_review::fold_actions(&mut items,&actions);
-    let Some(index)=items.iter().position(|i|i.id==action.item_id) else{return Ok(None)};
-    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
-        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
-        return Ok(Some(items[index].clone()));
-    }
-    if action.action=="admit" && items[index].state=="scheduled" && !items[index].dismissed {return Ok(Some(items[index].clone()));}
-    crate::watch_review::check_admission(&items,&actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
-    crate::watch_review::apply_action(&mut items[index],&action).map_err(anyhow::Error::msg)?;
-    sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
-    tx.commit().await?; Ok(Some(items[index].clone()))
- }
+        async fn watch_review_list(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
+            let mut items: Vec<crate::watch_review::WatchItem> = rows
+                .iter()
+                .map(|r| -> anyhow::Result<_> {
+                    let mut item =
+                        serde_json::from_str::<crate::watch_review::WatchItem>(
+                            r.get::<&str, _>("payload"),
+                        )?;
+                    item.due_at_ms = r.get("due_at_ms");
+                    item.dismissed = r.get("dismissed");
+                    Ok(item)
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
+            let actions = raw
+                .iter()
+                .map(|r| serde_json::from_str(r))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(&mut items, &actions);
+            Ok(items)
+        }
+        async fn watch_review_save(
+            &self,
+            user: &str,
+            item: crate::watch_review::WatchItem,
+        ) -> anyhow::Result<crate::watch_review::WatchItem> {
+            sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
+            self.watch_review_list(user)
+                .await?
+                .into_iter()
+                .find(|i| i.id == item.id)
+                .ok_or_else(|| anyhow::anyhow!("Review item unavailable"))
+        }
+        async fn watch_review_action(
+            &self,
+            user: &str,
+            action: crate::watch_review::WatchAction,
+            daily_limit: usize,
+        ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+            let mut tx = self.pool.begin().await?;
+            // Serialize admission and grading across cloud instances, not just
+            // processes.
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 42))",
+            )
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+            let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
+            let mut items: Vec<crate::watch_review::WatchItem> = rows
+                .iter()
+                .map(|r| -> anyhow::Result<_> {
+                    let mut i =
+                        serde_json::from_str::<crate::watch_review::WatchItem>(
+                            r.get::<&str, _>("payload"),
+                        )?;
+                    i.due_at_ms = r.get("due_at_ms");
+                    i.dismissed = r.get("dismissed");
+                    Ok(i)
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
+            let actions = raw
+                .iter()
+                .map(|r| {
+                    serde_json::from_str::<crate::watch_review::WatchAction>(r)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(&mut items, &actions);
+            let Some(index) = items.iter().position(|i| i.id == action.item_id)
+            else {
+                return Ok(None);
+            };
+            if let Some(old) = actions.iter().find(|a| a.id == action.id) {
+                anyhow::ensure!(
+                    old.item_id == action.item_id
+                        && old.action == action.action,
+                    "Action ID already used for a different action"
+                );
+                return Ok(Some(items[index].clone()));
+            }
+            if action.action == "admit"
+                && items[index].state == "scheduled"
+                && !items[index].dismissed
+            {
+                return Ok(Some(items[index].clone()));
+            }
+            crate::watch_review::check_admission(
+                &items,
+                &actions,
+                &action,
+                daily_limit,
+            )
+            .map_err(anyhow::Error::msg)?;
+            crate::watch_review::apply_action(&mut items[index], &action)
+                .map_err(anyhow::Error::msg)?;
+            sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(Some(items[index].clone()))
+        }
 
-
-        async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
+        async fn target_profile_get(
+            &self,
+            key: &str,
+        ) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
         }
-        async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
+        async fn target_profile_put(
+            &self,
+            key: &str,
+            payload: &str,
+        ) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            Ok(())
         }
-        async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        async fn target_season_profiles(
+            &self,
+            prefix: &str,
+        ) -> anyhow::Result<Vec<(String, String)>> {
             Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
         }
-        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+        async fn target_feedback(
+            &self,
+            user: &str,
+            lang: &str,
+            tmdb: i64,
+        ) -> anyhow::Result<Vec<LearningAction>> {
             let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
                 .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
                 .persistent(false).fetch_all(&self.pool).await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
-        async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        async fn target_pick_get(
+            &self,
+            user: &str,
+            key: &str,
+        ) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
         }
-        async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        async fn target_pick_put(
+            &self,
+            user: &str,
+            key: &str,
+            payload: &str,
+        ) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO episode_targets(user_id,episode_key,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO UPDATE SET payload=EXCLUDED.payload")
-                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?;
+            Ok(())
         }
 
         /// One multi-row `UNNEST` INSERT per stream — not one INSERT per event.
@@ -2436,17 +3096,41 @@ mod pg {
         /// Column order: each array is filled in one pass per stream directly
         /// below its column list — keep the `.bind` order and the SELECT's
         /// `UNNEST` order in lockstep with the column list when editing.
-        async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
+        async fn ingest(
+            &self,
+            user_id: &str,
+            batch: EventBatch,
+        ) -> anyhow::Result<PushResponse> {
             self.deallocate_all().await?;
             let mut tx = self.pool.begin().await?;
             let mut stored = 0usize;
 
             if !batch.encounters.is_empty() {
                 let n = batch.encounters.len();
-                let (mut id, mut lang, mut surface, mut reading, mut pos, mut source, mut ctx, mut gloss, mut dwell, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut lang,
+                    mut surface,
+                    mut reading,
+                    mut pos,
+                    mut source,
+                    mut ctx,
+                    mut gloss,
+                    mut dwell,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for e in &batch.encounters {
                     id.push(e.id.clone());
@@ -2492,9 +3176,25 @@ mod pg {
 
             if !batch.actions.is_empty() {
                 let n = batch.actions.len();
-                let (mut id, mut kind, mut lang, mut lemma, mut pos, mut source, mut interval, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut kind,
+                    mut lang,
+                    mut lemma,
+                    mut pos,
+                    mut source,
+                    mut interval,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                     Vec::with_capacity(n),
                 );
                 for a in &batch.actions {
@@ -2547,10 +3247,32 @@ mod pg {
             }
             if !sessions.is_empty() {
                 let n = sessions.len();
-                let (mut id, mut kind, mut lang, mut source, mut engaged, mut started, mut ended, mut tz, mut speaking, mut spoken, mut gloss_mode, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut kind,
+                    mut lang,
+                    mut source,
+                    mut engaged,
+                    mut started,
+                    mut ended,
+                    mut tz,
+                    mut speaking,
+                    mut spoken,
+                    mut gloss_mode,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for s in &sessions {
                     id.push(s.id.clone());
@@ -2563,7 +3285,8 @@ mod pg {
                     tz.push(s.tz_offset_min);
                     speaking.push(s.speaking_ms);
                     spoken.push(s.spoken_token_count);
-                    gloss_mode.push(s.gloss_mode.map(|m| m.as_str().to_string()));
+                    gloss_mode
+                        .push(s.gloss_mode.map(|m| m.as_str().to_string()));
                     created.push(s.created_at_ms);
                 }
                 let res = sqlx::query(
@@ -2597,10 +3320,28 @@ mod pg {
 
             if !batch.reviews.is_empty() {
                 let n = batch.reviews.len();
-                let (mut id, mut lang, mut lemma, mut sense_key, mut gloss, mut direction, mut rating, mut selection, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n),
+                let (
+                    mut id,
+                    mut lang,
+                    mut lemma,
+                    mut sense_key,
+                    mut gloss,
+                    mut direction,
+                    mut rating,
+                    mut selection,
+                    mut occurred,
+                    mut created,
+                ) = (
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
+                    Vec::with_capacity(n),
                 );
                 for r in &batch.reviews {
                     id.push(r.id.clone());
@@ -2648,7 +3389,11 @@ mod pg {
             Ok(PushResponse { stored, max_seq })
         }
 
-        async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
+        async fn streams(
+            &self,
+            user_id: &str,
+            lang: &str,
+        ) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
                 "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
@@ -2776,11 +3521,12 @@ mod pg {
         ) -> anyhow::Result<(Option<i64>, i64)> {
             // ONE round trip, and deliberately NO `deallocate_all` before it.
             //
-            // That call exists because Supabase's transaction pooler multiplexes
-            // backends and sqlx's NAMED prepared statements collide across them.
-            // `.persistent(false)` uses the unnamed statement instead, which
-            // cannot collide — so this query needs no slate-clearing, and the
-            // warm read path costs exactly one round trip rather than two.
+            // That call exists because Supabase's transaction pooler
+            // multiplexes backends and sqlx's NAMED prepared statements collide
+            // across them. `.persistent(false)` uses the unnamed statement
+            // instead, which cannot collide — so this query needs no
+            // slate-clearing, and the warm read path costs exactly one round
+            // trip rather than two.
             //
             // Both halves come from one statement because the point is the
             // round trip, not the work: each is an index-only scan the server
@@ -2810,10 +3556,11 @@ mod pg {
             lang: &str,
             since_ms: i64,
         ) -> anyhow::Result<Vec<String>> {
-            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)` exactly.
-            // DISTINCT rather than COUNT(DISTINCT) since SV-10: the caller
-            // unions these with the words practised in a scene, and two counts
-            // cannot be unioned. A day of reviews is a few hundred short rows.
+            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)`
+            // exactly. DISTINCT rather than COUNT(DISTINCT) since SV-10: the
+            // caller unions these with the words practised in a scene, and two
+            // counts cannot be unioned. A day of reviews is a few hundred short
+            // rows.
             let rows: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT lemma FROM review_events
                  WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3",
@@ -2931,7 +3678,8 @@ mod pg {
             to_ms: i64,
             bucket_ms: i64,
         ) -> anyhow::Result<Vec<EngagementSession>> {
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None).await
+            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None)
+                .await
         }
 
         async fn sessions_rolled_up_by_source_prefix(
@@ -2944,7 +3692,15 @@ mod pg {
             source_prefix: &str,
         ) -> anyhow::Result<Vec<EngagementSession>> {
             // Filtered in SQL — the entire point (see the trait doc).
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, Some(source_prefix)).await
+            self.rolled_up_query(
+                user_id,
+                lang,
+                from_ms,
+                to_ms,
+                bucket_ms,
+                Some(source_prefix),
+            )
+            .await
         }
 
         async fn lemma_state_load(
@@ -2967,7 +3723,9 @@ mod pg {
             .bind(projection_version)
             .fetch_optional(&self.pool)
             .await?;
-            let Some(cursor) = cursor else { return Ok(None) };
+            let Some(cursor) = cursor else {
+                return Ok(None);
+            };
 
             // One query per table, issued TOGETHER, then stitched by lemma.
             //
@@ -3026,8 +3784,10 @@ mod pg {
                 .fetch_all(&self.pool),
             )?;
 
-            let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
-                Default::default();
+            let mut rows: std::collections::BTreeMap<
+                String,
+                crate::lemma_state::LemmaRow,
+            > = Default::default();
             for r in &state_rows {
                 let lemma: String = r.get("lemma");
                 // At most one is non-NULL — the two states are exclusive. If
@@ -3065,9 +3825,14 @@ mod pg {
             }
 
             for r in &sense_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma"))
+                else {
+                    continue;
+                };
                 let dir_raw: String = r.get("direction");
-                let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
+                let Some(direction) =
+                    savi_core::review::Direction::parse(&dir_raw)
+                else {
                     continue;
                 };
                 let cards = row.cards.entry(direction).or_default();
@@ -3081,14 +3846,20 @@ mod pg {
                         reviews: r.get::<i32, _>("reviews") as u32,
                     },
                 );
-                cards.exposure.insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
+                cards.exposure.insert(
+                    sense_key.clone(),
+                    r.get::<i64, _>("exposure") as u64,
+                );
                 if let Some(label) = r.get::<Option<String>, _>("label") {
                     cards.labels.insert(sense_key, label);
                 }
             }
 
             for r in &form_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma"))
+                else {
+                    continue;
+                };
                 row.encountered_as.push(savi_core::review::EncounterRef {
                     surface: r.get("surface"),
                     source: r.get("source"),
@@ -3158,18 +3929,21 @@ mod pg {
                 "lemma_exposure_day",
                 "lemma_review_day",
             ] {
-                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
-                    .bind(user_id)
-                    .bind(lang)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(&format!(
+                    "DELETE FROM {table} WHERE user_id = $1 AND lang = $2"
+                ))
+                .bind(user_id)
+                .bind(lang)
+                .execute(&mut *tx)
+                .await?;
             }
 
             // Column-per-vector + UNNEST: one statement per table however many
             // lemmas there are. Row-at-a-time INSERTs would be thousands of
             // round trips on a real deck.
             let mut lemmas = Vec::new();
-            let (mut s_upper, mut s_total, mut exposures) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut s_upper, mut s_total, mut exposures) =
+                (Vec::new(), Vec::new(), Vec::new());
             let (mut first_seen, mut last_seen) = (Vec::new(), Vec::new());
             let (mut known_at, mut box_at) = (Vec::new(), Vec::new());
             let (mut bucket_since, mut mature_since, mut de_matured) =
@@ -3186,8 +3960,10 @@ mod pg {
                 bucket_since.push(row.agg.bucket_since_ms);
                 // Exclusive by construction — the row records which side of
                 // the maturity line the lemma last crossed to.
-                mature_since.push(row.maturity.and_then(|(m, at)| m.then_some(at)));
-                de_matured.push(row.maturity.and_then(|(m, at)| (!m).then_some(at)));
+                mature_since
+                    .push(row.maturity.and_then(|(m, at)| m.then_some(at)));
+                de_matured
+                    .push(row.maturity.and_then(|(m, at)| (!m).then_some(at)));
             }
             if !lemmas.is_empty() {
                 sqlx::query(
@@ -3217,8 +3993,10 @@ mod pg {
             }
 
             let (mut sl, mut sd, mut sk) = (Vec::new(), Vec::new(), Vec::new());
-            let (mut stab, mut diff, mut anchor) = (Vec::new(), Vec::new(), Vec::new());
-            let (mut revs, mut expo, mut labels) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut stab, mut diff, mut anchor) =
+                (Vec::new(), Vec::new(), Vec::new());
+            let (mut revs, mut expo, mut labels) =
+                (Vec::new(), Vec::new(), Vec::new());
             for row in &projection.rows {
                 for (direction, cards) in &row.cards {
                     for (key, state) in &cards.senses {
@@ -3229,7 +4007,10 @@ mod pg {
                         diff.push(state.difficulty);
                         anchor.push(state.anchor_ms);
                         revs.push(state.reviews as i32);
-                        expo.push(cards.exposure.get(key).copied().unwrap_or(0) as i64);
+                        expo.push(
+                            cards.exposure.get(key).copied().unwrap_or(0)
+                                as i64,
+                        );
                         labels.push(cards.labels.get(key).cloned());
                     }
                 }
@@ -3286,10 +4067,9 @@ mod pg {
                 .await?;
             }
 
-            for (table, pick) in [
-                ("lemma_exposure_day", true),
-                ("lemma_review_day", false),
-            ] {
+            for (table, pick) in
+                [("lemma_exposure_day", true), ("lemma_review_day", false)]
+            {
                 let (mut dl, mut dd) = (Vec::new(), Vec::new());
                 for row in &projection.rows {
                     let days: Vec<i64> = if pick {
@@ -3345,7 +4125,8 @@ mod pg {
         async fn settings(
             &self,
             user_id: &str,
-        ) -> anyhow::Result<std::collections::BTreeMap<String, SettingRow>> {
+        ) -> anyhow::Result<std::collections::BTreeMap<String, SettingRow>>
+        {
             self.deallocate_all().await?;
             let rows = sqlx::query(
                 "SELECT key, value, value_type, version, updated_at_ms
@@ -3355,10 +4136,14 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             // Group leaves by top-level key, reassemble each into its value.
-            let mut groups: std::collections::BTreeMap<String, Vec<Leaf>> = std::collections::BTreeMap::new();
+            let mut groups: std::collections::BTreeMap<String, Vec<Leaf>> =
+                std::collections::BTreeMap::new();
             for row in &rows {
                 let leaf = row_to_leaf(row);
-                groups.entry(top_key_of(&leaf.key).to_string()).or_default().push(leaf);
+                groups
+                    .entry(top_key_of(&leaf.key).to_string())
+                    .or_default()
+                    .push(leaf);
             }
             Ok(groups
                 .into_iter()
@@ -3377,10 +4162,12 @@ mod pg {
             updated_at_ms: i64,
         ) -> anyhow::Result<SettingRow> {
             self.deallocate_all().await?;
-            let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
+            let leaves =
+                flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
             let mut tx = self.pool.begin().await?;
-            // Top-key-level LWW: the object's leaves are written atomically, so the
-            // whole write applies iff its clock is >= the newest stored leaf.
+            // Top-key-level LWW: the object's leaves are written atomically, so
+            // the whole write applies iff its clock is >= the newest stored
+            // leaf.
             let meta = sqlx::query(
                 "SELECT COALESCE(MAX(updated_at_ms), 0) AS max_ts,
                         COALESCE(MAX(version), 0) AS max_ver,
@@ -3429,7 +4216,12 @@ mod pg {
             .await?;
             tx.commit().await?;
             let current: Vec<Leaf> = rows.iter().map(row_to_leaf).collect();
-            Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
+            Ok(setting_row_from_leaves(
+                key,
+                &current,
+                new_version,
+                updated_at_ms,
+            ))
         }
 
         async fn playback_position(
@@ -3486,7 +4278,10 @@ mod pg {
             Ok(playback_position_row(&winner))
         }
 
-        async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        async fn drive_token_get(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "SELECT refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms
@@ -3528,7 +4323,10 @@ mod pg {
             Ok(())
         }
 
-        async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        async fn drive_token_confirm(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "UPDATE drive_tokens SET confirmed = TRUE WHERE user_id = $1
@@ -3540,7 +4338,10 @@ mod pg {
             Ok(row.as_ref().map(drive_token_row))
         }
 
-        async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
+        async fn drive_token_delete(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query("DELETE FROM drive_tokens WHERE user_id = $1")
                 .bind(user_id)
@@ -3557,10 +4358,12 @@ mod pg {
             now_ms: i64,
         ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
-            sqlx::query("DELETE FROM drive_oauth_states WHERE created_at_ms < $1")
-                .bind(now_ms - OAUTH_STATE_TTL_MS)
-                .execute(&self.pool)
-                .await?;
+            sqlx::query(
+                "DELETE FROM drive_oauth_states WHERE created_at_ms < $1",
+            )
+            .bind(now_ms - OAUTH_STATE_TTL_MS)
+            .execute(&self.pool)
+            .await?;
             sqlx::query(
                 "INSERT INTO drive_oauth_states (state, user_id, pkce_verifier, created_at_ms)
                  VALUES ($1, $2, $3, $4)",
@@ -3574,7 +4377,10 @@ mod pg {
             Ok(())
         }
 
-        async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+        async fn oauth_state_take(
+            &self,
+            state: &str,
+        ) -> anyhow::Result<Option<OauthStateRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "DELETE FROM drive_oauth_states WHERE state = $1
@@ -3590,7 +4396,10 @@ mod pg {
             }))
         }
 
-        async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+        async fn poster_get(
+            &self,
+            show_key: &str,
+        ) -> anyhow::Result<Option<PosterRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "SELECT show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind,
@@ -3660,7 +4469,11 @@ mod pg {
             Ok(rows.iter().map(row_to_api_key).collect())
         }
 
-        async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()> {
+        async fn api_key_put(
+            &self,
+            user_id: &str,
+            row: ApiKeyRow,
+        ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO api_keys
@@ -3681,7 +4494,11 @@ mod pg {
             Ok(())
         }
 
-        async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()> {
+        async fn chat_session_put(
+            &self,
+            user_id: &str,
+            row: ChatSessionRow,
+        ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             // Upsert: a scene is saved repeatedly as it is played, so every
             // save after the first would otherwise collide on the primary key.
@@ -3762,23 +4579,35 @@ mod pg {
             Ok(row.as_ref().map(row_to_chat_session))
         }
 
-        async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        async fn chat_session_delete(
+            &self,
+            user_id: &str,
+            id: &str,
+        ) -> anyhow::Result<bool> {
             self.deallocate_all().await?;
-            let res = sqlx::query("DELETE FROM chat_sessions WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
+            let res = sqlx::query(
+                "DELETE FROM chat_sessions WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
             Ok(res.rows_affected() > 0)
         }
 
-        async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        async fn api_key_delete(
+            &self,
+            user_id: &str,
+            id: &str,
+        ) -> anyhow::Result<bool> {
             self.deallocate_all().await?;
-            let res = sqlx::query("DELETE FROM api_keys WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
+            let res = sqlx::query(
+                "DELETE FROM api_keys WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
             Ok(res.rows_affected() > 0)
         }
 
@@ -3800,7 +4629,11 @@ mod pg {
             Ok(())
         }
 
-        async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+        async fn subtitle_upload_put(
+            &self,
+            user_id: &str,
+            row: SubtitleUploadRow,
+        ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO subtitle_uploads
@@ -3940,9 +4773,12 @@ mod pg {
                 .await?;
             }
             if !gains.is_empty() {
-                let lemmas: Vec<&str> = gains.iter().map(|g| g.lemma.as_str()).collect();
-                let stabilities: Vec<f64> = gains.iter().map(|g| g.end_stability_days).collect();
-                let bands: Vec<Option<i32>> = gains.iter().map(|g| g.band).collect();
+                let lemmas: Vec<&str> =
+                    gains.iter().map(|g| g.lemma.as_str()).collect();
+                let stabilities: Vec<f64> =
+                    gains.iter().map(|g| g.end_stability_days).collect();
+                let bands: Vec<Option<i32>> =
+                    gains.iter().map(|g| g.band).collect();
                 let supersenses: Vec<Option<&str>> =
                     gains.iter().map(|g| g.supersense.as_deref()).collect();
                 sqlx::query(
@@ -3980,7 +4816,8 @@ mod pg {
             .bind(lang)
             .fetch_all(&self.pool)
             .await?;
-            let sims: Vec<ShowSimulationRow> = rows.iter().map(row_to_simulation).collect();
+            let sims: Vec<ShowSimulationRow> =
+                rows.iter().map(row_to_simulation).collect();
             let ids: Vec<String> = sims.iter().map(|s| s.id.clone()).collect();
             let genre_rows = sqlx::query(
                 "SELECT simulation_id, genre FROM show_simulation_genres
@@ -4009,7 +4846,9 @@ mod pg {
             &self,
             user_id: &str,
             id: &str,
-        ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>> {
+        ) -> anyhow::Result<
+            Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>,
+        > {
             self.deallocate_all().await?;
             let row = sqlx::query(&format!(
                 "SELECT {SIM_COLUMNS} FROM show_simulations WHERE user_id = $1 AND id = $2"
@@ -4047,13 +4886,19 @@ mod pg {
             Ok(Some((sim, genres, gains)))
         }
 
-        async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        async fn simulation_delete(
+            &self,
+            user_id: &str,
+            id: &str,
+        ) -> anyhow::Result<bool> {
             self.deallocate_all().await?;
-            let res = sqlx::query("DELETE FROM show_simulations WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
+            let res = sqlx::query(
+                "DELETE FROM show_simulations WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
             Ok(res.rows_affected() > 0)
         }
     }
@@ -4123,7 +4968,8 @@ mod pg {
         }
     }
 
-    /// Decode a `settings` leaf row (`key, value, value_type, version, updated_at_ms`).
+    /// Decode a `settings` leaf row (`key, value, value_type, version,
+    /// updated_at_ms`).
     fn row_to_leaf(row: &PgRow) -> Leaf {
         Leaf {
             key: row.get("key"),
@@ -4187,7 +5033,8 @@ mod tests {
         // MIGRATIONS therefore just doesn't run, and the omission surfaces only
         // in production, as "relation does not exist" on the first request that
         // touches the new table. Catch it here instead.
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
             .expect("migrations directory")
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -4195,7 +5042,8 @@ mod tests {
             .collect();
         on_disk.sort();
 
-        let embedded: Vec<String> = MIGRATIONS.iter().map(|(n, _)| n.to_string()).collect();
+        let embedded: Vec<String> =
+            MIGRATIONS.iter().map(|(n, _)| n.to_string()).collect();
         assert_eq!(
             embedded, on_disk,
             "MIGRATIONS is out of sync with crates/savi-cloud/migrations/ — \
@@ -4210,7 +5058,13 @@ mod tests {
         }
     }
 
-    fn sim_row(id: &str, lang: &str, tmdb_id: i64, season: i32, created_at_ms: i64) -> ShowSimulationRow {
+    fn sim_row(
+        id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season: i32,
+        created_at_ms: i64,
+    ) -> ShowSimulationRow {
         ShowSimulationRow {
             id: id.into(),
             lang: lang.into(),
@@ -4278,23 +5132,53 @@ mod tests {
             watch_glossed: false,
             ..sim_row("unglossed", "es", 70523, 1, 2000)
         };
-        store.simulation_put("u1", glossed.clone(), &[], &[gain("decir")]).await.unwrap();
-        store.simulation_put("u1", unglossed.clone(), &[], &[gain("casa")]).await.unwrap();
+        store
+            .simulation_put("u1", glossed.clone(), &[], &[gain("decir")])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", unglossed.clone(), &[], &[gain("casa")])
+            .await
+            .unwrap();
 
         let sims = store.simulations("u1", "es").await.unwrap();
         assert_eq!(sims.len(), 2, "both glossing variants stay: {sims:?}");
-        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_some());
-        assert!(store.simulation_get("u1", "unglossed").await.unwrap().is_some());
+        assert!(store
+            .simulation_get("u1", "glossed")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store
+            .simulation_get("u1", "unglossed")
+            .await
+            .unwrap()
+            .is_some());
 
         // Re-running ONE variant replaces only its own row.
-        let reglossed =
-            ShowSimulationRow { watch_glossed: true, ..sim_row("glossed2", "es", 70523, 1, 3000) };
-        store.simulation_put("u1", reglossed, &[], &[]).await.unwrap();
+        let reglossed = ShowSimulationRow {
+            watch_glossed: true,
+            ..sim_row("glossed2", "es", 70523, 1, 3000)
+        };
+        store
+            .simulation_put("u1", reglossed, &[], &[])
+            .await
+            .unwrap();
         let sims = store.simulations("u1", "es").await.unwrap();
         assert_eq!(sims.len(), 2, "still two: {sims:?}");
-        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_none(), "old glossed gone");
         assert!(
-            store.simulation_get("u1", "unglossed").await.unwrap().is_some(),
+            store
+                .simulation_get("u1", "glossed")
+                .await
+                .unwrap()
+                .is_none(),
+            "old glossed gone"
+        );
+        assert!(
+            store
+                .simulation_get("u1", "unglossed")
+                .await
+                .unwrap()
+                .is_some(),
             "the unglossed variant is untouched by a glossed re-run"
         );
     }
@@ -4303,11 +5187,21 @@ mod tests {
     async fn simulation_put_replaces_the_same_show_season() {
         let store = InMemoryStore::default();
         store
-            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir")])
+            .simulation_put(
+                "u1",
+                sim_row("s1", "es", 70523, 1, 1000),
+                &["Drama".into()],
+                &[gain("decir")],
+            )
             .await
             .unwrap();
         store
-            .simulation_put("u1", sim_row("s2", "es", 70523, 1, 2000), &["Crime".into()], &[])
+            .simulation_put(
+                "u1",
+                sim_row("s2", "es", 70523, 1, 2000),
+                &["Crime".into()],
+                &[],
+            )
             .await
             .unwrap();
 
@@ -4349,17 +5243,32 @@ mod tests {
     #[tokio::test]
     async fn a_film_and_a_series_with_one_tmdb_id_are_two_rows() {
         let store = InMemoryStore::default();
-        store.simulation_put("u", movie_row("m"), &[], &[]).await.unwrap();
-        store.simulation_put("u", tv_row("t", 1), &[], &[]).await.unwrap();
+        store
+            .simulation_put("u", movie_row("m"), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u", tv_row("t", 1), &[], &[])
+            .await
+            .unwrap();
         assert_eq!(store.simulations("u", "es").await.unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn simulations_list_is_newest_first_and_lang_scoped() {
         let store = InMemoryStore::default();
-        store.simulation_put("u1", sim_row("old", "es", 1, 1, 1000), &[], &[]).await.unwrap();
-        store.simulation_put("u1", sim_row("new", "es", 2, 1, 2000), &[], &[]).await.unwrap();
-        store.simulation_put("u1", sim_row("ja", "ja", 3, 1, 3000), &[], &[]).await.unwrap();
+        store
+            .simulation_put("u1", sim_row("old", "es", 1, 1, 1000), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", sim_row("new", "es", 2, 1, 2000), &[], &[])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", sim_row("ja", "ja", 3, 1, 3000), &[], &[])
+            .await
+            .unwrap();
 
         let es = store.simulations("u1", "es").await.unwrap();
         assert_eq!(
@@ -4372,17 +5281,32 @@ mod tests {
     async fn simulation_get_delete_cascade_and_user_isolation() {
         let store = InMemoryStore::default();
         store
-            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir"), gain("casa")])
+            .simulation_put(
+                "u1",
+                sim_row("s1", "es", 70523, 1, 1000),
+                &["Drama".into()],
+                &[gain("decir"), gain("casa")],
+            )
             .await
             .unwrap();
 
-        let (_, genres, gains) = store.simulation_get("u1", "s1").await.unwrap().expect("owner sees it");
+        let (_, genres, gains) = store
+            .simulation_get("u1", "s1")
+            .await
+            .unwrap()
+            .expect("owner sees it");
         assert_eq!(genres, vec!["Drama".to_string()]);
         assert_eq!(gains.len(), 2);
         assert_eq!(gains[0].lemma, "casa", "gains come back lemma-sorted");
 
-        assert!(store.simulation_get("u2", "s1").await.unwrap().is_none(), "foreign row reads as absent");
-        assert!(!store.simulation_delete("u2", "s1").await.unwrap(), "foreign delete is a no-op");
+        assert!(
+            store.simulation_get("u2", "s1").await.unwrap().is_none(),
+            "foreign row reads as absent"
+        );
+        assert!(
+            !store.simulation_delete("u2", "s1").await.unwrap(),
+            "foreign delete is a no-op"
+        );
         assert!(store.simulation_delete("u1", "s1").await.unwrap());
         assert!(store.simulation_get("u1", "s1").await.unwrap().is_none());
         assert!(store.simulations("u1", "es").await.unwrap().is_empty());
@@ -4400,8 +5324,14 @@ mod tests {
             content: content.into(),
             created_at_ms: at,
         };
-        store.subtitle_upload_put("u1", mk("v1", 1000)).await.unwrap();
-        store.subtitle_upload_put("u1", mk("v2", 2000)).await.unwrap();
+        store
+            .subtitle_upload_put("u1", mk("v1", 1000))
+            .await
+            .unwrap();
+        store
+            .subtitle_upload_put("u1", mk("v2", 2000))
+            .await
+            .unwrap();
 
         let hit = store
             .subtitle_upload_get("u1", "es", 70523, 1, 3)
@@ -4411,10 +5341,26 @@ mod tests {
         assert_eq!(hit.content, "v2", "re-upload replaces, never duplicates");
 
         // Every identity column scopes the lookup; other users see nothing.
-        assert!(store.subtitle_upload_get("u1", "es", 70523, 1, 4).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u1", "es", 70523, 2, 3).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u1", "ja", 70523, 1, 3).await.unwrap().is_none());
-        assert!(store.subtitle_upload_get("u2", "es", 70523, 1, 3).await.unwrap().is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "es", 70523, 1, 4)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "es", 70523, 2, 3)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u1", "ja", 70523, 1, 3)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .subtitle_upload_get("u2", "es", 70523, 1, 3)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -4431,12 +5377,18 @@ mod tests {
             model: None,
         };
         store.api_key_put("u1", row).await.unwrap();
-        store.api_key_mark_exhausted("u1", "k1", 99_000).await.unwrap();
+        store
+            .api_key_mark_exhausted("u1", "k1", 99_000)
+            .await
+            .unwrap();
         let keys = store.api_keys("u1", Some("opensubtitles")).await.unwrap();
         assert_eq!(keys[0].exhausted_until_ms, 99_000);
         // Another user cannot poison the row.
         store.api_key_mark_exhausted("u2", "k1", 5).await.unwrap();
-        assert_eq!(store.api_keys("u1", None).await.unwrap()[0].exhausted_until_ms, 99_000);
+        assert_eq!(
+            store.api_keys("u1", None).await.unwrap()[0].exhausted_until_ms,
+            99_000
+        );
     }
 
     #[tokio::test]
@@ -4461,7 +5413,10 @@ mod tests {
         };
 
         let batch = EventBatch {
-            sessions: vec![mk("s1", base, "es"), mk("s2", base + 3_600_000, "ja")],
+            sessions: vec![
+                mk("s1", base, "es"),
+                mk("s2", base + 3_600_000, "ja"),
+            ],
             ..Default::default()
         };
         let res = store.ingest("u1", batch.clone()).await.unwrap();
@@ -4471,21 +5426,37 @@ mod tests {
         // double-insert would inflate every downstream stat.
         assert_eq!(store.ingest("u1", batch).await.unwrap().stored, 0);
 
-        let all = store.sessions("u1", None, base - 1, base + 10_000_000).await.unwrap();
+        let all = store
+            .sessions("u1", None, base - 1, base + 10_000_000)
+            .await
+            .unwrap();
         assert_eq!(all.len(), 2);
-        assert!(all[0].started_at_ms <= all[1].started_at_ms, "ordered by start");
+        assert!(
+            all[0].started_at_ms <= all[1].started_at_ms,
+            "ordered by start"
+        );
 
         // Language filter and the half-open window.
-        let es = store.sessions("u1", Some("es"), base - 1, base + 10_000_000).await.unwrap();
+        let es = store
+            .sessions("u1", Some("es"), base - 1, base + 10_000_000)
+            .await
+            .unwrap();
         assert_eq!(es.len(), 1);
         assert_eq!(es[0].id, "s1");
 
-        let excl = store.sessions("u1", None, base, base + 3_600_000).await.unwrap();
+        let excl = store
+            .sessions("u1", None, base, base + 3_600_000)
+            .await
+            .unwrap();
         assert_eq!(excl.len(), 1, "to_ms is exclusive, from_ms inclusive");
         assert_eq!(excl[0].id, "s1");
 
         // Another user sees none of it.
-        assert!(store.sessions("u2", None, 0, i64::MAX).await.unwrap().is_empty());
+        assert!(store
+            .sessions("u2", None, 0, i64::MAX)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     /// SV-49: the store-side filter behind the gap-bridging read. One rule
@@ -4498,19 +5469,21 @@ mod tests {
 
         let store = InMemoryStore::default();
         let base = 1_700_000_000_000i64;
-        let mk = |id: &str, kind: ActivityKind, source: Option<&str>| EngagementSession {
-            id: id.into(),
-            kind,
-            lang: "es".into(),
-            source: source.map(String::from),
-            engaged_ms: 60_000,
-            started_at_ms: base,
-            ended_at_ms: base + 60_000,
-            tz_offset_min: 0,
-            speaking_ms: None,
-            spoken_token_count: None,
-            gloss_mode: None,
-            created_at_ms: base,
+        let mk = |id: &str, kind: ActivityKind, source: Option<&str>| {
+            EngagementSession {
+                id: id.into(),
+                kind,
+                lang: "es".into(),
+                source: source.map(String::from),
+                engaged_ms: 60_000,
+                started_at_ms: base,
+                ended_at_ms: base + 60_000,
+                tz_offset_min: 0,
+                speaking_ms: None,
+                spoken_token_count: None,
+                gloss_mode: None,
+                created_at_ms: base,
+            }
         };
         let batch = EventBatch {
             sessions: vec![
@@ -4535,19 +5508,39 @@ mod tests {
 
         let bundles = vec!["com.rosettastone".to_string()];
         let got = store
-            .deliberate_ambient_sessions("u1", Some("es"), base - 1, base + 3_600_000, &bundles)
+            .deliberate_ambient_sessions(
+                "u1",
+                Some("es"),
+                base - 1,
+                base + 3_600_000,
+                &bundles,
+            )
             .await
             .unwrap();
         let mut ids: Vec<&str> = got.iter().map(|s| s.id.as_str()).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["cased", "hit", "wrapped"], "exactly the named app's ambient rows");
+        assert_eq!(
+            ids,
+            ["cased", "hit", "wrapped"],
+            "exactly the named app's ambient rows"
+        );
 
         // The counter models the wire: only the rows RETURNED are charged.
-        assert_eq!(store.session_rows_served(), 3, "unreturned rows must not be charged");
+        assert_eq!(
+            store.session_rows_served(),
+            3,
+            "unreturned rows must not be charged"
+        );
 
         // No named apps, no rows — the un-named path never pays at all.
         let none = store
-            .deliberate_ambient_sessions("u1", Some("es"), base - 1, base + 3_600_000, &[])
+            .deliberate_ambient_sessions(
+                "u1",
+                Some("es"),
+                base - 1,
+                base + 3_600_000,
+                &[],
+            )
             .await
             .unwrap();
         assert!(none.is_empty());
@@ -4573,21 +5566,34 @@ mod tests {
             created_at_ms: 1_700_000_000_000,
         };
         let res = store
-            .ingest("u1", EventBatch { sessions: vec![junk], ..Default::default() })
+            .ingest(
+                "u1",
+                EventBatch {
+                    sessions: vec![junk],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 
         // Counted, so the daemon acks and drops it from the outbox — refusing
         // it would wedge that client's queue forever.
         assert_eq!(res.stored, 1);
-        assert!(store.sessions("u1", None, 0, i64::MAX).await.unwrap().is_empty());
+        assert!(store
+            .sessions("u1", None, 0, i64::MAX)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
     async fn ingest_is_idempotent_and_assigns_monotonic_seq() {
         let store = InMemoryStore::default();
         let e = TokenEncounter::new("ja", "黙秘", None);
-        let batch = EventBatch { encounters: vec![e.clone()], ..Default::default() };
+        let batch = EventBatch {
+            encounters: vec![e.clone()],
+            ..Default::default()
+        };
 
         let r1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(r1.stored, 1);
@@ -4630,13 +5636,25 @@ mod tests {
     async fn review_stream_ingests_dedups_and_serves_per_user() {
         use savi_core::review::{Direction, ReviewEvent};
         let store = InMemoryStore::default();
-        let r = ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3);
-        let batch = EventBatch { reviews: vec![r.clone()], ..Default::default() };
+        let r = ReviewEvent::new(
+            "es",
+            "llevar",
+            "to carry",
+            Direction::Comprehension,
+            3,
+        );
+        let batch = EventBatch {
+            reviews: vec![r.clone()],
+            ..Default::default()
+        };
 
         let p1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(p1.stored, 1);
         let p2 = store.ingest("u1", batch).await.unwrap();
-        assert_eq!(p2.stored, 0, "review ingest is idempotent on the client UUID");
+        assert_eq!(
+            p2.stored, 0,
+            "review ingest is idempotent on the client UUID"
+        );
 
         let (_encs, _acts, revs) = store.streams("u1", "es").await.unwrap();
         assert_eq!(revs.len(), 1);
@@ -4648,7 +5666,13 @@ mod tests {
     // ── Settings decomposition (SV-16) ───────────────────────────────────────
 
     fn leaf(key: &str, value: &str, ty: &str, v: i64, ts: i64) -> Leaf {
-        Leaf { key: key.into(), value: value.into(), value_type: ty.into(), version: v, updated_at_ms: ts }
+        Leaf {
+            key: key.into(),
+            value: value.into(),
+            value_type: ty.into(),
+            version: v,
+            updated_at_ms: ts,
+        }
     }
 
     #[test]
@@ -4659,9 +5683,15 @@ mod tests {
         assert!(keys.contains(&"audioSync.enabled"));
         assert!(keys.contains(&"audioSync.vaultPath"));
         assert!(keys.contains(&"audioSync.vaultFolderId"));
-        let stored: Vec<Leaf> =
-            leaves.iter().map(|(k, val, t)| leaf(k, val, t, 1, 1)).collect();
-        assert_eq!(reassemble("audioSync", &stored), v, "leaves reassemble to the original object");
+        let stored: Vec<Leaf> = leaves
+            .iter()
+            .map(|(k, val, t)| leaf(k, val, t, 1, 1))
+            .collect();
+        assert_eq!(
+            reassemble("audioSync", &stored),
+            v,
+            "leaves reassemble to the original object"
+        );
     }
 
     #[test]
@@ -4669,8 +5699,17 @@ mod tests {
         let v = serde_json::json!("hello");
         let leaves = flatten("greeting", &v).unwrap();
         assert_eq!(leaves.len(), 1);
-        assert_eq!(leaves[0].0, "greeting", "a scalar keys exactly the top key");
-        assert_eq!(reassemble("greeting", &[leaf("greeting", "hello", "string", 1, 1)]), v);
+        assert_eq!(
+            leaves[0].0, "greeting",
+            "a scalar keys exactly the top key"
+        );
+        assert_eq!(
+            reassemble(
+                "greeting",
+                &[leaf("greeting", "hello", "string", 1, 1)]
+            ),
+            v
+        );
     }
 
     #[test]
@@ -4691,7 +5730,10 @@ mod tests {
     async fn in_memory_settings_decompose_and_reassemble() {
         let store = InMemoryStore::default();
         let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
-        let row = store.put_setting("u1", "audioSync", v.clone(), 100).await.unwrap();
+        let row = store
+            .put_setting("u1", "audioSync", v.clone(), 100)
+            .await
+            .unwrap();
         assert_eq!(row.value, v);
         assert_eq!(row.version, 1);
         assert_eq!(row.updated_at_ms, 100);
@@ -4701,15 +5743,29 @@ mod tests {
 
         // A later write that drops a field removes that leaf; version bumps.
         let v2 = serde_json::json!({ "enabled": false });
-        let row2 = store.put_setting("u1", "audioSync", v2.clone(), 200).await.unwrap();
+        let row2 = store
+            .put_setting("u1", "audioSync", v2.clone(), 200)
+            .await
+            .unwrap();
         assert_eq!(row2.value, v2);
         assert_eq!(row2.version, 2);
         assert_eq!(store.settings("u1").await.unwrap()["audioSync"].value, v2);
 
         // A stale write is rejected atomically (returns the winner, no bump).
-        let stale = store.put_setting("u1", "audioSync", serde_json::json!({ "enabled": true }), 150).await.unwrap();
+        let stale = store
+            .put_setting(
+                "u1",
+                "audioSync",
+                serde_json::json!({ "enabled": true }),
+                150,
+            )
+            .await
+            .unwrap();
         assert_eq!(stale.value, v2, "stale write must not apply");
-        assert_eq!(stale.version, 2, "rejected write must not bump the version");
+        assert_eq!(
+            stale.version, 2,
+            "rejected write must not bump the version"
+        );
     }
 }
 
@@ -4717,7 +5773,8 @@ mod tests {
 mod rollup_tests {
     use super::*;
     use savi_core::engagement::{
-        bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, DEFAULT_BUCKET_MS,
+        bucket_over, speech_over, top_sources_over, totals_over, ActivityKind,
+        DEFAULT_BUCKET_MS,
     };
 
     const T0: i64 = 1_753_189_200_000; // a 15-minute bucket boundary in UTC
@@ -4729,7 +5786,12 @@ mod rollup_tests {
         engaged_ms: i64,
         speech: Option<(i64, i64)>,
     ) -> EngagementSession {
-        let mut s = EngagementSession::new(kind, "es", engaged_ms, Some(source.to_string()));
+        let mut s = EngagementSession::new(
+            kind,
+            "es",
+            engaged_ms,
+            Some(source.to_string()),
+        );
         s.started_at_ms = T0 + at;
         s.ended_at_ms = s.started_at_ms + engaged_ms;
         if let Some((ms, tokens)) = speech {
@@ -4744,11 +5806,41 @@ mod rollup_tests {
     /// apart.
     fn history() -> Vec<EngagementSession> {
         vec![
-            session(ActivityKind::Watch, "watch:ep1", 0, 60_000, Some((30_000, 90))),
-            session(ActivityKind::Watch, "watch:ep1", 60_000, 45_000, Some((20_000, 60))),
-            session(ActivityKind::Ambient, "ambient:com.spotify", 120_000, 30_000, None),
-            session(ActivityKind::Watch, "watch:ep2", 180_000, 15_000, Some((5_000, 10))),
-            session(ActivityKind::Relisten, "relisten:ep1", 30 * 60_000, 90_000, None),
+            session(
+                ActivityKind::Watch,
+                "watch:ep1",
+                0,
+                60_000,
+                Some((30_000, 90)),
+            ),
+            session(
+                ActivityKind::Watch,
+                "watch:ep1",
+                60_000,
+                45_000,
+                Some((20_000, 60)),
+            ),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.spotify",
+                120_000,
+                30_000,
+                None,
+            ),
+            session(
+                ActivityKind::Watch,
+                "watch:ep2",
+                180_000,
+                15_000,
+                Some((5_000, 10)),
+            ),
+            session(
+                ActivityKind::Relisten,
+                "relisten:ep1",
+                30 * 60_000,
+                90_000,
+                None,
+            ),
         ]
     }
 
@@ -4760,8 +5852,14 @@ mod rollup_tests {
         let raw = history();
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
-        assert!(rolled.len() < raw.len(), "the grouping must actually collapse rows");
-        assert_eq!(bucket_over(&raw, DEFAULT_BUCKET_MS), bucket_over(&rolled, DEFAULT_BUCKET_MS));
+        assert!(
+            rolled.len() < raw.len(),
+            "the grouping must actually collapse rows"
+        );
+        assert_eq!(
+            bucket_over(&raw, DEFAULT_BUCKET_MS),
+            bucket_over(&rolled, DEFAULT_BUCKET_MS)
+        );
         assert_eq!(totals_over(&raw), totals_over(&rolled));
         assert_eq!(speech_over(&raw), speech_over(&rolled));
         assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
@@ -4774,12 +5872,28 @@ mod rollup_tests {
     #[test]
     fn two_apps_in_one_bucket_stay_separable() {
         let raw = vec![
-            session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None),
-            session(ActivityKind::Ambient, "ambient:com.anki", 60_000, 30_000, None),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.spotify",
+                0,
+                60_000,
+                None,
+            ),
+            session(
+                ActivityKind::Ambient,
+                "ambient:com.anki",
+                60_000,
+                30_000,
+                None,
+            ),
         ];
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
-        assert_eq!(rolled.len(), 2, "same bucket + same kind, different app: must not merge");
+        assert_eq!(
+            rolled.len(),
+            2,
+            "same bucket + same kind, different app: must not merge"
+        );
         assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
     }
 
@@ -4788,7 +5902,13 @@ mod rollup_tests {
     /// data", never as 0 WPM.
     #[test]
     fn a_group_with_no_speech_data_reports_none_not_zero() {
-        let raw = vec![session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None)];
+        let raw = vec![session(
+            ActivityKind::Ambient,
+            "ambient:com.spotify",
+            0,
+            60_000,
+            None,
+        )];
         let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
 
         assert_eq!(rolled[0].speaking_ms, None);
@@ -4805,7 +5925,8 @@ mod rollup_tests {
     #[test]
     fn a_pre_epoch_instant_floors_like_savi_core() {
         let before_epoch = -DEFAULT_BUCKET_MS / 2; // inside the last bucket of 1969
-        let mut s = EngagementSession::new(ActivityKind::Ambient, "es", 1_000, None);
+        let mut s =
+            EngagementSession::new(ActivityKind::Ambient, "es", 1_000, None);
         s.started_at_ms = before_epoch;
         s.ended_at_ms = before_epoch + 1_000;
 
@@ -4816,7 +5937,10 @@ mod rollup_tests {
             before_epoch.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS,
             "must floor: truncation toward zero would land it in the 1970 bucket"
         );
-        assert!(rolled[0].started_at_ms < 0, "a pre-1970 instant stays pre-1970");
+        assert!(
+            rolled[0].started_at_ms < 0,
+            "a pre-1970 instant stays pre-1970"
+        );
     }
 
     /// Fields that do not aggregate must be cleared, not inherited from
@@ -4826,13 +5950,17 @@ mod rollup_tests {
     fn non_aggregatable_fields_are_cleared_not_inherited() {
         let mut a = session(ActivityKind::Watch, "watch:ep1", 0, 60_000, None);
         a.tz_offset_min = -180;
-        let mut b = session(ActivityKind::Watch, "watch:ep1", 1_000, 60_000, None);
+        let mut b =
+            session(ActivityKind::Watch, "watch:ep1", 1_000, 60_000, None);
         b.tz_offset_min = 540;
 
         let rolled = roll_up_sessions(&[a, b], DEFAULT_BUCKET_MS);
 
         assert_eq!(rolled.len(), 1);
-        assert_eq!(rolled[0].tz_offset_min, 0, "no member's timezone may be presented as the group's");
+        assert_eq!(
+            rolled[0].tz_offset_min, 0,
+            "no member's timezone may be presented as the group's"
+        );
     }
 
     /// Grouping is per bucket width, so a coarser read collapses further while
@@ -4842,7 +5970,12 @@ mod rollup_tests {
         let raw = history();
         let hourly = roll_up_sessions(&raw, 3_600_000);
 
-        assert_eq!(bucket_over(&raw, 3_600_000), bucket_over(&hourly, 3_600_000));
-        assert!(hourly.len() <= roll_up_sessions(&raw, DEFAULT_BUCKET_MS).len());
+        assert_eq!(
+            bucket_over(&raw, 3_600_000),
+            bucket_over(&hourly, 3_600_000)
+        );
+        assert!(
+            hourly.len() <= roll_up_sessions(&raw, DEFAULT_BUCKET_MS).len()
+        );
     }
 }

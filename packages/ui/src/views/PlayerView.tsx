@@ -1,6 +1,11 @@
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { episodeRangeFetcher, primeServiceWorkerToken, resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import {
+  episodeRangeFetcher,
+  primeServiceWorkerToken,
+  resolveAudioUrl,
+  resolveSidecar,
+} from "../lib/audioSource";
 import { StreamingAudio } from "../lib/streamingAudio";
 import { recoveryPositionMs, shouldAutoRecover } from "../lib/audioRecovery";
 import { trackAnalyticsEvent } from "../lib/analytics";
@@ -8,7 +13,12 @@ import { episodeKey, type LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { fault, toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
-import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
+import {
+  daemonApi as api,
+  drainSoon,
+  positions,
+  queue,
+} from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
@@ -27,7 +37,11 @@ import {
   type StoredPosition,
 } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
-import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import {
+  findActiveLineIndex,
+  nextLineStart,
+  prevLineStart,
+} from "../lib/sidecarSync";
 import type {
   AnnotatedToken,
   DictEntry,
@@ -71,9 +85,14 @@ interface Props {
   onTakes?(): void;
 }
 
-export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+export default function PlayerView({
+  episode,
+  onBack,
+  onSynthesis,
+  onTakes,
+}: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
-  const targetLemmas = new Set(targetWords.map(word => word.lemma));
+  const targetLemmas = new Set(targetWords.map((word) => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
@@ -87,11 +106,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const currentMsRef = useRef(0);
   currentMsRef.current = currentMs;
   const [durationMs, setDurationMs] = useState(episode.durationMs);
-  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
+  const [flagged, setFlagged] = useState<ReadonlySet<number>>(
+    new Set<number>(),
+  );
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
-  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
-  const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
-  const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
+  const [annotated, setAnnotated] = useState<
+    ReadonlyMap<number, AnnotatedToken[]>
+  >(new Map());
+  const [furigana, setFurigana] = useState(() =>
+    storedBool(FURIGANA_KEY, true),
+  );
+  const [wordColor, setWordColor] = useState(() =>
+    storedBool(WORD_COLOR_KEY, true),
+  );
   // Tap-to-define popup: the looked-up term + its dictionary entries.
   const [definition, setDefinition] = useState<{
     term: string;
@@ -196,7 +223,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // A refresh read (back on a paused player) in flight: where playback was
   // when it started and the decided time an answer must beat. Saves stay
   // provisional until it decides, exactly as for the first read.
-  const refreshRef = useRef<{ anchorMs: number; baseUpdatedAtMs: number; seeks: number } | null>(null);
+  const refreshRef = useRef<{
+    anchorMs: number;
+    baseUpdatedAtMs: number;
+    seeks: number;
+  } | null>(null);
   // Has the position changed since the last flush? Set while playing and on
   // seeks, CLEARED by every flush — otherwise each hide/pagehide/freeze would
   // re-save a paused position with a fresh clock and beat a newer one from
@@ -208,7 +239,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // `atMs` is when it was observed: a flush long after (an errored player
   // hidden minutes later) is stamped with THAT, so it can't outrank a newer
   // position another device saved in between.
-  const lastGoodRef = useRef<{ posMs: number; durMs: number; atMs: number } | null>(null);
+  const lastGoodRef = useRef<{
+    posMs: number;
+    durMs: number;
+    atMs: number;
+  } | null>(null);
   // Media position at the previous sample — `dirtyRef` is set only when the
   // position actually MOVED. A stalled-but-unpaused element (offline,
   // buffering, an iOS audio interruption) must not keep re-saving one frozen
@@ -278,7 +313,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (!stream) return;
     const gen = sourceGenRef.current;
     const el = audioRef.current;
-    const at = el ? recoveryPositionMs(el.currentTime * 1000, lastGoodRef.current?.posMs ?? currentMsRef.current) : null;
+    const at = el
+      ? recoveryPositionMs(
+          el.currentTime * 1000,
+          lastGoodRef.current?.posMs ?? currentMsRef.current,
+        )
+      : null;
     stream.destroy();
     streamRef.current = null;
     if (at !== null && restoredRef.current) {
@@ -300,7 +340,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setAudioSrc(resolved.url);
       })
       .catch((e: unknown) =>
-        setAudioError(toSaviError(e, { component: "ui.playerView", code: "audio_unloadable" })),
+        setAudioError(
+          toSaviError(e, {
+            component: "ui.playerView",
+            code: "audio_unloadable",
+          }),
+        ),
       );
   };
 
@@ -343,7 +388,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     })().catch((e: unknown) => {
       // An AUDIO failure, not a transcript one — so Retry knows to start the
       // audio over rather than reload the sidecar.
-      if (!cancelled) setAudioError(toSaviError(e, { component: "ui.playerView", code: "audio_unloadable" }));
+      if (!cancelled)
+        setAudioError(
+          toSaviError(e, {
+            component: "ui.playerView",
+            code: "audio_unloadable",
+          }),
+        );
     });
     return () => {
       cancelled = true;
@@ -354,7 +405,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       fallbackRevokeRef.current?.();
       fallbackRevokeRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc reads refs + episode
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc
+    // reads refs + episode
   }, [episode, audioUrlNonce]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
@@ -395,7 +447,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setSidecar(s);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(toSaviError(e, { component: "ui.playerView", code: "save_failed" }));
+        if (!cancelled)
+          setError(
+            toSaviError(e, { component: "ui.playerView", code: "save_failed" }),
+          );
       });
     return () => {
       cancelled = true;
@@ -407,11 +462,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
-    if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") {
+    if (
+      !("mediaSession" in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== "function"
+    ) {
       return;
     }
     const audio = audioRef.current;
-    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0)
+      return;
     try {
       navigator.mediaSession.setPositionState({
         duration: audio.duration,
@@ -430,7 +489,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // element confirms the target (reports near it), the bar shows the target;
   // if playback instead runs on steadily from somewhere else (a refused
   // seek), the bar goes back to the truth.
-  const seekShowRef = useRef<{ ms: number; farFromMs: number | null } | null>(null);
+  const seekShowRef = useRef<{ ms: number; farFromMs: number | null } | null>(
+    null,
+  );
   const showSeekTarget = (ms: number): void => {
     seekShowRef.current = { ms, farFromMs: null };
   };
@@ -462,10 +523,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     showSeekTarget(toMs);
     const rate = audio.playbackRate || 1;
     engagement.sample();
-    trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
+    trackerRef.current?.tick(audio.currentTime * 1000, {
+      wallMs: Date.now(),
+      rate,
+    });
     audio.currentTime = toMs / 1000;
     engagement.sample();
-    trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
+    trackerRef.current?.tick(audio.currentTime * 1000, {
+      wallMs: Date.now(),
+      rate,
+    });
   };
 
   // Is the element's position the LISTENER's? Not before metadata (it reads
@@ -474,13 +541,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Saving any of those would stamp 0 ("finished") with a fresh clock over
   // the real position, on every device.
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
-    restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
+    restoredRef.current &&
+    audio.readyState >= 1 /* HAVE_METADATA */ &&
+    pendingSeekRef.current === null &&
+    !audio.error;
 
   // Where playback logically is, for the follow decisions: a held automatic
   // restore is where the open put the listener, even while the element —
   // which may know only the first fragments yet — still reads 0.
   const logicalMs = (audio: HTMLAudioElement): number =>
-    heldRestoreRef.current && pendingSeekRef.current !== null ? pendingSeekRef.current : audio.currentTime * 1000;
+    heldRestoreRef.current && pendingSeekRef.current !== null
+      ? pendingSeekRef.current
+      : audio.currentTime * 1000;
 
   // The episode's length as the library knows it. A fragmented MP4 without an
   // up-front index (everything before 0.76.6, until migrated) reveals its
@@ -493,8 +565,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // only its first fragments — so a drag can go anywhere from the start.
   const shownDurationMs = Math.max(durationMs, knownDurationMs);
   const elementDurationMs = (audio: HTMLAudioElement): number =>
-    Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 0;
-  const lengthMs = (audio: HTMLAudioElement): number => Math.max(elementDurationMs(audio), knownDurationMs);
+    Number.isFinite(audio.duration) && audio.duration > 0
+      ? audio.duration * 1000
+      : 0;
+  const lengthMs = (audio: HTMLAudioElement): number =>
+    Math.max(elementDurationMs(audio), knownDurationMs);
   const reachable = (audio: HTMLAudioElement, ms: number): boolean =>
     audio.readyState >= 1 && ms <= elementDurationMs(audio);
 
@@ -509,13 +584,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // when a stream gets its init segment; consuming the hold here left
     // onLoadedMetadata thinking nothing was held, and it restored the saved
     // spot over the listener's seek.
-    if (held === null || !restoredRef.current || audio.readyState < 1 || recoveringRef.current) return;
+    if (
+      held === null ||
+      !restoredRef.current ||
+      audio.readyState < 1 ||
+      recoveringRef.current
+    )
+      return;
     // Where it seeks to — not read back from the element, which on some
     // engines still reports the old position until the target's audio lands.
     let at: number;
     if (!reachable(audio, held)) {
       const b = audio.buffered;
-      const fullyRead = b.length > 0 && b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;
+      const fullyRead =
+        b.length > 0 &&
+        b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;
       if (!fullyRead) return;
       pendingSeekRef.current = null;
       if (held < elementDurationMs(audio) - END_GUARD_MS) {
@@ -528,7 +611,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       at = held;
     }
     lastSampleMsRef.current = at;
-    lastGoodRef.current = { posMs: at, durMs: lengthMs(audio), atMs: movedAtRef.current || Date.now() };
+    lastGoodRef.current = {
+      posMs: at,
+      durMs: lengthMs(audio),
+      atMs: movedAtRef.current || Date.now(),
+    };
     setCurrentMs(at);
     setActiveIndex(findActiveLineIndex(linesRef.current, at));
     updatePositionState();
@@ -539,10 +626,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // be measured against. Null once decided.
   const undecided = (): Provisional | null => {
     if (!cloudAppliedRef.current && !userSeekedRef.current) {
-      return { anchorMs: restoreAnchorRef.current, baseUpdatedAtMs: decidedUpdatedAtMs(localAtOpenRef.current) };
+      return {
+        anchorMs: restoreAnchorRef.current,
+        baseUpdatedAtMs: decidedUpdatedAtMs(localAtOpenRef.current),
+      };
     }
     const r = refreshRef.current;
-    if (r && seekCountRef.current === r.seeks) return { anchorMs: r.anchorMs, baseUpdatedAtMs: r.baseUpdatedAtMs };
+    if (r && seekCountRef.current === r.seeks)
+      return { anchorMs: r.anchorMs, baseUpdatedAtMs: r.baseUpdatedAtMs };
     return null;
   };
 
@@ -553,9 +644,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // follow; kept as a plain local row it would win the same race on the next
   // open. Returns whether the write went to the cloud too, i.e. whether the
   // caller may clear `dirtyRef`.
-  const savePosition = (posMs: number, durMs: number, opts: SaveOptions): boolean => {
+  const savePosition = (
+    posMs: number,
+    durMs: number,
+    opts: SaveOptions,
+  ): boolean => {
     const provisional = undecided();
-    positions.save(posKey, posMs, durMs, { ...opts, ...(provisional ? { provisional } : {}) });
+    positions.save(posKey, posMs, durMs, {
+      ...opts,
+      ...(provisional ? { provisional } : {}),
+    });
     return provisional === null;
   };
 
@@ -565,13 +663,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const flushHeldBack = (): void => {
     const good = lastGoodRef.current;
     if (dirtyRef.current && good) {
-      positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
+      positions.save(posKey, good.posMs, good.durMs, {
+        flush: true,
+        observedAtMs: good.atMs,
+      });
       dirtyRef.current = false;
       return;
     }
     const cur = positions.loadLocal(posKey, episode.id);
     if (cur?.provisional) {
-      positions.save(posKey, cur.positionMs, cur.durationMs, { flush: true, observedAtMs: cur.updatedAtMs });
+      positions.save(posKey, cur.positionMs, cur.durationMs, {
+        flush: true,
+        observedAtMs: cur.updatedAtMs,
+      });
     }
   };
 
@@ -586,7 +690,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // Engaged time (SV-21). Sampled here as well as on the clock's own
     // interval: backgrounded audio is the whole point of `relisten`, and iOS
     // Safari can freeze a hidden tab's timers while the media pipeline keeps
-    // firing. Extra ticks are free — credit comes from the delta, not the count.
+    // firing. Extra ticks are free — credit comes from the delta, not the
+    // count.
     engagement.sample();
     const tMs = audio.currentTime * 1000;
     // Play-time condensation: jump long non-dialogue stretches when the
@@ -626,16 +731,32 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // listening, and counting it stamped a stale spot "now" over a newer
       // one from the other device. Backward USER seeks set dirty themselves
       // (`seekToMs`).
-      if (!audio.paused && !audio.ended && prevMs !== null && tMs - prevMs >= 50 && positionIsListeners(audio)) {
+      if (
+        !audio.paused &&
+        !audio.ended &&
+        prevMs !== null &&
+        tMs - prevMs >= 50 &&
+        positionIsListeners(audio)
+      ) {
         dirtyRef.current = true;
         movedAtRef.current = now;
       }
       if (positionIsListeners(audio)) {
-        lastGoodRef.current = { posMs: tMs, durMs: audio.duration * 1000, atMs: movedAtRef.current || now };
-        if (dirtyRef.current && now - lastSaveRef.current > 5000 && lastSavedPosRef.current !== tMs) {
+        lastGoodRef.current = {
+          posMs: tMs,
+          durMs: audio.duration * 1000,
+          atMs: movedAtRef.current || now,
+        };
+        if (
+          dirtyRef.current &&
+          now - lastSaveRef.current > 5000 &&
+          lastSavedPosRef.current !== tMs
+        ) {
           lastSaveRef.current = now;
           lastSavedPosRef.current = tMs;
-          savePosition(tMs, audio.duration * 1000, { observedAtMs: movedAtRef.current || now });
+          savePosition(tMs, audio.duration * 1000, {
+            observedAtMs: movedAtRef.current || now,
+          });
         }
       }
     }
@@ -687,7 +808,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     api
       .getAnnotated(episode.id)
       .then((r) => {
-        if (!cancelled) setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
+        if (!cancelled)
+          setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
       })
       .catch(() => {
         if (!cancelled) setAnnotated(new Map());
@@ -730,10 +852,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // position known to be the listener's.
       const at =
         audio && !audio.ended && positionIsListeners(audio)
-          ? { posMs: audio.currentTime * 1000, durMs: audio.duration * 1000, atMs: movedAtRef.current || Date.now() }
+          ? {
+              posMs: audio.currentTime * 1000,
+              durMs: audio.duration * 1000,
+              atMs: movedAtRef.current || Date.now(),
+            }
           : lastGoodRef.current;
       if (!at) return;
-      if (savePosition(at.posMs, at.durMs, { flush: true, keepalive, observedAtMs: at.atMs })) {
+      if (
+        savePosition(at.posMs, at.durMs, {
+          flush: true,
+          keepalive,
+          observedAtMs: at.atMs,
+        })
+      ) {
         dirtyRef.current = false;
       }
     };
@@ -751,7 +883,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       document.removeEventListener("freeze", onLeave);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable store
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable
+    // store
   }, [posKey]);
 
   // ── Cross-device resume ────────────────────────────────────────────────
@@ -764,8 +897,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // Not over a held seek of the listener's or a recovery's; a held
       // automatic restore (an older resume point waiting for the element to
       // learn more of the file) is exactly what a newer answer replaces.
-      if (!audio || audio.readyState < 1 || (pendingSeekRef.current !== null && !heldRestoreRef.current)) return false;
-      const target = resumePositionMs(saved?.positionMs ?? null, lengthMs(audio));
+      if (
+        !audio ||
+        audio.readyState < 1 ||
+        (pendingSeekRef.current !== null && !heldRestoreRef.current)
+      )
+        return false;
+      const target = resumePositionMs(
+        saved?.positionMs ?? null,
+        lengthMs(audio),
+      );
       if (Math.abs(target - logicalMs(audio)) < 1000) return false;
       // Following the other device is not listening here — re-anchor. Past
       // what the element knows yet: held, applied when it gets there.
@@ -779,7 +920,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       }
       restoreAnchorRef.current = target;
       lastSampleMsRef.current = target;
-      lastGoodRef.current = { posMs: target, durMs: lengthMs(audio), atMs: saved?.updatedAtMs ?? Date.now() };
+      lastGoodRef.current = {
+        posMs: target,
+        durMs: lengthMs(audio),
+        atMs: saved?.updatedAtMs ?? Date.now(),
+      };
       // The stored row must match the screen: a reopen here resumes at the
       // followed spot, not at whatever this device saved before following.
       // Local only, stamped with the followed row's own time — the cloud
@@ -802,7 +947,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // playhead when the cloud knows a NEWER spot and the listener hasn't
   // started using the player yet.
   const applyCloudOnce = useCallback(() => {
-    if (!cloudSettledRef.current || cloudAppliedRef.current || !restoredRef.current) return;
+    if (
+      !cloudSettledRef.current ||
+      cloudAppliedRef.current ||
+      !restoredRef.current
+    )
+      return;
     const cloud = cloudRef.current;
     if (userSeekedRef.current) {
       cloudAppliedRef.current = true; // their choice stands
@@ -822,7 +972,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       restoreAnchorRef.current,
     );
     if (!(follow && seekToStored(cloud))) flushHeldBack();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack reads refs + posKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack
+    // reads refs + posKey
   }, [seekToStored]);
 
   // Back on a PAUSED player (phone in the pocket, desktop tab left open): the
@@ -839,10 +990,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   useEffect(() => () => refreshCancelRef.current?.(), []);
   const refreshFromCloud = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !audio.paused || dirtyRef.current || !restoredRef.current || refreshRef.current) return;
+    if (
+      !audio ||
+      !audio.paused ||
+      dirtyRef.current ||
+      !restoredRef.current ||
+      refreshRef.current
+    )
+      return;
     const pending = {
       anchorMs: logicalMs(audio),
-      baseUpdatedAtMs: decidedUpdatedAtMs(positions.loadLocal(posKey, episode.id)),
+      baseUpdatedAtMs: decidedUpdatedAtMs(
+        positions.loadLocal(posKey, episode.id),
+      ),
       seeks: seekCountRef.current,
     };
     refreshRef.current = pending;
@@ -853,10 +1013,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       const seeked = seekCountRef.current !== pending.seeks;
       refreshRef.current = null;
       if (!mountedRef.current || !a) return;
-      const follow = !seeked && followsCloud(cloud, pending.baseUpdatedAtMs, logicalMs(a), pending.anchorMs);
+      const follow =
+        !seeked &&
+        followsCloud(
+          cloud,
+          pending.baseUpdatedAtMs,
+          logicalMs(a),
+          pending.anchorMs,
+        );
       if (!(follow && seekToStored(cloud))) flushHeldBack();
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack + logicalMs read refs + posKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack +
+    // logicalMs read refs + posKey
   }, [posKey, episode.id, seekToStored]);
 
   useEffect(() => {
@@ -903,10 +1071,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     window.addEventListener("pointerup", commitScrub);
     window.addEventListener("pointercancel", commitScrub);
   };
-  useEffect(() => () => {
-    window.removeEventListener("pointerup", commitScrub);
-    window.removeEventListener("pointercancel", commitScrub);
-  }, [commitScrub]);
+  useEffect(
+    () => () => {
+      window.removeEventListener("pointerup", commitScrub);
+      window.removeEventListener("pointercancel", commitScrub);
+    },
+    [commitScrub],
+  );
 
   const seekToMs = useCallback(
     (ms: number) => {
@@ -935,16 +1106,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         heldRestoreRef.current = false;
       }
     },
-    [updatePositionState]
+    [updatePositionState],
   );
 
   const goPrev = useCallback(() => {
-    const t = prevLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    const t = prevLineStart(
+      linesRef.current,
+      (audioRef.current?.currentTime ?? 0) * 1000,
+    );
     if (t !== null) seekToMs(t);
   }, [seekToMs]);
 
   const goNext = useCallback(() => {
-    const t = nextLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    const t = nextLineStart(
+      linesRef.current,
+      (audioRef.current?.currentTime ?? 0) * 1000,
+    );
     if (t !== null) seekToMs(t);
   }, [seekToMs]);
 
@@ -952,58 +1129,65 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
   // again, and resume where it was. Without this an errored element stays
   // errored and every play() rejects with NotSupportedError until remount.
-  const recoverAudio = useCallback(
-    async (andPlay: boolean) => {
-      const audio = audioRef.current;
-      if (!audio) return;
-      // One at a time: a second tap / lock-screen play / auto-retry during the
-      // await would `load()` again and abort the first `play()`.
-      if (recoveringRef.current) return;
-      recoveringRef.current = true;
-      let reloaded = false;
+  const recoverAudio = useCallback(async (andPlay: boolean) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    // One at a time: a second tap / lock-screen play / auto-retry during the
+    // await would `load()` again and abort the first `play()`.
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
+    let reloaded = false;
+    try {
+      // Where the listener was. The element reads 0 after an early failure;
+      // fall back to the last position known to be theirs, then the UI's.
+      const at = recoveryPositionMs(
+        audio.currentTime * 1000,
+        lastGoodRef.current?.posMs ?? currentMsRef.current,
+      );
+      setAudioError(null);
       try {
-        // Where the listener was. The element reads 0 after an early failure;
-        // fall back to the last position known to be theirs, then the UI's.
-        const at = recoveryPositionMs(
-          audio.currentTime * 1000,
-          lastGoodRef.current?.posMs ?? currentMsRef.current,
+        await primeServiceWorkerToken();
+      } catch {
+        // The worker can still pull a token itself; let the load decide.
+      }
+      // Left the player during the wait: a detached <audio> with a src
+      // still plays, and nothing on screen could stop it.
+      if (
+        !mountedRef.current ||
+        audioRef.current !== audio ||
+        !audio.isConnected
+      )
+        return;
+      if (at !== null) {
+        pendingSeekRef.current = at;
+        heldRestoreRef.current = false;
+        showSeekTarget(at); // the reload snaps the element to 0 meanwhile
+      }
+      // A MediaSource URL can't be reloaded: the stream starts a fresh one.
+      if (streamRef.current) streamRef.current.restart();
+      else audio.load();
+      reloaded = true;
+    } finally {
+      // Released as soon as the reload is issued — NOT after `play()`: a
+      // network error after metadata never settles the pending play
+      // promise, and a guard held across it would block every later
+      // Retry and Play for the rest of the mount.
+      recoveringRef.current = false;
+    }
+    if (reloaded && andPlay) {
+      await audio.play().catch((e: unknown) => {
+        if (audio.error) return; // onError reports it
+        // A newer load() superseding this one is not a failure to show.
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        setAudioError(
+          toSaviError(e, {
+            component: "ui.playerView",
+            code: "playback_failed",
+          }),
         );
-        setAudioError(null);
-        try {
-          await primeServiceWorkerToken();
-        } catch {
-          // The worker can still pull a token itself; let the load decide.
-        }
-        // Left the player during the wait: a detached <audio> with a src
-        // still plays, and nothing on screen could stop it.
-        if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
-        if (at !== null) {
-          pendingSeekRef.current = at;
-          heldRestoreRef.current = false;
-          showSeekTarget(at); // the reload snaps the element to 0 meanwhile
-        }
-        // A MediaSource URL can't be reloaded: the stream starts a fresh one.
-        if (streamRef.current) streamRef.current.restart();
-        else audio.load();
-        reloaded = true;
-      } finally {
-        // Released as soon as the reload is issued — NOT after `play()`: a
-        // network error after metadata never settles the pending play
-        // promise, and a guard held across it would block every later
-        // Retry and Play for the rest of the mount.
-        recoveringRef.current = false;
-      }
-      if (reloaded && andPlay) {
-        await audio.play().catch((e: unknown) => {
-          if (audio.error) return; // onError reports it
-          // A newer load() superseding this one is not a failure to show.
-          if (e instanceof DOMException && e.name === "AbortError") return;
-          setAudioError(toSaviError(e, { component: "ui.playerView", code: "playback_failed" }));
-        });
-      }
-    },
-    [],
-  );
+      });
+    }
+  }, []);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -1023,7 +1207,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         if (audio.error) return;
         // Surface the REAL failure — a DOMException name like
         // NotAllowedError (autoplay policy) points straight at the cause.
-        setAudioError(toSaviError(e, { component: "ui.playerView", code: "playback_failed" }));
+        setAudioError(
+          toSaviError(e, {
+            component: "ui.playerView",
+            code: "playback_failed",
+          }),
+        );
       });
     } else audio.pause();
   }, [recoverAudio]);
@@ -1042,7 +1231,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       next.add(line.index);
       return next;
     });
-    void queue.enqueue("flag", { episodeId: episode.id, lineId: line.index }).then(drainSoon);
+    void queue
+      .enqueue("flag", { episodeId: episode.id, lineId: line.index })
+      .then(drainSoon);
   };
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
@@ -1081,14 +1272,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       }
       void audioRef.current?.play().catch(() => {});
     });
-    navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+    navigator.mediaSession.setActionHandler("pause", () =>
+      audioRef.current?.pause(),
+    );
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
     navigator.mediaSession.setActionHandler("previoustrack", goPrev);
     navigator.mediaSession.setActionHandler("nexttrack", goNext);
     // Lock-screen scrubber: a position the OS can render, and seek gestures.
     navigator.mediaSession.setActionHandler("seekbackward", (d) => {
       const audio = audioRef.current;
-      if (audio) seekToMs(Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000));
+      if (audio)
+        seekToMs(
+          Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000),
+        );
     });
     navigator.mediaSession.setActionHandler("seekforward", (d) => {
       const audio = audioRef.current;
@@ -1107,13 +1303,23 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       navigator.mediaSession.setActionHandler("seekforward", null);
       navigator.mediaSession.setActionHandler("seekto", null);
     };
-  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState, recoverAudio]);
+  }, [
+    sidecar,
+    episode.title,
+    goPrev,
+    goNext,
+    seekToMs,
+    updatePositionState,
+    recoverAudio,
+  ]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
     if (activeIndex < 0) return;
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
-    lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    lineElsRef.current
+      .get(activeIndex)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [activeIndex]);
 
   const markUserScroll = () => {
@@ -1142,9 +1348,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
       const cls = wordColor ? wordClass(t) : undefined;
-      const surface = t.parts?.length ? t.parts.map((part, index) =>
-        <span key={index} className={part.lemma && targetLemmas.has(part.lemma) ? "tok target" : undefined}>{part.text}</span>
-      ) : t.text;
+      const surface = t.parts?.length
+        ? t.parts.map((part, index) => (
+            <span
+              key={index}
+              className={
+                part.lemma && targetLemmas.has(part.lemma)
+                  ? "tok target"
+                  : undefined
+              }
+            >
+              {part.text}
+            </span>
+          ))
+        : t.text;
       const body =
         furigana && t.reading ? (
           <ruby>
@@ -1159,7 +1376,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <button
             key={i}
             type="button"
-            className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
+            className={[
+              "tok",
+              cls,
+              targetLemmas.has(t.lemma) ? "target" : undefined,
+            ]
+              .filter(Boolean)
+              .join(" ")}
             onClick={() => define(t)}
           >
             {body}
@@ -1185,14 +1408,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         </button>
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
         {daemonBacked && episode.takeCount > 1 && onTakes && (
-          <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
+          <button
+            className="icon-btn takes-hdr"
+            aria-label="Takes — choose which capture to keep"
+            onClick={onTakes}
+          >
             <Icon name="copies" />
           </button>
         )}
         {/* Synthesis is a daemon Level-2 projection — unavailable for a
             Drive-sourced episode (no local daemon to compute it). */}
         {daemonBacked && (
-          <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
+          <button
+            className="icon-btn synthesis-btn"
+            aria-label="Synthesis report"
+            onClick={onSynthesis}
+          >
             <Icon name="book" />
           </button>
         )}
@@ -1224,22 +1455,40 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         </div>
       )}
 
-      {shownError === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
+      {shownError === null && sidecar === null && (
+        <div className="center-state">Loading transcript…</div>
+      )}
 
       {shownError === null && sidecar !== null && (
-        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
-          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
+        <main
+          className="transcript"
+          onTouchMove={markUserScroll}
+          onWheel={markUserScroll}
+        >
+          <TargetWordsPanel
+            source={`capture:${episode.captureId ?? episode.id}`}
+            title={
+              episode.show ? `${episode.show}/${episode.title}` : episode.id
+            }
+            lang={episode.lang ?? appLang}
+            playing={playing}
+            onTargets={setTargetWords}
+          />
           {annotated.size > 0 && (
             <div className="transcript-tools">
               <button
-                className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
+                className={["chip", furigana ? "on" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
                 aria-pressed={furigana}
                 onClick={() => setFurigana((v) => !v)}
               >
                 Furigana
               </button>
               <button
-                className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
+                className={["chip", wordColor ? "on" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
                 aria-pressed={wordColor}
                 onClick={() => setWordColor((v) => !v)}
               >
@@ -1247,7 +1496,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               </button>
             </div>
           )}
-          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
+          <p className="transcript-hint">
+            Tap a word for its meaning · tap the time to flag the line.
+          </p>
           {sidecar.lines.map((line, i) => (
             <div
               key={line.index}
@@ -1286,7 +1537,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <div className="def-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="def-head">
               <span className="def-term">{definition.term}</span>
-              <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+              <button
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setDefinition(null)}
+              >
                 <Icon name="x" />
               </button>
             </div>
@@ -1297,15 +1552,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             {definition.entries.map((entry, ei) => (
               <div key={ei} className="def-entry">
                 <div className="def-forms">
-                  {entry.kanji.length > 0 && <span className="def-kanji">{entry.kanji.join("、")}</span>}
+                  {entry.kanji.length > 0 && (
+                    <span className="def-kanji">{entry.kanji.join("、")}</span>
+                  )}
                   {entry.readings.length > 0 && (
-                    <span className="def-reading">{entry.readings.join("、")}</span>
+                    <span className="def-reading">
+                      {entry.readings.join("、")}
+                    </span>
                   )}
                 </div>
                 <ol className="def-senses">
                   {entry.senses.map((sense, si) => (
                     <li key={si}>
-                      {sense.pos.length > 0 && <span className="def-pos">{sense.pos.join(", ")}</span>}
+                      {sense.pos.length > 0 && (
+                        <span className="def-pos">{sense.pos.join(", ")}</span>
+                      )}
                       {sense.glosses.join("; ")}
                     </li>
                   ))}
@@ -1323,7 +1584,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             type="range"
             min={0}
             max={Math.max(1, Math.round(shownDurationMs))}
-            value={Math.min(Math.round(scrubMs ?? currentMs), Math.round(shownDurationMs))}
+            value={Math.min(
+              Math.round(scrubMs ?? currentMs),
+              Math.round(shownDurationMs),
+            )}
             onPointerDown={startScrub}
             onChange={(e) => {
               const ms = Number(e.currentTarget.value);
@@ -1339,13 +1603,25 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <span>{formatDuration(shownDurationMs)}</span>
         </div>
         <div className="buttons-row">
-          <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">
+          <button
+            className="speed-btn"
+            onClick={cycleSpeed}
+            aria-label="Playback speed"
+          >
             {speed.toFixed(2).replace(/0$/, "")}×
           </button>
-          <button className="ctl-btn" onClick={goPrev} aria-label="Previous line">
+          <button
+            className="ctl-btn"
+            onClick={goPrev}
+            aria-label="Previous line"
+          >
             <Icon name="skip-back" size={22} />
           </button>
-          <button className="ctl-btn play-btn" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
+          <button
+            className="ctl-btn play-btn"
+            onClick={togglePlay}
+            aria-label={playing ? "Pause" : "Play"}
+          >
             <Icon name={playing ? "pause" : "play"} size={28} />
           </button>
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
@@ -1369,7 +1645,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // device has done since.
           const good = lastGoodRef.current;
           if (dirtyRef.current && good) {
-            if (savePosition(good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs })) {
+            if (
+              savePosition(good.posMs, good.durMs, {
+                flush: true,
+                observedAtMs: good.atMs,
+              })
+            ) {
               dirtyRef.current = false;
             }
           }
@@ -1386,7 +1667,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             void recoverAudio(wantPlayRef.current);
             return;
           }
-          const names = ["", "aborted", "network error", "decode error", "source not supported"];
+          const names = [
+            "",
+            "aborted",
+            "network error",
+            "decode error",
+            "source not supported",
+          ];
           setAudioError(
             fault({
               component: "ui.playerView",
@@ -1410,7 +1697,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           engagement.sample();
           startClock();
           holdAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+          if ("mediaSession" in navigator)
+            navigator.mediaSession.playbackState = "playing";
         }}
         onPause={() => {
           wantPlayRef.current = false;
@@ -1418,13 +1706,23 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           stopClock();
           releaseAudible();
           sample(); // capture the exact stop position
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+          if ("mediaSession" in navigator)
+            navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
-          if (dirtyRef.current && audio && !audio.ended && positionIsListeners(audio)) {
-            const sent = savePosition(audio.currentTime * 1000, audio.duration * 1000, {
-              flush: true,
-              observedAtMs: movedAtRef.current || Date.now(),
-            });
+          if (
+            dirtyRef.current &&
+            audio &&
+            !audio.ended &&
+            positionIsListeners(audio)
+          ) {
+            const sent = savePosition(
+              audio.currentTime * 1000,
+              audio.duration * 1000,
+              {
+                flush: true,
+                observedAtMs: movedAtRef.current || Date.now(),
+              },
+            );
             if (sent) dirtyRef.current = false;
           }
         }}
@@ -1432,9 +1730,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           setPlaying(false);
           stopClock();
           releaseAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+          if ("mediaSession" in navigator)
+            navigator.mediaSession.playbackState = "none";
           trackerRef.current?.flush();
-          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
+          trackAnalyticsEvent({
+            event: "episode_playback_completed",
+            properties: { source: episode.source },
+          });
           // Finished — the next open, on any device, starts fresh rather than
           // resuming at the credits.
           positions.finish(posKey, (audioRef.current?.duration ?? NaN) * 1000);
@@ -1469,14 +1771,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             restoredRef.current = true;
             const local = positions.loadLocal(posKey, episode.id);
             const decided = cloudSettledRef.current;
-            const saved = decided ? openingPosition(local, cloudRef.current) : local;
+            const saved = decided
+              ? openingPosition(local, cloudRef.current)
+              : local;
             if (decided) cloudAppliedRef.current = true;
             // Judged against the episode's known length: the element may know
             // only the first fragments of it yet, and a spot past THAT is not
             // "finished", it is "not loaded yet".
-            const target = resumePositionMs(saved?.positionMs ?? null, lengthMs(audio));
+            const target = resumePositionMs(
+              saved?.positionMs ?? null,
+              lengthMs(audio),
+            );
             // Resuming a provisional row (left before its answer): keep its
-            // anchor, so the decision this mount makes is the one it would have.
+            // anchor, so the decision this mount makes is the one it would
+            // have.
             restoreAnchorRef.current = saved?.provisional?.anchorMs ?? target;
             if (target > 0 && !reachable(audio, target)) {
               pendingSeekRef.current = target;
@@ -1485,18 +1793,29 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             if (decided && local?.provisional) {
               // That decision is made now: store the winner as an ordinary row.
               if (saved === local) {
-                positions.save(posKey, local.positionMs, local.durationMs, { flush: true, observedAtMs: local.updatedAtMs });
+                positions.save(posKey, local.positionMs, local.durationMs, {
+                  flush: true,
+                  observedAtMs: local.updatedAtMs,
+                });
               } else if (saved) {
-                positions.save(posKey, saved.positionMs, saved.durationMs, { localOnly: true, observedAtMs: saved.updatedAtMs });
+                positions.save(posKey, saved.positionMs, saved.durationMs, {
+                  localOnly: true,
+                  observedAtMs: saved.updatedAtMs,
+                });
               }
             }
             if (target > 0) {
-              if (pendingSeekRef.current === null) reanchoredSeek(audio, target);
+              if (pendingSeekRef.current === null)
+                reanchoredSeek(audio, target);
               setCurrentMs(target);
             }
           }
           lastSampleMsRef.current = audio.currentTime * 1000;
-          lastGoodRef.current = { posMs: audio.currentTime * 1000, durMs, atMs: Date.now() };
+          lastGoodRef.current = {
+            posMs: audio.currentTime * 1000,
+            durMs,
+            atMs: Date.now(),
+          };
           updatePositionState();
           applyCloudOnce();
           if (playAfterFallbackRef.current) {

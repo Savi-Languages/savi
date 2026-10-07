@@ -13,7 +13,9 @@ vi.mock("./instances", () => ({
     clearToken: () => {},
   },
 }));
-vi.mock("./driveAudioPath", () => ({ driveAudioUrl: (id: string) => `/drive-audio/${id}` }));
+vi.mock("./driveAudioPath", () => ({
+  driveAudioUrl: (id: string) => `/drive-audio/${id}`,
+}));
 
 import { episodeRangeFetcher } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
@@ -29,12 +31,20 @@ const daemonEpisode = {
   source: "daemon",
 } as unknown as LibraryEpisode;
 
-function response(body: Uint8Array, status: number, contentRange?: string): Response {
+function response(
+  body: Uint8Array,
+  status: number,
+  contentRange?: string,
+): Response {
   return {
     ok: status < 400,
     status,
-    headers: { get: (h: string) => (h === "Content-Range" ? (contentRange ?? null) : null) },
-    arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
+    headers: {
+      get: (h: string) =>
+        h === "Content-Range" ? (contentRange ?? null) : null,
+    },
+    arrayBuffer: async () =>
+      body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
   } as unknown as Response;
 }
 
@@ -104,12 +114,16 @@ describe("episodeRangeFetcher", () => {
     // amount — an error the caller can hear beats plausible wrong audio.
     const tooMuch = new Uint8Array(900);
     getMedia.mockResolvedValueOnce(response(tooMuch, 206, "bytes 0-899/5000"));
-    await expect(episodeRangeFetcher(driveEpisode)(100, 103)).rejects.toThrow(/range mismatch/);
+    await expect(episodeRangeFetcher(driveEpisode)(100, 103)).rejects.toThrow(
+      /range mismatch/,
+    );
   });
 
   it("surfaces a failed fetch instead of returning empty bytes", async () => {
     getMedia.mockResolvedValueOnce(response(new Uint8Array(), 404));
-    await expect(episodeRangeFetcher(driveEpisode)(0, 10)).rejects.toThrow(/404/);
+    await expect(episodeRangeFetcher(driveEpisode)(0, 10)).rejects.toThrow(
+      /404/,
+    );
   });
 
   it("routes Drive ranges through the /drive-audio proxy when a service worker controls the page", async () => {
@@ -122,23 +136,38 @@ describe("episodeRangeFetcher", () => {
     getMedia.mockClear();
     const postMessage = vi.fn();
     const addEventListener = vi.fn();
-    vi.stubGlobal("navigator", { serviceWorker: { controller: { postMessage }, addEventListener } });
-    const pageFetch = vi.fn(async () => response(new Uint8Array([7, 8]), 206, "bytes 0-1/900"));
+    vi.stubGlobal("navigator", {
+      serviceWorker: { controller: { postMessage }, addEventListener },
+    });
+    const pageFetch = vi.fn(async () =>
+      response(new Uint8Array([7, 8]), 206, "bytes 0-1/900"),
+    );
     vi.stubGlobal("fetch", pageFetch);
     try {
       const r = await episodeRangeFetcher(driveEpisode)(0, 1);
       expect(r.totalSize).toBe(900);
       expect(Array.from(r.bytes)).toEqual([7, 8]);
       expect(getMedia).not.toHaveBeenCalled();
-      const [url, init] = pageFetch.mock.calls[0] as unknown as [string, RequestInit];
+      const [url, init] = pageFetch.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
       expect(url).toBe("/drive-audio/f1");
       expect((init.headers as Record<string, string>).Range).toBe("bytes=0-1");
       // The proxy authenticates with the token the page hands it — which must
       // arrive BEFORE the request it is meant to authenticate.
-      expect(postMessage).toHaveBeenCalledWith({ type: "DRIVE_TOKEN", token: "tok" });
-      expect(postMessage.mock.invocationCallOrder[0]).toBeLessThan(pageFetch.mock.invocationCallOrder[0]);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: "DRIVE_TOKEN",
+        token: "tok",
+      });
+      expect(postMessage.mock.invocationCallOrder[0]).toBeLessThan(
+        pageFetch.mock.invocationCallOrder[0],
+      );
       // …and the page stands ready to answer a RESTARTED worker that lost it.
-      expect(addEventListener).toHaveBeenCalledWith("message", expect.any(Function));
+      expect(addEventListener).toHaveBeenCalledWith(
+        "message",
+        expect.any(Function),
+      );
     } finally {
       vi.unstubAllGlobals();
     }
@@ -148,7 +177,9 @@ describe("episodeRangeFetcher", () => {
     // The Tauri webview has no service worker and needs none — its injected
     // fetch issues from Rust, exempt from CORS response filtering.
     getMedia.mockClear();
-    getMedia.mockResolvedValueOnce(response(new Uint8Array([1]), 206, "bytes 5-5/50"));
+    getMedia.mockResolvedValueOnce(
+      response(new Uint8Array([1]), 206, "bytes 5-5/50"),
+    );
     const r = await episodeRangeFetcher(driveEpisode)(5, 5);
     expect(r.totalSize).toBe(50);
     expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);

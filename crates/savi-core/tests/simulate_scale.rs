@@ -32,19 +32,25 @@ fn big_deck(n: usize) -> Deck {
         for dir in [Direction::Comprehension, Direction::Production] {
             let mut cards = LemmaCards::default();
             for s in 0..senses {
-                let stability = 0.3 + (xorshift(&mut rng) % 4000) as f64 / 100.0; // 0.3–40d
+                let stability =
+                    0.3 + (xorshift(&mut rng) % 4000) as f64 / 100.0; // 0.3–40d
                 let age_days = (xorshift(&mut rng) % 90) as i64;
                 cards.senses.insert(
                     format!("sense{s}"),
                     PairState {
                         stability,
-                        difficulty: 3.0 + (xorshift(&mut rng) % 60) as f64 / 10.0,
+                        difficulty: 3.0
+                            + (xorshift(&mut rng) % 60) as f64 / 10.0,
                         anchor_ms: EPOCH - age_days * DAY_MS,
                         reviews: (xorshift(&mut rng) % 5) as u32,
                     },
                 );
-                cards.exposure.insert(format!("sense{s}"), 1 + xorshift(&mut rng) % 20);
-                cards.labels.insert(format!("sense{s}"), format!("meaning {s}"));
+                cards
+                    .exposure
+                    .insert(format!("sense{s}"), 1 + xorshift(&mut rng) % 20);
+                cards
+                    .labels
+                    .insert(format!("sense{s}"), format!("meaning {s}"));
             }
             deck.cards.insert((lemma.clone(), dir), cards);
         }
@@ -62,7 +68,10 @@ fn season(deck_lemmas: usize) -> Vec<EpisodeCorpus> {
                 .map(|j| {
                     let known = xorshift(&mut rng) % 2 == 0;
                     let lemma = if known {
-                        format!("palabra{}", xorshift(&mut rng) as usize % deck_lemmas)
+                        format!(
+                            "palabra{}",
+                            xorshift(&mut rng) as usize % deck_lemmas
+                        )
                     } else {
                         format!("nueva{ep}_{j}")
                     };

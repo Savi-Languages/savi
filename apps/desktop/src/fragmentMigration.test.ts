@@ -24,14 +24,21 @@ const FRAG = mp4("ftyp", "moov", "moof", "mdat");
 const INDEXED = mp4("ftyp", "moov", "sidx", "moof", "mdat");
 
 function file(id: string, saviType: string): DriveFile {
-  return { id, name: id, appProperties: { saviType, saviCaptureId: `cap-${id}` } } as DriveFile;
+  return {
+    id,
+    name: id,
+    appProperties: { saviType, saviCaptureId: `cap-${id}` },
+  } as DriveFile;
 }
 
-function deps(over: Partial<FragmentMigrationDeps> = {}): FragmentMigrationDeps & {
+function deps(
+  over: Partial<FragmentMigrationDeps> = {},
+): FragmentMigrationDeps & {
   updates: Array<{ id: string; bytes: Uint8Array; metadata: unknown }>;
   marked: number[];
 } {
-  const updates: Array<{ id: string; bytes: Uint8Array; metadata: unknown }> = [];
+  const updates: Array<{ id: string; bytes: Uint8Array; metadata: unknown }> =
+    [];
   const marked: number[] = [];
   return {
     updates,
@@ -39,10 +46,17 @@ function deps(over: Partial<FragmentMigrationDeps> = {}): FragmentMigrationDeps 
     getDaemon: async () => ({ url: "http://127.0.0.1:4030", token: "t" }),
     drive: {
       getMedia: vi.fn(async () => new Response(PLAIN)),
-      resumableUpdate: vi.fn(async (id: string, bytes: Uint8Array, _m: string, metadata: unknown) => {
-        updates.push({ id, bytes, metadata });
-        return {} as never;
-      }),
+      resumableUpdate: vi.fn(
+        async (
+          id: string,
+          bytes: Uint8Array,
+          _m: string,
+          metadata: unknown,
+        ) => {
+          updates.push({ id, bytes, metadata });
+          return {} as never;
+        },
+      ),
     } as never,
     files: async () => [file("a1", "audio")],
     fetchFn: vi.fn(async () => new Response(INDEXED)) as never,
@@ -62,8 +76,22 @@ describe("isFragmentedMp4", () => {
     // bytes fetched from Drive. Same fixture as the daemon's Rust test: a
     // malformed box first, a `moof` after it that must never be reached.
     const bad = new Uint8Array([
-      0, 0, 0, 0, 97, 98, 99, 100, // size 0, "abcd"
-      0, 0, 0, 8, 109, 111, 111, 102, // "moof"
+      0,
+      0,
+      0,
+      0,
+      97,
+      98,
+      99,
+      100, // size 0, "abcd"
+      0,
+      0,
+      0,
+      8,
+      109,
+      111,
+      111,
+      102, // "moof"
     ]);
     expect(isFragmentedMp4(bad)).toBe(false);
   });
@@ -71,9 +99,34 @@ describe("isFragmentedMp4", () => {
   it("agrees with the daemon on a real header layout", () => {
     // ftyp(12 bytes, declared 12) then moof — the shape ffmpeg's +cmaf emits.
     const real = new Uint8Array([
-      0, 0, 0, 12, 102, 116, 121, 112, 77, 52, 65, 32, // ftyp "M4A "
-      0, 0, 0, 8, 109, 111, 111, 118, // moov
-      0, 0, 0, 8, 109, 111, 111, 102, // moof
+      0,
+      0,
+      0,
+      12,
+      102,
+      116,
+      121,
+      112,
+      77,
+      52,
+      65,
+      32, // ftyp "M4A "
+      0,
+      0,
+      0,
+      8,
+      109,
+      111,
+      111,
+      118, // moov
+      0,
+      0,
+      0,
+      8,
+      109,
+      111,
+      111,
+      102, // moof
     ]);
     expect(isFragmentedMp4(real)).toBe(true);
   });
@@ -84,7 +137,9 @@ describe("isIndexedFragmentedMp4", () => {
     expect(isIndexedFragmentedMp4(INDEXED)).toBe(true);
     expect(isIndexedFragmentedMp4(FRAG)).toBe(false);
     expect(isIndexedFragmentedMp4(PLAIN)).toBe(false);
-    expect(isIndexedFragmentedMp4(mp4("ftyp", "moov", "moof", "sidx"))).toBe(false);
+    expect(isIndexedFragmentedMp4(mp4("ftyp", "moov", "moof", "sidx"))).toBe(
+      false,
+    );
     expect(isIndexedFragmentedMp4(new Uint8Array())).toBe(false);
   });
 });
@@ -93,7 +148,12 @@ describe("fragmentDriveAudio", () => {
   it("converts audio in place, preserving appProperties", async () => {
     const d = deps();
     const r = await fragmentDriveAudio(d);
-    expect(r).toMatchObject({ converted: 1, alreadyCurrent: 0, failed: 0, completed: true });
+    expect(r).toMatchObject({
+      converted: 1,
+      alreadyCurrent: 0,
+      failed: 0,
+      completed: true,
+    });
     // Same file id — losing it, or its appProperties, would orphan the episode
     // from the library far more damagingly than the old format ever cost.
     expect(d.updates[0].id).toBe("a1");
@@ -115,7 +175,12 @@ describe("fragmentDriveAudio", () => {
       } as never,
     });
     const r = await fragmentDriveAudio(d);
-    expect(r).toMatchObject({ converted: 1, alreadyCurrent: 0, failed: 0, completed: true });
+    expect(r).toMatchObject({
+      converted: 1,
+      alreadyCurrent: 0,
+      failed: 0,
+      completed: true,
+    });
     expect(isIndexedFragmentedMp4(d.updates[0].bytes)).toBe(true);
   });
 
@@ -123,7 +188,12 @@ describe("fragmentDriveAudio", () => {
     const getMedia = vi.fn(async () => new Response(INDEXED));
     const d = deps({ drive: { getMedia, resumableUpdate: vi.fn() } as never });
     const r = await fragmentDriveAudio(d);
-    expect(r).toMatchObject({ converted: 0, alreadyCurrent: 1, failed: 0, completed: true });
+    expect(r).toMatchObject({
+      converted: 0,
+      alreadyCurrent: 1,
+      failed: 0,
+      completed: true,
+    });
     expect(d.updates).toEqual([]);
     // One ranged read, never the whole episode.
     expect(getMedia).toHaveBeenCalledTimes(1);
@@ -144,7 +214,9 @@ describe("fragmentDriveAudio", () => {
   it("never marks done when a file failed", async () => {
     // The stamp is what stops the migration re-running. Setting it after a
     // partial pass would make the failure permanent and invisible.
-    const d = deps({ fetchFn: (async () => new Response("nope", { status: 500 })) as never });
+    const d = deps({
+      fetchFn: (async () => new Response("nope", { status: 500 })) as never,
+    });
     const r = await fragmentDriveAudio(d);
     expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
     expect(d.marked).toEqual([]);
@@ -156,7 +228,9 @@ describe("fragmentDriveAudio", () => {
     // done, and the migration can never be retried. An OLD daemon (0.76.5)
     // returns fragmented-but-unindexed audio: that must count as a failure.
     for (const returned of [PLAIN, FRAG]) {
-      const d = deps({ fetchFn: (async () => new Response(returned)) as never });
+      const d = deps({
+        fetchFn: (async () => new Response(returned)) as never,
+      });
       const r = await fragmentDriveAudio(d);
       expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
       expect(d.updates).toEqual([]);
@@ -167,7 +241,10 @@ describe("fragmentDriveAudio", () => {
     const d = deps({
       files: async () => [file("a1", "audio"), file("a2", "audio")],
       drive: {
-        getMedia: async (id: string) => (id === "a1" ? new Response("x", { status: 404 }) : new Response(PLAIN)),
+        getMedia: async (id: string) =>
+          id === "a1"
+            ? new Response("x", { status: 404 })
+            : new Response(PLAIN),
         resumableUpdate: vi.fn(async (id: string) => {
           d.updates.push({ id, bytes: INDEXED, metadata: null });
           return {} as never;
@@ -195,7 +272,9 @@ describe("startFragmentMigration status reporting", () => {
   });
 
   it("does not claim completion when files remain", async () => {
-    const d = deps({ fetchFn: (async () => new Response("x", { status: 500 })) as never });
+    const d = deps({
+      fetchFn: (async () => new Response("x", { status: 500 })) as never,
+    });
     const r = await fragmentDriveAudio(d);
     expect(r.completed).toBe(false);
     expect(r.failed).toBe(1);
@@ -207,7 +286,12 @@ describe("startFragmentMigration gating", () => {
   it("does nothing but report done when this Drive's pass already completed", async () => {
     vi.useFakeTimers();
     const ui = await import("@savi/ui");
-    vi.spyOn(ui, "getAudioSync").mockReturnValue({ enabled: true, vaultPath: "Savi", vaultFolderId: "F", fragmentMigratedAtMs: null });
+    vi.spyOn(ui, "getAudioSync").mockReturnValue({
+      enabled: true,
+      vaultPath: "Savi",
+      vaultFolderId: "F",
+      fragmentMigratedAtMs: null,
+    });
     Object.defineProperty(ui.api, "token", { value: "t", configurable: true });
     const status = vi.spyOn(ui, "setDriveSyncStatus");
     const d = deps({ isDone: async () => true });

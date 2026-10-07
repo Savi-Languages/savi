@@ -59,7 +59,13 @@ export function mentionsThePlayer(text: string): boolean {
 export function toSecondPerson(text: string): string {
   return text.replace(
     THE_PLAYER,
-    (_m, article: string, _plural: string | undefined, tail: string | undefined, next: string | undefined) => {
+    (
+      _m,
+      article: string,
+      _plural: string | undefined,
+      tail: string | undefined,
+      next: string | undefined,
+    ) => {
       // Sentence-initial "The" keeps its capital as "You".
       const you = article === "the" ? "you" : "You";
       if (tail === undefined || next === undefined) return you;
@@ -110,7 +116,9 @@ const NOT_A_VERB = new Set([
 ]);
 
 function matchCase(from: string, to: string): string {
-  return from[0] === from[0]?.toUpperCase() ? to[0].toUpperCase() + to.slice(1) : to;
+  return from[0] === from[0]?.toUpperCase()
+    ? to[0].toUpperCase() + to.slice(1)
+    : to;
 }
 
 /** The prompt rule. Stated as the rewrite, because "address the player
@@ -152,21 +160,34 @@ export function scaffoldLanguageRule(narrationLangName: string): string {
  */
 export function toCharacterPerspective(text: string, selfName: string): string {
   let out = text
-    .replace(/\b(Y|y)ourself\b/g, (_m, y: string) => (y === "Y" ? "Themselves" : "themselves"))
-    .replace(/\b(Y|y)ours?\b/g, (_m, y: string) => (y === "Y" ? "The player's" : "the player's"))
-    .replace(/\b(Y|y)ou\b/g, (_m, y: string) => (y === "Y" ? "The player" : "the player"));
+    .replace(/\b(Y|y)ourself\b/g, (_m, y: string) =>
+      y === "Y" ? "Themselves" : "themselves",
+    )
+    .replace(/\b(Y|y)ours?\b/g, (_m, y: string) =>
+      y === "Y" ? "The player's" : "the player's",
+    )
+    .replace(/\b(Y|y)ou\b/g, (_m, y: string) =>
+      y === "Y" ? "The player" : "the player",
+    );
 
   const name = selfName.trim();
   if (name.length < 2) return out;
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Possessive first: "Martín's shoulder" → "your shoulder".
-  out = out.replace(new RegExp(`(?<!\\p{L})${esc}['’]s(?!\\p{L})`, "gu"), (_m, off: number, s: string) =>
-    sentenceInitial(s, off) ? "Your" : "your",
+  out = out.replace(
+    new RegExp(`(?<!\\p{L})${esc}['’]s(?!\\p{L})`, "gu"),
+    (_m, off: number, s: string) => (sentenceInitial(s, off) ? "Your" : "your"),
   );
   // Then the bare name, de-inflecting the verb directly after it.
   out = out.replace(
     new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})(?:([ \\t]+)([A-Za-z']+))?`, "gu"),
-    (_m: string, gap: string | undefined, next: string | undefined, off: number, s: string) => {
+    (
+      _m: string,
+      gap: string | undefined,
+      next: string | undefined,
+      off: number,
+      s: string,
+    ) => {
       const you = sentenceInitial(s, off) ? "You" : "you";
       return next === undefined ? you : `${you}${gap}${deconjugate(next)}`;
     },

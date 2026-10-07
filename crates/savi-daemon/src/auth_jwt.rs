@@ -39,9 +39,16 @@ use serde::{Deserialize, Serialize};
 /// A crash mid-write leaves the previous file intact rather than a torn one
 /// that would silently un-provision the next boot. Owner-only permissions on
 /// Unix as hygiene — the contents are public keys plus a UUID.
-fn persist(path: &Path, jwks: &serde_json::Value, owner_sub: &str) -> std::io::Result<()> {
-    let body = serde_json::to_vec_pretty(&PersistedTrust { jwks: jwks.clone(), owner_sub: owner_sub.into() })
-        .map_err(std::io::Error::other)?;
+fn persist(
+    path: &Path,
+    jwks: &serde_json::Value,
+    owner_sub: &str,
+) -> std::io::Result<()> {
+    let body = serde_json::to_vec_pretty(&PersistedTrust {
+        jwks: jwks.clone(),
+        owner_sub: owner_sub.into(),
+    })
+    .map_err(std::io::Error::other)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -78,7 +85,9 @@ pub enum VerifyError {
 impl std::fmt::Display for VerifyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            VerifyError::WrongAccount => write!(f, "token is for a different account"),
+            VerifyError::WrongAccount => {
+                write!(f, "token is for a different account")
+            }
             VerifyError::Other(msg) => write!(f, "{msg}"),
         }
     }
@@ -131,7 +140,10 @@ impl TrustState {
     /// leaves the state unprovisioned — never an error, since "not provisioned
     /// yet" is a valid state the app resolves on its next boot.
     pub fn persisted_at(path: PathBuf) -> Self {
-        let state = Self { store: Some(path.clone()), ..Self::default() };
+        let state = Self {
+            store: Some(path.clone()),
+            ..Self::default()
+        };
         match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<PersistedTrust>(&bytes) {
                 Ok(p) => match state.install_in_memory(&p.jwks, &p.owner_sub) {
@@ -154,7 +166,11 @@ impl TrustState {
     /// store is configured. Returns the number of usable keys. Errors on a
     /// malformed JWKS, a JWKS with no usable keys, or an empty owner — in which
     /// case the previous trust (if any) is kept, in memory AND on disk.
-    pub fn install(&self, jwks: &serde_json::Value, owner_sub: &str) -> Result<usize, String> {
+    pub fn install(
+        &self,
+        jwks: &serde_json::Value,
+        owner_sub: &str,
+    ) -> Result<usize, String> {
         let n = self.install_in_memory(jwks, owner_sub)?;
         if let Some(path) = &self.store {
             // Persist AFTER the in-memory install validated the input, so the
@@ -163,30 +179,44 @@ impl TrustState {
             // provisioned for this run — the caller's request succeeded — it
             // just won't survive a restart, and the next boot says so.
             if let Err(e) = persist(path, jwks, owner_sub.trim()) {
-                eprintln!("savi auth: trust provisioned but NOT persisted to {}: {e}", path.display());
+                eprintln!(
+                    "savi auth: trust provisioned but NOT persisted to {}: {e}",
+                    path.display()
+                );
             }
         }
         Ok(n)
     }
 
-    fn install_in_memory(&self, jwks: &serde_json::Value, owner_sub: &str) -> Result<usize, String> {
+    fn install_in_memory(
+        &self,
+        jwks: &serde_json::Value,
+        owner_sub: &str,
+    ) -> Result<usize, String> {
         let owner_sub = owner_sub.trim();
         if owner_sub.is_empty() {
             return Err("ownerSub is required".into());
         }
         let set: jsonwebtoken::jwk::JwkSet =
-            serde_json::from_value(jwks.clone()).map_err(|e| format!("malformed jwks: {e}"))?;
+            serde_json::from_value(jwks.clone())
+                .map_err(|e| format!("malformed jwks: {e}"))?;
         let mut keys = HashMap::new();
         for jwk in &set.keys {
-            let Some(kid) = jwk.common.key_id.clone() else { continue };
-            let key = DecodingKey::from_jwk(jwk).map_err(|e| format!("bad jwk '{kid}': {e}"))?;
+            let Some(kid) = jwk.common.key_id.clone() else {
+                continue;
+            };
+            let key = DecodingKey::from_jwk(jwk)
+                .map_err(|e| format!("bad jwk '{kid}': {e}"))?;
             keys.insert(kid, (key, jwk_algorithm(jwk)?));
         }
         if keys.is_empty() {
             return Err("jwks contained no usable keys".into());
         }
         let n = keys.len();
-        *self.inner.write().unwrap() = Some(Trust { keys, owner_sub: owner_sub.into() });
+        *self.inner.write().unwrap() = Some(Trust {
+            keys,
+            owner_sub: owner_sub.into(),
+        });
         Ok(n)
     }
 
@@ -197,9 +227,14 @@ impl TrustState {
     pub fn verify_owner(&self, bearer: &str) -> Result<(), VerifyError> {
         let other = VerifyError::Other;
         let guard = self.inner.read().unwrap();
-        let trust = guard.as_ref().ok_or_else(|| other("no account trust provisioned".into()))?;
-        let header = decode_header(bearer).map_err(|e| other(format!("bad token header: {e}")))?;
-        let kid = header.kid.ok_or_else(|| other("token has no 'kid'".into()))?;
+        let trust = guard
+            .as_ref()
+            .ok_or_else(|| other("no account trust provisioned".into()))?;
+        let header = decode_header(bearer)
+            .map_err(|e| other(format!("bad token header: {e}")))?;
+        let kid = header
+            .kid
+            .ok_or_else(|| other("token has no 'kid'".into()))?;
         let (key, alg) = trust
             .keys
             .get(&kid)
@@ -286,7 +321,12 @@ pub(crate) mod test_keys {
     pub const WRONG_EC_PK8: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOi2PvZE07nvXdQGD\n0Uhc4TvWpCy61qaNesyEEU8+OIOhRANCAAT3hAxez4PWo7rGfxHLHbH8YcU4hKl7\n95/9o1N0lPRTJjOo5pdf2aWrZJguaWsHE33jEaCp6aTrJes9z+AEK4VM\n-----END PRIVATE KEY-----\n";
 
     /// Sign an ES256 token with the given key, kid, audience, and sub.
-    pub fn token_with(pk8_pem: &str, kid: &str, aud: &str, sub: &str) -> String {
+    pub fn token_with(
+        pk8_pem: &str,
+        kid: &str,
+        aud: &str,
+        sub: &str,
+    ) -> String {
         use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
         #[derive(serde::Serialize)]
         struct C {
@@ -298,7 +338,11 @@ pub(crate) mod test_keys {
         header.kid = Some(kid.into());
         encode(
             &header,
-            &C { sub: sub.into(), aud: aud.into(), exp: 9_999_999_999 },
+            &C {
+                sub: sub.into(),
+                aud: aud.into(),
+                exp: 9_999_999_999,
+            },
             &EncodingKey::from_ec_pem(pk8_pem.as_bytes()).unwrap(),
         )
         .unwrap()
@@ -323,20 +367,27 @@ mod tests {
 
     #[test]
     fn accepts_the_owners_token() {
-        assert_eq!(provisioned("user-1").verify_owner(&token("user-1")), Ok(()));
+        assert_eq!(
+            provisioned("user-1").verify_owner(&token("user-1")),
+            Ok(())
+        );
     }
 
     #[test]
     fn rejects_a_different_accounts_token() {
         // Specifically `WrongAccount`, not `Other` — the middleware turns this
         // variant into the `accountMismatch` reason the extension shows.
-        let err = provisioned("user-1").verify_owner(&token("user-2")).unwrap_err();
+        let err = provisioned("user-1")
+            .verify_owner(&token("user-2"))
+            .unwrap_err();
         assert_eq!(err, VerifyError::WrongAccount);
     }
 
     #[test]
     fn rejects_everything_before_provisioning() {
-        let err = TrustState::default().verify_owner(&token("user-1")).unwrap_err();
+        let err = TrustState::default()
+            .verify_owner(&token("user-1"))
+            .unwrap_err();
         assert!(err.to_string().contains("no account trust"), "{err}");
         assert_ne!(err, VerifyError::WrongAccount);
     }
@@ -356,9 +407,21 @@ mod tests {
     #[test]
     fn rejects_wrong_audience_and_unknown_kid() {
         let t = provisioned("user-1");
-        assert!(t.verify_owner(&token_with(EC_PK8, KID, "not-authenticated", "user-1")).is_err());
         assert!(t
-            .verify_owner(&token_with(EC_PK8, "rotated-away", "authenticated", "user-1"))
+            .verify_owner(&token_with(
+                EC_PK8,
+                KID,
+                "not-authenticated",
+                "user-1"
+            ))
+            .is_err());
+        assert!(t
+            .verify_owner(&token_with(
+                EC_PK8,
+                "rotated-away",
+                "authenticated",
+                "user-1"
+            ))
             .unwrap_err()
             .to_string()
             .contains("kid"));
@@ -376,8 +439,12 @@ mod tests {
     fn install_rejects_bad_input_and_keeps_prior_trust() {
         let t = provisioned("user-1");
         assert!(t.install(&jwks(), " ").is_err());
-        assert!(t.install(&serde_json::json!({ "keys": [] }), "user-2").is_err());
-        assert!(t.install(&serde_json::json!("not a jwks"), "user-2").is_err());
+        assert!(t
+            .install(&serde_json::json!({ "keys": [] }), "user-2")
+            .is_err());
+        assert!(t
+            .install(&serde_json::json!("not a jwks"), "user-2")
+            .is_err());
         // Failed installs must not clobber the working trust.
         assert_eq!(t.verify_owner(&token("user-1")), Ok(()));
     }
@@ -393,7 +460,10 @@ mod tests {
         let path = dir.path().join(".trust.json");
 
         let first = TrustState::persisted_at(path.clone());
-        assert!(first.verify_owner(&token("user-1")).is_err(), "nothing on disk yet → unprovisioned");
+        assert!(
+            first.verify_owner(&token("user-1")).is_err(),
+            "nothing on disk yet → unprovisioned"
+        );
         assert_eq!(first.install(&jwks(), "user-1").unwrap(), 1);
         assert!(path.exists(), "install persisted");
         drop(first);
@@ -401,7 +471,10 @@ mod tests {
         // "Restart": a fresh state over the same file, no install call.
         let second = TrustState::persisted_at(path.clone());
         assert_eq!(second.verify_owner(&token("user-1")), Ok(()));
-        assert_eq!(second.verify_owner(&token("user-2")).unwrap_err(), VerifyError::WrongAccount);
+        assert_eq!(
+            second.verify_owner(&token("user-2")).unwrap_err(),
+            VerifyError::WrongAccount
+        );
     }
 
     /// Re-provisioning (a new owner, rotated keys) overwrites the file, so a
@@ -429,11 +502,20 @@ mod tests {
         let t = TrustState::persisted_at(path.clone());
         t.install(&jwks(), "user-1").unwrap();
         let before = std::fs::read(&path).unwrap();
-        assert!(t.install(&serde_json::json!({ "keys": [] }), "user-9").is_err());
+        assert!(t
+            .install(&serde_json::json!({ "keys": [] }), "user-9")
+            .is_err());
         assert!(t.install(&jwks(), " ").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), before, "file unchanged by failed installs");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "file unchanged by failed installs"
+        );
         drop(t);
-        assert_eq!(TrustState::persisted_at(path).verify_owner(&token("user-1")), Ok(()));
+        assert_eq!(
+            TrustState::persisted_at(path).verify_owner(&token("user-1")),
+            Ok(())
+        );
     }
 
     /// Absent, torn, or garbage on disk is "not provisioned yet" — never a
@@ -449,14 +531,21 @@ mod tests {
         std::fs::write(&torn, b"{\"jwks\": {\"keys\": [").unwrap();
         let t = TrustState::persisted_at(torn.clone());
         assert!(t.verify_owner(&token("user-1")).is_err());
-        // ...and it still works as a store afterwards: install overwrites the junk.
+        // ...and it still works as a store afterwards: install overwrites the
+        // junk.
         assert_eq!(t.install(&jwks(), "user-1").unwrap(), 1);
         drop(t);
-        assert_eq!(TrustState::persisted_at(torn).verify_owner(&token("user-1")), Ok(()));
+        assert_eq!(
+            TrustState::persisted_at(torn).verify_owner(&token("user-1")),
+            Ok(())
+        );
         // Well-formed JSON but a JWKS the daemon rejects (no usable keys).
         let empty = dir.path().join("empty.json");
-        std::fs::write(&empty, br#"{"jwks":{"keys":[]},"owner_sub":"user-1"}"#).unwrap();
-        assert!(TrustState::persisted_at(empty).verify_owner(&token("user-1")).is_err());
+        std::fs::write(&empty, br#"{"jwks":{"keys":[]},"owner_sub":"user-1"}"#)
+            .unwrap();
+        assert!(TrustState::persisted_at(empty)
+            .verify_owner(&token("user-1"))
+            .is_err());
     }
 
     /// The default (in-memory) state writes nothing — every existing test and

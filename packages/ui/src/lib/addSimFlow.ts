@@ -36,7 +36,12 @@ export interface RunState {
 
 export type RunEvent =
   | { type: "fetching"; episode: number }
-  | { type: "fetched"; episode: number; payload: EpisodeSubtitlesPayload; elapsedMs: number }
+  | {
+      type: "fetched";
+      episode: number;
+      payload: EpisodeSubtitlesPayload;
+      elapsedMs: number;
+    }
   | { type: "notFound"; episode: number }
   | { type: "failed"; episode: number; fault: SaviError }
   | { type: "uploaded"; episode: number; payload: EpisodeSubtitlesPayload }
@@ -52,7 +57,11 @@ export function initialRun(episodeNumbers: readonly number[]): RunState {
   return { order: [...episodeNumbers], episodes, halt: null, sampleMs: [] };
 }
 
-function withEpisode(state: RunState, episode: number, next: EpisodeFetchState): RunState {
+function withEpisode(
+  state: RunState,
+  episode: number,
+  next: EpisodeFetchState,
+): RunState {
   return { ...state, episodes: { ...state.episodes, [episode]: next } };
 }
 
@@ -72,19 +81,32 @@ export function runReducer(state: RunState, ev: RunEvent): RunState {
       return withEpisode(state, ev.episode, { status: "fetching" });
     case "fetched":
       return {
-        ...withEpisode(state, ev.episode, { status: "done", payload: ev.payload }),
+        ...withEpisode(state, ev.episode, {
+          status: "done",
+          payload: ev.payload,
+        }),
         sampleMs: [...state.sampleMs, ev.elapsedMs],
       };
     case "notFound":
       return withEpisode(state, ev.episode, { status: "needsUpload" });
     case "failed":
-      return withEpisode(state, ev.episode, { status: "error", fault: ev.fault });
+      return withEpisode(state, ev.episode, {
+        status: "error",
+        fault: ev.fault,
+      });
     case "uploaded":
-      return withEpisode(state, ev.episode, { status: "done", payload: ev.payload });
+      return withEpisode(state, ev.episode, {
+        status: "done",
+        payload: ev.payload,
+      });
     case "retry":
       return withEpisode(state, ev.episode, { status: "pending" });
     case "noKey":
-      return { ...state, halt: { kind: "noKey" }, episodes: rollBackInFlight(state) };
+      return {
+        ...state,
+        halt: { kind: "noKey" },
+        episodes: rollBackInFlight(state),
+      };
     case "quota":
       return {
         ...state,

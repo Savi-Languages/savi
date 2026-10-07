@@ -55,11 +55,13 @@ impl Box_ {
 }
 
 fn read_u32(b: &[u8], at: usize) -> Option<u32> {
-    b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+    b.get(at..at + 4)
+        .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 fn read_u64(b: &[u8], at: usize) -> Option<u64> {
-    b.get(at..at + 8).map(|s| u64::from_be_bytes(s.try_into().unwrap()))
+    b.get(at..at + 8)
+        .map(|s| u64::from_be_bytes(s.try_into().unwrap()))
 }
 
 /// The boxes directly inside `[from, to)`. `None` on any malformed size.
@@ -77,39 +79,63 @@ fn children(b: &[u8], from: usize, to: usize) -> Option<Vec<Box_>> {
         if size < header || off + size > to {
             return None;
         }
-        out.push(Box_ { typ, at: off, header, size });
+        out.push(Box_ {
+            typ,
+            at: off,
+            header,
+            size,
+        });
         off += size;
     }
     (off == to).then_some(out)
 }
 
 fn child(b: &[u8], parent: Box_, typ: &[u8; 4]) -> Option<Box_> {
-    children(b, parent.body(), parent.end())?.into_iter().find(|c| &c.typ == typ)
+    children(b, parent.body(), parent.end())?
+        .into_iter()
+        .find(|c| &c.typ == typ)
 }
 
 /// `tfdt` base media decode time of a `moof`'s (single) track fragment.
 fn fragment_start(b: &[u8], moof: Box_) -> Result<u64, IndexError> {
-    let traf = child(b, moof, b"traf").ok_or(IndexError::Unsupported("moof without traf"))?;
-    let tfhd = child(b, traf, b"tfhd").ok_or(IndexError::Unsupported("traf without tfhd"))?;
-    let flags = read_u32(b, tfhd.body()).ok_or(IndexError::Unsupported("short tfhd"))? & 0x00ff_ffff;
+    let traf = child(b, moof, b"traf")
+        .ok_or(IndexError::Unsupported("moof without traf"))?;
+    let tfhd = child(b, traf, b"tfhd")
+        .ok_or(IndexError::Unsupported("traf without tfhd"))?;
+    let flags = read_u32(b, tfhd.body())
+        .ok_or(IndexError::Unsupported("short tfhd"))?
+        & 0x00ff_ffff;
     if flags & 0x1 != 0 {
         // An absolute base-data-offset would point at the wrong bytes once
         // everything after moov moves.
         return Err(IndexError::Unsupported("absolute base-data-offset"));
     }
-    let tfdt = child(b, traf, b"tfdt").ok_or(IndexError::Unsupported("traf without tfdt"))?;
+    let tfdt = child(b, traf, b"tfdt")
+        .ok_or(IndexError::Unsupported("traf without tfdt"))?;
     let version = b[tfdt.body()];
     let at = tfdt.body() + 4;
-    let t = if version == 1 { read_u64(b, at) } else { read_u32(b, at).map(u64::from) };
+    let t = if version == 1 {
+        read_u64(b, at)
+    } else {
+        read_u32(b, at).map(u64::from)
+    };
     t.ok_or(IndexError::Unsupported("short tfdt"))
 }
 
 /// Total sample duration of a `moof`'s track fragment, in media ticks.
-fn fragment_duration(b: &[u8], moof: Box_, trex_default: Option<u32>) -> Result<u64, IndexError> {
+fn fragment_duration(
+    b: &[u8],
+    moof: Box_,
+    trex_default: Option<u32>,
+) -> Result<u64, IndexError> {
     let bad = IndexError::Unsupported("unreadable trun");
-    let traf = child(b, moof, b"traf").ok_or(IndexError::Unsupported("moof without traf"))?;
-    let tfhd = child(b, traf, b"tfhd").ok_or(IndexError::Unsupported("traf without tfhd"))?;
-    let tf_flags = read_u32(b, tfhd.body()).ok_or(IndexError::Unsupported("short tfhd"))? & 0x00ff_ffff;
+    let traf = child(b, moof, b"traf")
+        .ok_or(IndexError::Unsupported("moof without traf"))?;
+    let tfhd = child(b, traf, b"tfhd")
+        .ok_or(IndexError::Unsupported("traf without tfhd"))?;
+    let tf_flags = read_u32(b, tfhd.body())
+        .ok_or(IndexError::Unsupported("short tfhd"))?
+        & 0x00ff_ffff;
     let mut p = tfhd.body() + 8; // version/flags + track_ID
     let mut default_dur = trex_default;
     if tf_flags & 0x1 != 0 {
@@ -119,15 +145,21 @@ fn fragment_duration(b: &[u8], moof: Box_, trex_default: Option<u32>) -> Result<
         p += 4;
     }
     if tf_flags & 0x8 != 0 {
-        default_dur = Some(read_u32(b, p).ok_or(IndexError::Unsupported("short tfhd"))?);
+        default_dur =
+            Some(read_u32(b, p).ok_or(IndexError::Unsupported("short tfhd"))?);
     }
     let mut total = 0u64;
-    for trun in children(b, traf.body(), traf.end()).ok_or(IndexError::Unsupported("bad traf"))? {
+    for trun in children(b, traf.body(), traf.end())
+        .ok_or(IndexError::Unsupported("bad traf"))?
+    {
         if &trun.typ != b"trun" {
             continue;
         }
-        let flags = read_u32(b, trun.body()).ok_or(IndexError::Unsupported("short trun"))? & 0x00ff_ffff;
-        let count = read_u32(b, trun.body() + 4).ok_or(IndexError::Unsupported("short trun"))?;
+        let flags = read_u32(b, trun.body())
+            .ok_or(IndexError::Unsupported("short trun"))?
+            & 0x00ff_ffff;
+        let count = read_u32(b, trun.body() + 4)
+            .ok_or(IndexError::Unsupported("short trun"))?;
         let mut q = trun.body() + 8;
         if flags & 0x1 != 0 {
             q += 4;
@@ -137,11 +169,13 @@ fn fragment_duration(b: &[u8], moof: Box_, trex_default: Option<u32>) -> Result<
         }
         for _ in 0..count {
             let dur = if flags & 0x100 != 0 {
-                let d = read_u32(b, q).ok_or(IndexError::Unsupported("short trun"))?;
+                let d = read_u32(b, q)
+                    .ok_or(IndexError::Unsupported("short trun"))?;
                 q += 4;
                 d
             } else {
-                default_dur.ok_or(IndexError::Unsupported("no sample duration"))?
+                default_dur
+                    .ok_or(IndexError::Unsupported("no sample duration"))?
             };
             for bit in [0x200, 0x400, 0x800] {
                 if flags & bit != 0 {
@@ -160,8 +194,12 @@ fn fragment_duration(b: &[u8], moof: Box_, trex_default: Option<u32>) -> Result<
 /// Return a copy of a fragmented MP4 with a grouped `sidx` inserted after its
 /// `moov`. [`IndexError::NotApplicable`] for a plain or already-indexed file.
 pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
-    let tops = children(b, 0, b.len()).ok_or(IndexError::Unsupported("malformed top-level boxes"))?;
-    let first_moof = tops.iter().position(|t| &t.typ == b"moof").ok_or(IndexError::NotApplicable)?;
+    let tops = children(b, 0, b.len())
+        .ok_or(IndexError::Unsupported("malformed top-level boxes"))?;
+    let first_moof = tops
+        .iter()
+        .position(|t| &t.typ == b"moof")
+        .ok_or(IndexError::NotApplicable)?;
     if tops[..first_moof].iter().any(|t| &t.typ == b"sidx") {
         return Err(IndexError::NotApplicable);
     }
@@ -179,17 +217,20 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
         return Err(IndexError::Unsupported("not exactly one track"));
     }
     let trak = traks[0];
-    let tkhd = child(b, trak, b"tkhd").ok_or(IndexError::Unsupported("no tkhd"))?;
+    let tkhd =
+        child(b, trak, b"tkhd").ok_or(IndexError::Unsupported("no tkhd"))?;
     let tkhd_v = b[tkhd.body()];
-    let track_id = read_u32(b, tkhd.body() + 4 + if tkhd_v == 1 { 16 } else { 8 })
-        .ok_or(IndexError::Unsupported("short tkhd"))?;
+    let track_id =
+        read_u32(b, tkhd.body() + 4 + if tkhd_v == 1 { 16 } else { 8 })
+            .ok_or(IndexError::Unsupported("short tkhd"))?;
     let mdhd = child(b, trak, b"mdia")
         .and_then(|m| child(b, m, b"mdhd"))
         .ok_or(IndexError::Unsupported("no mdhd"))?;
     let mdhd_v = b[mdhd.body()];
-    let timescale = read_u32(b, mdhd.body() + 4 + if mdhd_v == 1 { 16 } else { 8 })
-        .filter(|t| *t > 0)
-        .ok_or(IndexError::Unsupported("no timescale"))?;
+    let timescale =
+        read_u32(b, mdhd.body() + 4 + if mdhd_v == 1 { 16 } else { 8 })
+            .filter(|t| *t > 0)
+            .ok_or(IndexError::Unsupported("no timescale"))?;
     let trex_default = child(b, moov, b"mvex")
         .and_then(|m| child(b, m, b"trex"))
         .and_then(|t| read_u32(b, t.body() + 12)); // v/f, track_ID, desc_index, duration
@@ -205,7 +246,10 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
         let t = tops[i];
         match &t.typ {
             b"moof" => {
-                let mdat = tops.get(i + 1).filter(|m| &m.typ == b"mdat").ok_or(IndexError::Unsupported("moof without mdat"))?;
+                let mdat = tops
+                    .get(i + 1)
+                    .filter(|m| &m.typ == b"mdat")
+                    .ok_or(IndexError::Unsupported("moof without mdat"))?;
                 frags.push((t.at, mdat.end(), fragment_start(b, t)?));
                 last_moof = Some(t);
                 i += 2;
@@ -215,11 +259,16 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
                 i += 1;
             }
             b"free" | b"skip" | b"udta" => i += 1,
-            _ => return Err(IndexError::Unsupported("unexpected box among the fragments")),
+            _ => {
+                return Err(IndexError::Unsupported(
+                    "unexpected box among the fragments",
+                ))
+            }
         }
     }
     let last_moof = last_moof.ok_or(IndexError::NotApplicable)?;
-    let end_ticks = frags.last().unwrap().2 + fragment_duration(b, last_moof, trex_default)?;
+    let end_ticks = frags.last().unwrap().2
+        + fragment_duration(b, last_moof, trex_default)?;
 
     let group = frags.len().div_ceil(MAX_REFS);
     let groups: Vec<&[(usize, usize, u64)]> = frags.chunks(group).collect();
@@ -227,9 +276,13 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
     for (gi, g) in groups.iter().enumerate() {
         let size = g.last().unwrap().1 - g[0].0;
         let next = groups.get(gi + 1).map(|n| n[0].2).unwrap_or(end_ticks);
-        let duration = next.checked_sub(g[0].2).ok_or(IndexError::Unsupported("fragment times go backwards"))?;
+        let duration = next
+            .checked_sub(g[0].2)
+            .ok_or(IndexError::Unsupported("fragment times go backwards"))?;
         if size >= 1 << 31 || duration > u64::from(u32::MAX) {
-            return Err(IndexError::Unsupported("group too large for a sidx reference"));
+            return Err(IndexError::Unsupported(
+                "group too large for a sidx reference",
+            ));
         }
         refs.push((size as u32, duration as u32));
     }
@@ -256,7 +309,9 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
     let delta = sidx.len();
     // first_offset 0 says the first referenced moof directly follows the sidx.
     if moov_i + 1 != first_moof {
-        return Err(IndexError::Unsupported("boxes between moov and the fragments"));
+        return Err(IndexError::Unsupported(
+            "boxes between moov and the fragments",
+        ));
     }
     let insert_at = moov.end();
 
@@ -268,25 +323,43 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
     // Shift the mfra's absolute moof offsets (it moved by `delta` too).
     if let Some(mfra) = mfra {
         let mfra_at = mfra.at + delta;
-        let moved = Box_ { at: mfra_at, ..mfra };
-        for tfra in children(&out, moved.body(), moved.end()).ok_or(IndexError::Unsupported("bad mfra"))? {
+        let moved = Box_ {
+            at: mfra_at,
+            ..mfra
+        };
+        for tfra in children(&out, moved.body(), moved.end())
+            .ok_or(IndexError::Unsupported("bad mfra"))?
+        {
             if &tfra.typ != b"tfra" {
                 continue;
             }
             let v = out[tfra.body()];
-            let sizes = read_u32(&out, tfra.body() + 8).ok_or(IndexError::Unsupported("short tfra"))?;
-            let tail = (((sizes >> 4) & 3) + 1 + ((sizes >> 2) & 3) + 1 + (sizes & 3) + 1) as usize;
-            let n = read_u32(&out, tfra.body() + 12).ok_or(IndexError::Unsupported("short tfra"))? as usize;
+            let sizes = read_u32(&out, tfra.body() + 8)
+                .ok_or(IndexError::Unsupported("short tfra"))?;
+            let tail = (((sizes >> 4) & 3)
+                + 1
+                + ((sizes >> 2) & 3)
+                + 1
+                + (sizes & 3)
+                + 1) as usize;
+            let n = read_u32(&out, tfra.body() + 12)
+                .ok_or(IndexError::Unsupported("short tfra"))?
+                as usize;
             let mut p = tfra.body() + 16;
             for _ in 0..n {
                 if v == 1 {
-                    let off = read_u64(&out, p + 8).ok_or(IndexError::Unsupported("short tfra"))?;
-                    out[p + 8..p + 16].copy_from_slice(&(off + delta as u64).to_be_bytes());
+                    let off = read_u64(&out, p + 8)
+                        .ok_or(IndexError::Unsupported("short tfra"))?;
+                    out[p + 8..p + 16]
+                        .copy_from_slice(&(off + delta as u64).to_be_bytes());
                     p += 16 + tail;
                 } else {
-                    let off = read_u32(&out, p + 4).ok_or(IndexError::Unsupported("short tfra"))?;
+                    let off = read_u32(&out, p + 4)
+                        .ok_or(IndexError::Unsupported("short tfra"))?;
                     let shifted = u32::try_from(u64::from(off) + delta as u64)
-                        .map_err(|_| IndexError::Unsupported("tfra offset overflow"))?;
+                        .map_err(|_| {
+                            IndexError::Unsupported("tfra offset overflow")
+                        })?;
                     out[p + 4..p + 8].copy_from_slice(&shifted.to_be_bytes());
                     p += 8 + tail;
                 }
@@ -305,7 +378,11 @@ mod tests {
     use crate::condense::{is_fragmented_mp4, is_indexed_fragmented_mp4};
 
     fn tool_on_path(tool: &str) -> bool {
-        crate::proc::tool(tool).arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
+        crate::proc::tool(tool)
+            .arg("-version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
     }
 
     /// An unindexed CMAF file of `secs` seconds, exactly as 0.29.0–0.76.5 wrote.
@@ -313,9 +390,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("old.m4a");
         let status = crate::proc::tool("ffmpeg")
-            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .args([
+                "-hide_banner",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
             .arg(format!("sine=f=440:d={secs}"))
-            .args(["-c:a", "aac", "-b:a", "64k", "-movflags", "+cmaf", "-frag_duration", "2000000"])
+            .args([
+                "-c:a",
+                "aac",
+                "-b:a",
+                "64k",
+                "-movflags",
+                "+cmaf",
+                "-frag_duration",
+                "2000000",
+            ])
             .arg(&out)
             .status()
             .unwrap();
@@ -337,7 +432,11 @@ mod tests {
     }
 
     fn top_types(b: &[u8]) -> Vec<String> {
-        children(b, 0, b.len()).unwrap().iter().map(|t| String::from_utf8_lossy(&t.typ).into_owned()).collect()
+        children(b, 0, b.len())
+            .unwrap()
+            .iter()
+            .map(|t| String::from_utf8_lossy(&t.typ).into_owned())
+            .collect()
     }
 
     #[test]
@@ -354,23 +453,46 @@ mod tests {
         let types = top_types(&out);
         assert_eq!(&types[..4], ["ftyp", "moov", "sidx", "moof"]);
         let first_moof = children(&out, 0, out.len()).unwrap()[3].at;
-        assert!(first_moof < 4096, "first moof at {first_moof}: old clients read only the first 4 KB");
+        assert!(
+            first_moof < 4096,
+            "first moof at {first_moof}: old clients read only the first 4 KB"
+        );
 
         // Lossless: every original byte survives, in order, around the sidx —
         // except the mfra's moof offsets, which must now land on real moofs.
         let sidx_len = out.len() - old.len();
-        assert_eq!(&out[..first_moof - sidx_len], &old[..first_moof - sidx_len]);
-        let mfra = children(&out, 0, out.len()).unwrap().into_iter().find(|t| &t.typ == b"mfra").unwrap();
-        assert_eq!(&out[first_moof..mfra.at], &old[first_moof - sidx_len..mfra.at - sidx_len]);
+        assert_eq!(
+            &out[..first_moof - sidx_len],
+            &old[..first_moof - sidx_len]
+        );
+        let mfra = children(&out, 0, out.len())
+            .unwrap()
+            .into_iter()
+            .find(|t| &t.typ == b"mfra")
+            .unwrap();
+        assert_eq!(
+            &out[first_moof..mfra.at],
+            &old[first_moof - sidx_len..mfra.at - sidx_len]
+        );
         let tfra = child(&out, mfra, b"tfra").unwrap();
         let n = read_u32(&out, tfra.body() + 12).unwrap() as usize;
         let v = out[tfra.body()];
         let sizes = read_u32(&out, tfra.body() + 8).unwrap();
-        let tail = (((sizes >> 4) & 3) + 1 + ((sizes >> 2) & 3) + 1 + (sizes & 3) + 1) as usize;
+        let tail =
+            (((sizes >> 4) & 3) + 1 + ((sizes >> 2) & 3) + 1 + (sizes & 3) + 1)
+                as usize;
         let mut p = tfra.body() + 16;
         for _ in 0..n {
-            let off = if v == 1 { read_u64(&out, p + 8).unwrap() as usize } else { read_u32(&out, p + 4).unwrap() as usize };
-            assert_eq!(&out[off + 4..off + 8], b"moof", "tfra offset {off} no longer points at a moof");
+            let off = if v == 1 {
+                read_u64(&out, p + 8).unwrap() as usize
+            } else {
+                read_u32(&out, p + 4).unwrap() as usize
+            };
+            assert_eq!(
+                &out[off + 4..off + 8],
+                b"moof",
+                "tfra offset {off} no longer points at a moof"
+            );
             p += if v == 1 { 16 } else { 8 } + tail;
         }
         assert_eq!(pcm(&out), pcm(&old), "the audio changed");
@@ -385,21 +507,36 @@ mod tests {
         let old = old_format(95);
         let out = insert_sidx(&old).unwrap();
         // Sum the sidx reference durations.
-        let sidx = children(&out, 0, out.len()).unwrap().into_iter().find(|t| &t.typ == b"sidx").unwrap();
+        let sidx = children(&out, 0, out.len())
+            .unwrap()
+            .into_iter()
+            .find(|t| &t.typ == b"sidx")
+            .unwrap();
         let ts = read_u32(&out, sidx.body() + 8).unwrap() as u64;
-        let count = u16::from_be_bytes([out[sidx.body() + 30], out[sidx.body() + 31]]) as usize;
-        let total: u64 = (0..count).map(|i| read_u32(&out, sidx.body() + 32 + 12 * i + 4).unwrap() as u64).sum();
+        let count =
+            u16::from_be_bytes([out[sidx.body() + 30], out[sidx.body() + 31]])
+                as usize;
+        let total: u64 = (0..count)
+            .map(|i| {
+                read_u32(&out, sidx.body() + 32 + 12 * i + 4).unwrap() as u64
+            })
+            .sum();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.m4a");
         std::fs::write(&p, &out).unwrap();
-        let probed = crate::condense::probe_duration_ms(&p).unwrap() as f64 / 1000.0;
+        let probed =
+            crate::condense::probe_duration_ms(&p).unwrap() as f64 / 1000.0;
         let indexed = total as f64 / ts as f64;
-        assert!((indexed - probed).abs() < 0.1, "sidx says {indexed}s, ffprobe {probed}s");
+        assert!(
+            (indexed - probed).abs() < 0.1,
+            "sidx says {indexed}s, ffprobe {probed}s"
+        );
     }
 
     #[test]
     fn plain_and_already_indexed_files_are_not_applicable() {
-        let plain = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08mdat";
+        let plain =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08mdat";
         assert_eq!(insert_sidx(plain), Err(IndexError::NotApplicable));
         if !tool_on_path("ffmpeg") {
             return;
@@ -412,8 +549,15 @@ mod tests {
     #[test]
     fn malformed_input_is_refused_not_mangled() {
         assert!(matches!(insert_sidx(b""), Err(IndexError::NotApplicable)));
-        assert!(matches!(insert_sidx(b"\x00\x00\x00\x00moov\x00\x00\x00\x08moof"), Err(_)));
-        let truncated = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x40moof";
-        assert!(matches!(insert_sidx(truncated), Err(IndexError::Unsupported(_))));
+        assert!(matches!(
+            insert_sidx(b"\x00\x00\x00\x00moov\x00\x00\x00\x08moof"),
+            Err(_)
+        ));
+        let truncated =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x40moof";
+        assert!(matches!(
+            insert_sidx(truncated),
+            Err(IndexError::Unsupported(_))
+        ));
     }
 }

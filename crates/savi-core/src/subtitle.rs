@@ -65,12 +65,17 @@ pub fn parse_subtitles(text: &str) -> Result<Vec<SubtitleLine>, SubtitleError> {
         // Lines before the timing line are an SRT counter or VTT cue id —
         // both ignored. A block with no timing line is skipped (stray
         // garbage, orphaned counters).
-        let Some(timing_idx) = block.iter().position(|l| l.contains("-->")) else {
+        let Some(timing_idx) = block.iter().position(|l| l.contains("-->"))
+        else {
             continue;
         };
         let (start_ms, end_ms) = parse_timing_line(block[timing_idx])?;
         let text = collapse_ws(
-            &block[timing_idx + 1..].iter().map(|l| strip_tags(l)).collect::<Vec<_>>().join(" "),
+            &block[timing_idx + 1..]
+                .iter()
+                .map(|l| strip_tags(l))
+                .collect::<Vec<_>>()
+                .join(" "),
         );
         if text.is_empty() || end_ms <= start_ms {
             continue;
@@ -84,7 +89,12 @@ pub fn parse_subtitles(text: &str) -> Result<Vec<SubtitleLine>, SubtitleError> {
     Ok(cues
         .into_iter()
         .enumerate()
-        .map(|(index, (start_ms, end_ms, text))| SubtitleLine { index, start_ms, end_ms, text })
+        .map(|(index, (start_ms, end_ms, text))| SubtitleLine {
+            index,
+            start_ms,
+            end_ms,
+            text,
+        })
         .collect())
 }
 
@@ -112,9 +122,9 @@ fn blocks(text: &str) -> Vec<Vec<&str>> {
 fn is_metadata_block(first_line: &str) -> bool {
     let first = first_line.trim_start();
     ["WEBVTT", "NOTE", "STYLE", "REGION"].iter().any(|kw| {
-        first
-            .strip_prefix(kw)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+        first.strip_prefix(kw).is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with([' ', '\t'])
+        })
     })
 }
 
@@ -124,16 +134,27 @@ fn parse_timing_line(line: &str) -> Result<(i64, i64), SubtitleError> {
     let bad = || SubtitleError::Parse(format!("bad timing line {line:?}"));
     let (start_raw, rest) = line.split_once("-->").ok_or_else(bad)?;
     let end_raw = rest.split_whitespace().next().ok_or_else(bad)?;
-    Ok((parse_timestamp(start_raw.trim(), line)?, parse_timestamp(end_raw, line)?))
+    Ok((
+        parse_timestamp(start_raw.trim(), line)?,
+        parse_timestamp(end_raw, line)?,
+    ))
 }
 
 /// Accepts `HH:MM:SS.mmm`, `HH:MM:SS,mmm`, and hour-optional `MM:SS.mmm`.
 /// Fractional digits beyond three are truncated; a missing fraction is 0.
 fn parse_timestamp(ts: &str, context: &str) -> Result<i64, SubtitleError> {
-    let bad = || SubtitleError::Parse(format!("bad timestamp {ts:?} in timing line {context:?}"));
+    let bad = || {
+        SubtitleError::Parse(format!(
+            "bad timestamp {ts:?} in timing line {context:?}"
+        ))
+    };
     let parts: Vec<&str> = ts.split(':').collect();
     let (hours, minutes, secs_part) = match parts.as_slice() {
-        [h, m, s] => (parse_uint(h).ok_or_else(bad)?, parse_uint(m).ok_or_else(bad)?, *s),
+        [h, m, s] => (
+            parse_uint(h).ok_or_else(bad)?,
+            parse_uint(m).ok_or_else(bad)?,
+            *s,
+        ),
         [m, s] => (0, parse_uint(m).ok_or_else(bad)?, *s),
         _ => return Err(bad()),
     };
@@ -172,7 +193,11 @@ fn strip_tags(s: &str) -> String {
     let mut rest = s;
     while let Some(open) = rest.find(['<', '{']) {
         out.push_str(&rest[..open]);
-        let closer = if rest.as_bytes()[open] == b'<' { '>' } else { '}' };
+        let closer = if rest.as_bytes()[open] == b'<' {
+            '>'
+        } else {
+            '}'
+        };
         let after_open = &rest[open + 1..];
         match after_open.find(closer) {
             Some(rel) => rest = &after_open[rel + 1..],
@@ -221,15 +246,21 @@ fn parse_ttml(text: &str) -> Result<Vec<SubtitleLine>, SubtitleError> {
     let mut cues: Vec<(i64, i64, String)> = Vec::new();
     for element in p_elements(text) {
         let (open_tag, inner) = element;
-        let Some(begin) = attr_value(open_tag, "begin") else { continue };
-        let Some(start_ms) = parse_ttml_time(&begin, tick_rate) else { continue };
+        let Some(begin) = attr_value(open_tag, "begin") else {
+            continue;
+        };
+        let Some(start_ms) = parse_ttml_time(&begin, tick_rate) else {
+            continue;
+        };
         let end_ms = match attr_value(open_tag, "end") {
             Some(end) => match parse_ttml_time(&end, tick_rate) {
                 Some(ms) => ms,
                 None => continue,
             },
             // `dur` is the other spelling: a length, not an instant.
-            None => match attr_value(open_tag, "dur").and_then(|d| parse_ttml_time(&d, tick_rate)) {
+            None => match attr_value(open_tag, "dur")
+                .and_then(|d| parse_ttml_time(&d, tick_rate))
+            {
                 Some(dur) => start_ms + dur,
                 None => continue,
             },
@@ -253,7 +284,12 @@ fn parse_ttml(text: &str) -> Result<Vec<SubtitleLine>, SubtitleError> {
     Ok(cues
         .into_iter()
         .enumerate()
-        .map(|(index, (start_ms, end_ms, text))| SubtitleLine { index, start_ms, end_ms, text })
+        .map(|(index, (start_ms, end_ms, text))| SubtitleLine {
+            index,
+            start_ms,
+            end_ms,
+            text,
+        })
         .collect())
 }
 
@@ -307,7 +343,10 @@ fn attr_value(fragment: &str, name: &str) -> Option<String> {
         let at = from + rel;
         // Must be preceded by whitespace/`<` so `end` doesn't match `dataend`.
         let boundary_ok = at == 0
-            || matches!(fragment.as_bytes()[at - 1], b' ' | b'\t' | b'\n' | b'<' | b'"' | b'\'');
+            || matches!(
+                fragment.as_bytes()[at - 1],
+                b' ' | b'\t' | b'\n' | b'<' | b'"' | b'\''
+            );
         let after = &fragment[at + name.len()..];
         let after_trimmed = after.trim_start();
         if boundary_ok && after_trimmed.starts_with('=') {
@@ -336,7 +375,9 @@ fn parse_ttml_time(value: &str, tick_rate: f64) -> Option<i64> {
         // Clock form — the same spellings the SRT/VTT parser accepts.
         return parse_timestamp(v, value).ok();
     }
-    let split = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
+    let split = v
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(v.len());
     let (number, metric) = v.split_at(split);
     let n: f64 = number.parse().ok()?;
     let ms = match metric.trim() {
@@ -432,7 +473,8 @@ fn decode_entities(s: &str) -> String {
 /// plain overlap merge, NOT the daemon's condensing merge, whose padding and
 /// gap-joining count silence as speech.
 pub fn speaking_time_ms(lines: &[SubtitleLine]) -> i64 {
-    let mut ranges: Vec<(i64, i64)> = lines.iter().map(|l| (l.start_ms, l.end_ms)).collect();
+    let mut ranges: Vec<(i64, i64)> =
+        lines.iter().map(|l| (l.start_ms, l.end_ms)).collect();
     ranges.sort_unstable();
     let mut total = 0;
     let mut current: Option<(i64, i64)> = None;
@@ -467,8 +509,18 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                SubtitleLine { index: 0, start_ms: 1000, end_ms: 2500, text: "Hola mundo".into() },
-                SubtitleLine { index: 1, start_ms: 5250, end_ms: 6000, text: "¿Qué tal?".into() },
+                SubtitleLine {
+                    index: 0,
+                    start_ms: 1000,
+                    end_ms: 2500,
+                    text: "Hola mundo".into()
+                },
+                SubtitleLine {
+                    index: 1,
+                    start_ms: 5250,
+                    end_ms: 6000,
+                    text: "¿Qué tal?".into()
+                },
             ]
         );
     }
@@ -502,7 +554,12 @@ mod tests {
                     end_ms: 4500,
                     text: "Primera línea".into()
                 },
-                SubtitleLine { index: 1, start_ms: 60_000, end_ms: 62_000, text: "Segunda".into() },
+                SubtitleLine {
+                    index: 1,
+                    start_ms: 60_000,
+                    end_ms: 62_000,
+                    text: "Segunda".into()
+                },
             ]
         );
     }
@@ -569,7 +626,10 @@ mod tests {
         // `<br/>` between spans is a WORD boundary. Stripping it like an
         // inline tag would yield "cuentade", costing both words a lemma.
         let lines = parse_subtitles(NETFLIX_TTML).unwrap();
-        assert_eq!(lines[1].text, "Es buenísimo porque me di cuenta de que sos importante para Go!,");
+        assert_eq!(
+            lines[1].text,
+            "Es buenísimo porque me di cuenta de que sos importante para Go!,"
+        );
     }
 
     #[test]
@@ -585,8 +645,16 @@ mod tests {
         let lines = parse_subtitles(ttml).unwrap();
         assert_eq!(lines.len(), 3, "got: {lines:?}");
         assert_eq!((lines[0].start_ms, lines[0].end_ms), (1500, 3000));
-        assert_eq!((lines[1].start_ms, lines[1].end_ms), (5000, 7250), "dur adds to begin");
-        assert_eq!((lines[2].start_ms, lines[2].end_ms), (10_000, 12_500), "seconds metric");
+        assert_eq!(
+            (lines[1].start_ms, lines[1].end_ms),
+            (5000, 7250),
+            "dur adds to begin"
+        );
+        assert_eq!(
+            (lines[2].start_ms, lines[2].end_ms),
+            (10_000, 12_500),
+            "seconds metric"
+        );
     }
 
     #[test]
@@ -615,14 +683,21 @@ mod tests {
     #[test]
     fn xml_that_is_not_ttml_is_a_loud_error() {
         // A stray XML file should say what it is, not silently yield nothing.
-        let err = parse_subtitles("<?xml version=\"1.0\"?>\n<rss><channel/></rss>").unwrap_err();
+        let err =
+            parse_subtitles("<?xml version=\"1.0\"?>\n<rss><channel/></rss>")
+                .unwrap_err();
         assert!(matches!(err, SubtitleError::Parse(_)), "got: {err:?}");
     }
 
     // ── Speaking time ────────────────────────────────────────────────────
 
     fn cue(index: usize, start_ms: i64, end_ms: i64) -> SubtitleLine {
-        SubtitleLine { index, start_ms, end_ms, text: format!("cue {index}") }
+        SubtitleLine {
+            index,
+            start_ms,
+            end_ms,
+            text: format!("cue {index}"),
+        }
     }
 
     #[test]
@@ -678,7 +753,11 @@ pub fn scrub_cc(text: &str) -> String {
     while let Some(open) = rest.find(['[', '(']) {
         unbracketed.push_str(&rest[..open]);
         unbracketed.push(' ');
-        let closer = if rest.as_bytes()[open] == b'[' { ']' } else { ')' };
+        let closer = if rest.as_bytes()[open] == b'[' {
+            ']'
+        } else {
+            ')'
+        };
         match rest[open + 1..].find(closer) {
             Some(rel) => rest = &rest[open + 1 + rel + 1..],
             None => break,

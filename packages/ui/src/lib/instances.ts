@@ -9,11 +9,12 @@ import { trackAnalyticsEvent } from "./analytics";
 import { noticeMissingRoute, PlaybackPositions } from "./playbackPosition";
 
 // TWO backends. `api` = the CLOUD (words report + mark-known — the source of
-// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio, synthesis,
-// takes, and the heard/flag playback events). The desktop host points daemonApi
-// at its embedded daemon; on web it stays unconfigured until the cloud-audio PR
-// gives re-listen a cloud source. Keeping them separate is why an episodes
-// failure now names the daemon and a words failure names the cloud.
+// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio,
+// synthesis, takes, and the heard/flag playback events). The desktop host
+// points daemonApi at its embedded daemon; on web it stays unconfigured until
+// the cloud-audio PR gives re-listen a cloud source. Keeping them separate is
+// why an episodes failure now names the daemon and a words failure names the
+// cloud.
 export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).

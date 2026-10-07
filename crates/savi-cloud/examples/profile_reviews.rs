@@ -3,8 +3,8 @@
 //! READ-ONLY. Answers the questions the training design hinges on — lapse rate
 //! (events-per-parameter), how many ratings are a card's FIRST (where the
 //! pre-review state is purely implicit and therefore purely a function of the
-//! depth weights), and per-context coverage (whether each weight is identifiable
-//! at all).
+//! depth weights), and per-context coverage (whether each weight is
+//! identifiable at all).
 //!
 //! ```sh
 //! cargo run -p savi-cloud --features postgres --example profile_reviews
@@ -185,7 +185,10 @@ async fn main() -> anyhow::Result<()> {
     for r in &rows {
         let w: i64 = r.get("within_5s");
         let t: i64 = r.get("total");
-        println!("{w} of {t} repeat-pairs are <5 s apart ({:.1}%)", 100.0 * w as f64 / t.max(1) as f64);
+        println!(
+            "{w} of {t} repeat-pairs are <5 s apart ({:.1}%)",
+            100.0 * w as f64 / t.max(1) as f64
+        );
     }
 
     section("review timeline (for a time-based holdout split)");
@@ -197,7 +200,11 @@ async fn main() -> anyhow::Result<()> {
     .fetch_all(&pool)
     .await?;
     for r in &rows {
-        println!("{}  {:>6}", r.get::<String, _>("month"), r.get::<i64, _>("n"));
+        println!(
+            "{}  {:>6}",
+            r.get::<String, _>("month"),
+            r.get::<i64, _>("n")
+        );
     }
 
     Ok(())

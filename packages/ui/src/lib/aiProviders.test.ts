@@ -1,12 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { AI_PROVIDERS, acceptsModel, effectiveModel, findProvider, inPrecedenceOrder, isAiProvider, modelChoices, providerIds, providerName } from "./aiProviders";
+import {
+  AI_PROVIDERS,
+  acceptsModel,
+  effectiveModel,
+  findProvider,
+  inPrecedenceOrder,
+  isAiProvider,
+  modelChoices,
+  providerIds,
+  providerName,
+} from "./aiProviders";
 
 describe("aiProviders", () => {
   it("mirrors savi-cloud's SEALED_PROVIDERS exactly", () => {
     // The ids are the join between an api_keys row and an ai.rs chain entry.
     // A typo stores a key the chain silently never looks at, so pin the set.
     expect(providerIds().sort()).toEqual(
-      ["anthropic", "cerebras", "deepl", "gemini", "groq", "openai", "openrouter"].sort(),
+      [
+        "anthropic",
+        "cerebras",
+        "deepl",
+        "gemini",
+        "groq",
+        "openai",
+        "openrouter",
+      ].sort(),
     );
   });
 
@@ -21,8 +39,11 @@ describe("aiProviders", () => {
   });
 
   it("reports the model a key will actually be spent on", () => {
-    expect(effectiveModel({ provider: "anthropic", model: "claude-opus-5" })).toBe("claude-opus-5");
-    // Unset falls back to savi's default for the provider — a real answer, not blank.
+    expect(
+      effectiveModel({ provider: "anthropic", model: "claude-opus-5" }),
+    ).toBe("claude-opus-5");
+    // Unset falls back to savi's default for the provider — a real answer, not
+    // blank.
     expect(effectiveModel({ provider: "anthropic", model: null })).toBe(
       findProvider("anthropic")!.defaultModel,
     );
@@ -47,10 +68,17 @@ describe("aiProviders", () => {
       { id: "newest", createdAtMs: 300 },
       { id: "mid", createdAtMs: 200 },
     ];
-    expect(inPrecedenceOrder(keys).map((k) => k.id)).toEqual(["newest", "mid", "old"]);
+    expect(inPrecedenceOrder(keys).map((k) => k.id)).toEqual([
+      "newest",
+      "mid",
+      "old",
+    ]);
     // Sorting, not reversing: the response order is oldest-first today but
     // that is the OpenSubtitles section's requirement, not a contract here.
-    expect(keys.map((k) => k.id), "must not mutate its input").toEqual(["old", "newest", "mid"]);
+    expect(
+      keys.map((k) => k.id),
+      "must not mutate its input",
+    ).toEqual(["old", "newest", "mid"]);
   });
 
   it("gives every provider somewhere to get a key", () => {
@@ -69,6 +97,10 @@ describe("modelChoices for the learning chain", () => {
     expect(out).toContain(anthropic.defaultModel);
   });
   it("only the strong chain's providers have a learning default", () => {
-    expect(AI_PROVIDERS.filter((p) => p.learningModel).map((p) => p.id).sort()).toEqual(["anthropic", "gemini", "openrouter"]);
+    expect(
+      AI_PROVIDERS.filter((p) => p.learningModel)
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(["anthropic", "gemini", "openrouter"]);
   });
 });

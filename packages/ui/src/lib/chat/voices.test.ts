@@ -3,13 +3,24 @@ import type { VoiceLike } from "../speech";
 import { assignVoices, voicesFor } from "./voices";
 import { NARRATOR } from "./types";
 
-const v = (name: string, lang: string): VoiceLike => ({ name, lang, localService: true });
+const v = (name: string, lang: string): VoiceLike => ({
+  name,
+  lang,
+  localService: true,
+});
 
-const catalogue = [v("Mónica", "es-ES"), v("Jorge", "es-ES"), v("Samantha", "en-US")];
+const catalogue = [
+  v("Mónica", "es-ES"),
+  v("Jorge", "es-ES"),
+  v("Samantha", "en-US"),
+];
 
 describe("voicesFor", () => {
   it("matches on the base subtag", () => {
-    expect(voicesFor(catalogue, "es-AR").map((x) => x.name)).toEqual(["Mónica", "Jorge"]);
+    expect(voicesFor(catalogue, "es-AR").map((x) => x.name)).toEqual([
+      "Mónica",
+      "Jorge",
+    ]);
   });
   it("is empty for a language with no voices", () => {
     expect(voicesFor(catalogue, "ja")).toEqual([]);
@@ -29,7 +40,10 @@ describe("assignVoices", () => {
     const one = [v("Mónica", "es-ES")];
     const out = assignVoices(["agent", "officer"], one, "es");
     expect(out.agent.voiceName).toBeUndefined();
-    expect([out.agent.pitch, out.agent.rate]).not.toEqual([out.officer.pitch, out.officer.rate]);
+    expect([out.agent.pitch, out.agent.rate]).not.toEqual([
+      out.officer.pitch,
+      out.officer.rate,
+    ]);
   });
 
   it("is deterministic — a character sounds the same on resume", () => {

@@ -39,7 +39,9 @@ function deps(over: Partial<RecorderDeps> = {}) {
 
 describe("pickMimeType", () => {
   it("prefers opus in webm", () => {
-    expect(pickMimeType((t) => t.startsWith("audio/webm"))).toBe("audio/webm;codecs=opus");
+    expect(pickMimeType((t) => t.startsWith("audio/webm"))).toBe(
+      "audio/webm;codecs=opus",
+    );
   });
 
   it("falls back to mp4 for WebKit, which has neither webm nor opus", () => {
@@ -136,6 +138,8 @@ describe("startRecording", () => {
   it("passes the negotiated mime type to the recorder", async () => {
     const { deps: d } = deps();
     await startRecording(d);
-    expect(FakeRecorder.constructedWith).toEqual({ mimeType: "audio/webm;codecs=opus" });
+    expect(FakeRecorder.constructedWith).toEqual({
+      mimeType: "audio/webm;codecs=opus",
+    });
   });
 });

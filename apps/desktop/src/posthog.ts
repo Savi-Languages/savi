@@ -65,7 +65,10 @@ if (analyticsOn) {
 // the bundle.
 if (analyticsOn) {
   console.log(`savi: analytics ON -> ${import.meta.env.VITE_POSTHOG_HOST}`);
-} else if (import.meta.env.VITE_POSTHOG_KEY && import.meta.env.VITE_POSTHOG_HOST) {
+} else if (
+  import.meta.env.VITE_POSTHOG_KEY &&
+  import.meta.env.VITE_POSTHOG_HOST
+) {
   console.log(
     "savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
   );

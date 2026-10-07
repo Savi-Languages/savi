@@ -78,6 +78,10 @@ test("a failed fetch explains the remedy instead of just failing", async () => {
     log: () => {},
   });
   assert.equal(result.ok, false);
-  assert.match(result.message, /network is unreachable/, "says what went wrong");
+  assert.match(
+    result.message,
+    /network is unreachable/,
+    "says what went wrong",
+  );
   assert.match(result.message, /fetch:ffmpeg/, "and how to get out of it");
 });

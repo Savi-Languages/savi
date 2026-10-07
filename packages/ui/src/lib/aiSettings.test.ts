@@ -1,20 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { readAiModelSettings, readModelChoices, withModel } from "./aiSettings";
-import { AI_PROVIDERS, modelChoices, reachableProviders, findProvider } from "./aiProviders";
+import {
+  AI_PROVIDERS,
+  modelChoices,
+  reachableProviders,
+  findProvider,
+} from "./aiProviders";
 import type { UserApiKey } from "./types";
 
 const key = (provider: string): UserApiKey =>
-  ({ id: provider, provider, key: "••", masked: true, model: null }) as UserApiKey;
+  ({
+    id: provider,
+    provider,
+    key: "••",
+    masked: true,
+    model: null,
+  }) as UserApiKey;
 
 describe("readModelChoices", () => {
   it("reads the provider→model map", () => {
-    expect(readModelChoices({ model: { anthropic: "claude-opus-5" } })).toEqual({
-      anthropic: "claude-opus-5",
-    });
+    expect(readModelChoices({ model: { anthropic: "claude-opus-5" } })).toEqual(
+      {
+        anthropic: "claude-opus-5",
+      },
+    );
   });
 
   it("survives every shape a missing or half-written setting takes", () => {
-    for (const bad of [undefined, null, {}, { model: null }, { model: "nope" }, { model: { a: 3 } }]) {
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { model: null },
+      { model: "nope" },
+      { model: { a: 3 } },
+    ]) {
       expect(readModelChoices(bad)).toEqual({});
     }
     // Blank is not a choice.
@@ -60,7 +80,9 @@ describe("modelChoices", () => {
   it("keeps a model the user already chose, even if the list forgot it", () => {
     // Model ids rot. A dropdown that silently drops the id someone is using
     // would change their model by rendering.
-    expect(modelChoices(anthropic, "claude-from-next-year")).toContain("claude-from-next-year");
+    expect(modelChoices(anthropic, "claude-from-next-year")).toContain(
+      "claude-from-next-year",
+    );
   });
 });
 
@@ -71,7 +93,9 @@ describe("a model id typed by hand", () => {
     const anthropic = findProvider("anthropic")!;
     const chosen = withModel({}, "anthropic", "claude-from-next-week");
     expect(chosen.anthropic).toBe("claude-from-next-week");
-    expect(modelChoices(anthropic, chosen.anthropic)).toContain("claude-from-next-week");
+    expect(modelChoices(anthropic, chosen.anthropic)).toContain(
+      "claude-from-next-week",
+    );
   });
 
   it("is trimmed, and blank means no choice at all", () => {
@@ -92,7 +116,12 @@ describe("a model id typed by hand", () => {
 
 describe("readAiModelSettings", () => {
   it("reads both maps, and each is empty when absent", () => {
-    expect(readAiModelSettings({ model: { anthropic: "a" }, learningModel: { anthropic: "b" } })).toEqual({
+    expect(
+      readAiModelSettings({
+        model: { anthropic: "a" },
+        learningModel: { anthropic: "b" },
+      }),
+    ).toEqual({
       model: { anthropic: "a" },
       learningModel: { anthropic: "b" },
     });
@@ -100,6 +129,9 @@ describe("readAiModelSettings", () => {
       model: { anthropic: "a" },
       learningModel: {},
     });
-    expect(readAiModelSettings(undefined)).toEqual({ model: {}, learningModel: {} });
+    expect(readAiModelSettings(undefined)).toEqual({
+      model: {},
+      learningModel: {},
+    });
   });
 });

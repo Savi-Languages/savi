@@ -66,7 +66,9 @@ export function productionModality(
 ): ProductionModality {
   const target = lemma.toLowerCase();
   const cued = visible.some(
-    (v) => v.lemma === target && (v.atMs === Number.POSITIVE_INFINITY || nowMs - v.atMs <= windowMs),
+    (v) =>
+      v.lemma === target &&
+      (v.atMs === Number.POSITIVE_INFINITY || nowMs - v.atMs <= windowMs),
   );
   return cued ? "echo" : "spoken";
 }

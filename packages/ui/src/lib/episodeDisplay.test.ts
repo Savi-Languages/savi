@@ -10,13 +10,18 @@ import {
 
 describe("showOf", () => {
   it("prefers the daemon's verbatim show over the sanitized folder", () => {
-    expect(showOf({ id: "Go Live Your Way/S01E15 whatever", show: "Go! Live Your Way" })).toBe(
-      "Go! Live Your Way"
-    );
+    expect(
+      showOf({
+        id: "Go Live Your Way/S01E15 whatever",
+        show: "Go! Live Your Way",
+      }),
+    ).toBe("Go! Live Your Way");
   });
 
   it("falls back to the id's folder component (Drive/legacy episodes)", () => {
-    expect(showOf({ id: "Go Live Your Way/S01E15 whatever" })).toBe("Go Live Your Way");
+    expect(showOf({ id: "Go Live Your Way/S01E15 whatever" })).toBe(
+      "Go Live Your Way",
+    );
     expect(showOf({ id: "x/y", show: null })).toBe("x");
   });
 
@@ -29,18 +34,22 @@ describe("showOf", () => {
 
 describe("cleanTitle", () => {
   it("strips the Netflix track-label + IMSC extension tail", () => {
-    expect(cleanTitle("S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc")).toBe(
-      "S01E15 Episode 15"
-    );
+    expect(
+      cleanTitle(
+        "S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
+      ),
+    ).toBe("S01E15 Episode 15");
   });
 
   it("strips a bare parenthesized language label with [CC]", () => {
-    expect(cleanTitle("S02E03 The Heist (English) [CC]")).toBe("S02E03 The Heist");
+    expect(cleanTitle("S02E03 The Heist (English) [CC]")).toBe(
+      "S02E03 The Heist",
+    );
   });
 
   it("leaves ordinary titles alone (dashes in real titles survive)", () => {
     expect(cleanTitle("Spider-Man - Into the Spider-Verse")).toBe(
-      "Spider-Man - Into the Spider-Verse"
+      "Spider-Man - Into the Spider-Verse",
     );
   });
 
@@ -55,7 +64,7 @@ describe("displayTitle", () => {
       displayTitle({
         id: "Go Live Your Way/S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
         title: "S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
-      })
+      }),
     ).toBe("Go Live Your Way S01E15");
   });
 
@@ -65,13 +74,16 @@ describe("displayTitle", () => {
         id: "Go Live Your Way/S01E15 Episode 15",
         title: "S01E15 Episode 15",
         show: "Go! Live Your Way",
-      })
+      }),
     ).toBe("Go! Live Your Way S01E15");
   });
 
   it("joins show and a marker-less title with an em dash", () => {
     expect(
-      displayTitle({ id: "The Unbroken Voice/Sangre por sangre", title: "Sangre por sangre" })
+      displayTitle({
+        id: "The Unbroken Voice/Sangre por sangre",
+        title: "Sangre por sangre",
+      }),
     ).toBe("The Unbroken Voice — Sangre por sangre");
   });
 
@@ -81,7 +93,10 @@ describe("displayTitle", () => {
 
   it("uses the cleaned title alone for flat/unknown-show ids", () => {
     expect(
-      displayTitle({ id: "Unknown Show/Go.Live.Your.Way.S01E01", title: "Go.Live.Your.Way.S01E01.WEBRip" })
+      displayTitle({
+        id: "Unknown Show/Go.Live.Your.Way.S01E01",
+        title: "Go.Live.Your.Way.S01E01.WEBRip",
+      }),
     ).toBe("Go.Live.Your.Way.S01E01.WEBRip");
   });
 });
@@ -90,8 +105,16 @@ describe("showGroups", () => {
   it("keys by the stable showId so a renamed show stays one group", () => {
     // Same show captured under English and Spanish profile languages.
     const eps = [
-      { id: "Go Live Your Way/S01E01", show: "Go! Live Your Way", showId: "netflix:80209013" },
-      { id: "Go Vive a Tu Manera/S01E02", show: "Go! Vive a Tu Manera", showId: "netflix:80209013" },
+      {
+        id: "Go Live Your Way/S01E01",
+        show: "Go! Live Your Way",
+        showId: "netflix:80209013",
+      },
+      {
+        id: "Go Vive a Tu Manera/S01E02",
+        show: "Go! Vive a Tu Manera",
+        showId: "netflix:80209013",
+      },
     ];
     const groups = showGroups(eps);
     expect(groups.keyFor(eps[0])).toBe("netflix:80209013");
@@ -100,7 +123,11 @@ describe("showGroups", () => {
   });
 
   it("aliases folder-keyed episodes (pre-showId, Drive) into the showId group", () => {
-    const withId = { id: "Go Live Your Way/S01E02", show: "Go! Live Your Way", showId: "netflix:80209013" };
+    const withId = {
+      id: "Go Live Your Way/S01E02",
+      show: "Go! Live Your Way",
+      showId: "netflix:80209013",
+    };
     const legacy = { id: "Go Live Your Way/S01E01" }; // captured before showId existed
     const groups = showGroups([withId, legacy]);
     expect(groups.keyFor(legacy)).toBe("netflix:80209013");
@@ -116,7 +143,10 @@ describe("showGroups", () => {
     ];
     const groups = showGroups(eps);
     expect(groups.keyFor(eps[0])).toBe("Some Show");
-    expect(groups.options.map(([, label]) => label)).toEqual(["Other Show", "Some Show"]);
+    expect(groups.options.map(([, label]) => label)).toEqual([
+      "Other Show",
+      "Some Show",
+    ]);
   });
 
   it("excludes flat/unknown-show episodes from grouping", () => {
@@ -130,12 +160,20 @@ describe("labelFor (latest-read show name)", () => {
   // A show renamed by a profile-language switch: showId-bearing captures all
   // carry the fresh name (the daemon refreshes them at finish); stale names
   // survive only on pre-showId and Drive-only episodes.
-  const fresh = { id: "Go Vive a tu Manera/S01E15", show: "Go! Vive a tu Manera", showId: "netflix:80209013" };
+  const fresh = {
+    id: "Go Vive a tu Manera/S01E15",
+    show: "Go! Vive a tu Manera",
+    showId: "netflix:80209013",
+  };
   // An older capture: its library folder keeps the pre-rename name (paths are
   // assigned once and never move) but its verbatim show was refreshed by the
   // daemon at the renaming capture's finish. It also bridges the old folder
   // into the showId group for store-less episodes.
-  const bridge = { id: "Go Live Your Way/S01E02", show: "Go! Vive a tu Manera", showId: "netflix:80209013" };
+  const bridge = {
+    id: "Go Live Your Way/S01E02",
+    show: "Go! Vive a tu Manera",
+    showId: "netflix:80209013",
+  };
   const stale = { id: "Go Live Your Way/S01E14", show: "Go! Live Your Way" }; // pre-showId capture
   const driveOnly = { id: "Go Live Your Way/S01E01" }; // folder name only
 
@@ -155,7 +193,10 @@ describe("labelFor (latest-read show name)", () => {
   it("renders renamed rows uniformly via the displayTitle override", () => {
     const groups = showGroups([fresh, bridge, driveOnly]);
     const title = displayTitle(
-      { ...driveOnly, title: "S01E01 Episode 1 - es - Spanish (Latin America) [CC].nfimsc" },
+      {
+        ...driveOnly,
+        title: "S01E01 Episode 1 - es - Spanish (Latin America) [CC].nfimsc",
+      },
       groups.labelFor(driveOnly),
     );
     expect(title).toBe("Go! Vive a tu Manera S01E01");
@@ -164,16 +205,19 @@ describe("labelFor (latest-read show name)", () => {
   it("is null for ungrouped episodes and override falls back to the episode's own show", () => {
     const groups = showGroups([fresh]);
     expect(groups.labelFor({ id: "flat-episode" })).toBeNull();
-    expect(displayTitle({ id: "X/S01E02", title: "S01E02", show: "X Files" }, null)).toBe(
-      "X Files S01E02",
-    );
+    expect(
+      displayTitle({ id: "X/S01E02", title: "S01E02", show: "X Files" }, null),
+    ).toBe("X Files S01E02");
   });
 });
 
 describe("episodeLabel", () => {
   it("reduces to the season/episode marker inside a show", () => {
     expect(
-      episodeLabel({ id: "GO Vive a tu manera/S01E11", title: "GO! Vive a tu manera S01E11" }),
+      episodeLabel({
+        id: "GO Vive a tu manera/S01E11",
+        title: "GO! Vive a tu manera S01E11",
+      }),
     ).toBe("S01E11");
   });
 
@@ -188,12 +232,18 @@ describe("episodeLabel", () => {
 
   it("drops a leading show prefix when there is no marker", () => {
     expect(
-      episodeLabel({ id: "Dark/Secrets", title: "Dark — Secrets", show: "Dark" }),
+      episodeLabel({
+        id: "Dark/Secrets",
+        title: "Dark — Secrets",
+        show: "Dark",
+      }),
     ).toBe("Secrets");
   });
 
   it("never returns empty — a title that IS the show name stays put", () => {
-    expect(episodeLabel({ id: "Dark/Dark", title: "Dark", show: "Dark" })).toBe("Dark");
+    expect(episodeLabel({ id: "Dark/Dark", title: "Dark", show: "Dark" })).toBe(
+      "Dark",
+    );
   });
 });
 
@@ -221,14 +271,22 @@ describe("compareEpisodesLatestFirst", () => {
   });
 
   it("later seasons come first", () => {
-    const list = [ep("s/a", "S01E10", 1), ep("s/b", "S02E01", 2), ep("s/c", "S01E09", 3)];
+    const list = [
+      ep("s/a", "S01E10", 1),
+      ep("s/b", "S02E01", 2),
+      ep("s/c", "S01E09", 3),
+    ];
     list.sort(compareEpisodesLatestFirst);
     expect(list.map((e) => e.title)).toEqual(["S02E01", "S01E10", "S01E09"]);
   });
 
   it("parses the marker out of cruft-laden titles", () => {
     const list = [
-      ep("s/e2", "S01E02 Episode 2 - es - Spanish (Latin America) [CC].nfimsc", 1),
+      ep(
+        "s/e2",
+        "S01E02 Episode 2 - es - Spanish (Latin America) [CC].nfimsc",
+        1,
+      ),
       ep("s/e11", "S01E11 - es - Spanish [CC].nfimsc", 2),
     ];
     list.sort(compareEpisodesLatestFirst);

@@ -44,15 +44,30 @@ use crate::AppState;
 
 /// Providers a key may be stored for. A new integration is one entry here —
 /// the table is provider-agnostic.
-pub const PROVIDERS: &[&str] =
-    &["opensubtitles", "openrouter", "gemini", "groq", "cerebras", "openai", "anthropic", "deepl"];
+pub const PROVIDERS: &[&str] = &[
+    "opensubtitles",
+    "openrouter",
+    "gemini",
+    "groq",
+    "cerebras",
+    "openai",
+    "anthropic",
+    "deepl",
+];
 
 /// The subset the CLOUD spends on the user's behalf, so the value is sealed at
 /// rest and never returned. Everything here must also be in [`PROVIDERS`], and
 /// every name must match `ai.rs`'s provider names — that string is the join
 /// between a stored row and a chain entry.
-pub const SEALED_PROVIDERS: &[&str] =
-    &["openrouter", "gemini", "groq", "cerebras", "openai", "anthropic", "deepl"];
+pub const SEALED_PROVIDERS: &[&str] = &[
+    "openrouter",
+    "gemini",
+    "groq",
+    "cerebras",
+    "openai",
+    "anthropic",
+    "deepl",
+];
 
 /// Whether this provider's keys are sealed at rest and masked on read.
 pub fn is_sealed_provider(provider: &str) -> bool {
@@ -67,7 +82,10 @@ pub fn is_sealed_provider(provider: &str) -> bool {
 /// "not configured on this deployment" gate `AiState` and the Drive broker
 /// use. Never a silent fall back to plaintext.
 pub fn seal_key_from_env() -> Option<Arc<TokenKey>> {
-    let raw = std::env::var("SAVI_KEY_SEAL_SECRET").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())?;
+    let raw = std::env::var("SAVI_KEY_SEAL_SECRET")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())?;
     match TokenKey::from_base64_named(&raw, "SAVI_KEY_SEAL_SECRET") {
         Ok(k) => Some(Arc::new(k)),
         Err(e) => {
@@ -88,15 +106,35 @@ fn aad(user_id: &str, provider: &str, id: &str) -> Vec<u8> {
 }
 
 /// Seal a raw key for storage. The stored form is base64 (the column is TEXT).
-pub fn seal_value(key: &TokenKey, user_id: &str, provider: &str, id: &str, raw: &str) -> String {
-    B64.encode(crypto::seal_with_aad(key, raw.as_bytes(), &aad(user_id, provider, id)))
+pub fn seal_value(
+    key: &TokenKey,
+    user_id: &str,
+    provider: &str,
+    id: &str,
+    raw: &str,
+) -> String {
+    B64.encode(crypto::seal_with_aad(
+        key,
+        raw.as_bytes(),
+        &aad(user_id, provider, id),
+    ))
 }
 
 /// Recover a raw key from a stored row. Fails on a wrong secret, a tampered
 /// blob, or a blob that belongs to a different row.
-pub fn open_value(key: &TokenKey, user_id: &str, row: &ApiKeyRow) -> anyhow::Result<String> {
-    let blob = B64.decode(row.key_value.trim()).map_err(|_| anyhow::anyhow!("sealed key is not valid base64"))?;
-    let plain = crypto::open_with_aad(key, &blob, &aad(user_id, &row.provider, &row.id))?;
+pub fn open_value(
+    key: &TokenKey,
+    user_id: &str,
+    row: &ApiKeyRow,
+) -> anyhow::Result<String> {
+    let blob = B64
+        .decode(row.key_value.trim())
+        .map_err(|_| anyhow::anyhow!("sealed key is not valid base64"))?;
+    let plain = crypto::open_with_aad(
+        key,
+        &blob,
+        &aad(user_id, &row.provider, &row.id),
+    )?;
     Ok(String::from_utf8(plain)?)
 }
 
@@ -104,7 +142,14 @@ pub fn open_value(key: &TokenKey, user_id: &str, row: &ApiKeyRow) -> anyhow::Res
 /// not enough to spend. Short keys mask entirely rather than leaking a
 /// proportionally large slice of themselves.
 fn mask(raw: &str) -> String {
-    let tail: String = raw.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = raw
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     if raw.chars().count() <= 8 {
         "••••".to_string()
     } else {
@@ -137,7 +182,11 @@ impl ApiKeyDto {
     /// tells two keys apart without being any part of either.
     fn from_row(row: ApiKeyRow) -> Self {
         let masked = row.sealed;
-        let key = if masked { mask(&row.key_value) } else { row.key_value };
+        let key = if masked {
+            mask(&row.key_value)
+        } else {
+            row.key_value
+        };
         Self {
             id: row.id,
             provider: row.provider,
@@ -163,8 +212,12 @@ pub async fn get_api_keys(
     AuthUser(user): AuthUser,
     Query(query): Query<KeysQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let rows = state.store.api_keys(&user, query.provider.as_deref()).await?;
-    let keys: Vec<ApiKeyDto> = rows.into_iter().map(ApiKeyDto::from_row).collect();
+    let rows = state
+        .store
+        .api_keys(&user, query.provider.as_deref())
+        .await?;
+    let keys: Vec<ApiKeyDto> =
+        rows.into_iter().map(ApiKeyDto::from_row).collect();
     Ok(Json(serde_json::json!({ "keys": keys })))
 }
 
@@ -198,16 +251,26 @@ pub async fn post_api_key(
     if key.is_empty() || key.len() > 200 {
         return Err(ApiError::bad_request("key must be 1–200 characters"));
     }
-    let label = body.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
+    let label = body
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
     if label.is_some_and(|l| l.len() > 64) {
         return Err(ApiError::bad_request("label too long (64 max)"));
     }
-    let model = body.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    let model = body
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
     if model.is_some_and(|m| m.len() > 128) {
         return Err(ApiError::bad_request("model too long (128 max)"));
     }
     if model.is_some() && !is_sealed_provider(&body.provider) {
-        return Err(ApiError::bad_request("model is only meaningful for an LLM provider"));
+        return Err(ApiError::bad_request(
+            "model is only meaningful for an LLM provider",
+        ));
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -289,44 +352,99 @@ mod tests {
     #[test]
     fn sealed_providers_are_all_known_providers() {
         for p in SEALED_PROVIDERS {
-            assert!(PROVIDERS.contains(p), "{p} is sealed but not an accepted provider");
+            assert!(
+                PROVIDERS.contains(p),
+                "{p} is sealed but not an accepted provider"
+            );
         }
-        assert!(!is_sealed_provider("opensubtitles"), "the client spends this one — it must stay raw");
+        assert!(
+            !is_sealed_provider("opensubtitles"),
+            "the client spends this one — it must stay raw"
+        );
     }
 
     #[test]
     fn seal_roundtrips_for_its_own_row() {
-        let sealed = seal_value(&key(), "user-1", "anthropic", "key-1", "sk-ant-abcdef123456");
-        assert!(!sealed.contains("sk-ant"), "ciphertext must not contain the key");
-        let opened = open_value(&key(), "user-1", &row("anthropic", &sealed, true)).unwrap();
+        let sealed = seal_value(
+            &key(),
+            "user-1",
+            "anthropic",
+            "key-1",
+            "sk-ant-abcdef123456",
+        );
+        assert!(
+            !sealed.contains("sk-ant"),
+            "ciphertext must not contain the key"
+        );
+        let opened =
+            open_value(&key(), "user-1", &row("anthropic", &sealed, true))
+                .unwrap();
         assert_eq!(opened, "sk-ant-abcdef123456");
     }
 
     #[test]
     fn a_sealed_key_does_not_open_for_another_row() {
-        let sealed = seal_value(&key(), "user-1", "anthropic", "key-1", "sk-ant-abcdef123456");
-        assert!(open_value(&key(), "user-2", &row("anthropic", &sealed, true)).is_err(), "wrong user");
-        assert!(open_value(&key(), "user-1", &row("openai", &sealed, true)).is_err(), "wrong provider");
+        let sealed = seal_value(
+            &key(),
+            "user-1",
+            "anthropic",
+            "key-1",
+            "sk-ant-abcdef123456",
+        );
+        assert!(
+            open_value(&key(), "user-2", &row("anthropic", &sealed, true))
+                .is_err(),
+            "wrong user"
+        );
+        assert!(
+            open_value(&key(), "user-1", &row("openai", &sealed, true))
+                .is_err(),
+            "wrong provider"
+        );
     }
 
     #[test]
     fn dto_masks_sealed_rows_and_passes_plaintext_ones_through() {
-        let dto = ApiKeyDto::from_row(row("opensubtitles", "os-raw-key-value", false));
-        assert_eq!(dto.key, "os-raw-key-value", "the client spends this one verbatim");
+        let dto = ApiKeyDto::from_row(row(
+            "opensubtitles",
+            "os-raw-key-value",
+            false,
+        ));
+        assert_eq!(
+            dto.key, "os-raw-key-value",
+            "the client spends this one verbatim"
+        );
         assert!(!dto.masked);
 
-        let sealed = seal_value(&key(), "user-1", "anthropic", "key-1", "sk-ant-abcdef123456");
+        let sealed = seal_value(
+            &key(),
+            "user-1",
+            "anthropic",
+            "key-1",
+            "sk-ant-abcdef123456",
+        );
         let dto = ApiKeyDto::from_row(row("anthropic", &sealed, true));
         assert!(dto.masked);
         assert!(dto.key.starts_with("••••"), "got {}", dto.key);
-        assert!(!dto.key.contains("sk-ant"), "the mask must not leak the key");
-        assert!(dto.key.chars().count() <= 8, "a hint, not a slice: {}", dto.key);
+        assert!(
+            !dto.key.contains("sk-ant"),
+            "the mask must not leak the key"
+        );
+        assert!(
+            dto.key.chars().count() <= 8,
+            "a hint, not a slice: {}",
+            dto.key
+        );
     }
 
     #[test]
     fn short_values_mask_entirely() {
         assert_eq!(mask("abc"), "••••");
-        assert_eq!(mask("12345678"), "••••", "8 chars is still too short to show a tail of 4");
+        assert_eq!(
+            mask("12345678"),
+            "••••",
+            "8 chars is still too short to show a tail of 4"
+        );
         assert_eq!(mask("123456789"), "••••6789");
     }
 }

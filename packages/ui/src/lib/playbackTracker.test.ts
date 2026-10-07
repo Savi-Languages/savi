@@ -3,18 +3,30 @@ import { PlaybackTracker } from "./playbackTracker";
 import type { SidecarLine } from "./types";
 
 function line(index: number, startMs: number, endMs: number): SidecarLine {
-  return { index, text: `line ${index}`, startMs, endMs, sourceStartMs: startMs };
+  return {
+    index,
+    text: `line ${index}`,
+    startMs,
+    endMs,
+    sourceStartMs: startMs,
+  };
 }
 
 // L0 [0,1000) L1 [1000,2000) L2 [2000,4000)
-const LINES: SidecarLine[] = [line(0, 0, 1000), line(1, 1000, 2000), line(2, 2000, 4000)];
+const LINES: SidecarLine[] = [
+  line(0, 0, 1000),
+  line(1, 1000, 2000),
+  line(2, 2000, 4000),
+];
 
 let heard: Array<{ lineIndex: number; atMs: number }>;
 let tracker: PlaybackTracker;
 
 beforeEach(() => {
   heard = [];
-  tracker = new PlaybackTracker(LINES, (lineIndex, atMs) => heard.push({ lineIndex, atMs }));
+  tracker = new PlaybackTracker(LINES, (lineIndex, atMs) =>
+    heard.push({ lineIndex, atMs }),
+  );
 });
 
 function tickAll(times: number[]) {
@@ -127,7 +139,9 @@ describe("reset", () => {
 describe("options", () => {
   it("respects a custom minPlayedFraction", () => {
     const strict: Array<number> = [];
-    const t = new PlaybackTracker(LINES, (i) => strict.push(i), { minPlayedFraction: 0.9 });
+    const t = new PlaybackTracker(LINES, (i) => strict.push(i), {
+      minPlayedFraction: 0.9,
+    });
     t.tick(200);
     t.tick(700); // 500ms of L0 = 50% < 90%
     t.tick(1200);
@@ -136,7 +150,9 @@ describe("options", () => {
 
   it("respects a custom maxTickDeltaMs for seek detection", () => {
     const fired: Array<number> = [];
-    const t = new PlaybackTracker(LINES, (i) => fired.push(i), { maxTickDeltaMs: 100 });
+    const t = new PlaybackTracker(LINES, (i) => fired.push(i), {
+      maxTickDeltaMs: 100,
+    });
     t.tick(0);
     t.tick(600); // delta 600 > 100 -> treated as a seek, nothing accumulates
     t.tick(1100); // delta 500 > 100 -> same; transition out of L0 without credit

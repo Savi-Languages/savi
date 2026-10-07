@@ -11,7 +11,13 @@
 // transcript. That is the whole design: one writer, and it computes recipients
 // from the channel rather than trusting a caller to remember who was present.
 
-import type { Cast, Channel, CharacterId, PersonaSheet, TranscriptLine } from "./types";
+import type {
+  Cast,
+  Channel,
+  CharacterId,
+  PersonaSheet,
+  TranscriptLine,
+} from "./types";
 import { PLAYER } from "./types";
 
 export function createCast(personas: PersonaSheet[]): Cast {
@@ -35,7 +41,9 @@ export function present(cast: Cast): CharacterId[] {
 
 /** The channel a line spoken in the learner's presence goes on: the learner
  *  and whoever is with them. Everybody else is somewhere else. */
-export function withThePlayer(here: readonly CharacterId[]): Extract<Channel, { kind: "private" }> {
+export function withThePlayer(
+  here: readonly CharacterId[],
+): Extract<Channel, { kind: "private" }> {
   return { kind: "private", participants: [PLAYER, ...here] };
 }
 
@@ -44,7 +52,11 @@ export function withThePlayer(here: readonly CharacterId[]): Extract<Channel, { 
  *  Immutable: returns a new `Cast`. A scene is small and turns are seconds
  *  apart, so the cost is nothing and it makes the reducer trivially
  *  time-travellable for undo. */
-export function appendToChannel(cast: Cast, channel: Channel, line: TranscriptLine): Cast {
+export function appendToChannel(
+  cast: Cast,
+  channel: Channel,
+  line: TranscriptLine,
+): Cast {
   const recipients =
     channel.kind === "scene"
       ? present(cast)
@@ -77,7 +89,10 @@ export interface CharacterSpawn {
   transcript: TranscriptLine[];
 }
 
-export function spawnBriefFor(cast: Cast, id: CharacterId): CharacterSpawn | null {
+export function spawnBriefFor(
+  cast: Cast,
+  id: CharacterId,
+): CharacterSpawn | null {
   const persona = cast.personas[id];
   if (!persona) return null;
   return { persona, transcript: transcriptFor(cast, id) };

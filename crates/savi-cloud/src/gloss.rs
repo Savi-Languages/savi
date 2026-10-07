@@ -208,7 +208,8 @@ pub async fn post_gloss(
     // cached — it decays continuously, so only the FSRS state beneath it is
     // safe to hold.
     let projections = crate::routes::projections(&state, &user, &lang).await?;
-    let proficiency = savi_core::review::proficiency_map(&projections.deck, now);
+    let proficiency =
+        savi_core::review::proficiency_map(&projections.deck, now);
     let aggs = &projections.aggs;
 
     let mut out = Vec::with_capacity(body.words.len());
@@ -237,8 +238,8 @@ pub async fn post_gloss(
         let p = proficiency.get(&lemma).copied().unwrap_or(0.0);
         // Classified per lemma rather than over the whole vocabulary: a line
         // asks about ~10 words, not the user's entire deck.
-        let marked_known =
-            aggs.get(&lemma).and_then(|a| a.bucket()) == Some(savi_core::vocab::Bucket::Known);
+        let marked_known = aggs.get(&lemma).and_then(|a| a.bucket())
+            == Some(savi_core::vocab::Bucket::Known);
         // MEANING GATE. Retrievability describes a memory's decay — and a
         // form-meaning memory that was never formed has nothing to decay.
         //
@@ -290,7 +291,11 @@ pub async fn post_gloss(
 
     translate_survivors(&state, &user, &body, &lang, &mut out).await;
 
-    Ok(Json(GlossResponse { words: out, threshold, generated_at: now }))
+    Ok(Json(GlossResponse {
+        words: out,
+        threshold,
+        generated_at: now,
+    }))
 }
 
 /// Fill in labels for the words that weren't skipped. Runs off the request
@@ -347,17 +352,33 @@ async fn translate_survivors(
     let mut queue = pending.into_iter();
     let mut set = tokio::task::JoinSet::new();
 
-    let spawn_one = |set: &mut tokio::task::JoinSet<(usize, Option<String>)>,
-                         item: (usize, String)| {
-        let (i, word) = item;
-        let (ai, user_ai, line, gloss_lang, source) =
-            (ai.clone(), user_ai.clone(), line.clone(), gloss_lang.clone(), source.clone());
-        // spawn_blocking, not spawn: `translate_in_context` blocks on network
-        // I/O and would otherwise stall an async worker thread.
-        set.spawn_blocking(move || {
-            (i, crate::ai::translate_in_context(&ai, &user_ai, &word, &gloss_lang, &source, &line))
-        });
-    };
+    let spawn_one =
+        |set: &mut tokio::task::JoinSet<(usize, Option<String>)>,
+         item: (usize, String)| {
+            let (i, word) = item;
+            let (ai, user_ai, line, gloss_lang, source) = (
+                ai.clone(),
+                user_ai.clone(),
+                line.clone(),
+                gloss_lang.clone(),
+                source.clone(),
+            );
+            // spawn_blocking, not spawn: `translate_in_context` blocks on
+            // network I/O and would otherwise stall an async worker thread.
+            set.spawn_blocking(move || {
+                (
+                    i,
+                    crate::ai::translate_in_context(
+                        &ai,
+                        &user_ai,
+                        &word,
+                        &gloss_lang,
+                        &source,
+                        &line,
+                    ),
+                )
+            });
+        };
 
     for _ in 0..MAX_CONCURRENT_TRANSLATIONS {
         match queue.next() {

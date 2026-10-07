@@ -81,7 +81,9 @@ export default function WordList({ onBack }: Props) {
       })
       .catch((e: unknown) => {
         if (gen !== generation.current) return;
-        setError(toSaviError(e, { component: "ui.wordList", code: "save_failed" }));
+        setError(
+          toSaviError(e, { component: "ui.wordList", code: "save_failed" }),
+        );
         setLoading(false);
       });
   }, [lang, debounced, sort, bucket]);
@@ -192,12 +194,16 @@ export default function WordList({ onBack }: Props) {
       </div>
 
       {error ? (
-        <Note>{error ? <FaultNotice fault={error} /> : "Couldn't load words."}</Note>
+        <Note>
+          {error ? <FaultNotice fault={error} /> : "Couldn't load words."}
+        </Note>
       ) : loading ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
         <Note>
-          {debounced ? `Nothing matches "${debounced}".` : "No words tracked yet for this language."}
+          {debounced
+            ? `Nothing matches "${debounced}".`
+            : "No words tracked yet for this language."}
         </Note>
       ) : (
         <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-card border border-border">
@@ -232,7 +238,11 @@ function WordRow({ word }: { word: WordListRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
           <span className="truncate text-[15px] text-text">{word.lemma}</span>
-          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ${tone}`}>{label}</span>
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ${tone}`}
+          >
+            {label}
+          </span>
         </div>
         {/* Every figure carries its own noun. The first cut read
             "41 times · 2d ago · due now" — three bare quantities the reader
@@ -240,12 +250,19 @@ function WordRow({ word }: { word: WordListRow }) {
             looks like one self-contradicting phrase. */}
         <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
           <span>
-            met <span className="tabular-nums text-text/80">{word.exposures}×</span> over{" "}
-            <span className="tabular-nums text-text/80">{word.exposureDays}</span> day
+            met{" "}
+            <span className="tabular-nums text-text/80">{word.exposures}×</span>{" "}
+            over{" "}
+            <span className="tabular-nums text-text/80">
+              {word.exposureDays}
+            </span>{" "}
+            day
             {word.exposureDays === 1 ? "" : "s"}
           </span>
           <span>last seen {relativeDay(word.lastSeenMs)}</span>
-          <span className={overdue ? "text-flag" : undefined}>{dueLabel(word)}</span>
+          <span className={overdue ? "text-flag" : undefined}>
+            {dueLabel(word)}
+          </span>
         </div>
         {/* The scheduler's own state, now that Known is defined in terms of it
             — "holds 34d" is the number the 21-day line is compared against, so
@@ -284,9 +301,20 @@ function WordRow({ word }: { word: WordListRow }) {
 
 /** One labelled figure — the label is the point; a bare number in a row of
  *  numbers is noise. */
-function Figure({ label, value, title }: { label: string; value: string; title: string }) {
+function Figure({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: string;
+  title: string;
+}) {
   return (
-    <span title={title} className="cursor-help decoration-dotted underline-offset-2 hover:underline">
+    <span
+      title={title}
+      className="cursor-help decoration-dotted underline-offset-2 hover:underline"
+    >
       {label} <span className="tabular-nums text-text/80">{value}</span>
     </span>
   );
@@ -325,7 +353,10 @@ function ProficiencyMeter({ value }: { value: number }) {
         role="img"
         aria-label={`Recall estimate ${pct} percent`}
       >
-        <div className="h-full rounded-full bg-word-known" style={{ width: `${pct}%` }} />
+        <div
+          className="h-full rounded-full bg-word-known"
+          style={{ width: `${pct}%` }}
+        />
       </div>
     </div>
   );
@@ -337,7 +368,10 @@ function ProficiencyMeter({ value }: { value: number }) {
  *
  *  `now` is injected for tests — vitest runs in node with no DOM, so the pure
  *  formatters are where this view is actually testable. */
-export function dueLabel(word: Pick<WordListRow, "dueAtMs">, now = Date.now()): string {
+export function dueLabel(
+  word: Pick<WordListRow, "dueAtMs">,
+  now = Date.now(),
+): string {
   if (word.dueAtMs === null) return "not in review";
   const delta = word.dueAtMs - now;
   if (delta <= 0) return "due now";

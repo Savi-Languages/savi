@@ -14,7 +14,10 @@ import { loadChatConsent, useChatConsent } from "../../lib/chat/chatConsent";
 import { useChatSettings } from "../../lib/chat/settings";
 import { useChatScene } from "../../lib/chat/useChatScene";
 import { cloudLlm } from "../../lib/chat/llm";
-import { buildCorrectionPrompt, parseCorrection } from "../../lib/chat/prompt/correction";
+import {
+  buildCorrectionPrompt,
+  parseCorrection,
+} from "../../lib/chat/prompt/correction";
 import type { Correction } from "../../lib/chat/prompt/correction";
 import type { TargetWord } from "../../lib/chat/types";
 import { coverageLabel } from "./chatPresentation";
@@ -42,13 +45,21 @@ function languageName(code: string): string {
   }
 }
 
-export default function ChatPage({ lang, onBack }: { lang: string; onBack(): void }) {
+export default function ChatPage({
+  lang,
+  onBack,
+}: {
+  lang: string;
+  onBack(): void;
+}) {
   const consent = useChatConsent();
   const { settings, nativeLanguage } = useChatSettings(api);
   const [pool, setPool] = useState<TargetWord[] | null>(null);
   const [poolError, setPoolError] = useState<SaviError | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
-  const [correctionFault, setCorrectionFault] = useState<SaviError | null>(null);
+  const [correctionFault, setCorrectionFault] = useState<SaviError | null>(
+    null,
+  );
   const [sttAvailable, setSttAvailable] = useState(true);
   /** The debrief REPLACES the transcript, so it is not something to be
    *  dropped into: the last exchange is often still being read when the scene
@@ -68,7 +79,9 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   // bottom — see autoscroll.ts. `busy` is in the signal because the thinking
   // indicator is content too, and a turn that pushes it off-screen looks like
   // nothing happened.
-  const scroller = useStickToBottom<HTMLDivElement>(`${chat.beats.length}:${chat.busy}`);
+  const scroller = useStickToBottom<HTMLDivElement>(
+    `${chat.beats.length}:${chat.busy}`,
+  );
 
   useEffect(() => {
     void loadChatConsent(api);
@@ -117,7 +130,13 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
       })
       .catch(
         (e) =>
-          alive && setPoolError(toSaviError(e, { component: "chat.pool", code: "words_unloadable" })),
+          alive &&
+          setPoolError(
+            toSaviError(e, {
+              component: "chat.pool",
+              code: "words_unloadable",
+            }),
+          ),
       );
     return () => {
       alive = false;
@@ -149,7 +168,12 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
       // nothing came back, which is the one case where saying nothing is
       // worse than saying "the provider is out of credit".
       .catch((e) =>
-        setCorrectionFault(toSaviError(e, { component: "chat.correction", code: "correction_failed" })),
+        setCorrectionFault(
+          toSaviError(e, {
+            component: "chat.correction",
+            code: "correction_failed",
+          }),
+        ),
       );
   };
 
@@ -168,7 +192,9 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         fault={chat.error}
         poolFault={poolError}
         onBack={onBack}
-        onStart={(request) => void chat.start({ ...plannerInput, request }, lang)}
+        onStart={(request) =>
+          void chat.start({ ...plannerInput, request }, lang)
+        }
         onResume={(id) => void chat.resume(id)}
       />
     );
@@ -184,7 +210,11 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
           chat.reset();
           onBack();
         }}
-        actions={<span className="text-xs tabular-nums text-muted">{coverageLabel(chat.scene)}</span>}
+        actions={
+          <span className="text-xs tabular-nums text-muted">
+            {coverageLabel(chat.scene)}
+          </span>
+        }
       />
 
       {chat.ending && showDebrief ? (
@@ -216,7 +246,9 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
           {correction && (
             <div className="rounded-card border border-accent/40 bg-accent-dim px-3 py-2 text-sm">
               <p className="text-text">{correction.say}</p>
-              {correction.why !== "" && <p className="mt-0.5 text-xs text-muted">{correction.why}</p>}
+              {correction.why !== "" && (
+                <p className="mt-0.5 text-xs text-muted">{correction.why}</p>
+              )}
               <button
                 type="button"
                 onClick={() => setCorrection(null)}
@@ -277,29 +309,29 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             </div>
           ) : (
             <>
-          {/* A scene never ends on its own — it re-plans to keep going — so
+              {/* A scene never ends on its own — it re-plans to keep going — so
               leaving is the learner's call and needs a control. */}
-          <button
-            type="button"
-            onClick={chat.finish}
-            className="self-end text-xs text-muted transition-colors hover:text-accent"
-          >
-            End the scene
-          </button>
-          <ChatComposer
-            lang={lang}
-            busy={chat.busy}
-            sttAvailable={sttAvailable}
-            speakByDefault={settings.speakByDefault}
-            onAct={(act) => {
-              setCorrection(null);
-              // The pool goes in so the loop can re-plan by itself when the
-              // goal resolves before the scene has finished its words.
-              void chat.act(act, plannerInput);
-            }}
-            onAskHow={askHow}
-            onSttUnavailable={() => setSttAvailable(false)}
-          />
+              <button
+                type="button"
+                onClick={chat.finish}
+                className="self-end text-xs text-muted transition-colors hover:text-accent"
+              >
+                End the scene
+              </button>
+              <ChatComposer
+                lang={lang}
+                busy={chat.busy}
+                sttAvailable={sttAvailable}
+                speakByDefault={settings.speakByDefault}
+                onAct={(act) => {
+                  setCorrection(null);
+                  // The pool goes in so the loop can re-plan by itself when the
+                  // goal resolves before the scene has finished its words.
+                  void chat.act(act, plannerInput);
+                }}
+                onAskHow={askHow}
+                onSttUnavailable={() => setSttAvailable(false)}
+              />
             </>
           )}
         </>

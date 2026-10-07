@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ getJson: vi.fn() }));
@@ -39,7 +45,9 @@ it("uses an episode number anchored in the recording title after choosing a show
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Trillion Game (2023)" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Trillion Game (2023)" }),
+  );
 
   await waitFor(() =>
     expect(onChoose).toHaveBeenCalledWith({

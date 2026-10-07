@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Coverage, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
-import { buildDebriefPrompt, MAX_NOTES, parseDebrief, wordReport } from "./debrief";
+import {
+  buildDebriefPrompt,
+  MAX_NOTES,
+  parseDebrief,
+  wordReport,
+} from "./debrief";
 import { buildCorrectionPrompt, parseCorrection } from "./correction";
 
 const coverage: Coverage = {
@@ -20,7 +25,14 @@ const brief = {
   goal: "Check the bag.",
   opening: "o",
   cast: [
-    { id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" },
+    {
+      id: "agent",
+      name: "Lucía",
+      role: "agent",
+      voice: "brisk",
+      knows: "k",
+      wants: "w",
+    },
   ],
   beats: [],
   targets: coverage.lexicon,
@@ -66,29 +78,39 @@ describe("buildDebriefPrompt", () => {
     // coach given "fui a recoger mi pasaporte" with the clerk's turns removed
     // explained it as a good way to say you went to DROP OFF your passport.
     // A line out of its conversation is not evidence about the line.
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toContain("Aquí tiene mi maleta");
     expect(text).toContain("¿Su pasaporte?");
   });
 
   it("marks which turns are the learner's, since only those are correctable", () => {
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/LEARNER: "Aquí tiene mi maleta"/);
     expect(text).toMatch(/only\s+ones you may correct/i);
   });
 
   it("gives the scene's own goal, so a line can be judged against it", () => {
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toContain("Check the bag.");
   });
 
   it("forbids the model from listing vocabulary", () => {
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/Never list which vocabulary/i);
   });
 
   it("bounds the notes by relevance rather than by arithmetic", () => {
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/only what genuinely mattered/i);
     expect(text).toContain(`Up to ${MAX_NOTES}`);
   });
@@ -97,7 +119,9 @@ describe("buildDebriefPrompt", () => {
     // A two-sentence ceiling stopped the coach mid-thought on a scene that
     // had plenty to say. Length is judgement; padding is what the prompt
     // forbids instead.
-    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildDebriefPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     // The reply spec no longer states a count. "a clean run needs two
     // sentences" survives elsewhere and should: that is guidance about
     // padding, not a ceiling on what a messy scene may say.
@@ -119,7 +143,13 @@ describe("parseDebrief", () => {
     const out = parseDebrief(
       JSON.stringify({
         summary: "You got the bag checked.",
-        notes: [{ said: "mi maleta", better: "esta maleta", why: "More natural here." }],
+        notes: [
+          {
+            said: "mi maleta",
+            better: "esta maleta",
+            why: "More natural here.",
+          },
+        ],
       }),
     );
     expect(out?.notes).toHaveLength(1);
@@ -127,14 +157,22 @@ describe("parseDebrief", () => {
 
   it("drops a note missing its correction", () => {
     const out = parseDebrief(
-      JSON.stringify({ summary: "ok", notes: [{ said: "x" }, { said: "y", better: "z" }] }),
+      JSON.stringify({
+        summary: "ok",
+        notes: [{ said: "x" }, { said: "y", better: "z" }],
+      }),
     );
     expect(out?.notes).toHaveLength(1);
   });
 
   it("caps the notes even when the model sends more", () => {
-    const notes = Array.from({ length: MAX_NOTES + 4 }, (_, i) => ({ said: `a${i}`, better: `b${i}` }));
-    expect(parseDebrief(JSON.stringify({ summary: "s", notes }))?.notes).toHaveLength(MAX_NOTES);
+    const notes = Array.from({ length: MAX_NOTES + 4 }, (_, i) => ({
+      said: `a${i}`,
+      better: `b${i}`,
+    }));
+    expect(
+      parseDebrief(JSON.stringify({ summary: "s", notes }))?.notes,
+    ).toHaveLength(MAX_NOTES);
   });
 
   it("returns null when there is nothing to show", () => {
@@ -156,13 +194,17 @@ describe("correction", () => {
   });
 
   it("carries the recent conversation for register", () => {
-    const text = buildCorrectionPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildCorrectionPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toContain("¿Su pasaporte?");
     expect(text).toContain("ask if the bag is too heavy");
   });
 
   it("asks for something a real person would say, not a textbook line", () => {
-    const text = buildCorrectionPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildCorrectionPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/not a textbook sentence/i);
   });
 
@@ -187,7 +229,14 @@ describe("what the learner was not there for", () => {
   it("is left out of the debrief's conversation", () => {
     const withNote = [
       ...transcript,
-      { id: "n1", speaker: "narrator", say: "", did: "Lucía checked the manifest.", atMs: 5, heardBy: ["agent"] },
+      {
+        id: "n1",
+        speaker: "narrator",
+        say: "",
+        did: "Lucía checked the manifest.",
+        atMs: 5,
+        heardBy: ["agent"],
+      },
     ];
     const req = buildDebriefPrompt({
       brief,

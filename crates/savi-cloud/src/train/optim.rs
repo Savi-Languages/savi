@@ -63,9 +63,16 @@ pub fn random_search(
     let mut rng = StdRng::seed_from_u64(seed);
     let mut scored: Vec<Fit> = Vec::with_capacity(samples);
     for _ in 0..samples {
-        let x: Vec<f64> = bounds.iter().map(|(lo, hi)| rng.gen_range(*lo..=*hi)).collect();
+        let x: Vec<f64> = bounds
+            .iter()
+            .map(|(lo, hi)| rng.gen_range(*lo..=*hi))
+            .collect();
         let loss = f(&x);
-        scored.push(Fit { x, loss, evaluations: 1 });
+        scored.push(Fit {
+            x,
+            loss,
+            evaluations: 1,
+        });
     }
     scored.sort_by(|a, b| a.loss.total_cmp(&b.loss));
     scored.truncate(keep.max(1));
@@ -103,7 +110,11 @@ pub fn nelder_mead(
 ) -> Fit {
     let d = x0.len();
     if d == 0 {
-        return Fit { x: vec![], loss: f(&[]), evaluations: 1 };
+        return Fit {
+            x: vec![],
+            loss: f(&[]),
+            evaluations: 1,
+        };
     }
     let mut evals = 0usize;
     let mut score = |x: &[f64], evals: &mut usize| {
@@ -125,7 +136,11 @@ pub fn nelder_mead(
         let mut x = x0.to_vec();
         // Step away from the nearer bound so the simplex does not start
         // degenerate against a wall.
-        x[i] = if x[i] + step <= hi { x[i] + step } else { x[i] - step };
+        x[i] = if x[i] + step <= hi {
+            x[i] + step
+        } else {
+            x[i] - step
+        };
         x[i] = x[i].clamp(lo, hi);
         let l = score(&x, &mut evals);
         simplex.push((x, l));
@@ -148,7 +163,8 @@ pub fn nelder_mead(
         let axis: Vec<f64> = (0..d).map(|i| centroid[i] - worst.0[i]).collect();
 
         // 1. Reflect.
-        let reflected: Vec<f64> = (0..d).map(|i| centroid[i] + ALPHA * axis[i]).collect();
+        let reflected: Vec<f64> =
+            (0..d).map(|i| centroid[i] + ALPHA * axis[i]).collect();
         let lr = score(&reflected, &mut evals);
         if lr < simplex[d - 1].1 && lr >= simplex[0].1 {
             simplex[d] = (reflected, lr);
@@ -156,13 +172,19 @@ pub fn nelder_mead(
         }
         // 2. Expand — the reflection is the new best, so push further.
         if lr < simplex[0].1 {
-            let expanded: Vec<f64> = (0..d).map(|i| centroid[i] + GAMMA * axis[i]).collect();
+            let expanded: Vec<f64> =
+                (0..d).map(|i| centroid[i] + GAMMA * axis[i]).collect();
             let le = score(&expanded, &mut evals);
-            simplex[d] = if le < lr { (expanded, le) } else { (reflected, lr) };
+            simplex[d] = if le < lr {
+                (expanded, le)
+            } else {
+                (reflected, lr)
+            };
             continue;
         }
         // 3. Contract — halfway back toward the centroid.
-        let contracted: Vec<f64> = (0..d).map(|i| centroid[i] - RHO * axis[i]).collect();
+        let contracted: Vec<f64> =
+            (0..d).map(|i| centroid[i] - RHO * axis[i]).collect();
         let lc = score(&contracted, &mut evals);
         if lc < worst.1 {
             simplex[d] = (contracted, lc);
@@ -171,7 +193,9 @@ pub fn nelder_mead(
         // 4. Shrink everything toward the current best.
         let best = simplex[0].0.clone();
         for entry in simplex.iter_mut().skip(1) {
-            let x: Vec<f64> = (0..d).map(|i| best[i] + SIGMA * (entry.0[i] - best[i])).collect();
+            let x: Vec<f64> = (0..d)
+                .map(|i| best[i] + SIGMA * (entry.0[i] - best[i]))
+                .collect();
             let l = score(&x, &mut evals);
             *entry = (x, l);
         }
@@ -180,7 +204,11 @@ pub fn nelder_mead(
     simplex.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (mut x, loss) = simplex.remove(0);
     clamp_to(&mut x, bounds);
-    Fit { x, loss, evaluations: evals }
+    Fit {
+        x,
+        loss,
+        evaluations: evals,
+    }
 }
 
 /// The full two-stage minimization: reconnaissance, then local descent from
@@ -196,7 +224,11 @@ pub fn minimize(
     seed: u64,
 ) -> Fit {
     if bounds.is_empty() {
-        return Fit { x: vec![], loss: f(&[]), evaluations: 1 };
+        return Fit {
+            x: vec![],
+            loss: f(&[]),
+            evaluations: 1,
+        };
     }
     let mut total_evals = 0usize;
     let mut best: Option<Fit> = None;
@@ -208,7 +240,8 @@ pub fn minimize(
     candidates.extend(seeds.into_iter().map(|s| s.x));
 
     for start in candidates {
-        let fit = nelder_mead(&mut f, &start, bounds, max_evals_per_start, 1e-9);
+        let fit =
+            nelder_mead(&mut f, &start, bounds, max_evals_per_start, 1e-9);
         total_evals += fit.evaluations;
         if best.as_ref().is_none_or(|b| fit.loss < b.loss) {
             best = Some(fit);
@@ -231,11 +264,19 @@ mod tests {
     fn nelder_mead_finds_the_minimum_of_a_quadratic_bowl() {
         let target = [1.5, -2.0, 0.25];
         let mut f = |x: &[f64]| {
-            x.iter().zip(target.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>()
+            x.iter()
+                .zip(target.iter())
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
         };
-        let fit = nelder_mead(&mut f, &[0.0, 0.0, 0.0], &bounds(3), 2000, 1e-12);
+        let fit =
+            nelder_mead(&mut f, &[0.0, 0.0, 0.0], &bounds(3), 2000, 1e-12);
         for (got, want) in fit.x.iter().zip(target.iter()) {
-            assert!((got - want).abs() < 1e-3, "got {:?} want {target:?}", fit.x);
+            assert!(
+                (got - want).abs() < 1e-3,
+                "got {:?} want {target:?}",
+                fit.x
+            );
         }
     }
 
@@ -258,7 +299,10 @@ mod tests {
         let mut f = |x: &[f64]| (x[0] - 10.0).powi(2);
         let fit = nelder_mead(&mut f, &[0.5], &[(0.0, 1.0)], 500, 1e-12);
         assert!(fit.x[0] <= 1.0 + 1e-12 && fit.x[0] >= 0.0);
-        assert!((fit.x[0] - 1.0).abs() < 1e-6, "should pin at the upper bound");
+        assert!(
+            (fit.x[0] - 1.0).abs() < 1e-6,
+            "should pin at the upper bound"
+        );
     }
 
     #[test]

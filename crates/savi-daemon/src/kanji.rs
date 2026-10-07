@@ -7,10 +7,10 @@
 //! - `data/rtk-kanji.json` (~3k) — Heisig keyword, primitive components, and a
 //!   mnemonic story (sourced your-Anki-then-generated).
 //!
-//! A kanji in only one set still resolves (RTK-only → no readings; readings-only
-//! → first meaning used as the keyword). Example words containing a kanji are
-//! computed at lookup time from JMdict (see [`crate::dict::words_with_kanji`]),
-//! not bundled here.
+//! A kanji in only one set still resolves (RTK-only → no readings;
+//! readings-only → first meaning used as the keyword). Example words containing
+//! a kanji are computed at lookup time from JMdict (see
+//! [`crate::dict::words_with_kanji`]), not bundled here.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -83,9 +83,12 @@ fn index() -> &'static HashMap<char, KanjiInfo> {
         let readings: HashMap<String, RawReadings> =
             serde_json::from_str(RAW_READINGS).unwrap_or_default();
         let rtk: RawRtkFile =
-            serde_json::from_str(RAW_RTK).unwrap_or_else(|_| RawRtkFile { entries: Vec::new() });
+            serde_json::from_str(RAW_RTK).unwrap_or_else(|_| RawRtkFile {
+                entries: Vec::new(),
+            });
 
-        let mut map: HashMap<char, KanjiInfo> = HashMap::with_capacity(readings.len());
+        let mut map: HashMap<char, KanjiInfo> =
+            HashMap::with_capacity(readings.len());
 
         // RTK frames first (they carry keyword + components + story).
         for e in rtk.entries {
@@ -125,9 +128,10 @@ fn index() -> &'static HashMap<char, KanjiInfo> {
             });
         }
 
-        // Overlay the community RTK stories (a second mnemonic per kanji). For a
-        // kanji already indexed it fills `community_story`; a kanji only in this
-        // set (no readings / RTK frame) is inserted story-first with its keyword.
+        // Overlay the community RTK stories (a second mnemonic per kanji). For
+        // a kanji already indexed it fills `community_story`; a kanji only in
+        // this set (no readings / RTK frame) is inserted story-first with its
+        // keyword.
         let community: HashMap<String, RawCommunity> =
             serde_json::from_str(RAW_COMMUNITY).unwrap_or_default();
         for (lit, c) in community {
@@ -204,8 +208,16 @@ mod tests {
     fn rtk_kanji_have_keyword_readings_and_story() {
         let info = lookup('黙').expect("黙 indexed");
         assert_eq!(info.keyword.to_lowercase(), "silence");
-        assert!(info.on.iter().any(|r| r == "モク"), "on'yomi: {:?}", info.on);
-        assert!(info.kun.iter().any(|r| r.starts_with("だま")), "kun'yomi: {:?}", info.kun);
+        assert!(
+            info.on.iter().any(|r| r == "モク"),
+            "on'yomi: {:?}",
+            info.on
+        );
+        assert!(
+            info.kun.iter().any(|r| r.starts_with("だま")),
+            "kun'yomi: {:?}",
+            info.kun
+        );
         assert!(!info.meanings.is_empty());
         assert!(info.story.is_some());
         // 黙 carries a second (community) RTK story too.

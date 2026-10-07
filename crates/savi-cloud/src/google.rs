@@ -39,11 +39,19 @@ pub enum GoogleError {
 
 pub trait GoogleAuth: Send + Sync {
     /// Exchange an authorization code (+ PKCE verifier) for tokens.
-    fn exchange_code(&self, cfg: &OAuthClient, code: &str, pkce_verifier: &str)
-        -> Result<GoogleTokens, GoogleError>;
+    fn exchange_code(
+        &self,
+        cfg: &OAuthClient,
+        code: &str,
+        pkce_verifier: &str,
+    ) -> Result<GoogleTokens, GoogleError>;
 
     /// Mint a fresh access token from a refresh token.
-    fn refresh(&self, cfg: &OAuthClient, refresh_token: &str) -> Result<GoogleTokens, GoogleError>;
+    fn refresh(
+        &self,
+        cfg: &OAuthClient,
+        refresh_token: &str,
+    ) -> Result<GoogleTokens, GoogleError>;
 
     /// Revoke a refresh token (kills all derived access tokens server-side).
     fn revoke(&self, token: &str) -> Result<(), GoogleError>;
@@ -52,14 +60,18 @@ pub trait GoogleAuth: Send + Sync {
     /// Drive `about` endpoint (works under the bare drive.file scope; no
     /// openid needed). Shown to the user at link-confirmation time, so a
     /// foreign account is visible before anything uploads.
-    fn user_email(&self, access_token: &str) -> Result<Option<String>, GoogleError>;
+    fn user_email(
+        &self,
+        access_token: &str,
+    ) -> Result<Option<String>, GoogleError>;
 }
 
 // ── Real implementation ─────────────────────────────────────────────────────
 
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
-const ABOUT_URL: &str = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
+const ABOUT_URL: &str =
+    "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -80,11 +92,15 @@ struct ErrorResponse {
 pub struct UreqGoogle;
 
 impl UreqGoogle {
-    fn token_request(&self, form: &[(&str, &str)]) -> Result<GoogleTokens, GoogleError> {
+    fn token_request(
+        &self,
+        form: &[(&str, &str)],
+    ) -> Result<GoogleTokens, GoogleError> {
         match ureq::post(TOKEN_URL).send_form(form) {
             Ok(res) => {
-                let tokens: TokenResponse =
-                    res.into_json().map_err(|_| GoogleError::Other("unparseable token response".into()))?;
+                let tokens: TokenResponse = res.into_json().map_err(|_| {
+                    GoogleError::Other("unparseable token response".into())
+                })?;
                 Ok(GoogleTokens {
                     access_token: tokens.access_token,
                     refresh_token: tokens.refresh_token,
@@ -114,7 +130,11 @@ impl GoogleAuth for UreqGoogle {
         ])
     }
 
-    fn refresh(&self, cfg: &OAuthClient, refresh_token: &str) -> Result<GoogleTokens, GoogleError> {
+    fn refresh(
+        &self,
+        cfg: &OAuthClient,
+        refresh_token: &str,
+    ) -> Result<GoogleTokens, GoogleError> {
         self.token_request(&[
             ("client_id", &cfg.client_id),
             ("client_secret", &cfg.client_secret),
@@ -130,7 +150,10 @@ impl GoogleAuth for UreqGoogle {
             .map_err(redact)
     }
 
-    fn user_email(&self, access_token: &str) -> Result<Option<String>, GoogleError> {
+    fn user_email(
+        &self,
+        access_token: &str,
+    ) -> Result<Option<String>, GoogleError> {
         #[derive(Deserialize)]
         struct About {
             #[serde(default)]
@@ -146,7 +169,9 @@ impl GoogleAuth for UreqGoogle {
             .call()
             .map_err(redact)?
             .into_json()
-            .map_err(|_| GoogleError::Other("unparseable about response".into()))?;
+            .map_err(|_| {
+                GoogleError::Other("unparseable about response".into())
+            })?;
         Ok(about.user.email_address)
     }
 }
@@ -168,14 +193,17 @@ fn redact(e: ureq::Error) -> GoogleError {
                 GoogleError::Other(format!("http {status}: {code}"))
             }
         }
-        ureq::Error::Transport(_) => GoogleError::Other("transport error".into()),
+        ureq::Error::Transport(_) => {
+            GoogleError::Other("transport error".into())
+        }
     }
 }
 
 // ── Test double ─────────────────────────────────────────────────────────────
 
 /// In-memory fake for handler tests: fixed tokens, scriptable refresh failure.
-/// Lives in the crate (not behind #[cfg(test)]) so integration tests can use it.
+/// Lives in the crate (not behind #[cfg(test)]) so integration tests can use
+/// it.
 #[derive(Default)]
 pub struct FakeGoogle {
     /// When true, `refresh` answers `InvalidGrant` (user revoked at Google).
@@ -204,7 +232,11 @@ impl GoogleAuth for FakeGoogle {
         })
     }
 
-    fn refresh(&self, _cfg: &OAuthClient, refresh_token: &str) -> Result<GoogleTokens, GoogleError> {
+    fn refresh(
+        &self,
+        _cfg: &OAuthClient,
+        refresh_token: &str,
+    ) -> Result<GoogleTokens, GoogleError> {
         use std::sync::atomic::Ordering;
         self.refreshes.fetch_add(1, Ordering::SeqCst);
         if self.refresh_revoked.load(Ordering::SeqCst) {
@@ -212,7 +244,9 @@ impl GoogleAuth for FakeGoogle {
         }
         // Derived from the refresh token WITHOUT embedding it — the test
         // suite sweeps responses for refresh-token substrings.
-        let stem = refresh_token.strip_prefix("refresh-for-").unwrap_or("planted");
+        let stem = refresh_token
+            .strip_prefix("refresh-for-")
+            .unwrap_or("planted");
         Ok(GoogleTokens {
             access_token: format!("minted-for-{stem}"),
             refresh_token: None,
@@ -226,7 +260,10 @@ impl GoogleAuth for FakeGoogle {
         Ok(())
     }
 
-    fn user_email(&self, _access_token: &str) -> Result<Option<String>, GoogleError> {
+    fn user_email(
+        &self,
+        _access_token: &str,
+    ) -> Result<Option<String>, GoogleError> {
         Ok(Some("fake-user@gmail.com".into()))
     }
 }
@@ -238,9 +275,17 @@ mod tests {
     #[test]
     fn redact_maps_invalid_grant_and_strips_bodies() {
         let res = ureq::Response::new(400, "Bad Request", r#"{"error":"invalid_grant","error_description":"SECRET-ADJACENT TEXT"}"#).unwrap();
-        assert!(matches!(redact(ureq::Error::Status(400, res)), GoogleError::InvalidGrant));
+        assert!(matches!(
+            redact(ureq::Error::Status(400, res)),
+            GoogleError::InvalidGrant
+        ));
 
-        let res = ureq::Response::new(429, "Too Many", r#"{"error":"rate_limited","error_description":"SECRET"}"#).unwrap();
+        let res = ureq::Response::new(
+            429,
+            "Too Many",
+            r#"{"error":"rate_limited","error_description":"SECRET"}"#,
+        )
+        .unwrap();
         let msg = redact(ureq::Error::Status(429, res)).to_string();
         assert!(msg.contains("rate_limited"), "{msg}");
         assert!(!msg.contains("SECRET"), "must never carry the body: {msg}");

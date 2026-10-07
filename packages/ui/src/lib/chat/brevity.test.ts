@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { BEAT_BUDGET, measure, sentencesOf, truncateAtSentence, withinBudget } from "./brevity";
+import {
+  BEAT_BUDGET,
+  measure,
+  sentencesOf,
+  truncateAtSentence,
+  withinBudget,
+} from "./brevity";
 
 describe("sentencesOf", () => {
   it("splits on terminators", () => {
-    expect(sentencesOf("Hola. ¿Qué tal? Bien!")).toEqual(["Hola.", "¿Qué tal?", "Bien!"]);
+    expect(sentencesOf("Hola. ¿Qué tal? Bien!")).toEqual([
+      "Hola.",
+      "¿Qué tal?",
+      "Bien!",
+    ]);
   });
   it("does not split an ellipsis into three", () => {
     expect(sentencesOf("Bueno... no sé.")).toEqual(["Bueno... no sé."]);
@@ -12,10 +22,16 @@ describe("sentencesOf", () => {
     expect(sentencesOf("¿Tiene equipaje?")).toHaveLength(1);
   });
   it("splits Japanese on 。", () => {
-    expect(sentencesOf("はい。わかりました。", "ja")).toEqual(["はい。", "わかりました。"]);
+    expect(sentencesOf("はい。わかりました。", "ja")).toEqual([
+      "はい。",
+      "わかりました。",
+    ]);
   });
   it("keeps a closing quote with its sentence", () => {
-    expect(sentencesOf('Dijo "hola." Se fue.')).toEqual(['Dijo "hola."', "Se fue."]);
+    expect(sentencesOf('Dijo "hola." Se fue.')).toEqual([
+      'Dijo "hola."',
+      "Se fue.",
+    ]);
   });
   it("is empty for blank text", () => {
     expect(sentencesOf("   ")).toEqual([]);
@@ -56,14 +72,19 @@ describe("withinBudget", () => {
     expect(withinBudget(`${"palabra ".repeat(60)}.`, "es")).toBe(false);
   });
   it("rejects a long Japanese line", () => {
-    expect(withinBudget("あ".repeat(BEAT_BUDGET.maxCjkChars + 1), "ja")).toBe(false);
+    expect(withinBudget("あ".repeat(BEAT_BUDGET.maxCjkChars + 1), "ja")).toBe(
+      false,
+    );
   });
 });
 
 describe("truncateAtSentence", () => {
   it("leaves a within-budget beat untouched", () => {
     const r = truncateAtSentence("Buenos días. ¿Su pasaporte?", "es");
-    expect(r).toEqual({ text: "Buenos días. ¿Su pasaporte?", truncated: false });
+    expect(r).toEqual({
+      text: "Buenos días. ¿Su pasaporte?",
+      truncated: false,
+    });
   });
 
   it("drops the third sentence", () => {
@@ -76,7 +97,10 @@ describe("truncateAtSentence", () => {
     // 45 words + 10 words = 55, over the 50-word limit, so the second
     // sentence has to go — on the boundary, not mid-word.
     const first = `${"palabra ".repeat(45).trim()}.`;
-    const r = truncateAtSentence(`${first} ${"otra ".repeat(10).trim()}.`, "es");
+    const r = truncateAtSentence(
+      `${first} ${"otra ".repeat(10).trim()}.`,
+      "es",
+    );
     expect(r.truncated).toBe(true);
     expect(r.text).toBe(first);
     expect(r.text.endsWith(".")).toBe(true);

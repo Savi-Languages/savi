@@ -77,7 +77,10 @@ pub struct JwksVerifier {
 }
 
 impl JwksVerifier {
-    pub fn new(jwks_url: impl Into<String>, audience: impl Into<String>) -> Self {
+    pub fn new(
+        jwks_url: impl Into<String>,
+        audience: impl Into<String>,
+    ) -> Self {
         Self {
             jwks_url: jwks_url.into(),
             audience: audience.into(),
@@ -89,10 +92,11 @@ impl JwksVerifier {
     /// serving (fail-closed if it can't load) and periodically thereafter.
     pub async fn refresh(&self) -> anyhow::Result<()> {
         let url = self.jwks_url.clone();
-        let body = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-            Ok(ureq::get(&url).call()?.into_string()?)
-        })
-        .await??;
+        let body =
+            tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+                Ok(ureq::get(&url).call()?.into_string()?)
+            })
+            .await??;
         self.install(&body)
     }
 
@@ -102,7 +106,9 @@ impl JwksVerifier {
         let set: jsonwebtoken::jwk::JwkSet = serde_json::from_str(jwks_json)?;
         let mut map = HashMap::new();
         for jwk in &set.keys {
-            let Some(kid) = jwk.common.key_id.clone() else { continue };
+            let Some(kid) = jwk.common.key_id.clone() else {
+                continue;
+            };
             map.insert(kid, (DecodingKey::from_jwk(jwk)?, jwk_algorithm(jwk)?));
         }
         if map.is_empty() {
@@ -113,7 +119,8 @@ impl JwksVerifier {
     }
 
     fn verify(&self, bearer: &str) -> Result<String, String> {
-        let header = decode_header(bearer).map_err(|e| format!("bad token header: {e}"))?;
+        let header = decode_header(bearer)
+            .map_err(|e| format!("bad token header: {e}"))?;
         let kid = header.kid.ok_or_else(|| "token has no 'kid'".to_string())?;
         let keys = self.keys.read().unwrap();
         let (key, alg) = keys
@@ -123,8 +130,8 @@ impl JwksVerifier {
         // controlled token header — this is what defeats alg-confusion attacks.
         let mut validation = Validation::new(*alg);
         validation.set_audience(&[&self.audience]);
-        let data =
-            decode::<Claims>(bearer, key, &validation).map_err(|e| format!("invalid token: {e}"))?;
+        let data = decode::<Claims>(bearer, key, &validation)
+            .map_err(|e| format!("invalid token: {e}"))?;
         Ok(data.claims.sub)
     }
 }
@@ -168,10 +175,12 @@ impl FromRequestParts<Arc<AppState>> for AuthUser {
             .headers
             .get(AUTHORIZATION)
             .and_then(|h| h.to_str().ok())
-            .ok_or_else(|| ApiError::unauthorized("missing Authorization header"))?;
-        let bearer = header
-            .strip_prefix("Bearer ")
-            .ok_or_else(|| ApiError::unauthorized("expected 'Bearer <token>'"))?;
+            .ok_or_else(|| {
+                ApiError::unauthorized("missing Authorization header")
+            })?;
+        let bearer = header.strip_prefix("Bearer ").ok_or_else(|| {
+            ApiError::unauthorized("expected 'Bearer <token>'")
+        })?;
         let user = state.auth.verify(bearer).map_err(ApiError::unauthorized)?;
         Ok(AuthUser(user))
     }
@@ -210,10 +219,16 @@ mod tests {
         )
         .unwrap();
 
-        let auth = Auth::Supabase { secret: secret.into(), audience: "authenticated".into() };
+        let auth = Auth::Supabase {
+            secret: secret.into(),
+            audience: "authenticated".into(),
+        };
         assert_eq!(auth.verify(&token).unwrap(), "user-123");
         // Wrong secret is rejected.
-        let bad = Auth::Supabase { secret: "nope".into(), audience: "authenticated".into() };
+        let bad = Auth::Supabase {
+            secret: "nope".into(),
+            audience: "authenticated".into(),
+        };
         assert!(bad.verify(&token).is_err());
     }
 
@@ -234,7 +249,11 @@ mod tests {
         header.kid = Some(kid.into());
         encode(
             &header,
-            &C { sub: sub.into(), aud: aud.into(), exp: 9_999_999_999 },
+            &C {
+                sub: sub.into(),
+                aud: aud.into(),
+                exp: 9_999_999_999,
+            },
             &EncodingKey::from_ec_pem(TEST_EC_PK8.as_bytes()).unwrap(),
         )
         .unwrap()
@@ -282,7 +301,11 @@ mod tests {
         // An HS256 token has no `kid` → rejected before any signature check.
         let token = encode(
             &Header::new(Algorithm::HS256),
-            &C { sub: "x".into(), aud: "authenticated".into(), exp: 9_999_999_999 },
+            &C {
+                sub: "x".into(),
+                aud: "authenticated".into(),
+                exp: 9_999_999_999,
+            },
             &EncodingKey::from_secret(b"whatever"),
         )
         .unwrap();

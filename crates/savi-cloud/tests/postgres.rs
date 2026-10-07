@@ -21,8 +21,12 @@ use savi_core::sync::EventBatch;
 /// connections. That happened the moment this file reached eight tests, and it
 /// reads exactly like three unrelated regressions.
 async fn connect() -> Option<PgStore> {
-    let url = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty())?;
-    let store = PgStore::connect_for_tests(&url).await.expect("connect to DATABASE_URL");
+    let url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|u| !u.is_empty())?;
+    let store = PgStore::connect_for_tests(&url)
+        .await
+        .expect("connect to DATABASE_URL");
     store.migrate().await.expect("apply migrations");
     Some(store)
 }
@@ -48,7 +52,11 @@ async fn ingest_pull_streams_roundtrip_on_real_postgres() {
         LearningAction::flagged("ja", "弊社", None),
         LearningAction::marked_known("ja", "取締役"),
     ];
-    let batch = EventBatch { encounters, actions, ..Default::default() };
+    let batch = EventBatch {
+        encounters,
+        actions,
+        ..Default::default()
+    };
 
     let r1 = store.ingest(&user, batch.clone()).await.unwrap();
     assert_eq!(r1.stored, 5, "first ingest stores every row");
@@ -76,7 +84,10 @@ async fn settings_decompose_roundtrip_on_real_postgres() {
     let user = format!("itest-{}", uuid::Uuid::new_v4());
     let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
 
-    let row = store.put_setting(&user, "audioSync", v.clone(), 1000).await.unwrap();
+    let row = store
+        .put_setting(&user, "audioSync", v.clone(), 1000)
+        .await
+        .unwrap();
     assert_eq!(row.value, v, "put returns the reassembled object");
     assert_eq!(row.version, 1);
     assert_eq!(row.updated_at_ms, 1000);
@@ -85,15 +96,26 @@ async fn settings_decompose_roundtrip_on_real_postgres() {
     let all = store.settings(&user).await.unwrap();
     assert_eq!(all["audioSync"].value, v);
 
-    // A stale write is rejected atomically — returns the winner, no version bump.
-    let stale =
-        store.put_setting(&user, "audioSync", serde_json::json!({ "enabled": false }), 500).await.unwrap();
+    // A stale write is rejected atomically — returns the winner, no version
+    // bump.
+    let stale = store
+        .put_setting(
+            &user,
+            "audioSync",
+            serde_json::json!({ "enabled": false }),
+            500,
+        )
+        .await
+        .unwrap();
     assert_eq!(stale.value, v, "stale write must not apply");
     assert_eq!(stale.version, 1);
 
     // A newer write that drops a field removes that leaf; version bumps.
     let v2 = serde_json::json!({ "enabled": false });
-    let row2 = store.put_setting(&user, "audioSync", v2.clone(), 2000).await.unwrap();
+    let row2 = store
+        .put_setting(&user, "audioSync", v2.clone(), 2000)
+        .await
+        .unwrap();
     assert_eq!(row2.value, v2);
     assert_eq!(row2.version, 2);
     assert_eq!(store.settings(&user).await.unwrap()["audioSync"].value, v2);
@@ -144,8 +166,16 @@ async fn simulation_put_batches_a_thousand_gains_on_real_postgres() {
         .map(|i| SimGainRow {
             lemma: format!("palabra{i:04}"),
             end_stability_days: 21.0 + (i % 40) as f64,
-            band: if i % 7 == 0 { None } else { Some((i % 20) as i32 + 1) },
-            supersense: if i % 3 == 0 { None } else { Some("noun.act".into()) },
+            band: if i % 7 == 0 {
+                None
+            } else {
+                Some((i % 20) as i32 + 1)
+            },
+            supersense: if i % 3 == 0 {
+                None
+            } else {
+                Some("noun.act".into())
+            },
         })
         .collect();
     let row = ShowSimulationRow {
@@ -175,24 +205,52 @@ async fn simulation_put_batches_a_thousand_gains_on_real_postgres() {
 
     let started = std::time::Instant::now();
     store
-        .simulation_put(&user, row.clone(), &["Comedy".into(), "Drama".into()], &gains)
+        .simulation_put(
+            &user,
+            row.clone(),
+            &["Comedy".into(), "Drama".into()],
+            &gains,
+        )
         .await
         .unwrap();
     eprintln!("simulation_put(1200 gains) took {:?}", started.elapsed());
 
-    let (got, genres, got_gains) = store.simulation_get(&user, &row.id).await.unwrap().unwrap();
+    let (got, genres, got_gains) =
+        store.simulation_get(&user, &row.id).await.unwrap().unwrap();
     assert_eq!(got.seeded_count, 3000, "0009's column persists");
     assert_eq!(got.watch_glossed, true);
     assert_eq!(genres, vec!["Comedy".to_string(), "Drama".to_string()]);
     assert_eq!(got_gains.len(), 1200);
-    assert_eq!(got_gains[0].lemma, "palabra0000", "gains come back lemma-sorted");
-    assert!(got_gains.iter().any(|g| g.band.is_none()), "NULL bands survive the batch");
-    assert!(got_gains.iter().any(|g| g.supersense.is_none()), "NULL supersenses too");
+    assert_eq!(
+        got_gains[0].lemma, "palabra0000",
+        "gains come back lemma-sorted"
+    );
+    assert!(
+        got_gains.iter().any(|g| g.band.is_none()),
+        "NULL bands survive the batch"
+    );
+    assert!(
+        got_gains.iter().any(|g| g.supersense.is_none()),
+        "NULL supersenses too"
+    );
 
     // Replace-on-rerun still holds through the batched path.
-    let rerun = ShowSimulationRow { id: uuid::Uuid::new_v4().to_string(), ..row.clone() };
-    store.simulation_put(&user, rerun.clone(), &[], &gains[..3]).await.unwrap();
-    assert!(store.simulation_get(&user, &row.id).await.unwrap().is_none(), "old row gone");
+    let rerun = ShowSimulationRow {
+        id: uuid::Uuid::new_v4().to_string(),
+        ..row.clone()
+    };
+    store
+        .simulation_put(&user, rerun.clone(), &[], &gains[..3])
+        .await
+        .unwrap();
+    assert!(
+        store
+            .simulation_get(&user, &row.id)
+            .await
+            .unwrap()
+            .is_none(),
+        "old row gone"
+    );
     let list = store.simulations(&user, "es").await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].0.id, rerun.id);
@@ -219,30 +277,31 @@ async fn migration_0020_backfills_tv_and_keys_movies_without_a_season() {
     let user = format!("it-media-{}", uuid::Uuid::new_v4());
     const TMDB_ID: i64 = 999_048;
 
-    let sim_row = |id: &str, season: Option<i32>, media_type: &str| ShowSimulationRow {
-        id: id.into(),
-        lang: "es".into(),
-        tmdb_id: TMDB_ID,
-        media_type: media_type.into(),
-        season_number: season,
-        title: "Prueba SV-48".into(),
-        poster_url: None,
-        rating: Some(7.0),
-        episode_count: 1,
-        total_runtime_minutes: 100.0,
-        known_ratio: 0.8,
-        gain_per_hour: 1.0,
-        gained_count: 1,
-        seeded_count: 1,
-        words_per_minute: 150.0,
-        speaking_ms: 60_000,
-        token_count: 200,
-        reviews_per_day: 20.0,
-        view_minutes_per_day: 30.0,
-        watch_glossed: true,
-        sim_days: 5,
-        created_at_ms: 1_785_000_000_000,
-    };
+    let sim_row =
+        |id: &str, season: Option<i32>, media_type: &str| ShowSimulationRow {
+            id: id.into(),
+            lang: "es".into(),
+            tmdb_id: TMDB_ID,
+            media_type: media_type.into(),
+            season_number: season,
+            title: "Prueba SV-48".into(),
+            poster_url: None,
+            rating: Some(7.0),
+            episode_count: 1,
+            total_runtime_minutes: 100.0,
+            known_ratio: 0.8,
+            gain_per_hour: 1.0,
+            gained_count: 1,
+            seeded_count: 1,
+            words_per_minute: 150.0,
+            speaking_ms: 60_000,
+            token_count: 200,
+            reviews_per_day: 20.0,
+            view_minutes_per_day: 30.0,
+            watch_glossed: true,
+            sim_days: 5,
+            created_at_ms: 1_785_000_000_000,
+        };
 
     // A row written as a series reads back as 'tv'.
     let tv = sim_row("tv-id", Some(1), "tv");
@@ -257,14 +316,24 @@ async fn migration_0020_backfills_tv_and_keys_movies_without_a_season() {
     store.simulation_put(&user, m1, &[], &[]).await.unwrap();
     store.simulation_put(&user, m2, &[], &[]).await.unwrap();
     let all = store.simulations(&user, "es").await.unwrap();
-    let films: Vec<_> = all.iter().filter(|(r, _)| r.media_type == "movie").collect();
-    assert_eq!(films.len(), 1, "re-running a film must REPLACE, not duplicate");
+    let films: Vec<_> = all
+        .iter()
+        .filter(|(r, _)| r.media_type == "movie")
+        .collect();
+    assert_eq!(
+        films.len(),
+        1,
+        "re-running a film must REPLACE, not duplicate"
+    );
     assert_eq!(films[0].0.id, "movie-2");
 
     // A film and a series sharing a tmdb_id do NOT collide, but a series
     // sharing the FULL tuple with `tv-id` above still replaces it.
     let same_id_tv = sim_row("tv-same", Some(1), "tv");
-    store.simulation_put(&user, same_id_tv, &[], &[]).await.unwrap();
+    store
+        .simulation_put(&user, same_id_tv, &[], &[])
+        .await
+        .unwrap();
     let all = store.simulations(&user, "es").await.unwrap();
     assert_eq!(all.len(), 2, "media_type is part of the identity");
 
@@ -286,25 +355,37 @@ async fn session_speech_stats_roundtrip_on_real_postgres() {
 
     let user = format!("itest-{}", uuid::Uuid::new_v4());
     let base = 1_785_000_000_000i64;
-    let mut with_stats = EngagementSession::new(ActivityKind::Watch, "es", 120_000, None);
+    let mut with_stats =
+        EngagementSession::new(ActivityKind::Watch, "es", 120_000, None);
     with_stats.started_at_ms = base;
     with_stats.ended_at_ms = base + 120_000;
     with_stats.speaking_ms = Some(80_000);
     with_stats.spoken_token_count = Some(200);
     with_stats.gloss_mode = Some(GlossMode::Glossed);
-    let mut legacy = EngagementSession::new(ActivityKind::Relisten, "es", 60_000, None);
+    let mut legacy =
+        EngagementSession::new(ActivityKind::Relisten, "es", 60_000, None);
     legacy.started_at_ms = base + 200_000;
     legacy.ended_at_ms = base + 260_000;
 
-    let batch = EventBatch { sessions: vec![with_stats.clone(), legacy], ..Default::default() };
+    let batch = EventBatch {
+        sessions: vec![with_stats.clone(), legacy],
+        ..Default::default()
+    };
     assert_eq!(store.ingest(&user, batch).await.unwrap().stored, 2);
 
-    let rows = store.sessions(&user, Some("es"), base - 1, base + 1_000_000).await.unwrap();
+    let rows = store
+        .sessions(&user, Some("es"), base - 1, base + 1_000_000)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].speaking_ms, Some(80_000));
     assert_eq!(rows[0].spoken_token_count, Some(200));
     assert_eq!(rows[0].gloss_mode, Some(GlossMode::Glossed));
-    assert_eq!((rows[1].speaking_ms, rows[1].gloss_mode), (None, None), "NULL stays NULL");
+    assert_eq!(
+        (rows[1].speaking_ms, rows[1].gloss_mode),
+        (None, None),
+        "NULL stays NULL"
+    );
 }
 
 /// The normalized `lemma_state` round trip, against real Postgres (SV-26).
@@ -325,7 +406,11 @@ async fn lemma_state_round_trips_on_real_postgres() {
     let version = savi_cloud::lemma_state::PROJECTION_VERSION;
 
     // Absent until something is written.
-    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+    assert!(store
+        .lemma_state_load(&user, "es", version)
+        .await
+        .unwrap()
+        .is_none());
 
     // A projection exercising every child table: two directions of cards with
     // distinct senses, several forms, and both day sets.
@@ -341,7 +426,9 @@ async fn lemma_state_round_trips_on_real_postgres() {
         },
     );
     comprehension.exposure.insert("to know".into(), 7);
-    comprehension.labels.insert("to know".into(), "to know".into());
+    comprehension
+        .labels
+        .insert("to know".into(), "to know".into());
     cards.insert(savi_core::review::Direction::Comprehension, comprehension);
 
     let mut production = savi_core::review::LemmaCards::default();
@@ -415,9 +502,16 @@ async fn lemma_state_round_trips_on_real_postgres() {
         folded_rows: 17,
         max_occurred_at_ms: 1_753_189_200_000,
     };
-    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+    store
+        .lemma_state_save(&user, "es", &saved, version)
+        .await
+        .unwrap();
 
-    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    let loaded = store
+        .lemma_state_load(&user, "es", version)
+        .await
+        .unwrap()
+        .expect("saved");
     assert_eq!(loaded.folded_through_seq, 4242);
     assert_eq!(loaded.folded_rows, 17);
     assert_eq!(loaded.max_occurred_at_ms, 1_753_189_200_000);
@@ -433,12 +527,18 @@ async fn lemma_state_round_trips_on_real_postgres() {
         got.encountered_as, row.encountered_as,
         "every ref, in order, including the two lines sharing one surface"
     );
-    assert_eq!(got.encountered_as[2].source, None, "a null source must stay None");
+    assert_eq!(
+        got.encountered_as[2].source, None,
+        "a null source must stay None"
+    );
     assert_eq!(got.review_days, vec![20_291, 20_293]);
     assert_eq!(got.agg.exposures, 9);
     assert_eq!(got.agg.exposure_days, row.agg.exposure_days);
     assert_eq!(got.agg.first_seen_ms, Some(1_753_000_000_000));
-    assert_eq!(got.agg.latest_known_at, None, "absent must not come back as 0");
+    assert_eq!(
+        got.agg.latest_known_at, None,
+        "absent must not come back as 0"
+    );
     assert_eq!(got.agg.latest_box_at, Some(1_753_189_100_000));
     // Migration 0016. These are the columns a cold instance cannot re-derive:
     // a bucket transition is knowable only during the fold that produced it,
@@ -453,18 +553,40 @@ async fn lemma_state_round_trips_on_real_postgres() {
     assert_eq!(comp.exposure["to know"], 7);
     assert_eq!(comp.labels["to know"], "to know");
     let prod = &got.cards[&savi_core::review::Direction::Production];
-    assert!(prod.labels.is_empty(), "a sense with no label must not invent one");
+    assert!(
+        prod.labels.is_empty(),
+        "a sense with no label must not invent one"
+    );
 
     // A newer rule set must not serve rows folded under the old one.
-    assert!(store.lemma_state_load(&user, "es", version + 1).await.unwrap().is_none());
+    assert!(store
+        .lemma_state_load(&user, "es", version + 1)
+        .await
+        .unwrap()
+        .is_none());
 
     // A re-save REPLACES rather than accumulating.
-    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
-    let again = store.lemma_state_load(&user, "es", version).await.unwrap().unwrap();
-    assert_eq!(again.rows.len(), 1, "a second save must replace, not duplicate");
+    store
+        .lemma_state_save(&user, "es", &saved, version)
+        .await
+        .unwrap();
+    let again = store
+        .lemma_state_load(&user, "es", version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.rows.len(),
+        1,
+        "a second save must replace, not duplicate"
+    );
 
     store.purge_user_events_and_projection(&user).await.unwrap();
-    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+    assert!(store
+        .lemma_state_load(&user, "es", version)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 /// The warm read's watermark probe, against real Postgres (SV-26).
@@ -484,7 +606,9 @@ async fn lemma_state_round_trips_on_real_postgres() {
 #[tokio::test]
 async fn the_event_watermark_probe_agrees_with_a_full_fetch_on_real_postgres() {
     let Some(store) = connect().await else {
-        eprintln!("DATABASE_URL unset — skipping watermark probe Postgres test");
+        eprintln!(
+            "DATABASE_URL unset — skipping watermark probe Postgres test"
+        );
         return;
     };
     let user = format!("it-watermark-{}", uuid::Uuid::new_v4());
@@ -518,14 +642,28 @@ async fn the_event_watermark_probe_agrees_with_a_full_fetch_on_real_postgres() {
     // they are compared against each other in `projections()`, so a discrepancy
     // is not a slow path, it is a fold that never revalidates.
     let full = store.streams_since(&user, "es", i64::MIN).await.unwrap();
-    let (max_seq, total_rows) = store.event_watermark(&user, "es").await.unwrap();
-    assert_eq!(total_rows, 3, "three es rows, and the ja row is not one of them");
-    assert_eq!(total_rows, full.total_rows, "probe and fetch must count the same rows");
-    assert_eq!(max_seq, Some(full.max_seq), "probe and fetch must agree on the watermark");
+    let (max_seq, total_rows) =
+        store.event_watermark(&user, "es").await.unwrap();
+    assert_eq!(
+        total_rows, 3,
+        "three es rows, and the ja row is not one of them"
+    );
+    assert_eq!(
+        total_rows, full.total_rows,
+        "probe and fetch must count the same rows"
+    );
+    assert_eq!(
+        max_seq,
+        Some(full.max_seq),
+        "probe and fetch must agree on the watermark"
+    );
 
     // Called repeatedly on pooled connections — the prepared-statement case.
     for _ in 0..5 {
-        assert_eq!(store.event_watermark(&user, "es").await.unwrap(), (max_seq, total_rows));
+        assert_eq!(
+            store.event_watermark(&user, "es").await.unwrap(),
+            (max_seq, total_rows)
+        );
     }
 
     store.purge_user_events_and_projection(&user).await.unwrap();
@@ -548,43 +686,66 @@ async fn every_maturity_state_round_trips_on_real_postgres() {
     let user = format!("it-maturity-{}", uuid::Uuid::new_v4());
     let version = savi_cloud::lemma_state::PROJECTION_VERSION;
 
-    let row = |lemma: &str, maturity, bucket_since| savi_cloud::lemma_state::LemmaRow {
-        lemma: lemma.into(),
-        cards: Default::default(),
-        surface_upper: 0,
-        surface_total: 1,
-        encountered_as: Vec::new(),
-        review_days: Vec::new(),
-        agg: savi_core::vocab::LemmaAgg {
-            exposures: 1,
-            exposure_days: Default::default(),
-            first_seen_ms: Some(1_753_000_000_000),
-            last_seen_ms: 1_753_000_000_000,
-            latest_known_at: None,
-            latest_box_at: None,
-            bucket_since_ms: bucket_since,
-        },
-        maturity,
+    let row = |lemma: &str, maturity, bucket_since| {
+        savi_cloud::lemma_state::LemmaRow {
+            lemma: lemma.into(),
+            cards: Default::default(),
+            surface_upper: 0,
+            surface_total: 1,
+            encountered_as: Vec::new(),
+            review_days: Vec::new(),
+            agg: savi_core::vocab::LemmaAgg {
+                exposures: 1,
+                exposure_days: Default::default(),
+                first_seen_ms: Some(1_753_000_000_000),
+                last_seen_ms: 1_753_000_000_000,
+                latest_known_at: None,
+                latest_box_at: None,
+                bucket_since_ms: bucket_since,
+            },
+            maturity,
+        }
     };
     let saved = savi_cloud::store::PersistedProjection {
         rows: vec![
-            row("mature", Some((true, 1_753_100_000_000)), Some(1_753_000_000_000)),
-            row("lapsed", Some((false, 1_753_200_000_000)), Some(1_753_000_000_000)),
+            row(
+                "mature",
+                Some((true, 1_753_100_000_000)),
+                Some(1_753_000_000_000),
+            ),
+            row(
+                "lapsed",
+                Some((false, 1_753_200_000_000)),
+                Some(1_753_000_000_000),
+            ),
             row("never", None, None),
         ],
         folded_through_seq: 1,
         folded_rows: 3,
         max_occurred_at_ms: 1_753_200_000_000,
     };
-    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+    store
+        .lemma_state_save(&user, "es", &saved, version)
+        .await
+        .unwrap();
 
-    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    let loaded = store
+        .lemma_state_load(&user, "es", version)
+        .await
+        .unwrap()
+        .expect("saved");
     let by_lemma: std::collections::HashMap<_, _> =
         loaded.rows.iter().map(|r| (r.lemma.as_str(), r)).collect();
 
     assert_eq!(by_lemma["mature"].maturity, Some((true, 1_753_100_000_000)));
-    assert_eq!(by_lemma["lapsed"].maturity, Some((false, 1_753_200_000_000)));
-    assert_eq!(by_lemma["never"].maturity, None, "never mature is not the same as mature at 0");
+    assert_eq!(
+        by_lemma["lapsed"].maturity,
+        Some((false, 1_753_200_000_000))
+    );
+    assert_eq!(
+        by_lemma["never"].maturity, None,
+        "never mature is not the same as mature at 0"
+    );
     assert_eq!(
         by_lemma["never"].agg.bucket_since_ms, None,
         "an absent entry instant must not decode as the epoch"
@@ -603,28 +764,31 @@ async fn every_maturity_state_round_trips_on_real_postgres() {
 #[tokio::test]
 async fn engagement_rollup_decodes_on_real_postgres() {
     let Some(store) = connect().await else {
-        eprintln!("DATABASE_URL unset — skipping engagement rollup Postgres test");
+        eprintln!(
+            "DATABASE_URL unset — skipping engagement rollup Postgres test"
+        );
         return;
     };
     let user = format!("it-eng-{}", uuid::Uuid::new_v4());
     const T0: i64 = 1_753_189_200_000; // a 15-minute boundary
     const BUCKET_MS: i64 = 900_000;
 
-    let session = |source: &str, at: i64, engaged: i64, speech: Option<(i64, i64)>| {
-        let mut s = savi_core::engagement::EngagementSession::new(
-            savi_core::engagement::ActivityKind::Watch,
-            "es",
-            engaged,
-            Some(source.to_string()),
-        );
-        s.started_at_ms = at;
-        s.ended_at_ms = at + engaged;
-        if let Some((ms, tokens)) = speech {
-            s.speaking_ms = Some(ms);
-            s.spoken_token_count = Some(tokens);
-        }
-        s
-    };
+    let session =
+        |source: &str, at: i64, engaged: i64, speech: Option<(i64, i64)>| {
+            let mut s = savi_core::engagement::EngagementSession::new(
+                savi_core::engagement::ActivityKind::Watch,
+                "es",
+                engaged,
+                Some(source.to_string()),
+            );
+            s.started_at_ms = at;
+            s.ended_at_ms = at + engaged;
+            if let Some((ms, tokens)) = speech {
+                s.speaking_ms = Some(ms);
+                s.spoken_token_count = Some(tokens);
+            }
+            s
+        };
 
     store
         .ingest(
@@ -633,7 +797,12 @@ async fn engagement_rollup_decodes_on_real_postgres() {
                 sessions: vec![
                     // Same bucket AND source → must merge.
                     session("watch:ep1", T0, 60_000, Some((30_000, 90))),
-                    session("watch:ep1", T0 + 120_000, 30_000, Some((20_000, 60))),
+                    session(
+                        "watch:ep1",
+                        T0 + 120_000,
+                        30_000,
+                        Some((20_000, 60)),
+                    ),
                     // Same bucket, different source → must NOT merge.
                     session("watch:ep2", T0 + 180_000, 15_000, None),
                 ],
@@ -643,24 +812,48 @@ async fn engagement_rollup_decodes_on_real_postgres() {
         .await
         .unwrap();
 
-    // The decode itself is the regression: this panicked before the ::bigint casts.
+    // The decode itself is the regression: this panicked before the ::bigint
+    // casts.
     let rolled = store
         .sessions_rolled_up(&user, Some("es"), T0, T0 + BUCKET_MS, BUCKET_MS)
         .await
         .unwrap();
 
-    assert_eq!(rolled.len(), 2, "two sources in one bucket stay separable: {rolled:?}");
+    assert_eq!(
+        rolled.len(),
+        2,
+        "two sources in one bucket stay separable: {rolled:?}"
+    );
     let total: i64 = rolled.iter().map(|s| s.engaged_ms).sum();
-    assert_eq!(total, 105_000, "SUM over the groups must equal the raw total");
+    assert_eq!(
+        total, 105_000,
+        "SUM over the groups must equal the raw total"
+    );
 
-    let ep1 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep1")).unwrap();
-    assert_eq!(ep1.engaged_ms, 90_000, "the two same-source sessions merged");
+    let ep1 = rolled
+        .iter()
+        .find(|s| s.source.as_deref() == Some("watch:ep1"))
+        .unwrap();
+    assert_eq!(
+        ep1.engaged_ms, 90_000,
+        "the two same-source sessions merged"
+    );
     assert_eq!(ep1.started_at_ms, T0, "floored to the bucket start");
-    assert_eq!(ep1.speaking_ms, Some(50_000), "speech sums across the group");
+    assert_eq!(
+        ep1.speaking_ms,
+        Some(50_000),
+        "speech sums across the group"
+    );
     assert_eq!(ep1.spoken_token_count, Some(150));
 
-    let ep2 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep2")).unwrap();
-    assert_eq!(ep2.speaking_ms, None, "a group with no speech stays None, never 0");
+    let ep2 = rolled
+        .iter()
+        .find(|s| s.source.as_deref() == Some("watch:ep2"))
+        .unwrap();
+    assert_eq!(
+        ep2.speaking_ms, None,
+        "a group with no speech stays None, never 0"
+    );
 
     store.purge_user_events_and_projection(&user).await.unwrap();
 }
@@ -698,13 +891,29 @@ async fn rollup_source_prefix_filters_in_sql_on_real_postgres() {
             EventBatch {
                 sessions: vec![
                     // Two imports of the same day in one bucket → one group.
-                    session(Some("import:netflix:70523:S1E1:2026-09-01:a"), T0, 300_000),
-                    session(Some("import:netflix:70523:S1E2:2026-09-01:b"), T0 + 60_000, 120_000),
+                    session(
+                        Some("import:netflix:70523:S1E1:2026-09-01:a"),
+                        T0,
+                        300_000,
+                    ),
+                    session(
+                        Some("import:netflix:70523:S1E2:2026-09-01:b"),
+                        T0 + 60_000,
+                        120_000,
+                    ),
                     // Measured rows the prefix read must NOT transfer.
                     session(Some("watch:ep1"), T0 + 120_000, 60_000),
-                    session(Some("ambient:com.spotify.client"), T0 + 180_000, 30_000),
+                    session(
+                        Some("ambient:com.spotify.client"),
+                        T0 + 180_000,
+                        30_000,
+                    ),
                     // Case matters, and a missing source never matches.
-                    session(Some("IMPORT:NETFLIX:70523:S1E3:2026-09-01:c"), T0 + 240_000, 10_000),
+                    session(
+                        Some("IMPORT:NETFLIX:70523:S1E3:2026-09-01:c"),
+                        T0 + 240_000,
+                        10_000,
+                    ),
                     session(None, T0 + 300_000, 5_000),
                 ],
                 ..Default::default()
@@ -714,19 +923,41 @@ async fn rollup_source_prefix_filters_in_sql_on_real_postgres() {
         .unwrap();
 
     let imports = store
-        .sessions_rolled_up_by_source_prefix(&user, Some("ja"), T0, T0 + BUCKET_MS, BUCKET_MS, "import:netflix:")
+        .sessions_rolled_up_by_source_prefix(
+            &user,
+            Some("ja"),
+            T0,
+            T0 + BUCKET_MS,
+            BUCKET_MS,
+            "import:netflix:",
+        )
         .await
         .unwrap();
-    assert_eq!(imports.len(), 2, "one group per import source, nothing else: {imports:?}");
-    assert!(imports.iter().all(|s| s.source.as_deref().unwrap().starts_with("import:netflix:")));
+    assert_eq!(
+        imports.len(),
+        2,
+        "one group per import source, nothing else: {imports:?}"
+    );
+    assert!(imports.iter().all(|s| s
+        .source
+        .as_deref()
+        .unwrap()
+        .starts_with("import:netflix:")));
     let total: i64 = imports.iter().map(|s| s.engaged_ms).sum();
-    assert_eq!(total, 420_000, "SUM over the import groups equals the raw import total");
+    assert_eq!(
+        total, 420_000,
+        "SUM over the import groups equals the raw import total"
+    );
 
     let all = store
         .sessions_rolled_up(&user, Some("ja"), T0, T0 + BUCKET_MS, BUCKET_MS)
         .await
         .unwrap();
-    assert_eq!(all.len(), 6, "the unfiltered rollup is untouched by the new clause: {all:?}");
+    assert_eq!(
+        all.len(),
+        6,
+        "the unfiltered rollup is untouched by the new clause: {all:?}"
+    );
 
     store.purge_user_events_and_projection(&user).await.unwrap();
 }
@@ -738,13 +969,18 @@ async fn rollup_source_prefix_filters_in_sql_on_real_postgres() {
 #[tokio::test]
 async fn deliberate_ambient_filter_on_real_postgres() {
     let Some(store) = connect().await else {
-        eprintln!("DATABASE_URL unset — skipping deliberate-ambient Postgres test");
+        eprintln!(
+            "DATABASE_URL unset — skipping deliberate-ambient Postgres test"
+        );
         return;
     };
     let user = format!("it-delib-{}", uuid::Uuid::new_v4());
     const T0: i64 = 1_753_189_200_000;
 
-    let session = |id: &str, kind: savi_core::engagement::ActivityKind, source: &str, at: i64| {
+    let session = |id: &str,
+                   kind: savi_core::engagement::ActivityKind,
+                   source: &str,
+                   at: i64| {
         let mut s = savi_core::engagement::EngagementSession::new(
             kind,
             "es",
@@ -783,18 +1019,35 @@ async fn deliberate_ambient_filter_on_real_postgres() {
 
     let bundles = vec!["com.rosettastone".to_string()];
     let got = store
-        .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &bundles)
+        .deliberate_ambient_sessions(
+            &user,
+            Some("es"),
+            T0 - 1,
+            T0 + 3_600_000,
+            &bundles,
+        )
         .await
         .unwrap();
     let mut ids: Vec<String> = got.iter().map(|s| s.id.clone()).collect();
     ids.sort_unstable();
-    let expect: Vec<String> =
-        ["cased", "hit", "wrapped"].iter().map(|id| format!("{user}-{id}")).collect();
-    assert_eq!(ids, expect, "exactly the named app's ambient rows, window-scoped");
+    let expect: Vec<String> = ["cased", "hit", "wrapped"]
+        .iter()
+        .map(|id| format!("{user}-{id}"))
+        .collect();
+    assert_eq!(
+        ids, expect,
+        "exactly the named app's ambient rows, window-scoped"
+    );
 
     assert!(
         store
-            .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &[])
+            .deliberate_ambient_sessions(
+                &user,
+                Some("es"),
+                T0 - 1,
+                T0 + 3_600_000,
+                &[]
+            )
             .await
             .unwrap()
             .is_empty(),

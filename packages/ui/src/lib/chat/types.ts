@@ -13,7 +13,8 @@ export const NARRATOR: CharacterId = "narrator";
  *  reaches only its participants, so an official genuinely does not know what
  *  you told the clerk. Modelled as data rather than as prose discipline
  *  because prose discipline is exactly what leaks. */
-export type Channel = { kind: "scene" } | { kind: "private"; participants: CharacterId[] };
+export type Channel =
+  { kind: "scene" } | { kind: "private"; participants: CharacterId[] };
 
 /** What fixes a character's identity across stateless spawns.
  *

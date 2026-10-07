@@ -267,8 +267,12 @@ export class OfflineQueue {
       let posted = 0;
       for (const event of events) {
         if (event.kind === "netflixImport") {
-          try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
-          catch { continue; } // Keep another account's batch without blocking this one.
+          try {
+            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+              continue;
+          } catch {
+            continue;
+          } // Keep another account's batch without blocking this one.
         }
         if (event.kind === "targetFeedback") {
           try {
@@ -316,7 +320,8 @@ async function postEvent(
 ): Promise<void> {
   switch (event.kind) {
     case "netflixImport":
-      if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
+      if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+        throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
     case "targetFeedback":

@@ -36,8 +36,19 @@ export default function AiProvidersSection() {
   const load = () => {
     api
       .listApiKeys()
-      .then((res) => setKeys(inPrecedenceOrder(res.keys.filter((k) => isAiProvider(k.provider)))))
-      .catch((e) => setError(toSaviError(e, { component: "ui.aiProvidersSection", code: "save_failed" })));
+      .then((res) =>
+        setKeys(
+          inPrecedenceOrder(res.keys.filter((k) => isAiProvider(k.provider))),
+        ),
+      )
+      .catch((e) =>
+        setError(
+          toSaviError(e, {
+            component: "ui.aiProvidersSection",
+            code: "save_failed",
+          }),
+        ),
+      );
   };
   useEffect(load, []);
 
@@ -56,14 +67,23 @@ export default function AiProvidersSection() {
         setNewKey("");
         load();
       })
-      .catch((e) => setError(toSaviError(e, { component: "ui.aiProvidersSection", code: "save_failed" })))
+      .catch((e) =>
+        setError(
+          toSaviError(e, {
+            component: "ui.aiProvidersSection",
+            code: "save_failed",
+          }),
+        ),
+      )
       .finally(() => setAdding(false));
   };
 
   return (
     <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
       <div>
-        <h2 className="text-[15px] font-medium text-text">Your own AI provider keys</h2>
+        <h2 className="text-[15px] font-medium text-text">
+          Your own AI provider keys
+        </h2>
         <p className="text-sm text-muted">
           Optional. Savi spends yours before its own, newest key first.
         </p>
@@ -74,12 +94,21 @@ export default function AiProvidersSection() {
       {keys !== null && keys.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {keys.map((key, i) => (
-            <li key={key.id} className="flex flex-wrap items-center gap-2 text-sm">
+            <li
+              key={key.id}
+              className="flex flex-wrap items-center gap-2 text-sm"
+            >
               {/* Listed in the order they are spent, so the badge names a fact
                   about the chain rather than about this list's sorting. */}
-              <span className="w-14 shrink-0 text-xs text-muted">{i === 0 ? "first" : `${i + 1}.`}</span>
-              <span className="font-medium text-text">{providerName(key.provider)}</span>
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">{key.key}</code>
+              <span className="w-14 shrink-0 text-xs text-muted">
+                {i === 0 ? "first" : `${i + 1}.`}
+              </span>
+              <span className="font-medium text-text">
+                {providerName(key.provider)}
+              </span>
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">
+                {key.key}
+              </code>
 
               <DeleteKeyButton id={key.id} onDeleted={load} />
             </li>
@@ -87,7 +116,9 @@ export default function AiProvidersSection() {
         </ul>
       )}
       {keys !== null && keys.length === 0 && (
-        <p className="text-sm text-muted">No keys yet — Savi is using its own.</p>
+        <p className="text-sm text-muted">
+          No keys yet — Savi is using its own.
+        </p>
       )}
 
       <form
@@ -128,17 +159,25 @@ export default function AiProvidersSection() {
         </button>
       </form>
 
-      {spec && <p className="text-xs text-muted">Get a key at {spec.keysUrl}</p>}
+      {spec && (
+        <p className="text-xs text-muted">Get a key at {spec.keysUrl}</p>
+      )}
       {keys !== null && reachableProviders(keys).length > 0 && (
         <div className="flex flex-col gap-2 border-t border-border pt-3">
           <p className="text-sm text-text">Model</p>
           {reachableProviders(keys).map((p) => (
             <div key={p.id} className="flex items-center gap-2 text-sm">
               <span className="w-28 shrink-0 text-muted">{p.name}</span>
-              <ModelPicker spec={p} value={choices[p.id]} onChoose={(m) => choose(p.id, m)} />
+              <ModelPicker
+                spec={p}
+                value={choices[p.id]}
+                onChoose={(m) => choose(p.id, m)}
+              />
             </div>
           ))}
-          <p className="text-xs text-muted">Model ids change — if one stops working, the error names it.</p>
+          <p className="text-xs text-muted">
+            Model ids change — if one stops working, the error names it.
+          </p>
           {/* The one non-obvious cost fact. Prompt caching is per-model, and
               the minimum prefix on Haiku 4.5 (4096 tokens) is above what a
               scene call sends (~1300), so on Haiku the cache never fires.
@@ -146,9 +185,9 @@ export default function AiProvidersSection() {
               costs about what an uncached Haiku one does. */}
           {reachableProviders(keys).some((p) => p.id === "anthropic") && (
             <p className="text-xs text-muted">
-              Scene prompts are cached on Sonnet 5 and Opus 5, not on Haiku 4.5 (its cache needs a
-              longer prompt than a scene sends) — a cached Sonnet 5 beat costs about the same as
-              an uncached Haiku one.
+              Scene prompts are cached on Sonnet 5 and Opus 5, not on Haiku 4.5
+              (its cache needs a longer prompt than a scene sends) — a cached
+              Sonnet 5 beat costs about the same as an uncached Haiku one.
             </p>
           )}
         </div>
@@ -159,30 +198,33 @@ export default function AiProvidersSection() {
           choice, because a learner may well want Haiku for every beat and
           Opus for the cards the scene produces. Only providers in that chain
           are listed; a key for another is spent on the everyday paths alone. */}
-      {keys !== null && reachableProviders(keys).some((p) => p.learningModel) && (
-        <div className="flex flex-col gap-2 border-t border-border pt-3">
-          <p className="text-sm text-text">Learning model</p>
-          <p className="text-xs text-muted">
-            For learning cards, watch review and discovery — the calls where quality matters most.
-          </p>
-          {reachableProviders(keys)
-            .filter((p) => p.learningModel)
-            .map((p) => (
-              <div key={p.id} className="flex items-center gap-2 text-sm">
-                <span className="w-28 shrink-0 text-muted">{p.name}</span>
-                <ModelPicker
-                  spec={p}
-                  value={learning[p.id]}
-                  lead="learning"
-                  onChoose={(m) => chooseLearning(p.id, m)}
-                />
-              </div>
-            ))}
-        </div>
-      )}
+      {keys !== null &&
+        reachableProviders(keys).some((p) => p.learningModel) && (
+          <div className="flex flex-col gap-2 border-t border-border pt-3">
+            <p className="text-sm text-text">Learning model</p>
+            <p className="text-xs text-muted">
+              For learning cards, watch review and discovery — the calls where
+              quality matters most.
+            </p>
+            {reachableProviders(keys)
+              .filter((p) => p.learningModel)
+              .map((p) => (
+                <div key={p.id} className="flex items-center gap-2 text-sm">
+                  <span className="w-28 shrink-0 text-muted">{p.name}</span>
+                  <ModelPicker
+                    spec={p}
+                    value={learning[p.id]}
+                    lead="learning"
+                    onChoose={(m) => chooseLearning(p.id, m)}
+                  />
+                </div>
+              ))}
+          </div>
+        )}
 
       <p className="text-xs text-muted">
-        Keys are encrypted and never shown again. To change one, add the new and remove the old.
+        Keys are encrypted and never shown again. To change one, add the new and
+        remove the old.
       </p>
     </section>
   );

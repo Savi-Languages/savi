@@ -33,7 +33,10 @@ function hash(id: string): number {
 }
 
 /** Voices usable for this language, in the platform's own order. */
-export function voicesFor(voices: readonly VoiceLike[], lang: string): VoiceLike[] {
+export function voicesFor(
+  voices: readonly VoiceLike[],
+  lang: string,
+): VoiceLike[] {
   const base = (lang ?? "").trim().toLowerCase().split("-")[0];
   if (base === "") return [];
   return voices.filter((v) => v.lang.toLowerCase().split("-")[0] === base);

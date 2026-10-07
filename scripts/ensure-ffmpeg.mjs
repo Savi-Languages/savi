@@ -39,7 +39,9 @@ export async function ensureBundledFfmpeg({
   if (!target) {
     // Not fatal: an unrecognised host has no configured sidecar either, and
     // the daemon resolves ffmpeg from PATH.
-    log("ensure-ffmpeg: could not determine the host target — ffmpeg will resolve from PATH");
+    log(
+      "ensure-ffmpeg: could not determine the host target — ffmpeg will resolve from PATH",
+    );
     return { ok: true };
   }
 

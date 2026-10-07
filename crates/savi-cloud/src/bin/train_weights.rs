@@ -5,15 +5,13 @@
 //! set -a && . crates/savi-cloud/.env && set +a
 //! cargo run -p savi-cloud --features postgres --bin train-weights -- --lang es
 //!
-//! # options
-//! #   --lang <code>     language to fit (default: es)
-//! #   --user <id>       restrict to one user (default: all who have reviews)
-//! #   --seq <n>         pin the snapshot bound (default: current max seq)
-//! #   --seed <n>        optimizer seed (default: 20260731)
-//! #   --json <path>     also write the machine-readable report
-//! #   --force           fit even if the anchored model loses to the base rate
-//! #                     (diagnostic only — a halted run never adopts)
-//! #   --write           apply `recommended` to crates/savi-core/data/depth_weights.json
+//! # options # --lang <code> language to fit (default: es) # --user <id>
+//! restrict to one user (default: all who have reviews) # --seq <n> pin the
+//! snapshot bound (default: current max seq) # --seed <n> optimizer seed
+//! (default: 20260731) # --json <path> also write the machine-readable report #
+//! --force fit even if the anchored model loses to the base rate # (diagnostic
+//! only — a halted run never adopts) # --write apply `recommended` to
+//! crates/savi-core/data/depth_weights.json
 //! ```
 //!
 //! Never writes to Postgres. `--write` touches exactly one local file, and only
@@ -28,17 +26,25 @@ async fn main() -> anyhow::Result<()> {
 
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| -> Option<String> {
-        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
     };
     let lang = flag("--lang").unwrap_or_else(|| "es".into());
     let user = flag("--user");
-    let seed: u64 = flag("--seed").and_then(|s| s.parse().ok()).unwrap_or(20_260_731);
+    let seed: u64 = flag("--seed")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20_260_731);
     let json_out = flag("--json");
     let write = args.iter().any(|a| a == "--write");
     let force = args.iter().any(|a| a == "--force");
 
-    let url = std::env::var("DATABASE_URL")
-        .map_err(|_| anyhow::anyhow!("DATABASE_URL is required (source crates/savi-cloud/.env)"))?;
+    let url = std::env::var("DATABASE_URL").map_err(|_| {
+        anyhow::anyhow!(
+            "DATABASE_URL is required (source crates/savi-cloud/.env)"
+        )
+    })?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect(&url)
@@ -97,9 +103,17 @@ async fn main() -> anyhow::Result<()> {
         anyhow::bail!("no analyzer for lang={lang}; cannot lemmatize the encounter stream");
     }
     println!("preparing dataset (lemmatizing once) …");
-    let dataset = Dataset::prepare(&lang, snap.encounters, snap.reviews, analyzer.as_deref());
+    let dataset = Dataset::prepare(
+        &lang,
+        snap.encounters,
+        snap.reviews,
+        analyzer.as_deref(),
+    );
 
-    let budget = SearchBudget { seed, ..Default::default() };
+    let budget = SearchBudget {
+        seed,
+        ..Default::default()
+    };
     println!("fitting …\n");
     let report = train::run(&dataset, &lang, Some(seq), budget, force);
     println!("{}", report.render());
@@ -113,7 +127,10 @@ async fn main() -> anyhow::Result<()> {
         if !report.adopt {
             println!("\n--write ignored: no fit cleared the gates, so there is nothing to apply.");
         } else {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../savi-core/data/depth_weights.json");
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../savi-core/data/depth_weights.json"
+            );
             let file = serde_json::json!({
                 "_comment": "The ACTIVE depth weights (savi_core::review::DepthWeights). \
                              Produced by `cargo run -p savi-cloud --bin train-weights` (SV-23) \
@@ -140,7 +157,10 @@ async fn main() -> anyhow::Result<()> {
                     },
                 },
             });
-            std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(&file)?))?;
+            std::fs::write(
+                path,
+                format!("{}\n", serde_json::to_string_pretty(&file)?),
+            )?;
             println!("\nwrote {path}\n  → review the diff, then commit it.");
         }
     } else if report.adopt {

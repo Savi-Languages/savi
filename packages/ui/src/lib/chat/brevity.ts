@@ -32,7 +32,11 @@ export interface BeatBudget {
   maxCjkChars: number;
 }
 
-export const BEAT_BUDGET: BeatBudget = { maxSentences: 2, maxWords: 50, maxCjkChars: 100 };
+export const BEAT_BUDGET: BeatBudget = {
+  maxSentences: 2,
+  maxWords: 50,
+  maxCjkChars: 100,
+};
 
 export interface Measure {
   /** Words for a space-delimited language, characters for CJK. */
@@ -77,21 +81,33 @@ export function measure(text: string, lang: string): Measure {
   const sentences = sentencesOf(text, lang).length;
   if (isCjk(lang)) {
     // Count only script characters: spaces and punctuation are not effort.
-    const units = (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) ?? [])
-      .length;
+    const units = (
+      text.match(
+        /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu,
+      ) ?? []
+    ).length;
     return { units, sentences, unit: "chars" };
   }
   const units = text.trim() === "" ? 0 : text.trim().split(/\s+/u).length;
   return { units, sentences, unit: "words" };
 }
 
-export function limitFor(lang: string, budget: BeatBudget = BEAT_BUDGET): number {
+export function limitFor(
+  lang: string,
+  budget: BeatBudget = BEAT_BUDGET,
+): number {
   return isCjk(lang) ? budget.maxCjkChars : budget.maxWords;
 }
 
-export function withinBudget(text: string, lang: string, budget: BeatBudget = BEAT_BUDGET): boolean {
+export function withinBudget(
+  text: string,
+  lang: string,
+  budget: BeatBudget = BEAT_BUDGET,
+): boolean {
   const m = measure(text, lang);
-  return m.units <= limitFor(lang, budget) && m.sentences <= budget.maxSentences;
+  return (
+    m.units <= limitFor(lang, budget) && m.sentences <= budget.maxSentences
+  );
 }
 
 export interface Truncation {
@@ -112,7 +128,8 @@ export function truncateAtSentence(
   lang: string,
   budget: BeatBudget = BEAT_BUDGET,
 ): Truncation {
-  if (withinBudget(text, lang, budget)) return { text: text.trim(), truncated: false };
+  if (withinBudget(text, lang, budget))
+    return { text: text.trim(), truncated: false };
 
   const limit = limitFor(lang, budget);
   const sentences = sentencesOf(text, lang);
@@ -123,6 +140,8 @@ export function truncateAtSentence(
     if (kept.length > 0 && measure(next, lang).units > limit) break;
     kept.push(s);
   }
-  const out = (kept.length > 0 ? kept.join(" ") : sentences[0] ?? text).trim();
+  const out = (
+    kept.length > 0 ? kept.join(" ") : (sentences[0] ?? text)
+  ).trim();
   return { text: out, truncated: out !== text.trim() };
 }

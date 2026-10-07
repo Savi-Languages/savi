@@ -53,7 +53,8 @@ export interface UseEngagementClockOptions {
   /** Called once per flush to DRAIN the speech played since the last flush
    *  (SV-30 measured WPM). Return `undefined` when nothing accrued — the
    *  session then carries no speech fields rather than zeros. */
-  speechStats?: () => { speakingMs: number; spokenTokenCount: number } | undefined;
+  speechStats?: () =>
+    { speakingMs: number; spokenTokenCount: number } | undefined;
   /** The session's gloss environment, stamped onto every flushed block. */
   glossMode?: "bare" | "glossed";
 }
@@ -67,7 +68,9 @@ export interface UseEngagementClockOptions {
  * timer does not. Extra ticks are harmless: credit comes from the delta
  * between ticks, not their number.
  */
-export function useEngagementClock(options: UseEngagementClockOptions): { sample: () => void } {
+export function useEngagementClock(options: UseEngagementClockOptions): {
+  sample: () => void;
+} {
   const optsRef = useRef(options);
   optsRef.current = options;
   const sampleRef = useRef<() => void>(() => {});
@@ -81,7 +84,9 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
     const clock = new EngagementClock({
       foregroundKind: optsRef.current.kind,
       backgroundKind:
-        optsRef.current.backgroundKind === undefined ? null : optsRef.current.backgroundKind,
+        optsRef.current.backgroundKind === undefined
+          ? null
+          : optsRef.current.backgroundKind,
       onFlush: (session) => {
         const { lang, source } = optsRef.current;
         // Drained BEFORE the lang gate — speech that played under an unset

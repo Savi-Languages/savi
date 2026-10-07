@@ -25,17 +25,23 @@ export interface SourceNames {
   episodes: ReadonlyMap<string, string>;
 }
 
-export const EMPTY_SOURCE_NAMES: SourceNames = { shows: new Map(), episodes: new Map() };
+export const EMPTY_SOURCE_NAMES: SourceNames = {
+  shows: new Map(),
+  episodes: new Map(),
+};
 
 /** Build the lookups from an episode list (the daemon's `GET /v2/episodes`). */
-export function buildSourceNames(episodes: readonly EpisodeSummary[]): SourceNames {
+export function buildSourceNames(
+  episodes: readonly EpisodeSummary[],
+): SourceNames {
   const groups = showGroups([...episodes]);
   const shows = new Map<string, string>();
   const episodeTitles = new Map<string, string>();
   for (const ep of episodes) {
     const key = groups.keyFor(ep);
     const label = groups.labelFor(ep);
-    if (key !== null && label !== null && !shows.has(key)) shows.set(key, label);
+    if (key !== null && label !== null && !shows.has(key))
+      shows.set(key, label);
     episodeTitles.set(ep.id, displayTitle(ep, label));
   }
   return { shows, episodes: episodeTitles };
@@ -56,7 +62,9 @@ function unslugify(slug: string): string {
     .split("-")
     .filter((w) => w.length > 0)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1));
-  return words.join(" ").replace(/\bS(\d{1,3})e(\d{1,4})\b/g, (_m, se, ep) => `S${se}E${ep}`);
+  return words
+    .join(" ")
+    .replace(/\bS(\d{1,3})e(\d{1,4})\b/g, (_m, se, ep) => `S${se}E${ep}`);
 }
 
 /** "com.rosettastone.Learn" → "Rosettastone Learn"; "Spotify" → "Spotify". */
@@ -74,8 +82,13 @@ function prettyBundleId(bundle: string): string {
   const words = (meaningful.length > 0 ? meaningful : [bundle]).map(
     (p) => p.charAt(0).toUpperCase() + p.slice(1),
   );
-  // Drop a trailing "App"/"Desktop"-style noise word when something precedes it.
-  if (words.length > 1 && /^(app|desktop|mac|osx)$/i.test(words[words.length - 1])) words.pop();
+  // Drop a trailing "App"/"Desktop"-style noise word when something precedes
+  // it.
+  if (
+    words.length > 1 &&
+    /^(app|desktop|mac|osx)$/i.test(words[words.length - 1])
+  )
+    words.pop();
   return words.join(" ");
 }
 
@@ -86,7 +99,10 @@ function prettyBundleId(bundle: string): string {
  * platform + id → the bare id. `names` is empty on web (no daemon to ask), so
  * the platform fallback is the common path there, not an error case.
  */
-export function sourceLabel(source: string, names: SourceNames = EMPTY_SOURCE_NAMES): string {
+export function sourceLabel(
+  source: string,
+  names: SourceNames = EMPTY_SOURCE_NAMES,
+): string {
   const cut = source.indexOf(":");
   if (cut === -1) return source;
   const kind = source.slice(0, cut);
@@ -138,7 +154,9 @@ export function sourceLabel(source: string, names: SourceNames = EMPTY_SOURCE_NA
         // A bare host-only id ("netflix.com:netflix") means the extension
         // couldn't identify the title on that page — say so rather than
         // printing the platform twice.
-        return id.toLowerCase() === base ? `${pretty} (unidentified)` : `${pretty} · ${id}`;
+        return id.toLowerCase() === base
+          ? `${pretty} (unidentified)`
+          : `${pretty} · ${id}`;
       }
       return `${platform} · ${id}`;
     }

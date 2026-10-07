@@ -16,7 +16,14 @@ import { openingPresence } from "./scene";
 import { fault } from "../saviError";
 import type { GlossWord } from "../types";
 import type { TurnDiagnostic } from "./beat";
-import type { CharacterId, Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type {
+  CharacterId,
+  Outcome,
+  PersonaSheet,
+  SceneBrief,
+  SceneState,
+  TranscriptLine,
+} from "./types";
 
 /** The part of a scene that is written once and rewritten only on a re-plan. */
 export interface TranscriptHead {
@@ -181,7 +188,11 @@ export function fromSaveBody(
   // and very different events.
   const scale = { parts: (parts ?? []).length, usableParts: usable.length };
   if (!body?.transcript) {
-    throw fault({ component: "chat.history", code: "scene_head_missing", facts: scale });
+    throw fault({
+      component: "chat.history",
+      code: "scene_head_missing",
+      facts: scale,
+    });
   }
   const { brief, surfaced, glossed } = body.transcript;
   const head = body.transcript.lines;
@@ -246,7 +257,9 @@ export function fromSaveBody(
     cast = appendToChannel(cast, channel, line);
   }
   // Where everyone was when the scene was last saved.
-  const lastPresent = [...usable].reverse().find((p) => Array.isArray(p.present))?.present;
+  const lastPresent = [...usable]
+    .reverse()
+    .find((p) => Array.isArray(p.present))?.present;
   const present = (lastPresent ?? openingPresence(fullBrief)).filter((id) =>
     fullBrief.cast.some((c) => c.id === id),
   );

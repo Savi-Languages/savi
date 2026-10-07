@@ -24,7 +24,10 @@ export default function ModelPicker({
   onChoose(model: string): void;
 }) {
   const [typing, setTyping] = useState(false);
-  const fallback = lead === "learning" ? (spec.learningModel ?? spec.defaultModel) : spec.defaultModel;
+  const fallback =
+    lead === "learning"
+      ? (spec.learningModel ?? spec.defaultModel)
+      : spec.defaultModel;
   if (typing) {
     return (
       <ModelInput
@@ -38,7 +41,9 @@ export default function ModelPicker({
   return (
     <select
       value={value ?? fallback}
-      onChange={(e) => (e.target.value === CUSTOM ? setTyping(true) : onChoose(e.target.value))}
+      onChange={(e) =>
+        e.target.value === CUSTOM ? setTyping(true) : onChoose(e.target.value)
+      }
       className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
     >
       {modelChoices(spec, value, lead).map((m) => (

@@ -237,8 +237,8 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           records = loaded;
           setCorpus(loaded);
         }
-        // Bound provider context honestly; prioritize literal matches, then
-        // the current episode. Semantic search never claims whole-library scope.
+        // Bound provider context honestly; prioritize literal matches, then the
+        // current episode. Semantic search never claims whole-library scope.
         const q = intention.trim().toLocaleLowerCase();
         records = [...records].sort(
           (a, b) =>
@@ -580,14 +580,15 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   {practicePrompt && (
                     <p className="text-lg">{practicePrompt}</p>
                   )}
-                  <label className="flex flex-col gap-2">Your response
-                  <textarea
-                    className={`${btn} min-h-24`}
-                    value={response}
-                    onChange={(e) => setResponse(e.target.value)}
-                    aria-label="Your response"
-                    placeholder="Your response (optional)…"
-                  />
+                  <label className="flex flex-col gap-2">
+                    Your response
+                    <textarea
+                      className={`${btn} min-h-24`}
+                      value={response}
+                      onChange={(e) => setResponse(e.target.value)}
+                      aria-label="Your response"
+                      placeholder="Your response (optional)…"
+                    />
                   </label>
                   <button
                     className={btn}
@@ -613,14 +614,15 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 “say something took longer than expected.” Results quote your
                 recorded subtitles.
               </p>
-              <label className="flex flex-col gap-2">What do you want to express?
-              <input
-                className={btn}
-                value={intention}
-                onChange={(e) => setIntention(e.target.value)}
-                placeholder="What do you want to express?"
-                aria-label="Intention"
-              />
+              <label className="flex flex-col gap-2">
+                What do you want to express?
+                <input
+                  className={btn}
+                  value={intention}
+                  onChange={(e) => setIntention(e.target.value)}
+                  placeholder="What do you want to express?"
+                  aria-label="Intention"
+                />
               </label>
               <button
                 className={btn}

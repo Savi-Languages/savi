@@ -1,5 +1,5 @@
-//! Ranked episode discoveries. All selection evidence is account-scoped;
-//! the model proposes, while source validation and serialized quotas decide saves.
+//! Ranked episode discoveries. All selection evidence is account-scoped; the
+//! model proposes, while source validation and serialized quotas decide saves.
 use crate::{
     ai::{self, ChatMessage},
     auth::AuthUser,
@@ -73,7 +73,9 @@ fn norm(s: &str) -> String {
 fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
-fn is_enabled(settings: &std::collections::BTreeMap<String, crate::store::SettingRow>) -> bool {
+fn is_enabled(
+    settings: &std::collections::BTreeMap<String, crate::store::SettingRow>,
+) -> bool {
     settings
         .get("saviEpisodeDiscoveries")
         .is_some_and(|s| s.value == true)
@@ -109,7 +111,11 @@ pub async fn discover(
         .await
         .map_err(|_| ApiError::internal("Episode analysis worker failed"))?
 }
-async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value>> {
+async fn run(
+    s: Arc<AppState>,
+    user: String,
+    b: Request,
+) -> ApiResult<Json<Value>> {
     if b.lang != "ja"
         || b.episode_id.trim().is_empty()
         || b.episode_id.len() > 256
@@ -127,9 +133,11 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             "Enable extra episode discoveries before sending a transcript",
         ));
     }
-    let lines = parse_subtitles(&b.subtitles)
-        .map_err(|_| ApiError::bad_request("Unable to parse full episode subtitles"))?;
-    if lines.is_empty() || lines.len() > 5000 || b.watched_starts_ms.is_empty() {
+    let lines = parse_subtitles(&b.subtitles).map_err(|_| {
+        ApiError::bad_request("Unable to parse full episode subtitles")
+    })?;
+    if lines.is_empty() || lines.len() > 5000 || b.watched_starts_ms.is_empty()
+    {
         return Err(ApiError::bad_request(
             "Full subtitles and watched source positions are required",
         ));
@@ -180,12 +188,12 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             json!({"status":"limit","added":0,"summary":"Today's 10 extra discoveries are already saved."}),
         ));
     }
-    let analyzer = s
-        .analyzers
-        .get(&b.lang)
-        .ok_or_else(|| ApiError::bad_request("No analyzer for this language"))?;
+    let analyzer = s.analyzers.get(&b.lang).ok_or_else(|| {
+        ApiError::bad_request("No analyzer for this language")
+    })?;
     let projections = crate::routes::projections(&s, &user, &b.lang).await?;
-    let mature = review::known_lemmas(&projections.deck, Direction::Comprehension);
+    let mature =
+        review::known_lemmas(&projections.deck, Direction::Comprehension);
     let snapshot_raw = s
         .store
         .watch_context_get(&user, &format!("anki:{}", b.lang))
@@ -194,7 +202,11 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         .as_deref()
         .map(|raw| serde_json::from_str::<KnowledgeSnapshot>(&raw))
         .transpose()
-        .map_err(|_| ApiError::internal("Refresh unreadable Anki evidence before discovery"))?;
+        .map_err(|_| {
+            ApiError::internal(
+                "Refresh unreadable Anki evidence before discovery",
+            )
+        })?;
     if snapshot
         .as_ref()
         .is_some_and(|v| now_ms() - v.observed_at_ms > 30 * 86400000)
@@ -207,7 +219,8 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         .as_ref()
         .map(|v| v.entries.as_slice())
         .unwrap_or(&[]);
-    let baseline = crate::watch_selection::knowledge_baseline(&s, &user).await?;
+    let baseline =
+        crate::watch_selection::knowledge_baseline(&s, &user).await?;
     let mut excluded: HashSet<String> = saved
         .iter()
         .filter(|i| i.lang == b.lang)
@@ -222,7 +235,11 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
     }
     let hovered: HashSet<_> = saved
         .iter()
-        .filter(|i| i.kind == "hover" && i.lang == b.lang && i.episode_id == b.episode_id)
+        .filter(|i| {
+            i.kind == "hover"
+                && i.lang == b.lang
+                && i.episode_id == b.episode_id
+        })
         .map(|i| i.line_start_ms)
         .collect();
     // Skipped or deferred hover assessments still express interest.
@@ -232,7 +249,8 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         .filter_map(|r| serde_json::from_str::<Value>(r).ok())
         .filter_map(|v| v.get("lineText").and_then(Value::as_str).map(norm))
         .collect();
-    let token_lines: Vec<_> = lines.iter().map(|l| analyzer.analyze(&l.text)).collect();
+    let token_lines: Vec<_> =
+        lines.iter().map(|l| analyzer.analyze(&l.text)).collect();
     let mut counts = HashMap::<String, usize>::new();
     for tokens in &token_lines {
         for t in tokens.iter().filter(|t| t.is_reportable()) {
@@ -253,7 +271,10 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
                 .unwrap_or(0);
             let matching: Vec<_> = entries
                 .iter()
-                .filter(|e| norm(&e.text) == norm(&t.lemma) || norm(&e.text) == norm(&t.surface))
+                .filter(|e| {
+                    norm(&e.text) == norm(&t.lemma)
+                        || norm(&e.text) == norm(&t.surface)
+                })
                 .collect();
             let known = matching
                 .iter()
@@ -278,9 +299,13 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
                     "no_evidence"
                 }
                 .into(),
-                recall: cards
-                    .filter(|_| reviews > 0)
-                    .map(|_| review::recall_probability(&projections.deck, &t.lemma, now_ms())),
+                recall: cards.filter(|_| reviews > 0).map(|_| {
+                    review::recall_probability(
+                        &projections.deck,
+                        &t.lemma,
+                        now_ms(),
+                    )
+                }),
                 reviews,
                 prior_exposure_days: prior,
             };
@@ -296,16 +321,18 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             {
                 continue;
             }
-            let c = candidates
-                .entry(t.lemma.clone())
-                .or_insert_with(|| Candidate {
+            let c = candidates.entry(t.lemma.clone()).or_insert_with(|| {
+                Candidate {
                     lemma: t.lemma.clone(),
                     surface: t.surface.clone(),
                     line_indices: vec![],
                     episode_count: *counts.get(&t.lemma).unwrap_or(&0),
                     evidence,
-                    frequency: crate::target_dictionary::frequency_evidence(&t.lemma),
-                });
+                    frequency: crate::target_dictionary::frequency_evidence(
+                        &t.lemma,
+                    ),
+                }
+            });
             if !c.line_indices.contains(&index) {
                 c.line_indices.push(index);
             }
@@ -357,13 +384,16 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         },
     ];
     let user_keys = ai::user_ai(&s, &user).await;
-    let response =
-        tokio::task::spawn_blocking(move || ai::select_episode_discoveries(&ai, &user_keys, &messages))
-            .await
-            .map_err(|_| ApiError::internal("Discovery AI worker failed"))?
-            .ok_or_else(|| {
-                ApiError::internal("Strong AI could not complete the scan. Retry later.")
-            })?;
+    let response = tokio::task::spawn_blocking(move || {
+        ai::select_episode_discoveries(&ai, &user_keys, &messages)
+    })
+    .await
+    .map_err(|_| ApiError::internal("Discovery AI worker failed"))?
+    .ok_or_else(|| {
+        ApiError::internal(
+            "Strong AI could not complete the scan. Retry later.",
+        )
+    })?;
     let raw = response.text.trim();
     let raw = raw
         .strip_prefix("```json")
@@ -371,8 +401,11 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         .and_then(|r| r.strip_suffix("```"))
         .unwrap_or(raw)
         .trim();
-    let reply: Reply = serde_json::from_str(raw)
-        .map_err(|_| ApiError::internal("AI returned an invalid discovery report; retry later"))?;
+    let reply: Reply = serde_json::from_str(raw).map_err(|_| {
+        ApiError::internal(
+            "AI returned an invalid discovery report; retry later",
+        )
+    })?;
     if reply.picks.len() > 10 || reply.summary.len() > 2000 {
         return Err(ApiError::internal(
             "AI exceeded the discovery response limits",
@@ -409,7 +442,8 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         let quoted = analyzer.reportable_lemmas(&p.quote);
         let focus_tokens = analyzer.reportable_lemmas(&p.focus);
         let focus_grounded = if p.category == "new_word" {
-            focus_tokens.len() == 1 && p.target_lemmas.contains(&focus_tokens[0].lemma)
+            focus_tokens.len() == 1
+                && p.target_lemmas.contains(&focus_tokens[0].lemma)
         } else {
             norm(&p.quote).contains(&norm(&p.focus))
         };
@@ -426,7 +460,11 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             rejected += 1;
             continue;
         }
-        let Ok(p) = crate::watch_selection::validate_decision(p, &line.text, &line_evidence) else {
+        let Ok(p) = crate::watch_selection::validate_decision(
+            p,
+            &line.text,
+            &line_evidence,
+        ) else {
             rejected += 1;
             continue;
         };
@@ -434,16 +472,17 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         if latest.iter().any(|i| {
             i.lang == b.lang
                 && (norm(&i.focus) == norm(&p.focus)
-                    || p.target_lemmas.iter().any(|l| norm(&i.focus) == norm(l)))
+                    || p.target_lemmas
+                        .iter()
+                        .any(|l| norm(&i.focus) == norm(l)))
         }) {
             continue;
         }
         // Recheck explicit known-word events added while AI was running.
         let current = crate::routes::projections(&s, &user, &b.lang).await?;
-        if p.target_lemmas
-            .iter()
-            .any(|l| current.aggs.get(l).and_then(|a| a.bucket()) == Some(Bucket::Known))
-        {
+        if p.target_lemmas.iter().any(|l| {
+            current.aggs.get(l).and_then(|a| a.bucket()) == Some(Bucket::Known)
+        }) {
             continue;
         }
         if !is_enabled(&s.store.settings(&user).await?) {
@@ -491,8 +530,8 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             due_at_ms: 8_000_000_000_000_000,
             dismissed: false,
             state: "candidate".into(),
-            context: lines
-                [proposal.line_index.saturating_sub(2)..(proposal.line_index + 3).min(lines.len())]
+            context: lines[proposal.line_index.saturating_sub(2)
+                ..(proposal.line_index + 3).min(lines.len())]
                 .iter()
                 .filter(|l| l.index != proposal.line_index)
                 .map(|l| l.text.clone())

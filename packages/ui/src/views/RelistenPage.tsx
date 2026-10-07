@@ -1,6 +1,10 @@
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
-import { useShowLibrary, needsDesktopForRelisten, type ShowEntry } from "../lib/showLibrary";
+import {
+  useShowLibrary,
+  needsDesktopForRelisten,
+  type ShowEntry,
+} from "../lib/showLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import PageHeader from "./PageHeader";
 
@@ -85,10 +89,15 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
   const art = fetched?.backdropUrl ?? fetched?.posterUrl ?? thumb;
   // A portrait poster in a landscape frame still needs letterboxing; a
   // backdrop and a YouTube thumbnail both fill it natively.
-  const letterbox = art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
+  const letterbox =
+    art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
 
   return (
-    <button type="button" onClick={onOpen} className="group flex w-full flex-col gap-2 text-left">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group flex w-full flex-col gap-2 text-left"
+    >
       <div
         className="relative aspect-video w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
         style={art ? undefined : { background: tile.background }}

@@ -159,7 +159,9 @@ function offsetAt(instantMs: number, timeZone: string): number {
     minute: "2-digit",
     second: "2-digit",
   });
-  const parts = Object.fromEntries(dtf.formatToParts(new Date(instantMs)).map((p) => [p.type, p.value]));
+  const parts = Object.fromEntries(
+    dtf.formatToParts(new Date(instantMs)).map((p) => [p.type, p.value]),
+  );
   // `hour: "2-digit"` with hour12:false yields "24" at midnight in some
   // engines; normalize so Date.UTC doesn't roll the day forward.
   const hour = parts.hour === "24" ? "00" : parts.hour;
@@ -286,13 +288,19 @@ export function foldToLocalDays(
         ? // Shift into the capture-time zone and read the date off the shifted
           // instant as if it were UTC — no IANA lookup needed, because the
           // offset that applied is already known.
-          new Date(b.bucketStartMs + offsetMin * 60_000).toISOString().slice(0, 10)
+          new Date(b.bucketStartMs + offsetMin * 60_000)
+            .toISOString()
+            .slice(0, 10)
         : localDayOf(b.bucketStartMs, timeZone);
     add(day, b.kind, b.engagedMs);
   }
 
   if (options.fillFrom !== undefined && options.fillTo !== undefined) {
-    for (const day of localDaysBetween(options.fillFrom, options.fillTo, timeZone)) {
+    for (const day of localDaysBetween(
+      options.fillFrom,
+      options.fillTo,
+      timeZone,
+    )) {
       if (!byDay.has(day)) byDay.set(day, { ...ZERO_BY_KIND });
     }
   }
@@ -303,7 +311,11 @@ export function foldToLocalDays(
 }
 
 /** Every `YYYY-MM-DD` touched by `[fromMs, toMs)`, in order. */
-export function localDaysBetween(fromMs: number, toMs: number, timeZone: string): string[] {
+export function localDaysBetween(
+  fromMs: number,
+  toMs: number,
+  timeZone: string,
+): string[] {
   const days: string[] = [];
   if (toMs <= fromMs) return days;
   let cursor = startOfLocalDay(fromMs, timeZone);

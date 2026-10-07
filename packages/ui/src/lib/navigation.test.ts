@@ -38,33 +38,49 @@ describe("backTarget", () => {
   });
 
   it("returns from a show's episodes to the shows grid", () => {
-    expect(backTarget({ page: "relisten", showKey: "netflix:80209013" })).toEqual({
+    expect(
+      backTarget({ page: "relisten", showKey: "netflix:80209013" }),
+    ).toEqual({
       page: "relisten",
     });
   });
 
   it("returns from the player to the show it came from", () => {
     expect(
-      backTarget({ page: "relisten", episode, view: "player", showKey: "netflix:80209013" }),
+      backTarget({
+        page: "relisten",
+        episode,
+        view: "player",
+        showKey: "netflix:80209013",
+      }),
     ).toEqual({ page: "relisten", showKey: "netflix:80209013" });
   });
 
   it("falls back to the grid when the player was opened without a show", () => {
     // e.g. followed from a Stats link rather than drilled into.
-    expect(backTarget({ page: "relisten", episode, view: "player" })).toEqual({ page: "relisten" });
+    expect(backTarget({ page: "relisten", episode, view: "player" })).toEqual({
+      page: "relisten",
+    });
   });
 
   it("returns from synthesis to the PLAYER, not the list", () => {
     // Synthesis is an overlay on a still-mounted, still-playing player.
     // Sending it back to the list would tear the audio down mid-sentence.
     expect(
-      backTarget({ page: "relisten", episode, view: "synthesis", showKey: "s1" }),
+      backTarget({
+        page: "relisten",
+        episode,
+        view: "synthesis",
+        showKey: "s1",
+      }),
     ).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
   });
 
   it("returns from takes to the show, not the player", () => {
     // Takes is a sibling of the player, not an overlay on it.
-    expect(backTarget({ page: "relisten", episode, view: "takes", showKey: "s1" })).toEqual({
+    expect(
+      backTarget({ page: "relisten", episode, view: "takes", showKey: "s1" }),
+    ).toEqual({
       page: "relisten",
       showKey: "s1",
     });
@@ -84,7 +100,9 @@ describe("backTarget", () => {
 
 describe("isEpisodeView", () => {
   it("distinguishes drill-downs from list routes", () => {
-    expect(isEpisodeView({ page: "relisten", episode, view: "player" })).toBe(true);
+    expect(isEpisodeView({ page: "relisten", episode, view: "player" })).toBe(
+      true,
+    );
     expect(isEpisodeView({ page: "relisten" })).toBe(false);
     expect(isEpisodeView({ page: "relisten", showKey: "s1" })).toBe(false);
     expect(isEpisodeView({ page: "stats" })).toBe(false);
@@ -114,7 +132,12 @@ describe("the route store", () => {
   it("goBack walks the drill-down chain and stops at the root", () => {
     navigate({ page: "relisten", episode, view: "synthesis", showKey: "s1" });
     goBack();
-    expect(getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
+    expect(getRoute()).toEqual({
+      page: "relisten",
+      episode,
+      view: "player",
+      showKey: "s1",
+    });
     goBack();
     expect(getRoute()).toEqual({ page: "relisten", showKey: "s1" });
     goBack();

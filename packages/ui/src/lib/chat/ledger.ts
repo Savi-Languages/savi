@@ -78,8 +78,10 @@ export function sceneLog(
         ? toCharacterPerspective(line.did.trim(), selfName)
         : line.did.trim();
 
-    const speech = said === "" ? null : `${prefix}${who === "" ? "" : `${who}: `}"${said}"`;
-    const body = did === "" ? null : `${prefix}${who === "" ? did : `${who} ${did}`}`;
+    const speech =
+      said === "" ? null : `${prefix}${who === "" ? "" : `${who}: `}"${said}"`;
+    const body =
+      did === "" ? null : `${prefix}${who === "" ? did : `${who} ${did}`}`;
     // In the order it happened, which is `didFirst`'s whole reason to exist.
     for (const row of line.didFirst ? [body, speech] : [speech, body]) {
       if (row) rows.push(row);

@@ -41,7 +41,10 @@ export function buildCorrectionPrompt(input: CorrectionInput): LlmRequest {
   const recent = input.transcript
     .filter(heardByPlayer)
     .slice(-6)
-    .map((l) => `${l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase()}: ${l.say || `(${l.did})`}`)
+    .map(
+      (l) =>
+        `${l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase()}: ${l.say || `(${l.did})`}`,
+    )
     .join("\n");
 
   const system = rules(

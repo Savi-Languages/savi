@@ -29,8 +29,11 @@ function readMap(value: unknown, field: string): ModelChoices {
   const map = (value as Record<string, unknown> | null | undefined)?.[field];
   if (!map || typeof map !== "object") return {};
   const out: ModelChoices = {};
-  for (const [provider, chosen] of Object.entries(map as Record<string, unknown>)) {
-    if (typeof chosen === "string" && chosen.trim() !== "") out[provider] = chosen.trim();
+  for (const [provider, chosen] of Object.entries(
+    map as Record<string, unknown>,
+  )) {
+    if (typeof chosen === "string" && chosen.trim() !== "")
+      out[provider] = chosen.trim();
   }
   return out;
 }
@@ -42,7 +45,10 @@ export function readModelChoices(value: unknown): ModelChoices {
 }
 
 export function readAiModelSettings(value: unknown): AiModelSettings {
-  return { model: readMap(value, "model"), learningModel: readMap(value, "learningModel") };
+  return {
+    model: readMap(value, "model"),
+    learningModel: readMap(value, "learningModel"),
+  };
 }
 
 /** Setting one provider's model leaves the others alone — the whole `ai` key
@@ -59,7 +65,10 @@ export function withModel(
 }
 
 export function useModelChoices(api: ApiClient) {
-  const [all, setAll] = useState<AiModelSettings>({ model: {}, learningModel: {} });
+  const [all, setAll] = useState<AiModelSettings>({
+    model: {},
+    learningModel: {},
+  });
 
   useEffect(() => {
     api
@@ -71,7 +80,10 @@ export function useModelChoices(api: ApiClient) {
   const write = useCallback(
     (field: keyof AiModelSettings, provider: string, model: string) => {
       setAll((prev) => {
-        const next = { ...prev, [field]: withModel(prev[field], provider, model) };
+        const next = {
+          ...prev,
+          [field]: withModel(prev[field], provider, model),
+        };
         // Optimistic: the dropdown should not wait on a round trip, and a
         // failed write leaves the previous choice in force server-side. The
         // WHOLE setting goes back, both maps, or the other would be cleared.
@@ -84,8 +96,10 @@ export function useModelChoices(api: ApiClient) {
 
   return {
     choices: all.model,
-    choose: (provider: string, model: string) => write("model", provider, model),
+    choose: (provider: string, model: string) =>
+      write("model", provider, model),
     learning: all.learningModel,
-    chooseLearning: (provider: string, model: string) => write("learningModel", provider, model),
+    chooseLearning: (provider: string, model: string) =>
+      write("learningModel", provider, model),
   };
 }

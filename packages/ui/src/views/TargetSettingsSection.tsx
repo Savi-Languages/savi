@@ -20,7 +20,13 @@ export default function TargetSettingsSection() {
         setAnki(settings.saviAutoMineToAnki?.value === true);
       })
       .catch((e) => {
-        if (generation === revision.current) setError(toSaviError(e, { component: "ui.targetSettingsSection", code: "save_failed" }));
+        if (generation === revision.current)
+          setError(
+            toSaviError(e, {
+              component: "ui.targetSettingsSection",
+              code: "save_failed",
+            }),
+          );
       })
       .finally(() => {
         if (generation === revision.current) setBusy(false);
@@ -43,7 +49,13 @@ export default function TargetSettingsSection() {
       if (key === "saviTargetsCard") setCard(winner.value !== false);
       else setAnki(winner.value === true);
     } catch (e) {
-      if (generation === revision.current) setError(toSaviError(e, { component: "ui.targetSettingsSection", code: "save_failed" }));
+      if (generation === revision.current)
+        setError(
+          toSaviError(e, {
+            component: "ui.targetSettingsSection",
+            code: "save_failed",
+          }),
+        );
     } finally {
       if (generation === revision.current) setBusy(false);
     }

@@ -6,14 +6,15 @@ use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};
 use savi_core::engagement::{ActivityKind, EngagementSession};
 use savi_core::event::LearningEvent;
 use savi_core::vocab::{
-    classify, Bucket, BucketReport, LemmaSummary, WordEvent, GRADUATION_EXPOSURE_DAYS,
-    MATURE_INTERVAL_DAYS,
+    classify, Bucket, BucketReport, LemmaSummary, WordEvent,
+    GRADUATION_EXPOSURE_DAYS, MATURE_INTERVAL_DAYS,
 };
 
 /// Shared by migrations 6 and 7 — see the note in `migrate` about the
 /// SV-20/SV-21 `user_version` collision. `IF NOT EXISTS` throughout, so
 /// applying it twice is a no-op.
-const ENGAGEMENT_SESSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS engagement_sessions (
+const ENGAGEMENT_SESSIONS_DDL: &str =
+    "CREATE TABLE IF NOT EXISTS engagement_sessions (
     id             TEXT PRIMARY KEY,
     kind           TEXT NOT NULL,
     lang           TEXT NOT NULL,
@@ -37,7 +38,11 @@ CREATE INDEX IF NOT EXISTS idx_engagement_sessions_outbox
 
 /// Does `table` already have `column`? SQLite has no `ADD COLUMN IF NOT
 /// EXISTS`, and a duplicate add is a hard error.
-fn column_exists(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+fn column_exists(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+) -> rusqlite::Result<bool> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
@@ -69,7 +74,8 @@ impl EventStore {
     }
 
     fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let version: i64 =
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < 1 {
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS events (
@@ -210,7 +216,9 @@ impl EventStore {
             // absent (`ALTER TABLE ADD COLUMN` errors on a duplicate).
             conn.execute_batch(ENGAGEMENT_SESSIONS_DDL)?;
             if !column_exists(conn, "token_encounters", "gloss")? {
-                conn.execute_batch("ALTER TABLE token_encounters ADD COLUMN gloss TEXT;")?;
+                conn.execute_batch(
+                    "ALTER TABLE token_encounters ADD COLUMN gloss TEXT;",
+                )?;
             }
             conn.execute_batch("PRAGMA user_version = 7;")?;
         }
@@ -258,22 +266,45 @@ impl EventStore {
         Ok(())
     }
 
-    pub fn target_heard(&self, lang: &str, source: &str, surface: &str, at: i64) -> rusqlite::Result<bool> {
+    pub fn target_heard(
+        &self,
+        lang: &str,
+        source: &str,
+        surface: &str,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
         self.conn.query_row("SELECT EXISTS(SELECT 1 FROM token_encounters WHERE lang=?1 AND source=?2 AND surface=?3 AND occurred_at_ms=?4)", params![lang,source,surface,at], |r| r.get(0))
     }
-    pub fn target_mine_get(&self, id: &str, account: &str) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    pub fn target_mine_get(
+        &self,
+        id: &str,
+        account: &str,
+    ) -> rusqlite::Result<Option<(String, Option<i64>)>> {
         use rusqlite::OptionalExtension;
         self.conn.query_row("SELECT payload, anki_note_id FROM target_mines WHERE id=?1 AND account=?2", params![id,account], |r| Ok((r.get(0)?,r.get(1)?))).optional()
     }
-    /// Artifact and Mined action commit together; retries never append evidence twice.
-    pub fn target_mine_save(&self, account: &str, action: &LearningAction, payload: &str) -> rusqlite::Result<bool> {
+    /// Artifact and Mined action commit together; retries never append evidence
+    /// twice.
+    pub fn target_mine_save(
+        &self,
+        account: &str,
+        action: &LearningAction,
+        payload: &str,
+    ) -> rusqlite::Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
         let added = tx.execute("INSERT OR IGNORE INTO target_mines (id,account,payload,created_at_ms) VALUES (?1,?2,?3,?4)", params![action.id,account,payload,action.created_at_ms])?;
-        if added > 0 { self.insert_action(action)?; }
+        if added > 0 {
+            self.insert_action(action)?;
+        }
         tx.commit()?;
         Ok(added > 0)
     }
-    pub fn target_mine_exported(&self, id: &str, account: &str, note_id: i64) -> rusqlite::Result<()> {
+    pub fn target_mine_exported(
+        &self,
+        id: &str,
+        account: &str,
+        note_id: i64,
+    ) -> rusqlite::Result<()> {
         self.conn.execute("UPDATE target_mines SET anki_note_id=?3 WHERE id=?1 AND account=?2", params![id,account,note_id])?;
         Ok(())
     }
@@ -296,7 +327,10 @@ impl EventStore {
     }
 
     /// Outbox read: events not yet pushed to the cloud, oldest first.
-    pub fn pending_for_sync(&self, limit: u32) -> rusqlite::Result<Vec<LearningEvent>> {
+    pub fn pending_for_sync(
+        &self,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<LearningEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, source_app, lang, text, heard_at_ms, created_at_ms
              FROM events
@@ -400,7 +434,10 @@ impl EventStore {
     /// Idempotency is load-bearing here in a way it isn't for the other two
     /// streams — a session carries minutes of credit, so a retry that
     /// double-inserted would inflate every downstream stat.
-    pub fn insert_session(&self, s: &EngagementSession) -> rusqlite::Result<()> {
+    pub fn insert_session(
+        &self,
+        s: &EngagementSession,
+    ) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO engagement_sessions
                  (id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
@@ -427,7 +464,10 @@ impl EventStore {
     // ── Outbox drain (push-only) ─────────────────────────────────────────
 
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
-    pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
+    pub fn pending_encounters(
+        &self,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters
@@ -440,7 +480,10 @@ impl EventStore {
     }
 
     /// Outbox read: actions not yet pushed to the cloud, oldest first.
-    pub fn pending_actions(&self, limit: u32) -> rusqlite::Result<Vec<LearningAction>> {
+    pub fn pending_actions(
+        &self,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<LearningAction>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
              FROM learning_actions
@@ -453,7 +496,10 @@ impl EventStore {
     }
 
     /// Mark encounters as pushed (cloud acknowledged). Idempotent.
-    pub fn mark_encounters_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
+    pub fn mark_encounters_synced(
+        &self,
+        ids: &[String],
+    ) -> rusqlite::Result<()> {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
             "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
@@ -477,7 +523,10 @@ impl EventStore {
     }
 
     /// Outbox read: sessions not yet pushed to the cloud, oldest first.
-    pub fn pending_sessions(&self, limit: u32) -> rusqlite::Result<Vec<EngagementSession>> {
+    pub fn pending_sessions(
+        &self,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<EngagementSession>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
                     speaking_ms, spoken_token_count, gloss_mode, created_at_ms
@@ -519,11 +568,16 @@ impl EventStore {
                AND (?3 IS NULL OR lang = ?3)
              ORDER BY started_at_ms ASC",
         )?;
-        let rows = stmt.query_map(params![from_ms, to_ms, lang], row_to_session)?;
+        let rows =
+            stmt.query_map(params![from_ms, to_ms, lang], row_to_session)?;
         rows.collect()
     }
 
-    pub fn count_word_events(&self, lang: &str, lemma: &str) -> rusqlite::Result<u64> {
+    pub fn count_word_events(
+        &self,
+        lang: &str,
+        lemma: &str,
+    ) -> rusqlite::Result<u64> {
         self.conn.query_row(
             "SELECT COUNT(*) FROM word_events WHERE lang = ?1 AND lemma = ?2",
             params![lang, lemma],
@@ -536,7 +590,11 @@ impl EventStore {
     /// The SQL computes three per-lemma aggregates; `vocab::classify` makes
     /// the call. Known-evidence: marked_known, or anki_seed with a mature
     /// interval. Box-evidence: flagged/mined, or young/suspended anki_seed.
-    pub fn bucket_of(&self, lang: &str, lemma: &str) -> rusqlite::Result<Option<Bucket>> {
+    pub fn bucket_of(
+        &self,
+        lang: &str,
+        lemma: &str,
+    ) -> rusqlite::Result<Option<Bucket>> {
         self.conn.query_row(
             "SELECT
                 MAX(CASE WHEN kind = 'marked_known'
@@ -583,19 +641,37 @@ impl EventStore {
              ORDER BY last_seen DESC",
         )?;
 
-        let mut report = BucketReport { new: Vec::new(), word_box: Vec::new() };
-        let rows = stmt.query_map(params![lang, MATURE_INTERVAL_DAYS], |row| {
-            let lemma: String = row.get(0)?;
-            let known_at: Option<i64> = row.get(1)?;
-            let box_at: Option<i64> = row.get(2)?;
-            let exposures: i64 = row.get(3)?;
-            let exposure_days: i64 = row.get(4)?;
-            let last_seen_ms: i64 = row.get(5)?;
-            Ok((lemma, known_at, box_at, exposures as u64, exposure_days as u64, last_seen_ms))
-        })?;
+        let mut report = BucketReport {
+            new: Vec::new(),
+            word_box: Vec::new(),
+        };
+        let rows =
+            stmt.query_map(params![lang, MATURE_INTERVAL_DAYS], |row| {
+                let lemma: String = row.get(0)?;
+                let known_at: Option<i64> = row.get(1)?;
+                let box_at: Option<i64> = row.get(2)?;
+                let exposures: i64 = row.get(3)?;
+                let exposure_days: i64 = row.get(4)?;
+                let last_seen_ms: i64 = row.get(5)?;
+                Ok((
+                    lemma,
+                    known_at,
+                    box_at,
+                    exposures as u64,
+                    exposure_days as u64,
+                    last_seen_ms,
+                ))
+            })?;
 
         for row in rows {
-            let (lemma, known_at, box_at, exposures, exposure_days, last_seen_ms) = row?;
+            let (
+                lemma,
+                known_at,
+                box_at,
+                exposures,
+                exposure_days,
+                last_seen_ms,
+            ) = row?;
             let bucket = classify(known_at, box_at, exposures);
             let summary = LemmaSummary {
                 lemma,
@@ -631,8 +707,10 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         source: row.get(5)?,
         // Unknown strings (a future kind read by an old build) degrade to bare
         // rather than failing the whole projection read.
-        encounter_context: savi_core::encounter::EncounterContext::parse(&context_str)
-            .unwrap_or_default(),
+        encounter_context: savi_core::encounter::EncounterContext::parse(
+            &context_str,
+        )
+        .unwrap_or_default(),
         gloss: row.get(7)?,
         hover_dwell_ms: row.get(8)?,
         occurred_at_ms: row.get(9)?,
@@ -661,7 +739,9 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<EngagementSession> {
         speaking_ms: row.get(8)?,
         spoken_token_count: row.get(9)?,
         // Same posture as `kind`: an unknown mode degrades, never wedges.
-        gloss_mode: gloss_str.as_deref().and_then(savi_core::engagement::GlossMode::parse),
+        gloss_mode: gloss_str
+            .as_deref()
+            .and_then(savi_core::engagement::GlossMode::parse),
         created_at_ms: row.get(11)?,
     })
 }
@@ -760,18 +840,25 @@ mod tests {
     // ── Word events + bucket projections ─────────────────────────────────
 
     fn heard_at(lang: &str, lemma: &str, at_ms: i64) -> WordEvent {
-        let mut ev = WordEvent::heard(lang, lemma, Some("episode:e1:line:1".into()));
+        let mut ev =
+            WordEvent::heard(lang, lemma, Some("episode:e1:line:1".into()));
         ev.occurred_at_ms = at_ms;
         ev
     }
 
     fn flagged_at(lang: &str, lemma: &str, at_ms: i64) -> WordEvent {
-        let mut ev = WordEvent::flagged(lang, lemma, Some("episode:e1:line:2".into()));
+        let mut ev =
+            WordEvent::flagged(lang, lemma, Some("episode:e1:line:2".into()));
         ev.occurred_at_ms = at_ms;
         ev
     }
 
-    fn seed_at(lang: &str, lemma: &str, interval: i64, at_ms: i64) -> WordEvent {
+    fn seed_at(
+        lang: &str,
+        lemma: &str,
+        interval: i64,
+        at_ms: i64,
+    ) -> WordEvent {
         let mut ev = WordEvent::anki_seed(lang, lemma, interval, "Mining");
         ev.occurred_at_ms = at_ms;
         ev
@@ -801,71 +888,125 @@ mod tests {
     #[test]
     fn first_exposure_lands_in_bucket_new() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "黙秘", 1000))
+            .unwrap();
         assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::New));
     }
 
     #[test]
     fn second_exposure_moves_to_word_box() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
-        store.insert_word_event(&heard_at("ja", "黙秘", 2000)).unwrap();
-        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+        store
+            .insert_word_event(&heard_at("ja", "黙秘", 1000))
+            .unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "黙秘", 2000))
+            .unwrap();
+        assert_eq!(
+            store.bucket_of("ja", "黙秘").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
     fn flagged_on_first_encounter_goes_straight_to_word_box() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&flagged_at("ja", "容疑者", 1000)).unwrap();
-        assert_eq!(store.bucket_of("ja", "容疑者").unwrap(), Some(Bucket::WordBox));
+        store
+            .insert_word_event(&flagged_at("ja", "容疑者", 1000))
+            .unwrap();
+        assert_eq!(
+            store.bucket_of("ja", "容疑者").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
     fn mature_anki_seed_is_known_young_is_word_box() {
         let store = EventStore::open_in_memory().unwrap();
         store
-            .insert_word_event(&seed_at("ja", "承認", MATURE_INTERVAL_DAYS, 1000))
+            .insert_word_event(&seed_at(
+                "ja",
+                "承認",
+                MATURE_INTERVAL_DAYS,
+                1000,
+            ))
             .unwrap();
         store
-            .insert_word_event(&seed_at("ja", "弊社", MATURE_INTERVAL_DAYS - 1, 1000))
+            .insert_word_event(&seed_at(
+                "ja",
+                "弊社",
+                MATURE_INTERVAL_DAYS - 1,
+                1000,
+            ))
             .unwrap();
         assert_eq!(store.bucket_of("ja", "承認").unwrap(), Some(Bucket::Known));
-        assert_eq!(store.bucket_of("ja", "弊社").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "弊社").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
     fn marked_known_wins_over_older_flag_and_later_flag_redemotes() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&flagged_at("ja", "取締役", 1000)).unwrap();
-        store.insert_word_event(&marked_known_at("ja", "取締役", 2000)).unwrap();
-        assert_eq!(store.bucket_of("ja", "取締役").unwrap(), Some(Bucket::Known));
+        store
+            .insert_word_event(&flagged_at("ja", "取締役", 1000))
+            .unwrap();
+        store
+            .insert_word_event(&marked_known_at("ja", "取締役", 2000))
+            .unwrap();
+        assert_eq!(
+            store.bucket_of("ja", "取締役").unwrap(),
+            Some(Bucket::Known)
+        );
 
         // The user flags it again later — their latest signal wins.
-        store.insert_word_event(&flagged_at("ja", "取締役", 3000)).unwrap();
-        assert_eq!(store.bucket_of("ja", "取締役").unwrap(), Some(Bucket::WordBox));
+        store
+            .insert_word_event(&flagged_at("ja", "取締役", 3000))
+            .unwrap();
+        assert_eq!(
+            store.bucket_of("ja", "取締役").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
     fn exposures_after_known_do_not_demote() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&marked_known_at("ja", "続ける", 1000)).unwrap();
+        store
+            .insert_word_event(&marked_known_at("ja", "続ける", 1000))
+            .unwrap();
         for t in 0..10 {
             store
                 .insert_word_event(&heard_at("ja", "続ける", 2000 + t))
                 .unwrap();
         }
-        assert_eq!(store.bucket_of("ja", "続ける").unwrap(), Some(Bucket::Known));
+        assert_eq!(
+            store.bucket_of("ja", "続ける").unwrap(),
+            Some(Bucket::Known)
+        );
     }
 
     #[test]
     fn anki_reimport_maturation_flows_to_known() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&seed_at("ja", "黙秘", 5, 1000)).unwrap();
-        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+        store
+            .insert_word_event(&seed_at("ja", "黙秘", 5, 1000))
+            .unwrap();
+        assert_eq!(
+            store.bucket_of("ja", "黙秘").unwrap(),
+            Some(Bucket::WordBox)
+        );
 
         // Re-import a month later: the card matured.
         store
-            .insert_word_event(&seed_at("ja", "黙秘", MATURE_INTERVAL_DAYS + 10, 2000))
+            .insert_word_event(&seed_at(
+                "ja",
+                "黙秘",
+                MATURE_INTERVAL_DAYS + 10,
+                2000,
+            ))
             .unwrap();
         assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::Known));
     }
@@ -874,13 +1015,23 @@ mod tests {
     fn bucket_report_partitions_and_excludes_known() {
         let store = EventStore::open_in_memory().unwrap();
         // New: one exposure.
-        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "黙秘", 1000))
+            .unwrap();
         // WordBox: two exposures.
-        store.insert_word_event(&heard_at("ja", "容疑者", 1000)).unwrap();
-        store.insert_word_event(&heard_at("ja", "容疑者", 5000)).unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "容疑者", 1000))
+            .unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "容疑者", 5000))
+            .unwrap();
         // Known: must not appear.
-        store.insert_word_event(&marked_known_at("ja", "承認", 1000)).unwrap();
-        store.insert_word_event(&heard_at("ja", "承認", 2000)).unwrap();
+        store
+            .insert_word_event(&marked_known_at("ja", "承認", 1000))
+            .unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "承認", 2000))
+            .unwrap();
 
         let report = store.bucket_report("ja").unwrap();
         assert_eq!(
@@ -908,13 +1059,20 @@ mod tests {
     #[test]
     fn bucket_report_is_language_scoped_and_recency_sorted() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
-        store.insert_word_event(&heard_at("es", "sospechoso", 9000)).unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "黙秘", 1000))
+            .unwrap();
+        store
+            .insert_word_event(&heard_at("es", "sospechoso", 9000))
+            .unwrap();
         // Two new ja lemmas, later one first.
-        store.insert_word_event(&heard_at("ja", "弊社", 8000)).unwrap();
+        store
+            .insert_word_event(&heard_at("ja", "弊社", 8000))
+            .unwrap();
 
         let report = store.bucket_report("ja").unwrap();
-        let lemmas: Vec<&str> = report.new.iter().map(|s| s.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            report.new.iter().map(|s| s.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["弊社", "黙秘"]);
         assert!(report.word_box.is_empty());
     }
@@ -922,7 +1080,9 @@ mod tests {
     #[test]
     fn flagged_only_lemma_reports_zero_exposures_with_flag_time_as_last_seen() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_word_event(&flagged_at("ja", "黙秘", 4000)).unwrap();
+        store
+            .insert_word_event(&flagged_at("ja", "黙秘", 4000))
+            .unwrap();
 
         let report = store.bucket_report("ja").unwrap();
         assert_eq!(
@@ -946,7 +1106,11 @@ mod tests {
         let store = EventStore::open_in_memory().unwrap();
         for day in 0..GRADUATION_EXPOSURE_DAYS as i64 {
             store
-                .insert_word_event(&heard_at("ja", "黙秘", day * DAY_MS + 3_600_000))
+                .insert_word_event(&heard_at(
+                    "ja",
+                    "黙秘",
+                    day * DAY_MS + 3_600_000,
+                ))
                 .unwrap();
         }
 
@@ -957,7 +1121,10 @@ mod tests {
         assert!(entry.graduation_candidate);
         // Candidacy never auto-graduates: bucket stays WordBox until the
         // user's one-tap confirm writes marked_known.
-        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "黙秘").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
@@ -987,13 +1154,20 @@ mod tests {
 
         let report = store.bucket_report("ja").unwrap();
         assert!(!report.word_box[0].graduation_candidate);
-        assert_eq!(report.word_box[0].exposure_days, GRADUATION_EXPOSURE_DAYS - 1);
+        assert_eq!(
+            report.word_box[0].exposure_days,
+            GRADUATION_EXPOSURE_DAYS - 1
+        );
     }
 
     // ── New model: encounters + actions through the EventLog seam ─────────
 
     fn enc_at(lang: &str, surface: &str, at_ms: i64) -> TokenEncounter {
-        let mut e = TokenEncounter::new(lang, surface, Some("episode:e1:line:1".into()));
+        let mut e = TokenEncounter::new(
+            lang,
+            surface,
+            Some("episode:e1:line:1".into()),
+        );
         e.occurred_at_ms = at_ms;
         e
     }
@@ -1004,7 +1178,8 @@ mod tests {
         let e = enc_at("ja", "黙秘", 1000);
         store.insert_encounter(&e).unwrap();
         store.insert_encounter(&e).unwrap(); // replay must be a no-op
-        let encs = savi_core::vocab::EventLog::encounters(&store, "ja").unwrap();
+        let encs =
+            savi_core::vocab::EventLog::encounters(&store, "ja").unwrap();
         assert_eq!(encs.len(), 1);
         assert_eq!(encs[0].surface, "黙秘");
     }
@@ -1022,9 +1197,12 @@ mod tests {
         store.insert_encounter(&looked_up).unwrap();
         store.insert_encounter(&enc_at("es", "casa", 3000)).unwrap();
 
-        let encs = savi_core::vocab::EventLog::encounters(&store, "es").unwrap();
+        let encs =
+            savi_core::vocab::EventLog::encounters(&store, "es").unwrap();
         assert_eq!(
-            encs.iter().map(|e| (e.surface.as_str(), e.encounter_context)).collect::<Vec<_>>(),
+            encs.iter()
+                .map(|e| (e.surface.as_str(), e.encounter_context))
+                .collect::<Vec<_>>(),
             vec![
                 ("gato", EncounterContext::Glossed),
                 ("perro", EncounterContext::HoverGlossed),
@@ -1034,7 +1212,10 @@ mod tests {
         // The outbox read (what syncs to the cloud) carries the context too.
         let pending = store.pending_encounters(10).unwrap();
         assert_eq!(
-            pending.iter().filter(|e| e.encounter_context != EncounterContext::Bare).count(),
+            pending
+                .iter()
+                .filter(|e| e.encounter_context != EncounterContext::Bare)
+                .count(),
             2
         );
     }
@@ -1045,8 +1226,12 @@ mod tests {
         // New: one exposure.
         store.insert_encounter(&enc_at("ja", "黙秘", 1000)).unwrap();
         // WordBox: two exposures.
-        store.insert_encounter(&enc_at("ja", "容疑者", 1000)).unwrap();
-        store.insert_encounter(&enc_at("ja", "容疑者", 5000)).unwrap();
+        store
+            .insert_encounter(&enc_at("ja", "容疑者", 1000))
+            .unwrap();
+        store
+            .insert_encounter(&enc_at("ja", "容疑者", 5000))
+            .unwrap();
         // Known via marked-known action: must not appear.
         let mut k = LearningAction::marked_known("ja", "承認");
         k.occurred_at_ms = 1000;
@@ -1054,13 +1239,23 @@ mod tests {
         store.insert_encounter(&enc_at("ja", "承認", 2000)).unwrap();
 
         // Identity lemmatizer (surface == lemma) keeps the test analyzer-free.
-        let report = savi_core::vocab::report(&store, "ja", |e| Some(e.surface.clone())).unwrap();
+        let report =
+            savi_core::vocab::report(&store, "ja", |e| Some(e.surface.clone()))
+                .unwrap();
         assert_eq!(
-            report.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            report
+                .new
+                .iter()
+                .map(|s| s.lemma.as_str())
+                .collect::<Vec<_>>(),
             vec!["黙秘"]
         );
         assert_eq!(
-            report.word_box.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            report
+                .word_box
+                .iter()
+                .map(|s| s.lemma.as_str())
+                .collect::<Vec<_>>(),
             vec!["容疑者"]
         );
     }
@@ -1081,20 +1276,36 @@ mod tests {
     #[test]
     fn pending_drains_and_mark_synced_clears_the_outbox() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_encounter(&TokenEncounter::new("ja", "黙秘", None)).unwrap();
-        store.insert_action(&LearningAction::flagged("ja", "容疑者", None)).unwrap();
+        store
+            .insert_encounter(&TokenEncounter::new("ja", "黙秘", None))
+            .unwrap();
+        store
+            .insert_action(&LearningAction::flagged("ja", "容疑者", None))
+            .unwrap();
 
         let pe = store.pending_encounters(100).unwrap();
         let pa = store.pending_actions(100).unwrap();
         assert_eq!((pe.len(), pa.len()), (1, 1));
 
-        store.mark_encounters_synced(&pe.iter().map(|e| e.id.clone()).collect::<Vec<_>>()).unwrap();
-        store.mark_actions_synced(&pa.iter().map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap();
+        store
+            .mark_encounters_synced(
+                &pe.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        store
+            .mark_actions_synced(
+                &pa.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
+            )
+            .unwrap();
         assert!(store.pending_encounters(100).unwrap().is_empty());
         assert!(store.pending_actions(100).unwrap().is_empty());
     }
 
-    fn a_session(id: &str, kind: ActivityKind, started_at_ms: i64) -> EngagementSession {
+    fn a_session(
+        id: &str,
+        kind: ActivityKind,
+        started_at_ms: i64,
+    ) -> EngagementSession {
         EngagementSession {
             id: id.into(),
             kind,
@@ -1114,8 +1325,12 @@ mod tests {
     #[test]
     fn sessions_drain_and_mark_synced_clears_the_outbox() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
-        store.insert_session(&a_session("s2", ActivityKind::Listen, 2_000)).unwrap();
+        store
+            .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
+            .unwrap();
+        store
+            .insert_session(&a_session("s2", ActivityKind::Listen, 2_000))
+            .unwrap();
 
         let pending = store.pending_sessions(100).unwrap();
         assert_eq!(pending.len(), 2);
@@ -1123,11 +1338,16 @@ mod tests {
         // offset — it can never be reconstructed later.
         assert_eq!(pending[0].kind, ActivityKind::Watch);
         assert_eq!(pending[0].tz_offset_min, -180);
-        assert_eq!(pending[0].source.as_deref(), Some("watch:netflix:80209013"));
+        assert_eq!(
+            pending[0].source.as_deref(),
+            Some("watch:netflix:80209013")
+        );
         assert_eq!(pending[0].engaged_ms, 60_000);
 
         store
-            .mark_sessions_synced(&pending.iter().map(|s| s.id.clone()).collect::<Vec<_>>())
+            .mark_sessions_synced(
+                &pending.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+            )
             .unwrap();
         assert!(store.pending_sessions(100).unwrap().is_empty());
     }
@@ -1146,13 +1366,18 @@ mod tests {
     #[test]
     fn sessions_between_is_half_open_and_lang_scoped() {
         let store = EventStore::open_in_memory().unwrap();
-        store.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        store
+            .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
+            .unwrap();
         let mut ja = a_session("s2", ActivityKind::Watch, 2_000);
         ja.lang = "ja".into();
         store.insert_session(&ja).unwrap();
 
         assert_eq!(store.sessions_between(None, 0, 10_000).unwrap().len(), 2);
-        assert_eq!(store.sessions_between(Some("es"), 0, 10_000).unwrap().len(), 1);
+        assert_eq!(
+            store.sessions_between(Some("es"), 0, 10_000).unwrap().len(),
+            1
+        );
         // from inclusive, to exclusive.
         let clipped = store.sessions_between(None, 1_000, 2_000).unwrap();
         assert_eq!(clipped.len(), 1);
@@ -1168,7 +1393,9 @@ mod tests {
         let path = dir.path().join("events.db");
         {
             let store = EventStore::open(&path).unwrap();
-            store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
+            store
+                .insert_encounter(&TokenEncounter::new("es", "gato", None))
+                .unwrap();
             // Rewind to v5 so the next open replays 6 and 7.
             store
                 .conn
@@ -1181,14 +1408,30 @@ mod tests {
         }
 
         let upgraded = EventStore::open(&path).unwrap();
-        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = upgraded
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 10);
-        assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1, "history survived");
+        assert_eq!(
+            upgraded.pending_encounters(100).unwrap().len(),
+            1,
+            "history survived"
+        );
 
-        upgraded.insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000)).unwrap();
+        upgraded
+            .insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000))
+            .unwrap();
         assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
-        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
-        assert!(column_exists(&upgraded.conn, "token_encounters", "hover_dwell_ms").unwrap());
+        assert!(
+            column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap()
+        );
+        assert!(column_exists(
+            &upgraded.conn,
+            "token_encounters",
+            "hover_dwell_ms"
+        )
+        .unwrap());
     }
 
     #[test]
@@ -1202,7 +1445,8 @@ mod tests {
         {
             let store = EventStore::open(&path).unwrap();
             let mut e = TokenEncounter::new("es", "nube", None);
-            e.encounter_context = savi_core::encounter::EncounterContext::HoverGlossed;
+            e.encounter_context =
+                savi_core::encounter::EncounterContext::HoverGlossed;
             store.insert_encounter(&e).unwrap();
             store
                 .conn
@@ -1214,12 +1458,18 @@ mod tests {
         }
 
         let upgraded = EventStore::open(&path).unwrap();
-        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = upgraded
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 10);
         let encounters =
             savi_core::vocab::EventLog::encounters(&upgraded, "es").unwrap();
         assert_eq!(encounters.len(), 1, "history survived");
-        assert_eq!(encounters[0].hover_dwell_ms, None, "history claims no dwell");
+        assert_eq!(
+            encounters[0].hover_dwell_ms, None,
+            "history claims no dwell"
+        );
     }
 
     #[test]
@@ -1233,22 +1483,33 @@ mod tests {
         let path = dir.path().join("events.db");
         {
             let store = EventStore::open(&path).unwrap();
-            store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
+            store
+                .insert_encounter(&TokenEncounter::new("es", "gato", None))
+                .unwrap();
             // Reconstruct exactly what SV-20's build left behind.
             store
                 .conn
-                .execute_batch("DROP TABLE engagement_sessions; PRAGMA user_version = 6;")
+                .execute_batch(
+                    "DROP TABLE engagement_sessions; PRAGMA user_version = 6;",
+                )
                 .unwrap();
         }
 
         let upgraded = EventStore::open(&path).unwrap();
-        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = upgraded
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 10);
         // The table is there despite step 6 having been "already applied"…
-        upgraded.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        upgraded
+            .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
+            .unwrap();
         assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
         // …and re-adding the existing gloss column didn't error.
-        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+        assert!(
+            column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap()
+        );
         assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1);
     }
 
@@ -1264,13 +1525,25 @@ mod tests {
         let drained = store.pending_sessions(100).unwrap();
         assert_eq!(drained[0].speaking_ms, Some(45_000));
         assert_eq!(drained[0].spoken_token_count, Some(120));
-        assert_eq!(drained[0].gloss_mode, Some(savi_core::engagement::GlossMode::Glossed));
+        assert_eq!(
+            drained[0].gloss_mode,
+            Some(savi_core::engagement::GlossMode::Glossed)
+        );
 
         // A stats-less session stays NULL, not zero — absence must survive too.
-        store.insert_session(&a_session("s2", ActivityKind::Flashcard, 2_000)).unwrap();
+        store
+            .insert_session(&a_session("s2", ActivityKind::Flashcard, 2_000))
+            .unwrap();
         let all = store.sessions_between(None, 0, 10_000).unwrap();
         let legacy = all.iter().find(|x| x.id == "s2").unwrap();
-        assert_eq!((legacy.speaking_ms, legacy.spoken_token_count, legacy.gloss_mode), (None, None, None));
+        assert_eq!(
+            (
+                legacy.speaking_ms,
+                legacy.spoken_token_count,
+                legacy.gloss_mode
+            ),
+            (None, None, None)
+        );
     }
 
     #[test]
@@ -1282,7 +1555,9 @@ mod tests {
         let path = dir.path().join("events.db");
         {
             let store = EventStore::open(&path).unwrap();
-            store.insert_session(&a_session("old", ActivityKind::Watch, 1_000)).unwrap();
+            store
+                .insert_session(&a_session("old", ActivityKind::Watch, 1_000))
+                .unwrap();
             store
                 .conn
                 .execute_batch(
@@ -1295,11 +1570,17 @@ mod tests {
         }
 
         let upgraded = EventStore::open(&path).unwrap();
-        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = upgraded
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 10);
         let rows = upgraded.pending_sessions(100).unwrap();
         assert_eq!(rows.len(), 1, "history survived");
-        assert_eq!(rows[0].speaking_ms, None, "pre-upgrade rows read as stat-less");
+        assert_eq!(
+            rows[0].speaking_ms, None,
+            "pre-upgrade rows read as stat-less"
+        );
 
         let mut s = a_session("new", ActivityKind::Relisten, 2_000);
         s.speaking_ms = Some(30_000);
@@ -1307,6 +1588,9 @@ mod tests {
         s.gloss_mode = Some(savi_core::engagement::GlossMode::Bare);
         upgraded.insert_session(&s).unwrap();
         let back = upgraded.pending_sessions(100).unwrap();
-        assert_eq!(back.iter().find(|x| x.id == "new").unwrap().speaking_ms, Some(30_000));
+        assert_eq!(
+            back.iter().find(|x| x.id == "new").unwrap().speaking_ms,
+            Some(30_000)
+        );
     }
 }

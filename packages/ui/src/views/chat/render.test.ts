@@ -28,7 +28,16 @@ const scene = {
     setting: "A counter.",
     goal: "Check the bag.",
     opening: "You reach the counter.",
-    cast: [{ id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" }],
+    cast: [
+      {
+        id: "agent",
+        name: "Lucía",
+        role: "agent",
+        voice: "brisk",
+        knows: "k",
+        wants: "w",
+      },
+    ],
     beats: [],
     targets: ["maleta"],
   },
@@ -41,9 +50,27 @@ const scene = {
 } as unknown as SceneState;
 
 const beats: TranscriptLine[] = [
-  { id: "n1", speaker: "narrator", say: "", did: "You reach the counter.", atMs: 0 },
-  { id: "a1", speaker: "agent", say: "¿Tiene una maleta?", did: "she looks up", atMs: 1 },
-  { id: "p1", speaker: "player", say: "Sí, una maleta grande", did: "", atMs: 2 },
+  {
+    id: "n1",
+    speaker: "narrator",
+    say: "",
+    did: "You reach the counter.",
+    atMs: 0,
+  },
+  {
+    id: "a1",
+    speaker: "agent",
+    say: "¿Tiene una maleta?",
+    did: "she looks up",
+    atMs: 1,
+  },
+  {
+    id: "p1",
+    speaker: "player",
+    say: "Sí, una maleta grande",
+    did: "",
+    atMs: 2,
+  },
 ];
 
 /** Render an arbitrary set of beats through the same component. */
@@ -74,7 +101,9 @@ function text(html: string): string {
   return html.replace(/<[^>]*>/g, "");
 }
 
-function transcript(over: { hideSpeech?: boolean; autoGloss?: boolean } = {}): string {
+function transcript(
+  over: { hideSpeech?: boolean; autoGloss?: boolean } = {},
+): string {
   return renderToString(
     h(SceneTranscript, {
       scene,
@@ -126,9 +155,15 @@ describe("SceneTranscript", () => {
   });
 
   it("puts a stage direction on the side of the line it happened on", () => {
-    const line = { speaker: "agent", say: "El próximo tren es a las 12:30.", atMs: 1 };
+    const line = {
+      speaker: "agent",
+      say: "El próximo tren es a las 12:30.",
+      atMs: 1,
+    };
     const after = render([{ ...line, id: "x1", did: "looks at the schedule" }]);
-    const before = render([{ ...line, id: "x2", did: "looks at the schedule", didFirst: true }]);
+    const before = render([
+      { ...line, id: "x2", did: "looks at the schedule", didFirst: true },
+    ]);
 
     // Present in BOTH, first: `indexOf` returns -1 for a direction that never
     // rendered at all, and -1 satisfies "comes first" without being on screen.
@@ -138,15 +173,25 @@ describe("SceneTranscript", () => {
     }
     // Order is meaning here: checking the schedule and THEN quoting a time is
     // a different beat from quoting a time and then checking.
-    expect(after.indexOf("looks at the schedule")).toBeGreaterThan(after.indexOf("12:30"));
-    expect(before.indexOf("looks at the schedule")).toBeLessThan(before.indexOf("12:30"));
+    expect(after.indexOf("looks at the schedule")).toBeGreaterThan(
+      after.indexOf("12:30"),
+    );
+    expect(before.indexOf("looks at the schedule")).toBeLessThan(
+      before.indexOf("12:30"),
+    );
   });
 
   it("renders a said-and-done turn as one turn", () => {
     // The learner waved AND spoke in the same beat; two entries would read as
     // two turns, which is the thing the composer exists to avoid.
     const seen = render([
-      { id: "p2", speaker: "player", say: "Disculpe", did: "I wave at the clerk", atMs: 3 },
+      {
+        id: "p2",
+        speaker: "player",
+        say: "Disculpe",
+        did: "I wave at the clerk",
+        atMs: 3,
+      },
     ]);
     expect(seen).toContain("Disculpe");
     expect(seen).toContain("I wave at the clerk");
@@ -159,9 +204,13 @@ describe("SceneTranscript", () => {
     const html = renderToString(
       h(SceneTranscript, {
         scene,
-        beats: [{ id: "a2", speaker: "agent", say: "Hola maleta", did: "", atMs: 1 }],
+        beats: [
+          { id: "a2", speaker: "agent", say: "Hola maleta", did: "", atMs: 1 },
+        ],
         // Only one of the two words has a stored label.
-        glossed: { a2: [{ word: "maleta", lemma: "maleta", gloss: "suitcase" }] },
+        glossed: {
+          a2: [{ word: "maleta", lemma: "maleta", gloss: "suitcase" }],
+        },
         hideSpeech: false,
         autoGloss: false,
         onReplay: () => {},

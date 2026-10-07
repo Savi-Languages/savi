@@ -10,7 +10,13 @@
 // the entire latency story, since nothing here streams.
 
 import { truncateAtSentence, withinBudget } from "./brevity";
-import { admit, appendToChannel, CAST_CEILING, spawnBriefFor, withThePlayer } from "./cast";
+import {
+  admit,
+  appendToChannel,
+  CAST_CEILING,
+  spawnBriefFor,
+  withThePlayer,
+} from "./cast";
 import { steerFor } from "./coverage";
 import { toSaviError } from "../saviError";
 import type { SaviError } from "../saviError";
@@ -26,7 +32,11 @@ import {
   withRepairAsk,
 } from "./prompt/character";
 import type { CharacterReply } from "./prompt/character";
-import { problems as shapeProblems, repair as repairShape, repairAsk } from "./prompt/shape";
+import {
+  problems as shapeProblems,
+  repair as repairShape,
+  repairAsk,
+} from "./prompt/shape";
 import {
   buildOrchestratorPrompt,
   parseOrchestratorReply,
@@ -157,7 +167,11 @@ async function speak(
   steer: string[],
   failures: { fault: SaviError | null },
   focus?: string,
-): Promise<{ line: TranscriptLine; gloss: GlossWord[]; diag: TurnDiagnostic } | null> {
+): Promise<{
+  line: TranscriptLine;
+  gloss: GlossWord[];
+  diag: TurnDiagnostic;
+} | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
   if (!spawn) return null;
   const diag: TurnDiagnostic = {
@@ -189,12 +203,17 @@ async function speak(
   // recognised without a part-of-speech list.
   const shapeOpts = { speakerName: spawn.persona.name };
   const faults = (r: CharacterReply) =>
-    shapeProblems(r, { ...shapeOpts, withinBudget: withinBudget(r.say, input.state.lang) });
+    shapeProblems(r, {
+      ...shapeOpts,
+      withinBudget: withinBudget(r.say, input.state.lang),
+    });
 
   const found = faults(parsed);
   diag.faults = found.map((f) => f.code);
   if (found.length > 0) {
-    const retry = await input.ports.llm.complete(withRepairAsk(req, reply.text, repairAsk(found)));
+    const retry = await input.ports.llm.complete(
+      withRepairAsk(req, reply.text, repairAsk(found)),
+    );
     const second = parseCharacterReply(retry.text);
     // Keep the retry only if it is strictly better. A "corrected" beat that
     // broke the contract in a new way is not an improvement, and the first
@@ -256,7 +275,11 @@ async function speak(
     diag.cacheWrite = reply.usage.cacheWriteTokens;
   }
 
-  return { line: line(input.ports, id, say, parsed.did, parsed.didFirst), gloss, diag };
+  return {
+    line: line(input.ports, id, say, parsed.did, parsed.didFirst),
+    gloss,
+    diag,
+  };
 }
 
 /** One gloss call for one line. Never throws: glossing is an aid, and a scene
@@ -284,7 +307,10 @@ async function glossLine(
     // a turn glosses several lines, and the second outage says nothing the
     // first did not.
     if (failures && failures.fault === null) {
-      failures.fault = toSaviError(e, { component: "chat.gloss", code: "gloss_failed" });
+      failures.fault = toSaviError(e, {
+        component: "chat.gloss",
+        code: "gloss_failed",
+      });
     }
     return [];
   }
@@ -314,12 +340,18 @@ function defaultResponder(state: SceneState): CharacterId | null {
  *  here rather than only forbidding: the repair has somewhere to send it. See
  *  `repairNarration`.
  */
-function orchestrate(text: string, state: SceneState, register: readonly string[]) {
+function orchestrate(
+  text: string,
+  state: SceneState,
+  register: readonly string[],
+) {
   const parsed = parseOrchestratorReply(text, state.brief.cast, register);
-  // Arrivals count as cast for the repair: if the orchestrator reported the line
-  // of someone who walks in this turn, that line should be routed to them
+  // Arrivals count as cast for the repair: if the orchestrator reported the
+  // line of someone who walks in this turn, that line should be routed to them
   // rather than stranded in the narration.
-  return parsed ? repairNarration(parsed, [...state.brief.cast, ...parsed.enter]) : null;
+  return parsed
+    ? repairNarration(parsed, [...state.brief.cast, ...parsed.enter])
+    : null;
 }
 
 /** Bring on whoever the orchestrator says has arrived.
@@ -335,9 +367,15 @@ function orchestrate(text: string, state: SceneState, register: readonly string[
  *  which is survivable; an unbounded cast is a per-turn cost multiplier. */
 function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
   const room = Math.max(0, CAST_CEILING - state.brief.cast.length);
-  const names = new Set(state.brief.cast.map((c) => c.name.trim().toLowerCase()));
+  const names = new Set(
+    state.brief.cast.map((c) => c.name.trim().toLowerCase()),
+  );
   const entering = arrivals
-    .filter((p) => !(p.id in state.cast.personas) && !names.has(p.name.trim().toLowerCase()))
+    .filter(
+      (p) =>
+        !(p.id in state.cast.personas) &&
+        !names.has(p.name.trim().toLowerCase()),
+    )
     .slice(0, room);
   if (entering.length === 0) return state;
   return {
@@ -351,7 +389,10 @@ function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
 
 /** Apply the orchestrator's word on who is with the learner after this turn.
  *  `null` is "unchanged". Ids are already filtered to the cast by the parser. */
-function withPresent(state: SceneState, present: CharacterId[] | null): SceneState {
+function withPresent(
+  state: SceneState,
+  present: CharacterId[] | null,
+): SceneState {
   if (present === null) return state;
   return { ...state, present };
 }
@@ -383,7 +424,8 @@ export async function resolveTurn(
     };
     onBeat?.(l);
   };
-  const emit = (line0: TranscriptLine) => emitTo(line0, withThePlayer(state.present).participants);
+  const emit = (line0: TranscriptLine) =>
+    emitTo(line0, withThePlayer(state.present).participants);
 
   // Time passed for whoever was away. On the turn they are back, the
   // orchestrator's one line about what they did meanwhile goes to THEM alone —
@@ -404,7 +446,13 @@ export async function resolveTurn(
   // to it would answer the previous turn.
   const actLine =
     act.mode === "speech"
-      ? line(ports, PLAYER, act.text, act.did?.trim() ?? "", act.didFirst ?? false)
+      ? line(
+          ports,
+          PLAYER,
+          act.text,
+          act.did?.trim() ?? "",
+          act.didFirst ?? false,
+        )
       : line(ports, PLAYER, "", act.text);
   emit(actLine);
 
@@ -423,10 +471,10 @@ export async function resolveTurn(
   // the save sequence), so `beats[turn]` looked up the extension's beats[0]
   // at index 12 — undefined, every turn, for the whole extension.
   const planIndex = input.state.turn - (input.state.planFrom ?? 0);
-  // The intent is the orchestrator's, and ONLY the orchestrator's. It is a plan indexed
-  // by beat, so it lags a learner who moves faster than it — the orchestrator can
-  // weigh that against what actually happened; a character handed it just
-  // performs the beat, however stale.
+  // The intent is the orchestrator's, and ONLY the orchestrator's. It is a plan
+  // indexed by beat, so it lags a learner who moves faster than it — the
+  // orchestrator can weigh that against what actually happened; a character
+  // handed it just performs the beat, however stale.
   const intent = input.state.brief.beats[planIndex]?.intent ?? null;
   // COVERAGE-aware, which the raw beat pull was not. Reading `beats[i].pull`
   // directly meant a character was nudged toward words already said, and — far
@@ -444,8 +492,13 @@ export async function resolveTurn(
   // whether that line asked something — the orchestrator routes replies on it.
   const lastLine = [...input.state.transcript]
     .reverse()
-    .find((l) => l.speaker !== PLAYER && l.speaker !== NARRATOR && l.say.trim() !== "");
-  const lastSpeaker = lastLine ? { id: lastLine.speaker, asked: /[?？]\s*$/.test(lastLine.say.trim()) } : null;
+    .find(
+      (l) =>
+        l.speaker !== PLAYER && l.speaker !== NARRATOR && l.say.trim() !== "",
+    );
+  const lastSpeaker = lastLine
+    ? { id: lastLine.speaker, asked: /[?？]\s*$/.test(lastLine.say.trim()) }
+    : null;
   const heard = `the player ${describeAct(act)}`;
 
   const orchestratorReq = buildOrchestratorPrompt({
@@ -514,7 +567,9 @@ export async function resolveTurn(
   // lands identically — and the orchestrator is asked again before anyone else
   // is asked to cover for it.
   if (!fastLine && speakers.length === 0 && narration === "") {
-    const retry = await ports.llm.complete(withOrchestratorNudge(orchestratorReq));
+    const retry = await ports.llm.complete(
+      withOrchestratorNudge(orchestratorReq),
+    );
     const parsed = orchestrate(retry.text, state, steer);
     if (parsed) {
       narration = parsed.narration;
@@ -527,12 +582,12 @@ export async function resolveTurn(
     }
   }
 
-  // Only now, with the orchestrator given its second chance and its instruction,
-  // does anyone get conscripted — and the ordering is the point. A solo act
-  // that the orchestrator DESCRIBED needs nobody, and that is the normal path for
-  // "I check my own passport". This covers what is left: a spoken turn nobody
-  // answered, which is a dead end however well narrated, and a turn that
-  // still has nothing on screen at all, which is the stall.
+  // Only now, with the orchestrator given its second chance and its
+  // instruction, does anyone get conscripted — and the ordering is the point. A
+  // solo act that the orchestrator DESCRIBED needs nobody, and that is the
+  // normal path for "I check my own passport". This covers what is left: a
+  // spoken turn nobody answered, which is a dead end however well narrated, and
+  // a turn that still has nothing on screen at all, which is the stall.
   //
   // `!fastLine` matters — on the single-character fast path somebody has
   // already answered, and firing this there would spawn them twice.
@@ -553,7 +608,9 @@ export async function resolveTurn(
   if (speakers.length > 0) {
     // Concurrently: three characters reacting is one wait, not three.
     const spoken = await Promise.all(
-      speakers.map((id) => speak({ ...input, state }, id, heard, steer, failures, focus[id])),
+      speakers.map((id) =>
+        speak({ ...input, state }, id, heard, steer, failures, focus[id]),
+      ),
     );
     for (const s of spoken) {
       if (!s) continue;
@@ -566,7 +623,11 @@ export async function resolveTurn(
   glossed[actLine.id] = await playerGloss;
 
   return {
-    state: { ...state, turn: state.turn + 1, outcome: goal === "open" ? null : goal },
+    state: {
+      ...state,
+      turn: state.turn + 1,
+      outcome: goal === "open" ? null : goal,
+    },
     beats,
     diagnostics,
     goal,

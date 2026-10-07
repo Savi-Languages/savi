@@ -10,8 +10,8 @@
 //!   cargo test -p savi-core --test engagement_scale -- --nocapture
 
 use savi_core::engagement::{
-    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementSession,
-    DEFAULT_BUCKET_MS,
+    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind,
+    EngagementSession, DEFAULT_BUCKET_MS,
 };
 
 const T0: i64 = 1_753_189_200_000;
@@ -28,7 +28,13 @@ fn sessions(count: usize, days: i64) -> Vec<EngagementSession> {
         ActivityKind::Ambient,
         ActivityKind::Flashcard,
     ];
-    let sources = ["watch:ep1", "relisten:ep2", "ambient:com.spotify", "flashcard:s1", "ambient:com.apple.Music"];
+    let sources = [
+        "watch:ep1",
+        "relisten:ep2",
+        "ambient:com.spotify",
+        "flashcard:s1",
+        "ambient:com.apple.Music",
+    ];
     let span_ms = days * 24 * HOUR_MS;
     (0..count)
         .map(|i| {
@@ -39,7 +45,8 @@ fn sessions(count: usize, days: i64) -> Vec<EngagementSession> {
                 60_000 + (i as i64 % 7) * 30_000,
                 Some(sources[i % sources.len()].to_string()),
             );
-            // Spread evenly across the window so buckets are realistically sparse.
+            // Spread evenly across the window so buckets are realistically
+            // sparse.
             s.started_at_ms = T0 + (i as i64 * span_ms) / count.max(1) as i64;
             s.ended_at_ms = s.started_at_ms + s.engaged_ms;
             s.tz_offset_min = -180; // Buenos Aires
@@ -65,7 +72,9 @@ fn full_read(rows: &[EngagementSession], bucket_ms: i64) -> usize {
 fn engagement_fold_cost_by_session_count() {
     println!("\n  sessions   window   buckets(15m)   fold        per-row");
     println!("  ---------------------------------------------------------");
-    for (count, days) in [(1_000, 30), (10_000, 90), (50_000, 365), (200_000, 730)] {
+    for (count, days) in
+        [(1_000, 30), (10_000, 90), (50_000, 365), (200_000, 730)]
+    {
         let rows = sessions(count, days);
 
         let started = std::time::Instant::now();

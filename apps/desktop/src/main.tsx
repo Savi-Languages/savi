@@ -28,9 +28,10 @@ interface ServerInfo {
 
 async function boot(): Promise<void> {
   // `?? ""` as on web (apps/web/src/main.tsx): an unset VITE_SAVI_API_URL is
-  // `undefined`, setBaseUrl does `url.trim()`, and the throw would reject boot()
-  // before the render below — leaving an empty #root on a near-black body, and
-  // hiding App.tsx's "Missing Supabase config" message behind a blank window.
+  // `undefined`, setBaseUrl does `url.trim()`, and the throw would reject
+  // boot() before the render below — leaving an empty #root on a near-black
+  // body, and hiding App.tsx's "Missing Supabase config" message behind a blank
+  // window.
   api.setBaseUrl(
     desktopBackend(
       await getIdentifier(),

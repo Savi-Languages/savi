@@ -123,10 +123,10 @@ jobs:
             {"target": "x86_64-pc-windows-msvc", "os": "windows-latest",
              "name": "Windows (x64)", "bundleArgs": "", "optional": false},
 
-            # Windows on Arm — ONLY when a manual run asked for it (`include_arm`).
-            # It has failed on every release so far while costing ~15 minutes of
-            # a 2× runner each time (SV-51); a leg that is `optional` anyway is
-            # not worth paying for on every merge.
+            # Windows on Arm — ONLY when a manual run asked for it
+            # (`include_arm`). It has failed on every release so far while
+            # costing ~15 minutes of a 2× runner each time (SV-51); a leg that
+            # is `optional` anyway is not worth paying for on every merge.
             #
             # Built NATIVELY rather than cross-compiled from the x64 runner:
             # whisper.cpp is a C++ build, and a native toolchain is one less
@@ -134,15 +134,16 @@ jobs:
             # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
             # tools.
             #
-            # But NOT the MSVC compiler: ggml refuses it outright on ARM
-            # ("MSVC is not supported for ARM, use clang",
-            # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the v0.49.0
-            # release after a 14-minute compile. The build step points CC/CXX at
-            # clang-cl; see it for why that is safe with an `-msvc` Rust target.
+            # But NOT the MSVC compiler: ggml refuses it outright on ARM ("MSVC
+            # is not supported for ARM, use clang",
+            # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the
+            # v0.49.0 release after a 14-minute compile. The build step points
+            # CC/CXX at clang-cl; see it for why that is safe with an `-msvc`
+            # Rust target.
             #
-            # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
-            # leaving it in would fail the job at the bundling step after the
-            # whole thing had already compiled.
+            # NSIS only — MSI is built by WiX v3, which has no ARM64 support,
+            # and leaving it in would fail the job at the bundling step after
+            # the whole thing had already compiled.
             #
             # `optional`: tolerated, for now. This leg has never run green; the
             # other two have to be able to ship without it. A failure here is

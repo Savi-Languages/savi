@@ -33,7 +33,11 @@ import type { GlossWord } from "../types";
 import type { Coverage, SceneBrief } from "./types";
 
 function lower(words: readonly string[]): string[] {
-  return [...new Set(words.map((w) => w.trim().toLowerCase()).filter((w) => w !== ""))];
+  return [
+    ...new Set(
+      words.map((w) => w.trim().toLowerCase()).filter((w) => w !== ""),
+    ),
+  ];
 }
 
 export function startCoverage(brief: SceneBrief): Coverage {
@@ -47,7 +51,11 @@ export function startCoverage(brief: SceneBrief): Coverage {
  *  `player` outranks `npc` and can overwrite it: being shown a word and
  *  reaching for it yourself are different achievements, and the debrief should
  *  say which happened. The reverse never overwrites. */
-export function noteSurfaced(cov: Coverage, words: GlossWord[], who: "npc" | "player"): Coverage {
+export function noteSurfaced(
+  cov: Coverage,
+  words: GlossWord[],
+  who: "npc" | "player",
+): Coverage {
   const known = new Set(cov.lexicon);
   const surfaced = { ...cov.surfaced };
   for (const w of words) {
@@ -96,9 +104,15 @@ export const OFFERED_LIMIT = 30;
  *  around, then everything else still outstanding, in the lexicon's own
  *  (priority) order. Words already used are dropped, so the list narrows as
  *  the scene lands them. */
-export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): string[] {
+export function steerFor(
+  cov: Coverage,
+  beatIndex: number,
+  brief: SceneBrief,
+): string[] {
   const missing = new Set(remaining(cov));
-  const fromBeat = lower(brief.beats[beatIndex]?.pull ?? []).filter((p) => missing.has(p));
+  const fromBeat = lower(brief.beats[beatIndex]?.pull ?? []).filter((p) =>
+    missing.has(p),
+  );
   const rest = remaining(cov).filter((l) => !fromBeat.includes(l));
   return [...fromBeat, ...rest].slice(0, OFFERED_LIMIT);
 }
@@ -118,7 +132,13 @@ export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): s
  * whether the scene's TARGET could grow; there is no target now, so there is
  * nothing to decide.
  */
-export function carryCoverage(previous: Coverage, nextBrief: SceneBrief): Coverage {
+export function carryCoverage(
+  previous: Coverage,
+  nextBrief: SceneBrief,
+): Coverage {
   const fresh = startCoverage(nextBrief);
-  return { lexicon: lower([...previous.lexicon, ...fresh.lexicon]), surfaced: { ...previous.surfaced } };
+  return {
+    lexicon: lower([...previous.lexicon, ...fresh.lexicon]),
+    surfaced: { ...previous.surfaced },
+  };
 }

@@ -8,8 +8,8 @@
 //! that lost one, against the log that still contains it.
 //!
 //! ```sh
-//! set -a && . crates/savi-cloud/.env && set +a
-//! cargo run --release -p savi-cloud --features postgres --example card_context -- fondo
+//! set -a && . crates/savi-cloud/.env && set +a cargo run --release -p
+//! savi-cloud --features postgres --example card_context -- fondo
 //! ```
 
 #[cfg(feature = "postgres")]
@@ -26,17 +26,26 @@ async fn main() -> anyhow::Result<()> {
     /// deliberately treats `source` as opaque (SV-40 put the choice on the
     /// client), so savi-core has no such predicate to borrow.
     fn addresses_a_line(source: Option<&str>) -> bool {
-        source.is_some_and(|s| s.starts_with("episode:") || s.starts_with("watch:"))
+        source.is_some_and(|s| {
+            s.starts_with("episode:") || s.starts_with("watch:")
+        })
     }
 
     let lang = "es";
     let focus = std::env::args().nth(1);
 
     let url = std::env::var("DATABASE_URL")?;
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?;
     let seq = extract::latest_seq(&pool).await?;
     let snap = extract::load(&pool, lang, None, seq).await?;
-    println!("snapshot seq={seq} encounters={} reviews={}", snap.encounters.len(), snap.reviews.len());
+    println!(
+        "snapshot seq={seq} encounters={} reviews={}",
+        snap.encounters.len(),
+        snap.reviews.len()
+    );
 
     let registry = AnalyzerRegistry::new();
     let analyzer = registry.get(lang);
@@ -46,9 +55,13 @@ async fn main() -> anyhow::Result<()> {
             .and_then(|a| a.reportable_lemmas(surface).into_iter().next())
             .map(|t| t.lemma)
     };
-    let deck = Deck::fold(lang, &snap.encounters, &snap.reviews, DepthWeights::default(), |e| {
-        lemma_of(&e.surface)
-    });
+    let deck = Deck::fold(
+        lang,
+        &snap.encounters,
+        &snap.reviews,
+        DepthWeights::default(),
+        |e| lemma_of(&e.surface),
+    );
 
     // Ground truth: which lemmas the RAW log can show a sentence for. If the
     // rotation has none but this does, the fold dropped it.
@@ -68,11 +81,19 @@ async fn main() -> anyhow::Result<()> {
     carded.sort();
     carded.dedup();
 
-    let (mut playable, mut none_but_recoverable, mut none_at_all) = (0usize, 0usize, 0usize);
+    let (mut playable, mut none_but_recoverable, mut none_at_all) =
+        (0usize, 0usize, 0usize);
     let mut worst: Vec<(usize, &String)> = Vec::new();
     for lemma in &carded {
-        let refs = deck.encountered_as.get(*lemma).map(Vec::as_slice).unwrap_or(&[]);
-        let usable = refs.iter().filter(|r| addresses_a_line(r.source.as_deref())).count();
+        let refs = deck
+            .encountered_as
+            .get(*lemma)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let usable = refs
+            .iter()
+            .filter(|r| addresses_a_line(r.source.as_deref()))
+            .count();
         if usable > 0 {
             playable += 1;
         } else if in_log.contains(*lemma) {

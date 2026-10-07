@@ -45,11 +45,16 @@ export default function CoverageBands() {
     return GAIN_PERIODS.map((days) => ({
       days,
       label: days === 1 ? "Today" : `${days}d`,
-      fromMs: startOfLocalDay(todayStart - (days - 1) * 24 * 3_600_000, timeZone),
+      fromMs: startOfLocalDay(
+        todayStart - (days - 1) * 24 * 3_600_000,
+        timeZone,
+      ),
     }));
   }, [timeZone]);
   const [data, setData] = useState<DistributionResponse | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "unavailable" | "error">("loading");
+  const [state, setState] = useState<
+    "loading" | "ready" | "unavailable" | "error"
+  >("loading");
   const [error, setError] = useState<SaviError | null>(null);
 
   useEffect(() => {
@@ -74,7 +79,12 @@ export default function CoverageBands() {
           setState("unavailable");
           return;
         }
-        setError(toSaviError(e, { component: "ui.coverageBands", code: "save_failed" }));
+        setError(
+          toSaviError(e, {
+            component: "ui.coverageBands",
+            code: "save_failed",
+          }),
+        );
         setState("error");
       });
     return () => {
@@ -86,12 +96,17 @@ export default function CoverageBands() {
   if (state === "unavailable") {
     return (
       <Note>
-        Frequency bands aren't available for this language yet. Use Browse all words below to
-        open your tracked vocabulary.
+        Frequency bands aren't available for this language yet. Use Browse all
+        words below to open your tracked vocabulary.
       </Note>
     );
   }
-  if (state === "error" || !data) return <Note>{error ? <FaultNotice fault={error} /> : "Couldn't load coverage."}</Note>;
+  if (state === "error" || !data)
+    return (
+      <Note>
+        {error ? <FaultNotice fault={error} /> : "Couldn't load coverage."}
+      </Note>
+    );
 
   // Bands past the user's reach are all-zero and just push the interesting
   // rows off screen; show through the last band they've touched, plus one.
@@ -99,7 +114,10 @@ export default function CoverageBands() {
     (last, b, i) => (b.known + b.wordBox + b.new > 0 ? i : last),
     0,
   );
-  const visible = data.bands.slice(0, Math.min(data.bands.length, lastTouched + 2));
+  const visible = data.bands.slice(
+    0,
+    Math.min(data.bands.length, lastTouched + 2),
+  );
   const totals = visible.reduce(
     (acc, b) => ({ known: acc.known + b.known, total: acc.total + b.total }),
     { known: 0, total: 0 },
@@ -110,7 +128,9 @@ export default function CoverageBands() {
       {data.summary && <Summary summary={data.summary} windows={windows} />}
 
       <header className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">Coverage by frequency band</h2>
+        <h2 className="text-sm font-medium text-muted">
+          Coverage by frequency band
+        </h2>
         <span
           className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
           title={
@@ -132,7 +152,8 @@ export default function CoverageBands() {
             title="Counts only words inside the frequency bands charted below. The Known figure above also includes words too rare for the list — proper nouns, jargon, and anything past the top few thousand."
           >
             <span className="tabular-nums text-text">{totals.known}</span> of{" "}
-            <span className="tabular-nums text-text">{totals.total}</span> known in these bands
+            <span className="tabular-nums text-text">{totals.total}</span> known
+            in these bands
           </span>
         )}
       </header>
@@ -145,9 +166,12 @@ export default function CoverageBands() {
 
       {data.offList.known + data.offList.wordBox + data.offList.new > 0 && (
         <p className="text-xs text-muted">
-          Plus {data.offList.known + data.offList.wordBox + data.offList.new} tracked word
-          {data.offList.known + data.offList.wordBox + data.offList.new === 1 ? "" : "s"} outside
-          this ranked list.
+          Plus {data.offList.known + data.offList.wordBox + data.offList.new}{" "}
+          tracked word
+          {data.offList.known + data.offList.wordBox + data.offList.new === 1
+            ? ""
+            : "s"}{" "}
+          outside this ranked list.
         </p>
       )}
     </section>
@@ -167,7 +191,13 @@ interface GainWindow {
   fromMs: number;
 }
 
-function Summary({ summary, windows }: { summary: WordsSummary; windows: GainWindow[] }) {
+function Summary({
+  summary,
+  windows,
+}: {
+  summary: WordsSummary;
+  windows: GainWindow[];
+}) {
   const { known, wordBox, new: seenOnce } = summary;
   // Defensive despite the type saying otherwise: `WordsSummary` describes the
   // CONTRACT, not what a running server actually sent. `dev-local.sh` reuses a
@@ -176,7 +206,8 @@ function Summary({ summary, windows }: { summary: WordsSummary; windows: GainWin
   // field is an exception during render, which unmounts the entire app.
   const gains = summary.gains ?? [];
   // The server echoes each cutoff back; this side owns what it MEANS.
-  const gainFor = (w: GainWindow) => gains.find((g) => g.fromMs === w.fromMs) ?? null;
+  const gainFor = (w: GainWindow) =>
+    gains.find((g) => g.fromMs === w.fromMs) ?? null;
   // Default to the shortest window that shows any movement at all. Landing on
   // a row of zeroes reads as "you did nothing" when it usually means "not
   // today" — and the founder's reason for wanting 1d was to see today's
@@ -212,49 +243,65 @@ function Summary({ summary, windows }: { summary: WordsSummary; windows: GainWin
       </div>
 
       {gains.length > 0 && (
-      <section className="rounded-card border border-border bg-surface p-4">
-        <header className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-medium text-muted">Words gained</h2>
-          <span
-            className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
-            title="Words that MOVED INTO each state during the period, not words sitting in it. A word that was seen-once last week and is learning today counts as learning gained — once, under its new state, not twice."
-          >
-            what moved, not what's there
-          </span>
-          <div className="ml-auto flex gap-1" role="group" aria-label="Gain period">
-            {windows.map((w) => (
-              <button
-                key={w.days}
-                type="button"
-                onClick={() => setWindowDays(w.days)}
-                aria-pressed={windowDays === w.days}
-                className={
-                  "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
-                  (windowDays === w.days
-                    ? "border-accent bg-accent-dim text-accent"
-                    : "border-border text-muted hover:bg-surface-2 hover:text-text")
-                }
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-        </header>
+        <section className="rounded-card border border-border bg-surface p-4">
+          <header className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium text-muted">Words gained</h2>
+            <span
+              className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
+              title="Words that MOVED INTO each state during the period, not words sitting in it. A word that was seen-once last week and is learning today counts as learning gained — once, under its new state, not twice."
+            >
+              what moved, not what's there
+            </span>
+            <div
+              className="ml-auto flex gap-1"
+              role="group"
+              aria-label="Gain period"
+            >
+              {windows.map((w) => (
+                <button
+                  key={w.days}
+                  type="button"
+                  onClick={() => setWindowDays(w.days)}
+                  aria-pressed={windowDays === w.days}
+                  className={
+                    "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
+                    (windowDays === w.days
+                      ? "border-accent bg-accent-dim text-accent"
+                      : "border-border text-muted hover:bg-surface-2 hover:text-text")
+                  }
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+          </header>
 
-        {gain === null || gain.known + gain.wordBox + gain.new === 0 ? (
-          <p className="mt-3 text-sm text-muted">
-            {windowDays === 1
-              ? "Nothing new yet today — watch something and it'll show up here."
-              : `No new words in the last ${windowDays} days.`}
-          </p>
-        ) : (
-          <div className="mt-3 grid grid-cols-3 gap-3">
-            <Gain label="known" value={gain.known} color="var(--color-word-known)" />
-            <Gain label="learning" value={gain.wordBox} color="var(--color-word-learning)" />
-            <Gain label="seen once" value={gain.new} color="var(--color-word-seen)" />
-          </div>
-        )}
-      </section>
+          {gain === null || gain.known + gain.wordBox + gain.new === 0 ? (
+            <p className="mt-3 text-sm text-muted">
+              {windowDays === 1
+                ? "Nothing new yet today — watch something and it'll show up here."
+                : `No new words in the last ${windowDays} days.`}
+            </p>
+          ) : (
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              <Gain
+                label="known"
+                value={gain.known}
+                color="var(--color-word-known)"
+              />
+              <Gain
+                label="learning"
+                value={gain.wordBox}
+                color="var(--color-word-learning)"
+              />
+              <Gain
+                label="seen once"
+                value={gain.new}
+                color="var(--color-word-seen)"
+              />
+            </div>
+          )}
+        </section>
       )}
     </div>
   );
@@ -262,7 +309,15 @@ function Summary({ summary, windows }: { summary: WordsSummary; windows: GainWin
 
 /** A gain figure. Zero renders as a muted dash, not "+0" — a decorated zero
  *  claims an event that didn't happen. */
-function Gain({ label, value, color }: { label: string; value: number; color: string }) {
+function Gain({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: string;
+}) {
   return (
     <div className="flex items-baseline gap-2">
       <span
@@ -270,7 +325,10 @@ function Gain({ label, value, color }: { label: string; value: number; color: st
         style={{ background: color }}
         aria-hidden
       />
-      <span className="text-lg font-semibold tabular-nums" style={value > 0 ? { color } : undefined}>
+      <span
+        className="text-lg font-semibold tabular-nums"
+        style={value > 0 ? { color } : undefined}
+      >
         {value > 0 ? `+${value}` : "—"}
       </span>
       <span className="truncate text-xs text-muted">{label}</span>
@@ -278,11 +336,24 @@ function Gain({ label, value, color }: { label: string; value: number; color: st
   );
 }
 
-function Stat({ label, value, title }: { label: string; value: number; title: string }) {
+function Stat({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: number;
+  title: string;
+}) {
   return (
-    <div className="cursor-help rounded-card border border-border bg-surface p-3" title={title}>
+    <div
+      className="cursor-help rounded-card border border-border bg-surface p-3"
+      title={title}
+    >
       <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">{value.toLocaleString()}</div>
+      <div className="mt-1 text-xl font-semibold tabular-nums">
+        {value.toLocaleString()}
+      </div>
     </div>
   );
 }
@@ -327,11 +398,14 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
       yLabel="content words in this bin"
       renderTooltipFooter={(bin) => {
         const row = bin as (typeof bins)[number];
-        const pct = Math.round((row.values.known / Math.max(row.total, 1)) * 100);
+        const pct = Math.round(
+          (row.values.known / Math.max(row.total, 1)) * 100,
+        );
         return (
           <div className="mt-1 border-t border-border pt-1 text-right text-text">
             <span className="tabular-nums">{pct}%</span> known ·{" "}
-            <span className="tabular-nums">{row.total}</span> distinct content words
+            <span className="tabular-nums">{row.total}</span> distinct content
+            words
             <div className="text-[10px] font-normal text-muted">
               of 1000 ranks — inflections collapse, function words dropped
             </div>
@@ -361,8 +435,12 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">Where your words come from</h2>
-        <span className="text-xs text-muted/70">semantic domains, commonest first</span>
+        <h2 className="text-sm font-medium text-muted">
+          Where your words come from
+        </h2>
+        <span className="text-xs text-muted/70">
+          semantic domains, commonest first
+        </span>
       </div>
       <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {shown.map((d) => {
@@ -371,16 +449,27 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
             <li key={d.domain} className="flex flex-col gap-1">
               <div className="flex items-baseline gap-2 text-sm">
                 <span className="truncate text-text">{d.label}</span>
-                <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">{total}</span>
+                <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">
+                  {total}
+                </span>
               </div>
               <div
                 className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
                 role="img"
                 aria-label={`${d.label}: ${d.known} known, ${d.wordBox} learning, ${d.new} seen once`}
               >
-                <div style={{ width: `${(d.known / max) * 100}%` }} className="bg-success" />
-                <div style={{ width: `${(d.wordBox / max) * 100}%` }} className="bg-accent" />
-                <div style={{ width: `${(d.new / max) * 100}%` }} className="bg-accent-dim" />
+                <div
+                  style={{ width: `${(d.known / max) * 100}%` }}
+                  className="bg-success"
+                />
+                <div
+                  style={{ width: `${(d.wordBox / max) * 100}%` }}
+                  className="bg-accent"
+                />
+                <div
+                  style={{ width: `${(d.new / max) * 100}%` }}
+                  className="bg-accent-dim"
+                />
               </div>
             </li>
           );

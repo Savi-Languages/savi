@@ -207,8 +207,8 @@ else
   echo "[dev-local] starting a local cloud at $cloud_url (in-memory store, real logins)"
   (
     # SV-16: load AI provider keys (OPENROUTER_API_KEY, DEEPL_API_KEYS, …) from
-    # the cloud env if present, so /v2/ai works locally. The derived JWKS and the
-    # chosen port below win over whatever the file sets.
+    # the cloud env if present, so /v2/ai works locally. The derived JWKS and
+    # the chosen port below win over whatever the file sets.
     set -a
     [[ -f crates/savi-cloud/.env ]] && . ./crates/savi-cloud/.env
     export SUPABASE_JWKS_URL="$supabase_url/auth/v1/.well-known/jwks.json"

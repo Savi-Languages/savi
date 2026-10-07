@@ -28,7 +28,9 @@ function speech(): SpeechSynthesis | null {
 
 /** Is speech available at all? Drives whether the replay button renders. */
 export function speechAvailable(): boolean {
-  return speech() !== null && typeof window.SpeechSynthesisUtterance === "function";
+  return (
+    speech() !== null && typeof window.SpeechSynthesisUtterance === "function"
+  );
 }
 
 /**
@@ -41,7 +43,10 @@ export function speechAvailable(): boolean {
  * than silence, and the dogfooding languages are exactly the ones where the
  * generic tag is rarely present.
  */
-export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike | null {
+export function pickVoice(
+  voices: readonly VoiceLike[],
+  lang: string,
+): VoiceLike | null {
   const want = (lang ?? "").trim().toLowerCase();
   if (want === "") return null;
   const base = want.split("-")[0];
@@ -60,7 +65,10 @@ export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike
     if (v.default) n += 1;
     return n;
   };
-  return candidates.reduce((best, v) => (score(v) > score(best) ? v : best), candidates[0]);
+  return candidates.reduce(
+    (best, v) => (score(v) > score(best) ? v : best),
+    candidates[0],
+  );
 }
 
 /**
@@ -146,7 +154,11 @@ export interface SpeakOptions {
   onDone?(): void;
 }
 
-export function speak(text: string, lang: string, options?: SpeakOptions): void {
+export function speak(
+  text: string,
+  lang: string,
+  options?: SpeakOptions,
+): void {
   // At most once, from whichever path gets there first: `end` after `error`
   // is a real sequence in some engines, and a caller waiting on this must not
   // be told twice.

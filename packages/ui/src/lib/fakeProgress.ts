@@ -8,7 +8,11 @@ import { useEffect, useState } from "react";
  * what represents 100%. `1 - e^(-t/τ)` with τ = `expectedMs`, so it reaches
  * ~63% of `cap` at `expectedMs` and keeps creeping after.
  */
-export function fakeProgress(elapsedMs: number, expectedMs: number, cap = 0.95): number {
+export function fakeProgress(
+  elapsedMs: number,
+  expectedMs: number,
+  cap = 0.95,
+): number {
   if (elapsedMs <= 0) return 0;
   const tau = Math.max(1, expectedMs);
   const v = (1 - Math.exp(-elapsedMs / tau)) * cap;

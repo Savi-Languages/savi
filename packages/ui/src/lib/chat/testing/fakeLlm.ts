@@ -24,7 +24,10 @@ export class FakeLlm implements LlmPort {
 
   /** Reply to any call whose label starts with `prefix`. */
   on(prefix: string, ...replies: string[]): this {
-    this.rules.push({ match: (r) => (r.label ?? "").startsWith(prefix), replies: [...replies] });
+    this.rules.push({
+      match: (r) => (r.label ?? "").startsWith(prefix),
+      replies: [...replies],
+    });
     return this;
   }
 
@@ -60,11 +63,22 @@ export class FakeLlm implements LlmPort {
     this.log.push(req);
     for (const rule of this.rules) {
       if (!rule.match(req)) continue;
-      const text = rule.replies.length > 1 ? rule.replies.shift()! : rule.replies[0];
-      return { text: text ?? "", truncated: false, provider: "fake", model: "fake" };
+      const text =
+        rule.replies.length > 1 ? rule.replies.shift()! : rule.replies[0];
+      return {
+        text: text ?? "",
+        truncated: false,
+        provider: "fake",
+        model: "fake",
+      };
     }
     if (this.fallback !== null) {
-      return { text: this.fallback, truncated: false, provider: "fake", model: "fake" };
+      return {
+        text: this.fallback,
+        truncated: false,
+        provider: "fake",
+        model: "fake",
+      };
     }
     throw new Error(`FakeLlm: unscripted call ${JSON.stringify(req.label)}`);
   }

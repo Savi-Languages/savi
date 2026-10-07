@@ -29,12 +29,16 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
 use super::{
-    downmix_interleaved, downmix_planar, AudioChunk, CaptureError, CaptureSource, ChunkAssembler,
-    ProcessOwner,
+    downmix_interleaved, downmix_planar, AudioChunk, CaptureError,
+    CaptureSource, ChunkAssembler, ProcessOwner,
 };
 
 mod ffi {
-    #![allow(non_snake_case, non_upper_case_globals, clippy::upper_case_acronyms)]
+    #![allow(
+        non_snake_case,
+        non_upper_case_globals,
+        clippy::upper_case_acronyms
+    )]
 
     use std::ffi::{c_char, c_void, CStr};
 
@@ -139,7 +143,9 @@ mod ffi {
             inDescription: CFDictionaryRef,
             outDeviceID: *mut AudioObjectID,
         ) -> OSStatus;
-        pub fn AudioHardwareDestroyAggregateDevice(inDeviceID: AudioObjectID) -> OSStatus;
+        pub fn AudioHardwareDestroyAggregateDevice(
+            inDeviceID: AudioObjectID,
+        ) -> OSStatus;
         pub fn AudioDeviceCreateIOProcID(
             inDevice: AudioObjectID,
             inProc: AudioDeviceIOProc,
@@ -150,19 +156,29 @@ mod ffi {
             inDevice: AudioObjectID,
             inIOProcID: AudioDeviceIOProcID,
         ) -> OSStatus;
-        pub fn AudioDeviceStart(inDevice: AudioObjectID, inProcID: AudioDeviceIOProcID) -> OSStatus;
-        pub fn AudioDeviceStop(inDevice: AudioObjectID, inProcID: AudioDeviceIOProcID) -> OSStatus;
+        pub fn AudioDeviceStart(
+            inDevice: AudioObjectID,
+            inProcID: AudioDeviceIOProcID,
+        ) -> OSStatus;
+        pub fn AudioDeviceStop(
+            inDevice: AudioObjectID,
+            inProcID: AudioDeviceIOProcID,
+        ) -> OSStatus;
     }
 
-    pub type CreateProcessTapFn =
-        unsafe extern "C" fn(*mut c_void /* CATapDescription* */, *mut AudioObjectID) -> OSStatus;
-    pub type DestroyProcessTapFn = unsafe extern "C" fn(AudioObjectID) -> OSStatus;
+    pub type CreateProcessTapFn = unsafe extern "C" fn(
+        *mut c_void, /* CATapDescription* */
+        *mut AudioObjectID,
+    ) -> OSStatus;
+    pub type DestroyProcessTapFn =
+        unsafe extern "C" fn(AudioObjectID) -> OSStatus;
 
     /// `responsibility_get_pid_responsible_for_pid` — the call that maps an
     /// XPC helper back to the app that owns it. Private (libsystem), so it is
     /// resolved at runtime like the tap entry points below and every caller
     /// must cope with `None`.
-    pub type ResponsibleForFn = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+    pub type ResponsibleForFn =
+        unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 
     pub fn responsible_for_fn() -> Option<ResponsibleForFn> {
         unsafe {
@@ -182,15 +198,22 @@ mod ffi {
     /// older systems (a strong link would abort at launch under dyld).
     pub fn tap_fns() -> Option<(CreateProcessTapFn, DestroyProcessTapFn)> {
         unsafe {
-            let create = libc::dlsym(libc::RTLD_DEFAULT, c"AudioHardwareCreateProcessTap".as_ptr());
-            let destroy =
-                libc::dlsym(libc::RTLD_DEFAULT, c"AudioHardwareDestroyProcessTap".as_ptr());
+            let create = libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"AudioHardwareCreateProcessTap".as_ptr(),
+            );
+            let destroy = libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"AudioHardwareDestroyProcessTap".as_ptr(),
+            );
             if create.is_null() || destroy.is_null() {
                 return None;
             }
             Some((
                 std::mem::transmute::<*mut c_void, CreateProcessTapFn>(create),
-                std::mem::transmute::<*mut c_void, DestroyProcessTapFn>(destroy),
+                std::mem::transmute::<*mut c_void, DestroyProcessTapFn>(
+                    destroy,
+                ),
             ))
         }
     }
@@ -221,27 +244,49 @@ mod ffi {
         f(obj, sel)
     }
 
-    pub unsafe fn send1(obj: *mut c_void, sel: *const c_void, a: *mut c_void) -> *mut c_void {
-        let f: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void =
+    pub unsafe fn send1(
+        obj: *mut c_void,
+        sel: *const c_void,
+        a: *mut c_void,
+    ) -> *mut c_void {
+        let f: unsafe extern "C" fn(
+            *mut c_void,
+            *const c_void,
+            *mut c_void,
+        ) -> *mut c_void =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         f(obj, sel, a)
     }
 
-    pub unsafe fn send1_void(obj: *mut c_void, sel: *const c_void, a: *mut c_void) {
+    pub unsafe fn send1_void(
+        obj: *mut c_void,
+        sel: *const c_void,
+        a: *mut c_void,
+    ) {
         let f: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         f(obj, sel, a)
     }
 
-    pub unsafe fn send_bool_void(obj: *mut c_void, sel: *const c_void, v: bool) {
+    pub unsafe fn send_bool_void(
+        obj: *mut c_void,
+        sel: *const c_void,
+        v: bool,
+    ) {
         let f: unsafe extern "C" fn(*mut c_void, *const c_void, i8) =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         f(obj, sel, v as i8)
     }
 
-    pub unsafe fn responds_to(obj: *mut c_void, candidate: *const c_void) -> bool {
-        let f: unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) -> i8 =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+    pub unsafe fn responds_to(
+        obj: *mut c_void,
+        candidate: *const c_void,
+    ) -> bool {
+        let f: unsafe extern "C" fn(
+            *mut c_void,
+            *const c_void,
+            *const c_void,
+        ) -> i8 = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         f(obj, sel(c"respondsToSelector:"), candidate) != 0
     }
 }
@@ -372,7 +417,11 @@ fn list_process_objects() -> Result<Vec<ffi::AudioObjectID>, CaptureError> {
             status_desc(status)
         )));
     }
-    let mut ids = vec![ffi::kAudioObjectUnknown; (size as usize) / std::mem::size_of::<ffi::AudioObjectID>()];
+    let mut ids = vec![
+        ffi::kAudioObjectUnknown;
+        (size as usize)
+            / std::mem::size_of::<ffi::AudioObjectID>()
+    ];
     if ids.is_empty() {
         return Ok(ids);
     }
@@ -432,16 +481,18 @@ fn responsible_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
 /// pid whether the daemon is the app or a helper of it. Exactly the value the
 /// app's own WKWebView helper reports.
 pub(crate) fn own_responsible_pid() -> Option<libc::pid_t> {
-    static OWN: std::sync::OnceLock<Option<libc::pid_t>> = std::sync::OnceLock::new();
+    static OWN: std::sync::OnceLock<Option<libc::pid_t>> =
+        std::sync::OnceLock::new();
     *OWN.get_or_init(|| responsible_pid(unsafe { libc::getpid() }))
 }
 
 /// Whose audio this process emits. `Unknown` whenever the lookup fails at any
 /// step: callers treat that as "might be ours" rather than guessing.
 fn process_owner(object: ffi::AudioObjectID) -> ProcessOwner {
-    let (Some(own), Some(theirs)) =
-        (own_responsible_pid(), process_pid(object).and_then(responsible_pid))
-    else {
+    let (Some(own), Some(theirs)) = (
+        own_responsible_pid(),
+        process_pid(object).and_then(responsible_pid),
+    ) else {
         return ProcessOwner::Unknown;
     };
     if own == theirs {
@@ -470,7 +521,10 @@ fn new_process_tap_description(
             return Err(unavailable("CATapDescription alloc returned nil"));
         }
         // Toll-free bridged NSArray<NSNumber*> of process object ids.
-        let numbers: Vec<CFNumber> = processes.iter().map(|id| CFNumber::from(*id as i64)).collect();
+        let numbers: Vec<CFNumber> = processes
+            .iter()
+            .map(|id| CFNumber::from(*id as i64))
+            .collect();
         let included = CFArray::from_CFTypes(
             &numbers.iter().map(|n| n.as_CFType()).collect::<Vec<_>>(),
         );
@@ -522,12 +576,14 @@ fn aggregate_description(
         // kAudioAggregateDeviceUIDKey — must be unique per instance
         (
             CFString::from_static_string("uid"),
-            CFString::new(&format!("savi-tap-agg-{}", uuid::Uuid::new_v4())).as_CFType(),
+            CFString::new(&format!("savi-tap-agg-{}", uuid::Uuid::new_v4()))
+                .as_CFType(),
         ),
         // kAudioAggregateDeviceNameKey
         (
             CFString::from_static_string("name"),
-            CFString::from_static_string("Savi system audio capture").as_CFType(),
+            CFString::from_static_string("Savi system audio capture")
+                .as_CFType(),
         ),
         // kAudioAggregateDeviceIsPrivateKey — hidden from other processes
         (
@@ -545,7 +601,10 @@ fn aggregate_description(
             CFBoolean::true_value().as_CFType(),
         ),
         // kAudioAggregateDeviceMainSubDeviceKey — the clock source
-        (CFString::from_static_string("master"), output_uid.as_CFType()),
+        (
+            CFString::from_static_string("master"),
+            output_uid.as_CFType(),
+        ),
         // kAudioAggregateDeviceSubDeviceListKey
         (
             CFString::from_static_string("subdevices"),
@@ -586,7 +645,8 @@ unsafe extern "C" fn io_proc(
     if n_buffers == 0 {
         return 0;
     }
-    let buffers = std::slice::from_raw_parts((*input).mBuffers.as_ptr(), n_buffers);
+    let buffers =
+        std::slice::from_raw_parts((*input).mBuffers.as_ptr(), n_buffers);
 
     // NOTE: this allocates on the realtime audio thread. Tolerable for a
     // capture (not playback) path; swap in a preallocated ring buffer if
@@ -597,9 +657,15 @@ unsafe extern "C" fn io_proc(
         if buf.mData.is_null() {
             return 0;
         }
-        let samples =
-            std::slice::from_raw_parts(buf.mData as *const f32, (buf.mDataByteSize / 4) as usize);
-        downmix_interleaved(samples, buf.mNumberChannels.max(1) as usize, &mut mono);
+        let samples = std::slice::from_raw_parts(
+            buf.mData as *const f32,
+            (buf.mDataByteSize / 4) as usize,
+        );
+        downmix_interleaved(
+            samples,
+            buf.mNumberChannels.max(1) as usize,
+            &mut mono,
+        );
     } else {
         // Non-interleaved: one plane per buffer.
         let mut planes = Vec::with_capacity(n_buffers);
@@ -612,7 +678,11 @@ unsafe extern "C" fn io_proc(
                 (buf.mDataByteSize / 4) as usize,
             );
             let mut plane = Vec::new();
-            downmix_interleaved(samples, buf.mNumberChannels.max(1) as usize, &mut plane);
+            downmix_interleaved(
+                samples,
+                buf.mNumberChannels.max(1) as usize,
+                &mut plane,
+            );
             planes.push(plane);
         }
         downmix_planar(&planes, &mut mono);
@@ -686,7 +756,9 @@ struct Running {
 fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
     let (create_tap, destroy_tap) = ffi::tap_fns().ok_or_else(|| {
         unsafe { ffi::send0_void(desc, ffi::sel(c"release")) };
-        unavailable("Core Audio process taps need macOS 14.4+ (symbols not found)")
+        unavailable(
+            "Core Audio process taps need macOS 14.4+ (symbols not found)",
+        )
     })?;
 
     let mut tap_id = ffi::kAudioObjectUnknown;
@@ -733,12 +805,16 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
     if output_device == ffi::kAudioObjectUnknown {
         return Err(unavailable("no default output device"));
     }
-    let output_uid = get_string_property(output_device, ffi::kAudioDevicePropertyDeviceUID)?;
+    let output_uid =
+        get_string_property(output_device, ffi::kAudioDevicePropertyDeviceUID)?;
 
     let agg_desc = aggregate_description(&tap_uid, &output_uid);
     let mut agg_id = ffi::kAudioObjectUnknown;
     let status = unsafe {
-        ffi::AudioHardwareCreateAggregateDevice(agg_desc.as_concrete_TypeRef(), &mut agg_id)
+        ffi::AudioHardwareCreateAggregateDevice(
+            agg_desc.as_concrete_TypeRef(),
+            &mut agg_id,
+        )
     };
     if status != 0 || agg_id == ffi::kAudioObjectUnknown {
         return Err(unavailable(format!(
@@ -917,7 +993,9 @@ impl CaptureSource for SingleProcessTap {
             return Ok(());
         }
         self.chunks.clear();
-        self.running = Some(build_running(new_process_tap_description(&[self.process_id])?)?);
+        self.running = Some(build_running(new_process_tap_description(&[
+            self.process_id,
+        ])?)?);
         Ok(())
     }
 
@@ -970,8 +1048,11 @@ mod tests {
     #[ignore = "needs system-audio permission + a browser playing audio; run manually"]
     fn live_hub_focus_captures_browser_chunks() {
         let hub = super::super::hub::TapHub::system();
-        let focus = hub.focus(crate::tap::browser_prefixes(None)).expect("focus");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let focus = hub
+            .focus(crate::tap::browser_prefixes(None))
+            .expect("focus");
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut total_samples = 0usize;
         while std::time::Instant::now() < deadline {
             if let Some(chunk) = focus.try_chunk() {
@@ -982,7 +1063,10 @@ mod tests {
         drop(focus);
         hub.shutdown();
         println!("captured {total_samples} samples");
-        assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
+        assert!(
+            total_samples > 0,
+            "no browser audio captured — is a browser playing?"
+        );
     }
 
     /// Diagnostic, not an assertion: what the tap currently sees and who it
@@ -990,7 +1074,8 @@ mod tests {
     /// misses something it should) — several apps share one WebKit helper
     /// bundle id, so the owner column is the only way to tell them apart.
     ///
-    /// `cargo test -p savi-daemon dump_audio_process_attribution -- --ignored --nocapture`
+    /// `cargo test -p savi-daemon dump_audio_process_attribution -- --ignored
+    /// --nocapture`
     #[test]
     #[ignore = "diagnostic: prints live audio processes"]
     fn dump_audio_process_attribution() {
@@ -1013,7 +1098,10 @@ mod tests {
         );
         // An ordinary app is responsible for itself, which is what makes the
         // comparison in `process_owner` hold for the app the daemon lives in.
-        assert_eq!(own_responsible_pid(), responsible_pid(unsafe { libc::getpid() }));
+        assert_eq!(
+            own_responsible_pid(),
+            responsible_pid(unsafe { libc::getpid() })
+        );
     }
 
     #[test]
@@ -1042,7 +1130,8 @@ mod tests {
     fn live_tap_captures_chunks() {
         let mut src = CoreAudioTapSource::new();
         src.start().expect("start core audio tap");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(3);
         let mut total_samples = 0usize;
         let mut rate = 0u32;
         while std::time::Instant::now() < deadline {

@@ -47,7 +47,9 @@ export default function ConsentScreen({ onDecline }: Props) {
     } catch (e) {
       // Keep blocking. Letting the app open with no record on file is the one
       // outcome this screen must never produce.
-      setError(toSaviError(e, { component: "ui.consentScreen", code: "save_failed" }));
+      setError(
+        toSaviError(e, { component: "ui.consentScreen", code: "save_failed" }),
+      );
       setBusy(false);
     }
   }
@@ -66,41 +68,55 @@ export default function ConsentScreen({ onDecline }: Props) {
 
         <ul className="flex flex-col gap-3 text-sm text-muted">
           <li>
-            <span className="text-text">It listens to your computer's audio</span> while it runs —
-            whatever is playing, not just Savi. That is the point: the words you already meet
-            become the words it helps you learn.
+            <span className="text-text">
+              It listens to your computer's audio
+            </span>{" "}
+            while it runs — whatever is playing, not just Savi. That is the
+            point: the words you already meet become the words it helps you
+            learn.
           </li>
           <li>
-            <span className="text-text">Speech is transcribed on this device.</span> The audio
-            never leaves it and is never written to disk. It exists in memory for a few seconds,
-            long enough to read the words, and is gone.
+            <span className="text-text">
+              Speech is transcribed on this device.
+            </span>{" "}
+            The audio never leaves it and is never written to disk. It exists in
+            memory for a few seconds, long enough to read the words, and is
+            gone.
           </li>
           <li>
-            <span className="text-text">What syncs is which words you met, and when</span> — not
-            recordings, and not a transcript of your day. Sentence snippets are a separate switch
-            in Settings, off unless you turn them on.
+            <span className="text-text">
+              What syncs is which words you met, and when
+            </span>{" "}
+            — not recordings, and not a transcript of your day. Sentence
+            snippets are a separate switch in Settings, off unless you turn them
+            on.
           </li>
           <li>
-            <span className="text-text">Episodes you capture yourself are the exception</span>, and
-            the only one: those you asked Savi to keep, so you can re-listen to them. They stay on
-            this device unless you switch on cloud sync.
+            <span className="text-text">
+              Episodes you capture yourself are the exception
+            </span>
+            , and the only one: those you asked Savi to keep, so you can
+            re-listen to them. They stay on this device unless you switch on
+            cloud sync.
           </li>
           <li>
-            <span className="text-text">You can stop it at any time</span> from Settings, and
-            delete your account and its data.
+            <span className="text-text">You can stop it at any time</span> from
+            Settings, and delete your account and its data.
           </li>
         </ul>
 
         <p className="text-sm text-muted">
-          Learning this way still takes real attention and real hours. What Savi removes is the
-          friction around them — noticing the word, writing it down, remembering to come back to
-          it.
+          Learning this way still takes real attention and real hours. What Savi
+          removes is the friction around them — noticing the word, writing it
+          down, remembering to come back to it.
         </p>
 
         {error !== null && (
           <div>
             <FaultNotice fault={error} />
-            <p className="text-xs text-muted">Check your connection and try again.</p>
+            <p className="text-xs text-muted">
+              Check your connection and try again.
+            </p>
           </div>
         )}
 

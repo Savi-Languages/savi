@@ -5,7 +5,13 @@
 // keep going" means (a fresh planning pass that takes the existing scene into
 // account, not an unbounded chat).
 
-import { carryCoverage, exhausted, noteSurfaced, startCoverage, steerFor } from "./coverage";
+import {
+  carryCoverage,
+  exhausted,
+  noteSurfaced,
+  startCoverage,
+  steerFor,
+} from "./coverage";
 import type { ScenePorts, TurnResult, TurnSettings } from "./beat";
 import { resolveTurn } from "./beat";
 import { appendToChannel, createCast, withThePlayer } from "./cast";
@@ -21,7 +27,13 @@ import { truncateAtSentence } from "./brevity";
 import { fault, toSaviError } from "../saviError";
 import type { PlannerInput } from "./prompt/planner";
 import type { LlmRequest } from "./llm";
-import type { CharacterId, LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type {
+  CharacterId,
+  LearnerAct,
+  SceneBrief,
+  SceneState,
+  TranscriptLine,
+} from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
 /** How a scene ended. Only the learner ends one — see `replanReason` for
@@ -61,14 +73,15 @@ export async function planScene(
     // the same request again, which is what a transient garbling deserves.
     const req: LlmRequest =
       attempts === 0 ? first : truncated ? withSmallerBrief(first, raw) : first;
-    const reply = await ports.llm
-      .complete(req)
-      .catch((e: unknown) => {
-        // The provider's own failure, kept as itself. Calling a 502 "the
-        // planner's reply was not usable" would be a lie about which half
-        // broke, and that is the half an operator has to fix.
-        throw toSaviError(e, { component: "chat.planner", code: "scene_unplannable" });
+    const reply = await ports.llm.complete(req).catch((e: unknown) => {
+      // The provider's own failure, kept as itself. Calling a 502 "the
+      // planner's reply was not usable" would be a lie about which half
+      // broke, and that is the half an operator has to fix.
+      throw toSaviError(e, {
+        component: "chat.planner",
+        code: "scene_unplannable",
       });
+    });
     raw = reply.text;
     truncated = reply.truncated;
     outputTokens = reply.usage?.outputTokens ?? outputTokens;
@@ -95,17 +108,23 @@ export async function planScene(
   if (!goalWithinBudget(brief, input.narrationLangName)) {
     const retry = await ports.llm.complete(withShorterGoal(first, raw));
     const shorter = parsePlannerReply(retry.text, input.pool);
-    if (shorter && goalWithinBudget(shorter, input.narrationLangName)) brief = shorter;
+    if (shorter && goalWithinBudget(shorter, input.narrationLangName))
+      brief = shorter;
   }
   brief = {
     ...brief,
-    goal: truncateAtSentence(brief.goal, input.narrationLangName, GOAL_BUDGET).text,
+    goal: truncateAtSentence(brief.goal, input.narrationLangName, GOAL_BUDGET)
+      .text,
   };
 
   return sceneFrom(brief, lang, ports);
 }
 
-export function sceneFrom(brief: SceneBrief, lang: string, ports: ScenePorts): SceneState {
+export function sceneFrom(
+  brief: SceneBrief,
+  lang: string,
+  ports: ScenePorts,
+): SceneState {
   const cast = createCast(brief.cast);
   // Who is there as the curtain rises. The planner says; a brief from before
   // it could say means everyone.
@@ -135,7 +154,11 @@ export function sceneFrom(brief: SceneBrief, lang: string, ports: ScenePorts): S
     atMs: ports.now(),
     heardBy: channel.participants,
   };
-  return { ...state, transcript: [opening], cast: appendToChannel(cast, channel, opening) };
+  return {
+    ...state,
+    transcript: [opening],
+    cast: appendToChannel(cast, channel, opening),
+  };
 }
 
 /** The brief's word on who is there at the start, restricted to its cast. */
@@ -167,7 +190,11 @@ export async function applyTurn(
   for (const beat of turn.beats) {
     const words = turn.glossed[beat.id] ?? [];
     if (words.length === 0) continue;
-    coverage = noteSurfaced(coverage, words, beat.speaker === PLAYER ? "player" : "npc");
+    coverage = noteSurfaced(
+      coverage,
+      words,
+      beat.speaker === PLAYER ? "player" : "npc",
+    );
   }
 
   // Which lexicon lemmas each character's line carried, for the record.
@@ -175,7 +202,13 @@ export async function applyTurn(
   const diagnostics = turn.diagnostics.map((d) => {
     const line = turn.beats.find((b) => b.speaker === d.speaker);
     const words = line ? (turn.glossed[line.id] ?? []) : [];
-    const hits = [...new Set(words.map((w) => (w.lemma ?? w.word).toLowerCase()).filter((l) => lexicon.has(l)))];
+    const hits = [
+      ...new Set(
+        words
+          .map((w) => (w.lemma ?? w.word).toLowerCase())
+          .filter((l) => lexicon.has(l)),
+      ),
+    ];
     return { ...d, hits };
   });
 
@@ -202,7 +235,8 @@ export async function applyTurn(
 export type ReplanReason = "goal" | "words";
 
 export function replanReason(state: SceneState): ReplanReason | null {
-  if (state.outcome === "succeeded" || state.outcome === "failed") return "goal";
+  if (state.outcome === "succeeded" || state.outcome === "failed")
+    return "goal";
   if (exhausted(state.coverage)) return "words";
   return null;
 }
@@ -210,7 +244,11 @@ export function replanReason(state: SceneState): ReplanReason | null {
 /** Words to dangle at the next beat. Indexed like `beat.ts` does it — by the
  *  current brief's own beats, not by the scene's turn counter. */
 export function steer(state: SceneState): string[] {
-  return steerFor(state.coverage, state.turn - (state.planFrom ?? 0), state.brief);
+  return steerFor(
+    state.coverage,
+    state.turn - (state.planFrom ?? 0),
+    state.brief,
+  );
 }
 
 /** The last few lines, rendered for a planner continuation prompt. */
@@ -259,15 +297,25 @@ export async function continueScene(
     "continue",
   );
   const next = keepGoal
-    ? { ...planned, brief: { ...planned.brief, goal: state.brief.goal, title: state.brief.title } }
+    ? {
+        ...planned,
+        brief: {
+          ...planned.brief,
+          goal: state.brief.goal,
+          title: state.brief.title,
+        },
+      }
     : planned;
 
   // Same scene, continued: keep the id, the clock and everything already said,
   // and adopt the new brief's cast alongside the old one so a character who is
   // still standing there does not lose their memory mid-conversation.
-  const cast = createCast([...state.brief.cast, ...next.brief.cast.filter(
-    (c) => !state.brief.cast.some((old) => old.id === c.id),
-  )]);
+  const cast = createCast([
+    ...state.brief.cast,
+    ...next.brief.cast.filter(
+      (c) => !state.brief.cast.some((old) => old.id === c.id),
+    ),
+  ]);
   const channels: SceneState["cast"]["channels"] = {};
   for (const id of Object.keys(cast.channels)) {
     channels[id] = state.cast.channels[id] ?? [...state.transcript];
@@ -288,7 +336,9 @@ export async function continueScene(
     present: [
       ...state.present,
       ...openingPresence(next.brief).filter(
-        (id) => !state.present.includes(id) && !state.brief.cast.some((c) => c.id === id),
+        (id) =>
+          !state.present.includes(id) &&
+          !state.brief.cast.some((c) => c.id === id),
       ),
     ],
     // Carried, not restarted. Adopting the new brief's coverage wholesale

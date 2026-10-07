@@ -46,10 +46,11 @@ is_platform_path() {
   return 1
 }
 
-# Hits by CONTENT: a platform `cfg` on either side of the diff — `#[cfg(windows)]`,
-# `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`, `cfg!(windows)`,
-# `#[cfg_attr(windows, …)]`. Both sides, so REMOVING platform-specific code
-# is also a reason to run the platforms that code was for.
+# Hits by CONTENT: a platform `cfg` on either side of the diff —
+# `#[cfg(windows)]`, `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`,
+# `cfg!(windows)`, `#[cfg_attr(windows, …)]`. Both sides, so REMOVING
+# platform-specific code is also a reason to run the platforms that code was
+# for.
 cfg_re='\bcfg(_attr)?!?\(.*\b(windows|unix|target_os|target_family|target_env)\b'
 has_platform_cfg() {
   { git show "$base:$1" 2>/dev/null || true; git show "$head:$1" 2>/dev/null || true; } \

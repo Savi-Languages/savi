@@ -151,7 +151,9 @@ describe("selection provenance (SV-23)", () => {
     s = flip(s);
     const { rated } = rate(s, 3);
     expect(rated?.selection).toBe("urgency");
-    expect(buildRatePayload(rated!, "es", 1, "r", "e").review.selection).toBe("urgency");
+    expect(buildRatePayload(rated!, "es", 1, "r", "e").review.selection).toBe(
+      "urgency",
+    );
   });
 });
 
@@ -308,7 +310,10 @@ describe("relearning", () => {
   it("brings an Again'd card back later in the same session", () => {
     // The point of the whole feature: you must not finish a sitting having
     // failed a word and never once recalled it.
-    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    const deck = Array.from({ length: 12 }, (_, i) => ({
+      ...single,
+      lemma: `w${i}`,
+    }));
     let s = flip(startSession(deck));
     expect(remaining(s)).toBe(12);
 
@@ -368,7 +373,10 @@ describe("relearning", () => {
   it("undo removes the repeat the rating created", () => {
     // "As if it never happened" has to include the queue once a rating can
     // change the running order.
-    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    const deck = Array.from({ length: 12 }, (_, i) => ({
+      ...single,
+      lemma: `w${i}`,
+    }));
     let s = flip(startSession(deck));
     const before = s.queue.length;
 
@@ -386,14 +394,20 @@ describe("relearning", () => {
     let s = flip(startSession([single]));
     const n = s.queue.length;
     for (const grade of [2, 3, 4]) {
-      expect(rate(flip(startSession([single])), grade).state.queue.length).toBe(n);
+      expect(rate(flip(startSession([single])), grade).state.queue.length).toBe(
+        n,
+      );
     }
   });
 });
 
 // Existing fixtures deliberately carry no context, so the legacy path stays
 // covered; these add the rotation on top rather than editing them.
-const ctx = (surface: string, source?: string) => ({ surface, source, atMs: 1 });
+const ctx = (surface: string, source?: string) => ({
+  surface,
+  source,
+  atMs: 1,
+});
 
 const withContexts: ReviewCard = {
   ...single,
@@ -408,7 +422,10 @@ describe("viewOrdinal", () => {
   it("counts how many times this card has already been seen", () => {
     // The rotation index. Derived from the queue rather than stored, so undo
     // — which restores queue and pos wholesale — inverts it for free.
-    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    const deck = Array.from({ length: 12 }, (_, i) => ({
+      ...single,
+      lemma: `w${i}`,
+    }));
     let s = flip(startSession(deck));
     expect(viewOrdinal(s)).toBe(0);
 
@@ -428,7 +445,10 @@ describe("viewOrdinal", () => {
   });
 
   it("goes back down when the rating is undone", () => {
-    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    const deck = Array.from({ length: 12 }, (_, i) => ({
+      ...single,
+      lemma: `w${i}`,
+    }));
     let s = flip(startSession(deck));
     s = rate(s, 1).state;
     while (currentCard(s)?.lemma !== "w0") s = rate(flip(s), 3).state;
@@ -444,20 +464,30 @@ describe("viewOrdinal", () => {
 describe("contextsOf", () => {
   it("falls back to a lone legacy context", () => {
     // A cloud built against the older contract sends only `context`.
-    const legacy: ReviewCard = { ...single, context: ctx("nube", "episode:E1:line:1") };
+    const legacy: ReviewCard = {
+      ...single,
+      context: ctx("nube", "episode:E1:line:1"),
+    };
     expect(contextsOf(legacy)).toEqual([ctx("nube", "episode:E1:line:1")]);
     expect(contextsOf(single)).toEqual([]);
     expect(contextsOf(null)).toEqual([]);
   });
 
   it("prefers the full rotation when both are present", () => {
-    const both: ReviewCard = { ...withContexts, context: withContexts.contexts![0] };
+    const both: ReviewCard = {
+      ...withContexts,
+      context: withContexts.contexts![0],
+    };
     expect(contextsOf(both)).toHaveLength(3);
   });
 });
 
 describe("contextForView", () => {
-  const resolved = new Set(["episode:E1:line:1", "episode:E1:line:2", "episode:E1:line:3"]);
+  const resolved = new Set([
+    "episode:E1:line:1",
+    "episode:E1:line:2",
+    "episode:E1:line:3",
+  ]);
 
   it("rotates to a different form on the second view", () => {
     // The whole feature: rating Again and meeting the card again must not
@@ -479,7 +509,10 @@ describe("contextForView", () => {
     // otherwise view 2 silently shows a form with no sentence under it.
     const mixed: ReviewCard = {
       ...single,
-      contexts: [ctx("nube", "ambient:Spotify"), ctx("nubes", "episode:E1:line:2")],
+      contexts: [
+        ctx("nube", "ambient:Spotify"),
+        ctx("nubes", "episode:E1:line:2"),
+      ],
     };
     expect(contextForView(mixed, 0, resolved)?.surface).toBe("nubes");
     expect(contextForView(mixed, 1, resolved)?.surface).toBe("nubes");
@@ -489,7 +522,10 @@ describe("contextForView", () => {
     // No sentence to show, but the FORM is worth varying on its own.
     const none: ReviewCard = {
       ...single,
-      contexts: [ctx("nube", "ambient:Spotify"), ctx("nubes", "ambient:Podcasts")],
+      contexts: [
+        ctx("nube", "ambient:Spotify"),
+        ctx("nubes", "ambient:Podcasts"),
+      ],
     };
     expect(contextForView(none, 0, new Set())?.surface).toBe("nube");
     expect(contextForView(none, 1, new Set())?.surface).toBe("nubes");
@@ -509,7 +545,10 @@ describe("contextForView", () => {
     // quietly: nothing else in the codebase would fail.
     const card: ReviewCard = {
       ...single,
-      contexts: [ctx("nube", "ambient:Spotify"), ctx("nubes", "episode:E1:line:2")],
+      contexts: [
+        ctx("nube", "ambient:Spotify"),
+        ctx("nubes", "episode:E1:line:2"),
+      ],
     };
     const full = contextForView(card, 0, resolved);
     const shrunk = contextForView(card, 0, new Set<string>());
@@ -524,7 +563,10 @@ describe("contextForView", () => {
   });
 
   it("honours a legacy single context at every view", () => {
-    const legacy: ReviewCard = { ...single, context: ctx("nube", "episode:E1:line:1") };
+    const legacy: ReviewCard = {
+      ...single,
+      context: ctx("nube", "episode:E1:line:1"),
+    };
     expect(contextForView(legacy, 0, resolved)?.surface).toBe("nube");
     expect(contextForView(legacy, 4, resolved)?.surface).toBe("nube");
   });

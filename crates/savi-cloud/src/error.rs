@@ -33,12 +33,21 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self { status, message: message.into(), component: None, code: None }
+        Self {
+            status,
+            message: message.into(),
+            component: None,
+            code: None,
+        }
     }
 
     /// Name the component and the code. The pair a client shows, and the pair
     /// to search the codebase for.
-    pub fn at(mut self, component: impl Into<String>, code: impl Into<String>) -> Self {
+    pub fn at(
+        mut self,
+        component: impl Into<String>,
+        code: impl Into<String>,
+    ) -> Self {
         self.component = Some(component.into());
         self.code = Some(code.into());
         self
@@ -94,7 +103,9 @@ impl ApiError {
     /// does not bury the real failures.
     pub fn severity(&self) -> Severity {
         if self.status.is_server_error() {
-            if self.status == StatusCode::BAD_GATEWAY || self.status == StatusCode::SERVICE_UNAVAILABLE {
+            if self.status == StatusCode::BAD_GATEWAY
+                || self.status == StatusCode::SERVICE_UNAVAILABLE
+            {
                 Severity::Warning
             } else {
                 Severity::Error
@@ -155,10 +166,19 @@ mod tests {
         // and still produce a usable code, derived from the status. An error
         // without a code would be one the UI cannot name.
         assert_eq!(ApiError::bad_request("x").code_or_default(), "bad_request");
-        assert_eq!(ApiError::unauthorized("x").code_or_default(), "unauthorized");
+        assert_eq!(
+            ApiError::unauthorized("x").code_or_default(),
+            "unauthorized"
+        );
         assert_eq!(ApiError::internal("x").code_or_default(), "internal");
-        assert_eq!(ApiError::not_implemented("x").code_or_default(), "not_configured");
-        assert_eq!(ApiError::bad_gateway("x").code_or_default(), "upstream_failed");
+        assert_eq!(
+            ApiError::not_implemented("x").code_or_default(),
+            "not_configured"
+        );
+        assert_eq!(
+            ApiError::bad_gateway("x").code_or_default(),
+            "upstream_failed"
+        );
         assert_eq!(
             ApiError::new(StatusCode::NOT_FOUND, "x").code_or_default(),
             "not_found"
@@ -167,7 +187,8 @@ mod tests {
 
     #[test]
     fn an_explicit_component_and_code_reach_the_body() {
-        let e = ApiError::bad_gateway("no model available").at("cloud.ai", "ai_chain_failed");
+        let e = ApiError::bad_gateway("no model available")
+            .at("cloud.ai", "ai_chain_failed");
         let body = e.body();
         assert_eq!(body["error"], "no model available");
         assert_eq!(body["component"], "cloud.ai");
@@ -187,7 +208,8 @@ mod tests {
     fn the_log_line_names_the_component_the_code_and_the_message() {
         // The cloud's own stderr MAY carry detail — it is our log, not a third
         // party's. That is the whole difference from the analytics pipe.
-        let e = ApiError::bad_gateway("anthropic: 529 overloaded").at("cloud.ai", "ai_chain_failed");
+        let e = ApiError::bad_gateway("anthropic: 529 overloaded")
+            .at("cloud.ai", "ai_chain_failed");
         let line = e.log_message();
         assert!(line.contains("cloud.ai/ai_chain_failed"), "{line}");
         assert!(line.contains("529 overloaded"), "{line}");
@@ -198,8 +220,17 @@ mod tests {
     fn a_client_mistake_is_not_logged_as_our_failure() {
         // 4xx is the caller's problem and would otherwise drown the real
         // errors in Cloud Logging.
-        assert_eq!(ApiError::bad_request("x").severity(), crate::logging::Severity::Info);
-        assert_eq!(ApiError::internal("x").severity(), crate::logging::Severity::Error);
-        assert_eq!(ApiError::bad_gateway("x").severity(), crate::logging::Severity::Warning);
+        assert_eq!(
+            ApiError::bad_request("x").severity(),
+            crate::logging::Severity::Info
+        );
+        assert_eq!(
+            ApiError::internal("x").severity(),
+            crate::logging::Severity::Error
+        );
+        assert_eq!(
+            ApiError::bad_gateway("x").severity(),
+            crate::logging::Severity::Warning
+        );
     }
 }

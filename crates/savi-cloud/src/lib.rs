@@ -26,19 +26,19 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod routes;
+pub mod scene_coach;
 pub mod shows;
 pub mod store;
 pub mod stt;
 pub mod supersense;
+mod target_dictionary;
+pub mod targets;
 /// SV-23: fitting the review depth weights to observed review outcomes.
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
-pub mod targets;
-pub mod watch_review;
-pub mod scene_coach;
-pub mod watch_selection;
 pub mod watch_discovery;
-mod target_dictionary;
+pub mod watch_review;
+pub mod watch_selection;
 
 use std::sync::Arc;
 
@@ -62,7 +62,8 @@ pub struct AppState {
     /// because the expensive half of that endpoint is NOT the fold — it is the
     /// gains row, which asks about PAST cutoffs. See `read_cache`.
     pub distribution_cache: read_cache::ReadCache<routes::DistributionResponse>,
-    /// Bounded, instance-local single-flight locks for target profile and pick generation.
+    /// Bounded, instance-local single-flight locks for target profile and pick
+    /// generation.
     pub target_locks: targets::TargetLocks,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
@@ -109,51 +110,84 @@ impl AppState {
     /// their bodies — a correct uncached implementation returns identical
     /// bodies — so the guarantee has to be observed at the cache.
     pub fn distribution_builds(&self, user: &str, lang: &str) -> u64 {
-        self.distribution_cache.builds_with_prefix(&routes::distribution_key_prefix(user, lang))
+        self.distribution_cache
+            .builds_with_prefix(&routes::distribution_key_prefix(user, lang))
     }
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        // Liveness — the one UNauthenticated /v2 route. Under /v2 so it's reached
-        // through the same-origin Firebase `/v2/**` proxy (and matches the
-        // daemon's `/v2/health`).
+        // Liveness — the one UNauthenticated /v2 route. Under /v2 so it's
+        // reached through the same-origin Firebase `/v2/**` proxy (and matches
+        // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
-        .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
-        .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
+        .route(
+            "/v2/watch-review",
+            get(watch_review::list).post(watch_review::save),
+        )
+        .route(
+            "/v2/watch-review/discover",
+            get(watch_discovery::status).post(watch_discovery::discover),
+        )
         .route("/v2/watch-review/scene", post(scene_coach::coach))
-        .route("/v2/watch-review/knowledge", get(watch_selection::get_knowledge_status).put(watch_selection::put_knowledge))
+        .route(
+            "/v2/watch-review/knowledge",
+            get(watch_selection::get_knowledge_status)
+                .put(watch_selection::put_knowledge),
+        )
         .route("/v2/watch-review/{id}", put(watch_review::rate))
-        .route("/v2/watch-review/{id}/targets", post(watch_review::add_targets))
-        .route("/v2/watch-review/{id}/screenshot", get(watch_review::screenshot))
-        .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
+        .route(
+            "/v2/watch-review/{id}/targets",
+            post(watch_review::add_targets),
+        )
+        .route(
+            "/v2/watch-review/{id}/screenshot",
+            get(watch_review::screenshot),
+        )
+        .route(
+            "/v2/episodes/{tmdb}/{season}/{episode}/targets",
+            get(targets::get_episode_targets),
+        )
         .route("/v2/targets/check", post(targets::check_targets))
-        .route("/v2/shows/{tmdb}/season/{season}/targets", get(targets::get_season_targets))
+        .route(
+            "/v2/shows/{tmdb}/season/{season}/targets",
+            get(targets::get_season_targets),
+        )
         .route("/v2/info", get(routes::info))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))
         // Playback exposure for Drive-sourced episodes (web/phone have no
         // daemon to tokenize the line) — the cloud tokenizes + ingests.
         .route("/v2/events/heard", post(routes::post_heard))
-        // Read/write contract (Level-2): the cloud is the sole source of truth +
-        // Level-2 engine; web AND desktop read words from here. More endpoints
-        // (synthesis, word detail, stats) follow the same shape.
+        // Read/write contract (Level-2): the cloud is the sole source of truth
+        // + Level-2 engine; web AND desktop read words from here. More
+        // endpoints (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
         // Fold this user+language's projection now, so the first gloss of a
-        // video doesn't pay ~20s for it. See docs/cloud-api/post-words-lang-warm.md.
+        // video doesn't pay ~20s for it. See
+        // docs/cloud-api/post-words-lang-warm.md.
         .route("/v2/words/{lang}/warm", post(routes::post_words_warm))
         // Lexical coverage by frequency band (SV-22). Separate from /report,
         // which is a hot path on every gloss decision.
-        .route("/v2/words/{lang}/distribution", get(routes::get_words_distribution))
+        .route(
+            "/v2/words/{lang}/distribution",
+            get(routes::get_words_distribution),
+        )
         .route("/v2/words/mark-known", post(routes::post_mark_known))
         // SV-20 reviewer: urgency-ranked sessions, the SV-22 overview
         // histogram, and the per-lemma proficiency map that drives the
         // extension's glossing decision. Ratings flow through POST /v2/events
         // (the `reviews` stream) — no dedicated write route.
         .route("/v2/review/{lang}/session", get(routes::get_review_session))
-        .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
-        .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
+        .route(
+            "/v2/review/{lang}/overview",
+            get(routes::get_review_overview),
+        )
+        .route(
+            "/v2/words/{lang}/proficiency",
+            get(routes::get_words_proficiency),
+        )
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
         // The per-line glossing decision (SV-40): lemmatize server-side, then
         // decide + translate in one round trip. Replaces the extension's
@@ -168,7 +202,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // a poster is a fact about the show, not about a user.
         .route("/v2/posters", get(routes::get_posters))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
-        // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
+        // append-only event model. Roams UI prefs (e.g. audioSync) across
+        // devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
         // Per-episode re-listen resume points (LWW, like settings) — so the
@@ -180,7 +215,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // The user's own third-party API keys (SV-30): OpenSubtitles today.
         // Their credentials, roamed to their own clients — see keys.rs for
         // why GET returns the raw key and why this is not constraint #4.
-        .route("/v2/api-keys", get(keys::get_api_keys).post(keys::post_api_key))
+        .route(
+            "/v2/api-keys",
+            get(keys::get_api_keys).post(keys::post_api_key),
+        )
         .route("/v2/api-keys/{id}", delete(keys::delete_api_key))
         // Media selector (SV-30, widened to films SV-48): TMDB metadata for
         // the picker, then the client-driven staging pipeline — one
@@ -188,18 +226,25 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // files), payloads held by the client and posted to
         // /v2/media/simulate. Nothing cached server-side (subtitle text).
         .route("/v2/media/search", get(shows::get_media_search))
-        .route("/v2/media/tv/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
+        .route(
+            "/v2/media/tv/{tmdb_id}/season/{season_number}",
+            get(shows::get_show_season),
+        )
         .route("/v2/media/movie/{tmdb_id}", get(shows::get_media_movie))
         .route("/v2/media/subtitles", post(shows::post_media_subtitles))
         .route(
             "/v2/media/parse-subtitles",
-            post(shows::post_parse_subtitles)
-                .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
+            post(shows::post_parse_subtitles).layer(
+                axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT),
+            ),
         )
         .route(
             "/v2/media/simulate",
-            post(shows::post_simulate)
-                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+            post(shows::post_simulate).layer(
+                axum::extract::DefaultBodyLimit::max(
+                    shows::SIMULATE_BODY_LIMIT,
+                ),
+            ),
         )
         .route("/v2/media/simulations", get(shows::get_simulations))
         .route(
@@ -219,17 +264,27 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // docs/superpowers/specs/2026-08-29-media-simulation-design.md's
         // Risks section).
         .route("/v2/shows/search", get(shows::get_shows_search))
-        .route("/v2/shows/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
-        .route("/v2/shows/episode-subtitles", post(shows::post_episode_subtitles))
+        .route(
+            "/v2/shows/{tmdb_id}/season/{season_number}",
+            get(shows::get_show_season),
+        )
+        .route(
+            "/v2/shows/episode-subtitles",
+            post(shows::post_episode_subtitles),
+        )
         .route(
             "/v2/shows/parse-subtitles",
-            post(shows::post_parse_subtitles)
-                .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
+            post(shows::post_parse_subtitles).layer(
+                axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT),
+            ),
         )
         .route(
             "/v2/shows/simulate",
-            post(shows::post_simulate)
-                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+            post(shows::post_simulate).layer(
+                axum::extract::DefaultBodyLimit::max(
+                    shows::SIMULATE_BODY_LIMIT,
+                ),
+            ),
         )
         .route("/v2/shows/simulations", get(shows::get_simulations))
         .route(
@@ -248,7 +303,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/ai/transcribe", post(stt::transcribe))
         // Saved scenes (SV-10): metadata in Postgres, transcript in object
         // storage. See chat.rs for why the two are split.
-        .route("/v2/chat/sessions", post(chat::post_session).get(chat::get_sessions))
+        .route(
+            "/v2/chat/sessions",
+            post(chat::post_session).get(chat::get_sessions),
+        )
         .route("/v2/chat/sessions/{id}/turns", post(chat::post_turn))
         .route(
             "/v2/chat/sessions/{id}",
@@ -266,9 +324,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .layer(cors_layer())
         // Outermost: EVERY response — success, error, CORS preflight — leaves
         // with `Cache-Control: no-store` (see `stamp_no_store`).
-        .layer(axum::middleware::map_response(|r: axum::response::Response| async {
-            stamp_no_store(r)
-        }))
+        .layer(axum::middleware::map_response(
+            |r: axum::response::Response| async { stamp_no_store(r) },
+        ))
         .with_state(state)
 }
 
@@ -277,7 +335,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 /// (keyed per encoding/origin variant) — during one bad deploy window it
 /// cached transient 404s and kept serving them to browsers after the fix.
 /// API responses are per-user and never cacheable; say so on every response.
-fn stamp_no_store(mut response: axum::response::Response) -> axum::response::Response {
+fn stamp_no_store(
+    mut response: axum::response::Response,
+) -> axum::response::Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -313,8 +373,8 @@ fn is_allowed_web_origin(origin: &str) -> bool {
 }
 
 /// Scoped CORS for our own web frontends. Deliberately WITHOUT
-/// `allow_credentials`: auth is a Bearer header token, not a cookie, so there is
-/// no ambient credential to ride — a stray allowed origin can at worst read
+/// `allow_credentials`: auth is a Bearer header token, not a cookie, so there
+/// is no ambient credential to ride — a stray allowed origin can at worst read
 /// unauthenticated responses, never act as a signed-in user. Enabling
 /// credentials alongside any origin broadening would turn this into an
 /// account-takeover vector; revisit ONLY if auth ever moves to cookies.
@@ -333,8 +393,13 @@ mod no_store_tests {
 
     #[test]
     fn every_response_is_stamped_no_store() {
-        let response = stamp_no_store(axum::response::Response::new(axum::body::Body::empty()));
-        assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        let response = stamp_no_store(axum::response::Response::new(
+            axum::body::Body::empty(),
+        ));
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
     }
 }
 
@@ -345,8 +410,12 @@ mod cors_tests {
     #[test]
     fn allows_our_live_and_preview_firebase_origins() {
         assert!(is_allowed_web_origin("https://savi-languages-prod.web.app"));
-        assert!(is_allowed_web_origin("https://savi-languages-prod.firebaseapp.com"));
-        assert!(is_allowed_web_origin("https://savi-languages-prod--pr5-ab12cd.web.app"));
+        assert!(is_allowed_web_origin(
+            "https://savi-languages-prod.firebaseapp.com"
+        ));
+        assert!(is_allowed_web_origin(
+            "https://savi-languages-prod--pr5-ab12cd.web.app"
+        ));
         assert!(is_allowed_web_origin(
             "https://savi-languages-prod--pr5-ab12cd.firebaseapp.com"
         ));
@@ -355,17 +424,27 @@ mod cors_tests {
     #[test]
     fn rejects_lookalikes_non_https_and_injection() {
         // lookalike parent domain
-        assert!(!is_allowed_web_origin("https://savi-languages-prod.evil.com"));
+        assert!(!is_allowed_web_origin(
+            "https://savi-languages-prod.evil.com"
+        ));
         // some other project's firebase site
         assert!(!is_allowed_web_origin("https://evil.web.app"));
         // sub-subdomain injected past the suffix (channel must be one label)
-        assert!(!is_allowed_web_origin("https://savi-languages-prod--x.evil.web.app"));
+        assert!(!is_allowed_web_origin(
+            "https://savi-languages-prod--x.evil.web.app"
+        ));
         // http, not https
         assert!(!is_allowed_web_origin("http://savi-languages-prod.web.app"));
         // prefix must be exact — no extra chars before the dot or the `--`
-        assert!(!is_allowed_web_origin("https://notsavi-languages-prod.web.app"));
-        assert!(!is_allowed_web_origin("https://savi-languages-prod-evil.web.app"));
+        assert!(!is_allowed_web_origin(
+            "https://notsavi-languages-prod.web.app"
+        ));
+        assert!(!is_allowed_web_origin(
+            "https://savi-languages-prod-evil.web.app"
+        ));
         // empty channel
-        assert!(!is_allowed_web_origin("https://savi-languages-prod--.web.app"));
+        assert!(!is_allowed_web_origin(
+            "https://savi-languages-prod--.web.app"
+        ));
     }
 }

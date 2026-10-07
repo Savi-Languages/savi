@@ -260,13 +260,18 @@ fn highlighted_html_targets(raw: &str) -> Vec<String> {
             if !tag.starts_with('>')
                 && !tag.chars().next().is_some_and(char::is_whitespace)
             {
-                let next = tag.char_indices().nth(1).map_or(tag.len(), |(index, _)| index);
+                let next = tag
+                    .char_indices()
+                    .nth(1)
+                    .map_or(tag.len(), |(index, _)| index);
                 rest = &tag[next..];
                 continue;
             }
             let Some(tag_end) = tag.find('>') else { break };
             let after = &tag[tag_end + 1..];
-            let Some(end) = after.to_ascii_lowercase().find(close) else { break };
+            let Some(end) = after.to_ascii_lowercase().find(close) else {
+                break;
+            };
             let target = clean_field(&after[..end]);
             if !target.is_empty() {
                 targets.push(target);
@@ -282,7 +287,9 @@ fn cloze_targets(raw: &str) -> Vec<String> {
     let mut rest = raw;
     while let Some(start) = rest.find("{{c") {
         let candidate = &rest[start + 3..];
-        let Some(marker) = candidate.find("::") else { break };
+        let Some(marker) = candidate.find("::") else {
+            break;
+        };
         if !candidate[..marker].chars().all(|c| c.is_ascii_digit()) {
             rest = candidate;
             continue;
@@ -304,7 +311,13 @@ fn field_candidates(
     reportable: &impl Fn(&str) -> Vec<String>,
 ) -> Vec<(String, String)> {
     const PREFERRED: [&str; 8] = [
-        "expression", "word", "vocabulary", "target word", "headword", "front", "sentence",
+        "expression",
+        "word",
+        "vocabulary",
+        "target word",
+        "headword",
+        "front",
+        "sentence",
         "text",
     ];
     for name in PREFERRED {
@@ -318,7 +331,9 @@ fn field_candidates(
         };
         let mut highlighted = highlighted_html_targets(raw);
         highlighted.extend(cloze_targets(raw));
-        highlighted.retain(|text| text.chars().count() <= 500 && !reportable(text).is_empty());
+        highlighted.retain(|text| {
+            text.chars().count() <= 500 && !reportable(text).is_empty()
+        });
         highlighted.sort();
         highlighted.dedup();
         if !highlighted.is_empty() {
@@ -328,10 +343,17 @@ fn field_candidates(
                 .collect();
         }
         let whole = clean_field(raw);
-        if !whole.is_empty() && whole.chars().count() <= 500 && !reportable(&whole).is_empty() {
+        if !whole.is_empty()
+            && whole.chars().count() <= 500
+            && !reportable(&whole).is_empty()
+        {
             let method = if matches!(
                 name,
-                "expression" | "word" | "vocabulary" | "target word" | "headword"
+                "expression"
+                    | "word"
+                    | "vocabulary"
+                    | "target word"
+                    | "headword"
             ) {
                 "explicit expression"
             } else {
@@ -355,11 +377,16 @@ pub fn build_knowledge_snapshot(
 ) -> KnowledgeSnapshot {
     const MAX_ENTRIES: usize = 10_000;
     const MAX_SERIALIZED_ENTRY_BYTES: usize = 1_400_000;
-    let by_id: HashMap<i64, &CardInfo> = cards.iter().map(|card| (card.card_id, card)).collect();
+    let by_id: HashMap<i64, &CardInfo> =
+        cards.iter().map(|card| (card.card_id, card)).collect();
     let mut by_text: HashMap<String, KnowledgeEntry> = HashMap::new();
 
     for note in notes {
-        let note_cards: Vec<_> = note.cards.iter().filter_map(|id| by_id.get(id).copied()).collect();
+        let note_cards: Vec<_> = note
+            .cards
+            .iter()
+            .filter_map(|id| by_id.get(id).copied())
+            .collect();
         if note_cards.is_empty() {
             continue;
         }
@@ -368,12 +395,14 @@ pub fn build_knowledge_snapshot(
             .copied()
             .filter(|card| card.queue != QUEUE_SUSPENDED)
             .collect();
-        let source = if active.is_empty() { &note_cards } else { &active };
-        let Some(best) = source
-            .iter()
-            .copied()
-            .max_by_key(|card| (card.reps > 0 && card.interval > 0, card.interval.max(0)))
-        else {
+        let source = if active.is_empty() {
+            &note_cards
+        } else {
+            &active
+        };
+        let Some(best) = source.iter().copied().max_by_key(|card| {
+            (card.reps > 0 && card.interval > 0, card.interval.max(0))
+        }) else {
             continue;
         };
 
@@ -405,7 +434,8 @@ pub fn build_knowledge_snapshot(
     let mut serialized_bytes = 0usize;
     let mut entries = Vec::new();
     for entry in candidates {
-        let entry_bytes = serde_json::to_vec(&entry).map_or(0, |json| json.len() + 1);
+        let entry_bytes =
+            serde_json::to_vec(&entry).map_or(0, |json| json.len() + 1);
         if entries.len() == MAX_ENTRIES
             || serialized_bytes + entry_bytes > MAX_SERIALIZED_ENTRY_BYTES
         {
@@ -415,7 +445,12 @@ pub fn build_knowledge_snapshot(
         entries.push(entry);
     }
     let truncated = entries.len() < candidate_count;
-    KnowledgeSnapshot { lang: lang.into(), observed_at_ms, entries, truncated }
+    KnowledgeSnapshot {
+        lang: lang.into(),
+        observed_at_ms,
+        entries,
+        truncated,
+    }
 }
 
 /// Decode the entities Anki fields actually contain. `&amp;` goes LAST so
@@ -495,12 +530,16 @@ pub fn looks_like_sentence(cleaned: &str) -> bool {
 /// carry no maturity. Negative (learning-step seconds) intervals clamp to 0.
 /// Cards referenced by the note but absent from `cards` are ignored.
 pub fn note_interval_days(note: &NoteInfo, cards: &[CardInfo]) -> i64 {
-    let by_id: HashMap<i64, &CardInfo> = cards.iter().map(|c| (c.card_id, c)).collect();
+    let by_id: HashMap<i64, &CardInfo> =
+        cards.iter().map(|c| (c.card_id, c)).collect();
     note_interval_days_indexed(note, &by_id)
 }
 
 /// Map-based variant so [`build_seed_events`] indexes the cards once.
-fn note_interval_days_indexed(note: &NoteInfo, by_id: &HashMap<i64, &CardInfo>) -> i64 {
+fn note_interval_days_indexed(
+    note: &NoteInfo,
+    by_id: &HashMap<i64, &CardInfo>,
+) -> i64 {
     note.cards
         .iter()
         .filter_map(|id| by_id.get(id))
@@ -532,14 +571,21 @@ pub fn build_seed_events(
     cards: &[CardInfo],
     lemmatize: impl Fn(&str) -> Vec<String>,
 ) -> ImportOutcome {
-    let by_id: HashMap<i64, &CardInfo> = cards.iter().map(|c| (c.card_id, c)).collect();
+    let by_id: HashMap<i64, &CardInfo> =
+        cards.iter().map(|c| (c.card_id, c)).collect();
     let mut events: Vec<WordEvent> = Vec::new();
     // lemma → index into `events`, preserving first-seen order.
     let mut index_by_lemma: HashMap<String, usize> = HashMap::new();
-    let mut report = ImportReport { total_notes: notes.len(), ..ImportReport::default() };
+    let mut report = ImportReport {
+        total_notes: notes.len(),
+        ..ImportReport::default()
+    };
 
     for note in notes {
-        let raw = note.fields.get(&spec.word_field).map_or("", |f| f.value.as_str());
+        let raw = note
+            .fields
+            .get(&spec.word_field)
+            .map_or("", |f| f.value.as_str());
         let cleaned = clean_field(raw);
         if cleaned.is_empty() {
             report.skipped_empty += 1;
@@ -577,7 +623,9 @@ pub fn build_seed_events(
                 }
                 None => {
                     index_by_lemma.insert(lemma.clone(), events.len());
-                    events.push(WordEvent::anki_seed(&spec.lang, &lemma, interval, &spec.deck));
+                    events.push(WordEvent::anki_seed(
+                        &spec.lang, &lemma, interval, &spec.deck,
+                    ));
                 }
             }
         }
@@ -598,7 +646,10 @@ pub fn build_seed_events(
 ///
 /// NOTE: a FRESH import (re-running [`build_seed_events`]) emits new UUIDs
 /// by design and will insert again — that is the maturation path, not a bug.
-pub fn apply_seed(store: &EventStore, events: &[WordEvent]) -> rusqlite::Result<u64> {
+pub fn apply_seed(
+    store: &EventStore,
+    events: &[WordEvent],
+) -> rusqlite::Result<u64> {
     let mut inserted = 0u64;
     for ev in events {
         let before = store.count_word_events(&ev.lang, &ev.lemma)?;
@@ -778,7 +829,10 @@ mod tests {
             model_name: "JP Mining Note".into(),
             fields: HashMap::from([(
                 "Word".to_string(),
-                NoteField { value: word.into(), order: 0 },
+                NoteField {
+                    value: word.into(),
+                    order: 0,
+                },
             )]),
             tags: Vec::new(),
             cards,
@@ -786,7 +840,13 @@ mod tests {
     }
 
     fn card(card_id: i64, note: i64, interval: i64, queue: i64) -> CardInfo {
-        CardInfo { card_id, note, interval, queue, reps: 0 }
+        CardInfo {
+            card_id,
+            note,
+            interval,
+            queue,
+            reps: 0,
+        }
     }
 
     // ── Serde shapes ─────────────────────────────────────────────────────
@@ -832,12 +892,17 @@ mod tests {
         .unwrap()
         .into_result()
         .unwrap_err();
-        assert_eq!(err, AnkiConnectError::Api("deck was not found: Mining".into()));
+        assert_eq!(
+            err,
+            AnkiConnectError::Api("deck was not found: Mining".into())
+        );
 
-        let err = serde_json::from_str::<NotesInfoResponse>(r#"{"result": null, "error": null}"#)
-            .unwrap()
-            .into_result()
-            .unwrap_err();
+        let err = serde_json::from_str::<NotesInfoResponse>(
+            r#"{"result": null, "error": null}"#,
+        )
+        .unwrap()
+        .into_result()
+        .unwrap_err();
         assert_eq!(err, AnkiConnectError::MissingResult);
     }
 
@@ -845,10 +910,12 @@ mod tests {
     fn deleted_note_placeholder_parses_and_is_skipped_as_empty() {
         // AnkiConnect returns {} for notes deleted between findNotes and
         // notesInfo — they must degrade to a skip, not kill the import.
-        let notes = serde_json::from_str::<NotesInfoResponse>(r#"{"result": [{}], "error": null}"#)
-            .unwrap()
-            .into_result()
-            .unwrap();
+        let notes = serde_json::from_str::<NotesInfoResponse>(
+            r#"{"result": [{}], "error": null}"#,
+        )
+        .unwrap()
+        .into_result()
+        .unwrap();
         let outcome = build_seed_events(&ja_spec(), &notes, &[], identity);
         assert_eq!(outcome.events.len(), 0);
         assert_eq!(outcome.report.skipped_empty, 1);
@@ -931,8 +998,10 @@ mod tests {
     #[test]
     fn suspended_only_or_cardless_notes_aggregate_to_zero() {
         let n = note(1, "弊社", vec![10, 11]);
-        let cards =
-            [card(10, 1, 40, QUEUE_SUSPENDED), card(11, 1, 25, QUEUE_SUSPENDED)];
+        let cards = [
+            card(10, 1, 40, QUEUE_SUSPENDED),
+            card(11, 1, 25, QUEUE_SUSPENDED),
+        ];
         assert_eq!(note_interval_days(&n, &cards), 0);
 
         let cardless = note(2, "承認", Vec::new());
@@ -977,7 +1046,10 @@ mod tests {
                 model_name: "Basic".into(),
                 fields: HashMap::from([(
                     "Expression".to_string(),
-                    NoteField { value: "承認".into(), order: 0 },
+                    NoteField {
+                        value: "承認".into(),
+                        order: 0,
+                    },
                 )]),
                 tags: Vec::new(),
                 cards: vec![12],
@@ -1008,7 +1080,10 @@ mod tests {
         );
         assert_eq!(
             report.total_notes,
-            report.imported + report.skipped_empty + report.skipped_sentence + report.deduped
+            report.imported
+                + report.skipped_empty
+                + report.skipped_sentence
+                + report.deduped
         );
 
         assert_eq!(outcome.events.len(), 1);
@@ -1083,11 +1158,21 @@ mod tests {
         let word = "店を出た旦那様は仕事に行った。 (みせ を で た だんな さま は しごと に いっ た)";
         let notes = [note(1, word, vec![10])];
         let cards = [card(10, 1, 60, 2)]; // mature
-        // Fake analyzer: content lemmas of the cleaned, paren-stripped clause.
+                                          // Fake analyzer: content lemmas of
+                                          // the cleaned, paren-stripped clause.
         let lemmatize = |s: &str| {
-            assert!(!s.contains('('), "reading parens should be stripped, got {s:?}");
+            assert!(
+                !s.contains('('),
+                "reading parens should be stripped, got {s:?}"
+            );
             if s.contains('店') {
-                vec!["店".into(), "出る".into(), "旦那様".into(), "仕事".into(), "行く".into()]
+                vec![
+                    "店".into(),
+                    "出る".into(),
+                    "旦那様".into(),
+                    "仕事".into(),
+                    "行く".into(),
+                ]
             } else {
                 Vec::new()
             }
@@ -1101,12 +1186,16 @@ mod tests {
             seed_all_words: true,
         };
         let out = build_seed_events(&all, &notes, &cards, lemmatize);
-        let lemmas: Vec<&str> = out.events.iter().map(|e| e.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            out.events.iter().map(|e| e.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["店", "出る", "旦那様", "仕事", "行く"]);
         assert_eq!(out.report.imported, 5);
 
         // Strict mode skips the same card as a sentence (the old behavior).
-        let strict = ImportSpec { seed_all_words: false, ..all };
+        let strict = ImportSpec {
+            seed_all_words: false,
+            ..all
+        };
         let out2 = build_seed_events(&strict, &notes, &cards, lemmatize);
         assert_eq!(out2.events.len(), 0);
         assert_eq!(out2.report.skipped_sentence, 1);
@@ -1117,7 +1206,12 @@ mod tests {
     #[test]
     fn end_to_end_mature_seeds_known_young_and_suspended_seed_word_box() {
         let store = EventStore::open_in_memory().unwrap();
-        let outcome = build_seed_events(&ja_spec(), &parse_notes(), &parse_cards(), identity);
+        let outcome = build_seed_events(
+            &ja_spec(),
+            &parse_notes(),
+            &parse_cards(),
+            identity,
+        );
 
         assert_eq!(
             outcome.report,
@@ -1137,15 +1231,26 @@ mod tests {
         assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::Known));
         // Suspended-only note: intervals 40/25 are mature but every card is
         // suspended → aggregates to 0 → word box, per the design table.
-        assert_eq!(store.bucket_of("ja", "弊社").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "弊社").unwrap(),
+            Some(Bucket::WordBox)
+        );
         // Learning card with negative (seconds) interval → 0 → word box.
-        assert_eq!(store.bucket_of("ja", "取り締まり").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "取り締まり").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
     fn replaying_the_same_outcome_is_idempotent() {
         let store = EventStore::open_in_memory().unwrap();
-        let outcome = build_seed_events(&ja_spec(), &parse_notes(), &parse_cards(), identity);
+        let outcome = build_seed_events(
+            &ja_spec(),
+            &parse_notes(),
+            &parse_cards(),
+            identity,
+        );
 
         assert_eq!(apply_seed(&store, &outcome.events).unwrap(), 3);
         // Same events (same UUIDs) again — e.g. a retry after a crash.
@@ -1163,17 +1268,25 @@ mod tests {
 
         let first = build_seed_events(&ja_spec(), &notes, &cards, identity);
         apply_seed(&store, &first.events).unwrap();
-        assert_eq!(store.bucket_of("ja", "取り締まり").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "取り締まり").unwrap(),
+            Some(Bucket::WordBox)
+        );
 
         // A month later 取り締まり graduated: its card is now a mature review
         // card. Re-running the import builds FRESH events (new UUIDs)…
-        let c = cards.iter_mut().find(|c| c.card_id == 1714329600105).unwrap();
+        let c = cards
+            .iter_mut()
+            .find(|c| c.card_id == 1714329600105)
+            .unwrap();
         c.interval = MATURE_INTERVAL_DAYS + 9;
         c.queue = 2;
         let second = build_seed_events(&ja_spec(), &notes, &cards, identity);
 
-        let first_id = &first.events.iter().find(|e| e.lemma == "黙秘").unwrap().id;
-        let second_id = &second.events.iter().find(|e| e.lemma == "黙秘").unwrap().id;
+        let first_id =
+            &first.events.iter().find(|e| e.lemma == "黙秘").unwrap().id;
+        let second_id =
+            &second.events.iter().find(|e| e.lemma == "黙秘").unwrap().id;
         assert_ne!(first_id, second_id, "re-runs must emit fresh UUIDs");
 
         // …so all three rows insert as NEW evidence…
@@ -1181,10 +1294,16 @@ mod tests {
         assert_eq!(store.count_word_events("ja", "取り締まり").unwrap(), 2);
 
         // …and "latest explicit evidence wins" promotes the lemma.
-        assert_eq!(store.bucket_of("ja", "取り締まり").unwrap(), Some(Bucket::Known));
+        assert_eq!(
+            store.bucket_of("ja", "取り締まり").unwrap(),
+            Some(Bucket::Known)
+        );
         // Unchanged lemmas keep their buckets.
         assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::Known));
-        assert_eq!(store.bucket_of("ja", "弊社").unwrap(), Some(Bucket::WordBox));
+        assert_eq!(
+            store.bucket_of("ja", "弊社").unwrap(),
+            Some(Bucket::WordBox)
+        );
     }
 
     #[test]
@@ -1196,7 +1315,9 @@ mod tests {
                 (
                     "Sentence".into(),
                     NoteField {
-                        value: "彼は<b class=\"target\">黙秘を続ける</b>つもりだ。".into(),
+                        value:
+                            "彼は<b class=\"target\">黙秘を続ける</b>つもりだ。"
+                                .into(),
                         order: 0,
                     },
                 ),
@@ -1219,13 +1340,15 @@ mod tests {
             reps: 8,
         }];
 
-        let snapshot = build_knowledge_snapshot("ja", 1234, &notes, &cards, |text| {
-            if text.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c)) {
-                vec![text.to_string()]
-            } else {
-                vec![]
-            }
-        });
+        let snapshot =
+            build_knowledge_snapshot("ja", 1234, &notes, &cards, |text| {
+                if text.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c))
+                {
+                    vec![text.to_string()]
+                } else {
+                    vec![]
+                }
+            });
 
         assert_eq!(snapshot.observed_at_ms, 1234);
         assert_eq!(snapshot.entries.len(), 1);
@@ -1237,14 +1360,18 @@ mod tests {
     }
 
     #[test]
-    fn knowledge_snapshot_uses_prompt_fallback_and_deduplicates_strongest_card() {
+    fn knowledge_snapshot_uses_prompt_fallback_and_deduplicates_strongest_card()
+    {
         let notes = [
             NoteInfo {
                 note_id: 1,
                 model_name: "Basic".into(),
                 fields: HashMap::from([(
                     "Expression".into(),
-                    NoteField { value: "弊社".into(), order: 0 },
+                    NoteField {
+                        value: "弊社".into(),
+                        order: 0,
+                    },
                 )]),
                 tags: vec![],
                 cards: vec![10],
@@ -1254,20 +1381,39 @@ mod tests {
                 model_name: "Basic".into(),
                 fields: HashMap::from([(
                     "Front".into(),
-                    NoteField { value: "弊社".into(), order: 0 },
+                    NoteField {
+                        value: "弊社".into(),
+                        order: 0,
+                    },
                 )]),
                 tags: vec![],
                 cards: vec![11],
             },
         ];
         let cards = [
-            CardInfo { card_id: 10, note: 1, interval: 5, queue: -1, reps: 2 },
-            CardInfo { card_id: 11, note: 2, interval: 60, queue: 2, reps: 12 },
+            CardInfo {
+                card_id: 10,
+                note: 1,
+                interval: 5,
+                queue: -1,
+                reps: 2,
+            },
+            CardInfo {
+                card_id: 11,
+                note: 2,
+                interval: 60,
+                queue: 2,
+                reps: 12,
+            },
         ];
 
-        let snapshot = build_knowledge_snapshot("ja", 99, &notes, &cards, |text| {
-            (!text.is_empty()).then(|| text.to_string()).into_iter().collect()
-        });
+        let snapshot =
+            build_knowledge_snapshot("ja", 99, &notes, &cards, |text| {
+                (!text.is_empty())
+                    .then(|| text.to_string())
+                    .into_iter()
+                    .collect()
+            });
 
         assert_eq!(snapshot.entries.len(), 1);
         assert_eq!(snapshot.entries[0].text, "弊社");
@@ -1292,8 +1438,17 @@ mod tests {
             tags: vec![],
             cards: vec![10],
         }];
-        let cards = [CardInfo { card_id: 10, note: 1, interval: 3, queue: 2, reps: 1 }];
-        let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |_| vec!["x".into()]);
+        let cards = [CardInfo {
+            card_id: 10,
+            note: 1,
+            interval: 3,
+            queue: 2,
+            reps: 1,
+        }];
+        let snapshot =
+            build_knowledge_snapshot("ja", 1, &notes, &cards, |_| {
+                vec!["x".into()]
+            });
         assert_eq!(snapshot.entries[0].text, "取り締まり");
         assert_eq!(snapshot.entries[0].method, "highlighted target");
     }
@@ -1304,39 +1459,70 @@ mod tests {
             note_id: 1,
             model_name: "Reversed".into(),
             fields: HashMap::from([
-                ("Expression".into(), NoteField { value: "our company".into(), order: 0 }),
-                ("Sentence".into(), NoteField { value: "弊社です。".into(), order: 1 }),
+                (
+                    "Expression".into(),
+                    NoteField {
+                        value: "our company".into(),
+                        order: 0,
+                    },
+                ),
+                (
+                    "Sentence".into(),
+                    NoteField {
+                        value: "弊社です。".into(),
+                        order: 1,
+                    },
+                ),
             ]),
             tags: vec![],
             cards: vec![10],
         }];
-        let cards = [CardInfo { card_id: 10, note: 1, interval: 8, queue: 2, reps: 2 }];
-        let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |text| {
-            text.chars()
-                .any(|c| ('\u{3040}'..='\u{9fff}').contains(&c))
-                .then(|| text.to_string())
-                .into_iter()
-                .collect()
-        });
+        let cards = [CardInfo {
+            card_id: 10,
+            note: 1,
+            interval: 8,
+            queue: 2,
+            reps: 2,
+        }];
+        let snapshot =
+            build_knowledge_snapshot("ja", 1, &notes, &cards, |text| {
+                text.chars()
+                    .any(|c| ('\u{3040}'..='\u{9fff}').contains(&c))
+                    .then(|| text.to_string())
+                    .into_iter()
+                    .collect()
+            });
         assert_eq!(snapshot.entries[0].text, "弊社です。");
         assert_eq!(snapshot.entries[0].method, "whole card prompt");
     }
 
     #[test]
     fn malformed_b_tag_never_panics_the_collection_snapshot() {
-        for malformed in ["<bあいう", "<b", "<body>本文</body>", "<br>本文"] {
+        for malformed in ["<bあいう", "<b", "<body>本文</body>", "<br>本文"]
+        {
             let note = NoteInfo {
                 note_id: 1,
                 model_name: "Malformed".into(),
                 fields: HashMap::from([(
                     "Expression".into(),
-                    NoteField { value: malformed.into(), order: 0 },
+                    NoteField {
+                        value: malformed.into(),
+                        order: 0,
+                    },
                 )]),
                 tags: vec![],
                 cards: vec![10],
             };
-            let cards = [CardInfo { card_id: 10, note: 1, interval: 1, queue: 2, reps: 1 }];
-            let _ = build_knowledge_snapshot("ja", 1, &[note], &cards, |_| vec!["x".into()]);
+            let cards = [CardInfo {
+                card_id: 10,
+                note: 1,
+                interval: 1,
+                queue: 2,
+                reps: 1,
+            }];
+            let _ = build_knowledge_snapshot("ja", 1, &[note], &cards, |_| {
+                vec!["x".into()]
+            });
         }
     }
 
@@ -1344,8 +1530,17 @@ mod tests {
     fn reviewed_card_in_relearning_or_buried_still_counts_as_reviewed() {
         for queue in [1, -2, -3] {
             let notes = [note(1, "黙秘", vec![10])];
-            let cards = [CardInfo { card_id: 10, note: 1, interval: 60, queue, reps: 8 }];
-            let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |_| vec!["x".into()]);
+            let cards = [CardInfo {
+                card_id: 10,
+                note: 1,
+                interval: 60,
+                queue,
+                reps: 8,
+            }];
+            let snapshot =
+                build_knowledge_snapshot("ja", 1, &notes, &cards, |_| {
+                    vec!["x".into()]
+                });
             assert!(snapshot.entries[0].reviewed, "queue {queue}");
             assert!(!snapshot.entries[0].suspended, "queue {queue}");
         }

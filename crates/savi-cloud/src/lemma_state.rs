@@ -26,7 +26,8 @@
 //! Hard constraint #3 and SV-26 both bind here: these rows are derived, never a
 //! source of truth. Drop the tables and nothing is lost but speed; if they ever
 //! disagree with the event log, the log wins. `projection_version` on the
-//! cursor is what enforces that after a code change — see [`PROJECTION_VERSION`].
+//! cursor is what enforces that after a code change — see
+//! [`PROJECTION_VERSION`].
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,9 +36,9 @@ use savi_core::vocab::LemmaAgg;
 use serde::{Deserialize, Serialize};
 
 /// Bump when ANY input to the fold changes meaning: the analyzer or its
-/// lemmatization table, `DepthWeights`, the FSRS weights, `MATURE_STABILITY_DAYS`,
-/// or the stopword list. Rows stamped with an older version are ignored and
-/// re-folded.
+/// lemmatization table, `DepthWeights`, the FSRS weights,
+/// `MATURE_STABILITY_DAYS`, or the stopword list. Rows stamped with an older
+/// version are ignored and re-folded.
 ///
 /// This is the price of materialising Level 2. Today a projection change
 /// re-derives for free — un-stopwording nine words (v0.16.0) fixed every
@@ -129,7 +130,8 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
         .map(|lemma| {
             let mut cards = HashMap::new();
             for direction in [Direction::Comprehension, Direction::Production] {
-                if let Some(c) = deck.cards.get(&(lemma.to_string(), direction)) {
+                if let Some(c) = deck.cards.get(&(lemma.to_string(), direction))
+                {
                     cards.insert(direction, c.clone());
                 }
             }
@@ -147,7 +149,11 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
                 cards,
                 surface_upper,
                 surface_total,
-                encountered_as: deck.encountered_as.get(lemma).cloned().unwrap_or_default(),
+                encountered_as: deck
+                    .encountered_as
+                    .get(lemma)
+                    .cloned()
+                    .unwrap_or_default(),
                 review_days,
                 agg: aggs.get(lemma).cloned().unwrap_or_default(),
                 maturity: deck.maturity_changed_at(lemma),
@@ -168,11 +174,14 @@ pub fn assemble(rows: Vec<LemmaRow>) -> (Deck, HashMap<String, LemmaAgg>) {
         // would make `is_probable_proper_noun` divide by a total that the fold
         // never recorded.
         if row.surface_total > 0 {
-            deck.surface_case
-                .insert(row.lemma.clone(), (row.surface_upper, row.surface_total));
+            deck.surface_case.insert(
+                row.lemma.clone(),
+                (row.surface_upper, row.surface_total),
+            );
         }
         if !row.encountered_as.is_empty() {
-            deck.encountered_as.insert(row.lemma.clone(), row.encountered_as);
+            deck.encountered_as
+                .insert(row.lemma.clone(), row.encountered_as);
         }
         for day in row.review_days {
             deck.review_day_words.insert((day, row.lemma.clone()));
@@ -196,14 +205,22 @@ pub fn assemble(rows: Vec<LemmaRow>) -> (Deck, HashMap<String, LemmaAgg>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use savi_core::encounter::{EncounterContext, LearningAction, TokenEncounter};
+    use savi_core::encounter::{
+        EncounterContext, LearningAction, TokenEncounter,
+    };
     use savi_core::review::{proficiency_map, DepthWeights, ReviewEvent};
 
     const T0: i64 = 1_753_189_200_000;
     const DAY: i64 = 86_400_000;
 
-    fn enc(surface: &str, ctx: EncounterContext, gloss: Option<&str>, at: i64) -> TokenEncounter {
-        let mut e = TokenEncounter::new("es", surface, Some("episode:1:line:2".into()));
+    fn enc(
+        surface: &str,
+        ctx: EncounterContext,
+        gloss: Option<&str>,
+        at: i64,
+    ) -> TokenEncounter {
+        let mut e =
+            TokenEncounter::new("es", surface, Some("episode:1:line:2".into()));
         e.encounter_context = ctx;
         e.gloss = gloss.map(str::to_string);
         e.occurred_at_ms = T0 + at;
@@ -215,20 +232,42 @@ mod tests {
             enc("saber", EncounterContext::Bare, None, DAY),
             enc("sabia", EncounterContext::Glossed, Some("to know"), 2 * DAY),
             enc("Nube", EncounterContext::Bare, None, 3 * DAY),
-            enc("nube", EncounterContext::HoverGlossed, Some("cloud"), 4 * DAY),
+            enc(
+                "nube",
+                EncounterContext::HoverGlossed,
+                Some("cloud"),
+                4 * DAY,
+            ),
         ];
         let reviews = vec![{
-            let mut r =
-                ReviewEvent::new("es", "nube", "cloud", Direction::Comprehension, 3);
+            let mut r = ReviewEvent::new(
+                "es",
+                "nube",
+                "cloud",
+                Direction::Comprehension,
+                3,
+            );
             r.occurred_at_ms = T0 + 5 * DAY;
             r
         }];
         let actions = vec![LearningAction::marked_known("es", "pañuelo")];
         let lemmatize = |e: &TokenEncounter| Some(e.surface.to_lowercase());
 
-        let deck = Deck::fold("es", &encounters, &reviews, DepthWeights::default(), lemmatize);
+        let deck = Deck::fold(
+            "es",
+            &encounters,
+            &reviews,
+            DepthWeights::default(),
+            lemmatize,
+        );
         let mut aggs = HashMap::new();
-        savi_core::vocab::aggregate_into(&mut aggs, "es", &encounters, &actions, lemmatize);
+        savi_core::vocab::aggregate_into(
+            &mut aggs,
+            "es",
+            &encounters,
+            &actions,
+            lemmatize,
+        );
         (deck, aggs)
     }
 
@@ -242,9 +281,15 @@ mod tests {
 
         let (restored, restored_aggs) = assemble(slice(&deck, &aggs));
 
-        assert_eq!(proficiency_map(&restored, now), proficiency_map(&deck, now));
         assert_eq!(
-            savi_core::review::known_lemmas(&restored, Direction::Comprehension),
+            proficiency_map(&restored, now),
+            proficiency_map(&deck, now)
+        );
+        assert_eq!(
+            savi_core::review::known_lemmas(
+                &restored,
+                Direction::Comprehension
+            ),
             savi_core::review::known_lemmas(&deck, Direction::Comprehension)
         );
         assert_eq!(restored.cards.len(), deck.cards.len());
@@ -253,8 +298,15 @@ mod tests {
         assert_eq!(restored.review_day_words, deck.review_day_words);
         assert_eq!(restored_aggs.len(), aggs.len());
         for (lemma, agg) in &aggs {
-            assert_eq!(restored_aggs[lemma].bucket(), agg.bucket(), "bucket for {lemma}");
-            assert_eq!(restored_aggs[lemma].exposures, agg.exposures, "exposures for {lemma}");
+            assert_eq!(
+                restored_aggs[lemma].bucket(),
+                agg.bucket(),
+                "bucket for {lemma}"
+            );
+            assert_eq!(
+                restored_aggs[lemma].exposures, agg.exposures,
+                "exposures for {lemma}"
+            );
         }
         assert_eq!(
             savi_core::review::bucket_standings(&restored, &restored_aggs),
@@ -299,14 +351,23 @@ mod tests {
         let reviews: Vec<ReviewEvent> = [20, 50, 100]
             .into_iter()
             .map(|d| {
-                let mut r = ReviewEvent::new("es", "gato", "cat", Direction::Comprehension, 4);
+                let mut r = ReviewEvent::new(
+                    "es",
+                    "gato",
+                    "cat",
+                    Direction::Comprehension,
+                    4,
+                );
                 r.occurred_at_ms = T0 + d * DAY_MS;
                 r
             })
             .collect();
-        let deck = Deck::fold("es", &[], &reviews, DepthWeights::default(), |_| None);
+        let deck =
+            Deck::fold("es", &[], &reviews, DepthWeights::default(), |_| None);
         let aggs: HashMap<String, LemmaAgg> = HashMap::new();
-        let edge = deck.maturity_changed_at("gato").expect("spaced reviews mature the word");
+        let edge = deck
+            .maturity_changed_at("gato")
+            .expect("spaced reviews mature the word");
         assert!(edge.0, "precondition: gato is mature");
 
         let (restored, _) = assemble(slice(&deck, &aggs));
@@ -320,7 +381,10 @@ mod tests {
     #[test]
     fn a_lemma_with_no_card_still_round_trips() {
         let (deck, aggs) = folded();
-        assert!(aggs.contains_key("pañuelo"), "fixture must cover the card-less case");
+        assert!(
+            aggs.contains_key("pañuelo"),
+            "fixture must cover the card-less case"
+        );
 
         let (_, restored_aggs) = assemble(slice(&deck, &aggs));
 
@@ -336,7 +400,10 @@ mod tests {
     fn review_days_survive_the_round_trip() {
         let (deck, aggs) = folded();
         let now = T0 + 6 * DAY;
-        assert!(!deck.review_day_words.is_empty(), "fixture must have a graded review");
+        assert!(
+            !deck.review_day_words.is_empty(),
+            "fixture must have a graded review"
+        );
 
         let (restored, _) = assemble(slice(&deck, &aggs));
 
@@ -357,6 +424,9 @@ mod tests {
         let rows: Vec<LemmaRow> = serde_json::from_str(&json).unwrap();
         let (restored, _) = assemble(rows);
 
-        assert_eq!(proficiency_map(&restored, now), proficiency_map(&deck, now));
+        assert_eq!(
+            proficiency_map(&restored, now),
+            proficiency_map(&deck, now)
+        );
     }
 }

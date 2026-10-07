@@ -16,12 +16,21 @@ import {
 const WALL0 = 1_753_189_200_000;
 
 function inputs(over: Partial<ClockInputs> = {}): ClockInputs {
-  return { playing: false, visible: true, focused: true, lastInteractionAt: 0, ...over };
+  return {
+    playing: false,
+    visible: true,
+    focused: true,
+    lastInteractionAt: 0,
+    ...over,
+  };
 }
 
 function clock(over: Partial<Parameters<typeof makeOpts>[0]> = {}) {
   const flushes: SessionFlush[] = [];
-  const c = new EngagementClock({ ...makeOpts(over), onFlush: (s) => flushes.push(s) });
+  const c = new EngagementClock({
+    ...makeOpts(over),
+    onFlush: (s) => flushes.push(s),
+  });
   return { c, flushes };
 }
 
@@ -61,15 +70,23 @@ function run(
 }
 
 describe("activeKind — the truth table IS the spec", () => {
-  const opts = { foregroundKind: "watch" as const, backgroundKind: "listen" as const, idleMs: 60_000 };
+  const opts = {
+    foregroundKind: "watch" as const,
+    backgroundKind: "listen" as const,
+    idleMs: 60_000,
+  };
 
   it("playing + attended → foreground", () => {
     expect(activeKind(inputs({ playing: true }), 0, opts)).toBe("watch");
   });
 
   it("playing + hidden or unfocused → background (audio still reaches them)", () => {
-    expect(activeKind(inputs({ playing: true, visible: false }), 0, opts)).toBe("listen");
-    expect(activeKind(inputs({ playing: true, focused: false }), 0, opts)).toBe("listen");
+    expect(activeKind(inputs({ playing: true, visible: false }), 0, opts)).toBe(
+      "listen",
+    );
+    expect(activeKind(inputs({ playing: true, focused: false }), 0, opts)).toBe(
+      "listen",
+    );
   });
 
   it("paused + attended + recently interacted → foreground (studying a line)", () => {
@@ -80,47 +97,81 @@ describe("activeKind — the truth table IS the spec", () => {
   });
 
   it("paused + attended + idle → nothing", () => {
-    expect(activeKind(inputs({ lastInteractionAt: 0 }), 60_001, opts)).toBeNull();
+    expect(
+      activeKind(inputs({ lastInteractionAt: 0 }), 60_001, opts),
+    ).toBeNull();
   });
 
   it("paused + away → nothing, however recent the interaction", () => {
-    expect(activeKind(inputs({ visible: false, lastInteractionAt: 0 }), 0, opts)).toBeNull();
-    expect(activeKind(inputs({ focused: false, lastInteractionAt: 0 }), 0, opts)).toBeNull();
+    expect(
+      activeKind(inputs({ visible: false, lastInteractionAt: 0 }), 0, opts),
+    ).toBeNull();
+    expect(
+      activeKind(inputs({ focused: false, lastInteractionAt: 0 }), 0, opts),
+    ).toBeNull();
   });
 
   it("paused BEFORE the first play → nothing, even attended and active", () => {
     // The founder timed a 39:19 watch that Savi recorded as 41:19. This was
     // the leak: browsing to a title with the tab focused and the mouse moving
     // credited `watch` before a single frame had played.
-    const i = inputs({ playing: false, lastInteractionAt: 0, everPlayed: false });
+    const i = inputs({
+      playing: false,
+      lastInteractionAt: 0,
+      everPlayed: false,
+    });
     expect(activeKind(i, 1_000, opts)).toBeNull();
   });
 
   it("paused AFTER the end → nothing (the credits are not exposure)", () => {
-    const i = inputs({ playing: false, lastInteractionAt: 0, everPlayed: true, ended: true });
+    const i = inputs({
+      playing: false,
+      lastInteractionAt: 0,
+      everPlayed: true,
+      ended: true,
+    });
     expect(activeKind(i, 1_000, opts)).toBeNull();
   });
 
   it("paused MID-viewing still counts — that is the studying case", () => {
     // The half of the rule the founder explicitly asked to keep: pausing to
     // hover a word is learning, and must not be collateral damage.
-    const i = inputs({ playing: false, lastInteractionAt: 0, everPlayed: true, ended: false });
+    const i = inputs({
+      playing: false,
+      lastInteractionAt: 0,
+      everPlayed: true,
+      ended: false,
+    });
     expect(activeKind(i, 1_000, opts)).toBe("watch");
   });
 
   it("omitting the media flags preserves the reviewer, which has no media", () => {
     // `everPlayed` defaults true and `ended` false precisely so a surface with
     // nothing to play is unaffected — presence IS the activity there.
-    const reviewer = { foregroundKind: "flashcard" as const, backgroundKind: null, idleMs: 60_000 };
-    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe("flashcard");
+    const reviewer = {
+      foregroundKind: "flashcard" as const,
+      backgroundKind: null,
+      idleMs: 60_000,
+    };
+    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe(
+      "flashcard",
+    );
   });
 
   it("a null backgroundKind means an unattended surface accrues nothing", () => {
     // The reviewer's configuration: a hidden tab is not reviewing.
-    const reviewer = { foregroundKind: "flashcard" as const, backgroundKind: null, idleMs: 60_000 };
-    expect(activeKind(inputs({ playing: true, visible: false }), 0, reviewer)).toBeNull();
+    const reviewer = {
+      foregroundKind: "flashcard" as const,
+      backgroundKind: null,
+      idleMs: 60_000,
+    };
+    expect(
+      activeKind(inputs({ playing: true, visible: false }), 0, reviewer),
+    ).toBeNull();
     // …but present-and-typing still counts, with playing:false throughout.
-    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe("flashcard");
+    expect(activeKind(inputs({ lastInteractionAt: 0 }), 1_000, reviewer)).toBe(
+      "flashcard",
+    );
   });
 });
 
@@ -138,7 +189,11 @@ describe("EngagementClock", () => {
     run(c, 11, 1_000, () => inputs({ playing: true })); // 10 credited intervals
     c.flush();
     expect(flushes).toHaveLength(1);
-    expect(flushes[0]).toMatchObject({ kind: "watch", engagedMs: 10_000, startedAtMs: WALL0 });
+    expect(flushes[0]).toMatchObject({
+      kind: "watch",
+      engagedMs: 10_000,
+      startedAtMs: WALL0,
+    });
     expect(flushes[0].endedAtMs).toBe(WALL0 + 10_000);
   });
 
@@ -161,14 +216,20 @@ describe("EngagementClock", () => {
   it("keeps counting while paused if the user is interacting, and stops when they go idle", () => {
     const { c, flushes } = clock();
     // 10 s paused-but-hovering: interaction stays fresh.
-    run(c, 11, 1_000, (i) => inputs({ playing: false, lastInteractionAt: i * 1_000 }));
+    run(c, 11, 1_000, (i) =>
+      inputs({ playing: false, lastInteractionAt: i * 1_000 }),
+    );
     expect(c.openMs).toBe(10_000);
 
     // Then they walk away. The block closes on the next tick after the idle
     // window lapses (the clock is sampled, not event-driven) — and note the
     // 60 s gap is itself discarded as an oversized delta, so walking away
     // never retroactively credits the time spent away.
-    c.tick(80_000, WALL0 + 80_000, inputs({ playing: false, lastInteractionAt: 10_000 }));
+    c.tick(
+      80_000,
+      WALL0 + 80_000,
+      inputs({ playing: false, lastInteractionAt: 10_000 }),
+    );
     expect(flushes).toHaveLength(1);
     expect(flushes[0].engagedMs).toBe(10_000);
     expect(c.openMs).toBe(0);
@@ -250,7 +311,8 @@ describe("EngagementClock", () => {
     // together, and a zero delta must not be credited or crash anything.
     const { c } = clock();
     c.tick(0, WALL0, inputs({ playing: true }));
-    for (let i = 0; i < 10; i++) c.tick(1_000, WALL0 + 1_000, inputs({ playing: true }));
+    for (let i = 0; i < 10; i++)
+      c.tick(1_000, WALL0 + 1_000, inputs({ playing: true }));
     expect(c.openMs).toBe(1_000);
   });
 
@@ -298,7 +360,10 @@ describe("EngagementClock", () => {
 
   it("calls onFlush exactly once per closed block", () => {
     const onFlush = vi.fn();
-    const c = new EngagementClock({ ...makeOpts({ maxSessionMs: 10_000 }), onFlush });
+    const c = new EngagementClock({
+      ...makeOpts({ maxSessionMs: 10_000 }),
+      onFlush,
+    });
     run(c, 26, 1_000, () => inputs({ playing: true }));
     c.flush();
     expect(onFlush).toHaveBeenCalledTimes(3);

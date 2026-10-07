@@ -42,7 +42,10 @@ fn app() -> (axum::Router, Arc<InMemoryObjectStore>) {
     (app_with(Some(objects.clone())), objects)
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -54,7 +57,12 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
     (status, body)
 }
 
-fn req(method: &str, uri: &str, user: &str, body: Option<serde_json::Value>) -> Request<Body> {
+fn req(
+    method: &str,
+    uri: &str,
+    user: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
     let b = Request::builder()
         .method(method)
         .uri(uri)
@@ -86,27 +94,38 @@ fn scene(id: &str) -> serde_json::Value {
 async fn save_list_get_delete_round_trip() {
     let (app, objects) = app();
 
-    let (status, created) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    let (status, created) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["targetLemmas"], json!(["maleta", "facturar"]));
     assert_eq!(created["turnCount"], 4);
 
     // The listing is metadata only — no transcript rides along.
-    let (status, listed) = send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
+    let (status, listed) =
+        send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
     assert!(listed["sessions"][0].get("transcript").is_none());
 
-    let (status, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["transcript"]["beats"][0]["say"], "¿Su pasaporte?");
     assert_eq!(detail["title"], "Check-in");
 
-    let (status, _) = send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, _) =
+        send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, _) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(objects.keys().is_empty(), "the transcript must go with the row");
+    assert!(
+        objects.keys().is_empty(),
+        "the transcript must go with the row"
+    );
 }
 
 #[tokio::test]
@@ -114,7 +133,11 @@ async fn deleting_a_scene_removes_the_transcript_not_just_the_row() {
     // The failure this guards against is silent: the scene vanishes from the
     // list while the conversation sits in a bucket forever.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(objects.keys().len(), 1);
     send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
     assert!(objects.keys().is_empty());
@@ -124,21 +147,28 @@ async fn deleting_a_scene_removes_the_transcript_not_just_the_row() {
 async fn saving_again_replaces_rather_than_duplicating() {
     // A scene is saved repeatedly as it is played.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
 
     let mut later = scene("s1");
     later["turnCount"] = json!(9);
     later["outcome"] = json!("succeeded");
-    later["transcript"] = json!({ "beats": [{ "speaker": "agent", "say": "Listo." }] });
+    later["transcript"] =
+        json!({ "beats": [{ "speaker": "agent", "say": "Listo." }] });
     send(&app, req("POST", "/v2/chat/sessions", "leon", Some(later))).await;
 
-    let (_, listed) = send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
+    let (_, listed) =
+        send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(listed["sessions"][0]["turnCount"], 9);
     assert_eq!(listed["sessions"][0]["outcome"], "succeeded");
     assert_eq!(objects.keys().len(), 1, "one scene, one object");
 
-    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (_, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(detail["transcript"]["beats"][0]["say"], "Listo.");
 }
 
@@ -146,21 +176,33 @@ async fn saving_again_replaces_rather_than_duplicating() {
 async fn another_users_scene_is_404_not_403() {
     // 403 would confirm the scene exists.
     let (app, _) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
 
-    let (status, _) = send(&app, req("GET", "/v2/chat/sessions/s1", "khalifa", None)).await;
+    let (status, _) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "khalifa", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = send(&app, req("DELETE", "/v2/chat/sessions/s1", "khalifa", None)).await;
+    let (status, _) =
+        send(&app, req("DELETE", "/v2/chat/sessions/s1", "khalifa", None))
+            .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let (_, listed) = send(&app, req("GET", "/v2/chat/sessions", "khalifa", None)).await;
+    let (_, listed) =
+        send(&app, req("GET", "/v2/chat/sessions", "khalifa", None)).await;
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 0);
 }
 
 #[tokio::test]
 async fn one_users_delete_cannot_remove_anothers_transcript() {
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     send(&app, req("DELETE", "/v2/chat/sessions/s1", "khalifa", None)).await;
     assert_eq!(objects.keys().len(), 1, "leon's transcript must survive");
 }
@@ -180,11 +222,18 @@ async fn scenes_list_newest_first_and_filter_by_language() {
         send(&app, req("POST", "/v2/chat/sessions", "leon", Some(s))).await;
     }
 
-    let (_, all) = send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
-    let ids: Vec<&str> = all["sessions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    let (_, all) =
+        send(&app, req("GET", "/v2/chat/sessions", "leon", None)).await;
+    let ids: Vec<&str> = all["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, vec!["recent", "ja", "old"]);
 
-    let (_, es) = send(&app, req("GET", "/v2/chat/sessions?lang=es", "leon", None)).await;
+    let (_, es) =
+        send(&app, req("GET", "/v2/chat/sessions?lang=es", "leon", None)).await;
     assert_eq!(es["sessions"].as_array().unwrap().len(), 2);
 }
 
@@ -193,15 +242,23 @@ async fn an_oversized_transcript_is_413() {
     let (app, objects) = app();
     let mut big = scene("s1");
     big["transcript"] = json!({ "blob": "x".repeat(savi_cloud::chat::MAX_TRANSCRIPT_BYTES + 100) });
-    let (status, _) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(big))).await;
+    let (status, _) =
+        send(&app, req("POST", "/v2/chat/sessions", "leon", Some(big))).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(objects.keys().is_empty(), "nothing should have been written");
+    assert!(
+        objects.keys().is_empty(),
+        "nothing should have been written"
+    );
 }
 
 #[tokio::test]
 async fn a_deployment_without_object_storage_answers_501() {
     let app = app_with(None);
-    let (status, _) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    let (status, _) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -209,7 +266,12 @@ async fn a_deployment_without_object_storage_answers_501() {
 async fn scene_routes_require_auth() {
     let (app, _) = app();
     let res = app
-        .oneshot(Request::builder().uri("/v2/chat/sessions").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/v2/chat/sessions")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -220,10 +282,15 @@ async fn a_row_whose_object_vanished_still_opens() {
     // A row can outlive its object — a failed write, a manual cleanup. Saying
     // "this scene has no transcript" beats a 500 on the resume list.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     objects.delete("chat/leon/s1/head.json").unwrap();
 
-    let (status, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["transcript"], serde_json::Value::Null);
     assert_eq!(detail["title"], "Check-in");
@@ -238,10 +305,21 @@ async fn a_head_that_will_not_parse_is_a_500_rather_than_another_null() {
     // world and the client's business; a head we wrote and cannot read back is
     // ours, and it belongs in the logs with a 500 against it.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    objects.put("chat/leon/s1/head.json", b"{not json".to_vec(), "application/json").unwrap();
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    objects
+        .put(
+            "chat/leon/s1/head.json",
+            b"{not json".to_vec(),
+            "application/json",
+        )
+        .unwrap();
 
-    let (status, body) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, body) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["code"], "scene_head_malformed");
 }
@@ -253,12 +331,41 @@ async fn one_corrupt_turn_does_not_cost_the_eleven_good_ones() {
     // turn is still worth reading, and a 500 would discard the rest of the
     // conversation in order to report it.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "uno")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(1, "dos")))).await;
-    objects.put("chat/leon/s1/t0.json", b"]]garbled".to_vec(), "application/json").unwrap();
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(0, "uno")),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(1, "dos")),
+        ),
+    )
+    .await;
+    objects
+        .put(
+            "chat/leon/s1/t0.json",
+            b"]]garbled".to_vec(),
+            "application/json",
+        )
+        .unwrap();
 
-    let (status, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
     let parts = detail["parts"].as_array().unwrap();
     assert!(parts[0].is_null());
@@ -270,7 +377,11 @@ async fn a_transcript_is_stored_under_its_owner() {
     // Keys are namespaced by user, so a listing or a cleanup can never mix two
     // people's conversations.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(objects.keys(), vec!["chat/leon/s1/head.json"]);
 }
 
@@ -284,17 +395,26 @@ async fn a_scene_id_cannot_escape_its_owners_prefix() {
     let (app, objects) = app();
 
     // Leon saves a scene normally.
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(objects.keys(), vec!["chat/leon/s1/head.json"]);
 
     // Khalifa tries to write into leon's prefix.
     let attack = scene("../leon/s1");
-    let (status, body) = send(&app, req("POST", "/v2/chat/sessions", "khalifa", Some(attack))).await;
+    let (status, body) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "khalifa", Some(attack)),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     // Nothing new was written, and leon's transcript is untouched.
     assert_eq!(objects.keys(), vec!["chat/leon/s1/head.json"]);
-    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (_, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(detail["transcript"]["beats"][0]["say"], "¿Su pasaporte?");
 }
 
@@ -311,10 +431,21 @@ async fn ids_outside_the_safe_character_set_are_rejected() {
         // Over the 64-character cap.
         "x".repeat(65).as_str(),
     ] {
-        let (status, body) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene(bad)))).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "accepted id {bad:?}: {body}");
+        let (status, body) = send(
+            &app,
+            req("POST", "/v2/chat/sessions", "leon", Some(scene(bad))),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "accepted id {bad:?}: {body}"
+        );
     }
-    assert!(objects.keys().is_empty(), "nothing should have been written");
+    assert!(
+        objects.keys().is_empty(),
+        "nothing should have been written"
+    );
 }
 
 #[tokio::test]
@@ -323,7 +454,12 @@ async fn ordinary_uuids_are_still_accepted() {
     let (app, _) = app();
     let (status, body) = send(
         &app,
-        req("POST", "/v2/chat/sessions", "leon", Some(scene("9f2c1a84-3b7e-4d21-91cc-0a5e6f7b8c90"))),
+        req(
+            "POST",
+            "/v2/chat/sessions",
+            "leon",
+            Some(scene("9f2c1a84-3b7e-4d21-91cc-0a5e6f7b8c90")),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -336,19 +472,39 @@ async fn two_users_may_hold_the_same_scene_id() {
     // answers 200, leaving the writer with a scene they cannot reopen.
     let (app, objects) = app();
 
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("shared")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("shared"))),
+    )
+    .await;
 
     let mut theirs = scene("shared");
     theirs["title"] = json!("Khalifa's scene");
-    theirs["transcript"] = json!({ "beats": [{ "speaker": "agent", "say": "こんにちは" }] });
-    let (status, _) = send(&app, req("POST", "/v2/chat/sessions", "khalifa", Some(theirs))).await;
+    theirs["transcript"] =
+        json!({ "beats": [{ "speaker": "agent", "say": "こんにちは" }] });
+    let (status, _) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "khalifa", Some(theirs)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
     // Both exist, in their own prefixes, with their own contents.
-    assert_eq!(objects.keys(), vec!["chat/khalifa/shared/head.json", "chat/leon/shared/head.json"]);
-    let (_, mine) = send(&app, req("GET", "/v2/chat/sessions/shared", "leon", None)).await;
+    assert_eq!(
+        objects.keys(),
+        vec![
+            "chat/khalifa/shared/head.json",
+            "chat/leon/shared/head.json"
+        ]
+    );
+    let (_, mine) =
+        send(&app, req("GET", "/v2/chat/sessions/shared", "leon", None)).await;
     assert_eq!(mine["title"], "Check-in");
-    let (_, theirs) = send(&app, req("GET", "/v2/chat/sessions/shared", "khalifa", None)).await;
+    let (_, theirs) = send(
+        &app,
+        req("GET", "/v2/chat/sessions/shared", "khalifa", None),
+    )
+    .await;
     assert_eq!(theirs["title"], "Khalifa's scene");
 }
 
@@ -366,11 +522,23 @@ fn turn(seq: i32, say: &str) -> serde_json::Value {
 #[tokio::test]
 async fn turns_are_appended_as_their_own_objects_and_read_back_in_order() {
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
 
     for (seq, line) in [(0, "uno"), (1, "dos"), (2, "tres")] {
-        let (status, body) =
-            send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(seq, line)))).await;
+        let (status, body) = send(
+            &app,
+            req(
+                "POST",
+                "/v2/chat/sessions/s1/turns",
+                "leon",
+                Some(turn(seq, line)),
+            ),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "turn {seq}: {body}");
     }
 
@@ -385,7 +553,8 @@ async fn turns_are_appended_as_their_own_objects_and_read_back_in_order() {
         ]
     );
 
-    let (status, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     // The head is still the head; the parts arrive in order, unmerged — this
     // service does not read inside a transcript.
@@ -402,12 +571,35 @@ async fn re_posting_a_turn_replaces_it_rather_than_duplicating_it() {
     // A retried save must not double the conversation — the same idempotence
     // the event log has, keyed on the turn index.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "first try")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "corrected")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(0, "first try")),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(0, "corrected")),
+        ),
+    )
+    .await;
 
     assert_eq!(objects.keys().len(), 2, "head + one turn");
-    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (_, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     assert_eq!(detail["parts"].as_array().unwrap().len(), 1);
     assert_eq!(detail["parts"][0]["lines"][0]["say"], "corrected");
 }
@@ -418,15 +610,46 @@ async fn re_planning_a_scene_does_not_strand_the_turns_already_appended() {
     // already stored would become unreadable AND undeletable — nothing else
     // knows how many there are.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "uno")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(1, "dos")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(0, "uno")),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(1, "dos")),
+        ),
+    )
+    .await;
 
-    let (status, _) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    let (status, _) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
-    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
-    assert_eq!(detail["parts"].as_array().unwrap().len(), 2, "the turns must survive a re-plan");
+    let (_, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert_eq!(
+        detail["parts"].as_array().unwrap().len(),
+        2,
+        "the turns must survive a re-plan"
+    );
 
     send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
     assert!(objects.keys().is_empty(), "delete must reach every part");
@@ -437,12 +660,35 @@ async fn a_missing_turn_is_null_in_place_rather_than_dropped() {
     // Dropping it would shift every later turn up and silently rewrite the
     // conversation. Null keeps the shape honest.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(0, "uno")))).await;
-    send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(1, "dos")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(0, "uno")),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(1, "dos")),
+        ),
+    )
+    .await;
     objects.delete("chat/leon/s1/t0.json").unwrap();
 
-    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    let (_, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
     let parts = detail["parts"].as_array().unwrap();
     assert_eq!(parts.len(), 2);
     assert!(parts[0].is_null());
@@ -454,19 +700,43 @@ async fn a_turn_for_an_unknown_scene_is_404() {
     // A turn with no head is a transcript with no beginning; creating one
     // implicitly would hide a client that never saved the scene.
     let (app, _) = app();
-    let (status, _) =
-        send(&app, req("POST", "/v2/chat/sessions/nope/turns", "leon", Some(turn(0, "uno")))).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/nope/turns",
+            "leon",
+            Some(turn(0, "uno")),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn one_user_cannot_append_to_anothers_scene() {
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
     let before = objects.keys();
-    let (status, _) =
-        send(&app, req("POST", "/v2/chat/sessions/s1/turns", "khalifa", Some(turn(0, "uno")))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "another user's scene does not exist to them");
+    let (status, _) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "khalifa",
+            Some(turn(0, "uno")),
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another user's scene does not exist to them"
+    );
     assert_eq!(objects.keys(), before, "and nothing was written");
 }
 
@@ -475,12 +745,32 @@ async fn an_absurd_turn_index_is_refused() {
     // part_count is the only record of how many objects exist, so an
     // unbounded seq would write objects nothing could ever delete.
     let (app, objects) = app();
-    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
-    let (status, _) =
-        send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(9_999, "x")))).await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    let (status, _) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(9_999, "x")),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) =
-        send(&app, req("POST", "/v2/chat/sessions/s1/turns", "leon", Some(turn(-1, "x")))).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/chat/sessions/s1/turns",
+            "leon",
+            Some(turn(-1, "x")),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(objects.keys().len(), 1, "head only");
 }

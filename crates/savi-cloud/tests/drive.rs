@@ -60,7 +60,11 @@ fn harness() -> Harness {
         stt: None,
         seal_key: None,
     });
-    Harness { app: build_router(state), store, google }
+    Harness {
+        app: build_router(state),
+        store,
+        google,
+    }
 }
 
 fn unconfigured_app() -> axum::Router {
@@ -102,7 +106,8 @@ fn authed(method: &str, uri: &str, user: &str) -> Request<Body> {
 /// Run the start→callback half of the dance for `user` — the part any browser
 /// can complete. Returns the state nonce used. Does NOT confirm.
 async fn dance(h: &Harness, user: &str) -> String {
-    let (status, body) = send(&h.app, authed("POST", "/v2/drive/oauth/start", user)).await;
+    let (status, body) =
+        send(&h.app, authed("POST", "/v2/drive/oauth/start", user)).await;
     assert_eq!(status, StatusCode::OK, "start: {body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let auth_url = url::Url::parse(json["authUrl"].as_str().unwrap()).unwrap();
@@ -113,16 +118,24 @@ async fn dance(h: &Harness, user: &str) -> String {
         .expect("consent URL carries state");
 
     let cb = format!("/v2/drive/oauth/callback?state={nonce}&code=good-code");
-    let (status, body) = send(&h.app, Request::builder().uri(cb).body(Body::empty()).unwrap()).await;
+    let (status, body) = send(
+        &h.app,
+        Request::builder().uri(cb).body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "callback: {body}");
-    assert!(body.contains("confirm"), "callback page must direct back to the app: {body}");
+    assert!(
+        body.contains("confirm"),
+        "callback page must direct back to the app: {body}"
+    );
     nonce
 }
 
 /// The full flow including the in-app confirmation.
 async fn connect(h: &Harness, user: &str) -> String {
     let nonce = dance(h, user).await;
-    let (status, body) = send(&h.app, authed("POST", "/v2/drive/confirm", user)).await;
+    let (status, body) =
+        send(&h.app, authed("POST", "/v2/drive/confirm", user)).await;
     assert_eq!(status, StatusCode::OK, "confirm: {body}");
     nonce
 }
@@ -133,33 +146,53 @@ async fn full_dance_stores_a_sealed_token_and_mints_after_confirm() {
     dance(&h, "leon").await;
 
     // At rest: the stored blob must be ciphertext, decryptable with our key.
-    let row = h.store.drive_token_get("leon").await.unwrap().expect("row stored");
+    let row = h
+        .store
+        .drive_token_get("leon")
+        .await
+        .unwrap()
+        .expect("row stored");
     let plain = b"refresh-for-good-code";
     assert!(
-        !row.refresh_token_enc.windows(plain.len()).any(|w| w == plain),
+        !row.refresh_token_enc
+            .windows(plain.len())
+            .any(|w| w == plain),
         "refresh token must not be stored in plaintext"
     );
-    let opened = savi_cloud::crypto::open(&key(), &row.refresh_token_enc).unwrap();
+    let opened =
+        savi_cloud::crypto::open(&key(), &row.refresh_token_enc).unwrap();
     assert_eq!(opened, plain);
 
     // Pre-confirm: status pending (with the linked account visible), no mint.
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("\"connected\":false"), "{body}");
     assert!(body.contains("\"pendingConfirmation\":true"), "{body}");
-    assert!(body.contains("fake-user@gmail.com"), "the linked account must be shown: {body}");
-    let (status, _) = send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
-    assert_eq!(status, StatusCode::CONFLICT, "unconfirmed links must not mint");
+    assert!(
+        body.contains("fake-user@gmail.com"),
+        "the linked account must be shown: {body}"
+    );
+    let (status, _) =
+        send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "unconfirmed links must not mint"
+    );
 
     // Confirm → connected, and minting works (one refresh, then cached).
-    let (status, body) = send(&h.app, authed("POST", "/v2/drive/confirm", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("POST", "/v2/drive/confirm", "leon")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("fake-user@gmail.com"), "{body}");
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("\"connected\":true"), "{body}");
 
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["accessToken"], "minted-for-good-code");
@@ -167,7 +200,11 @@ async fn full_dance_stores_a_sealed_token_and_mints_after_confirm() {
 
     // Second mint served from the cache.
     send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
-    assert_eq!(h.google.refreshes.load(Ordering::SeqCst), 1, "cache must serve repeat mints");
+    assert_eq!(
+        h.google.refreshes.load(Ordering::SeqCst),
+        1,
+        "cache must serve repeat mints"
+    );
 }
 
 /// The account-linking-CSRF scenario the confirm step exists for: someone
@@ -181,19 +218,23 @@ async fn attacker_completed_callback_stays_pending_and_rejectable() {
     dance(&h, "victim").await;
 
     // Nothing usable came out of it: pending, no minting.
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "victim")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/status", "victim")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("\"pendingConfirmation\":true"), "{body}");
-    let (status, _) = send(&h.app, authed("GET", "/v2/drive/token", "victim")).await;
+    let (status, _) =
+        send(&h.app, authed("GET", "/v2/drive/token", "victim")).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     // The victim sees a Google account they don't recognize and rejects.
-    let (status, _) = send(&h.app, authed("DELETE", "/v2/drive", "victim")).await;
+    let (status, _) =
+        send(&h.app, authed("DELETE", "/v2/drive", "victim")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(h.store.drive_token_get("victim").await.unwrap().is_none());
 
     // With no pending row, confirm has nothing to act on.
-    let (status, _) = send(&h.app, authed("POST", "/v2/drive/confirm", "victim")).await;
+    let (status, _) =
+        send(&h.app, authed("POST", "/v2/drive/confirm", "victim")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -210,7 +251,10 @@ async fn no_response_ever_contains_the_refresh_token() {
         authed("DELETE", "/v2/drive", "leon"),
     ] {
         let (_, body) = send(&h.app, req).await;
-        assert!(!body.contains("refresh-for"), "refresh token leaked: {body}");
+        assert!(
+            !body.contains("refresh-for"),
+            "refresh token leaked: {body}"
+        );
     }
 }
 
@@ -221,7 +265,11 @@ async fn state_is_single_use_and_binds_the_dance() {
 
     // Replaying the same state must fail (already consumed).
     let cb = format!("/v2/drive/oauth/callback?state={nonce}&code=good-code");
-    let (status, body) = send(&h.app, Request::builder().uri(cb).body(Body::empty()).unwrap()).await;
+    let (status, body) = send(
+        &h.app,
+        Request::builder().uri(cb).body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     // A made-up state never works.
@@ -245,7 +293,10 @@ async fn expired_state_is_rejected() {
         .unwrap()
         .as_millis() as i64
         - 11 * 60 * 1000;
-    h.store.oauth_state_put("old-state", "leon", "verifier", past).await.unwrap();
+    h.store
+        .oauth_state_put("old-state", "leon", "verifier", past)
+        .await
+        .unwrap();
 
     let (status, body) = send(
         &h.app,
@@ -257,20 +308,32 @@ async fn expired_state_is_rejected() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("expired"), "{body}");
-    assert!(h.store.drive_token_get("leon").await.unwrap().is_none(), "no token stored");
+    assert!(
+        h.store.drive_token_get("leon").await.unwrap().is_none(),
+        "no token stored"
+    );
 }
 
 #[tokio::test]
 async fn user_denial_at_consent_stores_nothing() {
     let h = harness();
-    let (_, body) = send(&h.app, authed("POST", "/v2/drive/oauth/start", "leon")).await;
+    let (_, body) =
+        send(&h.app, authed("POST", "/v2/drive/oauth/start", "leon")).await;
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let auth_url = url::Url::parse(json["authUrl"].as_str().unwrap()).unwrap();
-    let nonce =
-        auth_url.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned()).unwrap();
+    let nonce = auth_url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
 
-    let cb = format!("/v2/drive/oauth/callback?state={nonce}&error=access_denied");
-    let (status, body) = send(&h.app, Request::builder().uri(cb).body(Body::empty()).unwrap()).await;
+    let cb =
+        format!("/v2/drive/oauth/callback?state={nonce}&error=access_denied");
+    let (status, body) = send(
+        &h.app,
+        Request::builder().uri(cb).body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("not granted"), "{body}");
     assert!(h.store.drive_token_get("leon").await.unwrap().is_none());
@@ -279,11 +342,14 @@ async fn user_denial_at_consent_stores_nothing() {
 #[tokio::test]
 async fn consent_url_carries_pkce_and_offline_access() {
     let h = harness();
-    let (_, body) = send(&h.app, authed("POST", "/v2/drive/oauth/start", "leon")).await;
+    let (_, body) =
+        send(&h.app, authed("POST", "/v2/drive/oauth/start", "leon")).await;
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let auth_url = url::Url::parse(json["authUrl"].as_str().unwrap()).unwrap();
-    let q: std::collections::HashMap<String, String> =
-        auth_url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    let q: std::collections::HashMap<String, String> = auth_url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
     assert_eq!(auth_url.host_str(), Some("accounts.google.com"));
     assert_eq!(q["code_challenge_method"], "S256");
     assert!(!q["code_challenge"].is_empty());
@@ -301,11 +367,15 @@ async fn revoked_at_google_answers_410_and_forgets_the_row() {
     // handler hits the refresh path, which we script to fail with
     // invalid_grant (= the user revoked access at Google).
     let sealed = savi_cloud::crypto::seal(&key(), b"dead-refresh");
-    h.store.drive_token_put("khalifa", sealed, None, "scope", 1).await.unwrap();
+    h.store
+        .drive_token_put("khalifa", sealed, None, "scope", 1)
+        .await
+        .unwrap();
     h.store.drive_token_confirm("khalifa").await.unwrap();
     h.google.refresh_revoked.store(true, Ordering::SeqCst);
 
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/token", "khalifa")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/token", "khalifa")).await;
     assert_eq!(status, StatusCode::GONE, "{body}");
     assert!(body.contains("reconnect"), "{body}");
     assert!(
@@ -317,7 +387,8 @@ async fn revoked_at_google_answers_410_and_forgets_the_row() {
 #[tokio::test]
 async fn token_mint_404s_when_not_connected_and_response_is_no_store() {
     let h = harness();
-    let (status, _) = send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
+    let (status, _) =
+        send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     connect(&h, "leon").await;
@@ -328,7 +399,9 @@ async fn token_mint_404s_when_not_connected_and_response_is_no_store() {
         .await
         .unwrap();
     assert_eq!(
-        res.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+        res.headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
         Some("no-store"),
         "minted credentials must never be cacheable"
     );
@@ -339,7 +412,8 @@ async fn disconnect_forgets_the_token_without_revoking_the_grant() {
     let h = harness();
     connect(&h, "leon").await;
 
-    let (status, body) = send(&h.app, authed("DELETE", "/v2/drive", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("DELETE", "/v2/drive", "leon")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // Our copy of the refresh token is gone …
     assert!(h.store.drive_token_get("leon").await.unwrap().is_none());
@@ -351,7 +425,8 @@ async fn disconnect_forgets_the_token_without_revoking_the_grant() {
         "disconnect must not revoke the Google grant"
     );
 
-    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
+    let (status, body) =
+        send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("\"connected\":false"), "{body}");
 }
@@ -366,7 +441,11 @@ async fn drive_routes_require_auth_except_the_callback() {
         ("GET", "/v2/drive/status"),
         ("DELETE", "/v2/drive"),
     ] {
-        let req = Request::builder().method(method).uri(uri).body(Body::empty()).unwrap();
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
         let (status, _) = send(&h.app, req).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
     }
@@ -383,11 +462,18 @@ async fn unconfigured_deployment_answers_501() {
         ("DELETE", "/v2/drive"),
     ] {
         let (status, body) = send(&app, authed(method, uri, "leon")).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {uri}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::NOT_IMPLEMENTED,
+            "{method} {uri}: {body}"
+        );
     }
     let (status, _) = send(
         &app,
-        Request::builder().uri("/v2/drive/oauth/callback?state=x").body(Body::empty()).unwrap(),
+        Request::builder()
+            .uri("/v2/drive/oauth/callback?state=x")
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);

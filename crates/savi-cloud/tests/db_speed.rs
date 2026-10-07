@@ -18,7 +18,8 @@ const BYTES_PER_ROW: f64 = 120.0;
 
 #[tokio::test]
 async fn report_link_speed() {
-    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string()) else {
+    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string())
+    else {
         eprintln!("DATABASE_URL unset — skipping link speed check");
         return;
     };
@@ -60,7 +61,12 @@ async fn report_link_speed() {
     println!("  fixed cost per query : {fixed:?}");
     println!("  fetched {rows} rows  : {elapsed:?}  ({per_row_ms:.1} ms/row, ~{kb_s:.0} KB/s)");
     // A 40k-row history is the shape that actually broke: extrapolate it.
-    println!("  → a 40k-row history would take ~{:.0}s to fetch", per_row_ms * 40_000.0 / 1000.0);
-    println!("  healthy is single-digit ms fixed cost and well under 1 ms/row.");
+    println!(
+        "  → a 40k-row history would take ~{:.0}s to fetch",
+        per_row_ms * 40_000.0 / 1000.0
+    );
+    println!(
+        "  healthy is single-digit ms fixed cost and well under 1 ms/row."
+    );
     println!("  ─────────────────────────────────────────────────────\n");
 }

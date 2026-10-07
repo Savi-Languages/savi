@@ -76,7 +76,16 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     api
       .getSimulation(sim.id)
       .then((d) => alive && setDetail(d))
-      .catch((e) => alive && setDetailError(toSaviError(e, { component: "ui.simulationRow", code: "save_failed" })));
+      .catch(
+        (e) =>
+          alive &&
+          setDetailError(
+            toSaviError(e, {
+              component: "ui.simulationRow",
+              code: "save_failed",
+            }),
+          ),
+      );
     return () => {
       alive = false;
     };
@@ -114,8 +123,12 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
 
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
-            <span className="text-sm text-muted">{seasonLabel(sim.seasonNumber)}</span>
+            <span className="truncate text-[15px] font-medium text-text">
+              {sim.title}
+            </span>
+            <span className="text-sm text-muted">
+              {seasonLabel(sim.seasonNumber)}
+            </span>
             {/* Part of the row's IDENTITY, not a metric: a season can appear
                 twice, once per glossing choice, and the two answer different
                 questions. It also changes what the known-% means — glossed
@@ -147,7 +160,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {Math.round(sim.wordsPerMinute)} wpm
             </span>
             {tooFast && (
-              <span className="inline-flex items-center gap-1 text-xs text-danger" role="note">
+              <span
+                className="inline-flex items-center gap-1 text-xs text-danger"
+                role="note"
+              >
                 <Icon name="warning" size={14} />
                 fast speech
               </span>
@@ -159,7 +175,8 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               <>
                 <span aria-hidden>·</span>
                 <span>
-                  {sim.episodeCount} {sim.episodeCount === 1 ? "episode" : "episodes"}
+                  {sim.episodeCount}{" "}
+                  {sim.episodeCount === 1 ? "episode" : "episodes"}
                 </span>
               </>
             )}
@@ -398,8 +415,8 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
       )}
       {detail.gainOffList > 0 && (
         <p className="text-xs text-muted">
-          Plus {detail.gainOffList} gained word{detail.gainOffList === 1 ? "" : "s"}{" "}
-          outside this ranked list.
+          Plus {detail.gainOffList} gained word
+          {detail.gainOffList === 1 ? "" : "s"} outside this ranked list.
         </p>
       )}
       {detail.gainSupersenses.length > 0 && (
@@ -465,7 +482,12 @@ function DeleteSimulationButton({
           })
           .catch((e) => {
             setBusy(false);
-            setError(toSaviError(e, { component: "ui.simulationRow", code: "delete_failed" }));
+            setError(
+              toSaviError(e, {
+                component: "ui.simulationRow",
+                code: "delete_failed",
+              }),
+            );
           });
       }}
       className={

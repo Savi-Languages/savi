@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_THRESHOLDS } from "./difficulty";
-import { DEFAULT_CHAT_SETTINGS, DEFAULT_NATIVE_LANGUAGE, parseChatSettings, parseNativeLanguage } from "./settings";
+import {
+  DEFAULT_CHAT_SETTINGS,
+  DEFAULT_NATIVE_LANGUAGE,
+  parseChatSettings,
+  parseNativeLanguage,
+} from "./settings";
 import { CHAT_CONSENT_VERSION, parseChatConsent } from "./chatConsent";
 
 describe("parseChatSettings", () => {
@@ -27,27 +32,32 @@ describe("parseChatSettings", () => {
     });
     expect(out.narrationInTarget).toBe(true);
     expect(out.npcTextWithAudio).toBe(false);
-    expect(out.thresholds).toEqual({ recall: 0.9, unknownRatio: 0.2, autoGloss: true });
+    expect(out.thresholds).toEqual({
+      recall: 0.9,
+      unknownRatio: 0.2,
+      autoGloss: true,
+    });
   });
 
   it("ignores a threshold of 0 or 1 rather than honouring it", () => {
     // 0 flags nothing and 1 flags everything, with no visible reason either
     // way — the same reasoning /v2/gloss applies to its own threshold.
-    expect(parseChatSettings({ thresholds: { recall: 0 } }).thresholds.recall).toBe(
-      DEFAULT_THRESHOLDS.recall,
-    );
-    expect(parseChatSettings({ thresholds: { recall: 1 } }).thresholds.recall).toBe(
-      DEFAULT_THRESHOLDS.recall,
-    );
-    expect(parseChatSettings({ thresholds: { unknownRatio: 1.5 } }).thresholds.unknownRatio).toBe(
-      DEFAULT_THRESHOLDS.unknownRatio,
-    );
+    expect(
+      parseChatSettings({ thresholds: { recall: 0 } }).thresholds.recall,
+    ).toBe(DEFAULT_THRESHOLDS.recall);
+    expect(
+      parseChatSettings({ thresholds: { recall: 1 } }).thresholds.recall,
+    ).toBe(DEFAULT_THRESHOLDS.recall);
+    expect(
+      parseChatSettings({ thresholds: { unknownRatio: 1.5 } }).thresholds
+        .unknownRatio,
+    ).toBe(DEFAULT_THRESHOLDS.unknownRatio);
   });
 
   it("survives junk of the wrong type", () => {
-    expect(parseChatSettings({ narrationInTarget: "yes", thresholds: 7 })).toEqual(
-      DEFAULT_CHAT_SETTINGS,
-    );
+    expect(
+      parseChatSettings({ narrationInTarget: "yes", thresholds: 7 }),
+    ).toEqual(DEFAULT_CHAT_SETTINGS);
   });
 });
 
@@ -62,7 +72,9 @@ describe("parseNativeLanguage", () => {
 
 describe("parseChatConsent", () => {
   it("accepts a record for the current disclosure", () => {
-    expect(parseChatConsent({ acceptedAtMs: 5, version: CHAT_CONSENT_VERSION })).toEqual({
+    expect(
+      parseChatConsent({ acceptedAtMs: 5, version: CHAT_CONSENT_VERSION }),
+    ).toEqual({
       acceptedAtMs: 5,
       version: CHAT_CONSENT_VERSION,
     });
@@ -70,19 +82,25 @@ describe("parseChatConsent", () => {
 
   it("rejects a record made against an OLDER disclosure", () => {
     // Not re-asking after a substantive change would make the record a lie.
-    expect(parseChatConsent({ acceptedAtMs: 5, version: CHAT_CONSENT_VERSION - 1 })).toBeNull();
+    expect(
+      parseChatConsent({ acceptedAtMs: 5, version: CHAT_CONSENT_VERSION - 1 }),
+    ).toBeNull();
   });
 
   it("rejects malformed records", () => {
     expect(parseChatConsent(undefined)).toBeNull();
     expect(parseChatConsent({ version: CHAT_CONSENT_VERSION })).toBeNull();
-    expect(parseChatConsent({ acceptedAtMs: "yesterday", version: 1 })).toBeNull();
+    expect(
+      parseChatConsent({ acceptedAtMs: "yesterday", version: 1 }),
+    ).toBeNull();
   });
 });
 
 describe("the scene's own model", () => {
   it("is read per provider, trimmed, blanks dropped", () => {
-    const s = parseChatSettings({ model: { anthropic: " claude-sonnet-5 ", groq: "" } });
+    const s = parseChatSettings({
+      model: { anthropic: " claude-sonnet-5 ", groq: "" },
+    });
     expect(s.model).toEqual({ anthropic: "claude-sonnet-5" });
   });
   it("defaults to no choice — the everyday model serves", () => {

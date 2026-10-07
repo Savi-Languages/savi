@@ -89,7 +89,11 @@ static MIN: LazyLock<Severity> = LazyLock::new(|| {
     std::env::var("SAVI_LOG")
         .ok()
         .and_then(|v| Severity::parse(&v))
-        .unwrap_or(if on_cloud_run() { Severity::Info } else { Severity::Warning })
+        .unwrap_or(if on_cloud_run() {
+            Severity::Info
+        } else {
+            Severity::Warning
+        })
 });
 
 static STRUCTURED: LazyLock<bool> = LazyLock::new(on_cloud_run);
@@ -203,7 +207,8 @@ mod tests {
             serde_json::json!({ "severity": Severity::Notice.as_str(), "message": "a \"quoted\"\nmessage" })
                 .to_string();
         assert!(!line.contains('\n'), "must be a single line: {line}");
-        let back: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+        let back: serde_json::Value =
+            serde_json::from_str(&line).expect("valid JSON");
         assert_eq!(back["severity"], "NOTICE");
         assert_eq!(back["message"], "a \"quoted\"\nmessage");
     }

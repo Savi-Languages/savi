@@ -343,7 +343,7 @@ export interface RecapResponse {
 
 export interface AnnotatedToken {
   /** Raw analyzer components before dictionary compound merging. */
-  parts?: {text: string; lemma?: string | null; reading?: string | null}[];
+  parts?: { text: string; lemma?: string | null; reading?: string | null }[];
   /** Surface text exactly as it appears in the line. */
   text: string;
   /** Hiragana furigana reading — present only on kanji tokens. */
@@ -458,7 +458,8 @@ export interface TranscribeResponse {
 }
 
 /** Why a word gets no gloss label. **Absent means gloss it.** */
-export type GlossSkip = "known" | "function-word" | "untokenized" | "no-analyzer";
+export type GlossSkip =
+  "known" | "function-word" | "untokenized" | "no-analyzer";
 
 export interface GlossWord {
   /** Echoed verbatim, so the caller matches without ordering assumptions. */
@@ -888,7 +889,8 @@ export interface DomainCoverage {
 
 /** Sort keys the word list accepts. `urgent` leads by default; `proficiency`
  *  is weakest-first, because the list is a study tool. */
-export type WordListSort = "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
+export type WordListSort =
+  "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
 
 export interface WordListQuery {
   /** Case- and accent-insensitive substring match on the lemma. */

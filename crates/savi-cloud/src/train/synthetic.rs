@@ -15,7 +15,8 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use savi_core::encounter::{EncounterContext, TokenEncounter};
 use savi_core::review::{
-    Deck, DepthWeights, Direction, ReviewEvent, DEPTH_WEIGHT_COUNT, EARLIEST_PLAUSIBLE_MS,
+    Deck, DepthWeights, Direction, ReviewEvent, DEPTH_WEIGHT_COUNT,
+    EARLIEST_PLAUSIBLE_MS,
 };
 
 use super::dataset::Dataset;
@@ -31,7 +32,11 @@ const DAY: i64 = 86_400_000;
 /// read / heard / glossed, different gaps), because a weight is only
 /// identifiable if the data contains *contrast* — if every word had the same
 /// history, every θ that produced the same average R would fit equally well.
-fn generate(truth: DepthWeights, n_words: usize, seed: u64) -> (Vec<TokenEncounter>, Vec<ReviewEvent>) {
+fn generate(
+    truth: DepthWeights,
+    n_words: usize,
+    seed: u64,
+) -> (Vec<TokenEncounter>, Vec<ReviewEvent>) {
     generate_with(truth, n_words, seed, false)
 }
 
@@ -70,7 +75,10 @@ fn generate_with(
         let n_heard = rng.gen_range(0..7);
         let n_gloss = rng.gen_range(0..5);
         let mut t = start;
-        let mut push = |ctx: EncounterContext, source: &str, gloss: Option<&str>, at: i64| {
+        let mut push = |ctx: EncounterContext,
+                        source: &str,
+                        gloss: Option<&str>,
+                        at: i64| {
             let mut e = TokenEncounter::new("xx", &lemma, None);
             e.encounter_context = ctx;
             e.source = Some(source.to_string());
@@ -88,7 +96,12 @@ fn generate_with(
         }
         for _ in 0..n_gloss {
             t += rng.gen_range(1..6) * DAY / 2;
-            push(EncounterContext::Glossed, "watch:ep1:line:2", Some("meaning"), t);
+            push(
+                EncounterContext::Glossed,
+                "watch:ep1:line:2",
+                Some("meaning"),
+                t,
+            );
         }
 
         // Scene practice (SV-10), when asked for. The generator is what
@@ -117,7 +130,13 @@ fn generate_with(
         let n_rev = if rng.gen_bool(0.35) { 2 } else { 1 };
         for _ in 0..n_rev {
             t += rng.gen_range(2..25) * DAY;
-            let mut probe = ReviewEvent::new("xx", &lemma, "meaning", Direction::Comprehension, 3);
+            let mut probe = ReviewEvent::new(
+                "xx",
+                &lemma,
+                "meaning",
+                Direction::Comprehension,
+                3,
+            );
             probe.occurred_at_ms = t;
 
             // Replay the log INCLUDING this review under the TRUTH weights and
@@ -140,7 +159,11 @@ fn generate_with(
 
             word_revs.pop();
             let Some(r) = predicted else { continue };
-            probe.rating = if rng.gen_bool(r.clamp(0.001, 0.999)) { 3 } else { 1 };
+            probe.rating = if rng.gen_bool(r.clamp(0.001, 0.999)) {
+                3
+            } else {
+                1
+            };
             word_revs.push(probe);
         }
         encounters.append(&mut word_encs);
@@ -149,14 +172,20 @@ fn generate_with(
     (encounters, reviews)
 }
 
-fn dataset_from(encounters: Vec<TokenEncounter>, reviews: Vec<ReviewEvent>) -> Dataset {
+fn dataset_from(
+    encounters: Vec<TokenEncounter>,
+    reviews: Vec<ReviewEvent>,
+) -> Dataset {
     // No analyzer: the synthetic surfaces ARE lemmas, so identity mapping.
     struct Identity;
     impl savi_core::analyzer::Analyzer for Identity {
         fn lang(&self) -> &'static str {
             "xx"
         }
-        fn analyze(&self, text: &str) -> Vec<savi_core::analyzer::AnalyzedToken> {
+        fn analyze(
+            &self,
+            text: &str,
+        ) -> Vec<savi_core::analyzer::AnalyzedToken> {
             vec![savi_core::analyzer::AnalyzedToken {
                 surface: text.to_string(),
                 lemma: text.to_string(),
@@ -181,19 +210,29 @@ fn the_fitter_recovers_weights_from_data_those_weights_generated() {
 
     let (encs, revs) = generate(truth, 700, 20_260_723);
     let ds = dataset_from(encs, revs);
-    assert!(ds.examples().len() > 300, "generated {} examples", ds.examples().len());
+    assert!(
+        ds.examples().len() > 300,
+        "generated {} examples",
+        ds.examples().len()
+    );
 
     // Fit ONLY the two parameters the generator actually varied. Selection is
     // tested separately; this test is about whether the optimizer can find a
     // known optimum.
     let free = [0usize, 4]; // bareRead, glossed
-    let mut objective =
-        |w: DepthWeights| loss::evaluate(&ds.predictions(w, None)).log_likelihood;
+    let mut objective = |w: DepthWeights| {
+        loss::evaluate(&ds.predictions(w, None)).log_likelihood
+    };
     let (fitted, ll, _) = select::fit_subset(
         &mut objective,
         DepthWeights::ANCHORED,
         &free,
-        SearchBudget { random_samples: 150, starts: 3, max_evals_per_start: 500, ..Default::default() },
+        SearchBudget {
+            random_samples: 150,
+            starts: 3,
+            max_evals_per_start: 500,
+            ..Default::default()
+        },
     );
 
     let truth_ll = objective(truth);
@@ -202,7 +241,10 @@ fn the_fitter_recovers_weights_from_data_those_weights_generated() {
         ll >= truth_ll - 3.0,
         "fit ({ll:.2}) should reach the truth's likelihood ({truth_ll:.2})"
     );
-    assert!(ll > anchored_ll, "fit ({ll:.2}) must beat anchored ({anchored_ll:.2})");
+    assert!(
+        ll > anchored_ll,
+        "fit ({ll:.2}) must beat anchored ({anchored_ll:.2})"
+    );
 
     // Recovery tolerance is generous on purpose: with ~900 Bernoulli draws the
     // likelihood surface has a real width, and the sampling noise in θ̂ is a
@@ -238,7 +280,12 @@ fn selection_frees_the_parameters_the_generator_actually_used() {
     let sel = select::forward_select(
         |w| loss::evaluate(&ds.predictions(w, None)).log_likelihood,
         &support,
-        SearchBudget { random_samples: 60, starts: 2, max_evals_per_start: 220, ..Default::default() },
+        SearchBudget {
+            random_samples: 60,
+            starts: 2,
+            max_evals_per_start: 220,
+            ..Default::default()
+        },
         CHI2_1DF_BONFERRONI,
     );
 
@@ -258,12 +305,16 @@ fn selection_frees_the_parameters_the_generator_actually_used() {
         "chatEcho",
     ] {
         let v = sel.verdicts.iter().find(|v| v.name == name).unwrap();
-        assert!(!v.freed, "{name} has no supporting data and must stay pinned");
+        assert!(
+            !v.freed,
+            "{name} has no supporting data and must stay pinned"
+        );
         assert_eq!(v.fitted, v.anchored, "{name} must keep its anchored value");
     }
     let anchored = DepthWeights::ANCHORED;
     assert!(
-        sel.weights.bare_read != anchored.bare_read || sel.weights.glossed != anchored.glossed,
+        sel.weights.bare_read != anchored.bare_read
+            || sel.weights.glossed != anchored.glossed,
         "at least one supported parameter should have moved"
     );
 }
@@ -281,15 +332,29 @@ fn a_log_the_anchored_model_already_explains_frees_nothing() {
     // the mismatch and tests what was actually intended.
     let (encs, revs) = generate(DepthWeights::ANCHORED, 700, 7);
     let ds = dataset_from(encs, revs);
-    assert!(ds.examples().len() > 300, "generated {} examples", ds.examples().len());
+    assert!(
+        ds.examples().len() > 300,
+        "generated {} examples",
+        ds.examples().len()
+    );
 
     let sel = select::forward_select(
         |w| loss::evaluate(&ds.predictions(w, None)).log_likelihood,
         &ds.support(),
-        SearchBudget { random_samples: 50, starts: 2, max_evals_per_start: 150, ..Default::default() },
+        SearchBudget {
+            random_samples: 50,
+            starts: 2,
+            max_evals_per_start: 150,
+            ..Default::default()
+        },
         CHI2_1DF_BONFERRONI,
     );
-    assert_eq!(sel.weights, DepthWeights::ANCHORED, "freed {:?}", sel.freed());
+    assert_eq!(
+        sel.weights,
+        DepthWeights::ANCHORED,
+        "freed {:?}",
+        sel.freed()
+    );
 }
 
 // ---- invariants the fit depends on -------------------------------------
@@ -349,7 +414,11 @@ fn restricting_the_replay_to_reviewed_lemmas_is_lossless() {
     assert_eq!(full.len(), restricted_obs.len());
     for (a, b) in full.iter().zip(restricted_obs.iter()) {
         assert_eq!(a.review_id, b.review_id);
-        assert_eq!(a.predicted_r, b.predicted_r, "prediction changed for {}", a.review_id);
+        assert_eq!(
+            a.predicted_r, b.predicted_r,
+            "prediction changed for {}",
+            a.review_id
+        );
     }
 }
 
@@ -391,9 +460,13 @@ fn scene_encounters_make_the_chat_weights_identifiable() {
     }
 
     // And the routing actually distinguishes them: every modality is present.
-    for modality in ["chat:read:", "chat:heard:", "chat:spoken:", "chat:echo:"] {
+    for modality in ["chat:read:", "chat:heard:", "chat:spoken:", "chat:echo:"]
+    {
         assert!(
-            encs.iter().any(|e| e.source.as_deref().is_some_and(|s| s.starts_with(modality))),
+            encs.iter().any(|e| e
+                .source
+                .as_deref()
+                .is_some_and(|s| s.starts_with(modality))),
             "generator emitted no {modality} encounters"
         );
     }

@@ -8,12 +8,22 @@ import {
 import type { SidecarLine } from "./types";
 
 function line(index: number, startMs: number, endMs: number): SidecarLine {
-  return { index, text: `line ${index}`, startMs, endMs, sourceStartMs: startMs * 7 };
+  return {
+    index,
+    text: `line ${index}`,
+    startMs,
+    endMs,
+    sourceStartMs: startMs * 7,
+  };
 }
 
 // Condensed timeline: two adjacent lines, then a 2000ms gap, then a final line.
 // [1000,3000) [3000,5000) ...gap... [7000,9000)
-const LINES: SidecarLine[] = [line(0, 1000, 3000), line(1, 3000, 5000), line(2, 7000, 9000)];
+const LINES: SidecarLine[] = [
+  line(0, 1000, 3000),
+  line(1, 3000, 5000),
+  line(2, 7000, 9000),
+];
 
 describe("findActiveLineIndex", () => {
   it("returns -1 before the first line", () => {

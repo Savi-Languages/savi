@@ -42,7 +42,9 @@ describe("speakerName", () => {
 describe("toneOf", () => {
   it("treats a speechless character line as narration", () => {
     // "(she slides the tag across)" is a stage direction whoever said it.
-    expect(toneOf(line({ say: "", did: "she slides the tag across" }))).toBe("narration");
+    expect(toneOf(line({ say: "", did: "she slides the tag across" }))).toBe(
+      "narration",
+    );
     expect(toneOf(line())).toBe("speech");
     expect(toneOf(line({ speaker: PLAYER }))).toBe("player");
   });
@@ -53,16 +55,27 @@ describe("tokenize", () => {
     // A reconstruction that drops a comma reads as a typo in the target
     // language — the last place to introduce one.
     const text = "¿Tiene una maleta, señora? ¡Sí!";
-    expect(tokenize(text).map((t) => t.text).join("")).toBe(text);
+    expect(
+      tokenize(text)
+        .map((t) => t.text)
+        .join(""),
+    ).toBe(text);
   });
 
   it("marks words tappable and punctuation not", () => {
     const tokens = tokenize("¿Sí, claro?");
-    expect(tokens.filter((t) => t.word).map((t) => t.text)).toEqual(["Sí", "claro"]);
+    expect(tokens.filter((t) => t.word).map((t) => t.text)).toEqual([
+      "Sí",
+      "claro",
+    ]);
   });
 
   it("keeps an apostrophe inside a word", () => {
-    expect(tokenize("l'homme").filter((t) => t.word).map((t) => t.text)).toEqual(["l'homme"]);
+    expect(
+      tokenize("l'homme")
+        .filter((t) => t.word)
+        .map((t) => t.text),
+    ).toEqual(["l'homme"]);
   });
 
   it("handles an empty line", () => {
@@ -71,7 +84,9 @@ describe("tokenize", () => {
 });
 
 describe("glossFor", () => {
-  const words: GlossWord[] = [{ word: "Maleta", lemma: "maleta", gloss: "suitcase" }];
+  const words: GlossWord[] = [
+    { word: "Maleta", lemma: "maleta", gloss: "suitcase" },
+  ];
   it("matches case-insensitively on the echoed surface", () => {
     expect(glossFor(words, "maleta")?.gloss).toBe("suitcase");
     expect(glossFor(words, "MALETA")?.gloss).toBe("suitcase");
@@ -88,7 +103,9 @@ describe("autoGlossed", () => {
     expect(autoGlossed(unknown, true)).toBe(true);
     expect(autoGlossed(unknown, false)).toBe(false);
     expect(autoGlossed({ word: "a" }, true)).toBe(false);
-    expect(autoGlossed({ word: "a", gloss: "x", skip: "known" }, true)).toBe(false);
+    expect(autoGlossed({ word: "a", gloss: "x", skip: "known" }, true)).toBe(
+      false,
+    );
     expect(autoGlossed(undefined, true)).toBe(false);
   });
 });
@@ -98,11 +115,22 @@ describe("coverageLabel", () => {
     // The scene owes nobody N words; it offers a register and counts hits.
     expect(coverageLabel(scene)).toBe("1 word");
     expect(
-      coverageLabel({ ...scene, coverage: { ...scene.coverage, surfaced: { maleta: "npc", facturar: "player" } } }),
+      coverageLabel({
+        ...scene,
+        coverage: {
+          ...scene.coverage,
+          surfaced: { maleta: "npc", facturar: "player" },
+        },
+      }),
     ).toBe("2 words");
   });
   it("says nothing when the scene planned no words", () => {
-    expect(coverageLabel({ ...scene, coverage: { lexicon: [], surfaced: {} } } as SceneState)).toBe("");
+    expect(
+      coverageLabel({
+        ...scene,
+        coverage: { lexicon: [], surfaced: {} },
+      } as SceneState),
+    ).toBe("");
     expect(coverageLabel(null)).toBe("");
   });
 });
@@ -119,7 +147,10 @@ describe("canSpeak", () => {
 
 describe("composeAct", () => {
   it("sends speech alone", () => {
-    expect(composeAct("speech", "Hola", "")).toEqual({ mode: "speech", text: "Hola" });
+    expect(composeAct("speech", "Hola", "")).toEqual({
+      mode: "speech",
+      text: "Hola",
+    });
   });
 
   it("sends an action alone", () => {
@@ -150,7 +181,10 @@ describe("composeAct", () => {
   });
 
   it("treats a blank added line as absent", () => {
-    expect(composeAct("speech", "Hola", "   ")).toEqual({ mode: "speech", text: "Hola" });
+    expect(composeAct("speech", "Hola", "   ")).toEqual({
+      mode: "speech",
+      text: "Hola",
+    });
   });
 
   it("refuses an empty primary field", () => {

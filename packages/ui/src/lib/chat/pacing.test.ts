@@ -11,12 +11,15 @@ describe("settledWithin", () => {
   it("resolves on the deadline when nothing ever settles", async () => {
     // The case the bound exists for: a platform that never reports the end of
     // an utterance must not strand the learner in a finished scene.
-    await expect(settledWithin(new Promise(() => {}), 5)).resolves.toBeUndefined();
+    await expect(
+      settledWithin(new Promise(() => {}), 5),
+    ).resolves.toBeUndefined();
   });
 
   it("treats a rejection as permission to move on", async () => {
-    await expect(settledWithin(Promise.reject(new Error("no voice")), 10_000)).resolves
-      .toBeUndefined();
+    await expect(
+      settledWithin(Promise.reject(new Error("no voice")), 10_000),
+    ).resolves.toBeUndefined();
   });
 
   it("waits long enough for a real closing line", () => {

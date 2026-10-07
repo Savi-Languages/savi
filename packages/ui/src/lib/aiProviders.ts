@@ -65,7 +65,11 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "openrouter",
-    models: ["qwen/qwen-2.5-72b-instruct", "meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat"],
+    models: [
+      "qwen/qwen-2.5-72b-instruct",
+      "meta-llama/llama-3.3-70b-instruct",
+      "deepseek/deepseek-chat",
+    ],
     name: "OpenRouter",
     defaultModel: "qwen/qwen-2.5-72b-instruct",
     learningModel: "google/gemini-3.1-pro-preview",
@@ -134,7 +138,9 @@ export function isAiProvider(id: string): boolean {
 /** What model a stored key will actually be spent on: the user's choice, or
  *  savi's default for that provider. Never blank — "unset" is a real answer
  *  the user should be able to read. */
-export function effectiveModel(key: Pick<UserApiKey, "provider" | "model">): string {
+export function effectiveModel(
+  key: Pick<UserApiKey, "provider" | "model">,
+): string {
   const chosen = key.model?.trim();
   if (chosen) return chosen;
   return findProvider(key.provider)?.defaultModel ?? "default";
@@ -147,7 +153,9 @@ export function effectiveModel(key: Pick<UserApiKey, "provider" | "model">): str
  *  serves the OpenSubtitles section too and that one wants oldest-first (its
  *  quota loop burns through keys in age order). Listing these in any other
  *  order would make the screen quietly disagree with the chain. */
-export function inPrecedenceOrder<T extends Pick<UserApiKey, "createdAtMs">>(keys: T[]): T[] {
+export function inPrecedenceOrder<T extends Pick<UserApiKey, "createdAtMs">>(
+  keys: T[],
+): T[] {
   return [...keys].sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
 
@@ -162,7 +170,9 @@ export function acceptsModel(id: string): boolean {
  *  The dropdown is built from THIS, not from the full list: offering a model
  *  behind a provider with no key is offering something that cannot be spent,
  *  and the resulting 502 would name a provider the learner never chose. */
-export function reachableProviders(keys: readonly UserApiKey[]): AiProviderSpec[] {
+export function reachableProviders(
+  keys: readonly UserApiKey[],
+): AiProviderSpec[] {
   const held = new Set(keys.map((k) => k.provider));
   return AI_PROVIDERS.filter((p) => p.kind === "chat" && held.has(p.id));
 }
@@ -179,7 +189,10 @@ export function modelChoices(
   lead: "default" | "learning" = "default",
 ): string[] {
   const current = chosen?.trim();
-  const first = lead === "learning" ? (spec.learningModel ?? spec.defaultModel) : spec.defaultModel;
+  const first =
+    lead === "learning"
+      ? (spec.learningModel ?? spec.defaultModel)
+      : spec.defaultModel;
   const known = [first, spec.defaultModel, ...spec.models];
   const out = [...new Set(known)];
   if (current && !out.includes(current)) out.unshift(current);

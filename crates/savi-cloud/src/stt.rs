@@ -44,7 +44,8 @@ use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::{savi_notice, savi_warn, AppState};
 
-const GROQ_STT_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
+const GROQ_STT_URL: &str =
+    "https://api.groq.com/openai/v1/audio/transcriptions";
 const OPENAI_STT_URL: &str = "https://api.openai.com/v1/audio/transcriptions";
 
 const DEFAULT_GROQ_STT_MODEL: &str = "whisper-large-v3-turbo";
@@ -107,7 +108,11 @@ impl SttState {
     /// answers 501, like the AI proxy and the Drive broker.
     pub fn from_env() -> Option<Arc<Self>> {
         let mut providers = Vec::new();
-        let mut add = |name: &str, url: &str, key_env: &str, model_env: &str, default: &str| {
+        let mut add = |name: &str,
+                       url: &str,
+                       key_env: &str,
+                       model_env: &str,
+                       default: &str| {
             if let Ok(key) = std::env::var(key_env) {
                 let key = key.trim().to_string();
                 if key.is_empty() {
@@ -127,21 +132,43 @@ impl SttState {
                 });
             }
         };
-        add("groq", GROQ_STT_URL, "GROQ_API_KEY", "SAVI_GROQ_STT_MODEL", DEFAULT_GROQ_STT_MODEL);
-        add("openai", OPENAI_STT_URL, "OPENAI_API_KEY", "SAVI_OPENAI_STT_MODEL", DEFAULT_OPENAI_STT_MODEL);
+        add(
+            "groq",
+            GROQ_STT_URL,
+            "GROQ_API_KEY",
+            "SAVI_GROQ_STT_MODEL",
+            DEFAULT_GROQ_STT_MODEL,
+        );
+        add(
+            "openai",
+            OPENAI_STT_URL,
+            "OPENAI_API_KEY",
+            "SAVI_OPENAI_STT_MODEL",
+            DEFAULT_OPENAI_STT_MODEL,
+        );
 
         if providers.is_empty() {
             savi_notice!("stt: not configured (no provider keys) — /v2/ai/transcribe answers 501");
             return None;
         }
-        let names: Vec<&str> = providers.iter().map(|p| p.name.as_str()).collect();
+        let names: Vec<&str> =
+            providers.iter().map(|p| p.name.as_str()).collect();
         savi_notice!("stt: configured — providers [{}]", names.join(", "));
-        Some(Arc::new(Self { providers, transport: Arc::new(UreqStt) }))
+        Some(Arc::new(Self {
+            providers,
+            transport: Arc::new(UreqStt),
+        }))
     }
 
     /// Assemble from explicit parts — the seam for tests.
-    pub fn from_parts(providers: Vec<SttProvider>, transport: Arc<dyn SttTransport>) -> Arc<Self> {
-        Arc::new(Self { providers, transport })
+    pub fn from_parts(
+        providers: Vec<SttProvider>,
+        transport: Arc<dyn SttTransport>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            providers,
+            transport,
+        })
     }
 }
 
@@ -210,13 +237,21 @@ pub async fn transcribe(
     body: Bytes,
 ) -> ApiResult<Json<TranscribeResponse>> {
     let stt = state.stt.clone().ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_IMPLEMENTED, "speech-to-text is not configured on this deployment").at("cloud.stt", "stt_not_configured")
+        ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "speech-to-text is not configured on this deployment",
+        )
+        .at("cloud.stt", "stt_not_configured")
     })?;
     if body.is_empty() {
         return Err(ApiError::bad_request("audio body must not be empty"));
     }
     if body.len() > MAX_AUDIO_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "audio clip too large").at("cloud.stt", "too_large"));
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "audio clip too large",
+        )
+        .at("cloud.stt", "too_large"));
     }
 
     let content_type = headers
@@ -229,7 +264,11 @@ pub async fn transcribe(
     let mut chain = user_stt_providers(&user_ai);
     chain.extend(stt.providers.iter().cloned());
     if chain.is_empty() {
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no speech provider is configured").at("cloud.stt", "stt_not_configured"));
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "no speech provider is configured",
+        )
+        .at("cloud.stt", "stt_not_configured"));
     }
 
     // Byte count and provider only. The transcript is the user's own speech and
@@ -237,12 +276,21 @@ pub async fn transcribe(
     savi_notice!("stt: transcribing {} bytes ({content_type})", body.len());
 
     let out = tokio::task::spawn_blocking(move || {
-        run_transcribe(stt.transport.as_ref(), &chain, &body, &content_type, q.lang.as_deref())
+        run_transcribe(
+            stt.transport.as_ref(),
+            &chain,
+            &body,
+            &content_type,
+            q.lang.as_deref(),
+        )
     })
     .await
     .map_err(|e| ApiError::internal(format!("stt task: {e}")))?;
 
-    out.map(Json).ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all speech providers failed").at("cloud.stt", "stt_failed"))
+    out.map(Json).ok_or_else(|| {
+        ApiError::new(StatusCode::BAD_GATEWAY, "all speech providers failed")
+            .at("cloud.stt", "stt_failed")
+    })
 }
 
 /// First provider to return non-empty text wins; one retry on a transient
@@ -297,7 +345,12 @@ struct UreqStt;
 
 /// Hand-built multipart, because the providers require it and pulling in a
 /// multipart crate to send three fields would be the larger cost.
-fn multipart_body(audio: &[u8], content_type: &str, model: &str, lang: Option<&str>) -> (String, Vec<u8>) {
+fn multipart_body(
+    audio: &[u8],
+    content_type: &str,
+    model: &str,
+    lang: Option<&str>,
+) -> (String, Vec<u8>) {
     let boundary = "savi-stt-boundary-8f2a1c";
     let filename = match content_type {
         ct if ct.contains("mp4") || ct.contains("m4a") => "clip.mp4",
@@ -347,16 +400,26 @@ impl SttTransport for UreqStt {
         let resp = match resp {
             Ok(r) => r,
             Err(ureq::Error::Status(code, r)) => {
-                let snippet = r.into_string().unwrap_or_default().chars().take(200).collect::<String>();
+                let snippet = r
+                    .into_string()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect::<String>();
                 return Err(LlmError::Status(code, snippet));
             }
-            Err(ureq::Error::Transport(t)) => return Err(LlmError::Other(t.to_string())),
+            Err(ureq::Error::Transport(t)) => {
+                return Err(LlmError::Other(t.to_string()))
+            }
         };
-        let json: serde_json::Value =
-            resp.into_json().map_err(|e| LlmError::Other(format!("stt: bad json: {e}")))?;
+        let json: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| LlmError::Other(format!("stt: bad json: {e}")))?;
         let text = json["text"]
             .as_str()
-            .ok_or_else(|| LlmError::Other("stt: no `text` in response".into()))?
+            .ok_or_else(|| {
+                LlmError::Other("stt: no `text` in response".into())
+            })?
             .to_string();
         Ok(Transcript { text })
     }
@@ -380,7 +443,8 @@ impl FakeStt {
     }
 
     pub fn with(mut self, provider: &str, reply: Result<&str, u16>) -> Self {
-        self.replies.insert(provider.into(), reply.map(str::to_string));
+        self.replies
+            .insert(provider.into(), reply.map(str::to_string));
         self
     }
 
@@ -408,7 +472,10 @@ impl SttTransport for FakeStt {
         match self.replies.get(&p.name) {
             Some(Ok(t)) => Ok(Transcript { text: t.clone() }),
             Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
-            None => Err(LlmError::Other(format!("fake: unscripted provider {}", p.name))),
+            None => Err(LlmError::Other(format!(
+                "fake: unscripted provider {}",
+                p.name
+            ))),
         }
     }
 }
@@ -425,8 +492,11 @@ mod tests {
         let s = String::from_utf8_lossy(&body);
         assert!(s.contains("filename=\"clip.mp4\""), "{s}");
 
-        let (_, body) = multipart_body(b"x", "audio/webm;codecs=opus", "m", None);
-        assert!(String::from_utf8_lossy(&body).contains("filename=\"clip.webm\""));
+        let (_, body) =
+            multipart_body(b"x", "audio/webm;codecs=opus", "m", None);
+        assert!(
+            String::from_utf8_lossy(&body).contains("filename=\"clip.webm\"")
+        );
     }
 
     #[test]
@@ -445,10 +515,15 @@ mod tests {
 
     #[test]
     fn the_chain_falls_through_a_failing_provider() {
-        let fake = FakeStt::new().with("groq", Err(500)).with("openai", Ok("hola"));
+        let fake = FakeStt::new()
+            .with("groq", Err(500))
+            .with("openai", Ok("hola"));
         let out = run_transcribe(
             &fake,
-            &[SttProvider::new("groq", "w"), SttProvider::new("openai", "o")],
+            &[
+                SttProvider::new("groq", "w"),
+                SttProvider::new("openai", "o"),
+            ],
             b"x",
             "audio/webm",
             None,
@@ -462,10 +537,15 @@ mod tests {
 
     #[test]
     fn a_bad_key_is_not_retried() {
-        let fake = FakeStt::new().with("groq", Err(401)).with("openai", Ok("hola"));
+        let fake = FakeStt::new()
+            .with("groq", Err(401))
+            .with("openai", Ok("hola"));
         run_transcribe(
             &fake,
-            &[SttProvider::new("groq", "w"), SttProvider::new("openai", "o")],
+            &[
+                SttProvider::new("groq", "w"),
+                SttProvider::new("openai", "o"),
+            ],
             b"x",
             "audio/webm",
             None,
@@ -478,10 +558,15 @@ mod tests {
         // An empty transcript means the clip had no speech in it. Falling
         // through to another provider would just spend money to be told the
         // same thing, and 502-ing would be a lie.
-        let fake = FakeStt::new().with("groq", Ok("   ")).with("openai", Ok("something"));
+        let fake = FakeStt::new()
+            .with("groq", Ok("   "))
+            .with("openai", Ok("something"));
         let out = run_transcribe(
             &fake,
-            &[SttProvider::new("groq", "w"), SttProvider::new("openai", "o")],
+            &[
+                SttProvider::new("groq", "w"),
+                SttProvider::new("openai", "o"),
+            ],
             b"x",
             "audio/webm",
             None,
@@ -494,6 +579,13 @@ mod tests {
     #[test]
     fn every_provider_failing_is_none() {
         let fake = FakeStt::new().with("groq", Err(403));
-        assert!(run_transcribe(&fake, &[SttProvider::new("groq", "w")], b"x", "audio/webm", None).is_none());
+        assert!(run_transcribe(
+            &fake,
+            &[SttProvider::new("groq", "w")],
+            b"x",
+            "audio/webm",
+            None
+        )
+        .is_none());
     }
 }

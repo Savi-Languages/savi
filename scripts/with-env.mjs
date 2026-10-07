@@ -12,12 +12,17 @@
 // all it needs to be.
 
 import { spawnTool } from "./spawn-tool.mjs";
-import { WIN_TOOLCHAIN_FLAG, applyWinArmToolchain } from "./win-arm-toolchain.mjs";
+import {
+  WIN_TOOLCHAIN_FLAG,
+  applyWinArmToolchain,
+} from "./win-arm-toolchain.mjs";
 
 const argv = process.argv.slice(2);
 const split = argv.indexOf("--");
 if (split === -1 || split === argv.length - 1) {
-  console.error("usage: with-env.mjs KEY=VALUE [KEY=VALUE...] -- <command> [args...]");
+  console.error(
+    "usage: with-env.mjs KEY=VALUE [KEY=VALUE...] -- <command> [args...]",
+  );
   process.exit(2);
 }
 
@@ -26,7 +31,9 @@ const env = { ...process.env };
 // `--win-toolchain` asks for the Windows-on-Arm C toolchain to be filled in
 // (a no-op everywhere else). It goes first, before the KEY=VALUE pairs, so an
 // explicit pair on the command line still has the last word.
-const assignments = argv.slice(0, split).filter((arg) => arg !== WIN_TOOLCHAIN_FLAG);
+const assignments = argv
+  .slice(0, split)
+  .filter((arg) => arg !== WIN_TOOLCHAIN_FLAG);
 if (argv.slice(0, split).includes(WIN_TOOLCHAIN_FLAG)) {
   applyWinArmToolchain(env, { label: "with-env" });
 }

@@ -2,16 +2,25 @@ import { describe, expect, it, vi } from "vitest";
 import { bytesToBase64, restoreEpisodeFromDrive } from "./restoreFromDrive";
 import type { DriveEpisode } from "./driveLibrary";
 
-type RestoreBody = { sidecarJson: string; audioBase64: string; recapBase64?: string };
+type RestoreBody = {
+  sidecarJson: string;
+  audioBase64: string;
+  recapBase64?: string;
+};
 const restoreStub = () =>
-  vi.fn(async (_id: string, _body: RestoreBody) => ({ ok: true, episodeId: _id }));
+  vi.fn(async (_id: string, _body: RestoreBody) => ({
+    ok: true,
+    episodeId: _id,
+  }));
 
 function res(body: Uint8Array | string, ok = true, status = 200): Response {
   return {
     ok,
     status,
-    arrayBuffer: async () => (typeof body === "string" ? new TextEncoder().encode(body) : body).buffer,
-    text: async () => (typeof body === "string" ? body : new TextDecoder().decode(body)),
+    arrayBuffer: async () =>
+      (typeof body === "string" ? new TextEncoder().encode(body) : body).buffer,
+    text: async () =>
+      typeof body === "string" ? body : new TextDecoder().decode(body),
   } as unknown as Response;
 }
 
@@ -52,7 +61,11 @@ describe("restoreEpisodeFromDrive", () => {
     };
     const daemonApi = { restoreEpisode: restoreStub() };
 
-    await restoreEpisodeFromDrive(drive, daemonApi, episode({ recapFileId: "recap-1" }));
+    await restoreEpisodeFromDrive(
+      drive,
+      daemonApi,
+      episode({ recapFileId: "recap-1" }),
+    );
 
     expect(daemonApi.restoreEpisode).toHaveBeenCalledOnce();
     const [id, body] = daemonApi.restoreEpisode.mock.calls[0];
@@ -70,13 +83,17 @@ describe("restoreEpisodeFromDrive", () => {
     };
     const daemonApi = { restoreEpisode: restoreStub() };
     await restoreEpisodeFromDrive(drive, daemonApi, episode());
-    expect(daemonApi.restoreEpisode.mock.calls[0][1].recapBase64).toBeUndefined();
+    expect(
+      daemonApi.restoreEpisode.mock.calls[0][1].recapBase64,
+    ).toBeUndefined();
   });
 
   it("throws and never posts when a download fails", async () => {
     const drive = { getMedia: vi.fn(async () => res("", false, 403)) };
     const daemonApi = { restoreEpisode: restoreStub() };
-    await expect(restoreEpisodeFromDrive(drive, daemonApi, episode())).rejects.toThrow(/Drive 403/);
+    await expect(
+      restoreEpisodeFromDrive(drive, daemonApi, episode()),
+    ).rejects.toThrow(/Drive 403/);
     expect(daemonApi.restoreEpisode).not.toHaveBeenCalled();
   });
 });

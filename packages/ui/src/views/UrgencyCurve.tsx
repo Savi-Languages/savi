@@ -11,7 +11,14 @@
 // presentation is opinionated.
 
 import { useEffect, useMemo, useState } from "react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { api } from "../lib/instances";
 import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
 import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
@@ -32,7 +39,9 @@ import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
  *  curve underneath; only the headline number changed. */
 function reviewedHeading(count: number | undefined): string {
   if (count === undefined) return "Reviewed today"; // older cloud: no number to claim
-  return count === 1 ? "Reviewed 1 word today" : `Reviewed ${count} words today`;
+  return count === 1
+    ? "Reviewed 1 word today"
+    : `Reviewed ${count} words today`;
 }
 
 interface Props {
@@ -54,7 +63,9 @@ function CurveSkeleton() {
       <div className="h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 to-surface-2/20" />
       <div className="grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs text-muted">
         <span>remembered</span>
-        <span className="hidden text-center text-muted/70 sm:block">how faded your words are</span>
+        <span className="hidden text-center text-muted/70 sm:block">
+          how faded your words are
+        </span>
         <span className="text-right">forgotten</span>
       </div>
     </section>
@@ -104,7 +115,10 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   // the client that knows the timezone computes it. Recomputed per mount
   // rather than memoised forever, so a session running past midnight picks up
   // the new day on its next load.
-  const dayStart = useMemo(() => startOfLocalDay(Date.now(), currentTimeZone()), []);
+  const dayStart = useMemo(
+    () => startOfLocalDay(Date.now(), currentTimeZone()),
+    [],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -155,7 +169,8 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   if (total === 0) {
     return (
       <p className="text-sm text-muted">
-        Nothing is waiting for review yet — words enter the queue as you meet them.
+        Nothing is waiting for review yet — words enter the queue as you meet
+        them.
       </p>
     );
   }
@@ -163,7 +178,9 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">{reviewedHeading(data.reviewedSince)}</h2>
+        <h2 className="text-sm font-medium text-muted">
+          {reviewedHeading(data.reviewedSince)}
+        </h2>
       </div>
 
       <div className="h-32 w-full">
@@ -172,11 +189,22 @@ export default function UrgencyCurve({ lang, mode }: Props) {
               curve is free to run edge to edge. Recharts centres a tick label
               on its tick, so keeping them inside meant either clipping the
               end labels or reserving margin the curve then couldn't use. */}
-          <AreaChart data={points} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+          <AreaChart
+            data={points}
+            margin={{ top: 4, right: 0, bottom: 0, left: 0 }}
+          >
             <defs>
               <linearGradient id="urgency-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--color-flag)" stopOpacity={0.55} />
-                <stop offset="100%" stopColor="var(--color-flag)" stopOpacity={0.05} />
+                <stop
+                  offset="0%"
+                  stopColor="var(--color-flag)"
+                  stopOpacity={0.55}
+                />
+                <stop
+                  offset="100%"
+                  stopColor="var(--color-flag)"
+                  stopOpacity={0.05}
+                />
               </linearGradient>
             </defs>
             {/* The domain now matches the data exactly, so the curve spans the

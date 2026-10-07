@@ -41,29 +41,39 @@ use savi_cloud::{savi_notice, savi_warn};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
 
     // Fail closed: refuse to start without a real verifier unless dev auth is
-    // explicitly opted into. Preference order: asymmetric JWKS (no secret on our
-    // side) > HS256 shared secret. A forgotten config must not disable auth.
-    let audience = std::env::var("SUPABASE_JWT_AUD").unwrap_or_else(|_| "authenticated".into());
-    let jwks_url = std::env::var("SUPABASE_JWKS_URL").ok().filter(|s| !s.is_empty());
-    let secret = std::env::var("SUPABASE_JWT_SECRET").ok().filter(|s| !s.is_empty());
+    // explicitly opted into. Preference order: asymmetric JWKS (no secret on
+    // our side) > HS256 shared secret. A forgotten config must not disable
+    // auth.
+    let audience = std::env::var("SUPABASE_JWT_AUD")
+        .unwrap_or_else(|_| "authenticated".into());
+    let jwks_url = std::env::var("SUPABASE_JWKS_URL")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let secret = std::env::var("SUPABASE_JWT_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty());
     let auth = if let Some(url) = jwks_url {
         let verifier = Arc::new(JwksVerifier::new(url, audience));
         // Load the keys before serving; refuse to boot if the JWKS is
         // unreachable (fail-closed — never serve with no way to verify tokens).
-        verifier
-            .refresh()
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to load Supabase JWKS: {e}"))?;
+        verifier.refresh().await.map_err(|e| {
+            anyhow::anyhow!("failed to load Supabase JWKS: {e}")
+        })?;
         // Follow signing-key rotation without a restart.
         let bg = verifier.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 if let Err(e) = bg.refresh().await {
-                    savi_warn!("JWKS refresh failed (keeping cached keys): {e}");
+                    savi_warn!(
+                        "JWKS refresh failed (keeping cached keys): {e}"
+                    );
                 }
             }
         });
@@ -101,8 +111,11 @@ async fn main() -> anyhow::Result<()> {
     let stt = savi_cloud::stt::SttState::from_env();
     // SV-10 scene transcripts. Absent is supported: scenes are playable, just
     // not saved, and /v2/chat/sessions answers 501.
-    let objects = savi_cloud::objects::SupabaseObjectStore::from_env()
-        .map(|s| std::sync::Arc::new(s) as std::sync::Arc<dyn savi_cloud::objects::ObjectStore>);
+    let objects =
+        savi_cloud::objects::SupabaseObjectStore::from_env().map(|s| {
+            std::sync::Arc::new(s)
+                as std::sync::Arc<dyn savi_cloud::objects::ObjectStore>
+        });
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -122,10 +135,15 @@ async fn main() -> anyhow::Result<()> {
 
     let warm_state = state.clone();
     let warm_started = std::time::Instant::now();
-    tokio::task::spawn_blocking(move || savi_cloud::frequency::warm_all(&warm_state.analyzers))
-        .await
-        .map_err(|e| anyhow::anyhow!("frequency warm-up panicked: {e}"))??;
-    savi_notice!("frequency bands warmed in {}ms", warm_started.elapsed().as_millis());
+    tokio::task::spawn_blocking(move || {
+        savi_cloud::frequency::warm_all(&warm_state.analyzers)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("frequency warm-up panicked: {e}"))??;
+    savi_notice!(
+        "frequency bands warmed in {}ms",
+        warm_started.elapsed().as_millis()
+    );
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -144,16 +162,22 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
         "GOOGLE_OAUTH_REDIRECT_URL",
         "DRIVE_TOKEN_KEY",
     ];
-    let values: Vec<Option<String>> =
-        vars.iter().map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).collect();
+    let values: Vec<Option<String>> = vars
+        .iter()
+        .map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+        .collect();
     let set = values.iter().filter(|v| v.is_some()).count();
     if set == 0 {
         savi_notice!("drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive routes answer 501");
         return Ok(None);
     }
     if set < vars.len() {
-        let missing: Vec<&str> =
-            vars.iter().zip(&values).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+        let missing: Vec<&str> = vars
+            .iter()
+            .zip(&values)
+            .filter(|(_, v)| v.is_none())
+            .map(|(n, _)| *n)
+            .collect();
         anyhow::bail!("drive: partial config — missing {}", missing.join(", "));
     }
     let mut values = values.into_iter().map(Option::unwrap);
@@ -166,7 +190,11 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
     let key = savi_cloud::crypto::TokenKey::from_base64(&key_b64)?;
     savi_notice!("drive: token broker configured (redirect: {redirect_url})");
     Ok(Some(Arc::new(savi_cloud::drive::DriveState::new(
-        savi_cloud::google::OAuthClient { client_id, client_secret, redirect_url },
+        savi_cloud::google::OAuthClient {
+            client_id,
+            client_secret,
+            redirect_url,
+        },
         key,
         Arc::new(savi_cloud::google::UreqGoogle),
     ))))
@@ -174,8 +202,11 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
 
 #[cfg(feature = "postgres")]
 async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
-    let url = std::env::var("DATABASE_URL")
-        .map_err(|_| anyhow::anyhow!("DATABASE_URL is required (built with --features postgres)"))?;
+    let url = std::env::var("DATABASE_URL").map_err(|_| {
+        anyhow::anyhow!(
+            "DATABASE_URL is required (built with --features postgres)"
+        )
+    })?;
     // Supabase's TRANSACTION pooler (port 6543) multiplexes backends and
     // collides with sqlx's prepared statements ("sqlx_s_N already exists" 500s
     // on every query). The session pooler (5432) is the supported path — refuse
@@ -193,6 +224,8 @@ async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
 
 #[cfg(not(feature = "postgres"))]
 async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
-    savi_warn!("built without `postgres` — in-memory store, data is NOT persisted");
+    savi_warn!(
+        "built without `postgres` — in-memory store, data is NOT persisted"
+    );
     Ok(Arc::new(savi_cloud::store::InMemoryStore::default()))
 }

@@ -17,7 +17,10 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { WIN_TOOLCHAIN_FLAG, applyWinArmToolchain } from "./win-arm-toolchain.mjs";
+import {
+  WIN_TOOLCHAIN_FLAG,
+  applyWinArmToolchain,
+} from "./win-arm-toolchain.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -44,7 +47,9 @@ const forwarded = process.argv.slice(2);
 const wantsToolchain = forwarded[0] === WIN_TOOLCHAIN_FLAG;
 const [script, ...args] = wantsToolchain ? forwarded.slice(1) : forwarded;
 if (!script) {
-  console.error(`usage: run-sh.mjs [${WIN_TOOLCHAIN_FLAG}] <script.sh> [args...]`);
+  console.error(
+    `usage: run-sh.mjs [${WIN_TOOLCHAIN_FLAG}] <script.sh> [args...]`,
+  );
   process.exit(2);
 }
 
@@ -52,7 +57,11 @@ const env = { ...process.env };
 if (wantsToolchain) applyWinArmToolchain(env, { label: "run-sh" });
 
 const bash = findBash();
-const child = spawn(bash, [script, ...args], { stdio: "inherit", cwd: repoRoot, env });
+const child = spawn(bash, [script, ...args], {
+  stdio: "inherit",
+  cwd: repoRoot,
+  env,
+});
 child.on("error", (err) => {
   console.error(`run-sh: could not run '${bash} ${script}': ${err.message}`);
   if (process.platform === "win32") {

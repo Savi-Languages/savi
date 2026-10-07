@@ -60,14 +60,21 @@ fn app_with_seal() -> axum::Router {
         objects: None,
         stt: None,
         seal_key: Some(Arc::new(
-            savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
+            savi_cloud::crypto::TokenKey::from_base64_named(
+                &secret,
+                "SAVI_KEY_SEAL_SECRET",
+            )
+            .unwrap(),
         )),
         target_locks: Default::default(),
     });
     build_router(state)
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -79,7 +86,12 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
     (status, body)
 }
 
-fn req(method: &str, uri: &str, user: &str, body: Option<serde_json::Value>) -> Request<Body> {
+fn req(
+    method: &str,
+    uri: &str,
+    user: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -100,7 +112,12 @@ fn add_key(provider: &str, key: &str, label: &str) -> serde_json::Value {
 #[tokio::test]
 async fn api_keys_require_auth() {
     let res = app()
-        .oneshot(Request::builder().uri("/v2/api-keys").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/v2/api-keys")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -111,7 +128,12 @@ async fn add_list_delete_round_trip() {
     let app = app();
     let (status, created) = send(
         &app,
-        req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "abc123", "personal"))),
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "abc123", "personal")),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {created}");
@@ -119,21 +141,35 @@ async fn add_list_delete_round_trip() {
     assert_eq!(created["key"], "abc123", "raw key returns to its owner");
     assert_eq!(created["label"], "personal");
     assert_eq!(created["exhaustedUntilMs"], 0);
-    let id = created["id"].as_str().expect("server-assigned id").to_string();
+    let id = created["id"]
+        .as_str()
+        .expect("server-assigned id")
+        .to_string();
 
-    let (status, listed) =
-        send(&app, req("GET", "/v2/api-keys?provider=opensubtitles", "leon", None)).await;
+    let (status, listed) = send(
+        &app,
+        req("GET", "/v2/api-keys?provider=opensubtitles", "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {listed}");
     let keys = listed["keys"].as_array().unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0]["id"].as_str().unwrap(), id);
 
-    let (status, ok) = send(&app, req("DELETE", &format!("/v2/api-keys/{id}"), "leon", None)).await;
+    let (status, ok) = send(
+        &app,
+        req("DELETE", &format!("/v2/api-keys/{id}"), "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {ok}");
     assert_eq!(ok["ok"], true);
 
-    let (_, listed) = send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
-    assert!(listed["keys"].as_array().unwrap().is_empty(), "body: {listed}");
+    let (_, listed) =
+        send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
+    assert!(
+        listed["keys"].as_array().unwrap().is_empty(),
+        "body: {listed}"
+    );
 }
 
 #[tokio::test]
@@ -141,7 +177,12 @@ async fn keys_list_oldest_first() {
     let app = app();
     let (_, first) = send(
         &app,
-        req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "first", "a"))),
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "first", "a")),
+        ),
     )
     .await;
     // created_at_ms is server-stamped at millisecond grain — space the adds
@@ -149,10 +190,16 @@ async fn keys_list_oldest_first() {
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let (_, second) = send(
         &app,
-        req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "second", "b"))),
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "second", "b")),
+        ),
     )
     .await;
-    let (_, listed) = send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
+    let (_, listed) =
+        send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
     let keys = listed["keys"].as_array().unwrap();
     assert_eq!(keys.len(), 2);
     // Rotation starts from the oldest key, so the list is insertion-ordered.
@@ -165,17 +212,33 @@ async fn keys_are_user_isolated() {
     let app = app();
     let (_, created) = send(
         &app,
-        req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "abc123", "x"))),
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "abc123", "x")),
+        ),
     )
     .await;
     let id = created["id"].as_str().unwrap();
 
-    let (_, listed) = send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
-    assert!(listed["keys"].as_array().unwrap().is_empty(), "body: {listed}");
+    let (_, listed) =
+        send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
+    assert!(
+        listed["keys"].as_array().unwrap().is_empty(),
+        "body: {listed}"
+    );
 
-    let (status, _) =
-        send(&app, req("DELETE", &format!("/v2/api-keys/{id}"), "khalifa", None)).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "a foreign key must read as absent");
+    let (status, _) = send(
+        &app,
+        req("DELETE", &format!("/v2/api-keys/{id}"), "khalifa", None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a foreign key must read as absent"
+    );
 
     let (_, still) = send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
     assert_eq!(still["keys"].as_array().unwrap().len(), 1);
@@ -192,14 +255,19 @@ async fn add_validates_provider_key_and_label() {
         add_key("opensubtitles", "abc123", &"l".repeat(65)),
     ];
     for body in cases {
-        let (status, res) = send(&app, req("POST", "/v2/api-keys", "leon", Some(body.clone()))).await;
+        let (status, res) = send(
+            &app,
+            req("POST", "/v2/api-keys", "leon", Some(body.clone())),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "accepted: {body} → {res}");
     }
 }
 
 #[tokio::test]
 async fn delete_of_unknown_key_is_404() {
-    let (status, _) = send(&app(), req("DELETE", "/v2/api-keys/nope", "leon", None)).await;
+    let (status, _) =
+        send(&app(), req("DELETE", "/v2/api-keys/nope", "leon", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -210,16 +278,32 @@ async fn llm_provider_key_is_never_readable_after_storing() {
     let app = app_with_seal();
     const RAW: &str = "sk-ant-api03-supersecret-value";
 
-    let (status, created) = send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("anthropic", RAW, "personal")))).await;
+    let (status, created) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("anthropic", RAW, "personal")),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["masked"], true);
     assert_ne!(created["key"], RAW, "POST must not echo the raw key back");
 
-    let (status, listed) = send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
+    let (status, listed) =
+        send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
     assert_eq!(status, StatusCode::OK);
     let body = listed.to_string();
-    assert!(!body.contains(RAW), "the raw key must never appear in a response: {body}");
-    assert!(!body.contains("supersecret"), "not even a fragment of it: {body}");
+    assert!(
+        !body.contains(RAW),
+        "the raw key must never appear in a response: {body}"
+    );
+    assert!(
+        !body.contains("supersecret"),
+        "not even a fragment of it: {body}"
+    );
     assert_eq!(listed["keys"][0]["masked"], true);
     assert_eq!(listed["keys"][0]["provider"], "anthropic");
     assert_eq!(listed["keys"][0]["label"], "personal");
@@ -230,11 +314,24 @@ async fn opensubtitles_keys_still_read_back_raw() {
     // The whole point of the split: the client spends this one, so masking it
     // would break the extension's subtitle fallback.
     let app = app_with_seal();
-    let (_, created) = send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "os-raw-123456", "x")))).await;
+    let (_, created) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "os-raw-123456", "x")),
+        ),
+    )
+    .await;
     assert_eq!(created["key"], "os-raw-123456");
     assert_eq!(created["masked"], false);
 
-    let (_, listed) = send(&app, req("GET", "/v2/api-keys?provider=opensubtitles", "leon", None)).await;
+    let (_, listed) = send(
+        &app,
+        req("GET", "/v2/api-keys?provider=opensubtitles", "leon", None),
+    )
+    .await;
     assert_eq!(listed["keys"][0]["key"], "os-raw-123456");
 }
 
@@ -242,19 +339,49 @@ async fn opensubtitles_keys_still_read_back_raw() {
 async fn storing_an_llm_key_without_a_sealing_secret_is_501_not_plaintext() {
     // `app()` has no seal_key. Refusing is the only safe answer — a silent
     // plaintext fallback would put a billing credential in the clear.
-    let (status, body) = send(&app(), req("POST", "/v2/api-keys", "leon", Some(add_key("openai", "sk-openai-abc123", "x")))).await;
+    let (status, body) = send(
+        &app(),
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("openai", "sk-openai-abc123", "x")),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
 
-    let (_, listed) = send(&app(), req("GET", "/v2/api-keys", "leon", None)).await;
-    assert_eq!(listed["keys"].as_array().map(Vec::len), Some(0), "nothing may be stored");
+    let (_, listed) =
+        send(&app(), req("GET", "/v2/api-keys", "leon", None)).await;
+    assert_eq!(
+        listed["keys"].as_array().map(Vec::len),
+        Some(0),
+        "nothing may be stored"
+    );
 }
 
 #[tokio::test]
 async fn every_llm_provider_in_the_chain_is_accepted() {
     let app = app_with_seal();
-    for provider in ["openrouter", "gemini", "groq", "cerebras", "openai", "anthropic", "deepl"] {
-        let (status, body) =
-            send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key(provider, "some-key-value-123", "x")))).await;
+    for provider in [
+        "openrouter",
+        "gemini",
+        "groq",
+        "cerebras",
+        "openai",
+        "anthropic",
+        "deepl",
+    ] {
+        let (status, body) = send(
+            &app,
+            req(
+                "POST",
+                "/v2/api-keys",
+                "leon",
+                Some(add_key(provider, "some-key-value-123", "x")),
+            ),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{provider} rejected: {body}");
         assert_eq!(body["masked"], true, "{provider} must be sealed");
     }
@@ -263,7 +390,17 @@ async fn every_llm_provider_in_the_chain_is_accepted() {
 #[tokio::test]
 async fn sealed_keys_stay_user_isolated() {
     let app = app_with_seal();
-    send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("anthropic", "sk-ant-leon-key", "x")))).await;
-    let (_, listed) = send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
+    send(
+        &app,
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("anthropic", "sk-ant-leon-key", "x")),
+        ),
+    )
+    .await;
+    let (_, listed) =
+        send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
     assert_eq!(listed["keys"].as_array().map(Vec::len), Some(0));
 }

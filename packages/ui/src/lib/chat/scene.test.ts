@@ -18,14 +18,29 @@ const brief: SceneBrief = {
   setting: "An airline counter.",
   goal: "Check the suitcase through.",
   opening: "You reach the counter. The agent looks up.",
-  cast: [{ id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" }],
+  cast: [
+    {
+      id: "agent",
+      name: "Lucía",
+      role: "agent",
+      voice: "brisk",
+      knows: "k",
+      wants: "w",
+    },
+  ],
   beats: [{ intent: "She asks for your passport", pull: ["maleta"] }],
   targets: ["maleta"],
   lexicon: [],
 };
 
-const pool: TargetWord[] = [{ lemma: "maleta", gloss: "suitcase", direction: "comprehension" }];
-const plannerInput = { targetLangName: "Spanish", narrationLangName: "English", pool };
+const pool: TargetWord[] = [
+  { lemma: "maleta", gloss: "suitcase", direction: "comprehension" },
+];
+const plannerInput = {
+  targetLangName: "Spanish",
+  narrationLangName: "English",
+  pool,
+};
 const settings = {
   targetLangName: "Spanish",
   narrationLangName: "English",
@@ -42,7 +57,11 @@ function ports(llm: FakeLlm, lemmas: Record<string, string> = {}): ScenePorts {
   };
 }
 
-const orchestratorOpen = JSON.stringify({ narration: "", speakers: [], goal: "open" });
+const orchestratorOpen = JSON.stringify({
+  narration: "",
+  speakers: [],
+  goal: "open",
+});
 
 describe("planScene", () => {
   it("builds a scene and opens it with a orchestrator beat", async () => {
@@ -64,7 +83,9 @@ describe("planScene", () => {
 
     // Giving up now says WHY — it used to return null and the reason died.
     const hopeless = new FakeLlm().on("planner", "nope");
-    await expect(planScene(plannerInput, ports(hopeless), "es")).rejects.toMatchObject({
+    await expect(
+      planScene(plannerInput, ports(hopeless), "es"),
+    ).rejects.toMatchObject({
       code: "brief_unparsable",
     });
   });
@@ -86,10 +107,19 @@ describe("the goal's budget", () => {
   it("retries once when the goal is a paragraph, and keeps the shorter one", async () => {
     // It sits in the header above every line of the scene, so a four-clause
     // goal is three rows of chrome over every beat.
-    const short = { ...brief, goal: "Get the manager to evacuate the building now." };
-    const llm = new FakeLlm().on("planner", JSON.stringify(wordy), JSON.stringify(short));
+    const short = {
+      ...brief,
+      goal: "Get the manager to evacuate the building now.",
+    };
+    const llm = new FakeLlm().on(
+      "planner",
+      JSON.stringify(wordy),
+      JSON.stringify(short),
+    );
     const state = (await planScene(plannerInput, ports(llm), "es"))!;
-    expect(state.brief.goal).toBe("Get the manager to evacuate the building now.");
+    expect(state.brief.goal).toBe(
+      "Get the manager to evacuate the building now.",
+    );
     expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
   });
 
@@ -98,9 +128,15 @@ describe("the goal's budget", () => {
       ...brief,
       goal: "Get the manager to evacuate the building now. Do not accept a form or a phone call to somebody else instead.",
     };
-    const llm = new FakeLlm().on("planner", JSON.stringify(twoSentence), JSON.stringify(twoSentence));
+    const llm = new FakeLlm().on(
+      "planner",
+      JSON.stringify(twoSentence),
+      JSON.stringify(twoSentence),
+    );
     const state = (await planScene(plannerInput, ports(llm), "es"))!;
-    expect(state.brief.goal).toBe("Get the manager to evacuate the building now.");
+    expect(state.brief.goal).toBe(
+      "Get the manager to evacuate the building now.",
+    );
   });
 
   it("leaves a single over-long sentence alone, because there is nowhere to cut", async () => {
@@ -108,7 +144,11 @@ describe("the goal's budget", () => {
     // cut at a sentence boundary; a goal that is ONE 36-word sentence has no
     // boundary, and hacking it off mid-clause would read worse than the
     // length does. The retry is the lever here, and the prompt behind it.
-    const llm = new FakeLlm().on("planner", JSON.stringify(wordy), JSON.stringify(wordy));
+    const llm = new FakeLlm().on(
+      "planner",
+      JSON.stringify(wordy),
+      JSON.stringify(wordy),
+    );
     const state = (await planScene(plannerInput, ports(llm), "es"))!;
     expect(state.brief.goal).toBe(wordy.goal);
   });
@@ -140,7 +180,12 @@ describe("applyTurn", () => {
       .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
-    const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
+    const r = await applyTurn(
+      state,
+      { mode: "speech", text: "Hola" },
+      settings,
+      ports(llm),
+    );
     expect(r.state.coverage.surfaced.maleta).toBe("npc");
   });
 
@@ -152,7 +197,12 @@ describe("applyTurn", () => {
       .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
-    const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
+    const r = await applyTurn(
+      state,
+      { mode: "speech", text: "Hola" },
+      settings,
+      ports(llm),
+    );
     expect(r.replan).toBe("words");
   });
 
@@ -161,26 +211,49 @@ describe("applyTurn", () => {
     // could finish owing eleven of its fifteen words. Then it meant "extend if
     // words are owed". Nothing is owed now: it means the scene needs a goal.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "She closes the desk.", speakers: [], goal: "failed" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "She closes the desk.",
+          speakers: [],
+          goal: "failed",
+        }),
+      )
       .on("character", JSON.stringify({ say: "No.", do: "" }));
-    const state = sceneFrom({ ...brief, targets: ["nunca"], beats: [] }, "es", ports(llm));
-    const r = await applyTurn(state, { mode: "speech", text: "Por favor" }, settings, ports(llm));
+    const state = sceneFrom(
+      { ...brief, targets: ["nunca"], beats: [] },
+      "es",
+      ports(llm),
+    );
+    const r = await applyTurn(
+      state,
+      { mode: "speech", text: "Por favor" },
+      settings,
+      ports(llm),
+    );
     expect(r.replan).toBe("goal");
   });
 });
 
 describe("replanReason", () => {
-  const at = (outcome: SceneState["outcome"], lexicon: string[], surfaced: Record<string, "npc" | "player">) =>
-    ({ outcome, coverage: { lexicon, surfaced } }) as SceneState;
+  const at = (
+    outcome: SceneState["outcome"],
+    lexicon: string[],
+    surfaced: Record<string, "npc" | "player">,
+  ) => ({ outcome, coverage: { lexicon, surfaced } }) as SceneState;
 
   it("is `goal` when the goal resolved, whatever the words are doing", () => {
-    expect(replanReason(at("succeeded", ["a", "b"], { a: "player" }))).toBe("goal");
+    expect(replanReason(at("succeeded", ["a", "b"], { a: "player" }))).toBe(
+      "goal",
+    );
     expect(replanReason(at("failed", ["a", "b"], {}))).toBe("goal");
     expect(replanReason(at("succeeded", ["a"], { a: "player" }))).toBe("goal");
   });
 
   it("is `words` when the register is used up and the goal is still open", () => {
-    expect(replanReason(at(null, ["a", "b"], { a: "player", b: "npc" }))).toBe("words");
+    expect(replanReason(at(null, ["a", "b"], { a: "player", b: "npc" }))).toBe(
+      "words",
+    );
   });
 
   it("is null while there is a goal and words to offer", () => {
@@ -192,9 +265,10 @@ describe("replanReason", () => {
   });
 
   it("never fires for running long — there is no turn ceiling", () => {
-    // There was a hint at turn 20 telling the orchestrator to look for an ending.
-    // With the loop re-planning to keep going, a orchestrator winding down while
-    // the loop spins up a fresh goal is a scene fighting itself. Gone.
+    // There was a hint at turn 20 telling the orchestrator to look for an
+    // ending. With the loop re-planning to keep going, a orchestrator winding
+    // down while the loop spins up a fresh goal is a scene fighting itself.
+    // Gone.
     const state = { ...at(null, ["a"], {}), turn: 99 };
     expect(replanReason(state)).toBeNull();
   });
@@ -237,11 +311,16 @@ describe("continueScene", () => {
     const p = ports(llm);
     const first = sceneFrom(brief, "es", p);
     await continueScene(
-      { ...first, coverage: { lexicon: ["maleta"], surfaced: { maleta: "player" } } },
+      {
+        ...first,
+        coverage: { lexicon: ["maleta"], surfaced: { maleta: "player" } },
+      },
       plannerInput,
       p,
     );
-    expect(llm.promptsFor("planner").join()).toMatch(/prefer other words: maleta/);
+    expect(llm.promptsFor("planner").join()).toMatch(
+      /prefer other words: maleta/,
+    );
   });
 
   it("does not wipe a returning character's memory", async () => {
@@ -266,13 +345,17 @@ describe("continueScene", () => {
     expect(next.turn).toBe(12);
     expect(next.planFrom).toBe(12);
     // Read the way beat.ts reads it: index zero of the NEW plan.
-    expect(next.brief.beats[next.turn - (next.planFrom ?? 0)].intent).toContain("scans your pass");
+    expect(next.brief.beats[next.turn - (next.planFrom ?? 0)].intent).toContain(
+      "scans your pass",
+    );
   });
 
   it("says why when the continuation cannot be planned", async () => {
     const llm = new FakeLlm().on("planner", "nope");
     const p = ports(llm);
-    await expect(continueScene(sceneFrom(brief, "es", p), plannerInput, p)).rejects.toMatchObject({
+    await expect(
+      continueScene(sceneFrom(brief, "es", p), plannerInput, p),
+    ).rejects.toMatchObject({
       component: "chat.planner",
       code: "brief_unparsable",
     });
@@ -306,7 +389,14 @@ describe("a words-only re-plan", () => {
     const first = sceneFrom(brief, "es", p);
     const wider = {
       ...plannerInput,
-      pool: [...pool, { lemma: "etiqueta", gloss: "tag", direction: "comprehension" as const }],
+      pool: [
+        ...pool,
+        {
+          lemma: "etiqueta",
+          gloss: "tag",
+          direction: "comprehension" as const,
+        },
+      ],
     };
     const next = (await continueScene(first, wider, p, "words"))!;
     expect(next.brief.goal).toBe(brief.goal);
@@ -326,7 +416,12 @@ describe("a words-only re-plan", () => {
   it("asks for a NEW goal when the old one resolved", async () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(second));
     const p = ports(llm);
-    const next = (await continueScene(sceneFrom(brief, "es", p), plannerInput, p, "goal"))!;
+    const next = (await continueScene(
+      sceneFrom(brief, "es", p),
+      plannerInput,
+      p,
+      "goal",
+    ))!;
     expect(next.brief.goal).toBe(second.goal);
     expect(llm.promptsFor("planner").join()).toMatch(/a NEW goal/);
   });
@@ -338,7 +433,12 @@ describe("diagnostics with hits", () => {
       .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
-    const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
+    const r = await applyTurn(
+      state,
+      { mode: "speech", text: "Hola" },
+      settings,
+      ports(llm),
+    );
     expect(r.diagnostics[0].hits).toEqual(["maleta"]);
   });
 });
@@ -348,8 +448,22 @@ describe("who is there at the opening", () => {
     const two: SceneBrief = {
       ...brief,
       cast: [
-        { id: "jorge", name: "Jorge", role: "super", voice: "v", knows: "k", wants: "w" },
-        { id: "mariana", name: "Mariana", role: "tenant", voice: "v", knows: "k", wants: "w" },
+        {
+          id: "jorge",
+          name: "Jorge",
+          role: "super",
+          voice: "v",
+          knows: "k",
+          wants: "w",
+        },
+        {
+          id: "mariana",
+          name: "Mariana",
+          role: "tenant",
+          voice: "v",
+          knows: "k",
+          wants: "w",
+        },
       ],
       present: ["jorge"],
     };
@@ -370,8 +484,13 @@ describe("when a scene cannot be planned", () => {
   // Four unrelated failures reached that one sentence, because planScene
   // returned `SceneState | null` and the reason died at the boundary.
   it("says the planner's reply was not a usable scene, and how many tries", async () => {
-    const llm = new FakeLlm().on("planner", "I'm sorry, I can't help with that");
-    await expect(planScene(plannerInput, ports(llm), "es")).rejects.toMatchObject({
+    const llm = new FakeLlm().on(
+      "planner",
+      "I'm sorry, I can't help with that",
+    );
+    await expect(
+      planScene(plannerInput, ports(llm), "es"),
+    ).rejects.toMatchObject({
       component: "chat.planner",
       code: "brief_unparsable",
       facts: { attempts: 2 },
@@ -382,7 +501,9 @@ describe("when a scene cannot be planned", () => {
     // An unscripted FakeLlm throws. That is a transport failure, and saying
     // "the planner's reply was not usable" about it would be a lie.
     const llm = new FakeLlm();
-    await expect(planScene(plannerInput, ports(llm), "es")).rejects.toMatchObject({
+    await expect(
+      planScene(plannerInput, ports(llm), "es"),
+    ).rejects.toMatchObject({
       component: "chat.planner",
       code: "scene_unplannable",
     });
@@ -420,7 +541,11 @@ describe("planScene when the reply is cut off", () => {
     // token ceiling, and nothing about "not a usable scene" says so.
     const llm = { complete: async () => cutOff(halfBrief) };
     await expect(
-      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+      planScene(
+        plannerInput,
+        { ...ports(new FakeLlm()), llm } as ScenePorts,
+        "es",
+      ),
     ).rejects.toMatchObject({
       component: "chat.planner",
       code: "brief_truncated",
@@ -441,7 +566,11 @@ describe("planScene when the reply is cut off", () => {
       },
     };
     await expect(
-      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+      planScene(
+        plannerInput,
+        { ...ports(new FakeLlm()), llm } as ScenePorts,
+        "es",
+      ),
     ).rejects.toMatchObject({ code: "brief_truncated" });
     expect(sent).toHaveLength(2);
     expect(sent[0]).not.toMatch(/ran out of room/i);
@@ -462,7 +591,16 @@ describe("planScene when the reply is cut off", () => {
                 goal: "ask for the thing",
                 opening: "You are at the counter.",
                 present: ["a"],
-                cast: [{ id: "a", name: "A", role: "clerk", voice: "flat", knows: "x", wants: "y" }],
+                cast: [
+                  {
+                    id: "a",
+                    name: "A",
+                    role: "clerk",
+                    voice: "flat",
+                    knows: "x",
+                    wants: "y",
+                  },
+                ],
                 beats: [{ intent: "the clerk looks up", pull: [] }],
                 targets: [],
                 lexicon: [],
@@ -487,10 +625,22 @@ describe("planScene when the reply is cut off", () => {
     // number against a large ceiling is reasoning eating the budget, and
     // there is no other way to tell that from a dashboard.
     const llm = {
-      complete: async () => ({ ...cutOff(halfBrief), usage: { inputTokens: 3200, outputTokens: 480, cacheReadTokens: 0, cacheWriteTokens: 0 } }),
+      complete: async () => ({
+        ...cutOff(halfBrief),
+        usage: {
+          inputTokens: 3200,
+          outputTokens: 480,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+      }),
     };
     await expect(
-      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+      planScene(
+        plannerInput,
+        { ...ports(new FakeLlm()), llm } as ScenePorts,
+        "es",
+      ),
     ).rejects.toMatchObject({ facts: { outputTokens: 480 } });
   });
 });

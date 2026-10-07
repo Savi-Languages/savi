@@ -37,7 +37,11 @@ describe("fault", () => {
     // Structural, not editorial: `summary` is the one field that goes to the
     // analytics pipe besides the code, so it must be impossible to put
     // learner text in it. There is no `summary` parameter at all.
-    const f = fault({ component: "x", code: "brief_unparsable", detail: "María's passport" });
+    const f = fault({
+      component: "x",
+      code: "brief_unparsable",
+      detail: "María's passport",
+    });
     expect(f.summary).toBe(FAULT_SUMMARIES.brief_unparsable);
     expect(f.summary).not.toContain("María");
   });
@@ -49,7 +53,9 @@ describe("fault", () => {
 
   it("reads as one line, component first, for a log or a toast", () => {
     const f = fault({ component: "chat.planner", code: "brief_unparsable" });
-    expect(f.message).toBe(`chat.planner/brief_unparsable: ${FAULT_SUMMARIES.brief_unparsable}`);
+    expect(f.message).toBe(
+      `chat.planner/brief_unparsable: ${FAULT_SUMMARIES.brief_unparsable}`,
+    );
   });
 });
 
@@ -74,7 +80,8 @@ describe("reporting", () => {
     fault({
       component: "chat.orchestrator",
       code: "ai_chain_failed",
-      detail: "anthropic: 529 overloaded — prompt was 'Necesito ayuda con mi maleta'",
+      detail:
+        "anthropic: 529 overloaded — prompt was 'Necesito ayuda con mi maleta'",
     });
     const serialized = JSON.stringify(seen[0]);
     expect(serialized).not.toContain("maleta");
@@ -83,7 +90,11 @@ describe("reporting", () => {
   });
 
   it("carries numeric and boolean facts, which are safe", () => {
-    fault({ component: "api", code: "http_error", facts: { status: 502, retried: true } });
+    fault({
+      component: "api",
+      code: "http_error",
+      facts: { status: 502, retried: true },
+    });
     expect(seen[0].properties).toMatchObject({ status: 502, retried: true });
   });
 
@@ -116,8 +127,16 @@ describe("toSaviError", () => {
   });
 
   it("turns an ApiError into a fault, keeping the status as a fact", () => {
-    const api = new ApiError(502, "server error 502", "https://x.test/v2/ai/chat", "no model available");
-    const f = toSaviError(api, { component: "chat.planner", code: "scene_unplannable" });
+    const api = new ApiError(
+      502,
+      "server error 502",
+      "https://x.test/v2/ai/chat",
+      "no model available",
+    );
+    const f = toSaviError(api, {
+      component: "chat.planner",
+      code: "scene_unplannable",
+    });
     expect(f.component).toBe("chat.planner");
     expect(f.facts?.status).toBe(502);
     // The server's own words are detail — useful, and never transmitted.
@@ -129,14 +148,24 @@ describe("toSaviError", () => {
     // scene_unplannable" is this layer describing it. Both survive, and the
     // UI shows the deeper one.
     const api = new ApiError(
-      502, "HTTP 502", "https://x.test/v2/ai/chat", "no model available",
-      "cloud.ai", "ai_chain_failed",
+      502,
+      "HTTP 502",
+      "https://x.test/v2/ai/chat",
+      "no model available",
+      "cloud.ai",
+      "ai_chain_failed",
     );
-    const f = toSaviError(api, { component: "chat.planner", code: "scene_unplannable" });
+    const f = toSaviError(api, {
+      component: "chat.planner",
+      code: "scene_unplannable",
+    });
     expect(f.component).toBe("chat.planner");
     expect(f.cause?.component).toBe("cloud.ai");
     expect(f.cause?.code).toBe("ai_chain_failed");
-    expect(f.chain().map((x) => x.code)).toEqual(["scene_unplannable", "ai_chain_failed"]);
+    expect(f.chain().map((x) => x.code)).toEqual([
+      "scene_unplannable",
+      "ai_chain_failed",
+    ]);
   });
 
   it("keeps the stack of a plain Error in the detail", () => {
@@ -152,23 +181,50 @@ describe("toSaviError", () => {
 
 describe("the chain", () => {
   it("keeps the cause, so the UI can show where a failure started", () => {
-    const low = fault({ component: "api", code: "http_error", facts: { status: 502 } });
-    const high = toSaviError(low, { component: "chat.planner", code: "scene_unplannable" });
+    const low = fault({
+      component: "api",
+      code: "http_error",
+      facts: { status: 502 },
+    });
+    const high = toSaviError(low, {
+      component: "chat.planner",
+      code: "scene_unplannable",
+    });
     // Wrapping an already-reported fault does not re-report, and does not
     // lose it: the original is still the one that explains the failure.
     expect(high).toBe(low);
   });
 
   it("wraps a fault under a new component when asked, keeping both", () => {
-    const low = fault({ component: "api", code: "http_error", facts: { status: 502 } });
-    const high = fault({ component: "chat.planner", code: "scene_unplannable", cause: low });
+    const low = fault({
+      component: "api",
+      code: "http_error",
+      facts: { status: 502 },
+    });
+    const high = fault({
+      component: "chat.planner",
+      code: "scene_unplannable",
+      cause: low,
+    });
     expect(high.cause).toBe(low);
-    expect(high.chain().map((f) => f.code)).toEqual(["scene_unplannable", "http_error"]);
+    expect(high.chain().map((f) => f.code)).toEqual([
+      "scene_unplannable",
+      "http_error",
+    ]);
   });
 
   it("renders the whole chain as text, for the copy button", () => {
-    const low = fault({ component: "api", code: "http_error", facts: { status: 502 }, detail: "upstream said no" });
-    const high = fault({ component: "chat.planner", code: "scene_unplannable", cause: low });
+    const low = fault({
+      component: "api",
+      code: "http_error",
+      facts: { status: 502 },
+      detail: "upstream said no",
+    });
+    const high = fault({
+      component: "chat.planner",
+      code: "scene_unplannable",
+      cause: low,
+    });
     const text = high.toText();
     expect(text).toContain("chat.planner/scene_unplannable");
     expect(text).toContain("api/http_error");

@@ -42,10 +42,12 @@ impl TokenKey {
     /// As [`Self::from_base64`], naming the env var in the error so an
     /// operator misconfiguring one of the two secrets is told which.
     pub fn from_base64_named(s: &str, var: &str) -> anyhow::Result<Self> {
-        let bytes = B64.decode(s.trim()).map_err(|_| anyhow::anyhow!("{var} is not valid base64"))?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("{var} must decode to exactly 32 bytes"))?;
+        let bytes = B64
+            .decode(s.trim())
+            .map_err(|_| anyhow::anyhow!("{var} is not valid base64"))?;
+        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
+            anyhow::anyhow!("{var} must decode to exactly 32 bytes")
+        })?;
         Ok(Self(arr))
     }
 }
@@ -67,7 +69,13 @@ pub fn seal_with_aad(key: &TokenKey, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     let mut nonce = [0u8; NONCE_LEN];
     rand::thread_rng().fill_bytes(&mut nonce);
     let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad })
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .expect("AES-GCM encryption is infallible for in-memory buffers");
     let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
     out.extend_from_slice(&nonce);
@@ -77,7 +85,11 @@ pub fn seal_with_aad(key: &TokenKey, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
 
 /// [`open`] for a blob sealed with the same `aad`. A blob relocated to another
 /// row — different user, provider or key id — fails here rather than opening.
-pub fn open_with_aad(key: &TokenKey, sealed: &[u8], aad: &[u8]) -> anyhow::Result<Vec<u8>> {
+pub fn open_with_aad(
+    key: &TokenKey,
+    sealed: &[u8],
+    aad: &[u8],
+) -> anyhow::Result<Vec<u8>> {
     if sealed.len() < NONCE_LEN + 16 {
         anyhow::bail!("sealed blob too short");
     }
@@ -85,7 +97,11 @@ pub fn open_with_aad(key: &TokenKey, sealed: &[u8], aad: &[u8]) -> anyhow::Resul
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key.0));
     cipher
         .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad })
-        .map_err(|_| anyhow::anyhow!("failed to open sealed token (wrong key or tampered data)"))
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "failed to open sealed token (wrong key or tampered data)"
+            )
+        })
 }
 
 #[cfg(test)]
@@ -99,7 +115,11 @@ mod tests {
     #[test]
     fn roundtrips() {
         let sealed = seal(&key(), b"1//refresh-token");
-        assert_ne!(&sealed[NONCE_LEN..], b"1//refresh-token".as_slice(), "must not store plaintext");
+        assert_ne!(
+            &sealed[NONCE_LEN..],
+            b"1//refresh-token".as_slice(),
+            "must not store plaintext"
+        );
         assert_eq!(open(&key(), &sealed).unwrap(), b"1//refresh-token");
     }
 
@@ -125,7 +145,10 @@ mod tests {
     #[test]
     fn key_parsing_rejects_bad_input() {
         assert!(TokenKey::from_base64("not base64!!!").is_err());
-        assert!(TokenKey::from_base64(&B64.encode([1u8; 16])).is_err(), "16 bytes is not a key");
+        assert!(
+            TokenKey::from_base64(&B64.encode([1u8; 16])).is_err(),
+            "16 bytes is not a key"
+        );
     }
 
     #[test]
@@ -135,14 +158,20 @@ mod tests {
             .err()
             .expect("bad base64 must fail")
             .to_string();
-        assert!(e.contains("SAVI_KEY_SEAL_SECRET"), "error should name the misconfigured var: {e}");
+        assert!(
+            e.contains("SAVI_KEY_SEAL_SECRET"),
+            "error should name the misconfigured var: {e}"
+        );
     }
 
     #[test]
     fn aad_roundtrips_and_binds_the_row() {
         let aad = b"user-1|anthropic|key-9";
         let sealed = seal_with_aad(&key(), b"sk-ant-secret", aad);
-        assert_eq!(open_with_aad(&key(), &sealed, aad).unwrap(), b"sk-ant-secret");
+        assert_eq!(
+            open_with_aad(&key(), &sealed, aad).unwrap(),
+            b"sk-ant-secret"
+        );
 
         // The whole point: the same blob under a different row identity fails.
         assert!(
@@ -153,7 +182,10 @@ mod tests {
             open_with_aad(&key(), &sealed, b"user-1|openai|key-9").is_err(),
             "a blob moved to another provider must not open"
         );
-        assert!(open(&key(), &sealed).is_err(), "empty AAD must not open an AAD-bound blob");
+        assert!(
+            open(&key(), &sealed).is_err(),
+            "empty AAD must not open an AAD-bound blob"
+        );
     }
 
     #[test]

@@ -32,7 +32,8 @@ pub struct DictEntry {
     pub senses: Vec<DictSense>,
 }
 
-static INDEX: OnceLock<HashMap<&'static str, Vec<jmdict::Entry>>> = OnceLock::new();
+static INDEX: OnceLock<HashMap<&'static str, Vec<jmdict::Entry>>> =
+    OnceLock::new();
 
 /// Build (or fetch) the `surface form → entries` index over the embedded
 /// dataset. Every kanji element and reading element becomes a key.
@@ -72,14 +73,22 @@ pub fn lookup(term: &str) -> Vec<DictEntry> {
         .iter()
         .map(|entry| DictEntry {
             kanji: entry.kanji_elements().map(|k| k.text.to_string()).collect(),
-            readings: entry.reading_elements().map(|r| r.text.to_string()).collect(),
+            readings: entry
+                .reading_elements()
+                .map(|r| r.text.to_string())
+                .collect(),
             senses: entry
                 .senses()
                 .map(|sense| DictSense {
-                    pos: sense.parts_of_speech().map(|p| format!("{p:?}")).collect(),
+                    pos: sense
+                        .parts_of_speech()
+                        .map(|p| format!("{p:?}"))
+                        .collect(),
                     glosses: sense
                         .glosses()
-                        .filter(|g| g.language == jmdict::GlossLanguage::English)
+                        .filter(|g| {
+                            g.language == jmdict::GlossLanguage::English
+                        })
                         .map(|g| g.text.to_string())
                         .collect(),
                 })
@@ -89,14 +98,15 @@ pub fn lookup(term: &str) -> Vec<DictEntry> {
         .collect()
 }
 
-/// Ranking key for an entry MATCHED by `term` (lower sorts first → shown first).
-/// Commonness is judged by the element that actually matched: an entry like 地震
-/// (common as じしん) must NOT rank high for its rare alternate reading ない. Order:
-/// (1) matched-form common before uncommon; (2) the matched form being the entry's
-/// PRIMARY (first) kanji/reading before a minor alternate — this separates the
-/// everyday sense (無い's headword reading ない) from rare homonyms even when
-/// neither carries a JMdict priority tag; (3) lower frequency bucket (nfXX; lower =
-/// more frequent; a 0/absent bucket sorts last). Priorities come from jmdict-enums.
+/// Ranking key for an entry MATCHED by `term` (lower sorts first → shown
+/// first). Commonness is judged by the element that actually matched: an entry
+/// like 地震 (common as じしん) must NOT rank high for its rare alternate reading
+/// ない. Order: (1) matched-form common before uncommon; (2) the matched form
+/// being the entry's PRIMARY (first) kanji/reading before a minor alternate —
+/// this separates the everyday sense (無い's headword reading ない) from rare
+/// homonyms even when neither carries a JMdict priority tag; (3) lower
+/// frequency bucket (nfXX; lower = more frequent; a 0/absent bucket sorts
+/// last). Priorities come from jmdict-enums.
 fn commonness_key(entry: &jmdict::Entry, term: &str) -> (bool, bool, u32) {
     let mut common = false;
     let mut bucket = u32::MAX;
@@ -104,7 +114,12 @@ fn commonness_key(entry: &jmdict::Entry, term: &str) -> (bool, bool, u32) {
         .kanji_elements()
         .filter(|k| k.text == term)
         .map(|k| k.priority)
-        .chain(entry.reading_elements().filter(|r| r.text == term).map(|r| r.priority));
+        .chain(
+            entry
+                .reading_elements()
+                .filter(|r| r.text == term)
+                .map(|r| r.priority),
+        );
     for p in matched {
         if p.is_common() {
             common = true;
@@ -124,24 +139,28 @@ pub fn is_headword(term: &str) -> bool {
     index().get(term).is_some_and(|e| !e.is_empty())
 }
 
-/// Greedily merge adjacent tokens whose concatenated surface is a JMdict headword,
-/// repairing analyzer over-segmentation of compounds. IPADIC splits 理事長選 into
-/// 理事 + 長 + 選, but 理事長 IS a JMdict entry, so hovering any part should resolve
-/// 理事長 ("board chairman") rather than the bare fragment 長. The merged token's
-/// text is the exact concatenation — so the surfaces still reproduce the line (the
-/// hover-offset invariant from [`annotate_line`](crate::annotate::annotate_line)
-/// holds) — and its reading is the concatenation of the parts' furigana.
+/// Greedily merge adjacent tokens whose concatenated surface is a JMdict
+/// headword, repairing analyzer over-segmentation of compounds. IPADIC splits
+/// 理事長選 into 理事 + 長 + 選, but 理事長 IS a JMdict entry, so hovering any part should
+/// resolve 理事長 ("board chairman") rather than the bare fragment 長. The merged
+/// token's text is the exact concatenation — so the surfaces still reproduce
+/// the line (the hover-offset invariant from
+/// [`annotate_line`](crate::annotate::annotate_line) holds) — and its reading
+/// is the concatenation of the parts' furigana.
 ///
-/// **Japanese only**, and `lang` is why this takes an argument at all. The whole
-/// job is repairing *IPADIC's* segmentation against *JMdict*, so for any other
-/// language it is at best wasted lookups and at worst a silent fusion of two
-/// real words. Nothing in JMdict currently collides with French or German
+/// **Japanese only**, and `lang` is why this takes an argument at all. The
+/// whole job is repairing *IPADIC's* segmentation against *JMdict*, so for any
+/// other language it is at best wasted lookups and at worst a silent fusion of
+/// two real words. Nothing in JMdict currently collides with French or German
 /// output — space gaps break most runs, and a probe of plausible
 /// punctuation-joined candidates (`l'ami`, `E-Mail`, `peut-etre`) found no
 /// headwords — so this closes a latent trap rather than a live bug. Two
 /// Latin-script languages arriving at these routes (SV-33) is exactly when a
 /// latent trap stops being theoretical.
-pub fn merge_compounds(lang: &str, tokens: Vec<AnnotatedToken>) -> Vec<AnnotatedToken> {
+pub fn merge_compounds(
+    lang: &str,
+    tokens: Vec<AnnotatedToken>,
+) -> Vec<AnnotatedToken> {
     if lang != "ja" {
         return tokens;
     }
@@ -149,7 +168,8 @@ pub fn merge_compounds(lang: &str, tokens: Vec<AnnotatedToken>) -> Vec<Annotated
     let mut out: Vec<AnnotatedToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
-        // Longest run starting at i (>= 2 tokens) whose concatenation is a headword.
+        // Longest run starting at i (>= 2 tokens) whose concatenation is a
+        // headword.
         let mut end = i + 1; // exclusive; default = no merge (token i alone)
         let mut surface = tokens[i].text.clone();
         for n in 1..MAX_MERGE {
@@ -163,18 +183,25 @@ pub fn merge_compounds(lang: &str, tokens: Vec<AnnotatedToken>) -> Vec<Annotated
             }
         }
         if end > i + 1 {
-            let text: String = tokens[i..end].iter().map(|t| t.text.as_str()).collect();
+            let text: String =
+                tokens[i..end].iter().map(|t| t.text.as_str()).collect();
             let reading = if contains_kanji(&text) {
                 Some(
                     tokens[i..end]
                         .iter()
-                        .map(|t| t.reading.clone().unwrap_or_else(|| t.text.clone()))
+                        .map(|t| {
+                            t.reading.clone().unwrap_or_else(|| t.text.clone())
+                        })
                         .collect::<String>(),
                 )
             } else {
                 None
             };
-            out.push(AnnotatedToken { text: text.clone(), reading, lemma: Some(text) });
+            out.push(AnnotatedToken {
+                text: text.clone(),
+                reading,
+                lemma: Some(text),
+            });
             i = end;
         } else {
             out.push(tokens[i].clone());
@@ -184,14 +211,15 @@ pub fn merge_compounds(lang: &str, tokens: Vec<AnnotatedToken>) -> Vec<Annotated
     out
 }
 
-/// Curated grammar notes for Japanese function words — the "categories like ない":
-/// particles (助詞), auxiliary/inflectional suffixes (助動詞), and the copula.
+/// Curated grammar notes for Japanese function words — the "categories like
+/// ない": particles (助詞), auxiliary/inflectional suffixes (助動詞), and the copula.
 /// Hovered on their own these otherwise resolve to noisy noun homonyms (は → 葉
 /// "leaf", ない → 地震's rare reading "earthquake"), when the learner needs the
-/// GRAMMATICAL role. `(surface, label, one-line function)`. Surfaces with several
-/// roles fold them into one note. Lindera already lemmatizes the verb side
-/// (できない → でき carries lemma できる), so these notes complete the picture: the
-/// verb token shows its dictionary form, the suffix token shows "negative", etc.
+/// GRAMMATICAL role. `(surface, label, one-line function)`. Surfaces with
+/// several roles fold them into one note. Lindera already lemmatizes the verb
+/// side (できない → でき carries lemma できる), so these notes complete the picture: the
+/// verb token shows its dictionary form, the suffix token shows "negative",
+/// etc.
 const GRAMMAR: &[(&str, &str, &str)] = &[
     // ── Particles (助詞) ──
     ("は", "Particle", "topic marker — \"as for ~\" (pronounced wa)"),
@@ -267,12 +295,13 @@ const GRAMMAR: &[(&str, &str, &str)] = &[
 ];
 
 /// A synthesized LEADING dictionary entry for a function word (particle /
-/// auxiliary / copula), or `None` when `term` isn't one. Prepended to the lookup
-/// so the grammatical role shows before any homonym — the fix for hovering the
-/// "categories like ない". Modelled as a normal entry so the popup renders it
-/// with no client change.
+/// auxiliary / copula), or `None` when `term` isn't one. Prepended to the
+/// lookup so the grammatical role shows before any homonym — the fix for
+/// hovering the "categories like ない". Modelled as a normal entry so the popup
+/// renders it with no client change.
 pub fn grammar_entry(term: &str) -> Option<DictEntry> {
-    let (_, label, explanation) = GRAMMAR.iter().find(|(form, _, _)| *form == term)?;
+    let (_, label, explanation) =
+        GRAMMAR.iter().find(|(form, _, _)| *form == term)?;
     Some(DictEntry {
         kanji: Vec::new(),
         readings: vec![term.to_string()],
@@ -289,19 +318,25 @@ pub fn grammar_entry(term: &str) -> Option<DictEntry> {
 pub struct KanjiExample {
     pub word: String,
     pub reading: String,
-    /// First English gloss — a quick meaning for the example word; empty if none.
+    /// First English gloss — a quick meaning for the example word; empty if
+    /// none.
     pub gloss: String,
 }
 
 /// A form's commonness for example ranking: `(not_common, frequency_bucket)` —
-/// sorts JMdict "common" words first, then by frequency. Missing → least common.
+/// sorts JMdict "common" words first, then by frequency. Missing → least
+/// common.
 fn form_commonness(form: &str) -> (bool, u32) {
     let Some(entry) = index().get(form).and_then(|e| e.first()) else {
         return (true, u32::MAX);
     };
     let mut common = false;
     let mut bucket = u32::MAX;
-    for p in entry.kanji_elements().filter(|k| k.text == form).map(|k| k.priority) {
+    for p in entry
+        .kanji_elements()
+        .filter(|k| k.text == form)
+        .map(|k| k.priority)
+    {
         if p.is_common() {
             common = true;
         }
@@ -337,8 +372,9 @@ pub fn words_with_kanji(kanji: char, limit: usize) -> Vec<KanjiExample> {
         .copied()
         .collect();
     // Common words first (JMdict priority), then kanji-dense (fewer kana), then
-    // shorter — so the examples are the vocabulary a learner actually meets, not
-    // obscure compounds. sort_by_cached_key computes each form's key just once.
+    // shorter — so the examples are the vocabulary a learner actually meets,
+    // not obscure compounds. sort_by_cached_key computes each form's key just
+    // once.
     let kana = |s: &str| s.chars().filter(|c| !is_cjk(*c)).count();
     forms.sort_by_cached_key(|form| {
         let (not_common, bucket) = form_commonness(form);
@@ -355,10 +391,17 @@ pub fn words_with_kanji(kanji: char, limit: usize) -> Vec<KanjiExample> {
                 .unwrap_or_default();
             let gloss = entry
                 .and_then(|e| e.senses().next())
-                .and_then(|s| s.glosses().find(|g| g.language == jmdict::GlossLanguage::English))
+                .and_then(|s| {
+                    s.glosses()
+                        .find(|g| g.language == jmdict::GlossLanguage::English)
+                })
                 .map(|g| g.text.to_string())
                 .unwrap_or_default();
-            KanjiExample { word: form.to_string(), reading, gloss }
+            KanjiExample {
+                word: form.to_string(),
+                reading,
+                gloss,
+            }
         })
         .collect()
 }
@@ -386,12 +429,17 @@ mod tests {
             "expected 'cat' among glosses, got {glosses:?}"
         );
         // The reading is carried for display.
-        assert!(entries.iter().any(|e| e.readings.iter().any(|r| r == "ねこ")));
+        assert!(entries
+            .iter()
+            .any(|e| e.readings.iter().any(|r| r == "ねこ")));
     }
 
     #[test]
     fn looks_up_by_kana_reading_too() {
-        assert!(!lookup("ねこ").is_empty(), "the reading ねこ should resolve");
+        assert!(
+            !lookup("ねこ").is_empty(),
+            "the reading ねこ should resolve"
+        );
     }
 
     #[test]
@@ -401,7 +449,10 @@ mod tests {
 
     #[test]
     fn warm_indexes_many_forms() {
-        assert!(warm() > 10_000, "the embedded dataset should index many forms");
+        assert!(
+            warm() > 10_000,
+            "the embedded dataset should index many forms"
+        );
     }
 
     #[test]
@@ -412,8 +463,13 @@ mod tests {
         let entries = lookup("ない");
         assert!(!entries.is_empty(), "ない should resolve");
         // 地震 ("earthquake") carries ない only as a rare alternate reading; the
-        // everyday meaning (無い / the kana ない, "not; nonexistent") must rank first.
-        let first = all_glosses(&entries).first().cloned().unwrap_or_default().to_lowercase();
+        // everyday meaning (無い / the kana ない, "not; nonexistent") must rank
+        // first.
+        let first = all_glosses(&entries)
+            .first()
+            .cloned()
+            .unwrap_or_default()
+            .to_lowercase();
         assert!(
             !first.contains("earthquake") && !first.contains("inside"),
             "common meaning must outrank rare homonyms; first gloss = {first:?}"
@@ -424,9 +480,21 @@ mod tests {
     fn merges_an_over_split_compound_and_keeps_the_line_intact() {
         // IPADIC splits 理事長 into 理事 + 長; 理事長 is a JMdict headword, so merge.
         let tokens = vec![
-            AnnotatedToken { text: "理事".into(), reading: Some("りじ".into()), lemma: Some("理事".into()) },
-            AnnotatedToken { text: "長".into(), reading: Some("ちょう".into()), lemma: Some("長".into()) },
-            AnnotatedToken { text: "選".into(), reading: Some("せん".into()), lemma: Some("選".into()) },
+            AnnotatedToken {
+                text: "理事".into(),
+                reading: Some("りじ".into()),
+                lemma: Some("理事".into()),
+            },
+            AnnotatedToken {
+                text: "長".into(),
+                reading: Some("ちょう".into()),
+                lemma: Some("長".into()),
+            },
+            AnnotatedToken {
+                text: "選".into(),
+                reading: Some("せん".into()),
+                lemma: Some("選".into()),
+            },
         ];
         let merged = merge_compounds("ja", tokens);
         assert_eq!(merged.len(), 2, "理事+長 merge; 選 stays: {merged:?}");
@@ -441,8 +509,16 @@ mod tests {
     #[test]
     fn merge_leaves_non_compounds_untouched() {
         let tokens = vec![
-            AnnotatedToken { text: "猫".into(), reading: Some("ねこ".into()), lemma: Some("猫".into()) },
-            AnnotatedToken { text: "が".into(), reading: None, lemma: None },
+            AnnotatedToken {
+                text: "猫".into(),
+                reading: Some("ねこ".into()),
+                lemma: Some("猫".into()),
+            },
+            AnnotatedToken {
+                text: "が".into(),
+                reading: None,
+                lemma: None,
+            },
         ];
         let merged = merge_compounds("ja", tokens.clone());
         assert_eq!(merged, tokens, "猫 + が is not a headword; no merge");
@@ -460,12 +536,28 @@ mod tests {
         // already stop a merge, so anything that COULD fuse has to be joined by
         // something else (`l'ami`, `E-Mail`).
         let tokens = vec![
-            AnnotatedToken { text: "l".into(), reading: None, lemma: None },
-            AnnotatedToken { text: "'".into(), reading: None, lemma: None },
-            AnnotatedToken { text: "ami".into(), reading: None, lemma: Some("ami".into()) },
+            AnnotatedToken {
+                text: "l".into(),
+                reading: None,
+                lemma: None,
+            },
+            AnnotatedToken {
+                text: "'".into(),
+                reading: None,
+                lemma: None,
+            },
+            AnnotatedToken {
+                text: "ami".into(),
+                reading: None,
+                lemma: Some("ami".into()),
+            },
         ];
         for lang in ["fr", "de", "es", "en", ""] {
-            assert_eq!(merge_compounds(lang, tokens.clone()), tokens, "{lang} must pass through");
+            assert_eq!(
+                merge_compounds(lang, tokens.clone()),
+                tokens,
+                "{lang} must pass through"
+            );
         }
     }
 
@@ -474,7 +566,11 @@ mod tests {
         let wa = grammar_entry("は").expect("は is a particle");
         assert_eq!(wa.readings, vec!["は".to_string()]);
         assert_eq!(wa.senses[0].pos, vec!["Particle".to_string()]);
-        assert!(wa.senses[0].glosses[0].contains("topic"), "got {:?}", wa.senses[0].glosses);
+        assert!(
+            wa.senses[0].glosses[0].contains("topic"),
+            "got {:?}",
+            wa.senses[0].glosses
+        );
 
         let nai = grammar_entry("ない").expect("ない is an auxiliary");
         assert!(nai.senses[0].glosses[0].to_lowercase().contains("negative"));

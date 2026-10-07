@@ -54,7 +54,8 @@ fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
 /// without a second builder.
 fn app_with_meta() -> axum::Router {
     let subs: Arc<dyn SubtitleProvider> = Arc::new(FakeOpenSubtitles::new());
-    let media = MediaMetaState::from_parts("tok", Arc::new(FakeShowMeta::new()));
+    let media =
+        MediaMetaState::from_parts("tok", Arc::new(FakeShowMeta::new()));
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
@@ -74,7 +75,10 @@ fn app_with_meta() -> axum::Router {
     build_router(state)
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -86,7 +90,12 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
     (status, body)
 }
 
-fn req(method: &str, uri: &str, user: &str, body: Option<serde_json::Value>) -> Request<Body> {
+fn req(
+    method: &str,
+    uri: &str,
+    user: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -101,7 +110,10 @@ fn req(method: &str, uri: &str, user: &str, body: Option<serde_json::Value>) -> 
 }
 
 fn wall_now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 /// One graded review of "casa" (Easy, 20 days ago): initial stability ≈13.8d
@@ -119,7 +131,8 @@ async fn seed_casa(app: &axum::Router, user: &str) {
             "rating": 4, "occurredAtMs": at, "createdAtMs": at
         }]
     });
-    let (status, body) = send(app, req("POST", "/v2/events", user, Some(batch))).await;
+    let (status, body) =
+        send(app, req("POST", "/v2/events", user, Some(batch))).await;
     assert_eq!(status, StatusCode::OK, "seed: {body}");
 }
 
@@ -163,10 +176,17 @@ async fn a_movie_simulation_persists_and_is_served() {
         send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
     assert_eq!(detail["mediaType"], "movie");
-    assert!(detail["seasonNumber"].is_null(), "a film has no season: {detail}");
+    assert!(
+        detail["seasonNumber"].is_null(),
+        "a film has no season: {detail}"
+    );
     assert_eq!(detail["episodeCount"], 1);
 
-    let (status, list) = send(&app, req("GET", "/v2/media/simulations?lang=es", "leon", None)).await;
+    let (status, list) = send(
+        &app,
+        req("GET", "/v2/media/simulations?lang=es", "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {list}");
     assert_eq!(list["simulations"][0]["mediaType"], "movie");
 }
@@ -185,7 +205,8 @@ async fn a_tv_media_simulate_request_without_a_season_is_rejected() {
 }
 
 #[tokio::test]
-async fn a_movie_media_simulate_request_with_more_than_one_episode_is_rejected() {
+async fn a_movie_media_simulate_request_with_more_than_one_episode_is_rejected()
+{
     let app = app_with_meta();
     let mut body = simulate_body(0.0);
     body["mediaType"] = "movie".into();
@@ -238,25 +259,47 @@ async fn a_movie_simulation_rerun_replaces_the_previous_row_not_forks_it() {
         }]);
         body
     };
-    let (status, first) =
-        send(&app, req("POST", "/v2/media/simulate", "leon", Some(movie_body(0.0)))).await;
+    let (status, first) = send(
+        &app,
+        req("POST", "/v2/media/simulate", "leon", Some(movie_body(0.0))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {first}");
     let first_id = first["id"].as_str().unwrap().to_string();
 
-    let (status, second) =
-        send(&app, req("POST", "/v2/media/simulate", "leon", Some(movie_body(20.0)))).await;
+    let (status, second) = send(
+        &app,
+        req("POST", "/v2/media/simulate", "leon", Some(movie_body(20.0))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {second}");
     let second_id = second["id"].as_str().unwrap().to_string();
     assert_ne!(first_id, second_id, "a re-run mints a new id");
 
-    let (status, list) = send(&app, req("GET", "/v2/media/simulations?lang=es", "leon", None)).await;
+    let (status, list) = send(
+        &app,
+        req("GET", "/v2/media/simulations?lang=es", "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {list}");
     let sims = list["simulations"].as_array().unwrap();
-    assert_eq!(sims.len(), 1, "replaced, not forked into a second row: {list}");
+    assert_eq!(
+        sims.len(),
+        1,
+        "replaced, not forked into a second row: {list}"
+    );
     assert_eq!(sims[0]["id"].as_str().unwrap(), second_id);
 
-    let (status, _) =
-        send(&app, req("GET", &format!("/v2/media/simulations/{first_id}"), "leon", None)).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "GET",
+            &format!("/v2/media/simulations/{first_id}"),
+            "leon",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the replaced row is gone");
 }
 
@@ -273,24 +316,50 @@ async fn an_unknown_media_type_is_rejected() {
 #[tokio::test]
 async fn the_legacy_shows_routes_still_behave_exactly_as_before() {
     let app = app_with_meta();
-    let (status, detail) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let (status, detail) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(0.0)),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
-    assert_eq!(detail["mediaType"], "tv", "the alias must default the media type");
+    assert_eq!(
+        detail["mediaType"], "tv",
+        "the alias must default the media type"
+    );
     assert_eq!(detail["seasonNumber"], 1);
 
-    let (status, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let (status, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {list}");
     assert_eq!(list["simulations"][0]["mediaType"], "tv");
 
     let id = detail["id"].as_str().unwrap().to_string();
-    let (status, fetched) =
-        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    let (status, fetched) = send(
+        &app,
+        req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {fetched}");
     assert_eq!(fetched["mediaType"], "tv");
 
-    let (status, ok) =
-        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    let (status, ok) = send(
+        &app,
+        req(
+            "DELETE",
+            &format!("/v2/shows/simulations/{id}"),
+            "leon",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {ok}");
 }
 
@@ -322,13 +391,21 @@ async fn simulate_validates_its_input() {
     let mut blank_title = simulate_body(0.0);
     blank_title["title"] = json!("  ");
     for body in [no_episodes, zero_view, zero_runtime, blank_title] {
-        let (status, res) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body.clone()))).await;
+        let (status, res) = send(
+            &app,
+            req("POST", "/v2/shows/simulate", "leon", Some(body.clone())),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "accepted {body} → {res}");
     }
 
     let mut bad_lang = simulate_body(0.0);
     bad_lang["lang"] = json!("xx");
-    let (status, _) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(bad_lang))).await;
+    let (status, _) = send(
+        &app,
+        req("POST", "/v2/shows/simulate", "leon", Some(bad_lang)),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -337,19 +414,39 @@ async fn simulate_persists_and_serves_the_watchlist() {
     let app = app();
     seed_casa(&app, "leon").await;
 
-    let (status, detail) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let (status, detail) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(0.0)),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
     let id = detail["id"].as_str().expect("id").to_string();
     assert_eq!(detail["title"], "Dark");
-    assert_eq!(detail["gainedCount"], 1, "casa crosses 21d only with the show: {detail}");
+    assert_eq!(
+        detail["gainedCount"], 1,
+        "casa crosses 21d only with the show: {detail}"
+    );
     let known = detail["knownRatio"].as_f64().unwrap();
-    assert!(known > 0.5 && known < 1.0, "knownRatio ≈ r(20d) ≈ 0.86, got {known}");
+    assert!(
+        known > 0.5 && known < 1.0,
+        "knownRatio ≈ r(20d) ≈ 0.86, got {known}"
+    );
     assert_eq!(detail["wordsPerMinute"], 150.0, "300 tokens / 2min speech");
     assert_eq!(detail["totalRuntimeMinutes"], 45.0);
     assert_eq!(detail["simDays"], 1);
-    assert_eq!(detail["distributionAvailable"], true, "Spanish has frequency bands");
-    assert_eq!(detail["watchGlossed"], false, "the parameter is echoed back");
+    assert_eq!(
+        detail["distributionAvailable"], true,
+        "Spanish has frequency bands"
+    );
+    assert_eq!(
+        detail["watchGlossed"], false,
+        "the parameter is echoed back"
+    );
     assert_eq!(detail["seededCount"], 0, "casa was already in the deck");
     let banded: i64 = detail["gainBands"]
         .as_array()
@@ -357,10 +454,18 @@ async fn simulate_persists_and_serves_the_watchlist() {
         .iter()
         .map(|b| b["count"].as_i64().unwrap())
         .sum();
-    assert_eq!(banded + detail["gainOffList"].as_i64().unwrap(), 1, "every gain lands somewhere");
+    assert_eq!(
+        banded + detail["gainOffList"].as_i64().unwrap(),
+        1,
+        "every gain lands somewhere"
+    );
 
     // The watchlist read: one summary row, genres included, no distribution.
-    let (status, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let (status, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {list}");
     let sims = list["simulations"].as_array().unwrap();
     assert_eq!(sims.len(), 1);
@@ -370,18 +475,32 @@ async fn simulate_persists_and_serves_the_watchlist() {
         sims[0]["watchGlossed"], false,
         "the list row must carry the glossing choice — it changes how knownRatio reads"
     );
-    assert!(sims[0].get("gainBands").is_none(), "summaries carry no distribution: {list}");
+    assert!(
+        sims[0].get("gainBands").is_none(),
+        "summaries carry no distribution: {list}"
+    );
 
     // The detail read matches what simulate returned.
-    let (status, fetched) =
-        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    let (status, fetched) = send(
+        &app,
+        req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["gainedCount"], 1);
     assert_eq!(fetched["distributionAvailable"], true);
 
     // User isolation.
-    let (status, _) =
-        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "khalifa", None)).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "GET",
+            &format!("/v2/shows/simulations/{id}"),
+            "khalifa",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -390,19 +509,51 @@ async fn simulate_rerun_replaces_the_previous_row() {
     let app = app();
     seed_casa(&app, "leon").await;
 
-    let (_, first) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let (_, first) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(0.0)),
+        ),
+    )
+    .await;
     let first_id = first["id"].as_str().unwrap().to_string();
-    let (status, second) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(20.0)))).await;
+    let (status, second) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(20.0)),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {second}");
     let second_id = second["id"].as_str().unwrap().to_string();
     assert_ne!(first_id, second_id, "a re-run mints a new id");
 
-    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
-    assert_eq!(list["simulations"].as_array().unwrap().len(), 1, "replaced, not accumulated");
-    let (status, _) =
-        send(&app, req("GET", &format!("/v2/shows/simulations/{first_id}"), "leon", None)).await;
+    let (_, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
+    assert_eq!(
+        list["simulations"].as_array().unwrap().len(),
+        1,
+        "replaced, not accumulated"
+    );
+    let (status, _) = send(
+        &app,
+        req(
+            "GET",
+            &format!("/v2/shows/simulations/{first_id}"),
+            "leon",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the replaced row is gone");
 }
 
@@ -419,49 +570,106 @@ async fn simulate_japanese_serves_frequency_distribution_with_core_metrics() {
             "lemmaCounts": [{ "lemma": "行く", "count": 3 }, { "lemma": "食べる", "count": 5 }]
         }]
     });
-    let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
+    let (status, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
-    assert_eq!(detail["distributionAvailable"], true, "Japanese has frequency bands: {detail}");
-    assert!(detail["gainedCount"].as_i64().is_some_and(|n| n > 0), "fixture must mature gains: {detail}");
-    let banded: i64 = detail["gainBands"].as_array().expect("gain bands")
-        .iter().map(|band| band["count"].as_i64().expect("band count")).sum();
-    assert_eq!(banded, detail["gainedCount"], "every common verb gain must be banded: {detail}");
-    assert_eq!(detail["gainOffList"], 0, "common Japanese verbs are not off-list: {detail}");
-    assert_eq!(detail["seededCount"], 2, "both JA lemmas are new to the deck");
+    assert_eq!(
+        detail["distributionAvailable"], true,
+        "Japanese has frequency bands: {detail}"
+    );
+    assert!(
+        detail["gainedCount"].as_i64().is_some_and(|n| n > 0),
+        "fixture must mature gains: {detail}"
+    );
+    let banded: i64 = detail["gainBands"]
+        .as_array()
+        .expect("gain bands")
+        .iter()
+        .map(|band| band["count"].as_i64().expect("band count"))
+        .sum();
+    assert_eq!(
+        banded, detail["gainedCount"],
+        "every common verb gain must be banded: {detail}"
+    );
+    assert_eq!(
+        detail["gainOffList"], 0,
+        "common Japanese verbs are not off-list: {detail}"
+    );
+    assert_eq!(
+        detail["seededCount"], 2,
+        "both JA lemmas are new to the deck"
+    );
     assert_eq!(detail["wordsPerMinute"], 180.0, "900 tokens / 5min speech");
-    assert_eq!(detail["watchGlossed"], true, "glossed watching is the default when omitted");
+    assert_eq!(
+        detail["watchGlossed"], true,
+        "glossed watching is the default when omitted"
+    );
 }
 
 #[tokio::test]
-async fn a_saved_japanese_simulation_from_before_frequency_support_is_rebanded_on_read() {
+async fn a_saved_japanese_simulation_from_before_frequency_support_is_rebanded_on_read(
+) {
     let store = Arc::new(InMemoryStore::default());
-    store.simulation_put(
-        "leon",
-        ShowSimulationRow {
-            id: "legacy-ja".into(), lang: "ja".into(), tmdb_id: 12345,
-            media_type: "tv".into(), season_number: Some(2), title: "深夜食堂".into(),
-            poster_url: None, rating: None, episode_count: 1, total_runtime_minutes: 24.0,
-            known_ratio: 0.0, gain_per_hour: 5.0, gained_count: 2, seeded_count: 2,
-            words_per_minute: 180.0, speaking_ms: 300_000, token_count: 900,
-            reviews_per_day: 10.0, view_minutes_per_day: 30.0, watch_glossed: true,
-            sim_days: 1, created_at_ms: 1,
-        },
-        &[],
-        &[
-            SimGainRow { lemma: "行く".into(), end_stability_days: 25.0, band: None, supersense: None },
-            SimGainRow { lemma: "食べる".into(), end_stability_days: 25.0, band: None, supersense: None },
-        ],
-    ).await.unwrap();
+    store
+        .simulation_put(
+            "leon",
+            ShowSimulationRow {
+                id: "legacy-ja".into(),
+                lang: "ja".into(),
+                tmdb_id: 12345,
+                media_type: "tv".into(),
+                season_number: Some(2),
+                title: "深夜食堂".into(),
+                poster_url: None,
+                rating: None,
+                episode_count: 1,
+                total_runtime_minutes: 24.0,
+                known_ratio: 0.0,
+                gain_per_hour: 5.0,
+                gained_count: 2,
+                seeded_count: 2,
+                words_per_minute: 180.0,
+                speaking_ms: 300_000,
+                token_count: 900,
+                reviews_per_day: 10.0,
+                view_minutes_per_day: 30.0,
+                watch_glossed: true,
+                sim_days: 1,
+                created_at_ms: 1,
+            },
+            &[],
+            &[
+                SimGainRow {
+                    lemma: "行く".into(),
+                    end_stability_days: 25.0,
+                    band: None,
+                    supersense: None,
+                },
+                SimGainRow {
+                    lemma: "食べる".into(),
+                    end_stability_days: 25.0,
+                    band: None,
+                    supersense: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
 
     let app = app_with_store(store);
     let (status, detail) = send(
         &app,
         req("GET", "/v2/shows/simulations/legacy-ja", "leon", None),
-    ).await;
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
     assert_eq!(detail["distributionAvailable"], true, "body: {detail}");
-    let banded: i64 = detail["gainBands"].as_array().expect("gain bands")
-        .iter().map(|band| band["count"].as_i64().expect("band count")).sum();
+    let banded: i64 = detail["gainBands"]
+        .as_array()
+        .expect("gain bands")
+        .iter()
+        .map(|band| band["count"].as_i64().expect("band count"))
+        .sum();
     assert_eq!(banded, 2, "both legacy gains are re-banded: {detail}");
     assert_eq!(detail["gainOffList"], 0, "body: {detail}");
 }
@@ -484,11 +692,15 @@ async fn settle_period_matures_seeded_words_under_a_real_review_habit() {
             "lemmaCounts": [{ "lemma": "oscuridad", "count": 3 }]
         }]
     });
-    let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
+    let (status, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
     assert_eq!(detail["seededCount"], 1, "oscuridad is new: {detail}");
     assert_eq!(detail["simDays"], 1, "the viewing plan itself is one day");
-    assert_eq!(detail["gainedCount"], 1, "settle reviews mature it: {detail}");
+    assert_eq!(
+        detail["gainedCount"], 1,
+        "settle reviews mature it: {detail}"
+    );
 }
 
 #[tokio::test]
@@ -513,14 +725,22 @@ async fn corpus_proper_nouns_are_not_seeded_or_gained() {
             ]
         }]
     });
-    let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
+    let (status, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
-    assert_eq!(detail["seededCount"], 2, "lupe is a name, not vocabulary: {detail}");
-    assert_eq!(detail["gainedCount"], 2, "gains follow the same exclusion: {detail}");
+    assert_eq!(
+        detail["seededCount"], 2,
+        "lupe is a name, not vocabulary: {detail}"
+    );
+    assert_eq!(
+        detail["gainedCount"], 2,
+        "gains follow the same exclusion: {detail}"
+    );
 }
 
 #[tokio::test]
-async fn glossed_and_unglossed_runs_of_one_season_both_appear_on_the_watchlist() {
+async fn glossed_and_unglossed_runs_of_one_season_both_appear_on_the_watchlist()
+{
     // The comparison the feature exists for: same season, same schedule, the
     // one thing the user can freely choose differing. Both rows must stand.
     let app = app();
@@ -528,52 +748,127 @@ async fn glossed_and_unglossed_runs_of_one_season_both_appear_on_the_watchlist()
 
     let mut glossed = simulate_body(0.0);
     glossed["watchGlossed"] = json!(true);
-    let (status, g) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(glossed))).await;
+    let (status, g) = send(
+        &app,
+        req("POST", "/v2/shows/simulate", "leon", Some(glossed)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {g}");
-    let (status, u) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let (status, u) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(0.0)),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {u}");
     assert_ne!(g["id"], u["id"]);
 
-    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let (_, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
     let sims = list["simulations"].as_array().unwrap();
     assert_eq!(sims.len(), 2, "both variants listed: {list}");
-    let flags: Vec<bool> =
-        sims.iter().map(|s| s["watchGlossed"].as_bool().unwrap()).collect();
-    assert!(flags.contains(&true) && flags.contains(&false), "one of each: {flags:?}");
+    let flags: Vec<bool> = sims
+        .iter()
+        .map(|s| s["watchGlossed"].as_bool().unwrap())
+        .collect();
+    assert!(
+        flags.contains(&true) && flags.contains(&false),
+        "one of each: {flags:?}"
+    );
 
     // Re-running the glossed variant replaces only itself.
     let mut reglossed = simulate_body(5.0);
     reglossed["watchGlossed"] = json!(true);
-    let (_, g2) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(reglossed))).await;
-    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let (_, g2) = send(
+        &app,
+        req("POST", "/v2/shows/simulate", "leon", Some(reglossed)),
+    )
+    .await;
+    let (_, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
     let sims = list["simulations"].as_array().unwrap();
     assert_eq!(sims.len(), 2, "still two after a re-run: {list}");
-    let ids: Vec<&str> = sims.iter().map(|s| s["id"].as_str().unwrap()).collect();
-    assert!(ids.contains(&g2["id"].as_str().unwrap()), "the new glossed row is there");
-    assert!(ids.contains(&u["id"].as_str().unwrap()), "the unglossed row survived");
-    assert!(!ids.contains(&g["id"].as_str().unwrap()), "the old glossed row was replaced");
+    let ids: Vec<&str> =
+        sims.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert!(
+        ids.contains(&g2["id"].as_str().unwrap()),
+        "the new glossed row is there"
+    );
+    assert!(
+        ids.contains(&u["id"].as_str().unwrap()),
+        "the unglossed row survived"
+    );
+    assert!(
+        !ids.contains(&g["id"].as_str().unwrap()),
+        "the old glossed row was replaced"
+    );
 }
 
 #[tokio::test]
 async fn delete_simulation_removes_the_row() {
     let app = app();
     seed_casa(&app, "leon").await;
-    let (_, detail) =
-        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let (_, detail) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/shows/simulate",
+            "leon",
+            Some(simulate_body(0.0)),
+        ),
+    )
+    .await;
     let id = detail["id"].as_str().unwrap().to_string();
 
     // A foreign user cannot delete it.
-    let (status, _) =
-        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "khalifa", None)).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "DELETE",
+            &format!("/v2/shows/simulations/{id}"),
+            "khalifa",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let (status, ok) =
-        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    let (status, ok) = send(
+        &app,
+        req(
+            "DELETE",
+            &format!("/v2/shows/simulations/{id}"),
+            "leon",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {ok}");
-    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let (_, list) = send(
+        &app,
+        req("GET", "/v2/shows/simulations?lang=es", "leon", None),
+    )
+    .await;
     assert!(list["simulations"].as_array().unwrap().is_empty());
-    let (status, _) =
-        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    let (status, _) = send(
+        &app,
+        req(
+            "DELETE",
+            &format!("/v2/shows/simulations/{id}"),
+            "leon",
+            None,
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "second delete is a 404");
 }

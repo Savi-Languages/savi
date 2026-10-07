@@ -8,7 +8,13 @@
 import type { ReactNode } from "react";
 import ErrorBoundary from "./ErrorBoundary";
 import Icon, { type IconName } from "./Icon";
-import { navigate, PAGE_LABELS, PAGES, type PageId, type Route } from "../lib/navigation";
+import {
+  navigate,
+  PAGE_LABELS,
+  PAGES,
+  type PageId,
+  type Route,
+} from "../lib/navigation";
 
 interface Props {
   route: Route;
@@ -42,7 +48,9 @@ export default function AppShell({ route, badges, children }: Props) {
     const isActive = page === active;
     const shared =
       "flex items-center gap-3 rounded-[10px] transition-colors " +
-      (isActive ? "bg-accent-dim text-accent" : "text-muted hover:bg-surface-2 hover:text-text");
+      (isActive
+        ? "bg-accent-dim text-accent"
+        : "text-muted hover:bg-surface-2 hover:text-text");
     return (
       <button
         key={page}
@@ -58,7 +66,9 @@ export default function AppShell({ route, badges, children }: Props) {
         }
       >
         <Icon name={PAGE_ICONS[page]} />
-        <span className={layout === "bottom" ? "leading-none" : undefined}>{PAGE_LABELS[page]}</span>
+        <span className={layout === "bottom" ? "leading-none" : undefined}>
+          {PAGE_LABELS[page]}
+        </span>
         {layout === "side" && <Badge count={badges?.[page] ?? 0} />}
       </button>
     );
@@ -71,7 +81,9 @@ export default function AppShell({ route, badges, children }: Props) {
         aria-label="Main"
         className="hidden w-56 shrink-0 flex-col gap-1 border-r border-border bg-surface p-3 md:flex"
       >
-        <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">savi</div>
+        <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">
+          savi
+        </div>
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 

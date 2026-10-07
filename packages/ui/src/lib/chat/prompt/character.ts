@@ -114,7 +114,10 @@ export interface CharacterPromptInput {
  * Stated per field, and the second field is stated by its SHAPE rather than
  * by a list of what it must not hold — see the module comment.
  */
-function outputFormat(targetLangName: string, narrationLangName: string): string {
+function outputFormat(
+  targetLangName: string,
+  narrationLangName: string,
+): string {
   return `<output_format>
 Reply with ONE JSON object and nothing else:
 
@@ -236,12 +239,12 @@ ${EXAMPLES}`;
   // would use here: a word gets used because it fit the line, not because
   // the line was bent around it.
   //
-  // Measured on a real scene, the register alone landed one word in nine
-  // lines: "when you would naturally reach for a word" only ever swaps a
-  // synonym in, and most of these words are not synonyms for anything — they
-  // are ANGLES (`riesgo`, `medida`, `cubrir`) that the line has to be about.
-  // So: aim for one per line, and the orchestrator, having read the moment, names
-  // the one that fits it.
+  // Measured on a real scene, the register alone landed one word in nine lines:
+  // "when you would naturally reach for a word" only ever swaps a synonym in,
+  // and most of these words are not synonyms for anything — they are ANGLES
+  // (`riesgo`, `medida`, `cubrir`) that the line has to be about. So: aim for
+  // one per line, and the orchestrator, having read the moment, names the one
+  // that fits it.
   const rest = (input.steer ?? []).filter((w) => w !== input.focus);
   const steer =
     input.steer && input.steer.length > 0
@@ -257,9 +260,15 @@ ${EXAMPLES}`;
   // and once as a row. What does the work is that a gesture gets its OWN row
   // rather than hiding inside a line, and that the block is framed as what is
   // true; neither needs a second copy of the conversation. See ledger.ts.
-  const log = sceneLog(transcript, input.cast ?? [persona], persona.id, transcript.length - 1, {
-    perspective: input.narrationLangName === "English",
-  });
+  const log = sceneLog(
+    transcript,
+    input.cast ?? [persona],
+    persona.id,
+    transcript.length - 1,
+    {
+      perspective: input.narrationLangName === "English",
+    },
+  );
 
   const user = `<scene_so_far>
 ${log === "" ? "(nothing yet)" : log}
@@ -295,7 +304,11 @@ ${input.input}
  *  broke, so repeating them louder is not a mechanism. The rejected reply is
  *  included as the assistant turn, because "that one" is what the correction
  *  refers to. */
-export function withRepairAsk(req: LlmRequest, previous: string, ask: string): LlmRequest {
+export function withRepairAsk(
+  req: LlmRequest,
+  previous: string,
+  ask: string,
+): LlmRequest {
   return {
     ...req,
     label: `${req.label}:retry`,
@@ -329,7 +342,10 @@ export function parseCharacterReply(text: string): CharacterReply | null {
     const did = asText(o.gesture) ?? asText(o.do) ?? asText(o.did) ?? "";
     // Anything that is not recognisably "before" reads as after — the order
     // this rendered in before the field existed, and the commoner one.
-    const didFirst = (asText(o.when) ?? "").trim().toLowerCase().startsWith("before");
+    const didFirst = (asText(o.when) ?? "")
+      .trim()
+      .toLowerCase()
+      .startsWith("before");
     return say === "" && did === "" ? null : { say, did, didFirst };
   });
   if (parsed) return parsed;
@@ -338,7 +354,10 @@ export function parseCharacterReply(text: string): CharacterReply | null {
   // line that came back as prose instead of JSON is still a usable line, and
   // throwing the scene's momentum away over punctuation would be worse than
   // taking the model at its word.
-  const prose = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  const prose = text
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/, "")
+    .trim();
   if (prose === "") return null;
   // ...but only PROSE. A reply that is valid JSON and simply had nothing in
   // it has already failed on its own terms; treating it as a line would put

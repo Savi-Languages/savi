@@ -13,7 +13,9 @@ import {
 import type { DriveFile } from "./drive";
 import type { EpisodeSummary } from "./types";
 
-function file(over: Partial<DriveFile> & { appProperties: DriveFile["appProperties"] }): DriveFile {
+function file(
+  over: Partial<DriveFile> & { appProperties: DriveFile["appProperties"] },
+): DriveFile {
   return { id: "id", name: "n", ...over };
 }
 
@@ -33,8 +35,22 @@ describe("assembleDriveEpisodes", () => {
           saviLineCount: "42",
         },
       }),
-      file({ id: "sidecar-1", appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "netflix_81" } }),
-      file({ id: "subs-1", appProperties: { saviV: "1", saviType: "subtitles", saviCaptureId: "netflix_81" } }),
+      file({
+        id: "sidecar-1",
+        appProperties: {
+          saviV: "1",
+          saviType: "sidecar",
+          saviCaptureId: "netflix_81",
+        },
+      }),
+      file({
+        id: "subs-1",
+        appProperties: {
+          saviV: "1",
+          saviType: "subtitles",
+          saviCaptureId: "netflix_81",
+        },
+      }),
     ];
     const eps = assembleDriveEpisodes(files);
     expect(eps).toHaveLength(1);
@@ -73,11 +89,18 @@ describe("assembleDriveEpisodes", () => {
       }),
       file({
         id: "sidecar-long",
-        appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: fittedCaptureId },
+        appProperties: {
+          saviV: "1",
+          saviType: "sidecar",
+          saviCaptureId: fittedCaptureId,
+        },
       }),
     ]);
 
-    expect(eps[0]).toMatchObject({ captureId: fullCaptureId, episodeId: fullEpisodeId });
+    expect(eps[0]).toMatchObject({
+      captureId: fullCaptureId,
+      episodeId: fullEpisodeId,
+    });
   });
 
   it("recovers a fitted legacy episode path from its Drive folder and filename", () => {
@@ -112,7 +135,10 @@ describe("assembleDriveEpisodes", () => {
 
   it("omits an episode missing audio or sidecar (mid-upload window)", () => {
     const sidecarOnly = [
-      file({ id: "s", appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" } }),
+      file({
+        id: "s",
+        appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" },
+      }),
     ];
     expect(assembleDriveEpisodes(sidecarOnly)).toHaveLength(0);
   });
@@ -122,21 +148,38 @@ describe("assembleDriveEpisodes", () => {
       file({
         id: "audio-new",
         createdTime: "2026-02-01T00:00:00Z",
-        appProperties: { saviV: "1", saviType: "audio", saviCaptureId: "c1", saviEpisodeId: "S/E", saviLang: "ja" },
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: "c1",
+          saviEpisodeId: "S/E",
+          saviLang: "ja",
+        },
       }),
       file({
         id: "audio-old",
         createdTime: "2026-01-01T00:00:00Z",
-        appProperties: { saviV: "1", saviType: "audio", saviCaptureId: "c1", saviEpisodeId: "S/E", saviLang: "ja" },
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: "c1",
+          saviEpisodeId: "S/E",
+          saviLang: "ja",
+        },
       }),
-      file({ id: "sidecar", appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" } }),
+      file({
+        id: "sidecar",
+        appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" },
+      }),
     ];
     const eps = assembleDriveEpisodes(files);
     expect(eps[0].audioFileId).toBe("audio-old");
   });
 
   it("ignores files without savi appProperties", () => {
-    expect(assembleDriveEpisodes([file({ appProperties: {} })])).toHaveLength(0);
+    expect(assembleDriveEpisodes([file({ appProperties: {} })])).toHaveLength(
+      0,
+    );
   });
 });
 
@@ -194,20 +237,35 @@ it("still restores a legacy episode when metadata repair is unavailable", async 
       id: "legacy-audio",
       name: "完全版.m4a",
       parentName: "番組完全版",
-      appProperties: { saviV: "1", saviType: "audio", saviCaptureId: "c~1", saviEpisodeId: "番組/話~1", saviLang: "ja" },
+      appProperties: {
+        saviV: "1",
+        saviType: "audio",
+        saviCaptureId: "c~1",
+        saviEpisodeId: "番組/話~1",
+        saviLang: "ja",
+      },
     }),
     file({
       id: "legacy-sidecar",
       name: "完全版.sidecar.json",
       parentName: "番組完全版",
-      appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c~1", saviEpisodeId: "番組/話~1" },
+      appProperties: {
+        saviV: "1",
+        saviType: "sidecar",
+        saviCaptureId: "c~1",
+        saviEpisodeId: "番組/話~1",
+      },
     }),
   ];
   const episodes = await loadDriveLibrary({
     listSaviFiles: async () => files,
-    updateMetadata: async () => { throw Error("Drive write unavailable"); },
+    updateMetadata: async () => {
+      throw Error("Drive write unavailable");
+    },
   });
-  expect(episodes.map((episode) => episode.episodeId)).toEqual(["番組完全版/完全版"]);
+  expect(episodes.map((episode) => episode.episodeId)).toEqual([
+    "番組完全版/完全版",
+  ]);
 });
 
 describe("mergeLibrary", () => {
@@ -248,7 +306,12 @@ describe("mergeLibrary", () => {
   it("deduplicates a long full capture id instead of its fitted property key", () => {
     const captureId = `capture:${"長".repeat(100)}`;
     const episodeId = `番組/${"話".repeat(100)}`;
-    expect(mergeLibrary([localEp(episodeId, captureId)], [driveEp(episodeId, captureId)])).toHaveLength(1);
+    expect(
+      mergeLibrary(
+        [localEp(episodeId, captureId)],
+        [driveEp(episodeId, captureId)],
+      ),
+    ).toHaveLength(1);
   });
 
   it("shows BOTH when a new local episode reclaimed a synced episode's freed path", () => {
@@ -319,17 +382,25 @@ describe("driveCopyOf", () => {
   it("matches on captureId, never the display path", () => {
     // Library paths are recycled once freed, so a path match could delete a
     // DIFFERENT episode's cloud files.
-    const drive = [driveEp({ captureId: "someone-else", episodeId: "GO/S01E01" })];
-    expect(driveCopyOf(localEp({ captureId: "netflix_1" }), drive)).toBeUndefined();
+    const drive = [
+      driveEp({ captureId: "someone-else", episodeId: "GO/S01E01" }),
+    ];
+    expect(
+      driveCopyOf(localEp({ captureId: "netflix_1" }), drive),
+    ).toBeUndefined();
   });
 
   it("returns the row's own payload for a drive-sourced episode", () => {
     const ep = driveEp();
-    expect(driveCopyOf({ ...localEp(), source: "drive", drive: ep }, [])).toBe(ep);
+    expect(driveCopyOf({ ...localEp(), source: "drive", drive: ep }, [])).toBe(
+      ep,
+    );
   });
 
   it("is undefined for a legacy episode with no capture id", () => {
-    expect(driveCopyOf(localEp({ captureId: null }), [driveEp()])).toBeUndefined();
+    expect(
+      driveCopyOf(localEp({ captureId: null }), [driveEp()]),
+    ).toBeUndefined();
   });
 
   it("is undefined when nothing is synced", () => {
@@ -345,10 +416,9 @@ describe("trashDriveEpisode", () => {
   it("skips the files a partial upload never created", () => {
     // Subtitles and recap are optional; a missing one must not be sent as an
     // empty id (which would 404 and abort the rest).
-    expect(driveFileIdsOf(driveEp({ subtitlesFileId: null, recapFileId: null }))).toEqual([
-      "a1",
-      "s1",
-    ]);
+    expect(
+      driveFileIdsOf(driveEp({ subtitlesFileId: null, recapFileId: null })),
+    ).toEqual(["a1", "s1"]);
   });
 
   it("trashes all four and reports success", async () => {
@@ -392,7 +462,11 @@ describe("driveLibraryEpisode", () => {
   });
 
   it("keeps a drive row filterable by capture id", () => {
-    const rows = [driveEp({ captureId: "a" }), driveEp({ captureId: "b" })].map(driveLibraryEpisode);
-    expect(rows.filter((r) => r.captureId !== "a").map((r) => r.captureId)).toEqual(["b"]);
+    const rows = [driveEp({ captureId: "a" }), driveEp({ captureId: "b" })].map(
+      driveLibraryEpisode,
+    );
+    expect(
+      rows.filter((r) => r.captureId !== "a").map((r) => r.captureId),
+    ).toEqual(["b"]);
   });
 });

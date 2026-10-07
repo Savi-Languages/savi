@@ -26,7 +26,14 @@ export default function ApiKeysSection() {
     api
       .listApiKeys("opensubtitles")
       .then((res) => setKeys(res.keys))
-      .catch((e) => setError(toSaviError(e, { component: "ui.apiKeysSection", code: "save_failed" })));
+      .catch((e) =>
+        setError(
+          toSaviError(e, {
+            component: "ui.apiKeysSection",
+            code: "save_failed",
+          }),
+        ),
+      );
   };
   useEffect(load, []);
 
@@ -41,7 +48,8 @@ export default function ApiKeysSection() {
       .getSettings()
       .then((res) => {
         const legacy = res.settings["openSubtitlesApiKey"]?.value;
-        if (!alive || typeof legacy !== "string" || legacy.trim() === "") return;
+        if (!alive || typeof legacy !== "string" || legacy.trim() === "")
+          return;
         return api
           .addApiKey({
             provider: "opensubtitles",
@@ -54,7 +62,8 @@ export default function ApiKeysSection() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per empty-list discovery
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per
+    // empty-list discovery
   }, [keys === null || keys.length > 0]);
 
   const add = () => {
@@ -73,7 +82,14 @@ export default function ApiKeysSection() {
         setNewLabel("");
         load();
       })
-      .catch((e) => setError(toSaviError(e, { component: "ui.apiKeysSection", code: "save_failed" })))
+      .catch((e) =>
+        setError(
+          toSaviError(e, {
+            component: "ui.apiKeysSection",
+            code: "save_failed",
+          }),
+        ),
+      )
       .finally(() => setAdding(false));
   };
 
@@ -82,11 +98,13 @@ export default function ApiKeysSection() {
   return (
     <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
       <div>
-        <h2 className="text-[15px] font-medium text-text">OpenSubtitles API keys</h2>
+        <h2 className="text-[15px] font-medium text-text">
+          OpenSubtitles API keys
+        </h2>
         <p className="text-sm text-muted">
-          Used by the show selector to fetch subtitles for simulations. Free keys allow ~20
-          downloads a day; add several to rotate past the quota. Get one free at
-          opensubtitles.com → API consumers.
+          Used by the show selector to fetch subtitles for simulations. Free
+          keys allow ~20 downloads a day; add several to rotate past the quota.
+          Get one free at opensubtitles.com → API consumers.
         </p>
       </div>
 
@@ -95,11 +113,16 @@ export default function ApiKeysSection() {
       {keys !== null && keys.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {keys.map((key) => (
-            <li key={key.id} className="flex flex-wrap items-center gap-2 text-sm">
+            <li
+              key={key.id}
+              className="flex flex-wrap items-center gap-2 text-sm"
+            >
               <code className="rounded bg-surface-2 px-1.5 py-0.5 text-text">
                 {masked(key.key)}
               </code>
-              {key.label !== null && <span className="text-muted">{key.label}</span>}
+              {key.label !== null && (
+                <span className="text-muted">{key.label}</span>
+              )}
               {key.exhaustedUntilMs > now && (
                 <span className="rounded-full bg-danger/15 px-2 py-0.5 text-xs text-danger">
                   quota spent — resets{" "}

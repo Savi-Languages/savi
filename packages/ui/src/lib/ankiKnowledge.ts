@@ -68,7 +68,10 @@ export function resetAnkiKnowledgeStatus(): void {
   });
 }
 
-function authHeaders(token: string | null, json = false): Record<string, string> {
+function authHeaders(
+  token: string | null,
+  json = false,
+): Record<string, string> {
   return {
     ...(token ? { authorization: `Bearer ${token}` } : {}),
     ...(json ? { "content-type": "application/json" } : {}),
@@ -77,7 +80,9 @@ function authHeaders(token: string | null, json = false): Record<string, string>
 
 async function detail(response: Response): Promise<string> {
   const body = await response.json().catch(() => null);
-  return typeof body?.error === "string" ? body.error : `HTTP ${response.status}`;
+  return typeof body?.error === "string"
+    ? body.error
+    : `HTTP ${response.status}`;
 }
 
 /**
@@ -122,7 +127,8 @@ export function refreshAnkiKnowledge(
   const task = (async () => {
     try {
       const settings = await api.getSettings();
-      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      if (requestGeneration !== generation || api.token !== cloudToken)
+        return current;
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {
         publish({
           state: "idle",
@@ -137,7 +143,8 @@ export function refreshAnkiKnowledge(
         `${cloudBaseUrl}/v2/watch-review/knowledge?lang=${encodeURIComponent(lang)}`,
         { headers: authHeaders(cloudToken) },
       );
-      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      if (requestGeneration !== generation || api.token !== cloudToken)
+        return current;
       if (previous.ok) {
         const status = (await previous.json()) as {
           available?: boolean;
@@ -161,27 +168,34 @@ export function refreshAnkiKnowledge(
         `${daemonBaseUrl}/v2/anki/knowledge?lang=${encodeURIComponent(lang)}`,
         { headers: authHeaders(daemonToken) },
       );
-      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      if (requestGeneration !== generation || api.token !== cloudToken)
+        return current;
       if (!local.ok) {
         const message = await detail(local);
         const unavailable = local.status === 502 || local.status === 0;
         publish({
           state: unavailable ? "unavailable" : "error",
-          note: unavailable ? "Open Anki to refresh your study evidence." : message,
+          note: unavailable
+            ? "Open Anki to refresh your study evidence."
+            : message,
         });
         return current;
       }
       const snapshot = (await local.json()) as KnowledgeSnapshot;
-      const cloud = await api.fetchRaw(`${cloudBaseUrl}/v2/watch-review/knowledge`, {
-        method: "PUT",
-        headers: authHeaders(cloudToken, true),
-        body: JSON.stringify({
-          lang: snapshot.lang,
-          observedAtMs: snapshot.observedAtMs,
-          entries: snapshot.entries,
-        }),
-      });
-      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      const cloud = await api.fetchRaw(
+        `${cloudBaseUrl}/v2/watch-review/knowledge`,
+        {
+          method: "PUT",
+          headers: authHeaders(cloudToken, true),
+          body: JSON.stringify({
+            lang: snapshot.lang,
+            observedAtMs: snapshot.observedAtMs,
+            entries: snapshot.entries,
+          }),
+        },
+      );
+      if (requestGeneration !== generation || api.token !== cloudToken)
+        return current;
       if (!cloud.ok) throw new Error(await detail(cloud));
       lastLang = lang;
       lastCloudToken = cloudToken;
@@ -215,7 +229,10 @@ export function refreshAnkiKnowledge(
 
 export function startAnkiKnowledgeSync(lang: string): () => void {
   void refreshAnkiKnowledge(lang);
-  const timer = window.setInterval(() => void refreshAnkiKnowledge(lang), 15 * 60 * 1000);
+  const timer = window.setInterval(
+    () => void refreshAnkiKnowledge(lang),
+    15 * 60 * 1000,
+  );
   const onOnline = () => void refreshAnkiKnowledge(lang, { force: true });
   window.addEventListener("online", onOnline);
   return () => {

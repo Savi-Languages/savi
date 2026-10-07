@@ -52,14 +52,20 @@ export default function MediaPage({ tab }: Props) {
   const [sims, setSims] = useState<ShowSimulationSummary[] | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   const [explainerOpen, setExplainerOpen] = useState(false);
-  const [sort, setSort] = useState<SimSort>({ key: "gainPerHour", dir: "desc" });
+  const [sort, setSort] = useState<SimSort>({
+    key: "gainPerHour",
+    dir: "desc",
+  });
   const [filters, setFilters] = useState<SimFilters>(NO_FILTERS);
   const [wpm, setWpm] = useState<WpmThreshold>({
     thresholdWpm: DEFAULT_WPM_THRESHOLD,
     isDefault: true,
     basis: "default",
   });
-  const [flow, setFlow] = useState<{ open: boolean; prefill: ShowSimulationSummary | null }>({
+  const [flow, setFlow] = useState<{
+    open: boolean;
+    prefill: ShowSimulationSummary | null;
+  }>({
     open: false,
     prefill: null,
   });
@@ -88,7 +94,11 @@ export default function MediaPage({ tab }: Props) {
     api
       .listSimulations(lang)
       .then((res) => setSims(res.simulations))
-      .catch((e) => setError(toSaviError(e, { component: "ui.mediaPage", code: "save_failed" })));
+      .catch((e) =>
+        setError(
+          toSaviError(e, { component: "ui.mediaPage", code: "save_failed" }),
+        ),
+      );
   }, [lang]);
 
   useEffect(() => {
@@ -148,12 +158,17 @@ export default function MediaPage({ tab }: Props) {
   // of whichever tab happens to be open. Only the visible list, its
   // sort/filter controls, and the empty state are scoped to the active tab.
   const tabMediaType: "tv" | "movie" = tab === "movies" ? "movie" : "tv";
-  const tabSims = sims !== null ? sims.filter((s) => s.mediaType === tabMediaType) : null;
-  const simulateLabel = tabMediaType === "movie" ? "Simulate a film" : "Simulate a show";
+  const tabSims =
+    sims !== null ? sims.filter((s) => s.mediaType === tabMediaType) : null;
+  const simulateLabel =
+    tabMediaType === "movie" ? "Simulate a film" : "Simulate a show";
 
   const genres = tabSims !== null ? allGenres(tabSims) : [];
   const visible = tabSims !== null ? sortAndFilter(tabSims, sort, filters) : [];
-  const filtering = filters !== NO_FILTERS && tabSims !== null && visible.length !== tabSims.length;
+  const filtering =
+    filters !== NO_FILTERS &&
+    tabSims !== null &&
+    visible.length !== tabSims.length;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
@@ -203,7 +218,10 @@ export default function MediaPage({ tab }: Props) {
       />
 
       {/* The Shows/Movies sub-tabs — mirrors the Stats page's section nav. */}
-      <nav className="flex gap-1 border-b border-border" aria-label="Media sections">
+      <nav
+        className="flex gap-1 border-b border-border"
+        aria-label="Media sections"
+      >
         {(["shows", "movies"] as const).map((id) => (
           <button
             key={id}
@@ -245,7 +263,9 @@ export default function MediaPage({ tab }: Props) {
         </div>
       )}
 
-      {sims === null && error === null && <p className="text-sm text-muted">Loading…</p>}
+      {sims === null && error === null && (
+        <p className="text-sm text-muted">Loading…</p>
+      )}
 
       {tabSims !== null && tabSims.length === 0 && !flow.open && (
         <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
@@ -285,7 +305,9 @@ export default function MediaPage({ tab }: Props) {
                 key={sim.id}
                 sim={sim}
                 wpm={wpm}
-                onDeleted={(id) => setSims((s) => s?.filter((x) => x.id !== id) ?? null)}
+                onDeleted={(id) =>
+                  setSims((s) => s?.filter((x) => x.id !== id) ?? null)
+                }
                 onRerun={(target) => setFlow({ open: true, prefill: target })}
               />
             ))}
@@ -312,11 +334,17 @@ export default function MediaPage({ tab }: Props) {
 // several network mocks (listSimulations, engagementStats, the poster
 // round-trip) just to reach the point where this renders, and the copy fix
 // under test doesn't depend on any of that.
-export function SimulationExplainer({ mediaType }: { mediaType: "tv" | "movie" }) {
+export function SimulationExplainer({
+  mediaType,
+}: {
+  mediaType: "tv" | "movie";
+}) {
   const isMovie = mediaType === "movie";
   const unit = isMovie ? "film" : "season";
   const sourceWord = isMovie ? "the film's" : "the season's";
-  const taughtBy = isMovie ? "words the film taught you" : "words the show taught you";
+  const taughtBy = isMovie
+    ? "words the film taught you"
+    : "words the show taught you";
   const segmentPhrase = isMovie ? "scene by scene" : "episode by episode";
   return (
     <section
@@ -325,44 +353,51 @@ export function SimulationExplainer({ mediaType }: { mediaType: "tv" | "movie" }
     >
       <p>
         A simulation answers one question:{" "}
-        <span className="text-text">what would this {unit} actually teach me?</span> Savi fetches{" "}
-        {sourceWord} real subtitles and runs your current vocabulary through them, {segmentPhrase},
-        day by day.
+        <span className="text-text">
+          what would this {unit} actually teach me?
+        </span>{" "}
+        Savi fetches {sourceWord} real subtitles and runs your current
+        vocabulary through them, {segmentPhrase}, day by day.
       </p>
       <p>
-        It runs the same spaced-repetition model your reviews use, twice — once for watching plus
-        reviewing, once for reviewing alone. Comparing the two is what separates {taughtBy} from
-        words you would have learned anyway.
+        It runs the same spaced-repetition model your reviews use, twice — once
+        for watching plus reviewing, once for reviewing alone. Comparing the two
+        is what separates {taughtBy} from words you would have learned anyway.
       </p>
       <ul className="flex flex-col gap-1.5">
         <li>
-          <span className="text-text">Words/h gained</span> — words that reach lasting recall
-          within about two months of watching, beyond what your reviews alone would have taught,
-          per hour of screen time.
+          <span className="text-text">Words/h gained</span> — words that reach
+          lasting recall within about two months of watching, beyond what your
+          reviews alone would have taught, per hour of screen time.
         </li>
         <li>
-          <span className="text-text">% known</span> — how much of the dialogue you would follow
-          today, without help.
+          <span className="text-text">% known</span> — how much of the dialogue
+          you would follow today, without help.
         </li>
         <li>
-          <span className="text-text">Speaking speed</span> — words per minute, flagged when a{" "}
-          {unit} talks faster than you have handled comfortably before.
+          <span className="text-text">Speaking speed</span> — words per minute,
+          flagged when a {unit} talks faster than you have handled comfortably
+          before.
         </li>
         <li>
           <span className="text-text">Seeded</span> —{" "}
-          {isMovie ? "new words the film would put" : "new words the show would put"} into your
-          review queue.
+          {isMovie
+            ? "new words the film would put"
+            : "new words the show would put"}{" "}
+          into your review queue.
         </li>
       </ul>
       <p>
-        It is a <span className="text-text">forecast, not a promise</span>: it assumes the review
-        and viewing minutes you set, and your vocabulary keeps moving underneath it. Re-run a
-        simulation and the numbers will have shifted.
+        It is a <span className="text-text">forecast, not a promise</span>: it
+        assumes the review and viewing minutes you set, and your vocabulary
+        keeps moving underneath it. Re-run a simulation and the numbers will
+        have shifted.
       </p>
       <p>
-        Subtitles come from OpenSubtitles, so a {unit} needs an API key in Settings;{" "}
-        {isMovie ? "a film it does not carry" : "episodes it does not carry"} can be uploaded by
-        hand.
+        Subtitles come from OpenSubtitles, so a {unit} needs an API key in
+        Settings;{" "}
+        {isMovie ? "a film it does not carry" : "episodes it does not carry"}{" "}
+        can be uploaded by hand.
       </p>
     </section>
   );
@@ -392,7 +427,9 @@ function SortFilterBar({
         Sort
         <select
           value={sort.key}
-          onChange={(e) => onSort({ ...sort, key: e.target.value as SimSortKey })}
+          onChange={(e) =>
+            onSort({ ...sort, key: e.target.value as SimSortKey })
+          }
           className="rounded-md border border-border bg-surface px-2 py-1 text-text"
         >
           {(Object.keys(SORT_LABELS) as SimSortKey[]).map((key) => (
@@ -403,7 +440,9 @@ function SortFilterBar({
         </select>
         <button
           type="button"
-          onClick={() => onSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          onClick={() =>
+            onSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })
+          }
           title={sort.dir === "desc" ? "Highest first" : "Lowest first"}
           className="rounded-md border border-border px-2 py-1 text-text"
         >
@@ -417,7 +456,10 @@ function SortFilterBar({
           <select
             value={filters.genres[0] ?? ""}
             onChange={(e) =>
-              onFilters({ ...filters, genres: e.target.value === "" ? [] : [e.target.value] })
+              onFilters({
+                ...filters,
+                genres: e.target.value === "" ? [] : [e.target.value],
+              })
             }
             className="rounded-md border border-border bg-surface px-2 py-1 text-text"
           >
@@ -438,10 +480,17 @@ function SortFilterBar({
           min={0}
           max={100}
           placeholder="—"
-          value={filters.minKnownRatio === null ? "" : Math.round(filters.minKnownRatio * 100)}
+          value={
+            filters.minKnownRatio === null
+              ? ""
+              : Math.round(filters.minKnownRatio * 100)
+          }
           onChange={(e) => {
             const pct = numeric(e.target.value);
-            onFilters({ ...filters, minKnownRatio: pct === null ? null : pct / 100 });
+            onFilters({
+              ...filters,
+              minKnownRatio: pct === null ? null : pct / 100,
+            });
           }}
           className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
         />
@@ -454,7 +503,9 @@ function SortFilterBar({
           min={0}
           placeholder="—"
           value={filters.maxWpm ?? ""}
-          onChange={(e) => onFilters({ ...filters, maxWpm: numeric(e.target.value) })}
+          onChange={(e) =>
+            onFilters({ ...filters, maxWpm: numeric(e.target.value) })
+          }
           className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
         />
       </label>
@@ -468,7 +519,9 @@ function SortFilterBar({
           step={0.5}
           placeholder="—"
           value={filters.minRating ?? ""}
-          onChange={(e) => onFilters({ ...filters, minRating: numeric(e.target.value) })}
+          onChange={(e) =>
+            onFilters({ ...filters, minRating: numeric(e.target.value) })
+          }
           className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
         />
       </label>

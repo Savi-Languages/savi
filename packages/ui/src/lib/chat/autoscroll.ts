@@ -28,7 +28,10 @@ export interface ScrollBox {
  *  or two short of it, and a strict test would then quietly stop following. */
 export const STICK_THRESHOLD_PX = 64;
 
-export function isNearBottom(box: ScrollBox, threshold = STICK_THRESHOLD_PX): boolean {
+export function isNearBottom(
+  box: ScrollBox,
+  threshold = STICK_THRESHOLD_PX,
+): boolean {
   return box.scrollHeight - box.scrollTop - box.clientHeight <= threshold;
 }
 

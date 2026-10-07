@@ -28,7 +28,9 @@ export function languageName(lang: string, locale?: string): string {
 
 /** Windows is the only platform with an `ms-settings:` shortcut to offer. */
 export function isWindows(ua?: string): boolean {
-  return /windows/i.test(ua ?? (typeof navigator === "undefined" ? "" : navigator.userAgent));
+  return /windows/i.test(
+    ua ?? (typeof navigator === "undefined" ? "" : navigator.userAgent),
+  );
 }
 
 interface Props {
@@ -49,12 +51,18 @@ export default function MissingVoiceNotice({ lang, userAgent }: Props) {
           Add one in{" "}
           {/* The path is spelled out as well as linked: a webview may decline
               to launch an ms-settings: URL, and then the words are the fix. */}
-          <a href="ms-settings:speech">Windows Settings → Time &amp; language → Speech</a>, under
-          “Manage voices”. Restart Savi afterwards — the voice list is read at
-          startup.
+          <a href="ms-settings:speech">
+            Windows Settings → Time &amp; language → Speech
+          </a>
+          , under “Manage voices”. Restart Savi afterwards — the voice list is
+          read at startup.
         </>
       ) : (
-        <> Add a {name} text-to-speech voice in your system settings, then restart Savi.</>
+        <>
+          {" "}
+          Add a {name} text-to-speech voice in your system settings, then
+          restart Savi.
+        </>
       )}
     </p>
   );

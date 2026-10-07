@@ -61,7 +61,9 @@ export default function SceneSetup({
       .catch((e) => {
         if (!alive) return;
         setRecent([]);
-        setRecentError(toSaviError(e, { component: "ui.sceneSetup", code: "save_failed" }));
+        setRecentError(
+          toSaviError(e, { component: "ui.sceneSetup", code: "save_failed" }),
+        );
       });
     return () => {
       alive = false;
@@ -118,7 +120,11 @@ export default function SceneSetup({
           disabled={busy || poolSize === null}
           className="min-h-11 self-start rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? "Setting the scene…" : poolSize === null ? "Loading your words…" : "Begin"}
+          {busy
+            ? "Setting the scene…"
+            : poolSize === null
+              ? "Loading your words…"
+              : "Begin"}
         </button>
       </form>
 
@@ -143,7 +149,9 @@ export default function SceneSetup({
                   className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 rounded-card border border-border bg-surface px-3 py-2 text-left text-sm transition-colors hover:border-accent disabled:opacity-50"
                 >
                   <span className="truncate text-text">{session.title}</span>
-                  <span className="shrink-0 text-xs text-muted">{whenLabel(session.startedAtMs)}</span>
+                  <span className="shrink-0 text-xs text-muted">
+                    {whenLabel(session.startedAtMs)}
+                  </span>
                   <span className="ml-auto shrink-0 text-xs tabular-nums text-muted">
                     {session.coveredLemmas.length}{" "}
                     {session.coveredLemmas.length === 1 ? "word" : "words"} ·{" "}
@@ -152,7 +160,12 @@ export default function SceneSetup({
                 </button>
                 <DeleteSceneButton
                   id={session.id}
-                  onDeleted={() => setRecent((prev) => prev?.filter((s) => s.id !== session.id) ?? null)}
+                  onDeleted={() =>
+                    setRecent(
+                      (prev) =>
+                        prev?.filter((s) => s.id !== session.id) ?? null,
+                    )
+                  }
                 />
               </li>
             ))}
@@ -162,8 +175,8 @@ export default function SceneSetup({
       {recentError !== null && <FaultNotice fault={recentError} tone="muted" />}
       {recentError === null && recent !== null && recent.length === 0 && (
         <p className="text-sm text-muted">
-          No earlier scenes yet — finished and abandoned ones both show up here, and you can pick
-          any of them up again.
+          No earlier scenes yet — finished and abandoned ones both show up here,
+          and you can pick any of them up again.
         </p>
       )}
     </div>
@@ -184,7 +197,13 @@ function whenLabel(startedAtMs: number): string {
 }
 
 /** Two-click delete, the house idiom — no modals. */
-function DeleteSceneButton({ id, onDeleted }: { id: string; onDeleted(): void }) {
+function DeleteSceneButton({
+  id,
+  onDeleted,
+}: {
+  id: string;
+  onDeleted(): void;
+}) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
 

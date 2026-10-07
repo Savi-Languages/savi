@@ -4,9 +4,10 @@
 // `response_format`, no tool calls — so "reply with JSON" is a request, not a
 // guarantee, and every caller has to cope with what actually comes back. This
 // is the TypeScript twin of `crates/savi-daemon/src/enrichment.rs`
-// (`strip_code_fences`, `extract_json_object`, `escape_control_chars_in_strings`),
-// same steps in the same order. Keep the two in step: they exist because of
-// failures observed from real providers, not hypothetical ones.
+// (`strip_code_fences`, `extract_json_object`,
+// `escape_control_chars_in_strings`), same steps in the same order. Keep the
+// two in step: they exist because of failures observed from real providers, not
+// hypothetical ones.
 //
 // Deliberately outside `chat/` — nothing here is about scenes, and the next
 // LLM-reading feature should not have to reinvent it.
@@ -98,7 +99,8 @@ export function parseLlmJson<T>(
   validate: (value: unknown) => T | null,
   shape: "object" | "array" = "object",
 ): T | null {
-  const extracted = shape === "array" ? extractJsonArray(text) : extractJsonObject(text);
+  const extracted =
+    shape === "array" ? extractJsonArray(text) : extractJsonObject(text);
   for (const candidate of [extracted, escapeControlCharsInStrings(extracted)]) {
     let parsed: unknown;
     try {

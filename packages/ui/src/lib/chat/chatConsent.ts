@@ -57,7 +57,8 @@ export function getChatConsentState(): ChatConsentState {
 
 export function parseChatConsent(value: unknown): ChatConsent | null {
   const v = (value ?? {}) as Partial<ChatConsent>;
-  if (typeof v.acceptedAtMs !== "number" || !Number.isFinite(v.acceptedAtMs)) return null;
+  if (typeof v.acceptedAtMs !== "number" || !Number.isFinite(v.acceptedAtMs))
+    return null;
   if (v.version !== CHAT_CONSENT_VERSION) return null;
   return { acceptedAtMs: v.acceptedAtMs, version: v.version };
 }
@@ -82,7 +83,10 @@ export async function loadChatConsent(api: ApiClient): Promise<void> {
  *  uploading a transcript — with nothing on file. A failed write throws so the
  *  screen can say so and keep blocking. */
 export async function acceptChatConsent(api: ApiClient): Promise<void> {
-  const consent: ChatConsent = { acceptedAtMs: Date.now(), version: CHAT_CONSENT_VERSION };
+  const consent: ChatConsent = {
+    acceptedAtMs: Date.now(),
+    version: CHAT_CONSENT_VERSION,
+  };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
   current = { status: "accepted", consent };
   emit();
@@ -96,5 +100,9 @@ export function resetChatConsent(): void {
 }
 
 export function useChatConsent(): ChatConsentState {
-  return useSyncExternalStore(subscribe, getChatConsentState, getChatConsentState);
+  return useSyncExternalStore(
+    subscribe,
+    getChatConsentState,
+    getChatConsentState,
+  );
 }

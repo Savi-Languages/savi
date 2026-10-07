@@ -1,8 +1,8 @@
 // @savi/ui — the shared learning UI, a PURE LIBRARY consumed as source by the
 // app hosts (apps/web, apps/desktop). It is not independently built or run:
 // each host renders it behind its own <AuthGate>, after configuring the backend
-// on the shared `api` singleton (`api.setBaseUrl(<cloud-url>)` etc.). Run the UI
-// via a host — `pnpm --filter @savi/web dev` or `pnpm dev` (desktop).
+// on the shared `api` singleton (`api.setBaseUrl(<cloud-url>)` etc.). Run the
+// UI via a host — `pnpm --filter @savi/web dev` or `pnpm dev` (desktop).
 
 export { default as App } from "./App";
 // Individual views are also exported so a host can compose a subset.
@@ -25,7 +25,13 @@ export {
 } from "./lib/audioSyncSettings";
 // The roaming target language. Exported so a host can react to it — the
 // desktop scopes its daemon's ambient capture to whatever this says.
-export { getAppLang, subscribeToAppLang, useAppLang, LANGS, LANG_NAMES } from "./lib/appLang";
+export {
+  getAppLang,
+  subscribeToAppLang,
+  useAppLang,
+  LANGS,
+  LANG_NAMES,
+} from "./lib/appLang";
 export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
 export { markEpisodeOpen, openEpisodeIds } from "./lib/openEpisodes";
 export { analyticsEnabled, subscribeToAnalyticsEvents } from "./lib/analytics";

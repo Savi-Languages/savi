@@ -21,7 +21,8 @@ use savi_cloud::store::PgStore;
 
 #[tokio::test]
 async fn report_delta_read_query_plans() {
-    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string()) else {
+    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string())
+    else {
         eprintln!("DATABASE_URL unset — skipping query plan report");
         return;
     };

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { captureIdOf, parseLineRef, resolveEncounterLine, SidecarCache, splitAroundSurface } from "./encounterLine";
+import {
+  captureIdOf,
+  parseLineRef,
+  resolveEncounterLine,
+  SidecarCache,
+  splitAroundSurface,
+} from "./encounterLine";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
@@ -9,10 +15,26 @@ vi.mock("./audioSource", () => ({
 import { resolveSidecar } from "./audioSource";
 
 const episode = (id: string): LibraryEpisode =>
-  ({ id, title: id, lang: "es", lineCount: 3, durationMs: 1000, takeCount: 1, source: "daemon" }) as LibraryEpisode;
+  ({
+    id,
+    title: id,
+    lang: "es",
+    lineCount: 3,
+    durationMs: 1000,
+    takeCount: 1,
+    source: "daemon",
+  }) as LibraryEpisode;
 
-const sidecar = (lines: Array<{ index: number; text: string; sourceStartMs?: number }>): Sidecar =>
-  ({ title: "t", source: "s", lang: "es", spans: [], lines: lines.map((l) => ({ startMs: 0, endMs: 1, sourceStartMs: 0, ...l })) }) as Sidecar;
+const sidecar = (
+  lines: Array<{ index: number; text: string; sourceStartMs?: number }>,
+): Sidecar =>
+  ({
+    title: "t",
+    source: "s",
+    lang: "es",
+    spans: [],
+    lines: lines.map((l) => ({ startMs: 0, endMs: 1, sourceStartMs: 0, ...l })),
+  }) as Sidecar;
 
 describe("parseLineRef", () => {
   it("keeps episode ids that contain colons and slashes", () => {
@@ -41,7 +63,17 @@ describe("parseLineRef", () => {
   });
 
   it("returns null for sources that address no line", () => {
-    for (const s of ["ambient:Spotify", "episode:Show/Ep", "", undefined, null, "episode:x:line:abc", "episode::line:1", "watch:", "watch:netflix:abc"]) {
+    for (const s of [
+      "ambient:Spotify",
+      "episode:Show/Ep",
+      "",
+      undefined,
+      null,
+      "episode:x:line:abc",
+      "episode::line:1",
+      "watch:",
+      "watch:netflix:abc",
+    ]) {
       expect(parseLineRef(s)).toBeNull();
     }
   });
@@ -66,9 +98,15 @@ describe("resolveEncounterLine", () => {
       ]),
     );
     const cache = new SidecarCache([episode("Show/Ep")]);
-    expect((await resolveEncounterLine("episode:Show/Ep:line:12", cache))?.text).toBe("Es de mi hermana.");
-    expect((await resolveEncounterLine("episode:Show/Ep:line:5", cache))?.text).toBe("No es mía.");
-    expect(await resolveEncounterLine("episode:Show/Ep:line:99", cache)).toBeNull();
+    expect(
+      (await resolveEncounterLine("episode:Show/Ep:line:12", cache))?.text,
+    ).toBe("Es de mi hermana.");
+    expect(
+      (await resolveEncounterLine("episode:Show/Ep:line:5", cache))?.text,
+    ).toBe("No es mía.");
+    expect(
+      await resolveEncounterLine("episode:Show/Ep:line:99", cache),
+    ).toBeNull();
   });
 
   it("resolves a `watch:` ref by capture id and original media time", async () => {
@@ -81,16 +119,24 @@ describe("resolveEncounterLine", () => {
     );
     // Watching names the PLATFORM id and a media time; the library episode is
     // keyed by capture id and keeps `sourceStartMs` through the condense.
-    const ep = { ...episode("Show/Ep"), captureId: "netflix_80220493" } as LibraryEpisode;
+    const ep = {
+      ...episode("Show/Ep"),
+      captureId: "netflix_80220493",
+    } as LibraryEpisode;
     const cache = new SidecarCache([ep]);
-    const clip = await resolveEncounterLine("watch:netflix:80220493:412000", cache);
+    const clip = await resolveEncounterLine(
+      "watch:netflix:80220493:412000",
+      cache,
+    );
     expect(clip?.text).toBe("No es mía.");
     // The timings and episode come back too, so the caller can play the REAL
     // audio for the line instead of synthesising it.
     expect(clip?.startMs).toBe(0);
     expect(clip?.episode.id).toBe("Show/Ep");
     // A line cut by the condense simply has no text to show.
-    expect(await resolveEncounterLine("watch:netflix:80220493:999", cache)).toBeNull();
+    expect(
+      await resolveEncounterLine("watch:netflix:80220493:999", cache),
+    ).toBeNull();
   });
 
   it("fetches each episode's sidecar once, including failures", async () => {
@@ -112,14 +158,20 @@ describe("resolveEncounterLine", () => {
     // The web case: an episode never synced to Drive is simply absent, and
     // must not be fetched at all.
     const cache = new SidecarCache([]);
-    expect(await resolveEncounterLine("episode:Gone/Ep:line:1", cache)).toBeNull();
+    expect(
+      await resolveEncounterLine("episode:Gone/Ep:line:1", cache),
+    ).toBeNull();
     expect(resolveSidecar).not.toHaveBeenCalled();
   });
 });
 
 describe("splitAroundSurface", () => {
   it("splits around the form, ignoring case but not accents", () => {
-    expect(splitAroundSurface("Mía es la culpa.", "mía")).toEqual(["", "Mía", " es la culpa."]);
+    expect(splitAroundSurface("Mía es la culpa.", "mía")).toEqual([
+      "",
+      "Mía",
+      " es la culpa.",
+    ]);
     // `mas` and `más` are different Spanish words; folding accents would
     // highlight the wrong token.
     expect(splitAroundSurface("No mas que eso.", "más")).toBeNull();

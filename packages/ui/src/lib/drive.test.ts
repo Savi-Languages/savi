@@ -37,7 +37,11 @@ function scriptedFetch(responders: Array<(call: Call) => Response>) {
   return { fetchFn, calls };
 }
 
-function jsonRes(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+function jsonRes(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json", ...headers },
@@ -90,7 +94,10 @@ describe("access token", () => {
 
   it("re-mints once and retries after a 401 from Drive", async () => {
     let n = 0;
-    const mintToken = vi.fn(async () => ({ accessToken: `tok-${++n}`, expiresAtMs: Date.now() + 3600_000 }));
+    const mintToken = vi.fn(async () => ({
+      accessToken: `tok-${++n}`,
+      expiresAtMs: Date.now() + 3600_000,
+    }));
     const { fetchFn, calls } = scriptedFetch([
       () => jsonRes({ error: "unauthorized" }, 401),
       () => jsonRes({ files: [] }),
@@ -114,7 +121,10 @@ describe("ensureFolderPath", () => {
       // segment "Savi": create returns a new id
       () => jsonRes({ id: "folder-savi" }),
     ]);
-    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
+    });
 
     const leaf = await drive.ensureFolderPath("Learning/Savi");
     expect(leaf).toBe("folder-savi");
@@ -132,10 +142,17 @@ describe("ensureFolderPath", () => {
 describe("listSaviFiles", () => {
   it("pages through results and coerces size to a number", async () => {
     const { fetchFn, calls } = scriptedFetch([
-      () => jsonRes({ files: [{ id: "a", name: "a.m4a", size: "11" }], nextPageToken: "p2" }),
+      () =>
+        jsonRes({
+          files: [{ id: "a", name: "a.m4a", size: "11" }],
+          nextPageToken: "p2",
+        }),
       () => jsonRes({ files: [{ id: "b", name: "b.m4a", size: "22" }] }),
     ]);
-    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
+    });
 
     const files = await drive.listSaviFiles();
     expect(files.map((f) => f.id)).toEqual(["a", "b"]);
@@ -155,36 +172,54 @@ describe("listSaviFiles", () => {
 
 describe("resumableCreate", () => {
   it("initiates a session, PUTs the bytes to the Location URL, returns the id + md5", async () => {
-    const sessionUrl = "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz";
+    const sessionUrl =
+      "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz";
     const { fetchFn, calls } = scriptedFetch([
       // resumable init → 200 with a Location header, no body needed
-      () => new Response(null, { status: 200, headers: { location: sessionUrl } }),
+      () =>
+        new Response(null, { status: 200, headers: { location: sessionUrl } }),
       // byte PUT → the created file metadata
       () => jsonRes({ id: "file-1", md5Checksum: "abc123", size: "11" }),
     ]);
-    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
-
-    const created = await drive.resumableCreate(new Uint8Array([1, 2, 3]), "audio/mp4", {
-      name: "Ep1.m4a",
-      parents: ["folder-savi"],
-      appProperties: {
-        saviV: "1",
-        saviType: "audio",
-        saviCaptureId: "netflix_81",
-        saviEpisodeId: "Show/Ep1",
-        saviLang: "ja",
-      },
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
     });
 
-    expect(created).toMatchObject({ id: "file-1", md5Checksum: "abc123", size: 11 });
+    const created = await drive.resumableCreate(
+      new Uint8Array([1, 2, 3]),
+      "audio/mp4",
+      {
+        name: "Ep1.m4a",
+        parents: ["folder-savi"],
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: "netflix_81",
+          saviEpisodeId: "Show/Ep1",
+          saviLang: "ja",
+        },
+      },
+    );
+
+    expect(created).toMatchObject({
+      id: "file-1",
+      md5Checksum: "abc123",
+      size: 11,
+    });
     expect(calls[0].url).toContain("uploadType=resumable");
     expect(calls[1].url).toBe(sessionUrl);
     expect(calls[1].method).toBe("PUT");
   });
 
   it("throws when the resumable init returns no Location", async () => {
-    const { fetchFn } = scriptedFetch([() => new Response(null, { status: 200 })]);
-    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    const { fetchFn } = scriptedFetch([
+      () => new Response(null, { status: 200 }),
+    ]);
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
+    });
     await expect(
       drive.resumableCreate(new Uint8Array([1]), "audio/mp4", {
         name: "x",
@@ -211,7 +246,8 @@ describe("folderExists", () => {
 
     const gone = new DriveClient({
       mintToken: async () => freshToken(),
-      fetchFn: scriptedFetch([() => new Response(null, { status: 404 })]).fetchFn,
+      fetchFn: scriptedFetch([() => new Response(null, { status: 404 })])
+        .fetchFn,
     });
     expect(await gone.folderExists("f")).toBe(false);
 
@@ -235,13 +271,19 @@ describe("DriveError classification", () => {
 
   it("a 403 with a throttling reason backs off", async () => {
     const { DriveError } = await import("./drive");
-    const e = await DriveError.fromResponse(googleBody("userRateLimitExceeded"), "Drive upload");
+    const e = await DriveError.fromResponse(
+      googleBody("userRateLimitExceeded"),
+      "Drive upload",
+    );
     expect(e.rateLimited).toBe(true);
   });
 
   it("a 403 with a PERMANENT reason does not back off — retrying it forever is how sync uploaded nothing for three weeks", async () => {
     const { DriveError } = await import("./drive");
-    const e = await DriveError.fromResponse(googleBody("propertyLengthLimitExceeded"), "Drive upload");
+    const e = await DriveError.fromResponse(
+      googleBody("propertyLengthLimitExceeded"),
+      "Drive upload",
+    );
     expect(e.rateLimited).toBe(false);
     // The reason travels in the message, so the terminal names the bug.
     expect(e.message).toContain("propertyLengthLimitExceeded");
@@ -249,7 +291,13 @@ describe("DriveError classification", () => {
 
   it("a 403 with an unreadable body stays conservative (backs off)", async () => {
     const { DriveError } = await import("./drive");
-    const res = { status: 403, ok: false, json: async () => { throw new Error("html"); } } as unknown as Response;
+    const res = {
+      status: 403,
+      ok: false,
+      json: async () => {
+        throw new Error("html");
+      },
+    } as unknown as Response;
     const e = await DriveError.fromResponse(res, "Drive upload");
     expect(e.rateLimited).toBe(true);
   });

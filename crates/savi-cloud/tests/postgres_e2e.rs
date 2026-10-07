@@ -32,12 +32,23 @@ struct Claims {
 /// Mint a Supabase-shaped HS256 token (sub + aud=authenticated) with the real
 /// project secret — exactly what Supabase Auth would issue after sign-in.
 fn mint(secret: &str, sub: &str) -> String {
-    let claims = Claims { sub: sub.into(), aud: "authenticated".into(), exp: 9_999_999_999 };
-    encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(secret.as_bytes()))
-        .unwrap()
+    let claims = Claims {
+        sub: sub.into(),
+        aud: "authenticated".into(),
+        exp: 9_999_999_999,
+    };
+    encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .unwrap()
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -51,9 +62,10 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
 
 #[tokio::test]
 async fn live_auth_and_postgres_roundtrip() {
-    let (Ok(url), Ok(secret)) =
-        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
-    else {
+    let (Ok(url), Ok(secret)) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SUPABASE_JWT_URL"),
+    ) else {
         eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live e2e");
         return;
     };
@@ -70,7 +82,10 @@ async fn live_auth_and_postgres_roundtrip() {
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
-        auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+        auth: Auth::Supabase {
+            secret: secret.clone(),
+            audience: "authenticated".into(),
+        },
         drive: None,
         ai: None,
         posters: None,
@@ -87,9 +102,14 @@ async fn live_auth_and_postgres_roundtrip() {
     let jwt = mint(&secret, &user);
 
     // No token → 401 (real verification rejects the missing header).
-    let (status, _) =
-        send(&app, Request::builder().uri("/v2/words/ja/report").body(Body::empty()).unwrap())
-            .await;
+    let (status, _) = send(
+        &app,
+        Request::builder()
+            .uri("/v2/words/ja/report")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // A garbage token → 401 (signature check against the real secret).
@@ -168,9 +188,10 @@ async fn live_auth_and_postgres_roundtrip() {
 /// per-app reclassification still has something to key on.
 #[tokio::test]
 async fn live_engagement_grouping_preserves_totals() {
-    let (Ok(url), Ok(secret)) =
-        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
-    else {
+    let (Ok(url), Ok(secret)) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SUPABASE_JWT_URL"),
+    ) else {
         eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live engagement e2e");
         return;
     };
@@ -187,7 +208,10 @@ async fn live_engagement_grouping_preserves_totals() {
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
-        auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+        auth: Auth::Supabase {
+            secret: secret.clone(),
+            audience: "authenticated".into(),
+        },
         drive: None,
         ai: None,
         posters: None,
@@ -260,16 +284,30 @@ async fn live_engagement_grouping_preserves_totals() {
 
     // One bucket, one kind — the two same-source sessions merged.
     let buckets = report["buckets"].as_array().unwrap();
-    assert_eq!(buckets.len(), 1, "same bucket + kind must collapse to one row: {report}");
-    assert_eq!(buckets[0]["bucketStartMs"], T0, "floored to the bucket start: {report}");
+    assert_eq!(
+        buckets.len(),
+        1,
+        "same bucket + kind must collapse to one row: {report}"
+    );
+    assert_eq!(
+        buckets[0]["bucketStartMs"], T0,
+        "floored to the bucket start: {report}"
+    );
     assert_eq!(buckets[0]["engagedMs"], 105_000);
 
     // `source` survived the grain — the per-app reclassification the stats read
     // performs at READ time has nothing to key on otherwise.
-    let sources: Vec<&str> =
-        report["topSources"].as_array().unwrap().iter().filter_map(|s| s["source"].as_str()).collect();
+    let sources: Vec<&str> = report["topSources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["source"].as_str())
+        .collect();
     assert!(sources.contains(&"watch:ep1"), "topSources: {report}");
-    assert!(sources.contains(&"watch:ep2"), "two apps in one bucket must stay separable: {report}");
+    assert!(
+        sources.contains(&"watch:ep2"),
+        "two apps in one bucket must stay separable: {report}"
+    );
 
     // Leave the shared database as we found it. Keyed on the EXACT id this run
     // generated — never a prefix — so no real account can be reached.
@@ -290,9 +328,10 @@ async fn live_engagement_grouping_preserves_totals() {
 /// and must do it by RESTORING, not by replaying the log.
 #[tokio::test]
 async fn live_lemma_state_round_trips_through_postgres() {
-    let (Ok(url), Ok(secret)) =
-        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
-    else {
+    let (Ok(url), Ok(secret)) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SUPABASE_JWT_URL"),
+    ) else {
         eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live lemma_state e2e");
         return;
     };
@@ -310,7 +349,10 @@ async fn live_lemma_state_round_trips_through_postgres() {
             distribution_cache: Default::default(),
             target_locks: Default::default(),
             analyzers: AnalyzerRegistry::new(),
-            auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+            auth: Auth::Supabase {
+                secret: secret.clone(),
+                audience: "authenticated".into(),
+            },
             drive: None,
             ai: None,
             posters: None,
@@ -376,14 +418,20 @@ async fn live_lemma_state_round_trips_through_postgres() {
     // Fold + persist.
     let (status, warm) = read(warm_app, auth.clone()).await;
     assert_eq!(status, StatusCode::OK, "warm read failed: {warm}");
-    assert!(warm["total"].as_u64().unwrap() > 0, "fixture produced no words: {warm}");
+    assert!(
+        warm["total"].as_u64().unwrap() > 0,
+        "fixture produced no words: {warm}"
+    );
 
     // A NEW instance over the SAME database: empty cache, rows on disk.
     let (cold_app, cold_state) = build();
     let (status, cold) = read(cold_app, auth).await;
     assert_eq!(status, StatusCode::OK, "cold read failed: {cold}");
 
-    assert_eq!(cold, warm, "a restored projection must answer identically to the folded one");
+    assert_eq!(
+        cold, warm,
+        "a restored projection must answer identically to the folded one"
+    );
     assert_eq!(
         cold_state.deck_cache.full_folds(&user, "es"),
         0,

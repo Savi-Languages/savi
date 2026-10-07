@@ -1,8 +1,8 @@
 // The orchestrator: the world's referee for one turn.
 //
-// Split from the characters on purpose. The orchestrator holds scene-level truth
-// (the goal, who is present, whether an action worked) which no character is
-// allowed to know in full; and separating them gives each its own token
+// Split from the characters on purpose. The orchestrator holds scene-level
+// truth (the goal, who is present, whether an action worked) which no character
+// is allowed to know in full; and separating them gives each its own token
 // budget, so neither can monologue on the other's behalf.
 //
 // It resolves a non-verbal ACTION, decides who reacts, and reports whether the
@@ -10,7 +10,13 @@
 
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
-import type { CharacterId, LearnerAct, PersonaSheet, SceneBrief, TranscriptLine } from "../types";
+import type {
+  CharacterId,
+  LearnerAct,
+  PersonaSheet,
+  SceneBrief,
+  TranscriptLine,
+} from "../types";
 import { NARRATOR, PLAYER } from "../types";
 import { asPersona } from "./planner";
 import { SECOND_PERSON_RULE, toSecondPerson } from "./person";
@@ -54,41 +60,48 @@ function renderScene(lines: TranscriptLine[]): string {
   return lines
     .map((l) => {
       const who = l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase();
-      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(
+        Boolean,
+      );
       return `${who}: ${parts.join(" ")}`;
     })
     .join("\n");
 }
 
-export function buildOrchestratorPrompt(input: OrchestratorPromptInput): LlmRequest {
-  const cast = input.brief.cast.map((c) => `${c.id} — ${c.name}, ${c.role}`).join("\n");
+export function buildOrchestratorPrompt(
+  input: OrchestratorPromptInput,
+): LlmRequest {
+  const cast = input.brief.cast
+    .map((c) => `${c.id} — ${c.name}, ${c.role}`)
+    .join("\n");
 
   // An act with a body in it — a pure action, or speech that came with one.
   // Both need adjudicating; only speech alone can stand without narration.
-  const acted = input.act.mode === "action" || (input.act.did?.trim() ?? "") !== "";
+  const acted =
+    input.act.mode === "action" || (input.act.did?.trim() ?? "") !== "";
 
   const system = rules(
     `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
-    // The observed failure: the orchestrator announced the beat — "Laura smiles,
-    // pulls a book from the shelf, and asks if you need a library card" — and
-    // then Laura said it. The line arrives twice, once as narration in the
-    // wrong language, and the surprise of the reply is gone before it lands.
+    // The observed failure: the orchestrator announced the beat — "Laura
+    // smiles, pulls a book from the shelf, and asks if you need a library card"
+    // — and then Laura said it. The line arrives twice, once as narration in
+    // the wrong language, and the surprise of the reply is gone before it
+    // lands.
     `A character who has something to say goes in "speakers" — that is what the field is FOR, and it is the only way their words reach the player in ${input.targetLangName}. You never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
-    // The mute-newcomer bug, stated as a mechanism rather than a rule. Only
-    // the characters in the cast have a voice — every other name is a string
-    // in a sentence — so a person the orchestrator merely DESCRIBED arriving could
+    // The mute-newcomer bug, stated as a mechanism rather than a rule. Only the
+    // characters in the cast have a voice — every other name is a string in a
+    // sentence — so a person the orchestrator merely DESCRIBED arriving could
     // be seen doing things for the rest of the scene and never say a word.
     // Observed live: a woman joined the scene, acted for several turns, and
-    // never spoke once. Telling the orchestrator not to invent people would have
-    // been the wrong fix; scenes legitimately send you to somebody else.
+    // never spoke once. Telling the orchestrator not to invent people would
+    // have been the wrong fix; scenes legitimately send you to somebody else.
     // The superintendent kept talking from the lobby after the player had
-    // climbed to the third floor. Nothing tracked where anyone was: every
-    // line went to every character, and any character could answer any
-    // turn. The orchestrator is the only thing that knows where people are, so
-    // it says — and the code holds it to that: only "present" hear, only
-    // "present" speak.
-    // Observed: María asked "¿La llave de qué?", the player answered her,
-    // and the orchestrator sent the answer to Don Carlos. The orchestrator is told
+    // climbed to the third floor. Nothing tracked where anyone was: every line
+    // went to every character, and any character could answer any turn. The
+    // orchestrator is the only thing that knows where people are, so it says —
+    // and the code holds it to that: only "present" hear, only "present" speak.
+    // Observed: María asked "¿La llave de qué?", the player answered her, and
+    // the orchestrator sent the answer to Don Carlos. The orchestrator is told
     // each turn who spoke last and whether they asked something.
     `A reply goes to whoever the player is answering. By default that is the last character who spoke to them — above all if that character asked them something — unless the player names someone else or the words are plainly for someone else. Others may add a line after, but the person addressed answers first.`,
     `You keep track of WHERE people are. Only the characters with the player hear what is said and can answer. When the player moves — up a floor, into another room, out to the street — say who goes with them and who stays; anyone who stays cannot hear the next exchange or speak in it until the story brings them back together, and when it does, say so. "present" is the list of characters with the player AFTER this turn.`,
@@ -147,11 +160,16 @@ The player's goal: ${input.brief.goal}
 Characters present:
 ${cast}`;
 
-  const name = (id: CharacterId) => input.brief.cast.find((c) => c.id === id)?.name ?? id;
+  const name = (id: CharacterId) =>
+    input.brief.cast.find((c) => c.id === id)?.name ?? id;
   const here = input.present;
-  const elsewhere = input.brief.cast.map((c) => c.id).filter((id) => !here.includes(id));
+  const elsewhere = input.brief.cast
+    .map((c) => c.id)
+    .filter((id) => !here.includes(id));
   const where = `With the player right now: ${here.length > 0 ? here.map((id) => `${name(id)} (${id})`).join(", ") : "nobody"}.${
-    elsewhere.length > 0 ? ` Elsewhere: ${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.` : ""
+    elsewhere.length > 0
+      ? ` Elsewhere: ${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.`
+      : ""
   }`;
 
   const user = `${where}
@@ -174,7 +192,11 @@ Decide: what the world does in response, which characters (if any) react now, an
     profile: "fast",
     maxTokens: ORCHESTRATOR_MAX_TOKENS,
     messages: [
-      { role: "system", content: `${system}\n\n${header}\n\n${shape}`, cache: true },
+      {
+        role: "system",
+        content: `${system}\n\n${header}\n\n${shape}`,
+        cache: true,
+      },
       { role: "user", content: user },
     ],
   };
@@ -230,10 +252,10 @@ export function withOrchestratorNudge(req: LlmRequest): LlmRequest {
 /**
  * Take reported speech out of the narration, and route the speaker in.
  *
- * "María knocks on your door, asking what's happening" is the orchestrator doing
- * a character's job: the line arrives as English prose, so it is never spoken
- * in the target language, never glossed and never counted — and María, who
- * should have said it, was never asked to.
+ * "María knocks on your door, asking what's happening" is the orchestrator
+ * doing a character's job: the line arrives as English prose, so it is never
+ * spoken in the target language, never glossed and never counted — and María,
+ * who should have said it, was never asked to.
  *
  * So the clause is removed, leaving the part that IS the narrator's ("María
  * knocks on your door"), and if the removed clause named someone in the cast
@@ -241,7 +263,10 @@ export function withOrchestratorNudge(req: LlmRequest): LlmRequest {
  * trying to be. A prompt rule already forbids this; the rule has been there
  * through three sightings.
  */
-export function repairNarration(reply: OrchestratorReply, cast: PersonaSheet[]): OrchestratorReply {
+export function repairNarration(
+  reply: OrchestratorReply,
+  cast: PersonaSheet[],
+): OrchestratorReply {
   const { kept, removed } = stripReportedSpeech(reply.narration);
   if (removed.length === 0) return reply;
 
@@ -253,9 +278,10 @@ export function repairNarration(reply: OrchestratorReply, cast: PersonaSheet[]):
   // The first cast member named, and only the first: a narration that mentions
   // two people and reports one line does not mean both should speak.
   const speaker = cast.find((c) =>
-    new RegExp(`\\b${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "iu").test(
-      reply.narration,
-    ),
+    new RegExp(
+      `\\b${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+      "iu",
+    ).test(reply.narration),
   );
   const speakers =
     speaker && !reply.speakers.includes(speaker.id)
@@ -283,7 +309,9 @@ export function parseOrchestratorReply(
       goalRaw === "succeeded" || goalRaw === "failed" ? goalRaw : "open";
     const ids = known.map((c) => c.id);
     const byName = (name: string) =>
-      known.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase());
+      known.find(
+        (c) => c.name.trim().toLowerCase() === name.trim().toLowerCase(),
+      );
 
     // Arrivals are read BEFORE speakers, and that order is the fix: someone
     // who walks in this turn very often speaks in the same turn, and filtering
@@ -298,14 +326,22 @@ export function parseOrchestratorReply(
     const enter: PersonaSheet[] = [];
     const alias = new Map<string, CharacterId>();
     for (const arrival of asArray(o.enter).map(asPersona)) {
-      if (!arrival || arrival.id === PLAYER || arrival.id === NARRATOR) continue;
+      if (!arrival || arrival.id === PLAYER || arrival.id === NARRATOR)
+        continue;
       if (ids.includes(arrival.id)) continue;
       const existing = byName(arrival.name);
       if (existing) {
         alias.set(arrival.id, existing.id);
         continue;
       }
-      if (enter.some((e) => e.id === arrival.id || e.name.toLowerCase() === arrival.name.toLowerCase())) continue;
+      if (
+        enter.some(
+          (e) =>
+            e.id === arrival.id ||
+            e.name.toLowerCase() === arrival.name.toLowerCase(),
+        )
+      )
+        continue;
       enter.push(arrival);
     }
     const voiced = [...ids, ...enter.map((e) => e.id)];
@@ -358,9 +394,18 @@ export function parseOrchestratorReply(
       for (const [id, v] of Object.entries(fo)) {
         const who = alias.get(id) ?? id;
         const word = asText(v)?.trim().toLowerCase() ?? "";
-        if (speakers.includes(who) && word !== "" && register.has(word)) focus[who] = word;
+        if (speakers.includes(who) && word !== "" && register.has(word))
+          focus[who] = word;
       }
     }
-    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, meanwhile, focus, goal };
+    return {
+      narration: toSecondPerson(asText(o.narration) ?? ""),
+      speakers,
+      enter,
+      present,
+      meanwhile,
+      focus,
+      goal,
+    };
   });
 }

@@ -182,7 +182,11 @@ pub fn matches_browser_bundle(bundle_id: &str, prefixes: &[&str]) -> bool {
 /// queue. Windows reaches the same place through [`decode_to_mono`], which
 /// also has to widen integer PCM; macOS negotiates float and needs only this.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn downmix_interleaved(samples: &[f32], channels: usize, out: &mut Vec<f32>) {
+pub(crate) fn downmix_interleaved(
+    samples: &[f32],
+    channels: usize,
+    out: &mut Vec<f32>,
+) {
     let channels = channels.max(1);
     for frame in samples.chunks_exact(channels) {
         out.push(frame.iter().sum::<f32>() / channels as f32);
@@ -255,7 +259,9 @@ pub(crate) fn decode_to_mono(
                     i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32_768.0
                 }
                 SampleFormat::I32 => {
-                    i32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) as f32
+                    i32::from_le_bytes([
+                        sample[0], sample[1], sample[2], sample[3],
+                    ]) as f32
                         / 2_147_483_648.0
                 }
             };
@@ -289,7 +295,9 @@ pub(crate) fn is_self_or_descendant(
         match parents.get(&current) {
             // 0 is the idle process: the root of every chain, never a parent
             // worth following.
-            Some(&parent) if parent != 0 && parent != current => current = parent,
+            Some(&parent) if parent != 0 && parent != current => {
+                current = parent
+            }
             _ => return false,
         }
     }
@@ -408,7 +416,11 @@ pub fn record_snippet(
     source: &mut dyn CaptureSource,
     duration: std::time::Duration,
 ) -> Result<Snippet, CaptureError> {
-    record_snippet_with_deadline(source, duration, duration * 2 + std::time::Duration::from_secs(2))
+    record_snippet_with_deadline(
+        source,
+        duration,
+        duration * 2 + std::time::Duration::from_secs(2),
+    )
 }
 
 /// As [`record_snippet`], with an explicit wall-clock deadline. Returns
@@ -428,7 +440,8 @@ pub fn record_snippet_with_deadline(
             Some(chunk) => {
                 sample_rate_hz = chunk.sample_rate_hz;
                 samples.extend_from_slice(&chunk.samples);
-                let target = (duration.as_secs_f64() * sample_rate_hz as f64) as usize;
+                let target =
+                    (duration.as_secs_f64() * sample_rate_hz as f64) as usize;
                 if target > 0 && samples.len() >= target {
                     samples.truncate(target);
                     break;
@@ -478,9 +491,14 @@ mod tests {
     fn record_snippet_collects_exactly_the_target_duration() {
         // Fake source offers 3 × 1600 samples @ 16 kHz = 0.3 s; ask for 0.2 s.
         let mut src = FakeCaptureSource::new(3);
-        let snippet = record_snippet(&mut src, Duration::from_millis(200)).unwrap();
+        let snippet =
+            record_snippet(&mut src, Duration::from_millis(200)).unwrap();
         assert_eq!(snippet.sample_rate_hz, 16_000);
-        assert_eq!(snippet.samples.len(), 3200, "truncated to the requested duration");
+        assert_eq!(
+            snippet.samples.len(),
+            3200,
+            "truncated to the requested duration"
+        );
     }
 
     #[test]
@@ -545,7 +563,10 @@ mod tests {
     fn windows_executables_match_the_same_way_bundle_ids_do() {
         let all = BROWSER_BUNDLE_PREFIXES;
         assert!(matches_browser_bundle("chrome.exe", all));
-        assert!(matches_browser_bundle("Chrome.exe", all), "case-insensitive");
+        assert!(
+            matches_browser_bundle("Chrome.exe", all),
+            "case-insensitive"
+        );
         assert!(matches_browser_bundle("msedge.exe", all));
         assert!(matches_browser_bundle("firefox.exe", all));
         assert!(!matches_browser_bundle("spotify.exe", all));
@@ -573,7 +594,8 @@ mod tests {
         for prefix in BROWSER_BUNDLE_PREFIXES {
             let is_executable = prefix.ends_with(".exe");
             // Reverse-DNS: at least two dots (`com.google.chrome`).
-            let is_bundle_id = !is_executable && prefix.matches('.').count() >= 2;
+            let is_bundle_id =
+                !is_executable && prefix.matches('.').count() >= 2;
             assert!(
                 is_executable ^ is_bundle_id,
                 "{prefix} is neither clearly an executable name nor a bundle id"
@@ -614,7 +636,10 @@ mod tests {
         asm.clear();
         tx.send(vec![1.0; 1000]).unwrap();
         // Without the clear this would be 2000 samples spanning a stop/start.
-        assert!(asm.poll(&rx, 16_000, None).is_none(), "the first 1000 are gone");
+        assert!(
+            asm.poll(&rx, 16_000, None).is_none(),
+            "the first 1000 are gone"
+        );
     }
 
     #[test]
@@ -720,13 +745,24 @@ mod tests {
     #[test]
     fn descendant_walk_finds_a_webview_child_and_stops_at_a_stranger() {
         let parents: std::collections::HashMap<u32, u32> =
-            [(100, 1), (200, 100), (300, 200), (400, 1)].into_iter().collect();
+            [(100, 1), (200, 100), (300, 200), (400, 1)]
+                .into_iter()
+                .collect();
 
-        assert!(is_self_or_descendant(&parents, 100, 100), "a process is its own");
+        assert!(
+            is_self_or_descendant(&parents, 100, 100),
+            "a process is its own"
+        );
         assert!(is_self_or_descendant(&parents, 200, 100), "direct child");
         assert!(is_self_or_descendant(&parents, 300, 100), "grandchild");
-        assert!(!is_self_or_descendant(&parents, 400, 100), "sibling subtree");
-        assert!(!is_self_or_descendant(&parents, 100, 200), "child is not the parent");
+        assert!(
+            !is_self_or_descendant(&parents, 400, 100),
+            "sibling subtree"
+        );
+        assert!(
+            !is_self_or_descendant(&parents, 100, 200),
+            "child is not the parent"
+        );
         assert!(!is_self_or_descendant(&parents, 999, 100), "unknown pid");
     }
 
@@ -738,6 +774,9 @@ mod tests {
             [(10, 20), (20, 10), (30, 30)].into_iter().collect();
         assert!(!is_self_or_descendant(&parents, 10, 999));
         assert!(!is_self_or_descendant(&parents, 30, 999), "self-parent");
-        assert!(is_self_or_descendant(&parents, 20, 10), "a real link still resolves");
+        assert!(
+            is_self_or_descendant(&parents, 20, 10),
+            "a real link still resolves"
+        );
     }
 }

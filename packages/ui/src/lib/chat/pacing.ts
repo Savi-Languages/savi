@@ -24,7 +24,10 @@ export const SPEECH_GRACE_MS = 20_000;
  * Never rejects: the caller is waiting for permission to move on, and a
  * failure to speak is still permission.
  */
-export function settledWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+export function settledWithin(
+  promise: Promise<unknown>,
+  ms: number,
+): Promise<void> {
   return new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
     const finish = () => {

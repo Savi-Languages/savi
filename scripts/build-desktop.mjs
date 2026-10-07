@@ -50,7 +50,8 @@ export const WITH_APP_FLAG = "--with-app";
 
 function wrongPlatformMessage(requested, wanted, platform) {
   const running =
-    Object.values(PLATFORMS).find((p) => p.node === platform)?.label ?? platform;
+    Object.values(PLATFORMS).find((p) => p.node === platform)?.label ??
+    platform;
   return (
     `\n  pnpm build:${requested} builds ${wanted.label} (${wanted.bundles}), and you are on ${running}.\n` +
     `\n  tauri build always targets the machine it runs on, and it cannot\n` +
@@ -109,22 +110,28 @@ export function resolveBuildArgs({ requested, forwarded = [], platform }) {
  * proves nothing — the files have to be consulted the way Vite would.
  */
 export function findApiUrl({ env = {}, readFile }) {
-  if (env.VITE_SAVI_API_URL?.trim()) return { found: true, from: "the environment" };
+  if (env.VITE_SAVI_API_URL?.trim())
+    return { found: true, from: "the environment" };
   // Highest precedence last, matching Vite: .env.local overrides .env.
-  const candidates = ["apps/.env", "apps/desktop/.env", "apps/desktop/.env.local"];
+  const candidates = [
+    "apps/.env",
+    "apps/desktop/.env",
+    "apps/desktop/.env.local",
+  ];
   for (const file of candidates) {
     const contents = readFile(file);
     if (!contents) continue;
     for (const line of contents.split(/\r?\n/)) {
       const m = /^\s*VITE_SAVI_API_URL\s*=\s*(.*)$/.exec(line);
-      if (m && m[1].trim().replace(/^["']|["']$/g, "")) return { found: true, from: file };
+      if (m && m[1].trim().replace(/^["']|["']$/g, ""))
+        return { found: true, from: file };
     }
   }
   return {
     found: false,
     message:
       "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle cannot work without it.\n" +
-      "  The app would build and install, then sit on \"Loading…\" forever: with no cloud\n" +
+      '  The app would build and install, then sit on "Loading…" forever: with no cloud\n' +
       "  base URL every request goes to the webview's own origin, so the consent load never\n" +
       "  resolves and <AuthGate> never advances. A release build has no devtools to show it.\n" +
       "\n" +
@@ -180,6 +187,9 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   }
   // Windows on Arm cannot build whisper.cpp with MSVC; fill the gaps in before
   // handing over, or the failure lands ten minutes deep in a CMake error.
-  const env = applyWinArmToolchain({ ...process.env }, { label: "build-desktop" });
+  const env = applyWinArmToolchain(
+    { ...process.env },
+    { label: "build-desktop" },
+  );
   spawnTool("pnpm", resolved.args, { env });
 }

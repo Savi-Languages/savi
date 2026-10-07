@@ -6,7 +6,12 @@ import type { ScenePorts, TurnInput } from "./beat";
 import { createCast } from "./cast";
 import { planTurnCalls, sequentialHops } from "./latency";
 import { FakeGloss, FakeLlm } from "./testing/fakeLlm";
-import type { PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type {
+  PersonaSheet,
+  SceneBrief,
+  SceneState,
+  TranscriptLine,
+} from "./types";
 import { NARRATOR, PLAYER } from "./types";
 import { ApiError } from "../api";
 
@@ -59,20 +64,43 @@ function ports(llm: FakeLlm): ScenePorts {
   };
 }
 
-const settings = { targetLangName: "Spanish", narrationLangName: "English", glossLang: "en" };
+const settings = {
+  targetLangName: "Spanish",
+  narrationLangName: "English",
+  glossLang: "en",
+};
 
-function input(llm: FakeLlm, state: SceneState, text: string, mode: "speech" | "action" = "speech"): TurnInput {
-  return { state, act: { mode, text } as TurnInput["act"], settings, ports: ports(llm) };
+function input(
+  llm: FakeLlm,
+  state: SceneState,
+  text: string,
+  mode: "speech" | "action" = "speech",
+): TurnInput {
+  return {
+    state,
+    act: { mode, text } as TurnInput["act"],
+    settings,
+    ports: ports(llm),
+  };
 }
 
-const orchestratorOk = JSON.stringify({ narration: "", speakers: [], goal: "open" });
+const orchestratorOk = JSON.stringify({
+  narration: "",
+  speakers: [],
+  goal: "open",
+});
 
 describe("resolveTurn", () => {
   it("records the learner's own act as the first beat", async () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
-      .on("character", JSON.stringify({ say: "Su pasaporte, por favor.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+      .on(
+        "character",
+        JSON.stringify({ say: "Su pasaporte, por favor.", do: "" }),
+      );
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
     expect(r.beats[0].speaker).toBe(PLAYER);
     expect(r.beats[0].say).toBe("Hola");
   });
@@ -81,7 +109,10 @@ describe("resolveTurn", () => {
     // Waving while you greet someone is one act. Sent as two turns, the NPC
     // answered the greeting before the wave existed.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     const r = await resolveTurn({
       state: scene([persona("agent", "Lucía")]),
@@ -98,7 +129,10 @@ describe("resolveTurn", () => {
   it("tells the character about BOTH halves of a said-and-done act", async () => {
     // A character that heard only the speech reacts to half of what happened.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     await resolveTurn({
       state: scene([persona("agent", "Lucía")]),
@@ -116,9 +150,15 @@ describe("resolveTurn", () => {
       .on("orchestrator", orchestratorOk)
       .on(
         "character",
-        JSON.stringify({ say: "El próximo es a las 12:30.", do: "looks at the schedule", when: "before" }),
+        JSON.stringify({
+          say: "El próximo es a las 12:30.",
+          do: "looks at the schedule",
+          when: "before",
+        }),
       );
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "¿Y el próximo?"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "¿Y el próximo?"),
+    );
     const spoken = r.beats.find((b) => b.speaker === "agent");
     expect(spoken?.didFirst).toBe(true);
   });
@@ -129,7 +169,9 @@ describe("resolveTurn", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Claro.", do: "she nods" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Gracias"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Gracias"),
+    );
     expect(r.beats.find((b) => b.speaker === "agent")?.didFirst).toBe(false);
   });
 
@@ -141,10 +183,15 @@ describe("resolveTurn", () => {
       .on("orchestrator", orchestratorOk)
       .on(
         "character",
-        JSON.stringify({ say: "", do: 'María frunce el ceño y dice, "¿Podría repetir?"' }),
+        JSON.stringify({
+          say: "",
+          do: 'María frunce el ceño y dice, "¿Podría repetir?"',
+        }),
         JSON.stringify({ say: "¿Podría repetir?", do: "frunce el ceño" }),
       );
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
 
     const retries = llm.labels().filter((l) => l.endsWith(":retry"));
     expect(retries).toHaveLength(1);
@@ -157,7 +204,11 @@ describe("resolveTurn", () => {
     // The rules were already in the prompt it just broke.
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
-      .on("character", JSON.stringify({ say: "María: Hola.", do: "" }), JSON.stringify({ say: "Hola.", do: "" }));
+      .on(
+        "character",
+        JSON.stringify({ say: "María: Hola.", do: "" }),
+        JSON.stringify({ say: "Hola.", do: "" }),
+      );
     await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
     const ask = llm.promptsFor("character:agent:retry").join("\n");
     expect(ask).toMatch(/name and a colon/i);
@@ -166,7 +217,10 @@ describe("resolveTurn", () => {
   it("spends no retry on a well-formed beat", async () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
-      .on("character", JSON.stringify({ say: "¿Tiene equipaje?", do: "she looks up" }));
+      .on(
+        "character",
+        JSON.stringify({ say: "¿Tiene equipaje?", do: "she looks up" }),
+      );
     await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
     expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(0);
   });
@@ -174,10 +228,20 @@ describe("resolveTurn", () => {
   it("repairs anyway when the retry breaks the contract too", async () => {
     // A retry is a chance, not a guarantee. Layer 3 is what the learner is
     // actually protected by — and it must not turn into a retry loop.
-    const bad = JSON.stringify({ say: "", do: 'ella dice, "Son treinta euros."' });
-    const alsoBad = JSON.stringify({ say: "Lucía: *asiente* Son treinta.", do: "" });
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", bad, alsoBad);
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "¿Cuánto?"));
+    const bad = JSON.stringify({
+      say: "",
+      do: 'ella dice, "Son treinta euros."',
+    });
+    const alsoBad = JSON.stringify({
+      say: "Lucía: *asiente* Son treinta.",
+      do: "",
+    });
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", bad, alsoBad);
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "¿Cuánto?"),
+    );
 
     expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
     const spoken = r.beats.find((b) => b.speaker === "agent");
@@ -191,8 +255,14 @@ describe("resolveTurn", () => {
     // Taking it as prose would put {"say":"","do":""} on screen and speak it.
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
-      .on("character", JSON.stringify({ say: "", do: "" }), JSON.stringify({ say: "", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+      .on(
+        "character",
+        JSON.stringify({ say: "", do: "" }),
+        JSON.stringify({ say: "", do: "" }),
+      );
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
     expect(r.beats.find((b) => b.speaker === "agent")).toBeUndefined();
   });
 
@@ -201,7 +271,10 @@ describe("resolveTurn", () => {
     // stages, orchestrator returns no speakers — and the scene simply stopped,
     // with no error and no beat to explain it.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: [], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí, dígame?", do: "" }));
     const r = await resolveTurn({
       state: scene([persona("agent", "Lucía")]),
@@ -214,14 +287,22 @@ describe("resolveTurn", () => {
 
   it("withholds the planned intent from an improvised responder", async () => {
     // The beat intent reads "what happens in this beat", which is often the
-    // player's half of it. Handed to a character with no orchestrator framing it,
-    // they perform it — which is how a lost-luggage clerk came to say "my
+    // player's half of it. Handed to a character with no orchestrator framing
+    // it, they perform it — which is how a lost-luggage clerk came to say "my
     // luggage isn't here".
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: [], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí, dígame?", do: "" }));
     await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "look at the counter", "action"),
+      input(
+        llm,
+        scene([persona("agent", "Lucía")]),
+        "look at the counter",
+        "action",
+      ),
     );
     const prompt = llm.promptsFor("character").join("\n");
     expect(prompt).not.toContain("She asks for your passport");
@@ -229,21 +310,33 @@ describe("resolveTurn", () => {
   });
 
   it("never hands a character the beat plan, named or improvised", async () => {
-    // The plan is indexed by TURN NUMBER, so it lags a learner who moves
-    // faster than it — and a character handed a stale beat performs it. That
-    // is the official who was told the passport was missing and answered
-    // "¿Todo bien? ¿Necesita asistencia para reportar la pérdida?": beat two,
-    // on schedule, to someone who had already answered it. The orchestrator keeps
-    // the plan; it can weigh a beat against what actually happened.
+    // The plan is indexed by TURN NUMBER, so it lags a learner who moves faster
+    // than it — and a character handed a stale beat performs it. That is the
+    // official who was told the passport was missing and answered "¿Todo bien?
+    // ¿Necesita asistencia para reportar la pérdida?": beat two, on schedule,
+    // to someone who had already answered it. The orchestrator keeps the plan;
+    // it can weigh a beat against what actually happened.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Su pasaporte.", do: "" }));
     await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "hand over the bag", "action"),
+      input(
+        llm,
+        scene([persona("agent", "Lucía")]),
+        "hand over the bag",
+        "action",
+      ),
     );
-    expect(llm.promptsFor("character").join("\n")).not.toContain("She asks for your passport");
+    expect(llm.promptsFor("character").join("\n")).not.toContain(
+      "She asks for your passport",
+    );
     // The orchestrator still gets it.
-    expect(llm.promptsFor("orchestrator").join("\n")).toContain("She asks for your passport");
+    expect(llm.promptsFor("orchestrator").join("\n")).toContain(
+      "She asks for your passport",
+    );
   });
 
   it("answers as the character last spoken to, not as everybody", async () => {
@@ -253,7 +346,10 @@ describe("resolveTurn", () => {
       { id: "y", speaker: "officer", say: "Su pasaporte.", did: "", atMs: 2 },
     ];
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: [], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Aquí.", do: "" }));
     const r = await resolveTurn({
       state: st,
@@ -261,7 +357,9 @@ describe("resolveTurn", () => {
       settings,
       ports: ports(llm),
     });
-    const answered = r.beats.filter((b) => b.speaker !== PLAYER && b.speaker !== "narrator");
+    const answered = r.beats.filter(
+      (b) => b.speaker !== PLAYER && b.speaker !== "narrator",
+    );
     expect(answered.map((b) => b.speaker)).toEqual(["officer"]);
   });
 
@@ -269,10 +367,22 @@ describe("resolveTurn", () => {
     // Not every action needs a reply — as long as something happened. Here
     // the orchestrator described it, so the beat stands on its own.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "You pick up the pen.", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "You pick up the pen.",
+          speakers: [],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "no", do: "" }));
     const r = await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "pick up the pen", "action"),
+      input(
+        llm,
+        scene([persona("agent", "Lucía")]),
+        "pick up the pen",
+        "action",
+      ),
     );
     expect(r.beats.some((b) => b.speaker === "agent")).toBe(false);
     expect(r.beats.some((b) => b.speaker === NARRATOR)).toBe(true);
@@ -283,10 +393,18 @@ describe("resolveTurn", () => {
     // with neither narration nor speakers. "An action nobody reacts to is a
     // legitimate beat" is only true when the orchestrator NARRATED it.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: [], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     const r = await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "hand over the form", "action"),
+      input(
+        llm,
+        scene([persona("agent", "Lucía")]),
+        "hand over the form",
+        "action",
+      ),
     );
     expect(r.beats.filter((b) => b.speaker !== PLAYER)).not.toHaveLength(0);
   });
@@ -298,7 +416,12 @@ describe("resolveTurn", () => {
       .on("orchestrator", "sorry, I can't help with that")
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     const r = await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "hand over the form", "action"),
+      input(
+        llm,
+        scene([persona("agent", "Lucía")]),
+        "hand over the form",
+        "action",
+      ),
     );
     expect(r.beats.filter((b) => b.speaker !== PLAYER)).not.toHaveLength(0);
   });
@@ -309,14 +432,21 @@ describe("resolveTurn", () => {
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     const r = await resolveTurn({
       state: scene([persona("agent", "Lucía")]),
-      act: { mode: "speech", text: "Buenos días", did: "I wave", didFirst: true },
+      act: {
+        mode: "speech",
+        text: "Buenos días",
+        did: "I wave",
+        didFirst: true,
+      },
       settings,
       ports: ports(llm),
     });
     expect(r.beats[0].didFirst).toBe(true);
     // And the character is told it that way round.
     const prompt = llm.promptsFor("character").join("\n");
-    expect(prompt.indexOf("I wave")).toBeLessThan(prompt.indexOf("Buenos días"));
+    expect(prompt.indexOf("I wave")).toBeLessThan(
+      prompt.indexOf("Buenos días"),
+    );
   });
 
   it("delivers the learner's line BEFORE spawning the character", async () => {
@@ -325,7 +455,9 @@ describe("resolveTurn", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
-    await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Quiero facturar"));
+    await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Quiero facturar"),
+    );
     expect(llm.promptsFor("character").join()).toContain("Quiero facturar");
   });
 
@@ -334,28 +466,53 @@ describe("resolveTurn", () => {
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
     const st = scene([persona("agent", "Lucía")]);
-    expect(sequentialHops(planTurnCalls(st, { mode: "speech", text: "x" }))).toBe(1);
+    expect(
+      sequentialHops(planTurnCalls(st, { mode: "speech", text: "x" })),
+    ).toBe(1);
     await resolveTurn(input(llm, st, "Hola"));
     expect(llm.labels().sort()).toEqual(["character:agent", "orchestrator"]);
   });
 
   it("resolves an ACTION before anyone reacts to it", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "The bag thumps onto the scale.", speakers: ["agent"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "The bag thumps onto the scale.",
+          speakers: ["agent"],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "Pesa demasiado.", do: "" }));
     const st = scene([persona("agent", "Lucía")]);
-    expect(sequentialHops(planTurnCalls(st, { mode: "action", text: "lift the bag" }))).toBe(2);
+    expect(
+      sequentialHops(
+        planTurnCalls(st, { mode: "action", text: "lift the bag" }),
+      ),
+    ).toBe(2);
     // Speech that comes WITH a non-verbal act has something to adjudicate
     // again, so it loses the fast path too.
     expect(
-      sequentialHops(planTurnCalls(st, { mode: "speech", text: "Hola", did: "I wave" })),
+      sequentialHops(
+        planTurnCalls(st, { mode: "speech", text: "Hola", did: "I wave" }),
+      ),
     ).toBe(2);
     // An empty one is not an act.
-    expect(sequentialHops(planTurnCalls(st, { mode: "speech", text: "Hola", did: "  " }))).toBe(1);
+    expect(
+      sequentialHops(
+        planTurnCalls(st, { mode: "speech", text: "Hola", did: "  " }),
+      ),
+    ).toBe(1);
 
-    const r = await resolveTurn(input(llm, st, "lift the bag onto the scale", "action"));
+    const r = await resolveTurn(
+      input(llm, st, "lift the bag onto the scale", "action"),
+    );
     expect(llm.labels()).toEqual(["orchestrator", "character:agent"]);
-    expect(r.beats.map((b) => b.speaker)).toEqual([PLAYER, "narrator", "agent"]);
+    expect(r.beats.map((b) => b.speaker)).toEqual([
+      PLAYER,
+      "narrator",
+      "agent",
+    ]);
     expect(r.beats[0].did).toBe("lift the bag onto the scale");
     expect(r.beats[0].say).toBe("");
   });
@@ -363,61 +520,117 @@ describe("resolveTurn", () => {
   it("never issues three sequential calls for three characters", async () => {
     const cast = [persona("a", "A"), persona("b", "B"), persona("c", "C")];
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["a", "b", "c"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "",
+          speakers: ["a", "b", "c"],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "Hola.", do: "" }));
     const r = await resolveTurn(input(llm, scene(cast), "Buenos días"));
     expect(llm.labels()[0]).toBe("orchestrator");
-    expect(llm.labels().filter((l) => l.startsWith("character"))).toHaveLength(3);
+    expect(llm.labels().filter((l) => l.startsWith("character"))).toHaveLength(
+      3,
+    );
     expect(r.beats.filter((b) => b.speaker !== PLAYER)).toHaveLength(3);
   });
 
   it("hands beats to onBeat as they land, for progressive render", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "She looks up.", speakers: ["agent"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "She looks up.",
+          speakers: ["agent"],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
     const seen: TranscriptLine[] = [];
-    await resolveTurn(input(llm, scene([persona("agent", "L")]), "espero", "action"), (l) => seen.push(l));
+    await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "espero", "action"),
+      (l) => seen.push(l),
+    );
     expect(seen.map((l) => l.speaker)).toEqual([PLAYER, "narrator", "agent"]);
   });
 
   it("retries once when a beat blows the budget, and keeps the shorter one", async () => {
-    const long = JSON.stringify({ say: `${"palabra ".repeat(60).trim()}.`, do: "" });
+    const long = JSON.stringify({
+      say: `${"palabra ".repeat(60).trim()}.`,
+      do: "",
+    });
     const short = JSON.stringify({ say: "Su pasaporte.", do: "" });
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", long, short);
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", long, short);
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(llm.labels()).toContain("character:agent:retry");
-    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Su pasaporte.");
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe(
+      "Su pasaporte.",
+    );
   });
 
   it("truncates when even the retry is too long, rather than shipping a wall", async () => {
     const long = JSON.stringify({ say: "Uno. Dos. Tres. Cuatro.", do: "" });
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", long);
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", long);
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Uno. Dos.");
   });
 
   it("keeps a prose reply rather than losing the scene's momentum", async () => {
     // Asymmetric with the scene brief, which fails hard: a line that came back
     // as prose is still a usable line.
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", "Su pasaporte, por favor.");
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
-    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Su pasaporte, por favor.");
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", "Su pasaporte, por favor.");
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe(
+      "Su pasaporte, por favor.",
+    );
   });
 
   it("ignores a character the orchestrator invented", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["agent", "ghost"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "",
+          speakers: ["agent", "ghost"],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(r.beats.filter((b) => b.speaker === "ghost")).toHaveLength(0);
     expect(llm.labels()).not.toContain("character:ghost");
   });
 
   it("reports the goal landing and closes the scene", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "She tags the bag.", speakers: [], goal: "succeeded" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "She tags the bag.",
+          speakers: [],
+          goal: "succeeded",
+        }),
+      )
       .on("character", JSON.stringify({ say: "Listo.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Gracias"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Gracias"),
+    );
     expect(r.goal).toBe("succeeded");
     expect(r.state.outcome).toBe("succeeded");
   });
@@ -426,14 +639,20 @@ describe("resolveTurn", () => {
     const llm = new FakeLlm()
       .on("orchestrator", "I'm not sure what to do here.")
       .on("character", JSON.stringify({ say: "¿Perdón?", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(r.goal).toBe("open");
     expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("¿Perdón?");
   });
 
   it("advances the turn counter", async () => {
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", JSON.stringify({ say: "Sí.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", JSON.stringify({ say: "Sí.", do: "" }));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(r.state.turn).toBe(1);
   });
 });
@@ -451,9 +670,14 @@ describe("difficulty steering", () => {
   }
 
   it("asks for a simpler line when one lands over the learner's head", async () => {
-    const hard = JSON.stringify({ say: "Deberá abonar el excedente de equipaje.", do: "" });
+    const hard = JSON.stringify({
+      say: "Deberá abonar el excedente de equipaje.",
+      do: "",
+    });
     const easy = JSON.stringify({ say: "Cuesta más.", do: "" });
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", hard, easy);
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", hard, easy);
 
     const st = scene([persona("agent", "L")]);
     const r = await resolveTurn({
@@ -471,9 +695,17 @@ describe("difficulty steering", () => {
   it("keeps the original when the 'simpler' line is no easier", async () => {
     // A wasted round trip is not a reason to discard a line that at least
     // said what the character meant.
-    const hard = JSON.stringify({ say: "Deberá abonar el excedente de equipaje.", do: "" });
-    const alsoHard = JSON.stringify({ say: "Tendrá que abonar el excedente igualmente.", do: "" });
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", hard, alsoHard);
+    const hard = JSON.stringify({
+      say: "Deberá abonar el excedente de equipaje.",
+      do: "",
+    });
+    const alsoHard = JSON.stringify({
+      say: "Tendrá que abonar el excedente igualmente.",
+      do: "",
+    });
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", hard, alsoHard);
     const r = await resolveTurn({
       state: scene([persona("agent", "L")]),
       act: { mode: "speech", text: "Hola" },
@@ -489,24 +721,44 @@ describe("difficulty steering", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Su pasaporte.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Quiero facturar"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Quiero facturar"),
+    );
     const agentLine = r.beats.find((b) => b.speaker === "agent")!;
-    expect(r.glossed[agentLine.id].map((w) => w.word)).toEqual(["Su", "pasaporte"]);
+    expect(r.glossed[agentLine.id].map((w) => w.word)).toEqual([
+      "Su",
+      "pasaporte",
+    ]);
     // The learner's own speech is glossed too — that is what turns "they typed
     // something" into "they produced `facturar`".
-    expect(r.glossed[r.beats[0].id].map((w) => w.word)).toEqual(["Quiero", "facturar"]);
+    expect(r.glossed[r.beats[0].id].map((w) => w.word)).toEqual([
+      "Quiero",
+      "facturar",
+    ]);
   });
 
   it("does not gloss a non-verbal action as target-language production", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: [], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "hand over the passport", "action"));
+    const r = await resolveTurn(
+      input(
+        llm,
+        scene([persona("agent", "L")]),
+        "hand over the passport",
+        "action",
+      ),
+    );
     expect(r.glossed[r.beats[0].id]).toEqual([]);
   });
 
   it("survives a gloss outage — a scene must not stop for a missing label", async () => {
-    const llm = new FakeLlm().on("orchestrator", orchestratorOk).on("character", JSON.stringify({ say: "Sí.", do: "" }));
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", JSON.stringify({ say: "Sí.", do: "" }));
     let n = 0;
     const r = await resolveTurn({
       state: scene([persona("agent", "L")]),
@@ -528,12 +780,17 @@ describe("character isolation through a real turn", () => {
     // beat.ts only ever delivers on the scene channel, so this asserts the
     // seam holds when cast.ts is driven by the loop rather than directly.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["b"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["b"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Hola.", do: "" }));
     const st = scene([persona("a", "A"), persona("b", "B")]);
     const r = await resolveTurn(input(llm, st, "mi pasaporte está vencido"));
     // Everyone present heard it — it was said out loud to the room.
-    expect(r.state.cast.channels.a.some((l) => l.say.includes("vencido"))).toBe(true);
+    expect(r.state.cast.channels.a.some((l) => l.say.includes("vencido"))).toBe(
+      true,
+    );
     expect(llm.promptsFor("character:b").join()).toContain("vencido");
   });
 });
@@ -550,9 +807,9 @@ describe("someone arrives mid-scene", () => {
 
   it("gives a narrated newcomer a voice", async () => {
     // The bug: only the cast has a persona and a channel, so a person the
-    // orchestrator merely described arriving could act for the rest of the scene
-    // and never say a word. Reported from a real session — "a new character
-    // was added to my scene, but she never managed to speak".
+    // orchestrator merely described arriving could act for the rest of the
+    // scene and never say a word. Reported from a real session — "a new
+    // character was added to my scene, but she never managed to speak".
     const llm = new FakeLlm()
       .on(
         "orchestrator",
@@ -563,14 +820,19 @@ describe("someone arrives mid-scene", () => {
           goal: "open",
         }),
       )
-      .on("character:sofia", JSON.stringify({ say: "¿Qué pasa aquí?", gesture: "" }))
+      .on(
+        "character:sofia",
+        JSON.stringify({ say: "¿Qué pasa aquí?", gesture: "" }),
+      )
       .on("character", JSON.stringify({ say: "Un momento.", gesture: "" }));
-    // Two NPCs, so the turn takes the orchestrator-first path and the newcomer can
-    // speak on the very turn they walk in.
+    // Two NPCs, so the turn takes the orchestrator-first path and the newcomer
+    // can speak on the very turn they walk in.
     const st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
     const r = await resolveTurn(input(llm, st, "¿Hay alguien más?"));
 
-    expect(r.beats.find((b) => b.speaker === "sofia")?.say).toBe("¿Qué pasa aquí?");
+    expect(r.beats.find((b) => b.speaker === "sofia")?.say).toBe(
+      "¿Qué pasa aquí?",
+    );
     expect(r.state.brief.cast.map((c) => c.id)).toContain("sofia");
     expect(r.state.cast.channels.sofia).toBeDefined();
   });
@@ -581,14 +843,25 @@ describe("someone arrives mid-scene", () => {
     const llm = new FakeLlm()
       .on(
         "orchestrator",
-        JSON.stringify({ narration: "She steps out.", speakers: ["sofia"], enter: [arrival], goal: "open" }),
+        JSON.stringify({
+          narration: "She steps out.",
+          speakers: ["sofia"],
+          enter: [arrival],
+          goal: "open",
+        }),
       )
       .on("character", JSON.stringify({ say: "¿Sí?", gesture: "" }));
     let st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
     st = {
       ...st,
       transcript: [
-        { id: "old", speaker: "agent", say: "Su pasaporte está vencido.", did: "", atMs: 1 },
+        {
+          id: "old",
+          speaker: "agent",
+          say: "Su pasaporte está vencido.",
+          did: "",
+          atMs: 1,
+        },
       ],
     };
     await resolveTurn(input(llm, st, "¿Y ahora?"));
@@ -603,7 +876,10 @@ describe("someone arrives mid-scene", () => {
     // `enter` is the way in, precisely because it comes with a persona. A bare
     // name in `speakers` would spawn a character with nothing to be.
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["ghost"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["ghost"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Hola.", gesture: "" }));
     const st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
     const r = await resolveTurn(input(llm, st, "¿Hola?"));
@@ -631,7 +907,11 @@ describe("someone arrives mid-scene", () => {
 });
 
 describe("the words a character is nudged toward", () => {
-  const wordy = (turn: number, lexicon: string[], surfaced: Record<string, "npc" | "player"> = {}) => {
+  const wordy = (
+    turn: number,
+    lexicon: string[],
+    surfaced: Record<string, "npc" | "player"> = {},
+  ) => {
     const st = scene([persona("agent", "Lucía")]);
     return { ...st, turn, coverage: { lexicon, surfaced } };
   };
@@ -654,7 +934,9 @@ describe("the words a character is nudged toward", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
-    await resolveTurn(input(llm, wordy(0, ["maleta", "factura"], { maleta: "npc" }), "Hola"));
+    await resolveTurn(
+      input(llm, wordy(0, ["maleta", "factura"], { maleta: "npc" }), "Hola"),
+    );
     const prompt = llm.promptsFor("character:agent").join();
     expect(prompt).toContain("factura");
     expect(prompt.split("<vocabulary>")[1] ?? "").not.toContain("maleta");
@@ -669,7 +951,13 @@ describe("diagnostics", () => {
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
     const st = scene([persona("agent", "Lucía")]);
-    const r = await resolveTurn(input(llm, { ...st, coverage: { lexicon: ["maleta", "vuelo"], surfaced: {} } }, "Hola"));
+    const r = await resolveTurn(
+      input(
+        llm,
+        { ...st, coverage: { lexicon: ["maleta", "vuelo"], surfaced: {} } },
+        "Hola",
+      ),
+    );
     expect(r.diagnostics).toHaveLength(1);
     const d = r.diagnostics[0];
     expect(d.speaker).toBe("agent");
@@ -678,7 +966,15 @@ describe("diagnostics", () => {
     expect(d.retried).toBe(false);
     expect(d.tooHard).toBe(false);
     expect(Object.keys(d).sort()).toEqual([
-      "faults", "hits", "model", "offered", "provider", "retried", "simplified", "speaker", "tooHard",
+      "faults",
+      "hits",
+      "model",
+      "offered",
+      "provider",
+      "retried",
+      "simplified",
+      "speaker",
+      "tooHard",
     ]);
     expect(d.provider).toBe("fake");
   });
@@ -691,10 +987,18 @@ describe("diagnostics", () => {
       .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
     const withUsage: typeof llm.complete = async (req) => ({
       ...(await FakeLlm.prototype.complete.call(llm, req)),
-      usage: { inputTokens: 400, outputTokens: 30, cacheReadTokens: 1300, cacheWriteTokens: 0 },
+      usage: {
+        inputTokens: 400,
+        outputTokens: 30,
+        cacheReadTokens: 1300,
+        cacheWriteTokens: 0,
+      },
     });
     const st = scene([persona("agent", "Lucía")]);
-    const r = await resolveTurn({ ...input(llm, st, "Hola"), ports: { ...ports(llm), llm: { complete: withUsage } } });
+    const r = await resolveTurn({
+      ...input(llm, st, "Hola"),
+      ports: { ...ports(llm), llm: { complete: withUsage } },
+    });
     expect(r.diagnostics[0].cacheRead).toBe(1300);
     expect(r.diagnostics[0].cacheWrite).toBe(0);
   });
@@ -707,7 +1011,9 @@ describe("diagnostics", () => {
         JSON.stringify({ say: "Sí.", gesture: "Lucía looks up" }),
         JSON.stringify({ say: "Sí.", gesture: "looks up" }),
       );
-    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
     expect(r.diagnostics[0].faults).toContain("named_actor");
     expect(r.diagnostics[0].retried).toBe(true);
   });
@@ -717,22 +1023,38 @@ describe("where people are", () => {
   // The superintendent kept answering from the lobby after the learner had
   // climbed to the third floor. Nothing tracked where anyone was: every line
   // reached every character, and any character could answer any turn.
-  const two = () => scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
+  const two = () =>
+    scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
 
   it("delivers a line only to whoever is with the learner", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
     const st = { ...two(), present: ["jorge"] };
     const r = await resolveTurn(input(llm, st, "el tubo se rompió"));
-    expect(r.state.cast.channels.jorge.some((l) => l.say.includes("rompió"))).toBe(true);
-    expect(r.state.cast.channels.mariana.some((l) => l.say.includes("rompió"))).toBe(false);
+    expect(
+      r.state.cast.channels.jorge.some((l) => l.say.includes("rompió")),
+    ).toBe(true);
+    expect(
+      r.state.cast.channels.mariana.some((l) => l.say.includes("rompió")),
+    ).toBe(false);
     expect(r.beats[0].heardBy).toEqual([PLAYER, "jorge"]);
   });
 
   it("will not let someone who is elsewhere speak, whatever the orchestrator said", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "You climb to the third floor.", speakers: ["jorge"], present: [], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "You climb to the third floor.",
+          speakers: ["jorge"],
+          present: [],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "¡Espera!", gesture: "" }));
     const st = two();
     const r = await resolveTurn(input(llm, st, "voy arriba", "action"));
@@ -743,16 +1065,32 @@ describe("where people are", () => {
 
   it("does not conscript a default responder from another floor", async () => {
     // Alone on the third floor, the learner says something. Nobody is there.
-    const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "Your voice echoes in the stairwell.", speakers: [], goal: "open" }));
+    const llm = new FakeLlm().on(
+      "orchestrator",
+      JSON.stringify({
+        narration: "Your voice echoes in the stairwell.",
+        speakers: [],
+        goal: "open",
+      }),
+    );
     const st = { ...two(), present: [] as string[] };
     const r = await resolveTurn(input(llm, st, "¿Hola?"));
-    expect(r.beats.filter((b) => b.speaker !== PLAYER && b.speaker !== NARRATOR)).toEqual([]);
+    expect(
+      r.beats.filter((b) => b.speaker !== PLAYER && b.speaker !== NARRATOR),
+    ).toEqual([]);
   });
 
   it("brings someone along when the orchestrator says so", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "Jorge follows you up.", speakers: ["jorge"], present: ["jorge"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "Jorge follows you up.",
+          speakers: ["jorge"],
+          present: ["jorge"],
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "Mira.", gesture: "" }));
     const st = { ...two(), present: ["jorge", "mariana"] };
     const r = await resolveTurn(input(llm, st, "subo", "action"));
@@ -765,7 +1103,10 @@ describe("where people are", () => {
 
   it("leaves presence alone when the orchestrator does not mention it", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
     const st = { ...two(), present: ["jorge"] };
     const r = await resolveTurn(input(llm, st, "hola"));
@@ -774,7 +1115,9 @@ describe("where people are", () => {
 
   it("takes the one-hop path when one person is HERE, however many are in the cast", () => {
     const st = { ...two(), present: ["jorge"] };
-    expect(planTurnCalls(st, { mode: "speech", text: "hola" }).stages[0].kind).toBe("orchestrator+character");
+    expect(
+      planTurnCalls(st, { mode: "speech", text: "hola" }).stages[0].kind,
+    ).toBe("orchestrator+character");
   });
 
   it("tells the orchestrator who is with the learner and who is elsewhere", async () => {
@@ -789,7 +1132,8 @@ describe("where people are", () => {
 });
 
 describe("what someone did while they were away", () => {
-  const two = () => scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
+  const two = () =>
+    scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
 
   it("reaches the returning character and nobody else", async () => {
     // Jorge went to the basement; now he is back. Without this he had simply
@@ -801,32 +1145,53 @@ describe("what someone did while they were away", () => {
           narration: "Jorge comes back up the stairs.",
           speakers: ["jorge"],
           present: ["jorge"],
-          meanwhile: { jorge: "Jorge checked the basement and found the main valve shut." },
+          meanwhile: {
+            jorge: "Jorge checked the basement and found the main valve shut.",
+          },
           goal: "open",
         }),
       )
-      .on("character", JSON.stringify({ say: "Ya cerré la llave.", gesture: "" }));
+      .on(
+        "character",
+        JSON.stringify({ say: "Ya cerré la llave.", gesture: "" }),
+      );
     const st = { ...two(), present: [] as string[] };
     const r = await resolveTurn(input(llm, st, "espero", "action"));
 
     const note = r.beats.find((b) => b.did.includes("found the main valve"))!;
     expect(note.speaker).toBe(NARRATOR);
     expect(note.heardBy).toEqual(["jorge"]);
-    expect(r.state.cast.channels.jorge.some((l) => l.id === note.id)).toBe(true);
-    expect(r.state.cast.channels[PLAYER].some((l) => l.id === note.id)).toBe(false);
-    expect(r.state.cast.channels.mariana.some((l) => l.id === note.id)).toBe(false);
+    expect(r.state.cast.channels.jorge.some((l) => l.id === note.id)).toBe(
+      true,
+    );
+    expect(r.state.cast.channels[PLAYER].some((l) => l.id === note.id)).toBe(
+      false,
+    );
+    expect(r.state.cast.channels.mariana.some((l) => l.id === note.id)).toBe(
+      false,
+    );
     // And Jorge's spawn read it, turned around to his own perspective.
-    expect(llm.promptsFor("character:jorge").join()).toMatch(/You checked the basement/);
+    expect(llm.promptsFor("character:jorge").join()).toMatch(
+      /You checked the basement/,
+    );
   });
 
   it("is delivered before the character speaks, so they can act on it", async () => {
     const llm = new FakeLlm()
       .on(
         "orchestrator",
-        JSON.stringify({ narration: "", speakers: ["jorge"], present: ["jorge"], meanwhile: { jorge: "Jorge called the plumber." }, goal: "open" }),
+        JSON.stringify({
+          narration: "",
+          speakers: ["jorge"],
+          present: ["jorge"],
+          meanwhile: { jorge: "Jorge called the plumber." },
+          goal: "open",
+        }),
       )
       .on("character", JSON.stringify({ say: "Ya viene.", gesture: "" }));
-    const r = await resolveTurn(input(llm, { ...two(), present: [] as string[] }, "¿y?"));
+    const r = await resolveTurn(
+      input(llm, { ...two(), present: [] as string[] }, "¿y?"),
+    );
     const ids = r.beats.map((b) => b.id);
     const note = r.beats.find((b) => b.did.includes("plumber"))!;
     const line = r.beats.find((b) => b.speaker === "jorge")!;
@@ -841,13 +1206,18 @@ describe("what someone did while they were away", () => {
           narration: "",
           speakers: ["jorge"],
           present: ["jorge"],
-          meanwhile: { jorge: "Jorge did something.", mariana: "Mariana did something." },
+          meanwhile: {
+            jorge: "Jorge did something.",
+            mariana: "Mariana did something.",
+          },
           goal: "open",
         }),
       )
       .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
     // Jorge was here all along; Mariana is still elsewhere.
-    const r = await resolveTurn(input(llm, { ...two(), present: ["jorge"] }, "hola"));
+    const r = await resolveTurn(
+      input(llm, { ...two(), present: ["jorge"] }, "hola"),
+    );
     expect(r.beats.some((b) => b.did.includes("did something"))).toBe(false);
   });
 });
@@ -855,22 +1225,42 @@ describe("what someone did while they were away", () => {
 describe("the focus word through a turn", () => {
   it("reaches the character the orchestrator picked it for, and the diagnostic", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["a"], focus: { a: "maleta" }, goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({
+          narration: "",
+          speakers: ["a"],
+          focus: { a: "maleta" },
+          goal: "open",
+        }),
+      )
       .on("character", JSON.stringify({ say: "¿Y su maleta?", gesture: "" }));
     const st = scene([persona("a", "A"), persona("b", "B")]);
     const r = await resolveTurn(input(llm, st, "hola"));
-    expect(llm.promptsFor("character:a").join()).toMatch(/The one this moment calls for: maleta/);
+    expect(llm.promptsFor("character:a").join()).toMatch(
+      /The one this moment calls for: maleta/,
+    );
     expect(r.diagnostics.find((d) => d.speaker === "a")?.focus).toBe("maleta");
   });
 
   it("tells the orchestrator who spoke last and whether they asked", async () => {
     const llm = new FakeLlm()
-      .on("orchestrator", JSON.stringify({ narration: "", speakers: ["a"], goal: "open" }))
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["a"], goal: "open" }),
+      )
       .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
     let st = scene([persona("a", "A"), persona("b", "B")]);
-    st = { ...st, transcript: [{ id: "q", speaker: "b", say: "¿La llave de qué?", did: "", atMs: 1 }] };
+    st = {
+      ...st,
+      transcript: [
+        { id: "q", speaker: "b", say: "¿La llave de qué?", did: "", atMs: 1 },
+      ],
+    };
     await resolveTurn(input(llm, st, "la del sótano"));
-    expect(llm.promptsFor("orchestrator").join()).toMatch(/Last to speak to the player: B \(b\) — who asked them something/);
+    expect(llm.promptsFor("orchestrator").join()).toMatch(
+      /Last to speak to the player: B \(b\) — who asked them something/,
+    );
   });
 });
 
@@ -883,7 +1273,14 @@ describe("a gloss outage keeps its reason", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
-    const boom = new ApiError(502, "HTTP 502", "https://x.test/v2/gloss", "out of credit", "cloud.ai", "ai_credit_exhausted");
+    const boom = new ApiError(
+      502,
+      "HTTP 502",
+      "https://x.test/v2/gloss",
+      "out of credit",
+      "cloud.ai",
+      "ai_credit_exhausted",
+    );
     let n = 0;
     const r = await resolveTurn({
       state: scene([persona("agent", "L")]),
@@ -898,7 +1295,9 @@ describe("a gloss outage keeps its reason", () => {
     });
     expect(r.glossFault).not.toBeNull();
     // The cause the cloud named, not this layer's description of it.
-    expect(r.glossFault?.chain().map((f) => f.code)).toContain("ai_credit_exhausted");
+    expect(r.glossFault?.chain().map((f) => f.code)).toContain(
+      "ai_credit_exhausted",
+    );
     // And the beat still happened.
     expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Sí.");
   });
@@ -907,7 +1306,9 @@ describe("a gloss outage keeps its reason", () => {
     const llm = new FakeLlm()
       .on("orchestrator", orchestratorOk)
       .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
-    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "L")]), "Hola"),
+    );
     expect(r.glossFault).toBeNull();
   });
 });

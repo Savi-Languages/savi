@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createCast } from "./cast";
-import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
+import {
+  fromSaveBody,
+  shouldSave,
+  toSaveBody,
+  toTurnBody,
+} from "./persistence";
 import type { TranscriptPart } from "./persistence";
 import type { SceneBrief, SceneState } from "./types";
 import { PLAYER } from "./types";
@@ -11,8 +16,22 @@ const brief: SceneBrief = {
   goal: "Check the bag.",
   opening: "You reach the counter.",
   cast: [
-    { id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" },
-    { id: "officer", name: "Ruiz", role: "officer", voice: "flat", knows: "k", wants: "w" },
+    {
+      id: "agent",
+      name: "Lucía",
+      role: "agent",
+      voice: "brisk",
+      knows: "k",
+      wants: "w",
+    },
+    {
+      id: "officer",
+      name: "Ruiz",
+      role: "officer",
+      voice: "flat",
+      knows: "k",
+      wants: "w",
+    },
   ],
   beats: [{ intent: "asks", pull: ["maleta"] }],
   targets: ["maleta", "facturar"],
@@ -35,7 +54,9 @@ const scene: SceneState = {
   startedAtMs: 5,
 };
 
-const glossed = { l1: [{ word: "pasaporte", lemma: "pasaporte", gloss: "passport" }] };
+const glossed = {
+  l1: [{ word: "pasaporte", lemma: "pasaporte", gloss: "passport" }],
+};
 
 describe("toSaveBody", () => {
   it("does not send the per-character channels", () => {
@@ -54,7 +75,9 @@ describe("toSaveBody", () => {
   });
 
   it("keeps the glosses, so a resumed scene need not re-gloss (or re-bill)", () => {
-    expect(toSaveBody(scene, glossed, null).transcript.glossed).toEqual(glossed);
+    expect(toSaveBody(scene, glossed, null).transcript.glossed).toEqual(
+      glossed,
+    );
   });
 });
 
@@ -83,7 +106,11 @@ describe("fromSaveBody", () => {
   // three unrelated structural failures arrived as the same null. "Missing"
   // and "unusable" are different incidents with different fixes, and the one
   // place that knew which had happened threw the answer away.
-  const emptyPart = (): TranscriptPart => ({ lines: [], surfaced: {}, glossed: {} });
+  const emptyPart = (): TranscriptPart => ({
+    lines: [],
+    surfaced: {},
+    glossed: {},
+  });
 
   describe("refusing half a scene, and saying which half", () => {
     it("distinguishes a head that is ABSENT", () => {
@@ -98,9 +125,9 @@ describe("fromSaveBody", () => {
         );
       }
       const body = toSaveBody(scene, glossed, null);
-      expect(() => fromSaveBody({ ...body, transcript: undefined as never })).toThrow(
-        expect.objectContaining({ code: "scene_head_missing" }),
-      );
+      expect(() =>
+        fromSaveBody({ ...body, transcript: undefined as never }),
+      ).toThrow(expect.objectContaining({ code: "scene_head_missing" }));
     });
 
     it("distinguishes a head that is PRESENT but the wrong shape", () => {
@@ -108,12 +135,18 @@ describe("fromSaveBody", () => {
       // so storage is fine and the writer or the schema is not.
       const body = toSaveBody(scene, glossed, null);
       expect(() =>
-        fromSaveBody({ ...body, transcript: { ...body.transcript, lines: null as never } }),
+        fromSaveBody({
+          ...body,
+          transcript: { ...body.transcript, lines: null as never },
+        }),
       ).toThrow(expect.objectContaining({ code: "scene_head_malformed" }));
       expect(() =>
         fromSaveBody({
           ...body,
-          transcript: { ...body.transcript, brief: { ...body.transcript.brief, cast: null as never } },
+          transcript: {
+            ...body.transcript,
+            brief: { ...body.transcript.brief, cast: null as never },
+          },
         }),
       ).toThrow(expect.objectContaining({ code: "scene_head_malformed" }));
     });
@@ -136,7 +169,11 @@ describe("fromSaveBody", () => {
     const body = toSaveBody(scene, {}, null);
     const restored = fromSaveBody({
       ...body,
-      transcript: { ...body.transcript, glossed: undefined as never, surfaced: undefined as never },
+      transcript: {
+        ...body.transcript,
+        glossed: undefined as never,
+        surfaced: undefined as never,
+      },
     })!;
     expect(restored.glossed).toEqual({});
     expect(restored.scene.coverage.surfaced).toEqual({});
@@ -155,7 +192,15 @@ describe("shouldSave", () => {
 
 describe("appending turns", () => {
   const turn = (n: number) => ({
-    lines: [{ id: `t${n}`, speaker: PLAYER, say: `line ${n}`, did: "", atMs: 100 + n }],
+    lines: [
+      {
+        id: `t${n}`,
+        speaker: PLAYER,
+        say: `line ${n}`,
+        did: "",
+        atMs: 100 + n,
+      },
+    ],
     surfaced: { [`w${n}`]: "player" as const },
     glossed: { [`t${n}`]: [{ word: `w${n}`, lemma: `w${n}`, gloss: `g${n}` }] },
   });
@@ -172,7 +217,12 @@ describe("appending turns", () => {
   it("rebuilds head-then-turns in order", () => {
     const head = toSaveBody(scene, glossed, null);
     const restored = fromSaveBody(head, [turn(1), turn(2)]);
-    expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2", "t1", "t2"]);
+    expect(restored?.scene.transcript.map((l) => l.id)).toEqual([
+      "l1",
+      "l2",
+      "t1",
+      "t2",
+    ]);
     expect(restored?.glossed.t2?.[0].gloss).toBe("g2");
     expect(restored?.scene.coverage.surfaced).toEqual({
       maleta: "player",
@@ -192,8 +242,17 @@ describe("appending turns", () => {
     // The server sends null IN PLACE. Dropping it silently would renumber
     // every later turn; refusing the whole scene would lose a real
     // conversation over one missing object.
-    const restored = fromSaveBody(toSaveBody(scene, glossed, null), [turn(1), null, turn(3)]);
-    expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2", "t1", "t3"]);
+    const restored = fromSaveBody(toSaveBody(scene, glossed, null), [
+      turn(1),
+      null,
+      turn(3),
+    ]);
+    expect(restored?.scene.transcript.map((l) => l.id)).toEqual([
+      "l1",
+      "l2",
+      "t1",
+      "t3",
+    ]);
   });
 });
 
@@ -211,7 +270,10 @@ describe("a scene that grew a character", () => {
     // The head is written once, at the start, and has never heard of them. If
     // the part does not carry the cast, a resumed scene has them in the
     // transcript and in nobody's cast — mute, and now permanently so.
-    const grown: SceneState = { ...scene, brief: { ...brief, cast: [...brief.cast, sofia] } };
+    const grown: SceneState = {
+      ...scene,
+      brief: { ...brief, cast: [...brief.cast, sofia] },
+    };
     const part = toTurnBody(
       grown,
       3,
@@ -230,13 +292,19 @@ describe("a scene that grew a character", () => {
   it("does not duplicate anyone who was there all along", () => {
     const part = toTurnBody(scene, 3, [], {}, null).part;
     const restored = fromSaveBody(toSaveBody(scene, {}, null), [part, part])!;
-    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual(["agent", "officer"]);
+    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual([
+      "agent",
+      "officer",
+    ]);
   });
 
   it("reopens a scene saved before parts carried a cast", () => {
     const part = { lines: [], surfaced: {}, glossed: {} };
     const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
-    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual(["agent", "officer"]);
+    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual([
+      "agent",
+      "officer",
+    ]);
   });
 
   it("carries the plan offset across a reopen", () => {
@@ -258,49 +326,118 @@ describe("a scene that was extended", () => {
     // parts it already had are kept on purpose. Both hold the same turns, so a
     // reopened scene used to show them twice — the second copy landing after
     // the extension's opening line, which reads as the conversation stuttering.
-    const opening = { id: "l0", speaker: PLAYER, say: "", did: "You reach the counter.", atMs: 1 };
+    const opening = {
+      id: "l0",
+      speaker: PLAYER,
+      say: "",
+      did: "You reach the counter.",
+      atMs: 1,
+    };
     const first = { id: "l1", speaker: PLAYER, say: "Hola", did: "", atMs: 2 };
-    const reopened = { id: "l2", speaker: PLAYER, say: "", did: "The gate is boarding.", atMs: 3 };
+    const reopened = {
+      id: "l2",
+      speaker: PLAYER,
+      say: "",
+      did: "The gate is boarding.",
+      atMs: 3,
+    };
 
-    const before: SceneState = { ...scene, transcript: [opening, first], turn: 1 };
+    const before: SceneState = {
+      ...scene,
+      transcript: [opening, first],
+      turn: 1,
+    };
     const part0 = toTurnBody(before, 0, [first], {}, null).part;
-    const afterExtension: SceneState = { ...before, transcript: [opening, first, reopened] };
+    const afterExtension: SceneState = {
+      ...before,
+      transcript: [opening, first, reopened],
+    };
 
-    const restored = fromSaveBody(toSaveBody(afterExtension, {}, null), [part0])!;
-    expect(restored.scene.transcript.map((l) => l.id)).toEqual(["l0", "l1", "l2"]);
+    const restored = fromSaveBody(toSaveBody(afterExtension, {}, null), [
+      part0,
+    ])!;
+    expect(restored.scene.transcript.map((l) => l.id)).toEqual([
+      "l0",
+      "l1",
+      "l2",
+    ]);
   });
 });
 
 describe("where people were", () => {
   it("rebuilds each character's channel from who actually heard each line", () => {
     // Before presence, a restored scene handed every character every line.
-    const heardByAgent = { id: "l3", speaker: PLAYER, say: "solo para el agente", did: "", atMs: 30, heardBy: [PLAYER, "agent"] };
-    const part = toTurnBody({ ...scene, present: ["agent"] }, 3, [heardByAgent], {}, null).part;
+    const heardByAgent = {
+      id: "l3",
+      speaker: PLAYER,
+      say: "solo para el agente",
+      did: "",
+      atMs: 30,
+      heardBy: [PLAYER, "agent"],
+    };
+    const part = toTurnBody(
+      { ...scene, present: ["agent"] },
+      3,
+      [heardByAgent],
+      {},
+      null,
+    ).part;
     const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
-    expect(restored.scene.cast.channels.agent.some((l) => l.id === "l3")).toBe(true);
-    expect(restored.scene.cast.channels.officer.some((l) => l.id === "l3")).toBe(false);
+    expect(restored.scene.cast.channels.agent.some((l) => l.id === "l3")).toBe(
+      true,
+    );
+    expect(
+      restored.scene.cast.channels.officer.some((l) => l.id === "l3"),
+    ).toBe(false);
   });
 
   it("reopens with people where they were at the last save", () => {
-    const part = toTurnBody({ ...scene, present: ["officer"] }, 3, [], {}, null).part;
-    expect(fromSaveBody(toSaveBody(scene, {}, null), [part])!.scene.present).toEqual(["officer"]);
+    const part = toTurnBody(
+      { ...scene, present: ["officer"] },
+      3,
+      [],
+      {},
+      null,
+    ).part;
+    expect(
+      fromSaveBody(toSaveBody(scene, {}, null), [part])!.scene.present,
+    ).toEqual(["officer"]);
   });
 
   it("treats a scene saved before presence existed as everyone present, hearing everything", () => {
-    const old = { lines: [{ id: "l9", speaker: PLAYER, say: "x", did: "", atMs: 9 }], surfaced: {}, glossed: {} };
+    const old = {
+      lines: [{ id: "l9", speaker: PLAYER, say: "x", did: "", atMs: 9 }],
+      surfaced: {},
+      glossed: {},
+    };
     const restored = fromSaveBody(toSaveBody(scene, {}, null), [old])!;
     expect(restored.scene.present.sort()).toEqual(["agent", "officer"]);
-    expect(restored.scene.cast.channels.officer.some((l) => l.id === "l9")).toBe(true);
+    expect(
+      restored.scene.cast.channels.officer.some((l) => l.id === "l9"),
+    ).toBe(true);
   });
 });
 
 describe("a note to one character", () => {
   it("survives a reopen and still reaches only them", () => {
-    const note = { id: "n1", speaker: "narrator", say: "", did: "Ruiz checked the list.", atMs: 40, heardBy: ["officer"] };
+    const note = {
+      id: "n1",
+      speaker: "narrator",
+      say: "",
+      did: "Ruiz checked the list.",
+      atMs: 40,
+      heardBy: ["officer"],
+    };
     const part = toTurnBody(scene, 3, [note], {}, null).part;
     const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
-    expect(restored.scene.cast.channels.officer.some((l) => l.id === "n1")).toBe(true);
-    expect(restored.scene.cast.channels.agent.some((l) => l.id === "n1")).toBe(false);
-    expect(restored.scene.cast.channels.player.some((l) => l.id === "n1")).toBe(false);
+    expect(
+      restored.scene.cast.channels.officer.some((l) => l.id === "n1"),
+    ).toBe(true);
+    expect(restored.scene.cast.channels.agent.some((l) => l.id === "n1")).toBe(
+      false,
+    );
+    expect(restored.scene.cast.channels.player.some((l) => l.id === "n1")).toBe(
+      false,
+    );
   });
 });

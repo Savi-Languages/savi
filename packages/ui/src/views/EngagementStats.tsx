@@ -1,16 +1,34 @@
 // The learning-time tab of Stats (SV-22), rendering SV-21's engagement data.
 //
 // Every "day" on this screen is computed client-side by localDays.ts — the
-// cloud only ever returns UTC buckets. See docs/cloud-api/get-stats-engagement.md.
+// cloud only ever returns UTC buckets. See
+// docs/cloud-api/get-stats-engagement.md.
 
 import { useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { useAppLang } from "../lib/appLang";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api, daemonApi } from "../lib/instances";
-import { buildSourceNames, EMPTY_SOURCE_NAMES, sourceLabel, type SourceNames } from "../lib/sourceLabel";
-import { formatDuration, KIND_FIELD, KIND_META, kindColors } from "../lib/kindPalette";
+import {
+  buildSourceNames,
+  EMPTY_SOURCE_NAMES,
+  sourceLabel,
+  type SourceNames,
+} from "../lib/sourceLabel";
+import {
+  formatDuration,
+  KIND_FIELD,
+  KIND_META,
+  kindColors,
+} from "../lib/kindPalette";
 import type { ActivityKind } from "../lib/engagementClock";
 import {
   currentStreak,
@@ -76,7 +94,10 @@ export default function EngagementStats() {
   const { fromMs, toMs, todayStart } = useMemo(() => {
     const now = Date.now();
     const start = startOfLocalDay(now, timeZone);
-    const from = startOfLocalDay(start - (rangeDays - 1) * 24 * 3_600_000, timeZone);
+    const from = startOfLocalDay(
+      start - (rangeDays - 1) * 24 * 3_600_000,
+      timeZone,
+    );
     // Tomorrow's local midnight, found by stepping past any DST shift and
     // re-snapping — a fixed +24h lands an hour early or late twice a year.
     const end = startOfLocalDay(start + 26 * 3_600_000, timeZone);
@@ -97,12 +118,21 @@ export default function EngagementStats() {
   const [streakDays, setStreakDays] = useState<LocalDay[]>([]);
   useEffect(() => {
     let cancelled = false;
-    const from = startOfLocalDay(todayStart - (STREAK_WINDOW_DAYS - 1) * 24 * 3_600_000, timeZone);
+    const from = startOfLocalDay(
+      todayStart - (STREAK_WINDOW_DAYS - 1) * 24 * 3_600_000,
+      timeZone,
+    );
     api
       .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
       .then((r) => {
         if (cancelled) return;
-        setStreakDays(foldToLocalDays(r.buckets, { timeZone, fillFrom: from, fillTo: toMs }));
+        setStreakDays(
+          foldToLocalDays(r.buckets, {
+            timeZone,
+            fillFrom: from,
+            fillTo: toMs,
+          }),
+        );
       })
       // A missing streak is a blank card, not an error state.
       .catch(() => {});
@@ -121,7 +151,13 @@ export default function EngagementStats() {
         if (!cancelled) setReport(r);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(toSaviError(e, { component: "ui.engagementStats", code: "save_failed" }));
+        if (!cancelled)
+          setError(
+            toSaviError(e, {
+              component: "ui.engagementStats",
+              code: "save_failed",
+            }),
+          );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -134,12 +170,23 @@ export default function EngagementStats() {
   const days = useMemo<LocalDay[]>(
     () =>
       report
-        ? foldToLocalDays(report.buckets, { timeZone, fillFrom: fromMs, fillTo: toMs })
+        ? foldToLocalDays(report.buckets, {
+            timeZone,
+            fillFrom: fromMs,
+            fillTo: toMs,
+          })
         : [],
     [report, timeZone, fromMs, toMs],
   );
-  const importedByDay = useMemo(() => new Map((report?.importedDays ?? []).map(d => [d.date, d.estimatedMs])), [report]);
-  const importedTotal = days.reduce((total, day) => total + (importedByDay.get(day.day) ?? 0), 0);
+  const importedByDay = useMemo(
+    () =>
+      new Map((report?.importedDays ?? []).map((d) => [d.date, d.estimatedMs])),
+    [report],
+  );
+  const importedTotal = days.reduce(
+    (total, day) => total + (importedByDay.get(day.day) ?? 0),
+    0,
+  );
   // Today's own hours. Computed unconditionally — this sits above the early
   // returns below because a hook behind a branch is a hook that sometimes
   // doesn't run.
@@ -152,18 +199,30 @@ export default function EngagementStats() {
     return <Panel>Loading…</Panel>;
   }
   if (error) {
-    return <Panel>{error ? <FaultNotice fault={error} /> : "Couldn't load your learning time."}</Panel>;
+    return (
+      <Panel>
+        {error ? (
+          <FaultNotice fault={error} />
+        ) : (
+          "Couldn't load your learning time."
+        )}
+      </Panel>
+    );
   }
 
   const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);
   const today = localDayOf(Date.now(), timeZone);
   // From its own window — see the effect above.
-  const streak = currentStreak(streakDays.length > 0 ? streakDays : days, today);
+  const streak = currentStreak(
+    streakDays.length > 0 ? streakDays : days,
+    today,
+  );
   const activeDays = days.filter((d) => d.totalMs > 0).length;
   const isToday = rangeDays === 1;
   const activeHours = hours.filter((h) => h.totalMs > 0).length;
   const peakHour = hours.reduce<LocalHour | null>(
-    (best, h) => (h.totalMs > 0 && (best === null || h.totalMs > best.totalMs) ? h : best),
+    (best, h) =>
+      h.totalMs > 0 && (best === null || h.totalMs > best.totalMs) ? h : best,
     null,
   );
 
@@ -194,7 +253,10 @@ export default function EngagementStats() {
           total restated, and "1 / 1 days active" says nothing. Hours active is
           the analogous shape at this resolution. */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label={isToday ? "Today" : "Total"} value={formatDuration(windowTotal)} />
+        <Stat
+          label={isToday ? "Today" : "Total"}
+          value={formatDuration(windowTotal)}
+        />
         {isToday ? (
           <Stat
             label="Hours active"
@@ -203,18 +265,27 @@ export default function EngagementStats() {
         ) : (
           <Stat
             label="Daily average"
-            value={formatDuration(days.length > 0 ? windowTotal / days.length : 0)}
+            value={formatDuration(
+              days.length > 0 ? windowTotal / days.length : 0,
+            )}
           />
         )}
         {isToday ? (
           <Stat
             label="Busiest hour"
-            value={peakHour === null ? "—" : `${String(peakHour.hour).padStart(2, "0")}:00`}
+            value={
+              peakHour === null
+                ? "—"
+                : `${String(peakHour.hour).padStart(2, "0")}:00`
+            }
           />
         ) : (
           <Stat label="Days active" value={`${activeDays} / ${days.length}`} />
         )}
-        <Stat label="Streak" value={streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`} />
+        <Stat
+          label="Streak"
+          value={streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`}
+        />
       </div>
 
       {windowTotal + importedTotal === 0 ? (
@@ -228,14 +299,39 @@ export default function EngagementStats() {
           {/* One bar answers nothing, so Today is charted by HOUR — which also
               answers the question someone actually has about today: when did I
               do it, and is there still room left in the evening. */}
-          {importedTotal > 0 && <p className="rounded-card border border-border bg-surface p-3 text-sm text-muted">{formatDuration(importedTotal)} imported runtime estimate. Netflix supplies dates, so this time is excluded from hourly activity, streaks, and measured engagement.</p>}
-          <Card title={isToday ? "Engaged time by hour" : "Measured and imported time per day"}>
-            {isToday ? <HourlyChart hours={hours} /> : <DailyChart days={days} importedByDay={importedByDay} />}
-            {!isToday && importedTotal > 0 && <p className="text-xs text-muted">Gray bars: imported runtime estimates</p>}
+          {importedTotal > 0 && (
+            <p className="rounded-card border border-border bg-surface p-3 text-sm text-muted">
+              {formatDuration(importedTotal)} imported runtime estimate. Netflix
+              supplies dates, so this time is excluded from hourly activity,
+              streaks, and measured engagement.
+            </p>
+          )}
+          <Card
+            title={
+              isToday
+                ? "Engaged time by hour"
+                : "Measured and imported time per day"
+            }
+          >
+            {isToday ? (
+              <HourlyChart hours={hours} />
+            ) : (
+              <DailyChart days={days} importedByDay={importedByDay} />
+            )}
+            {!isToday && importedTotal > 0 && (
+              <p className="text-xs text-muted">
+                Gray bars: imported runtime estimates
+              </p>
+            )}
           </Card>
-          {windowTotal > 0 && <Card title="How that time was spent" hint="ordered deepest to shallowest">
-            <DepthMix days={days} />
-          </Card>}
+          {windowTotal > 0 && (
+            <Card
+              title="How that time was spent"
+              hint="ordered deepest to shallowest"
+            >
+              <DepthMix days={days} />
+            </Card>
+          )}
           {report && report.topSources.length > 0 && (
             <Card title="Where the time went">
               <TopSources report={report} names={names} />
@@ -296,7 +392,9 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
   const data = hours.map((h) => ({
     hour: h.hour,
     label: String(h.hour).padStart(2, "0"),
-    ...Object.fromEntries(KIND_ORDER.map((k) => [k, h.byKind[KIND_FIELD[k]] / 60_000])),
+    ...Object.fromEntries(
+      KIND_ORDER.map((k) => [k, h.byKind[KIND_FIELD[k]] / 60_000]),
+    ),
     totalMs: h.totalMs,
   }));
 
@@ -349,13 +447,17 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
                     .reverse()
                     .filter((p) => (p.value as number) > 0)
                     .map((p) => (
-                      <div key={p.dataKey as string} className="flex items-center gap-2">
+                      <div
+                        key={p.dataKey as string}
+                        className="flex items-center gap-2"
+                      >
                         <span
                           className="inline-block h-2 w-2 rounded-full"
                           style={{ background: p.color }}
                         />
                         <span className="text-muted">
-                          {KIND_META[p.dataKey as ActivityKind]?.label ?? String(p.dataKey)}
+                          {KIND_META[p.dataKey as ActivityKind]?.label ??
+                            String(p.dataKey)}
                         </span>
                         <span className="ml-auto tabular-nums text-text">
                           {formatDuration((p.value as number) * 60_000)}
@@ -378,12 +480,20 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
   );
 }
 
-function DailyChart({ days, importedByDay }: { days: LocalDay[]; importedByDay: ReadonlyMap<string, number> }) {
+function DailyChart({
+  days,
+  importedByDay,
+}: {
+  days: LocalDay[];
+  importedByDay: ReadonlyMap<string, number>;
+}) {
   const colors = kindColors();
   const data = days.map((d) => ({
     day: d.day,
     label: d.day.slice(5), // MM-DD — the year is never in question here
-    ...Object.fromEntries(KIND_ORDER.map((k) => [k, d.byKind[KIND_FIELD[k]] / 60_000])),
+    ...Object.fromEntries(
+      KIND_ORDER.map((k) => [k, d.byKind[KIND_FIELD[k]] / 60_000]),
+    ),
     imported: (importedByDay.get(d.day) ?? 0) / 60_000,
     totalMs: d.totalMs + (importedByDay.get(d.day) ?? 0),
   }));
@@ -439,13 +549,18 @@ function DailyChart({ days, importedByDay }: { days: LocalDay[]; importedByDay: 
                     .reverse()
                     .filter((p) => (p.value as number) > 0)
                     .map((p) => (
-                      <div key={p.dataKey as string} className="flex items-center gap-2">
+                      <div
+                        key={p.dataKey as string}
+                        className="flex items-center gap-2"
+                      >
                         <span
                           className="inline-block h-2 w-2 rounded-full"
                           style={{ background: p.color }}
                         />
                         <span className="text-muted">
-                          {p.dataKey === "imported" ? "Imported (estimate)" : KIND_META[p.dataKey as ActivityKind].label}
+                          {p.dataKey === "imported"
+                            ? "Imported (estimate)"
+                            : KIND_META[p.dataKey as ActivityKind].label}
                         </span>
                         <span className="ml-auto tabular-nums text-text">
                           {formatDuration((p.value as number) * 60_000)}
@@ -460,9 +575,20 @@ function DailyChart({ days, importedByDay }: { days: LocalDay[]; importedByDay: 
             }}
           />
           {KIND_ORDER.map((kind) => (
-            <Bar key={kind} dataKey={kind} stackId="k" fill={colors[kind]} radius={0} />
+            <Bar
+              key={kind}
+              dataKey={kind}
+              stackId="k"
+              fill={colors[kind]}
+              radius={0}
+            />
           ))}
-          <Bar dataKey="imported" stackId="k" fill="var(--color-muted)" fillOpacity={0.5} />
+          <Bar
+            dataKey="imported"
+            stackId="k"
+            fill="var(--color-muted)"
+            fillOpacity={0.5}
+          />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -488,7 +614,10 @@ function DepthMix({ days }: { days: LocalDay[] }) {
             t.ms > 0 && (
               <div
                 key={t.kind}
-                style={{ width: `${(t.ms / total) * 100}%`, background: colors[t.kind] }}
+                style={{
+                  width: `${(t.ms / total) * 100}%`,
+                  background: colors[t.kind],
+                }}
                 title={`${KIND_META[t.kind].label} — ${formatDuration(t.ms)}`}
               />
             ),
@@ -504,7 +633,9 @@ function DepthMix({ days }: { days: LocalDay[] }) {
                 style={{ background: colors[t.kind] }}
               />
               <span className="text-text">{KIND_META[t.kind].label}</span>
-              <span className="truncate text-xs text-muted">{KIND_META[t.kind].hint}</span>
+              <span className="truncate text-xs text-muted">
+                {KIND_META[t.kind].hint}
+              </span>
               <span className="ml-auto shrink-0 tabular-nums text-muted">
                 {Math.round((t.ms / total) * 100)}% · {formatDuration(t.ms)}
               </span>
@@ -517,7 +648,13 @@ function DepthMix({ days }: { days: LocalDay[] }) {
 
 /** Top provenances. The same episode can appear twice, at two depths — that's
  *  the point of splitting `watch` from `listen`, so it isn't merged away. */
-function TopSources({ report, names }: { report: EngagementReport; names: SourceNames }) {
+function TopSources({
+  report,
+  names,
+}: {
+  report: EngagementReport;
+  names: SourceNames;
+}) {
   const colors = kindColors();
   const rows = report.topSources.slice(0, 8);
   const max = Math.max(...rows.map((r) => r.engagedMs), 1);
@@ -527,8 +664,12 @@ function TopSources({ report, names }: { report: EngagementReport; names: Source
       {rows.map((row) => (
         <li key={`${row.source}:${row.kind}`} className="flex flex-col gap-1">
           <div className="flex items-baseline gap-2 text-sm">
-            <span className="truncate text-text">{sourceLabel(row.source, names)}</span>
-            <span className="shrink-0 text-xs text-muted">{KIND_META[row.kind].label}</span>
+            <span className="truncate text-text">
+              {sourceLabel(row.source, names)}
+            </span>
+            <span className="shrink-0 text-xs text-muted">
+              {KIND_META[row.kind].label}
+            </span>
             <span className="ml-auto shrink-0 tabular-nums text-muted">
               {formatDuration(row.engagedMs)}
             </span>
@@ -536,7 +677,10 @@ function TopSources({ report, names }: { report: EngagementReport; names: Source
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
             <div
               className="h-full rounded-full"
-              style={{ width: `${(row.engagedMs / max) * 100}%`, background: colors[row.kind] }}
+              style={{
+                width: `${(row.engagedMs / max) * 100}%`,
+                background: colors[row.kind],
+              }}
             />
           </div>
         </li>
@@ -544,5 +688,3 @@ function TopSources({ report, names }: { report: EngagementReport; names: Source
     </ul>
   );
 }
-
-

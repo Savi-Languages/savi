@@ -27,7 +27,10 @@ interface RecordedCall {
 }
 
 function stubFetch(
-  handler: (url: string, init?: RequestInit) => { status?: number; json?: unknown } = () => ({}),
+  handler: (
+    url: string,
+    init?: RequestInit,
+  ) => { status?: number; json?: unknown } = () => ({}),
 ) {
   const calls: RecordedCall[] = [];
   const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,7 +48,11 @@ function stubFetch(
 function makeClient(handler?: Parameters<typeof stubFetch>[0]) {
   const storage = new MemoryStorage();
   const { fn, calls } = stubFetch(handler);
-  const client = new ApiClient({ fetchFn: fn, storage, defaultOrigin: "http://default.local" });
+  const client = new ApiClient({
+    fetchFn: fn,
+    storage,
+    defaultOrigin: "http://default.local",
+  });
   return { client, storage, calls };
 }
 
@@ -115,12 +122,18 @@ describe("getJson / postJson", () => {
     expect(calls[0].url).toBe("http://default.local/v2/words/mark-known");
     expect(calls[0].init?.method).toBe("POST");
     expect(headerOf(calls[0], "content-type")).toBe("application/json");
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ lang: "ja", lemma: "屋根裏" });
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      lang: "ja",
+      lemma: "屋根裏",
+    });
     expect(out).toEqual({ ok: true });
   });
 
   it("throws ApiError with the HTTP status on non-2xx", async () => {
-    const { client } = makeClient(() => ({ status: 401, json: { error: "nope" } }));
+    const { client } = makeClient(() => ({
+      status: 401,
+      json: { error: "nope" },
+    }));
     const err = await client.getJson("/v2/episodes").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(401);
@@ -139,12 +152,16 @@ describe("audioUrl", () => {
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
-    expect(client.audioUrl("ep1")).toBe("http://default.local/v2/episodes/ep1/audio");
+    expect(client.audioUrl("ep1")).toBe(
+      "http://default.local/v2/episodes/ep1/audio",
+    );
   });
 
   it("escapes the episode id", () => {
     const { client } = makeClient();
-    expect(client.audioUrl("a b")).toBe("http://default.local/v2/episodes/a%20b/audio");
+    expect(client.audioUrl("a b")).toBe(
+      "http://default.local/v2/episodes/a%20b/audio",
+    );
   });
 
   it("prefers the media token over the bearer token in the query", () => {
@@ -216,7 +233,9 @@ describe("takes endpoints", () => {
       json: { libraryId: "My Show/Ep", episodeMaxMs: 3000, takes: [] },
     }));
     const out = await client.getTakes("My Show/Ep");
-    expect(calls[0].url).toBe("http://default.local/v2/episodes/My%20Show%2FEp/takes");
+    expect(calls[0].url).toBe(
+      "http://default.local/v2/episodes/My%20Show%2FEp/takes",
+    );
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out.libraryId).toBe("My Show/Ep");
   });
@@ -229,7 +248,9 @@ describe("takes endpoints", () => {
       order: ["take-0002", "take-0001"],
       enabled: { "take-0001": false },
     });
-    expect(calls[0].url).toBe("http://default.local/v2/episodes/ep1/takes/select");
+    expect(calls[0].url).toBe(
+      "http://default.local/v2/episodes/ep1/takes/select",
+    );
     expect(calls[0].init?.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({
       order: ["take-0002", "take-0001"],
@@ -250,8 +271,13 @@ describe("takes endpoints", () => {
   });
 
   it("surfaces the daemon's 400 (last enabled take) as ApiError", async () => {
-    const { client } = makeClient(() => ({ status: 400, json: { error: "at least one" } }));
-    const err = await client.selectTakes("ep1", { enabled: { "take-0001": false } }).catch((e: unknown) => e);
+    const { client } = makeClient(() => ({
+      status: 400,
+      json: { error: "at least one" },
+    }));
+    const err = await client
+      .selectTakes("ep1", { enabled: { "take-0001": false } })
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(400);
   });
@@ -266,7 +292,9 @@ describe("wordsReport", () => {
       lastSeenMs: 1_700_000_000_000,
       graduationCandidate: true,
     };
-    const { client, calls } = makeClient(() => ({ json: { new: [], wordBox: [summary] } }));
+    const { client, calls } = makeClient(() => ({
+      json: { new: [], wordBox: [summary] },
+    }));
     const out = await client.wordsReport("ja");
     expect(calls[0].url).toBe("http://default.local/v2/words/ja/report");
     expect(calls[0].init?.method ?? "GET").toBe("GET");
@@ -274,7 +302,9 @@ describe("wordsReport", () => {
   });
 
   it("escapes the language code", async () => {
-    const { client, calls } = makeClient(() => ({ json: { new: [], wordBox: [] } }));
+    const { client, calls } = makeClient(() => ({
+      json: { new: [], wordBox: [] },
+    }));
     await client.wordsReport("a b");
     expect(calls[0].url).toBe("http://default.local/v2/words/a%20b/report");
   });
@@ -282,7 +312,9 @@ describe("wordsReport", () => {
 
 describe("getDict", () => {
   it("GETs the dict path with encoded lang + term", async () => {
-    const { client, calls } = makeClient(() => ({ json: { lang: "ja", term: "猫", entries: [] } }));
+    const { client, calls } = makeClient(() => ({
+      json: { lang: "ja", term: "猫", entries: [] },
+    }));
     const out = await client.getDict("ja-CC", "猫");
     expect(calls[0].url).toBe("http://default.local/v2/dict/ja-CC/%E7%8C%AB");
     expect(out.term).toBe("猫");
@@ -291,15 +323,22 @@ describe("getDict", () => {
 
 describe("getAnnotated", () => {
   it("GETs the annotated path with an escaped id", async () => {
-    const { client, calls } = makeClient(() => ({ json: { lang: "ja", lines: [] } }));
+    const { client, calls } = makeClient(() => ({
+      json: { lang: "ja", lines: [] },
+    }));
     const out = await client.getAnnotated("My Show/Ep");
-    expect(calls[0].url).toBe("http://default.local/v2/episodes/My%20Show%2FEp/annotated");
+    expect(calls[0].url).toBe(
+      "http://default.local/v2/episodes/My%20Show%2FEp/annotated",
+    );
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out.lang).toBe("ja");
   });
 
   it("surfaces a 400 (no analyzer) as ApiError so the caller can fall back", async () => {
-    const { client } = makeClient(() => ({ status: 400, json: { error: "no analyzer" } }));
+    const { client } = makeClient(() => ({
+      status: 400,
+      json: { error: "no analyzer" },
+    }));
     const err = await client.getAnnotated("ep1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(400);
@@ -309,13 +348,21 @@ describe("getAnnotated", () => {
 describe("buildRecap", () => {
   it("POSTs an empty options object by default", async () => {
     const { client, calls } = makeClient(() => ({
-      json: { recapPath: "/lib/ep1.recap.m4a", words: ["散歩"], durationMs: 12_000 },
+      json: {
+        recapPath: "/lib/ep1.recap.m4a",
+        words: ["散歩"],
+        durationMs: 12_000,
+      },
     }));
     const out = await client.buildRecap("ep1");
     expect(calls[0].url).toBe("http://default.local/v2/episodes/ep1/recap");
     expect(calls[0].init?.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({});
-    expect(out).toEqual({ recapPath: "/lib/ep1.recap.m4a", words: ["散歩"], durationMs: 12_000 });
+    expect(out).toEqual({
+      recapPath: "/lib/ep1.recap.m4a",
+      words: ["散歩"],
+      durationMs: 12_000,
+    });
   });
 
   it("passes limit/repeat through and escapes the episode id", async () => {
@@ -324,11 +371,17 @@ describe("buildRecap", () => {
     }));
     await client.buildRecap("a b", { limit: 5, repeat: 2 });
     expect(calls[0].url).toBe("http://default.local/v2/episodes/a%20b/recap");
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ limit: 5, repeat: 2 });
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      limit: 5,
+      repeat: 2,
+    });
   });
 
   it("surfaces the daemon's 400 (no recap-worthy words) as ApiError", async () => {
-    const { client } = makeClient(() => ({ status: 400, json: { error: "empty" } }));
+    const { client } = makeClient(() => ({
+      status: 400,
+      json: { error: "empty" },
+    }));
     const err = await client.buildRecap("ep1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(400);
@@ -338,7 +391,14 @@ describe("buildRecap", () => {
 describe("typed endpoint helpers", () => {
   it("hit the documented paths", async () => {
     const { client, calls } = makeClient(() => ({
-      json: { episodes: [], flagged: [], lemmas: [], ok: true, new: [], wordBox: [] },
+      json: {
+        episodes: [],
+        flagged: [],
+        lemmas: [],
+        ok: true,
+        new: [],
+        wordBox: [],
+      },
     }));
     await client.getEpisodes();
     await client.getSidecar("ep1");
@@ -369,7 +429,10 @@ describe("typed endpoint helpers", () => {
 describe("storage prefixes", () => {
   it("two clients with distinct prefixes never clobber each other (cloud JWT vs daemon LAN token)", () => {
     const storage = new MemoryStorage();
-    const cloud = new ApiClient({ storage, defaultOrigin: "http://origin.local" });
+    const cloud = new ApiClient({
+      storage,
+      defaultOrigin: "http://origin.local",
+    });
     const daemon = new ApiClient({
       storage,
       defaultOrigin: "http://origin.local",
@@ -401,9 +464,16 @@ describe("granular request errors", () => {
   it("throws ApiError(0) with the URL when the host is unreachable", async () => {
     const storage = new MemoryStorage();
     storage.setItem(BASE_URL_KEY, "https://cloud.example");
-    const boom = (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
-    const client = new ApiClient({ fetchFn: boom, storage, defaultOrigin: "http://default.local" });
-    const err = (await client.getJson("/v2/words/ja/report").catch((e) => e)) as ApiError;
+    const boom = (() =>
+      Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
+    const client = new ApiClient({
+      fetchFn: boom,
+      storage,
+      defaultOrigin: "http://default.local",
+    });
+    const err = (await client
+      .getJson("/v2/words/ja/report")
+      .catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(0);
     expect(err.unreachable).toBe(true);
@@ -413,7 +483,9 @@ describe("granular request errors", () => {
   it("throws ApiError(status) with the URL on an HTTP error", async () => {
     const { client, storage } = makeClient(() => ({ status: 404 }));
     storage.setItem(BASE_URL_KEY, "https://cloud.example");
-    const err = (await client.getJson("/v2/episodes").catch((e) => e)) as ApiError;
+    const err = (await client
+      .getJson("/v2/episodes")
+      .catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(404);
     expect(err.url).toBe("https://cloud.example/v2/episodes");
@@ -422,14 +494,16 @@ describe("granular request errors", () => {
 
 describe("describeError", () => {
   it("names the backend host and the failure kind", () => {
-    expect(describeError(new ApiError(0, "x", "http://localhost:4670/v2/episodes"))).toMatch(
-      /Couldn't reach.*localhost:4670/,
-    );
-    expect(describeError(new ApiError(404, "x", "https://api.run.app/v2/episodes"))).toMatch(
-      /Not found.*api\.run\.app/,
-    );
+    expect(
+      describeError(new ApiError(0, "x", "http://localhost:4670/v2/episodes")),
+    ).toMatch(/Couldn't reach.*localhost:4670/);
+    expect(
+      describeError(new ApiError(404, "x", "https://api.run.app/v2/episodes")),
+    ).toMatch(/Not found.*api\.run\.app/);
     expect(describeError(new ApiError(401, "x"))).toMatch(/Not authorized/);
-    expect(describeError(new ApiError(503, "x", "https://api.run.app/x"))).toMatch(/Server error 503/);
+    expect(
+      describeError(new ApiError(503, "x", "https://api.run.app/x")),
+    ).toMatch(/Server error 503/);
   });
 
   it("passes through non-ApiError values", () => {
@@ -465,7 +539,9 @@ describe("describeError on an explained 5xx", () => {
       status: 502,
       json: { error: "every provider failed: groq (gone): http 404" },
     }));
-    await expect(client.aiChat({ messages: [{ role: "user", content: "hi" }] })).rejects.toMatchObject({
+    await expect(
+      client.aiChat({ messages: [{ role: "user", content: "hi" }] }),
+    ).rejects.toMatchObject({
       status: 502,
       detail: "every provider failed: groq (gone): http 404",
     });

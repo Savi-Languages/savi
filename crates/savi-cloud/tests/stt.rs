@@ -38,7 +38,10 @@ fn app(stt: Option<Arc<SttState>>) -> axum::Router {
 
 fn configured(fake: Arc<FakeStt>) -> Option<Arc<SttState>> {
     Some(SttState::from_parts(
-        vec![SttProvider::new("groq", "whisper-large-v3-turbo"), SttProvider::new("openai", "gpt-4o-mini-transcribe")],
+        vec![
+            SttProvider::new("groq", "whisper-large-v3-turbo"),
+            SttProvider::new("openai", "gpt-4o-mini-transcribe"),
+        ],
         fake,
     ))
 }
@@ -53,7 +56,10 @@ fn post(uri: &str, bytes: Vec<u8>) -> Request<Body> {
         .unwrap()
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -67,7 +73,8 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
 
 #[tokio::test]
 async fn unconfigured_deployment_answers_501() {
-    let (status, _) = send(&app(None), post("/v2/ai/transcribe", b"audio".to_vec())).await;
+    let (status, _) =
+        send(&app(None), post("/v2/ai/transcribe", b"audio".to_vec())).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -89,8 +96,14 @@ async fn transcription_requires_auth() {
 
 #[tokio::test]
 async fn returns_the_transcript_and_who_produced_it() {
-    let fake = Arc::new(FakeStt::new().with("groq", Ok("  Quiero facturar esta maleta.  ")));
-    let (status, body) = send(&app(configured(fake)), post("/v2/ai/transcribe", b"audio".to_vec())).await;
+    let fake = Arc::new(
+        FakeStt::new().with("groq", Ok("  Quiero facturar esta maleta.  ")),
+    );
+    let (status, body) = send(
+        &app(configured(fake)),
+        post("/v2/ai/transcribe", b"audio".to_vec()),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["text"], "Quiero facturar esta maleta.");
     assert_eq!(body["provider"], "groq");
@@ -99,41 +112,77 @@ async fn returns_the_transcript_and_who_produced_it() {
 #[tokio::test]
 async fn an_empty_body_is_400_not_a_provider_call() {
     let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
-    let (status, _) = send(&app(configured(fake.clone())), post("/v2/ai/transcribe", Vec::new())).await;
+    let (status, _) = send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe", Vec::new()),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(fake.calls().is_empty(), "nothing should have been sent upstream");
+    assert!(
+        fake.calls().is_empty(),
+        "nothing should have been sent upstream"
+    );
 }
 
 #[tokio::test]
 async fn an_oversized_clip_is_413_before_it_reaches_a_provider() {
     let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
     let big = vec![0u8; savi_cloud::stt::MAX_AUDIO_BYTES + 1];
-    let (status, _) = send(&app(configured(fake.clone())), post("/v2/ai/transcribe", big)).await;
+    let (status, _) = send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe", big),
+    )
+    .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert!(fake.calls().is_empty());
 }
 
 #[tokio::test]
 async fn falls_through_to_the_next_provider() {
-    let fake = Arc::new(FakeStt::new().with("groq", Err(503)).with("openai", Ok("hola")));
-    let (status, body) = send(&app(configured(fake.clone())), post("/v2/ai/transcribe", b"a".to_vec())).await;
+    let fake = Arc::new(
+        FakeStt::new()
+            .with("groq", Err(503))
+            .with("openai", Ok("hola")),
+    );
+    let (status, body) = send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe", b"a".to_vec()),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["provider"], "openai");
-    assert_eq!(fake.calls(), vec!["groq", "groq", "openai"], "503 earns one retry");
+    assert_eq!(
+        fake.calls(),
+        vec!["groq", "groq", "openai"],
+        "503 earns one retry"
+    );
 }
 
 #[tokio::test]
 async fn every_provider_failing_is_502() {
-    let fake = Arc::new(FakeStt::new().with("groq", Err(403)).with("openai", Err(403)));
-    let (status, _) = send(&app(configured(fake)), post("/v2/ai/transcribe", b"a".to_vec())).await;
+    let fake = Arc::new(
+        FakeStt::new()
+            .with("groq", Err(403))
+            .with("openai", Err(403)),
+    );
+    let (status, _) = send(
+        &app(configured(fake)),
+        post("/v2/ai/transcribe", b"a".to_vec()),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
 async fn passes_the_spoken_language_as_a_base_subtag() {
     let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
-    send(&app(configured(fake.clone())), post("/v2/ai/transcribe?lang=es-AR", b"a".to_vec())).await;
-    // The handler forwards what it was given; the transport trims it to ISO-639-1.
+    send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe?lang=es-AR", b"a".to_vec()),
+    )
+    .await;
+    // The handler forwards what it was given; the transport trims it to
+    // ISO-639-1.
     assert_eq!(fake.langs(), vec![Some("es-AR".to_string())]);
 }
 
@@ -142,7 +191,11 @@ async fn silence_transcribes_to_nothing_rather_than_failing() {
     // A clip with no speech in it is a real outcome. 502-ing would be a lie,
     // and the composer should simply stay empty.
     let fake = Arc::new(FakeStt::new().with("groq", Ok("")));
-    let (status, body) = send(&app(configured(fake)), post("/v2/ai/transcribe", b"a".to_vec())).await;
+    let (status, body) = send(
+        &app(configured(fake)),
+        post("/v2/ai/transcribe", b"a".to_vec()),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["text"], "");
 }
@@ -168,7 +221,9 @@ fn the_stt_module_cannot_persist_audio() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    for forbidden in ["use crate::store", "std::fs", "File::create", "tokio::fs"] {
+    for forbidden in
+        ["use crate::store", "std::fs", "File::create", "tokio::fs"]
+    {
         assert!(
             !code.contains(forbidden),
             "stt.rs references `{forbidden}` — audio must never be written anywhere"
@@ -182,7 +237,10 @@ fn the_stt_module_never_logs_a_transcript() {
     let src = include_str!("../src/stt.rs");
     for line in src.lines() {
         let l = line.trim();
-        if !(l.starts_with("savi_notice!") || l.starts_with("savi_warn!") || l.starts_with("savi_info!")) {
+        if !(l.starts_with("savi_notice!")
+            || l.starts_with("savi_warn!")
+            || l.starts_with("savi_info!"))
+        {
             continue;
         }
         for leak in ["text", "transcript", "t.text", ".text}"] {

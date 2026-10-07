@@ -180,8 +180,15 @@ export class DriveClient {
   }
 
   /** One Drive request with a single auto-remint-on-401 retry. */
-  private async driveFetch(url: string, init: RequestInit, retryOn401 = true): Promise<Response> {
-    const headers = { ...(init.headers as Record<string, string>), ...(await this.authHeader()) };
+  private async driveFetch(
+    url: string,
+    init: RequestInit,
+    retryOn401 = true,
+  ): Promise<Response> {
+    const headers = {
+      ...(init.headers as Record<string, string>),
+      ...(await this.authHeader()),
+    };
     const res = await this.fetchFn(url, { ...init, headers });
     if (res.status === 401 && retryOn401) {
       this.cached = null; // force a re-mint, then retry once
@@ -192,7 +199,8 @@ export class DriveClient {
 
   private async json<T>(url: string, init: RequestInit): Promise<T> {
     const res = await this.driveFetch(url, init);
-    if (!res.ok) throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
+    if (!res.ok)
+      throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
     return (await res.json()) as T;
   }
 
@@ -212,19 +220,31 @@ export class DriveClient {
     return parent;
   }
 
-  private async findOrCreateFolder(name: string, parentId: string): Promise<string> {
+  private async findOrCreateFolder(
+    name: string,
+    parentId: string,
+  ): Promise<string> {
     const q =
       `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
     const url = `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`;
-    const found = await this.json<{ files: { id: string }[] }>(url, { method: "GET" });
+    const found = await this.json<{ files: { id: string }[] }>(url, {
+      method: "GET",
+    });
     if (found.files.length > 0) return found.files[0].id;
 
-    const created = await this.json<{ id: string }>(`${DRIVE_API}/files?fields=id`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parentId] }),
-    });
+    const created = await this.json<{ id: string }>(
+      `${DRIVE_API}/files?fields=id`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name,
+          mimeType: FOLDER_MIME,
+          parents: [parentId],
+        }),
+      },
+    );
     return created.id;
   }
 
@@ -233,7 +253,9 @@ export class DriveClient {
   /** Every Savi file in the user's Drive, in ONE flat query (no folder walk).
    *  Pages through all results. */
   async listSaviFiles(): Promise<DriveFile[]> {
-    return this.listWhere(`appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`);
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`,
+    );
   }
 
   /** One episode's files — everything sharing its durable identity. What a
@@ -249,31 +271,49 @@ export class DriveClient {
 
   /** One file's metadata by id (the same fields a listing returns, plus
    *  whether it is trashed). */
-  async getFileMeta(fileId: string): Promise<DriveFile & { trashed?: boolean }> {
-    const fields = "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
-    const file = await this.json<DriveFile & { trashed?: boolean; size?: number | string }>(
+  async getFileMeta(
+    fileId: string,
+  ): Promise<DriveFile & { trashed?: boolean }> {
+    const fields =
+      "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
+    const file = await this.json<
+      DriveFile & { trashed?: boolean; size?: number | string }
+    >(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(fields)}`,
       { method: "GET" },
     );
-    return { ...file, size: file.size !== undefined ? Number(file.size) : undefined };
+    return {
+      ...file,
+      size: file.size !== undefined ? Number(file.size) : undefined,
+    };
   }
 
   private async listWhere(q: string): Promise<DriveFile[]> {
-    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
+    const fields =
+      "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
-      // 1000 is the most files.list returns per page. Each episode is several files
-      // (audio, sidecar, subtitles, recap), and every page is one more sequential
-      // round trip before the library — and a restored show/episode URL — resolves.
-      const params = new URLSearchParams({ q, fields, pageSize: "1000", spaces: "drive" });
+      // 1000 is the most files.list returns per page. Each episode is several
+      // files (audio, sidecar, subtitles, recap), and every page is one more
+      // sequential round trip before the library — and a restored show/episode
+      // URL — resolves.
+      const params = new URLSearchParams({
+        q,
+        fields,
+        pageSize: "1000",
+        spaces: "drive",
+      });
       if (pageToken) params.set("pageToken", pageToken);
-      const page = await this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
-        `${DRIVE_API}/files?${params.toString()}`,
-        { method: "GET" },
-      );
+      const page = await this.json<{
+        files?: DriveFile[];
+        nextPageToken?: string;
+      }>(`${DRIVE_API}/files?${params.toString()}`, { method: "GET" });
       for (const f of page.files ?? []) {
-        files.push({ ...f, size: f.size !== undefined ? Number(f.size) : undefined });
+        files.push({
+          ...f,
+          size: f.size !== undefined ? Number(f.size) : undefined,
+        });
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
@@ -299,7 +339,9 @@ export class DriveClient {
     );
     return files.map((file) => ({
       ...file,
-      parentName: file.parents?.[0] ? parentNames.get(file.parents[0]) : undefined,
+      parentName: file.parents?.[0]
+        ? parentNames.get(file.parents[0])
+        : undefined,
     }));
   }
 
@@ -310,7 +352,12 @@ export class DriveClient {
   async resumableCreate(
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties; description?: string },
+    metadata: {
+      name: string;
+      parents: string[];
+      appProperties: SaviAppProperties;
+      description?: string;
+    },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -335,15 +382,24 @@ export class DriveClient {
     return this.uploadBytes(session, body, mimeType);
   }
 
-  private async startResumable(url: string, method: string, metadata: unknown): Promise<string> {
+  private async startResumable(
+    url: string,
+    method: string,
+    metadata: unknown,
+  ): Promise<string> {
     const res = await this.driveFetch(url, {
       method,
       headers: { "content-type": "application/json; charset=UTF-8" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw await DriveError.fromResponse(res, "Drive resumable init");
+    if (!res.ok)
+      throw await DriveError.fromResponse(res, "Drive resumable init");
     const location = res.headers.get("location");
-    if (!location) throw new DriveError(res.status, "Drive resumable init returned no session URL");
+    if (!location)
+      throw new DriveError(
+        res.status,
+        "Drive resumable init returned no session URL",
+      );
     return location;
   }
 
@@ -360,17 +416,27 @@ export class DriveClient {
     });
     if (!res.ok) throw await DriveError.fromResponse(res, "Drive upload");
     const meta = (await res.json()) as DriveFile;
-    return { ...meta, size: meta.size !== undefined ? Number(meta.size) : undefined };
+    return {
+      ...meta,
+      size: meta.size !== undefined ? Number(meta.size) : undefined,
+    };
   }
 
   // ── Playback + housekeeping ────────────────────────────────────────────────
 
   /** Range-aware media fetch for streaming playback. Returns the raw Response
    *  (200 or 206) so the caller (service worker) can pass it through. */
-  async getMedia(fileId: string, range?: string | null, signal?: AbortSignal): Promise<Response> {
+  async getMedia(
+    fileId: string,
+    range?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const init: RequestInit = { method: "GET", signal };
     if (range) init.headers = { range };
-    return this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, init);
+    return this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
+      init,
+    );
   }
 
   /** Move a file to the trash (best-effort duplicate cleanup). */
@@ -381,20 +447,27 @@ export class DriveClient {
     fileId: string,
     metadata: { appProperties?: SaviAppProperties; description?: string },
   ): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(metadata),
-    });
-    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(metadata),
+      },
+    );
+    if (!res.ok)
+      throw new DriveError(res.status, `Drive metadata update ${res.status}`);
   }
 
   async trashFile(fileId: string): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ trashed: true }),
-    });
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      },
+    );
     if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
   }
 
@@ -406,7 +479,8 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok)
+      throw new DriveError(res.status, `Drive folder check ${res.status}`);
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

@@ -34,7 +34,10 @@ pub struct Answer {
     pub feedback: String,
     pub alternatives: Vec<String>,
 }
-pub fn validate(answer: &Answer, request: &Request) -> Result<(), &'static str> {
+pub fn validate(
+    answer: &Answer,
+    request: &Request,
+) -> Result<(), &'static str> {
     if answer.source_ids.len() > 8
         || answer
             .source_ids
@@ -92,8 +95,9 @@ pub async fn coach(
         .and_then(|r| r.strip_suffix("```"))
         .unwrap_or(raw)
         .trim();
-    let answer: Answer = serde_json::from_str(raw)
-        .map_err(|_| ApiError::bad_gateway("AI returned an invalid scene response"))?;
+    let answer: Answer = serde_json::from_str(raw).map_err(|_| {
+        ApiError::bad_gateway("AI returned an invalid scene response")
+    })?;
     validate(&answer, &b).map_err(ApiError::bad_gateway)?;
     Ok(Json(
         serde_json::json!({"answer":answer,"model":result.model}),

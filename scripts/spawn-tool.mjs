@@ -56,7 +56,10 @@ export function needsShell(program, platform = process.platform) {
  * cmd.exe reports it as ordinary output and exit 1, not as ENOENT. A real
  * `.exe` is preferred over a shim precisely because it needs no shell at all.
  */
-export function resolveTool(command, { platform = process.platform, env = process.env } = {}) {
+export function resolveTool(
+  command,
+  { platform = process.platform, env = process.env } = {},
+) {
   if (platform !== "win32" || /[.\\/]/.test(command)) return command;
   const entries = (
     Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
@@ -65,7 +68,10 @@ export function resolveTool(command, { platform = process.platform, env = proces
     .filter(Boolean);
   for (const extension of [".exe", ".cmd", ".bat"]) {
     for (const entry of entries) {
-      const candidate = join(entry.replace(/^"|"$/g, ""), `${command}${extension}`);
+      const candidate = join(
+        entry.replace(/^"|"$/g, ""),
+        `${command}${extension}`,
+      );
       if (existsSync(candidate)) return candidate;
     }
   }

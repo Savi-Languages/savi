@@ -19,7 +19,9 @@ it("renders every named icon as one aria-hidden SVG on the 24-grid", () => {
 });
 
 it("sizes and classes from props", () => {
-  const { container } = render(<Icon name="check" size={14} className="text-accent" />);
+  const { container } = render(
+    <Icon name="check" size={14} className="text-accent" />,
+  );
   const svg = container.querySelector("svg")!;
   expect(svg.getAttribute("width")).toBe("14");
   expect(svg.getAttribute("height")).toBe("14");
@@ -36,11 +38,14 @@ const EMOJI_PRONE =
 
 // Every UI source under src/, minus tests, as raw text (Vite's glob — the
 // package has no Node types, and this stays inside vite/client).
-const SOURCES = import.meta.glob<string>(["../**/*.ts", "../**/*.tsx", "!../**/*.test.*", "!../**/*.spec.*"], {
-  query: "?raw",
-  import: "default",
-  eager: true,
-});
+const SOURCES = import.meta.glob<string>(
+  ["../**/*.ts", "../**/*.tsx", "!../**/*.test.*", "!../**/*.spec.*"],
+  {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  },
+);
 
 it("no UI source renders an emoji-prone glyph", () => {
   const offenders: string[] = [];
@@ -48,10 +53,14 @@ it("no UI source renders an emoji-prone glyph", () => {
   for (const [file, source] of Object.entries(SOURCES)) {
     // Comments may describe glyphs; rendered text may not carry them. Block
     // comments are blanked line-for-line so the reported line numbers hold.
-    const code = source.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, (c) =>
+      c.replace(/[^\n]/g, " "),
+    );
     code.split("\n").forEach((line, i) => {
       if (EMOJI_PRONE.test(line.replace(/\/\/.*$/, ""))) {
-        offenders.push(`${file.replace("../", "")}:${i + 1}: ${source.split("\n")[i].trim()}`);
+        offenders.push(
+          `${file.replace("../", "")}:${i + 1}: ${source.split("\n")[i].trim()}`,
+        );
       }
     });
   }

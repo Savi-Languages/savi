@@ -51,7 +51,9 @@ const MIN_AUTO_CUE_MS: i64 = 50;
 /// How much to trust a caption track's text and timings. Serialized into the
 /// sidecar so every downstream consumer (synthesis, ear-time counting) can see
 /// what kind of text it is reasoning about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CaptionTrust {
     /// Author-uploaded captions: exact text, line-level timings.
@@ -108,7 +110,9 @@ pub struct YoutubeFetch {
 pub enum YoutubeError {
     #[error("not a YouTube video URL or id: {0:?}")]
     NotAYoutubeUrl(String),
-    #[error("yt-dlp not found on PATH. Install it (e.g. `brew install yt-dlp`)")]
+    #[error(
+        "yt-dlp not found on PATH. Install it (e.g. `brew install yt-dlp`)"
+    )]
     YtDlpNotFound,
     #[error("failed to launch yt-dlp: {0}")]
     Spawn(#[source] std::io::Error),
@@ -120,7 +124,11 @@ pub enum YoutubeError {
         "no {lang} captions on this video (human: [{manual}], auto: [{auto}]). \
          Transcribe it with the ASR path instead"
     )]
-    NoTrack { lang: String, manual: String, auto: String },
+    NoTrack {
+        lang: String,
+        manual: String,
+        auto: String,
+    },
     #[error(
         "only auto-generated {lang} captions exist. Pass allowAutoCaptions to accept them \
          (no punctuation, unreliable segmentation, and often word-level timings)"
@@ -184,14 +192,19 @@ pub fn extract_video_id(input: &str) -> Result<String, YoutubeError> {
     let candidate = match host {
         // youtu.be/<id>
         "youtu.be" => path.split('/').next().unwrap_or(""),
-        "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com" => {
+        "youtube.com"
+        | "m.youtube.com"
+        | "music.youtube.com"
+        | "youtube-nocookie.com" => {
             let mut segments = path.split('/');
             match segments.next().unwrap_or("") {
                 // /watch?v=<id> — `v` is the only param we read; a `list=`
                 // alongside it is ignored and `--no-playlist` enforces that.
                 "watch" => query_param(query, "v").unwrap_or(""),
                 // /shorts/<id>, /embed/<id>, /live/<id>, /v/<id>
-                "shorts" | "embed" | "live" | "v" => segments.next().unwrap_or(""),
+                "shorts" | "embed" | "live" | "v" => {
+                    segments.next().unwrap_or("")
+                }
                 _ => "",
             }
         }
@@ -207,11 +220,17 @@ pub fn extract_video_id(input: &str) -> Result<String, YoutubeError> {
 
 /// YouTube video ids are exactly 11 chars of `[A-Za-z0-9_-]`.
 fn is_video_id(s: &str) -> bool {
-    s.len() == 11 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    s.len() == 11
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+    query.split('&').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    })
 }
 
 /// The only URL form we ever hand to `yt-dlp`.
@@ -245,7 +264,10 @@ pub fn choose_track(
     let want_base = base_lang(want);
 
     if let Some(tag) = best_tag(&meta.manual_langs, &want_base) {
-        return Ok(TrackChoice { lang_tag: tag, trust: CaptionTrust::Human });
+        return Ok(TrackChoice {
+            lang_tag: tag,
+            trust: CaptionTrust::Human,
+        });
     }
 
     let Some(tag) = best_tag(&meta.auto_langs, &want_base) else {
@@ -274,13 +296,17 @@ pub fn choose_track(
     if !allow_auto {
         return Err(YoutubeError::AutoNotAllowed { lang: want_base });
     }
-    Ok(TrackChoice { lang_tag: tag, trust: CaptionTrust::Auto })
+    Ok(TrackChoice {
+        lang_tag: tag,
+        trust: CaptionTrust::Auto,
+    })
 }
 
 /// Best tag in `tags` whose base subtag is `want_base`: exact match first,
 /// then the shortest (then lexicographically first, for determinism).
 fn best_tag(tags: &[String], want_base: &str) -> Option<String> {
-    let mut matches: Vec<&String> = tags.iter().filter(|t| base_lang(t) == want_base).collect();
+    let mut matches: Vec<&String> =
+        tags.iter().filter(|t| base_lang(t) == want_base).collect();
     matches.sort_by_key(|t| (t.len(), (*t).clone()));
     matches
         .iter()
@@ -292,7 +318,11 @@ fn best_tag(tags: &[String], want_base: &str) -> Option<String> {
 /// `ja-JP` → `ja`. Mirrors the daemon's own `normalize_lang`; duplicated
 /// rather than shared because that one is private to `lib.rs`.
 fn base_lang(tag: &str) -> String {
-    tag.split(['-', '_']).next().unwrap_or(tag).trim().to_ascii_lowercase()
+    tag.split(['-', '_'])
+        .next()
+        .unwrap_or(tag)
+        .trim()
+        .to_ascii_lowercase()
 }
 
 // ── Auto-caption rolling-window collapse ─────────────────────────────────
@@ -337,7 +367,11 @@ pub fn collapse_rolling_captions(lines: &[SubtitleLine]) -> Vec<SubtitleLine> {
             continue;
         }
         let Some(last) = kept.last_mut() else {
-            kept.push(SubtitleLine { index: 0, text: text.to_string(), ..*line });
+            kept.push(SubtitleLine {
+                index: 0,
+                text: text.to_string(),
+                ..*line
+            });
             window = text.to_string();
             continue;
         };
@@ -347,7 +381,11 @@ pub fn collapse_rolling_captions(lines: &[SubtitleLine]) -> Vec<SubtitleLine> {
             continue;
         }
         if let Some(suffix) = word_suffix_after(&window, text) {
-            kept.push(SubtitleLine { index: 0, text: suffix, ..*line });
+            kept.push(SubtitleLine {
+                index: 0,
+                text: suffix,
+                ..*line
+            });
             window = text.to_string();
             continue;
         }
@@ -356,7 +394,11 @@ pub fn collapse_rolling_captions(lines: &[SubtitleLine]) -> Vec<SubtitleLine> {
             last.end_ms = last.end_ms.max(line.end_ms);
             continue;
         }
-        kept.push(SubtitleLine { index: 0, text: text.to_string(), ..*line });
+        kept.push(SubtitleLine {
+            index: 0,
+            text: text.to_string(),
+            ..*line
+        });
         window = text.to_string();
     }
 
@@ -377,10 +419,15 @@ fn word_suffix_after(prefix: &str, whole: &str) -> Option<String> {
     if rest.is_empty() {
         return None;
     }
-    let boundary_ok = prefix.chars().next_back().is_none_or(|c| !c.is_alphanumeric())
+    let boundary_ok = prefix
+        .chars()
+        .next_back()
+        .is_none_or(|c| !c.is_alphanumeric())
         || rest.starts_with(char::is_whitespace)
         || !rest.starts_with(|c: char| c.is_ascii_alphanumeric());
-    boundary_ok.then(|| rest.trim().to_string()).filter(|s| !s.is_empty())
+    boundary_ok
+        .then(|| rest.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// Serialize cues back out as SRT.
@@ -407,7 +454,12 @@ pub fn write_srt(lines: &[SubtitleLine]) -> String {
 /// `3_661_005` → `"01:01:01,005"`.
 fn srt_timestamp(ms: i64) -> String {
     let ms = ms.max(0);
-    let (h, m, s, milli) = (ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000);
+    let (h, m, s, milli) = (
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1000) % 60,
+        ms % 1000,
+    );
     format!("{h:02}:{m:02}:{s:02},{milli:03}")
 }
 
@@ -433,7 +485,10 @@ pub fn parse_metadata(json: &str) -> Result<VideoMeta, YoutubeError> {
 
     Ok(VideoMeta {
         id,
-        title: doc.get("title").and_then(|v| v.as_str()).map(str::to_string),
+        title: doc
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         duration_ms,
         language: doc
             .get("language")
@@ -460,8 +515,14 @@ fn track_langs(doc: &serde_json::Value, key: &str) -> Vec<String> {
 /// `yt-dlp -J --skip-download` for one video.
 pub fn probe(video_id: &str) -> Result<VideoMeta, YoutubeError> {
     let mut cmd = crate::proc::tool("yt-dlp");
-    cmd.args(["-J", "--skip-download", "--no-playlist", "--no-warnings", "--"])
-        .arg(canonical_url(video_id));
+    cmd.args([
+        "-J",
+        "--skip-download",
+        "--no-playlist",
+        "--no-warnings",
+        "--",
+    ])
+    .arg(canonical_url(video_id));
     let stdout = run(cmd)?;
     parse_metadata(&stdout)
 }
@@ -481,19 +542,29 @@ pub fn download(
     // refused track must leave nothing behind.
     let sub_flag = sub_flag_for(track)?;
 
-    std::fs::create_dir_all(dir)
-        .map_err(|e| YoutubeError::Io { path: dir.to_path_buf(), source: e })?;
+    std::fs::create_dir_all(dir).map_err(|e| YoutubeError::Io {
+        path: dir.to_path_buf(),
+        source: e,
+    })?;
 
     let mut cmd = base_download_command(sub_flag, &track.lang_tag, dir);
     cmd.args(["-f", "bestaudio/best", "-x", "--audio-format", "m4a"]);
     finish_download(cmd, video_id)?;
 
-    let audio = find_output(dir, video_id, &["m4a"])
-        .ok_or(YoutubeError::MissingOutput { what: "audio", dir: dir.to_path_buf() })?;
+    let audio = find_output(dir, video_id, &["m4a"]).ok_or(
+        YoutubeError::MissingOutput {
+            what: "audio",
+            dir: dir.to_path_buf(),
+        },
+    )?;
     // yt-dlp names subtitles `<id>.<lang>.vtt` and may normalize the tag, so
     // match on extension rather than reconstructing the name.
-    let subtitle = find_output(dir, video_id, &["vtt", "srt"])
-        .ok_or(YoutubeError::MissingOutput { what: "subtitle", dir: dir.to_path_buf() })?;
+    let subtitle = find_output(dir, video_id, &["vtt", "srt"]).ok_or(
+        YoutubeError::MissingOutput {
+            what: "subtitle",
+            dir: dir.to_path_buf(),
+        },
+    )?;
     Ok((audio, subtitle))
 }
 
@@ -508,15 +579,21 @@ pub fn download_subtitles_only(
     dir: &Path,
 ) -> Result<PathBuf, YoutubeError> {
     let sub_flag = sub_flag_for(track)?;
-    std::fs::create_dir_all(dir)
-        .map_err(|e| YoutubeError::Io { path: dir.to_path_buf(), source: e })?;
+    std::fs::create_dir_all(dir).map_err(|e| YoutubeError::Io {
+        path: dir.to_path_buf(),
+        source: e,
+    })?;
 
     let mut cmd = base_download_command(sub_flag, &track.lang_tag, dir);
     cmd.arg("--skip-download");
     finish_download(cmd, video_id)?;
 
-    find_output(dir, video_id, &["vtt", "srt"])
-        .ok_or(YoutubeError::MissingOutput { what: "subtitle", dir: dir.to_path_buf() })
+    find_output(dir, video_id, &["vtt", "srt"]).ok_or(
+        YoutubeError::MissingOutput {
+            what: "subtitle",
+            dir: dir.to_path_buf(),
+        },
+    )
 }
 
 /// The `--write-subs` / `--write-auto-subs` flag for a tier. Asking for exactly
@@ -535,10 +612,20 @@ fn sub_flag_for(track: &TrackChoice) -> Result<&'static str, YoutubeError> {
 
 /// Flags common to every download: one video, one caption track, output named
 /// by video id under `dir`.
-fn base_download_command(sub_flag: &str, lang_tag: &str, dir: &Path) -> Command {
+fn base_download_command(
+    sub_flag: &str,
+    lang_tag: &str,
+    dir: &Path,
+) -> Command {
     let mut cmd = crate::proc::tool("yt-dlp");
     cmd.args(["--no-playlist", "--no-warnings", "--no-progress"])
-        .args([sub_flag, "--sub-format", "vtt/best", "--sub-langs", lang_tag])
+        .args([
+            sub_flag,
+            "--sub-format",
+            "vtt/best",
+            "--sub-langs",
+            lang_tag,
+        ])
         .arg("-o")
         .arg(dir.join("%(id)s.%(ext)s"));
     cmd
@@ -546,7 +633,10 @@ fn base_download_command(sub_flag: &str, lang_tag: &str, dir: &Path) -> Command 
 
 /// Append the URL terminator + canonical URL and run. Kept separate so the URL
 /// is always last and always built from the validated id.
-fn finish_download(mut cmd: Command, video_id: &str) -> Result<(), YoutubeError> {
+fn finish_download(
+    mut cmd: Command,
+    video_id: &str,
+) -> Result<(), YoutubeError> {
     cmd.arg("--").arg(canonical_url(video_id));
     run(cmd).map(|_| ())
 }
@@ -558,10 +648,12 @@ fn find_output(dir: &Path, video_id: &str, exts: &[&str]) -> Option<PathBuf> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name().and_then(OsStr::to_str).is_some_and(|n| n.starts_with(video_id))
-                && p.extension()
-                    .and_then(OsStr::to_str)
-                    .is_some_and(|e| exts.iter().any(|w| w.eq_ignore_ascii_case(e)))
+            p.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|n| n.starts_with(video_id))
+                && p.extension().and_then(OsStr::to_str).is_some_and(|e| {
+                    exts.iter().any(|w| w.eq_ignore_ascii_case(e))
+                })
         })
         .collect();
     hits.sort();
@@ -586,16 +678,25 @@ pub fn normalize_subtitles(
         return Ok((subtitle_path.to_path_buf(), 0));
     }
 
-    let raw = std::fs::read(subtitle_path)
-        .map_err(|e| YoutubeError::Io { path: subtitle_path.to_path_buf(), source: e })?;
-    let parsed = crate::condense::parse_subtitles(&String::from_utf8_lossy(&raw))
-        .map_err(|e| YoutubeError::Metadata(format!("subtitle parse: {e}")))?;
+    let raw = std::fs::read(subtitle_path).map_err(|e| YoutubeError::Io {
+        path: subtitle_path.to_path_buf(),
+        source: e,
+    })?;
+    let parsed =
+        crate::condense::parse_subtitles(&String::from_utf8_lossy(&raw))
+            .map_err(|e| {
+                YoutubeError::Metadata(format!("subtitle parse: {e}"))
+            })?;
     let collapsed = collapse_rolling_captions(&parsed);
     let removed = parsed.len().saturating_sub(collapsed.len());
 
     let out = subtitle_path.with_extension("collapsed.srt");
-    std::fs::write(&out, write_srt(&collapsed))
-        .map_err(|e| YoutubeError::Io { path: out.clone(), source: e })?;
+    std::fs::write(&out, write_srt(&collapsed)).map_err(|e| {
+        YoutubeError::Io {
+            path: out.clone(),
+            source: e,
+        }
+    })?;
     Ok((out, removed))
 }
 
@@ -610,7 +711,12 @@ pub fn fetch(
     let meta = probe(video_id)?;
     let track = choose_track(&meta, want_lang, allow_auto)?;
     let (audio_path, subtitle_path) = download(video_id, &track, dir)?;
-    Ok(YoutubeFetch { audio_path, subtitle_path, meta, track })
+    Ok(YoutubeFetch {
+        audio_path,
+        subtitle_path,
+        meta,
+        track,
+    })
 }
 
 fn run(mut cmd: Command) -> Result<String, YoutubeError> {
@@ -667,7 +773,11 @@ mod tests {
             "dQw4w9WgXcQ",
             "  https://www.youtube.com/watch?v=dQw4w9WgXcQ  ",
         ] {
-            assert_eq!(extract_video_id(input).unwrap(), "dQw4w9WgXcQ", "input: {input}");
+            assert_eq!(
+                extract_video_id(input).unwrap(),
+                "dQw4w9WgXcQ",
+                "input: {input}"
+            );
         }
     }
 
@@ -701,14 +811,17 @@ mod tests {
             "https://www.youtube.com/playlist?list=PLabc",
             "https://www.youtube.com/@channel",
             "https://youtu.be/",
-            "dQw4w9WgXc",           // 10 chars
-            "dQw4w9WgXcQ!",         // invalid char
+            "dQw4w9WgXc",   // 10 chars
+            "dQw4w9WgXcQ!", // invalid char
             "--write-subs",
             "file:///etc/passwd",
             "https://evil.com/?x=https://www.youtube.com/watch?v=dQw4w9WgXcQ",
         ] {
             assert!(
-                matches!(extract_video_id(input), Err(YoutubeError::NotAYoutubeUrl(_))),
+                matches!(
+                    extract_video_id(input),
+                    Err(YoutubeError::NotAYoutubeUrl(_))
+                ),
                 "should reject: {input:?}"
             );
         }
@@ -718,9 +831,15 @@ mod tests {
     fn a_lookalike_host_cannot_impersonate_youtube() {
         // `youtube.com.evil.test` must not match, and credentials in the
         // authority must not let `youtube.com` appear in the userinfo.
-        assert!(extract_video_id("https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ").is_err());
+        assert!(extract_video_id(
+            "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ"
+        )
+        .is_err());
         assert_eq!(
-            extract_video_id("https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ").ok(),
+            extract_video_id(
+                "https://youtube.com@evil.test/watch?v=dQw4w9WgXcQ"
+            )
+            .ok(),
             None,
             "userinfo host must be the part after @"
         );
@@ -754,7 +873,11 @@ mod tests {
         assert_eq!(meta.title.as_deref(), Some("Nihongo no Ressun"));
         assert_eq!(meta.duration_ms, Some(1_234_500));
         assert_eq!(meta.language.as_deref(), Some("ja"));
-        assert_eq!(meta.manual_langs, vec!["en", "ja"], "sorted, live_chat dropped");
+        assert_eq!(
+            meta.manual_langs,
+            vec!["en", "ja"],
+            "sorted, live_chat dropped"
+        );
         assert_eq!(meta.auto_langs, vec!["fr", "ja"]);
     }
 
@@ -769,21 +892,35 @@ mod tests {
 
     #[test]
     fn metadata_requires_an_id_and_rejects_junk() {
-        assert!(matches!(parse_metadata("{}"), Err(YoutubeError::Metadata(_))));
-        assert!(matches!(parse_metadata("not json"), Err(YoutubeError::Metadata(_))));
+        assert!(matches!(
+            parse_metadata("{}"),
+            Err(YoutubeError::Metadata(_))
+        ));
+        assert!(matches!(
+            parse_metadata("not json"),
+            Err(YoutubeError::Metadata(_))
+        ));
     }
 
     #[test]
     fn zero_and_negative_durations_are_treated_as_absent() {
         for d in ["0", "-1", "null"] {
             let json = format!(r#"{{"id": "abc12345678", "duration": {d}}}"#);
-            assert_eq!(parse_metadata(&json).unwrap().duration_ms, None, "duration {d}");
+            assert_eq!(
+                parse_metadata(&json).unwrap().duration_ms,
+                None,
+                "duration {d}"
+            );
         }
     }
 
     // ── Track selection ──────────────────────────────────────────────────
 
-    fn meta_with(language: Option<&str>, manual: &[&str], auto: &[&str]) -> VideoMeta {
+    fn meta_with(
+        language: Option<&str>,
+        manual: &[&str],
+        auto: &[&str],
+    ) -> VideoMeta {
         VideoMeta {
             id: "abc12345678".into(),
             title: None,
@@ -798,7 +935,13 @@ mod tests {
     fn prefers_human_captions() {
         let meta = meta_with(Some("ja"), &["ja"], &["ja"]);
         let choice = choose_track(&meta, "ja", true).unwrap();
-        assert_eq!(choice, TrackChoice { lang_tag: "ja".into(), trust: CaptionTrust::Human });
+        assert_eq!(
+            choice,
+            TrackChoice {
+                lang_tag: "ja".into(),
+                trust: CaptionTrust::Human
+            }
+        );
     }
 
     #[test]
@@ -819,7 +962,11 @@ mod tests {
     #[test]
     fn falls_back_to_the_shortest_variant_when_no_exact_tag_exists() {
         let meta = meta_with(Some("es"), &["es-419", "es-ES"], &[]);
-        assert_eq!(choose_track(&meta, "es", false).unwrap().lang_tag, "es-ES", "shortest, then lexical");
+        assert_eq!(
+            choose_track(&meta, "es", false).unwrap().lang_tag,
+            "es-ES",
+            "shortest, then lexical"
+        );
     }
 
     #[test]
@@ -832,7 +979,10 @@ mod tests {
     fn auto_captions_need_an_explicit_opt_in() {
         let meta = meta_with(Some("ja"), &[], &["ja"]);
         let err = choose_track(&meta, "ja", false).unwrap_err();
-        assert!(matches!(err, YoutubeError::AutoNotAllowed { .. }), "got: {err:?}");
+        assert!(
+            matches!(err, YoutubeError::AutoNotAllowed { .. }),
+            "got: {err:?}"
+        );
 
         let choice = choose_track(&meta, "ja", true).unwrap();
         assert_eq!(choice.trust, CaptionTrust::Auto);
@@ -858,14 +1008,23 @@ mod tests {
         // Author-uploaded Japanese subs on an English video are a real
         // translation done by a human — not the ASR-translation trap.
         let meta = meta_with(Some("en"), &["ja"], &["en", "ja"]);
-        assert_eq!(choose_track(&meta, "ja", false).unwrap().trust, CaptionTrust::Human);
+        assert_eq!(
+            choose_track(&meta, "ja", false).unwrap().trust,
+            CaptionTrust::Human
+        );
     }
 
     #[test]
     fn unknown_spoken_language_lets_auto_through_under_the_opt_in() {
         let meta = meta_with(None, &[], &["ja"]);
-        assert!(choose_track(&meta, "ja", false).is_err(), "still needs the opt-in");
-        assert_eq!(choose_track(&meta, "ja", true).unwrap().trust, CaptionTrust::Auto);
+        assert!(
+            choose_track(&meta, "ja", false).is_err(),
+            "still needs the opt-in"
+        );
+        assert_eq!(
+            choose_track(&meta, "ja", true).unwrap().trust,
+            CaptionTrust::Auto
+        );
     }
 
     #[test]
@@ -875,13 +1034,21 @@ mod tests {
         let message = err.to_string();
         assert!(matches!(err, YoutubeError::NoTrack { .. }), "got: {err:?}");
         assert!(message.contains("human: [en]"), "message was: {message}");
-        assert!(message.contains("ASR path"), "should point at the fallback: {message}");
+        assert!(
+            message.contains("ASR path"),
+            "should point at the fallback: {message}"
+        );
     }
 
     // ── Rolling-window collapse ──────────────────────────────────────────
 
     fn cue(start_ms: i64, end_ms: i64, text: &str) -> SubtitleLine {
-        SubtitleLine { index: 0, start_ms, end_ms, text: text.into() }
+        SubtitleLine {
+            index: 0,
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
     }
 
     fn texts(lines: &[SubtitleLine]) -> Vec<&str> {
@@ -909,7 +1076,10 @@ mod tests {
             cue(3010, 5000, "hello world this is next"),
             cue(5010, 7000, "hello world this is next indeed"),
         ]);
-        assert_eq!(texts(&collapsed), vec!["hello world", "this is next", "indeed"]);
+        assert_eq!(
+            texts(&collapsed),
+            vec!["hello world", "this is next", "indeed"]
+        );
     }
 
     #[test]
@@ -926,10 +1096,15 @@ mod tests {
 
     #[test]
     fn collapse_drops_exact_repeats_and_extends_the_kept_cue() {
-        let collapsed =
-            collapse_rolling_captions(&[cue(1000, 2000, "same"), cue(2000, 4000, "same")]);
+        let collapsed = collapse_rolling_captions(&[
+            cue(1000, 2000, "same"),
+            cue(2000, 4000, "same"),
+        ]);
         assert_eq!(texts(&collapsed), vec!["same"]);
-        assert_eq!(collapsed[0].end_ms, 4000, "the kept cue absorbs the repeat's end");
+        assert_eq!(
+            collapsed[0].end_ms, 4000,
+            "the kept cue absorbs the repeat's end"
+        );
     }
 
     #[test]
@@ -947,7 +1122,11 @@ mod tests {
             cue(1000, 1005, "blip"),
             cue(2000, 4000, "real line"),
         ]);
-        assert_eq!(texts(&collapsed), vec!["real line"], "5ms cue is a bridge, not speech");
+        assert_eq!(
+            texts(&collapsed),
+            vec!["real line"],
+            "5ms cue is a bridge, not speech"
+        );
     }
 
     #[test]
@@ -958,15 +1137,20 @@ mod tests {
             cue(4000, 6000, "two"),
             cue(7000, 9000, "three"),
         ]);
-        assert_eq!(collapsed.iter().map(|l| l.index).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(
+            collapsed.iter().map(|l| l.index).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
     }
 
     #[test]
     fn collapse_respects_word_boundaries() {
         // "cat" must not be treated as a prefix of "catalogue" — that would
         // silently rewrite the line to "alogue".
-        let collapsed =
-            collapse_rolling_captions(&[cue(1000, 3000, "cat"), cue(3000, 5000, "catalogue")]);
+        let collapsed = collapse_rolling_captions(&[
+            cue(1000, 3000, "cat"),
+            cue(3000, 5000, "catalogue"),
+        ]);
         assert_eq!(texts(&collapsed), vec!["cat", "catalogue"]);
     }
 
@@ -990,7 +1174,10 @@ mod tests {
             cue(3000, 4000, "is anyone there"),
             cue(5000, 6000, "hello"),
         ]);
-        assert_eq!(texts(&collapsed), vec!["hello", "is anyone there", "hello"]);
+        assert_eq!(
+            texts(&collapsed),
+            vec!["hello", "is anyone there", "hello"]
+        );
     }
 
     #[test]
@@ -1007,7 +1194,10 @@ mod tests {
             cue(3010, 5000, "hello world this is next"),
         ]);
         let twice = collapse_rolling_captions(&once);
-        assert_eq!(once, twice, "collapsing already-collapsed cues must change nothing");
+        assert_eq!(
+            once, twice,
+            "collapsing already-collapsed cues must change nothing"
+        );
     }
 
     // ── Trust tier ───────────────────────────────────────────────────────
@@ -1019,7 +1209,10 @@ mod tests {
             (CaptionTrust::Auto, "auto"),
             (CaptionTrust::AutoTranslated, "autoTranslated"),
         ] {
-            assert_eq!(serde_json::to_string(&trust).unwrap(), format!("\"{expected}\""));
+            assert_eq!(
+                serde_json::to_string(&trust).unwrap(),
+                format!("\"{expected}\"")
+            );
             assert_eq!(trust.as_str(), expected);
             let back: CaptionTrust =
                 serde_json::from_str(&format!("\"{expected}\"")).unwrap();
@@ -1029,10 +1222,20 @@ mod tests {
 
     #[test]
     fn download_refuses_a_translated_track_before_spawning_yt_dlp() {
-        let track =
-            TrackChoice { lang_tag: "ja".into(), trust: CaptionTrust::AutoTranslated };
-        let err = download("dQw4w9WgXcQ", &track, Path::new("/nonexistent-savi-test")).unwrap_err();
-        assert!(matches!(err, YoutubeError::TranslatedRefused { .. }), "got: {err:?}");
+        let track = TrackChoice {
+            lang_tag: "ja".into(),
+            trust: CaptionTrust::AutoTranslated,
+        };
+        let err = download(
+            "dQw4w9WgXcQ",
+            &track,
+            Path::new("/nonexistent-savi-test"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, YoutubeError::TranslatedRefused { .. }),
+            "got: {err:?}"
+        );
     }
 
     // ── SRT writing / normalization ──────────────────────────────────────
@@ -1042,7 +1245,11 @@ mod tests {
         assert_eq!(srt_timestamp(0), "00:00:00,000");
         assert_eq!(srt_timestamp(1005), "00:00:01,005");
         assert_eq!(srt_timestamp(3_661_005), "01:01:01,005");
-        assert_eq!(srt_timestamp(-5), "00:00:00,000", "negatives clamp, never underflow");
+        assert_eq!(
+            srt_timestamp(-5),
+            "00:00:00,000",
+            "negatives clamp, never underflow"
+        );
     }
 
     #[test]
@@ -1052,7 +1259,8 @@ mod tests {
             cue(5250, 6000, "¿Qué tal?"),
             cue(3_600_000, 3_601_000, "an hour in"),
         ];
-        let reparsed = crate::condense::parse_subtitles(&write_srt(&lines)).unwrap();
+        let reparsed =
+            crate::condense::parse_subtitles(&write_srt(&lines)).unwrap();
         assert_eq!(reparsed.len(), 3);
         for (original, back) in lines.iter().zip(&reparsed) {
             assert_eq!(back.start_ms, original.start_ms);
@@ -1065,12 +1273,20 @@ mod tests {
     fn normalize_passes_human_tracks_through_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.ja.vtt");
-        std::fs::write(&path, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n").unwrap();
+        std::fs::write(
+            &path,
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n",
+        )
+        .unwrap();
 
-        let (used, removed) = normalize_subtitles(&path, CaptionTrust::Human).unwrap();
+        let (used, removed) =
+            normalize_subtitles(&path, CaptionTrust::Human).unwrap();
         assert_eq!(used, path, "human captions are used as downloaded");
         assert_eq!(removed, 0);
-        assert!(!dir.path().join("x.ja.collapsed.srt").exists(), "nothing rewritten");
+        assert!(
+            !dir.path().join("x.ja.collapsed.srt").exists(),
+            "nothing rewritten"
+        );
     }
 
     #[test]
@@ -1087,7 +1303,8 @@ mod tests {
         )
         .unwrap();
 
-        let (used, removed) = normalize_subtitles(&path, CaptionTrust::Auto).unwrap();
+        let (used, removed) =
+            normalize_subtitles(&path, CaptionTrust::Auto).unwrap();
         assert_eq!(used, dir.path().join("x.ja.collapsed.srt"));
         assert_eq!(removed, 1, "3 raw cues collapse to 2");
         assert!(path.exists(), "the raw download is kept alongside");
@@ -1101,8 +1318,11 @@ mod tests {
 
     #[test]
     fn normalize_reports_a_missing_file_rather_than_panicking() {
-        let err = normalize_subtitles(Path::new("/no/such/subs.vtt"), CaptionTrust::Auto)
-            .unwrap_err();
+        let err = normalize_subtitles(
+            Path::new("/no/such/subs.vtt"),
+            CaptionTrust::Auto,
+        )
+        .unwrap_err();
         assert!(matches!(err, YoutubeError::Io { .. }), "got: {err:?}");
     }
 

@@ -40,7 +40,12 @@ pub enum ObjectError {
 /// would be a second thing to reimplement for every backend, and a transcript
 /// needs none of it — the metadata row is what gets listed.
 pub trait ObjectStore: Send + Sync {
-    fn put(&self, key: &str, bytes: Vec<u8>, content_type: &str) -> Result<(), ObjectError>;
+    fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), ObjectError>;
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, ObjectError>;
     fn delete(&self, key: &str) -> Result<(), ObjectError>;
 }
@@ -59,14 +64,20 @@ impl InMemoryObjectStore {
     /// Every key currently held — lets a test assert an object was actually
     /// deleted alongside its row, not merely orphaned.
     pub fn keys(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.objects.lock().unwrap().keys().cloned().collect();
+        let mut keys: Vec<String> =
+            self.objects.lock().unwrap().keys().cloned().collect();
         keys.sort();
         keys
     }
 }
 
 impl ObjectStore for InMemoryObjectStore {
-    fn put(&self, key: &str, bytes: Vec<u8>, _content_type: &str) -> Result<(), ObjectError> {
+    fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        _content_type: &str,
+    ) -> Result<(), ObjectError> {
         self.objects.lock().unwrap().insert(key.to_string(), bytes);
         Ok(())
     }
@@ -100,12 +111,25 @@ impl SupabaseObjectStore {
     /// set — a half-configured store would fail per request instead of at
     /// boot, which is the worse of the two.
     pub fn from_env() -> Option<Self> {
-        let get = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let (base, bucket, service_key) =
-            (get("SAVI_OBJECTS_URL")?, get("SAVI_OBJECTS_BUCKET")?, get("SAVI_OBJECTS_KEY")?);
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let (base, bucket, service_key) = (
+            get("SAVI_OBJECTS_URL")?,
+            get("SAVI_OBJECTS_BUCKET")?,
+            get("SAVI_OBJECTS_KEY")?,
+        );
         savi_notice!("objects: configured — bucket {bucket}");
         let bearer = format!("Bearer {service_key}");
-        Some(Self { base: base.trim_end_matches('/').to_string(), bucket, service_key, bearer })
+        Some(Self {
+            base: base.trim_end_matches('/').to_string(),
+            bucket,
+            service_key,
+            bearer,
+        })
     }
 
     fn url(&self, key: &str) -> String {
@@ -123,12 +147,20 @@ impl SupabaseObjectStore {
     /// accept it too, so sending both works for either generation and needs
     /// no sniffing of the key's shape.
     fn auth(&self) -> [(&'static str, &str); 2] {
-        [("apikey", self.service_key.as_str()), ("authorization", self.bearer.as_str())]
+        [
+            ("apikey", self.service_key.as_str()),
+            ("authorization", self.bearer.as_str()),
+        ]
     }
 }
 
 impl ObjectStore for SupabaseObjectStore {
-    fn put(&self, key: &str, bytes: Vec<u8>, content_type: &str) -> Result<(), ObjectError> {
+    fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), ObjectError> {
         // `x-upsert` because a scene is saved repeatedly as it grows; without
         // it every save after the first is a 409.
         let mut req = ureq::post(&self.url(key))
@@ -144,7 +176,9 @@ impl ObjectStore for SupabaseObjectStore {
             Err(ureq::Error::Status(code, r)) => {
                 Err(ObjectError::Status(code, snippet(r)))
             }
-            Err(ureq::Error::Transport(t)) => Err(ObjectError::Other(t.to_string())),
+            Err(ureq::Error::Transport(t)) => {
+                Err(ObjectError::Other(t.to_string()))
+            }
         }
     }
 
@@ -166,8 +200,12 @@ impl ObjectStore for SupabaseObjectStore {
             // object (a failed write, a manual cleanup), and the caller wants
             // to say "this scene has no transcript" rather than 500.
             Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(ureq::Error::Status(code, r)) => Err(ObjectError::Status(code, snippet(r))),
-            Err(ureq::Error::Transport(t)) => Err(ObjectError::Other(t.to_string())),
+            Err(ureq::Error::Status(code, r)) => {
+                Err(ObjectError::Status(code, snippet(r)))
+            }
+            Err(ureq::Error::Transport(t)) => {
+                Err(ObjectError::Other(t.to_string()))
+            }
         }
     }
 
@@ -180,8 +218,12 @@ impl ObjectStore for SupabaseObjectStore {
         match res {
             // Already gone is success: delete is what the caller wanted.
             Ok(_) | Err(ureq::Error::Status(404, _)) => Ok(()),
-            Err(ureq::Error::Status(code, r)) => Err(ObjectError::Status(code, snippet(r))),
-            Err(ureq::Error::Transport(t)) => Err(ObjectError::Other(t.to_string())),
+            Err(ureq::Error::Status(code, r)) => {
+                Err(ObjectError::Status(code, snippet(r)))
+            }
+            Err(ureq::Error::Transport(t)) => {
+                Err(ObjectError::Other(t.to_string()))
+            }
         }
     }
 }
@@ -189,14 +231,20 @@ impl ObjectStore for SupabaseObjectStore {
 use std::io::Read;
 
 fn snippet(r: ureq::Response) -> String {
-    r.into_string().unwrap_or_default().chars().take(200).collect()
+    r.into_string()
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     fn store_with(key: &str) -> SupabaseObjectStore {
         SupabaseObjectStore {
-            base: "https://proj.supabase.co/".trim_end_matches('/').to_string(),
+            base: "https://proj.supabase.co/"
+                .trim_end_matches('/')
+                .to_string(),
             bucket: "savi".into(),
             service_key: key.into(),
             bearer: format!("Bearer {key}"),
@@ -219,22 +267,45 @@ mod tests {
         // it, and an empty bucket read as an empty history.
         let store = store_with("sb_secret_abc");
         let names: Vec<&str> = store.auth().iter().map(|(n, _)| *n).collect();
-        assert!(names.contains(&"apikey"), "the new keys authenticate with this: {names:?}");
-        assert!(names.contains(&"authorization"), "the legacy keys authenticate with this: {names:?}");
-        let apikey = store.auth().iter().find(|(n, _)| *n == "apikey").unwrap().1.to_string();
-        assert_eq!(apikey, "sb_secret_abc", "sent verbatim, never as a Bearer token");
+        assert!(
+            names.contains(&"apikey"),
+            "the new keys authenticate with this: {names:?}"
+        );
+        assert!(
+            names.contains(&"authorization"),
+            "the legacy keys authenticate with this: {names:?}"
+        );
+        let apikey = store
+            .auth()
+            .iter()
+            .find(|(n, _)| *n == "apikey")
+            .unwrap()
+            .1
+            .to_string();
+        assert_eq!(
+            apikey, "sb_secret_abc",
+            "sent verbatim, never as a Bearer token"
+        );
     }
 
     #[test]
     fn in_memory_round_trips_and_deletes() {
         let store = InMemoryObjectStore::new();
         assert_eq!(store.get("a").unwrap(), None);
-        store.put("a", b"hello".to_vec(), "application/json").unwrap();
+        store
+            .put("a", b"hello".to_vec(), "application/json")
+            .unwrap();
         assert_eq!(store.get("a").unwrap(), Some(b"hello".to_vec()));
         assert_eq!(store.keys(), vec!["a"]);
 
-        store.put("a", b"again".to_vec(), "application/json").unwrap();
-        assert_eq!(store.get("a").unwrap(), Some(b"again".to_vec()), "put overwrites");
+        store
+            .put("a", b"again".to_vec(), "application/json")
+            .unwrap();
+        assert_eq!(
+            store.get("a").unwrap(),
+            Some(b"again".to_vec()),
+            "put overwrites"
+        );
 
         store.delete("a").unwrap();
         assert_eq!(store.get("a").unwrap(), None);

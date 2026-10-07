@@ -83,7 +83,11 @@ impl WordValue {
     /// the SV-30 show simulation reads the deck, which stores occurrences —
     /// but they let one bursty episode speak forty times, which is exactly the
     /// skew day-counting exists to damp.
-    pub fn from_counts(lang: &str, counts: HashMap<String, u64>, prior_strength: f64) -> Self {
+    pub fn from_counts(
+        lang: &str,
+        counts: HashMap<String, u64>,
+        prior_strength: f64,
+    ) -> Self {
         let total: f64 = counts.values().map(|c| *c as f64).sum();
         let list_len = crate::frequency::len(lang).unwrap_or(0) as f64;
         let harmonic = if list_len >= 1.0 {
@@ -127,7 +131,8 @@ impl WordValue {
     /// Posterior mean occurrence rate for `lemma`, in [0, 1].
     pub fn rate(&self, lemma: &str) -> f64 {
         let c = self.counts.get(lemma).copied().unwrap_or(0) as f64;
-        (self.prior_strength * self.prior(lemma) + c) / (self.prior_strength + self.total).max(1e-9)
+        (self.prior_strength * self.prior(lemma) + c)
+            / (self.prior_strength + self.total).max(1e-9)
     }
 
     /// Distinct exposure days observed in total — the posterior's `n`.
@@ -146,16 +151,18 @@ impl WordValue {
 /// exactly where it matters: of words predicted to occur 0.5–2 times, **81%
 /// received none at all**. Using the mean would tell the scheduler those words
 /// are being maintained when most of them are not.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct EncounterModel {
     /// Scale on the predicted mean: the learner watches somewhat less than
     /// their trailing rate implies. Fitted (`c`).
     pub mean_scale: f64,
-    /// Negative-binomial dispersion. **Deliberately not scaled by the horizon.**
-    /// Aggregating independent windows would add the size parameter, but real
-    /// watching is correlated week to week — one show for a fortnight — so
-    /// linear scaling understates the zeros at long horizons in a known
+    /// Negative-binomial dispersion. **Deliberately not scaled by the
+    /// horizon.** Aggregating independent windows would add the size parameter,
+    /// but real watching is correlated week to week — one show for a fortnight
+    /// — so linear scaling understates the zeros at long horizons in a known
     /// direction. Holding it fixed is the opposite bound; the truth is between
     /// and the log is not yet long enough to distinguish them. For a scheduler
     /// the loss is asymmetric: under-trusting passive maintenance costs a few
@@ -178,8 +185,11 @@ impl EncounterModel {
     /// the fitted values below are a reviewable departure from a stated
     /// default rather than anonymous constants — the same two-vector contract
     /// [`crate::review::DepthWeights`] uses.
-    pub const ANCHORED: Self =
-        Self { mean_scale: 1.0, dispersion: 1e6, passive_efficacy: 1.0 };
+    pub const ANCHORED: Self = Self {
+        mean_scale: 1.0,
+        dispersion: 1e6,
+        passive_efficacy: 1.0,
+    };
 
     /// P(K = k) for a negative binomial with mean `mu` and dispersion `r`.
     ///
@@ -199,7 +209,12 @@ impl EncounterModel {
 
     /// Expected passive occurrences of a word over `horizon_days`, given the
     /// learner's token rate and the word's posterior occurrence rate.
-    pub fn lambda(&self, rate: f64, tokens_per_day: f64, horizon_days: f64) -> f64 {
+    pub fn lambda(
+        &self,
+        rate: f64,
+        tokens_per_day: f64,
+        horizon_days: f64,
+    ) -> f64 {
         (rate * tokens_per_day * horizon_days).max(0.0)
     }
 }
@@ -211,11 +226,14 @@ struct ActiveModelFile {
     model: EncounterModel,
 }
 
-static ACTIVE_MODEL: std::sync::LazyLock<EncounterModel> = std::sync::LazyLock::new(|| {
-    serde_json::from_str::<ActiveModelFile>(include_str!("../data/encounter_model.json"))
+static ACTIVE_MODEL: std::sync::LazyLock<EncounterModel> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str::<ActiveModelFile>(include_str!(
+            "../data/encounter_model.json"
+        ))
         .map(|f| f.model)
         .unwrap_or(EncounterModel::ANCHORED)
-});
+    });
 
 impl Default for EncounterModel {
     fn default() -> Self {
@@ -256,7 +274,10 @@ mod tests {
     fn enough_own_material_overrides_the_prior() {
         // Same rare word, now met on 400 distinct days: the data wins.
         let mut aggs = HashMap::new();
-        aggs.insert("murciélago".to_string(), agg(&(0..400).collect::<Vec<_>>()));
+        aggs.insert(
+            "murciélago".to_string(),
+            agg(&(0..400).collect::<Vec<_>>()),
+        );
         let v = WordValue::from_aggregates("es", &aggs, 100.0);
         assert!(
             v.rate("murciélago") > v.rate("de"),
@@ -269,9 +290,21 @@ mod tests {
         // 40 occurrences on one day and 1 occurrence on one day are the SAME
         // evidence. `exposures` differs; only `exposure_days` is read.
         let mut a = HashMap::new();
-        a.insert("x".to_string(), LemmaAgg { exposures: 40, ..agg(&[7]) });
+        a.insert(
+            "x".to_string(),
+            LemmaAgg {
+                exposures: 40,
+                ..agg(&[7])
+            },
+        );
         let mut b = HashMap::new();
-        b.insert("x".to_string(), LemmaAgg { exposures: 1, ..agg(&[7]) });
+        b.insert(
+            "x".to_string(),
+            LemmaAgg {
+                exposures: 1,
+                ..agg(&[7])
+            },
+        );
         let va = WordValue::from_aggregates("es", &a, DEFAULT_PRIOR_STRENGTH);
         let vb = WordValue::from_aggregates("es", &b, DEFAULT_PRIOR_STRENGTH);
         assert_eq!(va.rate("x"), vb.rate("x"));
@@ -286,14 +319,25 @@ mod tests {
         aggs.insert("犬".to_string(), agg(&[1]));
         let v = WordValue::from_aggregates("xx", &aggs, 10.0);
         assert!(v.rate("猫") > 0.0 && v.rate("猫").is_finite());
-        assert!(v.rate("猫") > v.rate("犬"), "own data must still discriminate");
-        assert!(v.rate("未知").is_finite(), "an unseen lemma must not be NaN");
+        assert!(
+            v.rate("猫") > v.rate("犬"),
+            "own data must still discriminate"
+        );
+        assert!(
+            v.rate("未知").is_finite(),
+            "an unseen lemma must not be NaN"
+        );
     }
 
     #[test]
     fn japanese_frequency_prior_prefers_common_vocabulary() {
-        let v = WordValue::from_counts("ja", HashMap::new(), DEFAULT_PRIOR_STRENGTH);
-        for common in ["言う", "思う", "見る", "する", "食べる", "行く"] {
+        let v = WordValue::from_counts(
+            "ja",
+            HashMap::new(),
+            DEFAULT_PRIOR_STRENGTH,
+        );
+        for common in ["言う", "思う", "見る", "する", "食べる", "行く"]
+        {
             assert!(v.rate(common) > v.rate("畜産"),
                 "Japanese frequency should prefer common {common} over rare 畜産");
         }
@@ -314,12 +358,19 @@ mod tests {
 
     #[test]
     fn the_encounter_pmf_is_a_distribution() {
-        let m = EncounterModel { mean_scale: 0.635, dispersion: 0.706, passive_efficacy: 0.25 };
+        let m = EncounterModel {
+            mean_scale: 0.635,
+            dispersion: 0.706,
+            passive_efficacy: 0.25,
+        };
         for mu in [0.1_f64, 1.0, 5.0, 20.0] {
             let mass: f64 = (0..400).map(|k| m.pmf(k, mu)).sum();
             assert!((mass - 1.0).abs() < 1e-6, "mass {mass} for mu={mu}");
             let mean: f64 = (0..400).map(|k| k as f64 * m.pmf(k, mu)).sum();
-            assert!((mean - mu).abs() < 1e-3 * mu.max(1.0), "mean {mean} for mu={mu}");
+            assert!(
+                (mean - mu).abs() < 1e-3 * mu.max(1.0),
+                "mean {mean} for mu={mu}"
+            );
         }
     }
 
@@ -328,7 +379,11 @@ mod tests {
         // The whole reason for a negative binomial. At mu = 1 a Poisson says
         // 37% get nothing; the fitted model says far more, and the real log
         // said 81%.
-        let fitted = EncounterModel { mean_scale: 0.635, dispersion: 0.706, passive_efficacy: 0.25 };
+        let fitted = EncounterModel {
+            mean_scale: 0.635,
+            dispersion: 0.706,
+            passive_efficacy: 0.25,
+        };
         let poisson = EncounterModel::ANCHORED;
         assert!(
             fitted.pmf(0, 1.0) > poisson.pmf(0, 1.0) + 0.15,
@@ -344,7 +399,11 @@ mod tests {
         // quietly restore full trust in passive exposure. Pin that the shipped
         // file actually loads.
         let m = EncounterModel::default();
-        assert_ne!(m, EncounterModel::ANCHORED, "data/encounter_model.json did not parse");
+        assert_ne!(
+            m,
+            EncounterModel::ANCHORED,
+            "data/encounter_model.json did not parse"
+        );
         assert!(m.passive_efficacy > 0.0 && m.passive_efficacy <= 1.0);
         assert!(m.dispersion > 0.0);
     }

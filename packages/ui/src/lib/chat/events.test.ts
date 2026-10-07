@@ -15,7 +15,12 @@ import {
   playerSpokenPayloads,
   tapGlossPayload,
 } from "./events";
-import { ECHO_WINDOW_MS, productionModality, splitProduction, visibleLemmas } from "./echo";
+import {
+  ECHO_WINDOW_MS,
+  productionModality,
+  splitProduction,
+  visibleLemmas,
+} from "./echo";
 import type { TranscriptLine } from "./types";
 import { PLAYER } from "./types";
 
@@ -62,11 +67,17 @@ describe("npc lines", () => {
     // record when the learner actually heard it.
     const l = line();
     expect(npcReadPayload("es", "s1", l)!.occurredAtMs).toBe(1_000_000);
-    expect(npcHeardPayload("es", "s1", l, 1_030_000)!.occurredAtMs).toBe(1_030_000);
+    expect(npcHeardPayload("es", "s1", l, 1_030_000)!.occurredAtMs).toBe(
+      1_030_000,
+    );
   });
 
   it("posts nothing for a line with no speech", () => {
-    const narration = line({ speaker: "narrator", say: "", did: "She looks up." });
+    const narration = line({
+      speaker: "narrator",
+      say: "",
+      did: "She looks up.",
+    });
     expect(npcReadPayload("es", "s1", narration)).toBeNull();
     expect(npcHeardPayload("es", "s1", narration, 0)).toBeNull();
   });
@@ -91,13 +102,25 @@ describe("learner production", () => {
   it("never DROPS a production encounter, whichever modality it is", () => {
     // Production counts whether or not it was correct and whether or not it
     // was cued — only the weight changes.
-    const out = playerSpokenPayloads("es", "s1", [w("maleta")], visible, 1_010_000);
+    const out = playerSpokenPayloads(
+      "es",
+      "s1",
+      [w("maleta")],
+      visible,
+      1_010_000,
+    );
     expect(out).toHaveLength(1);
     expect(out[0].source).toBe("chat:echo:s1");
   });
 
   it("credits a conjugated surface through its lemma", () => {
-    const out = playerSpokenPayloads("es", "s1", [w("facturé", "facturar")], [], 0);
+    const out = playerSpokenPayloads(
+      "es",
+      "s1",
+      [w("facturé", "facturar")],
+      [],
+      0,
+    );
     expect(out[0].source).toBe("chat:spoken:s1");
     // The SURFACE is posted — the cloud lemmatizes; Level 1 stores surfaces.
     expect(out[0].text).toBe("facturé");
@@ -117,12 +140,16 @@ describe("echo window", () => {
 
   it("counts a word from six beats ago as recalled", () => {
     // Not unbounded: a word met minutes ago is being recalled, not copied.
-    expect(productionModality("maleta", visible, 1_000_000 + ECHO_WINDOW_MS + 1)).toBe("spoken");
+    expect(
+      productionModality("maleta", visible, 1_000_000 + ECHO_WINDOW_MS + 1),
+    ).toBe("spoken");
   });
 
   it("treats a revealed gloss as permanently cued for the scene", () => {
     const revealed = visibleLemmas([], {}, ["facturar"]);
-    expect(productionModality("facturar", revealed, 9_999_999_999)).toBe("echo");
+    expect(productionModality("facturar", revealed, 9_999_999_999)).toBe(
+      "echo",
+    );
   });
 
   it("is case-insensitive", () => {
@@ -145,7 +172,11 @@ describe("echo window", () => {
   });
 
   it("splits a mixed utterance", () => {
-    const split = splitProduction([w("maleta"), w("perro")], visible, 1_000_100);
+    const split = splitProduction(
+      [w("maleta"), w("perro")],
+      visible,
+      1_000_100,
+    );
     expect(split.echo.map((x) => x.word)).toEqual(["maleta"]);
     expect(split.spoken.map((x) => x.word)).toEqual(["perro"]);
   });

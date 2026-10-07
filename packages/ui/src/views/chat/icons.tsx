@@ -46,7 +46,13 @@ export function MicIcon({ size = 16 }: { size?: number }): ReactNode {
  *  the only solid glyph in the set, which is what makes it read as "live". */
 export function RecordingIcon({ size = 16 }: { size?: number }): ReactNode {
   return (
-    <svg {...common} width={size} height={size} fill="currentColor" stroke="none">
+    <svg
+      {...common}
+      width={size}
+      height={size}
+      fill="currentColor"
+      stroke="none"
+    >
       <circle cx="12" cy="12" r="6" />
     </svg>
   );

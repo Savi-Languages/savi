@@ -58,8 +58,11 @@ const SINGLE_EPISODE_PREFIX = "episode:";
 
 /** The episode id behind a synthetic single-episode card key, or undefined
  *  for a real show key (and the legacy ""/undefined loose sentinels). */
-export function singleEpisodeId(showKey: string | undefined): string | undefined {
-  if (showKey === undefined || !showKey.startsWith(SINGLE_EPISODE_PREFIX)) return undefined;
+export function singleEpisodeId(
+  showKey: string | undefined,
+): string | undefined {
+  if (showKey === undefined || !showKey.startsWith(SINGLE_EPISODE_PREFIX))
+    return undefined;
   const id = showKey.slice(SINGLE_EPISODE_PREFIX.length);
   return id.length > 0 ? id : undefined;
 }
@@ -80,11 +83,16 @@ export function singleEpisodeId(showKey: string | undefined): string | undefined
  *  episode without one. RelistenPage used to short-circuit on `unwired` alone
  *  and hid a library the user could already play. Only when BOTH are missing is
  *  there genuinely nothing this host can offer. */
-export function needsDesktopForRelisten(unwired: boolean, audioSyncEnabled: boolean): boolean {
+export function needsDesktopForRelisten(
+  unwired: boolean,
+  audioSyncEnabled: boolean,
+): boolean {
   return unwired && !audioSyncEnabled;
 }
 
-export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[] } {
+export function buildShowLibrary(inLang: LibraryEpisode[]): {
+  shows: ShowEntry[];
+} {
   const groups = showGroups(inLang);
 
   const byKey = new Map<string, LibraryEpisode[]>();
@@ -102,7 +110,10 @@ export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[]
 
   const shows: ShowEntry[] = [...byKey.entries()].map(([key, eps]) => {
     const sorted = [...eps].sort((a, b) =>
-      byNewest({ newestAtMs: a.createdAtMs ?? null }, { newestAtMs: b.createdAtMs ?? null }),
+      byNewest(
+        { newestAtMs: a.createdAtMs ?? null },
+        { newestAtMs: b.createdAtMs ?? null },
+      ),
     );
     return {
       key,
@@ -128,7 +139,10 @@ export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[]
 
 /** Newest first, with an undated episode sorting last rather than first — a
  *  missing timestamp shouldn't masquerade as brand new. */
-function byNewest(a: { newestAtMs: number | null }, b: { newestAtMs: number | null }): number {
+function byNewest(
+  a: { newestAtMs: number | null },
+  b: { newestAtMs: number | null },
+): number {
   if (a.newestAtMs === b.newestAtMs) return 0;
   if (a.newestAtMs === null) return 1;
   if (b.newestAtMs === null) return -1;

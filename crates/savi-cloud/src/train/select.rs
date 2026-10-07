@@ -61,7 +61,12 @@ pub struct SearchBudget {
 
 impl Default for SearchBudget {
     fn default() -> Self {
-        Self { random_samples: 150, starts: 3, max_evals_per_start: 400, seed: 20_260_731 }
+        Self {
+            random_samples: 150,
+            starts: 3,
+            max_evals_per_start: 400,
+            seed: 20_260_731,
+        }
     }
 }
 
@@ -102,10 +107,18 @@ pub struct Selection {
 
 impl Selection {
     pub fn freed(&self) -> Vec<&'static str> {
-        self.verdicts.iter().filter(|v| v.freed).map(|v| v.name).collect()
+        self.verdicts
+            .iter()
+            .filter(|v| v.freed)
+            .map(|v| v.name)
+            .collect()
     }
     pub fn pinned(&self) -> Vec<&'static str> {
-        self.verdicts.iter().filter(|v| !v.freed).map(|v| v.name).collect()
+        self.verdicts
+            .iter()
+            .filter(|v| !v.freed)
+            .map(|v| v.name)
+            .collect()
     }
 }
 
@@ -124,7 +137,8 @@ pub fn fit_subset(
         return (base, log_likelihood(base), 1);
     }
     let base_arr = base.to_array();
-    let bounds: Vec<(f64, f64)> = free.iter().map(|&i| DepthWeights::BOUNDS[i]).collect();
+    let bounds: Vec<(f64, f64)> =
+        free.iter().map(|&i| DepthWeights::BOUNDS[i]).collect();
     let warm: Vec<f64> = free.iter().map(|&i| base_arr[i]).collect();
 
     let expand = |x: &[f64]| {
@@ -137,7 +151,11 @@ pub fn fit_subset(
 
     // The optimizer minimizes; likelihood is maximized. One negation, here.
     let mut objective = |x: &[f64]| -log_likelihood(expand(x));
-    let Fit { x, loss, evaluations } = minimize(
+    let Fit {
+        x,
+        loss,
+        evaluations,
+    } = minimize(
         &mut objective,
         &bounds,
         &warm,
@@ -146,7 +164,9 @@ pub fn fit_subset(
         budget.max_evals_per_start,
         // Vary the seed with the subset so two different subsets do not
         // explore the identical random cloud.
-        budget.seed.wrapping_add(free.iter().map(|i| 1u64 << i).sum::<u64>()),
+        budget
+            .seed
+            .wrapping_add(free.iter().map(|i| 1u64 << i).sum::<u64>()),
     );
     (expand(&x), -loss, evaluations)
 }
@@ -185,7 +205,8 @@ pub fn forward_select(
             let mut trial = free.clone();
             trial.push(i);
             trial.sort_unstable();
-            let (w, ll, evals) = fit_subset(&mut log_likelihood, current, &trial, budget);
+            let (w, ll, evals) =
+                fit_subset(&mut log_likelihood, current, &trial, budget);
             evaluations += evals;
             decisive_gain[i] = ll - current_ll;
             if best.as_ref().is_none_or(|(_, _, best_ll)| ll > *best_ll) {
@@ -255,7 +276,11 @@ mod tests {
             CHI2_1DF_BONFERRONI,
         );
         assert_eq!(sel.freed(), vec!["glossed"], "verdicts: {:?}", sel.freed());
-        assert!((sel.weights.glossed - 0.03).abs() < 5e-3, "got {}", sel.weights.glossed);
+        assert!(
+            (sel.weights.glossed - 0.03).abs() < 5e-3,
+            "got {}",
+            sel.weights.glossed
+        );
     }
 
     #[test]
@@ -269,8 +294,14 @@ mod tests {
         let anchored = DepthWeights::ANCHORED;
         assert_eq!(sel.weights.bare_read, anchored.bare_read);
         assert_eq!(sel.weights.hover_glossed, anchored.hover_glossed);
-        assert_eq!(sel.weights.cross_from_production, anchored.cross_from_production);
-        assert_eq!(sel.weights.hover_difficulty_step, anchored.hover_difficulty_step);
+        assert_eq!(
+            sel.weights.cross_from_production,
+            anchored.cross_from_production
+        );
+        assert_eq!(
+            sel.weights.hover_difficulty_step,
+            anchored.hover_difficulty_step
+        );
         assert_eq!(sel.pinned().len(), DEPTH_WEIGHT_COUNT - 1);
     }
 
@@ -311,7 +342,9 @@ mod tests {
     fn two_real_parameters_are_both_found() {
         let sel = forward_select(
             |w: DepthWeights| {
-                -20_000.0 * ((w.glossed - 0.04).powi(2) + (w.bare_read - 0.35).powi(2))
+                -20_000.0
+                    * ((w.glossed - 0.04).powi(2)
+                        + (w.bare_read - 0.35).powi(2))
             },
             &no_support(),
             SearchBudget::default(),

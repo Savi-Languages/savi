@@ -38,7 +38,8 @@ fn app(ai: Option<Arc<AiState>>) -> axum::Router {
     build_router(state)
 }
 
-/// An AiState with one Groq chat provider + one DeepL key, wired to a `FakeLlm`.
+/// An AiState with one Groq chat provider + one DeepL key, wired to a
+/// `FakeLlm`.
 fn ai_with(fake: FakeLlm) -> Option<Arc<AiState>> {
     Some(AiState::from_parts(
         vec![ChatProvider::new("groq", false, "llama")],
@@ -51,7 +52,11 @@ fn ai_with(fake: FakeLlm) -> Option<Arc<AiState>> {
 /// user can store their own keys through the real endpoint and then spend them
 /// through the real chain. Returns the router and the shared `FakeLlm`, since
 /// the assertions are about which credential the transport saw.
-fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<String>) -> axum::Router {
+fn app_byok(
+    fake: Arc<FakeLlm>,
+    savi_chat: Vec<ChatProvider>,
+    savi_deepl: Vec<String>,
+) -> axum::Router {
     use base64::Engine as _;
     let secret = base64::engine::general_purpose::STANDARD.encode([11u8; 32]);
     let state = Arc::new(AppState {
@@ -68,7 +73,11 @@ fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<St
         objects: None,
         stt: None,
         seal_key: Some(Arc::new(
-            savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
+            savi_cloud::crypto::TokenKey::from_base64_named(
+                &secret,
+                "SAVI_KEY_SEAL_SECRET",
+            )
+            .unwrap(),
         )),
         target_locks: Default::default(),
     });
@@ -76,16 +85,28 @@ fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<St
 }
 
 /// Store one of the user's own keys through the real endpoint.
-async fn add_user_key(app: &axum::Router, provider: &str, key: &str, model: Option<&str>) {
+async fn add_user_key(
+    app: &axum::Router,
+    provider: &str,
+    key: &str,
+    model: Option<&str>,
+) {
     let mut body = serde_json::json!({ "provider": provider, "key": key });
     if let Some(m) = model {
         body["model"] = serde_json::Value::String(m.into());
     }
     let (status, res) = send(app, post("/v2/api-keys", body)).await;
-    assert_eq!(status, StatusCode::OK, "could not store {provider} key: {res}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "could not store {provider} key: {res}"
+    );
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -119,12 +140,18 @@ fn post_noauth(uri: &str, body: serde_json::Value) -> Request<Body> {
 #[tokio::test]
 async fn ai_routes_require_auth() {
     let app = app(ai_with(FakeLlm::new().with_chat("groq", Ok("hi"))));
-    let (status, _) =
-        send(&app, post_noauth("/v2/ai/chat", serde_json::json!({ "messages": [] }))).await;
+    let (status, _) = send(
+        &app,
+        post_noauth("/v2/ai/chat", serde_json::json!({ "messages": [] })),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = send(
         &app,
-        post_noauth("/v2/ai/translate", serde_json::json!({ "text": "hi", "targetLang": "es" })),
+        post_noauth(
+            "/v2/ai/translate",
+            serde_json::json!({ "text": "hi", "targetLang": "es" }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -135,12 +162,21 @@ async fn unconfigured_deployment_answers_501() {
     let app = app(None);
     let (status, _) = send(
         &app,
-        post("/v2/ai/chat", serde_json::json!({ "messages": [{"role":"user","content":"hi"}] })),
+        post(
+            "/v2/ai/chat",
+            serde_json::json!({ "messages": [{"role":"user","content":"hi"}] }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    let (status, _) =
-        send(&app, post("/v2/ai/translate", serde_json::json!({ "text": "hi", "targetLang": "es" }))).await;
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/ai/translate",
+            serde_json::json!({ "text": "hi", "targetLang": "es" }),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -149,7 +185,10 @@ async fn chat_returns_the_provider_completion() {
     let app = app(ai_with(FakeLlm::new().with_chat("groq", Ok("an answer"))));
     let (status, body) = send(
         &app,
-        post("/v2/ai/chat", serde_json::json!({ "messages": [{"role":"user","content":"hi"}] })),
+        post(
+            "/v2/ai/chat",
+            serde_json::json!({ "messages": [{"role":"user","content":"hi"}] }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -161,7 +200,11 @@ async fn chat_returns_the_provider_completion() {
 #[tokio::test]
 async fn chat_empty_messages_is_400() {
     let app = app(ai_with(FakeLlm::new().with_chat("groq", Ok("hi"))));
-    let (status, _) = send(&app, post("/v2/ai/chat", serde_json::json!({ "messages": [] }))).await;
+    let (status, _) = send(
+        &app,
+        post("/v2/ai/chat", serde_json::json!({ "messages": [] })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -170,7 +213,10 @@ async fn chat_all_providers_fail_is_502() {
     let app = app(ai_with(FakeLlm::new().with_chat("groq", Err(500))));
     let (status, _) = send(
         &app,
-        post("/v2/ai/chat", serde_json::json!({ "messages": [{"role":"user","content":"hi"}] })),
+        post(
+            "/v2/ai/chat",
+            serde_json::json!({ "messages": [{"role":"user","content":"hi"}] }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -178,9 +224,17 @@ async fn chat_all_providers_fail_is_502() {
 
 #[tokio::test]
 async fn translate_returns_deepl_result() {
-    let app = app(ai_with(FakeLlm::new().with_deepl("k1", Ok(("hola", Some("EN"))))));
-    let (status, body) =
-        send(&app, post("/v2/ai/translate", serde_json::json!({ "text": "hi", "targetLang": "es" }))).await;
+    let app = app(ai_with(
+        FakeLlm::new().with_deepl("k1", Ok(("hola", Some("EN")))),
+    ));
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/ai/translate",
+            serde_json::json!({ "text": "hi", "targetLang": "es" }),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["text"], "hola");
     assert_eq!(body["provider"], "deepl");
@@ -190,10 +244,18 @@ async fn translate_returns_deepl_result() {
 #[tokio::test]
 async fn translate_falls_back_to_llm_when_deepl_exhausted() {
     // DeepL quota exhausted (456) → LLM chain answers.
-    let fake = FakeLlm::new().with_deepl("k1", Err(456)).with_chat("groq", Ok("hola (llm)"));
+    let fake = FakeLlm::new()
+        .with_deepl("k1", Err(456))
+        .with_chat("groq", Ok("hola (llm)"));
     let app = app(ai_with(fake));
-    let (status, body) =
-        send(&app, post("/v2/ai/translate", serde_json::json!({ "text": "hi", "targetLang": "es" }))).await;
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/ai/translate",
+            serde_json::json!({ "text": "hi", "targetLang": "es" }),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["text"], "hola (llm)");
     assert_eq!(body["provider"], "llm:groq");
@@ -205,22 +267,68 @@ async fn translate_falls_back_to_llm_when_deepl_exhausted() {
 async fn research_requires_auth_and_a_search_provider() {
     let app = app(ai_with(FakeLlm::new()));
     let body = serde_json::json!({"messages":[{"role":"user","content":"series numbering"}]});
-    assert_eq!(send(&app, post_noauth("/v2/ai/research", body.clone())).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(send(&app, post("/v2/ai/research", body)).await.0, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(
+        send(&app, post_noauth("/v2/ai/research", body.clone()))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&app, post("/v2/ai/research", body)).await.0,
+        StatusCode::NOT_IMPLEMENTED
+    );
 }
 
 struct ResearchOnly;
 impl savi_cloud::ai::LlmTransport for ResearchOnly {
-    fn research(&self, provider: &ChatProvider, _: &[savi_cloud::ai::ChatMessage]) -> Result<savi_cloud::ai::ResearchResponse, savi_cloud::ai::LlmError> {
+    fn research(
+        &self,
+        provider: &ChatProvider,
+        _: &[savi_cloud::ai::ChatMessage],
+    ) -> Result<savi_cloud::ai::ResearchResponse, savi_cloud::ai::LlmError>
+    {
         assert_eq!(provider.name, "openrouter");
-        Ok(savi_cloud::ai::ResearchResponse {text:"Numbering evidence".into(),truncated:false,sources:vec![savi_cloud::ai::ResearchSource{url:"https://example.com/guide".into(),title:"Guide".into(),content:None}]})
+        Ok(savi_cloud::ai::ResearchResponse {
+            text: "Numbering evidence".into(),
+            truncated: false,
+            sources: vec![savi_cloud::ai::ResearchSource {
+                url: "https://example.com/guide".into(),
+                title: "Guide".into(),
+                content: None,
+            }],
+        })
     }
-    fn chat(&self, _: &ChatProvider, _: &[savi_cloud::ai::ChatMessage], _: u32) -> Result<savi_cloud::ai::Completion,savi_cloud::ai::LlmError> { panic!("ungrounded fallback must not run") }
-    fn translate(&self, _: &str, _: &str, _: &str, _: &str, _: Option<&str>, _: Option<&str>, _: std::time::Duration) -> Result<savi_cloud::ai::DeeplResult,savi_cloud::ai::LlmError> { unreachable!() }
+    fn chat(
+        &self,
+        _: &ChatProvider,
+        _: &[savi_cloud::ai::ChatMessage],
+        _: u32,
+    ) -> Result<savi_cloud::ai::Completion, savi_cloud::ai::LlmError> {
+        panic!("ungrounded fallback must not run")
+    }
+    fn translate(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: std::time::Duration,
+    ) -> Result<savi_cloud::ai::DeeplResult, savi_cloud::ai::LlmError> {
+        unreachable!()
+    }
 }
 #[tokio::test]
 async fn research_preserves_sources_and_rejects_oversized_input() {
-    let app = app(Some(AiState::from_parts(vec![ChatProvider::new("groq",false,"fast"),ChatProvider::new("openrouter",false,"search")],vec![],Arc::new(ResearchOnly))));
+    let app = app(Some(AiState::from_parts(
+        vec![
+            ChatProvider::new("groq", false, "fast"),
+            ChatProvider::new("openrouter", false, "search"),
+        ],
+        vec![],
+        Arc::new(ResearchOnly),
+    )));
     let (status, body) = send(&app, post("/v2/ai/research",serde_json::json!({"messages":[{"role":"user","content":"series numbering"}]}))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["sources"][0]["url"], "https://example.com/guide");
@@ -239,18 +347,31 @@ async fn a_users_own_key_is_spent_before_savis() {
     // Both providers would succeed, so the ONLY thing deciding the outcome is
     // the order — which is the promise under test.
     let fake = Arc::new(
-        FakeLlm::new().with_chat("anthropic", Ok("from anthropic")).with_chat("groq", Ok("from groq")),
+        FakeLlm::new()
+            .with_chat("anthropic", Ok("from anthropic"))
+            .with_chat("groq", Ok("from groq")),
     );
-    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    let app = app_byok(
+        fake.clone(),
+        vec![ChatProvider::new("groq", false, "llama")],
+        vec![],
+    );
     add_user_key(&app, "anthropic", "sk-ant-users-own", None).await;
 
     let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["provider"], "anthropic");
-    assert_eq!(fake.chat_calls(), vec!["anthropic"], "savi's chain must not be reached");
+    assert_eq!(
+        fake.chat_calls(),
+        vec!["anthropic"],
+        "savi's chain must not be reached"
+    );
 
     let (_, key, _) = fake.chat_specs()[0].clone();
-    assert_eq!(key, "sk-ant-users-own", "the user's OWN credential must be the one spent");
+    assert_eq!(
+        key, "sk-ant-users-own",
+        "the user's OWN credential must be the one spent"
+    );
 }
 
 #[tokio::test]
@@ -260,7 +381,9 @@ async fn the_most_recently_added_key_is_the_one_spent_first() {
     // so if the OLDEST won, promoting a provider would mean deleting and
     // re-pasting every other key.
     let fake = Arc::new(
-        FakeLlm::new().with_chat("openai", Ok("from openai")).with_chat("anthropic", Ok("from anthropic")),
+        FakeLlm::new()
+            .with_chat("openai", Ok("from openai"))
+            .with_chat("anthropic", Ok("from anthropic")),
     );
     let app = app_byok(fake.clone(), vec![], vec![]);
     add_user_key(&app, "openai", "sk-openai-older", None).await;
@@ -287,7 +410,10 @@ async fn an_older_key_still_backs_up_the_newest_one() {
 
     let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["provider"], "openai", "the older key must still be tried");
+    assert_eq!(
+        body["provider"], "openai",
+        "the older key must still be tried"
+    );
 }
 
 /// Set `ai.model.<provider>` the way the settings UI does.
@@ -338,7 +464,8 @@ async fn the_roaming_setting_picks_the_model_without_touching_the_key() {
     let app = app_byok(fake.clone(), vec![], vec![]);
     add_user_key(&app, "anthropic", "sk-ant-1", None).await;
 
-    let (status, body) = send(&app, put_setting("anthropic", "claude-opus-5")).await;
+    let (status, body) =
+        send(&app, put_setting("anthropic", "claude-opus-5")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     send(&app, post("/v2/ai/chat", chat_body())).await;
@@ -349,11 +476,21 @@ async fn the_roaming_setting_picks_the_model_without_touching_the_key() {
 async fn the_setting_wins_over_the_model_stored_on_the_key() {
     let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
     let app = app_byok(fake.clone(), vec![], vec![]);
-    add_user_key(&app, "anthropic", "sk-ant-1", Some("claude-haiku-4-5-20251001")).await;
+    add_user_key(
+        &app,
+        "anthropic",
+        "sk-ant-1",
+        Some("claude-haiku-4-5-20251001"),
+    )
+    .await;
     send(&app, put_setting("anthropic", "claude-opus-5")).await;
 
     send(&app, post("/v2/ai/chat", chat_body())).await;
-    assert_eq!(fake.chat_specs()[0].2, "claude-opus-5", "the roaming choice is the newer statement");
+    assert_eq!(
+        fake.chat_specs()[0].2,
+        "claude-opus-5",
+        "the roaming choice is the newer statement"
+    );
 }
 
 #[tokio::test]
@@ -370,7 +507,11 @@ async fn a_key_stored_with_a_model_still_uses_it_when_no_setting_exists() {
 #[tokio::test]
 async fn without_a_user_key_the_chain_is_exactly_what_it_was() {
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Ok("from groq")));
-    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    let app = app_byok(
+        fake.clone(),
+        vec![ChatProvider::new("groq", false, "llama")],
+        vec![],
+    );
 
     let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -385,7 +526,11 @@ async fn a_user_key_serves_a_deployment_that_configured_none() {
     let app = app_byok(fake.clone(), vec![], vec![]);
 
     let (status, _) = send(&app, post("/v2/ai/chat", chat_body())).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "no keys anywhere is still a 502");
+    assert_eq!(
+        status,
+        StatusCode::BAD_GATEWAY,
+        "no keys anywhere is still a 502"
+    );
 
     add_user_key(&app, "openai", "sk-openai-mine", None).await;
     let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
@@ -407,7 +552,11 @@ async fn the_users_model_choice_is_honoured_and_defaults_when_omitted() {
     let app2 = app_byok(fake2.clone(), vec![], vec![]);
     add_user_key(&app2, "anthropic", "sk-ant-2", None).await;
     send(&app2, post("/v2/ai/chat", chat_body())).await;
-    assert!(fake2.chat_specs()[0].2.starts_with("claude-"), "got {}", fake2.chat_specs()[0].2);
+    assert!(
+        fake2.chat_specs()[0].2.starts_with("claude-"),
+        "got {}",
+        fake2.chat_specs()[0].2
+    );
 }
 
 #[tokio::test]
@@ -415,9 +564,15 @@ async fn user_keys_are_ordered_before_savis_even_on_the_fast_profile() {
     // `fast` pulls Groq forward WITHIN a tier, never across one: spending
     // savi's key because it is quicker would break the promise.
     let fake = Arc::new(
-        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+        FakeLlm::new()
+            .with_chat("anthropic", Ok("mine"))
+            .with_chat("groq", Ok("savi's")),
     );
-    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    let app = app_byok(
+        fake.clone(),
+        vec![ChatProvider::new("groq", false, "llama")],
+        vec![],
+    );
     add_user_key(&app, "anthropic", "sk-ant-1", None).await;
 
     let body = serde_json::json!({
@@ -469,13 +624,22 @@ async fn a_user_key_reaches_the_translate_llm_fallback() {
 async fn deleting_a_key_stops_it_being_spent_immediately() {
     // The cache has a 60s TTL; a revoked key must not survive it.
     let fake = Arc::new(
-        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+        FakeLlm::new()
+            .with_chat("anthropic", Ok("mine"))
+            .with_chat("groq", Ok("savi's")),
     );
-    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    let app = app_byok(
+        fake.clone(),
+        vec![ChatProvider::new("groq", false, "llama")],
+        vec![],
+    );
 
     let (_, created) = send(
         &app,
-        post("/v2/api-keys", serde_json::json!({ "provider": "anthropic", "key": "sk-ant-1" })),
+        post(
+            "/v2/api-keys",
+            serde_json::json!({ "provider": "anthropic", "key": "sk-ant-1" }),
+        ),
     )
     .await;
     send(&app, post("/v2/ai/chat", chat_body())).await;
@@ -492,15 +656,25 @@ async fn deleting_a_key_stops_it_being_spent_immediately() {
     assert_eq!(status, StatusCode::OK);
 
     send(&app, post("/v2/ai/chat", chat_body())).await;
-    assert_eq!(fake.chat_calls(), vec!["anthropic", "groq"], "the deleted key must not be reused");
+    assert_eq!(
+        fake.chat_calls(),
+        vec!["anthropic", "groq"],
+        "the deleted key must not be reused"
+    );
 }
 
 #[tokio::test]
 async fn one_users_key_is_never_spent_for_another() {
     let fake = Arc::new(
-        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+        FakeLlm::new()
+            .with_chat("anthropic", Ok("mine"))
+            .with_chat("groq", Ok("savi's")),
     );
-    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    let app = app_byok(
+        fake.clone(),
+        vec![ChatProvider::new("groq", false, "llama")],
+        vec![],
+    );
     add_user_key(&app, "anthropic", "sk-ant-leons", None).await;
 
     let req = Request::builder()
@@ -512,7 +686,11 @@ async fn one_users_key_is_never_spent_for_another() {
         .unwrap();
     let (status, body) = send(&app, req).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(fake.chat_calls(), vec!["groq"], "khalifa must fall to savi's chain, not leon's key");
+    assert_eq!(
+        fake.chat_calls(),
+        vec!["groq"],
+        "khalifa must fall to savi's chain, not leon's key"
+    );
 }
 
 // ── Diagnosing a dead chain (2026-08-30) ─────────────────────────────────────
@@ -532,7 +710,10 @@ async fn a_dead_chain_reports_which_provider_said_what() {
     );
     let app = app_byok(
         fake,
-        vec![ChatProvider::new("groq", false, "llama-3.3-70b-versatile"), ChatProvider::new("anthropic", true, "claude-x")],
+        vec![
+            ChatProvider::new("groq", false, "llama-3.3-70b-versatile"),
+            ChatProvider::new("anthropic", true, "claude-x"),
+        ],
         vec![],
     );
 
@@ -554,10 +735,17 @@ async fn an_all_404_chain_is_called_a_configuration_fault() {
     // The distinction that matters when reading a 502 at 2am: a model id rotted
     // (fix the config) versus the providers are down (wait). Every provider
     // rejecting the MODEL is never an outage.
-    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)).with_chat("gemini", Err(404)));
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_chat("groq", Err(404))
+            .with_chat("gemini", Err(404)),
+    );
     let app = app_byok(
         fake,
-        vec![ChatProvider::new("groq", false, "gone"), ChatProvider::new("gemini", false, "also-gone")],
+        vec![
+            ChatProvider::new("groq", false, "gone"),
+            ChatProvider::new("gemini", false, "also-gone"),
+        ],
         vec![],
     );
 
@@ -572,10 +760,17 @@ async fn an_all_404_chain_is_called_a_configuration_fault() {
 async fn a_mixed_failure_is_not_blamed_on_configuration() {
     // A 500 is an outage. Calling that a configuration fault would send the
     // operator to edit a model id that was never wrong.
-    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)).with_chat("gemini", Err(500)));
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_chat("groq", Err(404))
+            .with_chat("gemini", Err(500)),
+    );
     let app = app_byok(
         fake,
-        vec![ChatProvider::new("groq", false, "gone"), ChatProvider::new("gemini", false, "fine")],
+        vec![
+            ChatProvider::new("groq", false, "gone"),
+            ChatProvider::new("gemini", false, "fine"),
+        ],
         vec![],
     );
 
@@ -590,10 +785,17 @@ async fn a_404_is_still_never_retried_but_a_500_is() {
     // The original report guessed "lack of fallback retries". The chain does
     // fall through, and a 404 is correctly not retried — retrying a retired
     // model id just doubles the wait before the same answer.
-    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)).with_chat("gemini", Err(500)));
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_chat("groq", Err(404))
+            .with_chat("gemini", Err(500)),
+    );
     let app = app_byok(
         fake.clone(),
-        vec![ChatProvider::new("groq", false, "gone"), ChatProvider::new("gemini", false, "fine")],
+        vec![
+            ChatProvider::new("groq", false, "gone"),
+            ChatProvider::new("gemini", false, "fine"),
+        ],
         vec![],
     );
     send(&app, post("/v2/ai/chat", chat_body())).await;
@@ -629,10 +831,17 @@ async fn one_live_provider_still_serves_a_chain_of_dead_ones() {
 #[tokio::test]
 async fn an_empty_reply_is_reported_rather_than_silently_skipped() {
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Ok("   ")));
-    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "m")], vec![]);
+    let app =
+        app_byok(fake, vec![ChatProvider::new("groq", false, "m")], vec![]);
     let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(body["error"].as_str().unwrap_or_default().contains("empty reply"), "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("empty reply"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -641,7 +850,8 @@ async fn a_failure_says_which_call_died() {
     // planned or one character could not answer, and those send you looking in
     // completely different places.
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
-    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+    let app =
+        app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
 
     let body = serde_json::json!({
         "messages": [{ "role": "user", "content": "hola" }],
@@ -649,27 +859,39 @@ async fn a_failure_says_which_call_died() {
     });
     let (status, res) = send(&app, post("/v2/ai/chat", body)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(res["error"].as_str().unwrap_or_default().starts_with("orchestrator: "), "{res}");
+    assert!(
+        res["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("orchestrator: "),
+        "{res}"
+    );
 }
 
 #[tokio::test]
 async fn an_absurd_label_cannot_run_away_with_the_error_message() {
     // Client-supplied free text lands in an error string; cap it.
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
-    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+    let app =
+        app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
     let body = serde_json::json!({
         "messages": [{ "role": "user", "content": "hola" }],
         "label": "x".repeat(5000)
     });
     let (_, res) = send(&app, post("/v2/ai/chat", body)).await;
     let message = res["error"].as_str().unwrap_or_default();
-    assert!(message.len() < 500, "label was not truncated: {} chars", message.len());
+    assert!(
+        message.len() < 500,
+        "label was not truncated: {} chars",
+        message.len()
+    );
 }
 
 #[tokio::test]
 async fn a_call_without_a_label_still_reads_cleanly() {
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
-    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+    let app =
+        app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
     let (_, res) = send(&app, post("/v2/ai/chat", chat_body())).await;
     let message = res["error"].as_str().unwrap_or_default();
     assert!(message.starts_with("no configured model"), "{message}");

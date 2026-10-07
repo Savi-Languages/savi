@@ -1,8 +1,9 @@
-//! Episode attention lists. Public profiles are shared; selected words are account-scoped.
+//! Episode attention lists. Public profiles are shared; selected words are
+//! account-scoped.
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
-    opensubs::{SubtitleQuery, FetchError},
+    opensubs::{FetchError, SubtitleQuery},
     AppState,
 };
 use axum::{
@@ -10,7 +11,9 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use savi_core::{event::now_ms, review, subtitle::parse_subtitles, targets::*, vocab::Bucket};
+use savi_core::{
+    event::now_ms, review, subtitle::parse_subtitles, targets::*, vocab::Bucket,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, sync::Arc};
@@ -64,8 +67,9 @@ fn validate(tmdb: i64, season: i32, episode: i32, lang: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// This path deliberately never reads subtitle_uploads. Do not reuse the simulation
-/// endpoint: it prioritizes private uploaded subtitles over provider content.
+/// This path deliberately never reads subtitle_uploads. Do not reuse the
+/// simulation endpoint: it prioritizes private uploaded subtitles over provider
+/// content.
 pub async fn public_profile(
     state: &Arc<AppState>,
     user: &str,
@@ -75,18 +79,20 @@ pub async fn public_profile(
     episode: i32,
 ) -> ApiResult<EpisodeProfile> {
     validate(tmdb, season, episode, lang)?;
-    let analyzer = state
-        .analyzers
-        .get(lang)
-        .ok_or_else(|| ApiError::not_implemented("No analyzer for this language"))?;
-    let profile_key = format!("{PROFILE_VERSION}:{lang}:{tmdb}:{season}:{episode}");
+    let analyzer = state.analyzers.get(lang).ok_or_else(|| {
+        ApiError::not_implemented("No analyzer for this language")
+    })?;
+    let profile_key =
+        format!("{PROFILE_VERSION}:{lang}:{tmdb}:{season}:{episode}");
     let lock = state
         .target_locks
         .builder_lock(&format!("profile:{profile_key}"));
     let _guard = lock.lock().await;
     if let Some(value) = state.store.target_profile_get(&profile_key).await? {
         if let Ok(profile) = serde_json::from_str::<EpisodeProfile>(&value) {
-            if profile.lang == lang && profile.analyzer_version == PROFILE_VERSION {
+            if profile.lang == lang
+                && profile.analyzer_version == PROFILE_VERSION
+            {
                 return Ok(profile);
             }
         }
@@ -108,13 +114,17 @@ pub async fn public_profile(
             season_number: season,
             episode_number: episode,
         };
-        let result = tokio::task::spawn_blocking(move || provider.fetch(&api_key, &query))
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let result = tokio::task::spawn_blocking(move || {
+            provider.fetch(&api_key, &query)
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
         match result {
             Ok(download) => {
                 if download.content.len() > 2 * 1024 * 1024 {
-                    return Err(ApiError::bad_gateway("Subtitle file exceeds 2 MB"));
+                    return Err(ApiError::bad_gateway(
+                        "Subtitle file exceeds 2 MB",
+                    ));
                 }
                 let profile = tokio::task::spawn_blocking(move || {
                     let lines = parse_subtitles(&download.content)
@@ -155,7 +165,9 @@ pub async fn public_profile(
                     )
                     .await?
             }
-            Err(FetchError::Upstream(message)) => return Err(ApiError::bad_gateway(message)),
+            Err(FetchError::Upstream(message)) => {
+                return Err(ApiError::bad_gateway(message))
+            }
         }
     }
     Err(ApiError::new(
@@ -171,14 +183,16 @@ pub async fn get_episode_targets(
     Query(query): Query<TargetQuery>,
 ) -> ApiResult<Json<TargetResponse>> {
     let lang = &query.lang;
-    let profile = public_profile(&state, &user, lang, tmdb, season, episode).await?;
+    let profile =
+        public_profile(&state, &user, lang, tmdb, season, episode).await?;
     let key = format!("{lang}:{tmdb}:{season}:{episode}");
     let lock = state
         .target_locks
         .builder_lock(&format!("pick:{user}:{key}"));
     let _guard = lock.lock().await;
-    // Target reads are infrequent; force the cheap watermark validation so another
-    // instance's newly marked-known event is reflected before selecting.
+    // Target reads are infrequent; force the cheap watermark validation so
+    // another instance's newly marked-known event is reflected before
+    // selecting.
     state.deck_cache.invalidate_user(&user);
     let projections = crate::routes::projections(&state, &user, lang).await?;
     let now = now_ms();
@@ -189,8 +203,10 @@ pub async fn get_episode_targets(
         projections.folded_rows,
         now.div_euclid(86_400_000)
     );
-    let profile_hash =
-        hash(&serde_json::to_string(&profile).map_err(|e| ApiError::internal(e.to_string()))?);
+    let profile_hash = hash(
+        &serde_json::to_string(&profile)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+    );
     if let Some(raw) = state.store.target_pick_get(&user, &key).await? {
         if let Ok(pick) = serde_json::from_str::<TargetResponse>(&raw) {
             if pick.profile_hash == profile_hash
@@ -201,14 +217,17 @@ pub async fn get_episode_targets(
             }
         }
     }
-    let known: HashSet<_> = review::bucket_standings(&projections.deck, &projections.aggs)
-        .into_iter()
-        .filter(|(_, s)| s.bucket == Bucket::Known)
-        .map(|(lemma, _)| lemma)
-        .collect();
+    let known: HashSet<_> =
+        review::bucket_standings(&projections.deck, &projections.aggs)
+            .into_iter()
+            .filter(|(_, s)| s.bucket == Bucket::Known)
+            .map(|(lemma, _)| lemma)
+            .collect();
     let mut suppressed = HashSet::new();
     for action in state.store.target_feedback(&user, lang, tmdb).await? {
-        if action.kind == savi_core::encounter::ActionKind::TargetDismissedNotThis {
+        if action.kind
+            == savi_core::encounter::ActionKind::TargetDismissedNotThis
+        {
             suppressed.insert(action.lemma);
         } else {
             suppressed.remove(&action.lemma);
@@ -261,7 +280,9 @@ pub async fn get_episode_targets(
     if source == "rules" && lang == "ja" {
         shortlist = tokio::task::spawn_blocking(move || {
             for target in &mut shortlist {
-                if let Some(entry) = crate::target_dictionary::lookup(&target.lemma).first() {
+                if let Some(entry) =
+                    crate::target_dictionary::lookup(&target.lemma).first()
+                {
                     target.gloss = entry.senses.first().map(|s| {
                         s.glosses
                             .iter()
@@ -295,7 +316,8 @@ pub async fn get_episode_targets(
         .target_pick_put(
             &user,
             &key,
-            &serde_json::to_string(&response).map_err(|e| ApiError::internal(e.to_string()))?,
+            &serde_json::to_string(&response)
+                .map_err(|e| ApiError::internal(e.to_string()))?,
         )
         .await?;
     Ok(Json(response))
@@ -324,10 +346,9 @@ pub async fn get_season_targets(
 ) -> ApiResult<Json<SeasonTargets>> {
     let lang = &query.lang;
     validate(tmdb, season, 1, lang)?;
-    let analyzer = state
-        .analyzers
-        .get(lang)
-        .ok_or_else(|| ApiError::not_implemented("No analyzer for this language"))?;
+    let analyzer = state.analyzers.get(lang).ok_or_else(|| {
+        ApiError::not_implemented("No analyzer for this language")
+    })?;
     let prefix = format!("{PROFILE_VERSION}:{lang}:{tmdb}:{season}:");
     let mut profiles: Vec<(i32, EpisodeProfile)> = state
         .store
@@ -380,8 +401,10 @@ pub async fn get_season_targets(
         targets.truncate(limit);
         targets
     };
-    // Watchlist usefulness sums the season without privileging a starting episode.
-    let top_words = rank(&profiles.iter().map(|(_, p)| (0, p)).collect::<Vec<_>>(), 5);
+    // Watchlist usefulness sums the season without privileging a starting
+    // episode.
+    let top_words =
+        rank(&profiles.iter().map(|(_, p)| (0, p)).collect::<Vec<_>>(), 5);
     let episodes = profiles
         .iter()
         .map(|(episode, _)| {
@@ -409,15 +432,20 @@ pub struct CheckTargetsBody {
     tmdb: i64,
     lemmas: Vec<String>,
 }
-/// Fresh, bounded eligibility read for automatic mining. No provider or AI work.
+/// Fresh, bounded eligibility read for automatic mining. No provider or AI
+/// work.
 pub async fn check_targets(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Json(body): Json<CheckTargetsBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     validate(body.tmdb, 1, 1, &body.lang)?;
-    if body.lemmas.len() > 15 || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256) {
-        return Err(ApiError::bad_request("expected at most 15 bounded lemmas"));
+    if body.lemmas.len() > 15
+        || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256)
+    {
+        return Err(ApiError::bad_request(
+            "expected at most 15 bounded lemmas",
+        ));
     }
     state.deck_cache.invalidate_user(&user);
     let p = crate::routes::projections(&state, &user, &body.lang).await?;
@@ -433,7 +461,8 @@ pub async fn check_targets(
         .lemmas
         .into_iter()
         .filter(|l| {
-            !suppressed.contains(l) && standings.get(l).is_none_or(|s| s.bucket != Bucket::Known)
+            !suppressed.contains(l)
+                && standings.get(l).is_none_or(|s| s.bucket != Bucket::Known)
         })
         .collect();
     let settings = state.store.settings(&user).await?;

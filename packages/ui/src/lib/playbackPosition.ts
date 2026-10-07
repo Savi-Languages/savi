@@ -523,11 +523,22 @@ export class PlaybackPositions {
  * the end entirely — the latter happens when a takes-dashboard rebuild
  * shortened the condensed episode under a stale saved position. Pure.
  */
-export function resumePositionMs(savedMs: number | null, durationMs: number): number {
-  if (savedMs === null || !Number.isFinite(savedMs) || savedMs < MIN_RESUME_MS) {
+export function resumePositionMs(
+  savedMs: number | null,
+  durationMs: number,
+): number {
+  if (
+    savedMs === null ||
+    !Number.isFinite(savedMs) ||
+    savedMs < MIN_RESUME_MS
+  ) {
     return 0;
   }
-  if (Number.isFinite(durationMs) && durationMs > 0 && savedMs >= durationMs - END_GUARD_MS) {
+  if (
+    Number.isFinite(durationMs) &&
+    durationMs > 0 &&
+    savedMs >= durationMs - END_GUARD_MS
+  ) {
     return 0;
   }
   return savedMs;

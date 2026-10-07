@@ -24,6 +24,8 @@ describe("isNearBottom", () => {
   it("treats a container shorter than its viewport as at the bottom", () => {
     // Nothing to scroll: there is no "scrolled up" state to protect, and
     // saying otherwise would stop the first few beats from following.
-    expect(isNearBottom({ scrollTop: 0, scrollHeight: 120, clientHeight: 400 })).toBe(true);
+    expect(
+      isNearBottom({ scrollTop: 0, scrollHeight: 120, clientHeight: 400 }),
+    ).toBe(true);
   });
 });

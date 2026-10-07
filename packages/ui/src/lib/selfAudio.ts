@@ -47,7 +47,10 @@ export class SelfAudioReporter {
     this.holders += 1;
     if (this.holders === 1) {
       this.report(true);
-      this.timer = setInterval(() => this.report(true), this.opts.pingMs ?? PING_MS);
+      this.timer = setInterval(
+        () => this.report(true),
+        this.opts.pingMs ?? PING_MS,
+      );
     }
     let released = false;
     return () => {

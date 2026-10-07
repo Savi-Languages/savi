@@ -74,7 +74,16 @@ pub struct TokenEncounter {
 /// The aid situation at encounter time — the active-retrieval vs low-effort
 /// spectrum a Level-2 weighting can lean on. Canonical strings are snake_case
 /// across JSON, SQLite, Postgres, and the TS mirror (like [`ActionKind`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum EncounterContext {
     /// No translation aid was on screen — the user processed the token
@@ -163,7 +172,9 @@ impl TokenEncounter {
 /// Deliberate / imported word-level evidence. Exposures are NOT actions —
 /// they live in [`TokenEncounter`]. Canonical strings are snake_case across
 /// JSON, SQLite, Postgres, and the TS mirror.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
     /// Explicit not-known: the user mined this lemma to a card.
@@ -256,7 +267,12 @@ impl LearningAction {
         a
     }
 
-    pub fn anki_seed(lang: &str, lemma: &str, interval_days: i64, deck: &str) -> Self {
+    pub fn anki_seed(
+        lang: &str,
+        lemma: &str,
+        interval_days: i64,
+        deck: &str,
+    ) -> Self {
         let mut a = Self::base(ActionKind::AnkiSeed, lang, lemma);
         a.interval_days = Some(interval_days);
         a.source = Some(format!("anki:{deck}"));
@@ -365,10 +381,20 @@ mod tests {
         ] {
             let action = LearningAction::base(kind, "es", "casa");
             let mut aggs = std::collections::HashMap::new();
-            crate::vocab::aggregate_into(&mut aggs, "es", &[], &[action], |_| None);
+            crate::vocab::aggregate_into(
+                &mut aggs,
+                "es",
+                &[],
+                &[action],
+                |_| None,
+            );
             assert!(aggs.is_empty());
         }
-        let action = LearningAction::base(ActionKind::TargetDismissedKnown, "es", "casa");
+        let action = LearningAction::base(
+            ActionKind::TargetDismissedKnown,
+            "es",
+            "casa",
+        );
         let mut aggs = std::collections::HashMap::new();
         crate::vocab::aggregate_into(&mut aggs, "es", &[], &[action], |_| None);
         assert_eq!(aggs["casa"].bucket(), Some(crate::vocab::Bucket::Known));
@@ -401,7 +427,8 @@ mod tests {
 
     #[test]
     fn encounter_carries_surface_not_lemma() {
-        let e = TokenEncounter::new("ja", "話した", Some("ambient:Spotify".into()));
+        let e =
+            TokenEncounter::new("ja", "話した", Some("ambient:Spotify".into()));
         let json = serde_json::to_string(&e).unwrap();
         assert!(json.contains("\"surface\":\"話した\""), "json was: {json}");
         assert!(json.contains("\"occurredAtMs\""), "json was: {json}");
@@ -409,10 +436,20 @@ mod tests {
 
     #[test]
     fn evidence_classes_are_disjoint_per_action() {
-        let mature = LearningAction::anki_seed("ja", "承認", MATURE_INTERVAL_DAYS, "Mining");
+        let mature = LearningAction::anki_seed(
+            "ja",
+            "承認",
+            MATURE_INTERVAL_DAYS,
+            "Mining",
+        );
         assert!(mature.is_known_evidence() && !mature.is_box_evidence());
 
-        let young = LearningAction::anki_seed("ja", "承認", MATURE_INTERVAL_DAYS - 1, "Mining");
+        let young = LearningAction::anki_seed(
+            "ja",
+            "承認",
+            MATURE_INTERVAL_DAYS - 1,
+            "Mining",
+        );
         assert!(!young.is_known_evidence() && young.is_box_evidence());
 
         let flag = LearningAction::flagged("ja", "承認", None);

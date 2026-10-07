@@ -86,7 +86,10 @@ pub struct AmbientSessionizer {
 
 impl AmbientSessionizer {
     pub fn new(tz_offset_min: i32) -> Self {
-        Self { open: None, tz_offset_min }
+        Self {
+            open: None,
+            tz_offset_min,
+        }
     }
 
     /// Record one transcribed speech window (`spoken_tokens` = whitespace
@@ -109,7 +112,8 @@ impl AmbientSessionizer {
         let continues = self.open.as_ref().is_some_and(|run| {
             // The thinking gap since the last prompt is part of the credit, so
             // it participates in the cap check too.
-            let gap = (window_start_ms - run.last_end_ms).clamp(0, AMBIENT_RUN_GAP_MS + 1);
+            let gap = (window_start_ms - run.last_end_ms)
+                .clamp(0, AMBIENT_RUN_GAP_MS + 1);
             run.bundle_id == bundle_id
                 && run.lang == lang
                 && window_start_ms - run.last_end_ms <= AMBIENT_RUN_GAP_MS
@@ -126,7 +130,8 @@ impl AmbientSessionizer {
             Some(run) => {
                 // Prompt + the thinking pause that preceded it (the run-gap
                 // check above already bounded the pause at a minute).
-                run.engaged_ms += duration + (window_start_ms - run.last_end_ms).max(0);
+                run.engaged_ms +=
+                    duration + (window_start_ms - run.last_end_ms).max(0);
                 run.last_end_ms = window_end_ms.max(run.last_end_ms);
                 run.speaking_ms += duration;
                 run.spoken_tokens += spoken_tokens.max(0);
@@ -154,7 +159,12 @@ impl AmbientSessionizer {
     /// thinking-gap credit exists for — so it extends that run under the same
     /// gap and cap rules. `speaking_ms`/`spoken_tokens` are deliberately NOT
     /// touched: measured WPM must divide by transcribed speech only.
-    pub fn extend_if_open(&mut self, bundle_id: &str, start_ms: i64, end_ms: i64) {
+    pub fn extend_if_open(
+        &mut self,
+        bundle_id: &str,
+        start_ms: i64,
+        end_ms: i64,
+    ) {
         use savi_core::engagement::MAX_SESSION_MS;
         let Some(run) = &mut self.open else { return };
         if run.bundle_id != bundle_id {
@@ -162,7 +172,9 @@ impl AmbientSessionizer {
         }
         let gap = (start_ms - run.last_end_ms).max(0);
         let duration = (end_ms - start_ms).max(0);
-        if gap > AMBIENT_RUN_GAP_MS || run.engaged_ms + gap + duration > MAX_SESSION_MS {
+        if gap > AMBIENT_RUN_GAP_MS
+            || run.engaged_ms + gap + duration > MAX_SESSION_MS
+        {
             return; // past the gap (idle flush will close it) or the row cap
         }
         run.engaged_ms += gap + duration;
@@ -171,15 +183,22 @@ impl AmbientSessionizer {
 
     /// Emit the open run if the world has gone quiet — called from the
     /// engine's idle path so sessions land promptly instead of at shutdown.
-    pub fn flush_if_idle(&mut self, now_ms: i64) -> Option<savi_core::engagement::EngagementSession> {
+    pub fn flush_if_idle(
+        &mut self,
+        now_ms: i64,
+    ) -> Option<savi_core::engagement::EngagementSession> {
         match &self.open {
-            Some(run) if now_ms - run.last_end_ms > AMBIENT_RUN_GAP_MS => self.flush(),
+            Some(run) if now_ms - run.last_end_ms > AMBIENT_RUN_GAP_MS => {
+                self.flush()
+            }
             _ => None,
         }
     }
 
     /// Emit whatever is open (shutdown).
-    pub fn flush(&mut self) -> Option<savi_core::engagement::EngagementSession> {
+    pub fn flush(
+        &mut self,
+    ) -> Option<savi_core::engagement::EngagementSession> {
         let run = self.open.take()?;
         if run.engaged_ms <= 0 {
             return None;
@@ -249,7 +268,10 @@ pub enum GateOutput {
     /// Real speech, bound for transcription.
     Window(SpeechWindow),
     /// Voiced but too short to transcribe — engagement evidence only.
-    Blip { started_at_ms: i64, duration_ms: i64 },
+    Blip {
+        started_at_ms: i64,
+        duration_ms: i64,
+    },
 }
 
 /// Per-process energy gate. Leading silence never enters; interior silence
@@ -287,7 +309,9 @@ impl SpeechGate {
         let mut closed: Option<GateOutput> = None;
 
         for sub in chunk.chunks(frame) {
-            let rms = (sub.iter().map(|s| s * s).sum::<f32>() / sub.len() as f32).sqrt();
+            let rms = (sub.iter().map(|s| s * s).sum::<f32>()
+                / sub.len() as f32)
+                .sqrt();
             let speech = rms >= RMS_THRESHOLD;
 
             if self.started_at_ms.is_none() {
@@ -298,9 +322,14 @@ impl SpeechGate {
             }
 
             self.buf.extend_from_slice(sub);
-            self.trailing_silence = if speech { 0 } else { self.trailing_silence + sub.len() };
+            self.trailing_silence = if speech {
+                0
+            } else {
+                self.trailing_silence + sub.len()
+            };
 
-            let gap = self.trailing_silence >= self.secs_to_samples(SILENCE_GAP_SECS);
+            let gap =
+                self.trailing_silence >= self.secs_to_samples(SILENCE_GAP_SECS);
             let full = self.buf.len() >= self.secs_to_samples(MAX_WINDOW_SECS);
             if (gap || full) && closed.is_none() {
                 closed = self.close();
@@ -343,7 +372,8 @@ impl SpeechGate {
             // spoken to — see [`GateOutput::Blip`].
             return Some(GateOutput::Blip {
                 started_at_ms,
-                duration_ms: (speech_len as i64 * 1000) / self.sample_rate_hz.max(1) as i64,
+                duration_ms: (speech_len as i64 * 1000)
+                    / self.sample_rate_hz.max(1) as i64,
             });
         }
         Some(GateOutput::Window(SpeechWindow {
@@ -400,7 +430,8 @@ pub fn start_ambient_engine(
     events: Receiver<AmbientEvent>,
 ) -> AmbientHandle {
     let stop = Arc::new(AtomicBool::new(false));
-    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, GateOutput)>>> = Arc::default();
+    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, GateOutput)>>> =
+        Arc::default();
 
     // Gate thread: chunks → per-process SpeechGates → window queue.
     {
@@ -599,10 +630,17 @@ mod tests {
         // session overlapping the `flashcard` one.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        assert!(state.ambient_should_skip("dev.leoncao.savi", ProcessOwner::Other));
-        assert!(state.ambient_should_skip("dev.leoncao.savi.helper", ProcessOwner::Other));
+        assert!(
+            state.ambient_should_skip("dev.leoncao.savi", ProcessOwner::Other)
+        );
+        assert!(state.ambient_should_skip(
+            "dev.leoncao.savi.helper",
+            ProcessOwner::Other
+        ));
         // Case-insensitively, since bundle ids arrive as the OS reports them.
-        assert!(state.ambient_should_skip("DEV.LEONCAO.SAVI", ProcessOwner::Other));
+        assert!(
+            state.ambient_should_skip("DEV.LEONCAO.SAVI", ProcessOwner::Other)
+        );
     }
 
     #[test]
@@ -616,7 +654,10 @@ mod tests {
         // Ownership, not the bundle id, is what settles this.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::SelfApp));
+        assert!(state.ambient_should_skip(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::SelfApp
+        ));
         // Helpers of ours that report no bundle id at all are still ours.
         assert!(state.ambient_should_skip("", ProcessOwner::SelfApp));
     }
@@ -630,8 +671,11 @@ mod tests {
         // WebKit skip threw away everyone else's audio to exclude our own.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        assert!(!state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
-        assert!(!state.ambient_should_skip("com.apple.Safari", ProcessOwner::Other));
+        assert!(!state
+            .ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
+        assert!(
+            !state.ambient_should_skip("com.apple.Safari", ProcessOwner::Other)
+        );
     }
 
     #[test]
@@ -642,9 +686,13 @@ mod tests {
         // voice as exposure of the word under review corrupts the data.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Unknown));
+        assert!(state.ambient_should_skip(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::Unknown
+        ));
         // Targeted, not global: an unattributable Spotify is still Spotify.
-        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Unknown));
+        assert!(!state
+            .ambient_should_skip("com.spotify.client", ProcessOwner::Unknown));
     }
 
     /// The Windows halves of the three rules above. Same states, same
@@ -663,15 +711,20 @@ mod tests {
         // Ours by ownership: our WebView2 host is a child of savi.exe, so the
         // reviewer's TTS and the re-listen player land here — the same trap
         // `com.apple.WebKit.GPU` is on macOS.
-        assert!(state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::SelfApp));
+        assert!(state
+            .ambient_should_skip("msedgewebview2.exe", ProcessOwner::SelfApp));
 
         // Someone ELSE's WebView2 host is real exposure, exactly as another
         // app's WKWebView is.
-        assert!(!state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::Other));
+        assert!(!state
+            .ambient_should_skip("msedgewebview2.exe", ProcessOwner::Other));
 
         // Unattributable webview audio is skipped rather than guessed at.
-        assert!(state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::Unknown));
-        assert!(!state.ambient_should_skip("spotify.exe", ProcessOwner::Unknown));
+        assert!(state
+            .ambient_should_skip("msedgewebview2.exe", ProcessOwner::Unknown));
+        assert!(
+            !state.ambient_should_skip("spotify.exe", ProcessOwner::Unknown)
+        );
 
         // Edge the BROWSER is not a webview host: it yields to the extension
         // while watching, and is recorded otherwise.
@@ -694,13 +747,19 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
         state.note_self_audio(true);
-        assert!(state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
-        assert!(state.ambient_should_skip("com.rosettastone.Learn", ProcessOwner::Other));
+        assert!(state
+            .ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        assert!(state
+            .ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
+        assert!(state.ambient_should_skip(
+            "com.rosettastone.Learn",
+            ProcessOwner::Other
+        ));
 
         // Released the moment playback stops — not at the end of the hold.
         state.note_self_audio(false);
-        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        assert!(!state
+            .ambient_should_skip("com.spotify.client", ProcessOwner::Other));
     }
 
     #[test]
@@ -711,12 +770,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
         state.note_self_audio(true);
-        state
-            .self_audio_busy_until_ms
-            .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
-        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        state.self_audio_busy_until_ms.store(
+            savi_core::event::now_ms() - 1,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        assert!(!state
+            .ambient_should_skip("com.spotify.client", ProcessOwner::Other));
         // …but our own webview is still ours, hold or no hold.
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::SelfApp));
+        assert!(state.ambient_should_skip(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::SelfApp
+        ));
     }
 
     #[test]
@@ -728,16 +792,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
         // Idle: a browser playing something savi isn't tracking is fair game.
-        assert!(!state.ambient_should_skip("com.google.Chrome.helper", ProcessOwner::Other));
+        assert!(!state.ambient_should_skip(
+            "com.google.Chrome.helper",
+            ProcessOwner::Other
+        ));
 
         state.note_browser_activity();
-        assert!(state.ambient_should_skip("com.google.Chrome.helper", ProcessOwner::Other));
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
+        assert!(state.ambient_should_skip(
+            "com.google.Chrome.helper",
+            ProcessOwner::Other
+        ));
+        assert!(state
+            .ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
 
         // …but only the browser. Music and drill apps keep being recorded
         // through the same period — the suppression is targeted, not global.
-        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
-        assert!(!state.ambient_should_skip("com.rosettastone.Learn", ProcessOwner::Other));
+        assert!(!state
+            .ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        assert!(!state.ambient_should_skip(
+            "com.rosettastone.Learn",
+            ProcessOwner::Other
+        ));
     }
 
     #[test]
@@ -746,14 +821,17 @@ mod tests {
         // browser back rather than being suppressed forever.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        state
-            .browser_busy_until_ms
-            .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
-        assert!(!state.ambient_should_skip("com.google.Chrome", ProcessOwner::Other));
+        state.browser_busy_until_ms.store(
+            savi_core::event::now_ms() - 1,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        assert!(!state
+            .ambient_should_skip("com.google.Chrome", ProcessOwner::Other));
     }
 
     #[test]
-    fn default_ambient_langs_exclude_english_but_keep_every_supported_language() {
+    fn default_ambient_langs_exclude_english_but_keep_every_supported_language()
+    {
         // English has an analyzer, so without an explicit list every English
         // podcast near the machine became stored word rows. Dropping the
         // language somebody IS studying would be the worse failure, so the
@@ -761,7 +839,10 @@ mod tests {
         // the webview narrows it to the studied one once it can sign in.
         let langs = crate::default_ambient_langs();
         for supported in ["es", "ja", "fr", "de"] {
-            assert!(langs.contains(&supported.to_string()), "{supported} missing");
+            assert!(
+                langs.contains(&supported.to_string()),
+                "{supported} missing"
+            );
         }
         assert!(!langs.contains(&"en".to_string()));
     }
@@ -775,10 +856,15 @@ mod tests {
         // The founder's rule: that thinking IS the engagement, same as the
         // flashcard clock counting a paused-but-active card.
         assert!(s.push("com.rosettastone", "es", 0, 20_000, 1).is_none());
-        assert!(s.push("com.rosettastone", "es", 50_000, 70_000, 1).is_none());
+        assert!(s
+            .push("com.rosettastone", "es", 50_000, 70_000, 1)
+            .is_none());
         let out = s.flush().expect("an open run flushes");
 
-        assert_eq!(out.engaged_ms, 70_000, "prompts plus the thinking between them");
+        assert_eq!(
+            out.engaged_ms, 70_000,
+            "prompts plus the thinking between them"
+        );
         assert_eq!(out.started_at_ms, 0);
         assert_eq!(out.ended_at_ms, 70_000);
         assert_eq!(out.source.as_deref(), Some("ambient:com.rosettastone"));
@@ -808,7 +894,9 @@ mod tests {
         let mut s = AmbientSessionizer::new(0);
         assert!(s.push("app", "es", 0, 10_000, 1).is_none());
         // 61s past the last END → new run; the old one is emitted.
-        let closed = s.push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000, 1).unwrap();
+        let closed = s
+            .push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000, 1)
+            .unwrap();
         assert_eq!(closed.engaged_ms, 10_000);
         let second = s.flush().unwrap();
         assert_eq!(second.started_at_ms, 10_000 + AMBIENT_RUN_GAP_MS + 1_000);
@@ -822,7 +910,10 @@ mod tests {
         assert_eq!(closed.source.as_deref(), Some("ambient:rosetta"));
 
         let closed = s.push("spotify", "ja", 21_000, 30_000, 1).unwrap();
-        assert_eq!(closed.lang, "es", "language flip is a different kind of listening");
+        assert_eq!(
+            closed.lang, "es",
+            "language flip is a different kind of listening"
+        );
         assert_eq!(s.flush().unwrap().lang, "ja");
     }
 
@@ -843,7 +934,11 @@ mod tests {
         let closed = s.flush().expect("the run is still open");
         assert_eq!(closed.engaged_ms, at, "thinks + prompts all credited");
         assert_eq!(closed.ended_at_ms, at);
-        assert_eq!(closed.speaking_ms, Some(10_000), "blips add no speaking time (WPM stays honest)");
+        assert_eq!(
+            closed.speaking_ms,
+            Some(10_000),
+            "blips add no speaking time (WPM stays honest)"
+        );
     }
 
     #[test]
@@ -881,7 +976,9 @@ mod tests {
         let mut emitted = Vec::new();
         for i in 0..30 {
             let start = i * 26_000;
-            if let Some(done) = s.push("rosetta", "es", start, start + 25_000, 1) {
+            if let Some(done) =
+                s.push("rosetta", "es", start, start + 25_000, 1)
+            {
                 emitted.push(done);
             }
         }
@@ -896,7 +993,10 @@ mod tests {
             "chunking must not lose prompt time: {total}"
         );
         for e in &emitted {
-            assert!(e.engaged_ms <= MAX_SESSION_MS, "a chunk above the clamp loses time");
+            assert!(
+                e.engaged_ms <= MAX_SESSION_MS,
+                "a chunk above the clamp loses time"
+            );
             assert!(e.engaged_ms <= e.ended_at_ms - e.started_at_ms);
         }
     }
@@ -905,7 +1005,10 @@ mod tests {
     fn idle_flush_lands_a_finished_run_without_waiting_for_shutdown() {
         let mut s = AmbientSessionizer::new(0);
         s.push("rosetta", "es", 0, 10_000, 1);
-        assert!(s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS).is_none(), "not idle yet");
+        assert!(
+            s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS).is_none(),
+            "not idle yet"
+        );
         let out = s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS + 1).unwrap();
         assert_eq!(out.engaged_ms, 10_000);
         assert!(s.flush().is_none(), "nothing left open");
@@ -927,7 +1030,9 @@ mod tests {
     }
 
     fn tone(secs: f32, rate: u32) -> Vec<f32> {
-        (0..(secs * rate as f32) as usize).map(|i| (i as f32 * 0.05).sin() * 0.5).collect()
+        (0..(secs * rate as f32) as usize)
+            .map(|i| (i as f32 * 0.05).sin() * 0.5)
+            .collect()
     }
 
     fn silence(secs: f32, rate: u32) -> Vec<f32> {
@@ -946,7 +1051,9 @@ mod tests {
     fn window(out: Option<GateOutput>) -> SpeechWindow {
         match out {
             Some(GateOutput::Window(w)) => w,
-            Some(GateOutput::Blip { .. }) => panic!("expected a window, got a blip"),
+            Some(GateOutput::Blip { .. }) => {
+                panic!("expected a window, got a blip")
+            }
             None => panic!("expected a window, got nothing"),
         }
     }
@@ -958,15 +1065,25 @@ mod tests {
         assert!(gate.push(&tone(3.0, 16_000), 1_000).is_none()); // speech accumulating
         let w = window(gate.push(&silence(1.5, 16_000), 4_000));
         assert_eq!(w.started_at_ms, 1_000);
-        assert!(w.samples.len() >= 3 * 16_000 - 1_600, "kept the speech: {}", w.samples.len());
+        assert!(
+            w.samples.len() >= 3 * 16_000 - 1_600,
+            "kept the speech: {}",
+            w.samples.len()
+        );
 
         // A short voiced blip (< MIN_SPEECH) is not transcribable, but it IS
         // engagement evidence — a Rosetta drill is made of little else.
         assert!(gate.push(&tone(0.5, 16_000), 10_000).is_none());
         match gate.push(&silence(1.5, 16_000), 10_500) {
-            Some(GateOutput::Blip { started_at_ms, duration_ms }) => {
+            Some(GateOutput::Blip {
+                started_at_ms,
+                duration_ms,
+            }) => {
                 assert_eq!(started_at_ms, 10_000);
-                assert!((400..=600).contains(&duration_ms), "blip ms: {duration_ms}");
+                assert!(
+                    (400..=600).contains(&duration_ms),
+                    "blip ms: {duration_ms}"
+                );
             }
             other => panic!("expected a blip, got {:?}", other.is_some()),
         }
@@ -1027,9 +1144,15 @@ mod tests {
             config,
             trust: crate::auth_jwt::TrustState::default(),
             audio_engine: crate::capture_audio::AudioEngine::new(),
-            tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(0))),
+            tap_factory: Box::new(|_| {
+                Box::new(crate::tap::FakeCaptureSource::new(0))
+            }),
             tap_hub: crate::tap::hub::TapHub::new(
-                Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
+                Box::new(|_| {
+                    Err(crate::tap::CaptureError::Unavailable(
+                        "test hub".into(),
+                    ))
+                }),
                 Box::new(Vec::new),
             ),
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
@@ -1037,11 +1160,15 @@ mod tests {
             fault_sink: Default::default(),
             warn_sink: Default::default(),
             audio_off_warned: Default::default(),
-        event_sink: Default::default(),
+            event_sink: Default::default(),
         })
     }
 
-    fn chunk_event(bundle: &str, samples: Vec<f32>, at_ms: i64) -> AmbientEvent {
+    fn chunk_event(
+        bundle: &str,
+        samples: Vec<f32>,
+        at_ms: i64,
+    ) -> AmbientEvent {
         owned_chunk_event(bundle, ProcessOwner::Other, samples, at_ms)
     }
 
@@ -1065,36 +1192,53 @@ mod tests {
 
     fn engine_fixture(
         script: Vec<(&str, &str)>,
-    ) -> (Arc<crate::AppState>, Arc<FakeTranscriber>, SyncSender<AmbientEvent>, AmbientHandle, tempfile::TempDir)
-    {
+    ) -> (
+        Arc<crate::AppState>,
+        Arc<FakeTranscriber>,
+        SyncSender<AmbientEvent>,
+        AmbientHandle,
+        tempfile::TempDir,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
         let transcriber = Arc::new(FakeTranscriber::new(script));
         let (tx, rx) = std::sync::mpsc::sync_channel(64);
-        let handle = start_ambient_engine(state.clone(), transcriber.clone(), rx);
+        let handle =
+            start_ambient_engine(state.clone(), transcriber.clone(), rx);
         (state, transcriber, tx, handle, dir)
     }
 
     fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !cond() {
-            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
     #[test]
     fn ambient_engine_writes_exposure_from_transcribed_speech() {
-        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+        let (state, _t, tx, handle, _dir) =
+            engine_fixture(vec![("es", "hola gato bonito")]);
 
-        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 5_000)).unwrap();
-        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 8_000)).unwrap();
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 5_000))
+            .unwrap();
+        tx.send(chunk_event(
+            "com.spotify.client",
+            silence(1.5, 16_000),
+            8_000,
+        ))
+        .unwrap();
 
         wait_until("es encounters", || {
             state.store.lock().unwrap().encounters("es").unwrap().len() == 3
         });
         let encounters = state.store.lock().unwrap().encounters("es").unwrap();
-        let surfaces: Vec<&str> = encounters.iter().map(|e| e.surface.as_str()).collect();
+        let surfaces: Vec<&str> =
+            encounters.iter().map(|e| e.surface.as_str()).collect();
         assert_eq!(surfaces, vec!["hola", "gato", "bonito"]);
         for e in &encounters {
             assert_eq!(e.source.as_deref(), Some("ambient:com.spotify.client"));
@@ -1108,20 +1252,44 @@ mod tests {
         // The full loop for Rosetta-style listening: speech window → detected
         // language passes the analyzer gate → time lands in the outbox as an
         // `ambient` session, flushed by the worker when the engine stops.
-        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+        let (state, _t, tx, handle, _dir) =
+            engine_fixture(vec![("es", "hola gato bonito")]);
 
-        tx.send(chunk_event("com.rosettastone.app", tone(3.0, 16_000), 5_000)).unwrap();
-        tx.send(chunk_event("com.rosettastone.app", silence(1.5, 16_000), 8_000)).unwrap();
+        tx.send(chunk_event(
+            "com.rosettastone.app",
+            tone(3.0, 16_000),
+            5_000,
+        ))
+        .unwrap();
+        tx.send(chunk_event(
+            "com.rosettastone.app",
+            silence(1.5, 16_000),
+            8_000,
+        ))
+        .unwrap();
         wait_until("es encounters", || {
-            !state.store.lock().unwrap().encounters("es").unwrap().is_empty()
+            !state
+                .store
+                .lock()
+                .unwrap()
+                .encounters("es")
+                .unwrap()
+                .is_empty()
         });
 
         handle.stop();
         wait_until("ambient session", || {
-            !state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty()
+            !state
+                .store
+                .lock()
+                .unwrap()
+                .pending_sessions(10)
+                .unwrap()
+                .is_empty()
         });
 
-        let sessions = state.store.lock().unwrap().pending_sessions(10).unwrap();
+        let sessions =
+            state.store.lock().unwrap().pending_sessions(10).unwrap();
         assert_eq!(sessions.len(), 1);
         let s = &sessions[0];
         assert_eq!(s.kind, savi_core::engagement::ActivityKind::Ambient);
@@ -1179,12 +1347,24 @@ mod tests {
         .unwrap();
 
         wait_until("es encounters", || {
-            !state.store.lock().unwrap().encounters("es").unwrap().is_empty()
+            !state
+                .store
+                .lock()
+                .unwrap()
+                .encounters("es")
+                .unwrap()
+                .is_empty()
         });
         // The worker lands the open session when the engine stops.
         handle.stop();
         wait_until("ambient session", || {
-            !state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty()
+            !state
+                .store
+                .lock()
+                .unwrap()
+                .pending_sessions(10)
+                .unwrap()
+                .is_empty()
         });
 
         let encounters = state.store.lock().unwrap().encounters("es").unwrap();
@@ -1194,43 +1374,81 @@ mod tests {
             "only the other app's window is transcribed, once: {encounters:?}"
         );
         for e in &encounters {
-            assert_eq!(e.occurred_at_ms, 20_000, "our own webview's window is not recorded");
+            assert_eq!(
+                e.occurred_at_ms, 20_000,
+                "our own webview's window is not recorded"
+            );
         }
-        assert_eq!(transcriber.calls(), 1, "our own audio never reaches whisper");
+        assert_eq!(
+            transcriber.calls(),
+            1,
+            "our own audio never reaches whisper"
+        );
 
-        let sessions = state.store.lock().unwrap().pending_sessions(10).unwrap();
+        let sessions =
+            state.store.lock().unwrap().pending_sessions(10).unwrap();
         assert_eq!(sessions.len(), 1, "one session, the other app's");
         assert_eq!(sessions[0].started_at_ms, 20_000);
     }
 
     #[test]
     fn ambient_engine_drops_languages_without_an_analyzer() {
-        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("zz", "mystery words")]);
+        let (state, transcriber, tx, handle, _dir) =
+            engine_fixture(vec![("zz", "mystery words")]);
 
-        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
-        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 3_000)).unwrap();
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0))
+            .unwrap();
+        tx.send(chunk_event(
+            "com.spotify.client",
+            silence(1.5, 16_000),
+            3_000,
+        ))
+        .unwrap();
 
         wait_until("transcriber consulted", || transcriber.calls() >= 1);
         std::thread::sleep(Duration::from_millis(100));
-        assert!(state.store.lock().unwrap().encounters("zz").unwrap().is_empty());
+        assert!(state
+            .store
+            .lock()
+            .unwrap()
+            .encounters("zz")
+            .unwrap()
+            .is_empty());
         handle.stop();
     }
 
     #[test]
     fn pause_discards_partial_windows() {
-        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("es", "no debería salir")]);
+        let (state, transcriber, tx, handle, _dir) =
+            engine_fixture(vec![("es", "no debería salir")]);
 
         // Speech WITHOUT a closing gap, then a capture focus begins.
-        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0))
+            .unwrap();
         tx.send(AmbientEvent::Paused).unwrap();
         // Post-resume silence: with the partial window discarded there is
         // nothing for this to close.
         tx.send(AmbientEvent::Resumed).unwrap();
-        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 5_000)).unwrap();
+        tx.send(chunk_event(
+            "com.spotify.client",
+            silence(1.5, 16_000),
+            5_000,
+        ))
+        .unwrap();
 
         std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(transcriber.calls(), 0, "partial window must not transcribe");
-        assert!(state.store.lock().unwrap().encounters("es").unwrap().is_empty());
+        assert_eq!(
+            transcriber.calls(),
+            0,
+            "partial window must not transcribe"
+        );
+        assert!(state
+            .store
+            .lock()
+            .unwrap()
+            .encounters("es")
+            .unwrap()
+            .is_empty());
         handle.stop();
     }
 }

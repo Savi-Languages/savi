@@ -15,10 +15,20 @@ import type { GlossWord } from "../types";
 import type { ScenePorts, TurnSettings } from "./beat";
 import { cloudGloss } from "./gloss";
 import { cloudLlm } from "./llm";
-import { npcHeardPayload, npcReadPayload, playerSpokenPayloads, tapGlossPayload } from "./events";
+import {
+  npcHeardPayload,
+  npcReadPayload,
+  playerSpokenPayloads,
+  tapGlossPayload,
+} from "./events";
 import { visibleLemmas } from "./echo";
 import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
-import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
+import {
+  fromSaveBody,
+  shouldSave,
+  toSaveBody,
+  toTurnBody,
+} from "./persistence";
 import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
 import type { TurnDiagnostic } from "./beat";
@@ -26,7 +36,12 @@ import { applyTurn, continueScene, planScene, steer } from "./scene";
 import type { ReplanReason } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
-import type { CharacterId, LearnerAct, SceneState, TranscriptLine } from "./types";
+import type {
+  CharacterId,
+  LearnerAct,
+  SceneState,
+  TranscriptLine,
+} from "./types";
 import { NARRATOR, PLAYER, heardByPlayer } from "./types";
 import { assignVoices } from "./voices";
 
@@ -45,7 +60,10 @@ export interface UseChatScene {
   start(input: PlannerInput, lang: string): Promise<void>;
   /** Take a turn. `extendWith` is the word pool the loop re-plans from when
    *  the goal resolves before the scene has finished its words. */
-  act(act: LearnerAct, extendWith?: Omit<PlannerInput, "previous">): Promise<void>;
+  act(
+    act: LearnerAct,
+    extendWith?: Omit<PlannerInput, "previous">,
+  ): Promise<void>;
   keepGoing(input: Omit<PlannerInput, "previous">): Promise<void>;
   resume(id: string): Promise<void>;
   say(line: TranscriptLine): void;
@@ -57,7 +75,10 @@ export interface UseChatScene {
   reset(): void;
 }
 
-export function useChatScene(settings: ChatSettings, langNames: TurnSettings): UseChatScene {
+export function useChatScene(
+  settings: ChatSettings,
+  langNames: TurnSettings,
+): UseChatScene {
   const [scene, setScene] = useState<SceneState | null>(null);
   const [beats, setBeats] = useState<TranscriptLine[]>([]);
   const [glossed, setGlossed] = useState<Record<string, GlossWord[]>>({});
@@ -104,7 +125,9 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         ? assignVoices(
             scene.brief.cast.map((c) => c.id),
             typeof window !== "undefined" && window.speechSynthesis
-              ? (window.speechSynthesis.getVoices() as unknown as Parameters<typeof assignVoices>[1])
+              ? (window.speechSynthesis.getVoices() as unknown as Parameters<
+                  typeof assignVoices
+                >[1])
               : [],
             scene.lang,
           )
@@ -187,18 +210,28 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
    *  working — scenes played, nothing was stored, and the resume list read
    *  "no earlier scenes yet" as though that were a fact about the learner.
    *  The promise is kept in `headWrite` so an append cannot outrun it. */
-  const saveHead = useCallback((state: SceneState, glosses: Record<string, GlossWord[]>) => {
-    headWrite.current = api
-      .saveChatSession(toSaveBody(state, glosses, null) as unknown as Record<string, unknown>)
-      .then(() => {
-        setSaveError(null);
-        return true;
-      })
-      .catch((e) => {
-        setSaveError(toSaviError(e, { component: "chat.save", code: "scene_unsaved" }));
-        return false;
-      });
-  }, []);
+  const saveHead = useCallback(
+    (state: SceneState, glosses: Record<string, GlossWord[]>) => {
+      headWrite.current = api
+        .saveChatSession(
+          toSaveBody(state, glosses, null) as unknown as Record<
+            string,
+            unknown
+          >,
+        )
+        .then(() => {
+          setSaveError(null);
+          return true;
+        })
+        .catch((e) => {
+          setSaveError(
+            toSaviError(e, { component: "chat.save", code: "scene_unsaved" }),
+          );
+          return false;
+        });
+    },
+    [],
+  );
 
   /** Append ONE turn.
    *
@@ -216,10 +249,14 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     ) => {
       if (!shouldSave(state.turn, ended)) return;
       const body = () =>
-        toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null, diagnostics) as unknown as Record<
-          string,
-          unknown
-        >;
+        toTurnBody(
+          state,
+          seq,
+          lines,
+          glosses,
+          ended ? Date.now() : null,
+          diagnostics,
+        ) as unknown as Record<string, unknown>;
       // The head is written fire-and-forget at scene start, and the server
       // refuses a turn for a scene it has never seen. On a slow link the
       // first turn can otherwise outrun it and 404 — and then so can every
@@ -239,11 +276,18 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
             setSaveError(null);
             return;
           } catch (again) {
-            setSaveError(toSaviError(again, { component: "chat.save", code: "scene_unsaved" }));
+            setSaveError(
+              toSaviError(again, {
+                component: "chat.save",
+                code: "scene_unsaved",
+              }),
+            );
             return;
           }
         }
-        setSaveError(toSaviError(e, { component: "chat.save", code: "scene_unsaved" }));
+        setSaveError(
+          toSaviError(e, { component: "chat.save", code: "scene_unsaved" }),
+        );
       }
     },
     [saveHead],
@@ -270,7 +314,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         // server refuses a turn for a scene it has never seen.
         saveHead(next, {});
       } catch (e) {
-        setError(toSaviError(e, { component: "chat.scene", code: "scene_unplannable" }));
+        setError(
+          toSaviError(e, {
+            component: "chat.scene",
+            code: "scene_unplannable",
+          }),
+        );
       } finally {
         setBusy(false);
       }
@@ -304,18 +353,27 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   );
 
   const act = useCallback(
-    async (learnerAct: LearnerAct, extendWith?: Omit<PlannerInput, "previous">) => {
+    async (
+      learnerAct: LearnerAct,
+      extendWith?: Omit<PlannerInput, "previous">,
+    ) => {
       if (!scene || busy) return;
       setBusy(true);
       setError(null);
       silence();
       try {
-        const result = await applyTurn(scene, learnerAct, turnSettings, ports, (line) => {
-          // Progressive render: the narrator's line appears while a character
-          // is still being written. With nothing streaming, this IS the
-          // latency story.
-          setBeats((prev) => [...prev, line]);
-        });
+        const result = await applyTurn(
+          scene,
+          learnerAct,
+          turnSettings,
+          ports,
+          (line) => {
+            // Progressive render: the narrator's line appears while a character
+            // is still being written. With nothing streaming, this IS the
+            // latency story.
+            setBeats((prev) => [...prev, line]);
+          },
+        );
 
         setScene(result.state);
         setGlossed((prev) => ({ ...prev, ...result.glossed }));
@@ -341,12 +399,14 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
           // finish being spoken, or it would cut it off mid-sentence.
           const token = sceneToken.current;
           setSettling(true);
-          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(() => {
-            setSettling(false);
-            if (sceneToken.current === token) {
-              setEnding({ outcome: result.state.outcome ?? "succeeded" });
-            }
-          });
+          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(
+            () => {
+              setSettling(false);
+              if (sceneToken.current === token) {
+                setEnding({ outcome: result.state.outcome ?? "succeeded" });
+              }
+            },
+          );
         } else if (result.replan === "words" && extendWith) {
           // The register ran out with the goal still open. Nothing to decide:
           // the scene refreshes its words toward the same goal, behind the
@@ -356,14 +416,16 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
           // plays on without a register — the goal is still live.
           const token = sceneToken.current;
           setSettling(true);
-          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(async () => {
-            if (sceneToken.current !== token) {
+          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(
+            async () => {
+              if (sceneToken.current !== token) {
+                setSettling(false);
+                return;
+              }
+              await extend(result.state, extendWith, "words").catch(() => null);
               setSettling(false);
-              return;
-            }
-            await extend(result.state, extendWith, "words").catch(() => null);
-            setSettling(false);
-          });
+            },
+          );
         }
 
         // The learner's own production, split into recalled and copied by what
@@ -371,7 +433,11 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         if (learnerAct.mode === "speech") {
           const actLine = result.beats[0];
           const words = result.glossed[actLine?.id ?? ""] ?? [];
-          const visible = visibleLemmas(scene.transcript, glossed, revealed.current);
+          const visible = visibleLemmas(
+            scene.transcript,
+            glossed,
+            revealed.current,
+          );
           for (const payload of playerSpokenPayloads(
             scene.lang,
             scene.id,
@@ -395,7 +461,9 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
           result.diagnostics,
         );
       } catch (e) {
-        setError(toSaviError(e, { component: "chat.turn", code: "turn_failed" }));
+        setError(
+          toSaviError(e, { component: "chat.turn", code: "turn_failed" }),
+        );
       } finally {
         setBusy(false);
       }
@@ -410,10 +478,14 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       setError(null);
       try {
         if (!(await extend(scene, input, "asked"))) {
-          setError(fault({ component: "chat.scene", code: "scene_unplannable" }));
+          setError(
+            fault({ component: "chat.scene", code: "scene_unplannable" }),
+          );
         }
       } catch (e) {
-        setError(toSaviError(e, { component: "chat.turn", code: "turn_failed" }));
+        setError(
+          toSaviError(e, { component: "chat.turn", code: "turn_failed" }),
+        );
       } finally {
         setBusy(false);
       }
@@ -436,14 +508,22 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     async (line: TranscriptLine, word: string): Promise<string | null> => {
       if (!scene) return null;
       revealed.current = [...revealed.current, word.toLowerCase()];
-      queue.enqueue("heardText", tapGlossPayload(scene.lang, scene.id, line, word));
+      queue.enqueue(
+        "heardText",
+        tapGlossPayload(scene.lang, scene.id, line, word),
+      );
 
       const known = (glossed[line.id] ?? []).find(
         (w) => w.word.toLowerCase() === word.toLowerCase(),
       )?.gloss;
       if (known) return known;
       try {
-        const res = await api.translate(word, langNames.glossLang, scene.lang, line.say);
+        const res = await api.translate(
+          word,
+          langNames.glossLang,
+          scene.lang,
+          line.say,
+        );
         return res.text.trim() || null;
       } catch {
         // A label that will not load is a label the learner does not get.
@@ -476,7 +556,9 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       // head that is gone reaches the learner AS `scene_head_missing` rather
       // than under "the saved scene could not be reopened". This pair is what
       // an un-faulted throw gets — a transport failure, most likely.
-      setError(toSaviError(e, { component: "chat.history", code: "scene_unreadable" }));
+      setError(
+        toSaviError(e, { component: "chat.history", code: "scene_unreadable" }),
+      );
     } finally {
       setBusy(false);
     }

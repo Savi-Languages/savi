@@ -1,11 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
-// Second build pass: compile @savi/ui's service worker (src/sw.ts) into a single
-// self-contained classic-script IIFE at dist/sw.js. No import statements survive
-// in the output (registered WITHOUT {type:"module"} for iOS Safari), so sw.ts's
-// deps (episodeCache, rangeResponse, driveAudioPath) are all inlined — which is
-// why the SW-shared path helper is a leaf module free of app singletons.
+// Second build pass: compile @savi/ui's service worker (src/sw.ts) into a
+// single self-contained classic-script IIFE at dist/sw.js. No import statements
+// survive in the output (registered WITHOUT {type:"module"} for iOS Safari), so
+// sw.ts's deps (episodeCache, rangeResponse, driveAudioPath) are all inlined —
+// which is why the SW-shared path helper is a leaf module free of app
+// singletons.
 //
 // The two build-time constants sw.ts declares are injected here via `define`.
 // SW_VERSION busts the shell cache on deploy; keep the precache minimal (the
@@ -27,7 +28,9 @@ export default defineConfig({
     outDir,
     emptyOutDir: false, // the main build already populated dist/ — don't wipe it
     rollupOptions: {
-      input: fileURLToPath(new URL("../../packages/ui/src/sw.ts", import.meta.url)),
+      input: fileURLToPath(
+        new URL("../../packages/ui/src/sw.ts", import.meta.url),
+      ),
       output: {
         entryFileNames: "sw.js",
         format: "iife",

@@ -91,7 +91,8 @@ export function clipFailureReason(error: unknown): string {
   if (/timed out/i.test(text)) return "timeout";
   // A CORS rejection surfaces as a bare TypeError ("Load failed" in WebKit,
   // "Failed to fetch" in Chromium) — no status, no detail.
-  if (/load failed|failed to fetch|access control|networkerror/i.test(text)) return "transport";
+  if (/load failed|failed to fetch|access control|networkerror/i.test(text))
+    return "transport";
   if (/episode audio \d+/i.test(text)) return "http_error";
   return "other";
 }
@@ -137,7 +138,10 @@ type Phase =
 const SIZE_SETTING_KEY = "review.sessionSize";
 
 function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID();
   }
   return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -201,8 +205,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       .then((res) => {
         if (cancelled || sizeTouched.current) return;
         const value = res.settings?.["review"]?.value as
-          | { sessionSize?: unknown }
-          | undefined;
+          { sessionSize?: unknown } | undefined;
         if (value && value.sessionSize !== undefined) {
           setSize(clampSessionSize(value.sessionSize));
         }
@@ -225,12 +228,18 @@ export default function ReviewView({ onBack, embedded }: Props) {
         if (res.cards.length === 0) {
           setPhase({ name: "empty" });
         } else {
-          trackAnalyticsEvent({ event: "flashcard_session_started", properties: { card_count: res.cards.length } });
+          trackAnalyticsEvent({
+            event: "flashcard_session_started",
+            properties: { card_count: res.cards.length },
+          });
           setPhase({ name: "review", session: startSession(res.cards) });
         }
       })
       .catch((e: unknown) => {
-        setPhase({ name: "error", message: e instanceof Error ? e.message : String(e) });
+        setPhase({
+          name: "error",
+          message: e instanceof Error ? e.message : String(e),
+        });
       });
   }, [lang, size, mode]);
 
@@ -246,7 +255,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // Keyed by the source string: two cards from the same line share an entry,
   // and the key is exactly what a card carries.
   const { episodes } = useShowLibrary();
-  const [lines, setLines] = useState<ReadonlyMap<string, ResolvedLine>>(new Map());
+  const [lines, setLines] = useState<ReadonlyMap<string, ResolvedLine>>(
+    new Map(),
+  );
   // Keyed on WHAT the library holds, not on the array's identity. The 20 s
   // poll allocates a fresh array every time, so depending on `episodes`
   // directly threw away a session's worth of cached sidecars three times a
@@ -259,7 +270,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
     .join(" ");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `episodes` is read
   // through `librarySignature`, which is exactly the content-based key.
-  const sidecars = useMemo(() => new SidecarCache(episodes), [librarySignature]);
+  const sidecars = useMemo(
+    () => new SidecarCache(episodes),
+    [librarySignature],
+  );
   // One index probe per episode per session; see clipPlayback.ts.
   const clipCache = useMemo(() => new EpisodeAudioCache(), []);
   /** Bytes for the handful of clips around where the learner is. */
@@ -295,11 +309,17 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
     /** The distinct sources at one depth of every card's rotation. */
     const sourcesAt = (rank: number): string[] => [
-      ...new Set(cards.map((c) => contextsOf(c)[rank]?.source).filter((s): s is string => !!s)),
+      ...new Set(
+        cards
+          .map((c) => contextsOf(c)[rank]?.source)
+          .filter((s): s is string => !!s),
+      ),
     ];
     const resolve = async (sources: string[]) => {
       const pairs = await Promise.all(
-        sources.map(async (s) => [s, await resolveEncounterLine(s, sidecars)] as const),
+        sources.map(
+          async (s) => [s, await resolveEncounterLine(s, sidecars)] as const,
+        ),
       );
       return pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null);
     };
@@ -333,7 +353,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
       for (const [, line] of first) episodes.add(line.episode.id);
       if (clipSupported) {
         for (const [, line] of first) {
-          void clipCache.get(line.episode.id, episodeRangeFetcher(line.episode));
+          void clipCache.get(
+            line.episode.id,
+            episodeRangeFetcher(line.episode),
+          );
         }
       }
 
@@ -360,7 +383,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
       for (let rank = 1; rank < MAX_ROTATION_DEPTH; rank++) {
         const deeper = await resolve(sourcesAt(rank).filter(affordable));
         if (cancelled) return;
-        if (deeper.length > 0) setLines((prev) => new Map([...prev, ...deeper]));
+        if (deeper.length > 0)
+          setLines((prev) => new Map([...prev, ...deeper]));
       }
     })();
 
@@ -377,8 +401,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
    *  many times it has already been seen, plus that entry's line. */
   const presentedFor = useCallback(
     (session: SessionState): Presented => {
-      const context = contextForView(currentCard(session), viewOrdinal(session), resolvedSources);
-      return { context, line: (context?.source && lines.get(context.source)) || null };
+      const context = contextForView(
+        currentCard(session),
+        viewOrdinal(session),
+        resolvedSources,
+      );
+      return {
+        context,
+        line: (context?.source && lines.get(context.source)) || null,
+      };
     },
     [lines, resolvedSources],
   );
@@ -397,9 +428,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // for rather than speculation about twenty. On the slow links this exists to
   // help, prefetching a whole session would compete with the very fetch the
   // learner is waiting on.
-  const shownLine = phase.name === "review" ? presentedFor(phase.session).line : null;
+  const shownLine =
+    phase.name === "review" ? presentedFor(phase.session).line : null;
   const shownClipKey = shownLine
-    ? ClipBytesCache.key(shownLine.episode.id, shownLine.startMs, shownLine.endMs)
+    ? ClipBytesCache.key(
+        shownLine.episode.id,
+        shownLine.startMs,
+        shownLine.endMs,
+      )
     : null;
   useEffect(() => {
     if (!clipSupported || !shownLine || !shownClipKey) return;
@@ -413,7 +449,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
       // name it; only this caller discards it.)
       clipBytes
         .get(shownClipKey, () =>
-          loadClip(clipCache, shownLine.episode.id, fetchRange, shownLine.startMs, shownLine.endMs),
+          loadClip(
+            clipCache,
+            shownLine.episode.id,
+            fetchRange,
+            shownLine.startMs,
+            shownLine.endMs,
+          ),
         )
         .catch(() => {});
     })();
@@ -449,7 +491,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
           source: `review:${delivery}`,
           occurredAtMs: Date.now(),
           encounterContext: context,
-          ...(focusSurface ? { focusSurface, focusContext: "review_audio" as const } : {}),
+          ...(focusSurface
+            ? { focusSurface, focusContext: "review_audio" as const }
+            : {}),
         })
         .then(drainSoon);
     },
@@ -480,16 +524,24 @@ export default function ReviewView({ onBack, embedded }: Props) {
     (line: ResolvedLine, focusSurface?: string) => {
       // Record the encounter FIRST and unconditionally: which codepath made
       // the sound is a delivery detail, and the exposure happened either way.
-      recordPlay(line.text, "line_incidental", focusSurface, clipSupported ? "clip" : "tts");
+      recordPlay(
+        line.text,
+        "line_incidental",
+        focusSurface,
+        clipSupported ? "clip" : "tts",
+      );
       if (!clipSupported) {
         // Say so ONCE per session. This was the only silent route to instant
         // synthetic speech, and silence made it indistinguishable from a clip
         // that failed — which is a different bug with a different fix.
         if (!warnedNoMse.current) {
           warnedNoMse.current = true;
-          console.warn("savi: no MediaSource for AAC — every line will be spoken", {
-            mime: CLIP_MIME,
-          });
+          console.warn(
+            "savi: no MediaSource for AAC — every line will be spoken",
+            {
+              mime: CLIP_MIME,
+            },
+          );
         }
         speak(line.text, lang);
         return;
@@ -522,8 +574,16 @@ export default function ReviewView({ onBack, embedded }: Props) {
             // of opening a second one on the same slow link.
             // Through the index cache, so audio the migration replaced since
             // the index was read is re-probed rather than mis-sliced.
-            clipBytes.get(ClipBytesCache.key(line.episode.id, line.startMs, line.endMs), () =>
-              loadClip(clipCache, line.episode.id, fetchRange, line.startMs, line.endMs),
+            clipBytes.get(
+              ClipBytesCache.key(line.episode.id, line.startMs, line.endMs),
+              () =>
+                loadClip(
+                  clipCache,
+                  line.episode.id,
+                  fetchRange,
+                  line.startMs,
+                  line.endMs,
+                ),
             ),
           );
           // Timing, because "it takes about five seconds" is not something the
@@ -620,7 +680,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
         // Write the PREVIOUS one now that it can no longer be undone, and
         // take its place in the holding slot.
         flushPending();
-        pendingRef.current = buildRatePayload(rated, lang, Date.now(), newId(), newId());
+        pendingRef.current = buildRatePayload(
+          rated,
+          lang,
+          Date.now(),
+          newId(),
+          newId(),
+        );
         // Finishing the session makes the last rating final too.
         if (isDone(state)) flushPending();
       }
@@ -664,7 +730,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
         // the answer, so it stays silent until the flip.
         const card = currentCard(session);
         const { context, line } = presentedFor(session);
-        if (line && card && (card.direction === "comprehension" || session.flipped)) {
+        if (
+          line &&
+          card &&
+          (card.direction === "comprehension" || session.flipped)
+        ) {
           playLine(line, context?.surface);
         }
       } else {
@@ -679,7 +749,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
     <div className={embedded ? "flex flex-col" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader title="Flashcards" subtitle="Spaced retrieval practice" onBack={onBack} />
+          <PageHeader
+            title="Flashcards"
+            subtitle="Spaced retrieval practice"
+            onBack={onBack}
+          />
         </div>
       ) : (
         <header className="topbar">
@@ -697,8 +771,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
           {/* Before the session, not during it: the learner should know the
               cards will be silent while they can still act on it, rather than
               wondering mid-review why nothing is being read aloud. */}
-          {voices === "missing" && speechAvailable() && <MissingVoiceNotice lang={lang} />}
-          <div className="review-modes" role="radiogroup" aria-label="Review mode">
+          {voices === "missing" && speechAvailable() && (
+            <MissingVoiceNotice lang={lang} />
+          )}
+          <div
+            className="review-modes"
+            role="radiogroup"
+            aria-label="Review mode"
+          >
             <button
               className={mode === "comprehension" ? "chip on" : "chip"}
               role="radio"
@@ -755,8 +835,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
                 "Modification 3"). Saying so is the difference between a wait
                 that looks arbitrary and one that reads as deliberate. */}
             <p className="state-detail">
-              Selecting the words that would benefit most from review — the ones closest to
-              slipping, rather than simply the ones that are due.
+              Selecting the words that would benefit most from review — the ones
+              closest to slipping, rather than simply the ones that are due.
             </p>
           </div>
         </div>
@@ -769,7 +849,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
             <p className="state-detail">
               Watch or listen with savi first — encountered words show up here.
             </p>
-            <button className="primary-btn" onClick={() => setPhase({ name: "setup" })}>
+            <button
+              className="primary-btn"
+              onClick={() => setPhase({ name: "setup" })}
+            >
               Back
             </button>
           </div>
@@ -781,7 +864,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
           <div>
             <p>Couldn't build the session.</p>
             <p className="state-detail">{phase.message}</p>
-            <button className="primary-btn" onClick={() => setPhase({ name: "setup" })}>
+            <button
+              className="primary-btn"
+              onClick={() => setPhase({ name: "setup" })}
+            >
               Back
             </button>
           </div>
@@ -796,7 +882,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
           onPlayLine={playLine}
           loadingLine={loadingLine}
           clipError={clipError}
-          onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
+          onFlip={() =>
+            setPhase({ name: "review", session: flip(phase.session) })
+          }
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
         />
@@ -843,20 +931,28 @@ function CardStage({
   const card = currentCard(session);
   // The TARGET-language side: visible immediately in comprehension, only after
   // the flip in production (speaking it early would give the answer away).
-  const targetVisible = card !== null && (card.direction === "comprehension" || session.flipped);
+  const targetVisible =
+    card !== null && (card.direction === "comprehension" || session.flipped);
   // Keyed by card + side so per-sense rating re-renders don't re-speak, but a
   // genuine flip or advance does.
-  const spokenKey = card === null ? "" : `${session.pos}:${targetVisible ? "target" : "front"}`;
+  const spokenKey =
+    card === null ? "" : `${session.pos}:${targetVisible ? "target" : "front"}`;
   const spokenRef = useRef<string>("");
   useEffect(() => {
-    if (card === null || !targetVisible || spokenRef.current === spokenKey) return;
+    if (card === null || !targetVisible || spokenRef.current === spokenKey)
+      return;
     spokenRef.current = spokenKey;
     onPlayWord(card.lemma);
   }, [card, targetVisible, spokenKey, onPlayWord]);
 
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
-  const replay = <ReplayButton onPlay={() => onPlayWord(card.lemma)} label={`Play ${card.lemma} again`} />;
+  const replay = (
+    <ReplayButton
+      onPlay={() => onPlayWord(card.lemma)}
+      label={`Play ${card.lemma} again`}
+    />
+  );
   // Production hides it until the flip: the line CONTAINS the word, so showing
   // it on a "what's the Spanish for X?" front hands over the answer.
   const { context: shown, line } = presented;
@@ -896,7 +992,10 @@ function CardStage({
         )}
       </div>
 
-      <div className="review-card" onClick={session.flipped ? undefined : onFlip}>
+      <div
+        className="review-card"
+        onClick={session.flipped ? undefined : onFlip}
+      >
         {comprehension ? (
           <>
             <div className="review-front-word">
@@ -922,7 +1021,9 @@ function CardStage({
                 <div
                   key={s.senseKey}
                   className={
-                    i === focusedSenseIndex(session) ? "review-sense focused" : "review-sense"
+                    i === focusedSenseIndex(session)
+                      ? "review-sense focused"
+                      : "review-sense"
                   }
                 >
                   <span className="review-gloss-text">{s.gloss}</span>
@@ -976,8 +1077,8 @@ function CardStage({
           )}
           {!comprehension && currentSenses(session).length > 1 && (
             <p className="review-focus-hint">
-              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” → {card.lemma} (
-              {session.slot + 1}/{currentSenses(session).length})
+              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” →{" "}
+              {card.lemma} ({session.slot + 1}/{currentSenses(session).length})
             </p>
           )}
           <div className="review-grades">
@@ -1018,7 +1119,10 @@ function Summary({
 }) {
   const s = summarize(session.ratings);
   useEffect(() => {
-    trackAnalyticsEvent({ event: "flashcard_session_completed", properties: { rating_count: s.total } });
+    trackAnalyticsEvent({
+      event: "flashcard_session_completed",
+      properties: { rating_count: s.total },
+    });
   }, [s.total]);
   return (
     <main className="review-summary">
@@ -1110,9 +1214,16 @@ function EncounterLine({
       ) : (
         line
       )}{" "}
-      <ReplayButton onPlay={onPlay} label="Play this line (o)" loading={loading} />
+      <ReplayButton
+        onPlay={onPlay}
+        label="Play this line (o)"
+        loading={loading}
+      />
       {import.meta.env.DEV && error ? (
-        <span className="review-clip-error" title="Real audio failed; spoken instead (dev only)">
+        <span
+          className="review-clip-error"
+          title="Real audio failed; spoken instead (dev only)"
+        >
           {error}
         </span>
       ) : null}

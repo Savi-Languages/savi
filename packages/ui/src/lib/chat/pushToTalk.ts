@@ -117,7 +117,9 @@ export function createPushToTalk(): PushToTalk {
       // brief to have captured anything, which is worth saying.
       if (!rec) return { kind: "too_short" };
       const blob = await rec.stop();
-      return blob.size >= MIN_CLIP_BYTES ? { kind: "clip", blob } : { kind: "too_short" };
+      return blob.size >= MIN_CLIP_BYTES
+        ? { kind: "clip", blob }
+        : { kind: "too_short" };
     },
   };
 }

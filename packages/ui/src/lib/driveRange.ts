@@ -1,4 +1,5 @@
-// Range planning + response headers for the service worker's /drive-audio proxy.
+// Range planning + response headers for the service worker's /drive-audio
+// proxy.
 //
 // WHY THIS EXISTS (the bug it fixes): the proxy used to clone Drive's response
 // headers onto its own Response. That silently dropped `Content-Range`, because
@@ -6,8 +7,8 @@
 // CORS-safelisted response header — Drive does not name it in
 // `Access-Control-Expose-Headers`, so `res.headers` simply does not contain it.
 // The result was a 206 with no Content-Range: legal-looking (correct status,
-// correct `audio/mp4`, correct byte count) but malformed per RFC 9110 §14.4, and
-// <audio> rejects it with "no supported source was found". The whole-file
+// correct `audio/mp4`, correct byte count) but malformed per RFC 9110 §14.4,
+// and <audio> rejects it with "no supported source was found". The whole-file
 // `drive-blob` path never hit this, which is why it only ever broke on the
 // deployed web build (the only one that registers a service worker).
 //
@@ -32,7 +33,10 @@ export type DriveRangePlan =
  * we then serve the whole file rather than emit a 206 we cannot describe, since
  * a Range-less 200 is something every media element handles.
  */
-export function planDriveRange(rangeHeader: string | null, total: number | null): DriveRangePlan {
+export function planDriveRange(
+  rangeHeader: string | null,
+  total: number | null,
+): DriveRangePlan {
   if (total === null) return { kind: "full" };
   const parsed = parseRangeHeader(rangeHeader, total);
   if (parsed === "unsatisfiable") return { kind: "unsatisfiable", total };
@@ -55,7 +59,8 @@ export function driveAudioHeaders(
   total: number | null,
 ): Record<string, string> {
   const headers: Record<string, string> = { "content-type": DRIVE_AUDIO_MIME };
-  // Only advertise range support when we know the size well enough to honour it.
+  // Only advertise range support when we know the size well enough to honour
+  // it.
   if (total !== null) headers["accept-ranges"] = "bytes";
 
   if (plan.kind === "range") {

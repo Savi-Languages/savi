@@ -155,8 +155,8 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   // ══ CAUSE: the reply ══ it arrived and was unusable.
   brief_unparsable: "The planner's reply was not a usable scene",
   brief_truncated:
-    "The planner ran out of room before it finished the scene. Its token "
-    + "ceiling is too low for the model's reasoning",
+    "The planner ran out of room before it finished the scene. Its token " +
+    "ceiling is too low for the model's reasoning",
   ai_reply_unusable: "The model's reply could not be used",
   stt_failed: "That recording could not be transcribed",
 
@@ -164,8 +164,8 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   // Distinct from the far end being down: these do not come back on a
   // retry, so a UI that offers one is lying.
   scene_head_missing:
-    "This scene's transcript is gone from storage. The row outlived the "
-    + "object it pointed at, so the scene cannot be reopened; delete it",
+    "This scene's transcript is gone from storage. The row outlived the " +
+    "object it pointed at, so the scene cannot be reopened; delete it",
   scene_head_malformed:
     "This scene's stored transcript is not the shape the app expects",
 
@@ -241,7 +241,9 @@ export class SaviError extends Error {
               .map(([k, v]) => `${k}=${v}`)
               .join("  ")
           : "";
-        return [head, facts, f.detail].filter((s) => s && s.trim() !== "").join("\n  ");
+        return [head, facts, f.detail]
+          .filter((s) => s && s.trim() !== "")
+          .join("\n  ");
       })
       .join("\n");
   }
@@ -278,7 +280,10 @@ export function toSaviError(
     component?: string;
     code?: string;
   };
-  const isApi = e instanceof Error && e.name === "ApiError" && typeof api.status === "number";
+  const isApi =
+    e instanceof Error &&
+    e.name === "ApiError" &&
+    typeof api.status === "number";
 
   const detail = [
     as.detail,
@@ -298,7 +303,8 @@ export function toSaviError(
           component: api.component,
           code: api.code,
           detail,
-          facts: typeof api.status === "number" ? { status: api.status } : undefined,
+          facts:
+            typeof api.status === "number" ? { status: api.status } : undefined,
         })
       : undefined;
 
@@ -308,7 +314,9 @@ export function toSaviError(
     cause: fromServer,
     facts: {
       ...(as.facts ?? {}),
-      ...(isApi && typeof api.status === "number" ? { status: api.status } : {}),
+      ...(isApi && typeof api.status === "number"
+        ? { status: api.status }
+        : {}),
     },
   });
 }

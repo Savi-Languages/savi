@@ -64,7 +64,9 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
 const KEY = "chat";
 
 function clamp01(v: unknown, fallback: number): number {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1 ? v : fallback;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1
+    ? v
+    : fallback;
 }
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -80,9 +82,18 @@ export function parseChatSettings(value: unknown): ChatSettings {
   const v = (value ?? {}) as Record<string, unknown>;
   const t = (v.thresholds ?? {}) as Record<string, unknown>;
   return {
-    narrationInTarget: bool(v.narrationInTarget, DEFAULT_CHAT_SETTINGS.narrationInTarget),
-    npcTextWithAudio: bool(v.npcTextWithAudio, DEFAULT_CHAT_SETTINGS.npcTextWithAudio),
-    speakByDefault: bool(v.speakByDefault, DEFAULT_CHAT_SETTINGS.speakByDefault),
+    narrationInTarget: bool(
+      v.narrationInTarget,
+      DEFAULT_CHAT_SETTINGS.narrationInTarget,
+    ),
+    npcTextWithAudio: bool(
+      v.npcTextWithAudio,
+      DEFAULT_CHAT_SETTINGS.npcTextWithAudio,
+    ),
+    speakByDefault: bool(
+      v.speakByDefault,
+      DEFAULT_CHAT_SETTINGS.speakByDefault,
+    ),
     voiceOut: bool(v.voiceOut, DEFAULT_CHAT_SETTINGS.voiceOut),
     thresholds: {
       recall: clamp01(t.recall, DEFAULT_THRESHOLDS.recall),
@@ -111,7 +122,10 @@ export async function loadChatSettings(api: ApiClient): Promise<ChatSettings> {
   }
 }
 
-export async function saveChatSettings(api: ApiClient, next: ChatSettings): Promise<void> {
+export async function saveChatSettings(
+  api: ApiClient,
+  next: ChatSettings,
+): Promise<void> {
   await api.putSetting(KEY, next, Date.now());
 }
 
@@ -125,7 +139,9 @@ export const NATIVE_LANGUAGE_KEY = "nativeLanguage";
 export const DEFAULT_NATIVE_LANGUAGE = "en";
 
 export function parseNativeLanguage(value: unknown): string {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : DEFAULT_NATIVE_LANGUAGE;
+  return typeof value === "string" && value.trim() !== ""
+    ? value.trim()
+    : DEFAULT_NATIVE_LANGUAGE;
 }
 
 export async function loadNativeLanguage(api: ApiClient): Promise<string> {
@@ -155,7 +171,9 @@ export function useChatSettings(api: ApiClient): {
       .then((res) => {
         if (!alive) return;
         setSettings(parseChatSettings(res.settings[KEY]?.value));
-        setNativeLanguage(parseNativeLanguage(res.settings[NATIVE_LANGUAGE_KEY]?.value));
+        setNativeLanguage(
+          parseNativeLanguage(res.settings[NATIVE_LANGUAGE_KEY]?.value),
+        );
       })
       .catch(() => {})
       .finally(() => alive && setLoaded(true));

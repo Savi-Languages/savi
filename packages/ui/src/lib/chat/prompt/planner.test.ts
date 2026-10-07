@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TargetWord } from "../types";
-import { buildPlannerPrompt, parsePlannerReply, parseSceneBrief, SOFT_NPC_CAP } from "./planner";
+import {
+  buildPlannerPrompt,
+  parsePlannerReply,
+  parseSceneBrief,
+  SOFT_NPC_CAP,
+} from "./planner";
 
 const pool: TargetWord[] = [
   { lemma: "maleta", gloss: "suitcase", direction: "comprehension" },
@@ -15,7 +20,16 @@ const brief = {
   setting: "An airline counter at Ezeiza.",
   goal: "Check the suitcase through to Madrid.",
   opening: "You reach the counter. The agent looks up.",
-  cast: [{ id: "agent", name: "Lucía", role: "check-in agent", voice: "brisk", knows: "the flight is full", wants: "to clear the queue" }],
+  cast: [
+    {
+      id: "agent",
+      name: "Lucía",
+      role: "check-in agent",
+      voice: "brisk",
+      knows: "the flight is full",
+      wants: "to clear the queue",
+    },
+  ],
   beats: [
     { intent: "She asks for your passport", pull: ["maleta"] },
     { intent: "The bag is overweight", pull: ["facturar"] },
@@ -32,13 +46,17 @@ describe("buildPlannerPrompt", () => {
   });
 
   it("marks production-direction words as ones to elicit", () => {
-    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildPlannerPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/facturar.*\[aim to elicit\]/);
     expect(text).not.toMatch(/maleta.*\[aim to elicit\]/);
   });
 
   it("states no quota — a coherent scene beats a full one", () => {
-    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildPlannerPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/no quota/i);
   });
 
@@ -47,14 +65,21 @@ describe("buildPlannerPrompt", () => {
     // many. Only include a character the scene genuinely needs" is two
     // sentences of minimising against one number, and it produced a cast of
     // one nearly every time — an airport with a single official in it.
-    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildPlannerPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toContain(`${SOFT_NPC_CAP} is the ceiling`);
     expect(text).toMatch(/Two or three characters is normal/);
-    expect(text).not.toMatch(/only include a character the scene genuinely needs/i);
+    expect(text).not.toMatch(
+      /only include a character the scene genuinely needs/i,
+    );
   });
 
   it("carries the learner's own request when they gave one", () => {
-    const text = buildPlannerPrompt({ ...input, request: "something at a pharmacy" })
+    const text = buildPlannerPrompt({
+      ...input,
+      request: "something at a pharmacy",
+    })
       .messages.map((m) => m.content)
       .join("\n");
     expect(text).toContain("something at a pharmacy");
@@ -71,7 +96,11 @@ describe("buildPlannerPrompt", () => {
     const req = buildPlannerPrompt(
       {
         ...input,
-        previous: { brief, recentTranscript: "AGENT: ¿Su pasaporte?", covered: ["maleta"] },
+        previous: {
+          brief,
+          recentTranscript: "AGENT: ¿Su pasaporte?",
+          covered: ["maleta"],
+        },
       },
       "continue",
     );
@@ -111,7 +140,10 @@ describe("parseSceneBrief", () => {
   it("drops a target the planner never actually planned a beat for", () => {
     // Naming a word in `targets` without committing a beat to it is not a
     // commitment — and coverage would otherwise report it missing forever.
-    const out = parseSceneBrief({ ...brief, targets: ["maleta", "facturar", "berenjena"] });
+    const out = parseSceneBrief({
+      ...brief,
+      targets: ["maleta", "facturar", "berenjena"],
+    });
     expect(out?.targets.sort()).toEqual(["facturar", "maleta"]);
   });
 
@@ -124,8 +156,22 @@ describe("parseSceneBrief", () => {
     const out = parseSceneBrief({
       ...brief,
       cast: [
-        { id: "player", name: "You", role: "traveller", voice: "", knows: "", wants: "" },
-        { id: "narrator", name: "Narrator", role: "", voice: "", knows: "", wants: "" },
+        {
+          id: "player",
+          name: "You",
+          role: "traveller",
+          voice: "",
+          knows: "",
+          wants: "",
+        },
+        {
+          id: "narrator",
+          name: "Narrator",
+          role: "",
+          voice: "",
+          knows: "",
+          wants: "",
+        },
         brief.cast[0],
       ],
     });
@@ -138,30 +184,54 @@ describe("parseSceneBrief", () => {
     expect(
       parseSceneBrief({
         ...brief,
-        cast: [{ id: "player", name: "You", role: "", voice: "", knows: "", wants: "" }],
+        cast: [
+          {
+            id: "player",
+            name: "You",
+            role: "",
+            voice: "",
+            knows: "",
+            wants: "",
+          },
+        ],
       }),
     ).toBeNull();
   });
 
   it("survives a cast member with missing optional fields", () => {
     const out = parseSceneBrief({ ...brief, cast: [{ id: "x", name: "X" }] });
-    expect(out?.cast[0]).toEqual({ id: "x", name: "X", role: "", voice: "", knows: "", wants: "" });
+    expect(out?.cast[0]).toEqual({
+      id: "x",
+      name: "X",
+      role: "",
+      voice: "",
+      knows: "",
+      wants: "",
+    });
   });
 
   it("drops a malformed beat without failing the brief", () => {
-    const out = parseSceneBrief({ ...brief, beats: [...brief.beats, { pull: ["x"] }] });
+    const out = parseSceneBrief({
+      ...brief,
+      beats: [...brief.beats, { pull: ["x"] }],
+    });
     expect(out?.beats).toHaveLength(2);
   });
 });
 
 describe("parsePlannerReply", () => {
   it("reads a fenced reply wrapped in prose", () => {
-    const raw = "Here's a scene:\n```json\n" + JSON.stringify(brief) + "\n```\nHope that works!";
+    const raw =
+      "Here's a scene:\n```json\n" +
+      JSON.stringify(brief) +
+      "\n```\nHope that works!";
     expect(parsePlannerReply(raw)?.goal).toBe(brief.goal);
   });
 
   it("returns null for a truncated brief so the caller retries", () => {
-    expect(parsePlannerReply('{"title":"Check-in","cast":[{"id":"a"')).toBeNull();
+    expect(
+      parsePlannerReply('{"title":"Check-in","cast":[{"id":"a"'),
+    ).toBeNull();
   });
 });
 
@@ -197,13 +267,19 @@ describe("targets that coverage can actually match", () => {
   });
 
   it("leaves the brief alone when there is no pool to check against", () => {
-    const out = parseSceneBrief({ ...brief, beats: [{ intent: "i", pull: ["Inventado"] }] })!;
+    const out = parseSceneBrief({
+      ...brief,
+      beats: [{ intent: "i", pull: ["Inventado"] }],
+    })!;
     expect(out.targets).toEqual(["inventado"]);
   });
 
   it("threads the pool through the reply parser", () => {
     const out = parsePlannerReply(
-      JSON.stringify({ ...brief, beats: [{ intent: "i", pull: ["las maletas", "maleta"] }] }),
+      JSON.stringify({
+        ...brief,
+        beats: [{ intent: "i", pull: ["las maletas", "maleta"] }],
+      }),
       pool,
     )!;
     expect(out.targets).toEqual(["maleta"]);
@@ -212,14 +288,19 @@ describe("targets that coverage can actually match", () => {
 
 describe("the lexicon", () => {
   it("asks the planner for it and explains what it is for", () => {
-    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    const text = buildPlannerPrompt(input)
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toContain('"lexicon"');
     expect(text).toMatch(/register/);
   });
 
   it("is resolved against the pool like the targets are", () => {
     const out = parseSceneBrief(
-      { ...brief, lexicon: ["la maleta", "berenjena", "inventado", "Facturar"] },
+      {
+        ...brief,
+        lexicon: ["la maleta", "berenjena", "inventado", "Facturar"],
+      },
       pool,
     )!;
     expect(out.lexicon).toEqual(["maleta", "berenjena", "facturar"]);
@@ -236,7 +317,11 @@ describe("an empty pool", () => {
     // from `[]`, the planner wrote "burst", "pipe", "water", and they went
     // through unchecked because empty was treated as absent.
     const out = parseSceneBrief(
-      { ...brief, beats: [{ intent: "i", pull: ["burst", "pipe"] }], lexicon: ["water"] },
+      {
+        ...brief,
+        beats: [{ intent: "i", pull: ["burst", "pipe"] }],
+        lexicon: ["water"],
+      },
       [],
     )!;
     expect(out.targets).toEqual([]);
@@ -245,7 +330,9 @@ describe("an empty pool", () => {
   });
 
   it("tells the planner not to invent words", () => {
-    const text = buildPlannerPrompt({ ...input, pool: [] }).messages.map((m) => m.content).join("\n");
+    const text = buildPlannerPrompt({ ...input, pool: [] })
+      .messages.map((m) => m.content)
+      .join("\n");
     expect(text).toMatch(/No words are due/);
     expect(text).toMatch(/Do not invent words/);
   });
@@ -253,7 +340,10 @@ describe("an empty pool", () => {
 
 describe("who is there at the opening", () => {
   it("reads the planner's list, restricted to the cast", () => {
-    const out = parseSceneBrief({ ...brief, present: ["agent", "Ghost"] }, pool)!;
+    const out = parseSceneBrief(
+      { ...brief, present: ["agent", "Ghost"] },
+      pool,
+    )!;
     expect(out.present).toEqual(["agent"]);
   });
   it("is absent when the planner did not say", () => {

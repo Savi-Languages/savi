@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildShowLibrary, needsDesktopForRelisten, singleEpisodeId } from "./showLibrary";
+import {
+  buildShowLibrary,
+  needsDesktopForRelisten,
+  singleEpisodeId,
+} from "./showLibrary";
 import type { LibraryEpisode } from "./driveLibrary";
 
 function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
@@ -18,8 +22,14 @@ function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
 describe("buildShowLibrary", () => {
   it("groups series episodes into one card, as before", () => {
     const { shows } = buildShowLibrary([
-      ep({ id: "GO! Vive a tu manera/S02E15 Episodio 15", show: "GO! Vive a tu manera" }),
-      ep({ id: "GO! Vive a tu manera/S02E14 Episodio 14", show: "GO! Vive a tu manera" }),
+      ep({
+        id: "GO! Vive a tu manera/S02E15 Episodio 15",
+        show: "GO! Vive a tu manera",
+      }),
+      ep({
+        id: "GO! Vive a tu manera/S02E14 Episodio 14",
+        show: "GO! Vive a tu manera",
+      }),
     ]);
     expect(shows).toHaveLength(1);
     expect(shows[0].episodeCount).toBe(2);
@@ -29,10 +39,16 @@ describe("buildShowLibrary", () => {
     // A movie capture has no series name, so the daemon files it under the
     // "Unknown Show" placeholder — which must read as a first-class card
     // titled by the film, not a loose episode.
-    const movie = ep({ id: "Unknown Show/Estación Rocafort", createdAtMs: 9_000 });
+    const movie = ep({
+      id: "Unknown Show/Estación Rocafort",
+      createdAtMs: 9_000,
+    });
     const { shows } = buildShowLibrary([
       movie,
-      ep({ id: "GO! Vive a tu manera/S02E15 Episodio 15", show: "GO! Vive a tu manera" }),
+      ep({
+        id: "GO! Vive a tu manera/S02E15 Episodio 15",
+        show: "GO! Vive a tu manera",
+      }),
     ]);
 
     expect(shows).toHaveLength(2);

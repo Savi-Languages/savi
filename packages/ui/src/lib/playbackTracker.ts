@@ -80,7 +80,12 @@ export class PlaybackTracker {
       const delta = tMs - prevTick;
       if (delta > 0 && delta <= this.maxTickDeltaMs) {
         if (prevIndex >= 0) this.credit(prevIndex, prevTick, tMs);
-      } else if (delta > 0 && clock && prevWall !== null && this.wallCovers(delta, clock.wallMs - prevWall, clock.rate)) {
+      } else if (
+        delta > 0 &&
+        clock &&
+        prevWall !== null &&
+        this.wallCovers(delta, clock.wallMs - prevWall, clock.rate)
+      ) {
         // A long but REAL stretch of playback (screen off): credit every line
         // it crossed, and fire the ones it played through — the transition
         // below only ever looks at the line the gap started in.
@@ -92,7 +97,8 @@ export class PlaybackTracker {
         }
         for (let i = 0; i < this.lines.length; i++) {
           const line = this.lines[i];
-          if (i === prevIndex || line.endMs <= prevTick || line.startMs >= tMs) continue;
+          if (i === prevIndex || line.endMs <= prevTick || line.startMs >= tMs)
+            continue;
           this.credit(i, prevTick, tMs);
           if (i !== index) this.maybeFire(i, Math.min(line.endMs, tMs));
         }
@@ -112,7 +118,11 @@ export class PlaybackTracker {
 
   /** Did enough wall time pass to have PLAYED `mediaDeltaMs` at `rate`? A
    *  small allowance absorbs timer jitter; a seek has (almost) none. */
-  private wallCovers(mediaDeltaMs: number, wallDeltaMs: number, rate = 1): boolean {
+  private wallCovers(
+    mediaDeltaMs: number,
+    wallDeltaMs: number,
+    rate = 1,
+  ): boolean {
     const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
     return wallDeltaMs > 0 && mediaDeltaMs <= wallDeltaMs * r * 1.1 + 250;
   }
@@ -120,7 +130,8 @@ export class PlaybackTracker {
   private credit(index: number, fromMs: number, toMs: number): void {
     const line = this.lines[index];
     const overlap = Math.min(toMs, line.endMs) - Math.max(fromMs, line.startMs);
-    if (overlap > 0) this.playedMs.set(index, (this.playedMs.get(index) ?? 0) + overlap);
+    if (overlap > 0)
+      this.playedMs.set(index, (this.playedMs.get(index) ?? 0) + overlap);
   }
 
   /** Evaluate the in-progress line; call on 'ended' or when leaving the player. */

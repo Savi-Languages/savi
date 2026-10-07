@@ -99,10 +99,8 @@ pub(crate) fn evidence_version(
         hasher.update(entry.interval_days.to_le_bytes());
         hasher.update([entry.suspended as u8, entry.reviewed as u8]);
     }
-    let mut review_evidence: Vec<_> = saved
-        .iter()
-        .filter(|item| item.lang == lang)
-        .collect();
+    let mut review_evidence: Vec<_> =
+        saved.iter().filter(|item| item.lang == lang).collect();
     review_evidence.sort_by_key(|item| item.id.as_str());
     for item in review_evidence {
         text(&mut hasher, &item.id);
@@ -157,7 +155,8 @@ fn related_anki_entries<'a>(
                 0
             } else if length >= 3 && line.contains(&text) {
                 1
-            } else if meaningful_lemmas.iter().any(|lemma| text.contains(lemma)) {
+            } else if meaningful_lemmas.iter().any(|lemma| text.contains(lemma))
+            {
                 2
             } else {
                 return None;
@@ -195,7 +194,11 @@ fn related_anki_entries<'a>(
         .collect()
 }
 /// Defensive acceptance rules; malformed/uncertain answers stay pending.
-pub fn validate_decision(p: Pick, line: &str, evidence: &[Evidence]) -> Result<Pick, String> {
+pub fn validate_decision(
+    p: Pick,
+    line: &str,
+    evidence: &[Evidence],
+) -> Result<Pick, String> {
     // Confidence is a model-authored heuristic, not calibrated learner
     // knowledge. Keep a low sanity floor, then rely on the source quote,
     // supplied lemmas, category, novelty and familiarity checks below.
@@ -223,7 +226,10 @@ pub fn validate_decision(p: Pick, line: &str, evidence: &[Evidence]) -> Result<P
             || evidence.is_empty()
             || evidence.iter().any(|e| e.status != "known")
         {
-            return Err("There is not enough evidence to declare this whole line known".into());
+            return Err(
+                "There is not enough evidence to declare this whole line known"
+                    .into(),
+            );
         }
         return Ok(p);
     }
@@ -254,7 +260,9 @@ pub fn validate_decision(p: Pick, line: &str, evidence: &[Evidence]) -> Result<P
         return Err("The suggested new word is already familiar".into());
     }
     if p.category != "new_word" && p.novelty.trim().chars().count() < 20 {
-        return Err("AI did not identify a specific new use or review need".into());
+        return Err(
+            "AI did not identify a specific new use or review need".into()
+        );
     }
     Ok(p)
 }
@@ -299,7 +307,9 @@ pub async fn get_knowledge_status(
     Query(query): Query<crate::targets::TargetQuery>,
 ) -> ApiResult<Json<Value>> {
     if query.lang.is_empty() || query.lang.len() > 20 {
-        return Err(ApiError::bad_request("Invalid learning evidence language"));
+        return Err(ApiError::bad_request(
+            "Invalid learning evidence language",
+        ));
     }
     let Some(raw) = s
         .store
@@ -308,10 +318,14 @@ pub async fn get_knowledge_status(
     else {
         return Ok(Json(json!({"available":false,"lang":query.lang})));
     };
-    let snapshot = serde_json::from_str::<KnowledgeSnapshot>(&raw)
-        .map_err(|_| ApiError::internal("Stored Anki evidence is unreadable"))?;
+    let snapshot =
+        serde_json::from_str::<KnowledgeSnapshot>(&raw).map_err(|_| {
+            ApiError::internal("Stored Anki evidence is unreadable")
+        })?;
     if snapshot.lang != query.lang {
-        return Err(ApiError::internal("Stored Anki evidence language mismatch"));
+        return Err(ApiError::internal(
+            "Stored Anki evidence language mismatch",
+        ));
     }
     Ok(Json(json!({
         "available": true,
@@ -331,10 +345,15 @@ pub async fn put_knowledge(
         || b.observed_at_ms > now_ms() + 60000
         || b.entries.len() > 10000
         || b.entries.iter().any(|e| {
-            e.text.is_empty() || e.text.len() > 2000 || e.method.len() > 100 || e.interval_days < 0
+            e.text.is_empty()
+                || e.text.len() > 2000
+                || e.method.len() > 100
+                || e.interval_days < 0
         })
     {
-        return Err(ApiError::bad_request("Invalid learning evidence snapshot"));
+        return Err(ApiError::bad_request(
+            "Invalid learning evidence snapshot",
+        ));
     }
     let text = serde_json::to_string(&b).unwrap();
     if text.len() > 1500000 {
@@ -364,7 +383,10 @@ Return ONLY a JSON object with every field: decision ('save','skip','defer'), ca
 
 /// Personal recommendation policy; an explicit account preference, never a
 /// mutation of the word-knowledge projection or a default for other learners.
-pub async fn knowledge_baseline(s: &AppState, user: &str) -> ApiResult<&'static str> {
+pub async fn knowledge_baseline(
+    s: &AppState,
+    user: &str,
+) -> ApiResult<&'static str> {
     Ok(
         if s.store
             .settings(user)
@@ -402,11 +424,13 @@ pub async fn assess(
         knowledge_observed_at_ms: None,
     };
     let Some(analyzer) = s.analyzers.get(&b.lang) else {
-        result.reason = "No vocabulary analyzer is available for this language yet".into();
+        result.reason =
+            "No vocabulary analyzer is available for this language yet".into();
         return Ok(result);
     };
     let projections = crate::routes::projections(s, user, &b.lang).await?;
-    let mature = review::known_lemmas(&projections.deck, Direction::Comprehension);
+    let mature =
+        review::known_lemmas(&projections.deck, Direction::Comprehension);
     let snapshot = match s
         .store
         .watch_context_get(user, &format!("anki:{}", b.lang))
@@ -422,7 +446,8 @@ pub async fn assess(
         },
         None => None,
     };
-    result.knowledge_observed_at_ms = snapshot.as_ref().map(|v| v.observed_at_ms);
+    result.knowledge_observed_at_ms =
+        snapshot.as_ref().map(|v| v.observed_at_ms);
     let baseline = knowledge_baseline(s, user).await?;
     let saved = s.store.watch_review_list(user).await?;
     result.evidence_version = evidence_version(
@@ -433,7 +458,8 @@ pub async fn assess(
         &b.lang,
         &saved,
     );
-    // Stale snapshots stay visible in the audit but cannot assert current mastery.
+    // Stale snapshots stay visible in the audit but cannot assert current
+    // mastery.
     let entries = snapshot
         .as_ref()
         .filter(|v| now - v.observed_at_ms <= 30 * 86400000)
@@ -486,14 +512,15 @@ pub async fn assess(
             lemma: t.lemma.clone(),
             surface: t.surface.clone(),
             status: status.into(),
-            recall: cards
-                .filter(|_| reviews > 0)
-                .map(|_| review::recall_probability(&projections.deck, &t.lemma, now)),
+            recall: cards.filter(|_| reviews > 0).map(|_| {
+                review::recall_probability(&projections.deck, &t.lemma, now)
+            }),
             reviews,
             prior_exposure_days: prior_days,
         });
     }
-    let study_examples = related_anki_entries(&b.line_text, &result.evidence, entries);
+    let study_examples =
+        related_anki_entries(&b.line_text, &result.evidence, entries);
     let mut related_saved: Vec<_> = saved
         .iter()
         .filter_map(|v| {
@@ -513,13 +540,16 @@ pub async fn assess(
             };
             Some((
                 tier,
-                Reverse(v.schedule.map(|schedule| schedule.reviews).unwrap_or(0)),
+                Reverse(
+                    v.schedule.map(|schedule| schedule.reviews).unwrap_or(0),
+                ),
                 v.created_at_ms,
                 v,
             ))
         })
         .collect();
-    related_saved.sort_by_key(|(tier, reviews, created, _)| (*tier, *reviews, *created));
+    related_saved
+        .sort_by_key(|(tier, reviews, created, _)| (*tier, *reviews, *created));
     let existing_focus: Vec<_> = related_saved
         .into_iter()
         .take(15)
@@ -544,13 +574,23 @@ pub async fn assess(
         return Ok(result);
     };
     let messages = vec![
-        ChatMessage { role: "system".into(), content: SYSTEM_PROMPT.into(), cache: false },
-        ChatMessage { role: "user".into(), content: context.to_string(), cache: false },
+        ChatMessage {
+            role: "system".into(),
+            content: SYSTEM_PROMPT.into(),
+            cache: false,
+        },
+        ChatMessage {
+            role: "user".into(),
+            content: context.to_string(),
+            cache: false,
+        },
     ];
     let user_keys = ai::user_ai(&s, &user).await;
-    let reply = tokio::task::spawn_blocking(move || ai::select_watch_line(&ai, &user_keys, &messages))
-        .await
-        .map_err(|_| ApiError::internal("AI worker failed"))?;
+    let reply = tokio::task::spawn_blocking(move || {
+        ai::select_watch_line(&ai, &user_keys, &messages)
+    })
+    .await
+    .map_err(|_| ApiError::internal("AI worker failed"))?;
     let Some(reply) = reply else {
         result.reason="Strong AI is unavailable; check provider credits or quota. The line remains pending for retry".into();
         return Ok(result);
@@ -587,12 +627,16 @@ pub async fn assess(
 
 #[cfg(test)]
 mod tests {
-    use super::{evidence_version, phrase_occurs, KnowledgeEntry, KnowledgeSnapshot};
+    use super::{
+        evidence_version, phrase_occurs, KnowledgeEntry, KnowledgeSnapshot,
+    };
     use crate::watch_review::WatchItem;
 
     #[test]
     fn saved_focus_matching_respects_script_and_word_boundaries() {
-        assert!(phrase_occurs("また準備に手間取った", "手間取る", "ja") == false);
+        assert!(
+            phrase_occurs("また準備に手間取った", "手間取る", "ja") == false
+        );
         assert!(phrase_occurs("また準備に手間取った", "準備", "ja"));
         assert!(!phrase_occurs("気がする", "気", "ja"));
         assert!(phrase_occurs("Estoy en casa.", "en casa", "es"));
@@ -656,8 +700,12 @@ mod tests {
             anchor_ms: 3,
             reviews: 1,
         });
-        let changed = evidence_version(1, 2, Some(&later), "complete", "ja", &graded);
-        assert_ne!(a, changed, "a review outcome must invalidate related decisions");
+        let changed =
+            evidence_version(1, 2, Some(&later), "complete", "ja", &graded);
+        assert_ne!(
+            a, changed,
+            "a review outcome must invalidate related decisions"
+        );
 
         let unrelated = vec![item("es")];
         assert_eq!(

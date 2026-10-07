@@ -23,7 +23,10 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{matches_browser_bundle, AudioChunk, CaptureError, CaptureSource, ProcessOwner};
+use super::{
+    matches_browser_bundle, AudioChunk, CaptureError, CaptureSource,
+    ProcessOwner,
+};
 
 /// One process the OS says exists as an audio client.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,8 +39,11 @@ pub struct ProcessHandle {
 }
 
 /// Builds an (unstarted) tap for one process. The hub starts it.
-pub type TapSpawner =
-    Box<dyn Fn(&ProcessHandle) -> Result<Box<dyn CaptureSource>, CaptureError> + Send + Sync>;
+pub type TapSpawner = Box<
+    dyn Fn(&ProcessHandle) -> Result<Box<dyn CaptureSource>, CaptureError>
+        + Send
+        + Sync,
+>;
 /// Lists the processes currently registered as audio clients.
 pub type ProcessEnumerator = Box<dyn Fn() -> Vec<ProcessHandle> + Send + Sync>;
 
@@ -115,8 +121,16 @@ pub struct TapHub {
 }
 
 impl TapHub {
-    pub fn new(spawner: TapSpawner, enumerator: ProcessEnumerator) -> Arc<Self> {
-        Self::new_with_intervals(spawner, enumerator, DEFAULT_POLL, DEFAULT_RESCAN)
+    pub fn new(
+        spawner: TapSpawner,
+        enumerator: ProcessEnumerator,
+    ) -> Arc<Self> {
+        Self::new_with_intervals(
+            spawner,
+            enumerator,
+            DEFAULT_POLL,
+            DEFAULT_RESCAN,
+        )
     }
 
     pub fn new_with_intervals(
@@ -153,21 +167,27 @@ impl TapHub {
         #[cfg(target_os = "macos")]
         {
             Self::new(
-                Box::new(|handle| super::macos::spawn_single_process_tap(handle)),
+                Box::new(|handle| {
+                    super::macos::spawn_single_process_tap(handle)
+                }),
                 Box::new(super::macos::enumerate_audio_processes),
             )
         }
         #[cfg(target_os = "windows")]
         {
             Self::new(
-                Box::new(|handle| super::windows::spawn_single_process_tap(handle)),
+                Box::new(|handle| {
+                    super::windows::spawn_single_process_tap(handle)
+                }),
                 Box::new(super::windows::enumerate_audio_processes),
             )
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Self::new(
-                Box::new(|_| Err(CaptureError::Unavailable("no tap on this OS".into()))),
+                Box::new(|_| {
+                    Err(CaptureError::Unavailable("no tap on this OS".into()))
+                }),
                 Box::new(Vec::new),
             )
         }
@@ -193,7 +213,10 @@ impl TapHub {
     /// rescan attaches when the browser starts emitting); a spawner failure
     /// (permission denied, tap API missing) is an error the route reports as
     /// `audio: unavailable`. Dropping the returned handle unfocuses.
-    pub fn focus(self: &Arc<Self>, prefixes: &'static [&'static str]) -> Result<FocusHandle, CaptureError> {
+    pub fn focus(
+        self: &Arc<Self>,
+        prefixes: &'static [&'static str],
+    ) -> Result<FocusHandle, CaptureError> {
         let (tx, rx) = std::sync::mpsc::sync_channel(CHANNEL_CAP);
         {
             let mut inner = self.inner.lock().unwrap();
@@ -205,7 +228,8 @@ impl TapHub {
             // Tear down non-matching taps NOW (their audio must not leak into
             // the focused stream), then attach matching processes.
             inner.taps.retain(|_, tap| {
-                let keep = matches_browser_bundle(&tap.handle.bundle_id, prefixes);
+                let keep =
+                    matches_browser_bundle(&tap.handle.bundle_id, prefixes);
                 if !keep {
                     tap.source.stop();
                 }
@@ -225,7 +249,10 @@ impl TapHub {
             }
         }
         self.ensure_thread();
-        Ok(FocusHandle { hub: self.clone(), rx })
+        Ok(FocusHandle {
+            hub: self.clone(),
+            rx,
+        })
     }
 
     /// Recreate the focused browser taps even when the OS process ids have not
@@ -266,11 +293,15 @@ impl TapHub {
         matches!(self.inner.lock().unwrap().mode, Mode::Focused { .. })
     }
 
-    /// Bundle ids currently tapped, for `AudioChunk::source_app`-style reporting.
+    /// Bundle ids currently tapped, for `AudioChunk::source_app`-style
+    /// reporting.
     pub fn tapped_bundles(&self) -> Vec<String> {
         let inner = self.inner.lock().unwrap();
-        let mut bundles: Vec<String> =
-            inner.taps.values().map(|t| t.handle.bundle_id.clone()).collect();
+        let mut bundles: Vec<String> = inner
+            .taps
+            .values()
+            .map(|t| t.handle.bundle_id.clone())
+            .collect();
         bundles.sort();
         bundles
     }
@@ -342,7 +373,8 @@ impl TapHub {
                 // match.
                 if matched.is_empty() && !inner.focus_empty_said {
                     inner.focus_empty_said = true;
-                    let seen: Vec<&str> = all.iter().map(|h| h.bundle_id.as_str()).collect();
+                    let seen: Vec<&str> =
+                        all.iter().map(|h| h.bundle_id.as_str()).collect();
                     eprintln!(
                         "savi: capture tap matched NO process — nothing will be recorded.\n  \
                          looked for: {prefixes:?}\n  \
@@ -356,7 +388,8 @@ impl TapHub {
                 matched
             }
         };
-        let wanted_ids: std::collections::HashSet<u32> = wanted.iter().map(|h| h.id).collect();
+        let wanted_ids: std::collections::HashSet<u32> =
+            wanted.iter().map(|h| h.id).collect();
         inner.taps.retain(|id, tap| {
             let keep = wanted_ids.contains(id);
             if !keep {
@@ -368,11 +401,16 @@ impl TapHub {
             if inner.taps.contains_key(&handle.id) {
                 continue;
             }
-            match (self.spawner)(&handle).and_then(|mut s| s.start().map(|()| s)) {
+            match (self.spawner)(&handle)
+                .and_then(|mut s| s.start().map(|()| s))
+            {
                 Ok(source) => {
                     inner.taps.insert(handle.id, LiveTap { handle, source });
                 }
-                Err(e) => eprintln!("savi: tap spawn failed for {}: {e}", handle.bundle_id),
+                Err(e) => eprintln!(
+                    "savi: tap spawn failed for {}: {e}",
+                    handle.bundle_id
+                ),
             }
         }
     }
@@ -441,7 +479,9 @@ impl TapHub {
                         chunk,
                     })) {
                         Ok(()) | Err(TrySendError::Full(_)) => {}
-                        Err(TrySendError::Disconnected(_)) => drop_ambient = true,
+                        Err(TrySendError::Disconnected(_)) => {
+                            drop_ambient = true
+                        }
                     }
                 }
             }
@@ -469,20 +509,38 @@ impl TapHub {
 
         // Queues for taps that no longer exist would count toward the minimum
         // forever; forget them.
-        let live: std::collections::HashSet<u32> = inner.taps.keys().copied().collect();
+        let live: std::collections::HashSet<u32> =
+            inner.taps.keys().copied().collect();
         inner.focus_pending.retain(|id, _| live.contains(id));
         if inner.focus_pending.is_empty() {
             return;
         }
 
-        let laggard_samples = (rate as usize * FOCUS_LAGGARD_MS as usize) / 1_000;
-        let min = inner.focus_pending.values().map(|q| q.len()).min().unwrap_or(0);
-        let max = inner.focus_pending.values().map(|q| q.len()).max().unwrap_or(0);
+        let laggard_samples =
+            (rate as usize * FOCUS_LAGGARD_MS as usize) / 1_000;
+        let min = inner
+            .focus_pending
+            .values()
+            .map(|q| q.len())
+            .min()
+            .unwrap_or(0);
+        let max = inner
+            .focus_pending
+            .values()
+            .map(|q| q.len())
+            .max()
+            .unwrap_or(0);
         let take = if min > 0 {
             min
         } else if max >= laggard_samples {
             // Only non-empty queues participate; the silent laggard is zeros.
-            inner.focus_pending.values().map(|q| q.len()).filter(|&n| n > 0).min().unwrap_or(0)
+            inner
+                .focus_pending
+                .values()
+                .map(|q| q.len())
+                .filter(|&n| n > 0)
+                .min()
+                .unwrap_or(0)
         } else {
             0
         };
@@ -641,7 +699,8 @@ mod tests {
     struct Fixture {
         hub: Arc<TapHub>,
         spotify_stopped: Arc<AtomicBool>,
-        #[allow(dead_code)] // symmetry with spotify_stopped; not asserted today
+        #[allow(dead_code)]
+        // symmetry with spotify_stopped; not asserted today
         chrome_stopped: Arc<AtomicBool>,
     }
 
@@ -656,8 +715,11 @@ mod tests {
         let s1 = spotify_stopped.clone();
         let s2 = chrome_stopped.clone();
         let spawner: TapSpawner = Box::new(move |handle| {
-            let stopped =
-                if handle.bundle_id.contains("spotify") { s1.clone() } else { s2.clone() };
+            let stopped = if handle.bundle_id.contains("spotify") {
+                s1.clone()
+            } else {
+                s2.clone()
+            };
             Ok(Box::new(FakeTap {
                 bundle: handle.bundle_id.clone(),
                 running: false,
@@ -712,7 +774,8 @@ mod tests {
                     seen.insert(c.bundle_id);
                 }
             }
-            seen.contains("com.spotify.client") && seen.contains("com.google.Chrome.helper")
+            seen.contains("com.spotify.client")
+                && seen.contains("com.google.Chrome.helper")
         });
         f.hub.shutdown();
     }
@@ -720,8 +783,10 @@ mod tests {
     #[test]
     fn recovery_replaces_same_process_taps_without_leaving_focus() {
         let f = fixture(1);
-        let mut source =
-            HubCaptureSource::new(f.hub.clone(), crate::tap::browser_prefixes(Some("chrome")));
+        let mut source = HubCaptureSource::new(
+            f.hub.clone(),
+            crate::tap::browser_prefixes(Some("chrome")),
+        );
         source.start().unwrap();
         assert!(!f.chrome_stopped.load(Ordering::Relaxed));
         assert!(source.recover().unwrap());
@@ -759,10 +824,14 @@ mod tests {
         assert!(f.hub.is_focused());
         // Synchronous attach: chunks flow without waiting for any rescan tick.
         wait_for("focused chrome chunks", || {
-            focus.try_chunk().map(|c| c.source_app == Some("com.google.Chrome.helper".into()))
-                == Some(true)
+            focus.try_chunk().map(|c| {
+                c.source_app == Some("com.google.Chrome.helper".into())
+            }) == Some(true)
         });
-        assert!(f.spotify_stopped.load(Ordering::Relaxed), "spotify tap must stop on focus");
+        assert!(
+            f.spotify_stopped.load(Ordering::Relaxed),
+            "spotify tap must stop on focus"
+        );
 
         // Ambient sees the pause and then no more chunks.
         let mut paused = false;
@@ -799,7 +868,9 @@ mod tests {
             while let Ok(event) = ambient.try_recv() {
                 match event {
                     AmbientEvent::Resumed => resumed = true,
-                    AmbientEvent::Chunk(c) if resumed && c.bundle_id.contains("spotify") => {
+                    AmbientEvent::Chunk(c)
+                        if resumed && c.bundle_id.contains("spotify") =>
+                    {
                         spotify_again = true;
                     }
                     _ => {}
@@ -816,37 +887,53 @@ mod tests {
         let f = fixture(3);
         let focus = f.hub.focus(crate::tap::browser_prefixes(None)).unwrap();
         assert!(f.hub.is_focused(), "empty match still focuses");
-        wait_for("chrome to attach via rescan", || focus.try_chunk().is_some());
+        wait_for("chrome to attach via rescan", || {
+            focus.try_chunk().is_some()
+        });
         drop(focus);
         f.hub.shutdown();
     }
 
     #[test]
-        fn a_focus_that_matches_nothing_is_not_silent_about_it() {
-            // The quietest failure there is: focus finds no process, the capture
-            // still reports itself recording, every announced segment file stays
-            // zero bytes, and the first sign of trouble is ffmpeg calling those
-            // files corrupt at finish. The hub is where the answer lives.
-            let spawner: TapSpawner = Box::new(|_| Ok(Box::new(ValueTap { value: 0.1, running: false })));
-            // Audio processes exist, none of them a browser.
-            let enumerator: ProcessEnumerator = Box::new(|| {
-                vec![ProcessHandle { id: 9, bundle_id: "Discord.exe".into(), owner: ProcessOwner::Other }]
-            });
-            let hub = TapHub::new_with_intervals(
-                spawner,
-                enumerator,
-                Duration::from_millis(2),
-                Duration::from_millis(5),
-            );
-            let focus = hub.focus(crate::tap::browser_prefixes(Some("chrome"))).unwrap();
-            // No members, so no audio can ever arrive — which is exactly the
-            // state that used to reach the user as an unreadable wav.
-            std::thread::sleep(Duration::from_millis(60));
-            assert!(focus.try_chunk().is_none(), "a hub with no matching tap must not invent audio");
-            drop(focus);
-        }
-    
-        #[test]
+    fn a_focus_that_matches_nothing_is_not_silent_about_it() {
+        // The quietest failure there is: focus finds no process, the capture
+        // still reports itself recording, every announced segment file stays
+        // zero bytes, and the first sign of trouble is ffmpeg calling those
+        // files corrupt at finish. The hub is where the answer lives.
+        let spawner: TapSpawner = Box::new(|_| {
+            Ok(Box::new(ValueTap {
+                value: 0.1,
+                running: false,
+            }))
+        });
+        // Audio processes exist, none of them a browser.
+        let enumerator: ProcessEnumerator = Box::new(|| {
+            vec![ProcessHandle {
+                id: 9,
+                bundle_id: "Discord.exe".into(),
+                owner: ProcessOwner::Other,
+            }]
+        });
+        let hub = TapHub::new_with_intervals(
+            spawner,
+            enumerator,
+            Duration::from_millis(2),
+            Duration::from_millis(5),
+        );
+        let focus = hub
+            .focus(crate::tap::browser_prefixes(Some("chrome")))
+            .unwrap();
+        // No members, so no audio can ever arrive — which is exactly the
+        // state that used to reach the user as an unreadable wav.
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            focus.try_chunk().is_none(),
+            "a hub with no matching tap must not invent audio"
+        );
+        drop(focus);
+    }
+
+    #[test]
     fn focus_mixes_family_taps_instead_of_interleaving_their_streams() {
         // Two Chrome INSTANCES → two audio-service processes with the same
         // bundle family. One plays the movie; the other is a silent
@@ -858,7 +945,10 @@ mod tests {
         // sum(movie, zeros) = movie, contiguous.
         let spawner: TapSpawner = Box::new(move |handle| {
             let value = if handle.id == 2 { 0.25 } else { 0.0 };
-            Ok(Box::new(ValueTap { value, running: false }))
+            Ok(Box::new(ValueTap {
+                value,
+                running: false,
+            }))
         });
         let enumerator: ProcessEnumerator = Box::new(|| {
             vec![
@@ -935,11 +1025,16 @@ mod tests {
     fn hub_capture_source_adapts_the_trait() {
         let f = fixture(1);
         let ambient = f.hub.start_ambient();
-        let mut source = HubCaptureSource::new(f.hub.clone(), crate::tap::browser_prefixes(None));
+        let mut source = HubCaptureSource::new(
+            f.hub.clone(),
+            crate::tap::browser_prefixes(None),
+        );
 
         source.start().unwrap();
         assert!(f.hub.is_focused());
-        wait_for("chunks through the CaptureSource seam", || source.poll_chunk().is_some());
+        wait_for("chunks through the CaptureSource seam", || {
+            source.poll_chunk().is_some()
+        });
 
         source.stop();
         assert!(!f.hub.is_focused());

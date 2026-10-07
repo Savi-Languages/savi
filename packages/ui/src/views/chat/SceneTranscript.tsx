@@ -11,7 +11,13 @@
 
 import { heardByPlayer } from "../../lib/chat/types";
 import { useState } from "react";
-import { autoGlossed, glossFor, speakerName, tokenize, toneOf } from "./chatPresentation";
+import {
+  autoGlossed,
+  glossFor,
+  speakerName,
+  tokenize,
+  toneOf,
+} from "./chatPresentation";
 import { SpeakerIcon } from "./icons";
 import type { GlossWord } from "../../lib/types";
 import type { SceneState, TranscriptLine } from "../../lib/chat/types";
@@ -108,12 +114,16 @@ function Beat({
   }
 
   const stageDirection =
-    line.did !== "" ? <p className="px-1 text-sm italic text-muted">{line.did}</p> : null;
+    line.did !== "" ? (
+      <p className="px-1 text-sm italic text-muted">{line.did}</p>
+    ) : null;
 
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-baseline gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted">{name}</span>
+        <span className="text-xs font-medium uppercase tracking-wide text-muted">
+          {name}
+        </span>
         <button
           type="button"
           onClick={() => onReplay(line)}
@@ -123,7 +133,7 @@ function Beat({
           <SpeakerIcon size={15} />
         </button>
       </div>
-      
+
       {line.didFirst && stageDirection}
       {hidden ? (
         <button
@@ -171,7 +181,9 @@ function Word({
   // the learner saying otherwise — so a word with no stored label is looked
   // up on demand rather than rendered as dead text.
   const [fetched, setFetched] = useState<string | null>(null);
-  const [state, setState] = useState<"idle" | "loading" | "shown" | "empty">("idle");
+  const [state, setState] = useState<"idle" | "loading" | "shown" | "empty">(
+    "idle",
+  );
   const label = fetched ?? info?.gloss;
   const visible = state === "shown" || autoGlossed(info, autoGloss);
 

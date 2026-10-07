@@ -5,14 +5,23 @@
 // in it has to live here. (sv-48's MediaPage.test.ts established the pattern.)
 
 import type { GlossWord } from "../../lib/types";
-import type { LearnerAct, SceneState, TranscriptLine } from "../../lib/chat/types";
+import type {
+  LearnerAct,
+  SceneState,
+  TranscriptLine,
+} from "../../lib/chat/types";
 import { NARRATOR, PLAYER } from "../../lib/chat/types";
 
 /** Who a line should be attributed to on screen. */
-export function speakerName(scene: SceneState | null, line: TranscriptLine): string {
+export function speakerName(
+  scene: SceneState | null,
+  line: TranscriptLine,
+): string {
   if (line.speaker === PLAYER) return "You";
   if (line.speaker === NARRATOR) return "";
-  return scene?.brief.cast.find((c) => c.id === line.speaker)?.name ?? line.speaker;
+  return (
+    scene?.brief.cast.find((c) => c.id === line.speaker)?.name ?? line.speaker
+  );
 }
 
 export type LineTone = "player" | "narration" | "speech";
@@ -38,7 +47,8 @@ export function tokenize(line: string): Token[] {
   const re = /[\p{L}\p{N}'’-]+/gu;
   let last = 0;
   for (const m of line.matchAll(re)) {
-    if (m.index > last) out.push({ text: line.slice(last, m.index), word: false });
+    if (m.index > last)
+      out.push({ text: line.slice(last, m.index), word: false });
     out.push({ text: m[0], word: true });
     last = m.index + m[0].length;
   }
@@ -50,7 +60,10 @@ export function tokenize(line: string): Token[] {
  *
  *  Matched case-insensitively on the echoed `word`, which is why /v2/gloss
  *  echoes it verbatim — no ordering assumptions. */
-export function glossFor(words: GlossWord[] | undefined, surface: string): GlossWord | undefined {
+export function glossFor(
+  words: GlossWord[] | undefined,
+  surface: string,
+): GlossWord | undefined {
   const want = surface.toLowerCase();
   return words?.find((w) => w.word.toLowerCase() === want);
 }
@@ -59,7 +72,10 @@ export function glossFor(words: GlossWord[] | undefined, surface: string): Gloss
  *
  *  Only when the learner turned auto-glossing on AND the server actually
  *  returned a label AND it did not decide the word was known. */
-export function autoGlossed(word: GlossWord | undefined, autoGloss: boolean): boolean {
+export function autoGlossed(
+  word: GlossWord | undefined,
+  autoGloss: boolean,
+): boolean {
   return autoGloss && !!word?.gloss && word.skip === undefined;
 }
 
@@ -79,7 +95,10 @@ export function coverageLabel(scene: SceneState | null): string {
  *  Speech only. A non-verbal action is written in the narration language and
  *  is not target-language production, so transcribing it would garble
  *  "I hand over my passport" into dialogue. */
-export function canSpeak(mode: "speech" | "action", sttAvailable: boolean): boolean {
+export function canSpeak(
+  mode: "speech" | "action",
+  sttAvailable: boolean,
+): boolean {
   return mode === "speech" && sttAvailable;
 }
 
@@ -109,7 +128,7 @@ export function composeAct(
   }
   return second === ""
     ? { mode: "action", text: first }
-    // Typed in Do mode, so the action happened first — the transcript renders
-    // it above the line rather than under it.
-    : { mode: "speech", text: second, did: first, didFirst: true };
+    : // Typed in Do mode, so the action happened first — the transcript renders
+      // it above the line rather than under it.
+      { mode: "speech", text: second, did: first, didFirst: true };
 }

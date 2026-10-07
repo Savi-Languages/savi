@@ -13,7 +13,11 @@ import { fault as makeFault } from "./saviError";
 
 /** One stand-in failure. The flow only carries it; it never reads it, which
  *  is why a single instance serves every case. */
-const boom = makeFault({ component: "test", code: "http_error", expected: true });
+const boom = makeFault({
+  component: "test",
+  code: "http_error",
+  expected: true,
+});
 
 function payload(
   episode: number,
@@ -53,7 +57,10 @@ describe("the staged-fetch run state", () => {
   });
 
   it("a 404 flips the episode to needs-upload and the run continues past it", () => {
-    const state = run({ type: "fetching", episode: 1 }, { type: "notFound", episode: 1 });
+    const state = run(
+      { type: "fetching", episode: 1 },
+      { type: "notFound", episode: 1 },
+    );
     expect(state.episodes[1]).toEqual({ status: "needsUpload" });
     expect(nextPending(state)).toBe(2);
   });
@@ -73,8 +80,18 @@ describe("the staged-fetch run state", () => {
   // without this the mistake is unfixable from inside the app.
   it("names the episodes served from a cached upload", () => {
     const state = run(
-      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 900 },
-      { type: "fetched", episode: 2, payload: payload(2, "upload"), elapsedMs: 5 },
+      {
+        type: "fetched",
+        episode: 1,
+        payload: payload(1, "opensubtitles"),
+        elapsedMs: 900,
+      },
+      {
+        type: "fetched",
+        episode: 2,
+        payload: payload(2, "upload"),
+        elapsedMs: 5,
+      },
       { type: "notFound", episode: 3 },
       { type: "uploaded", episode: 3, payload: payload(3, "upload") },
     );
@@ -85,7 +102,12 @@ describe("the staged-fetch run state", () => {
 
   it("names none when every episode came from the provider", () => {
     const state = run(
-      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 1 },
+      {
+        type: "fetched",
+        episode: 1,
+        payload: payload(1, "opensubtitles"),
+        elapsedMs: 1,
+      },
       // A payload from a pre-0.37 cloud carries no source at all.
       { type: "fetched", episode: 2, payload: payload(2), elapsedMs: 1 },
     );

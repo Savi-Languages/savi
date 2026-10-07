@@ -34,7 +34,14 @@ export default function ScenePracticeSection() {
   }, []);
 
   const set = (patch: Partial<ChatSettings>) => {
-    update({ ...settings, ...patch }).catch((e) => setError(toSaviError(e, { component: "ui.scenePracticeSection", code: "save_failed" })));
+    update({ ...settings, ...patch }).catch((e) =>
+      setError(
+        toSaviError(e, {
+          component: "ui.scenePracticeSection",
+          code: "save_failed",
+        }),
+      ),
+    );
   };
   const setThreshold = (patch: Partial<ChatSettings["thresholds"]>) => {
     set({ thresholds: { ...settings.thresholds, ...patch } });
@@ -45,8 +52,8 @@ export default function ScenePracticeSection() {
       <div>
         <h2 className="text-[15px] font-medium text-text">Scene practice</h2>
         <p className="text-sm text-muted">
-          How hard scenes are by default. Tapping a word or revealing a line mid-scene is
-          per-moment, not a setting.
+          How hard scenes are by default. Tapping a word or revealing a line
+          mid-scene is per-moment, not a setting.
         </p>
       </div>
 
@@ -67,13 +74,15 @@ export default function ScenePracticeSection() {
               <ModelPicker
                 spec={p}
                 value={settings.model[p.id]}
-                onChoose={(m) => set({ model: { ...settings.model, [p.id]: m } })}
+                onChoose={(m) =>
+                  set({ model: { ...settings.model, [p.id]: m } })
+                }
               />
             </div>
           ))}
           <p className="text-xs text-muted">
-            Scenes only; other AI calls keep the model under Your AI keys. Sonnet 5 and Opus 5
-            cache scene prompts; Haiku 4.5 does not.
+            Scenes only; other AI calls keep the model under Your AI keys.
+            Sonnet 5 and Opus 5 cache scene prompts; Haiku 4.5 does not.
           </p>
         </div>
       )}
@@ -112,8 +121,8 @@ export default function ScenePracticeSection() {
         </summary>
         <div className="mt-3 flex flex-col gap-3 border-l-2 border-border pl-3">
           <p className="text-xs text-muted">
-            Savi measures each line against what it thinks you know, and asks for a simpler one
-            when it is too far ahead.
+            Savi measures each line against what it thinks you know, and asks
+            for a simpler one when it is too far ahead.
           </p>
           <Slider
             label="Count a word as unknown below"
@@ -166,7 +175,9 @@ function Toggle({
       />
       <span className="min-w-0 flex-1">
         <span className="block text-text">{label}</span>
-        {hint !== undefined && <span className="block text-xs text-muted">{hint}</span>}
+        {hint !== undefined && (
+          <span className="block text-xs text-muted">{hint}</span>
+        )}
       </span>
     </label>
   );

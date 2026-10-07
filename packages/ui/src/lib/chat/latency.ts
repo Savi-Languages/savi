@@ -58,13 +58,15 @@ export function planTurnCalls(state: SceneState, act: LearnerAct): TurnPlan {
   if (act.mode === "speech" && !alsoDid && npcs.length === 1) {
     return {
       stages: [{ kind: "orchestrator+character", id: npcs[0] }],
-      reason: "speech at the only character present — nothing to adjudicate first",
+      reason:
+        "speech at the only character present — nothing to adjudicate first",
     };
   }
   if (act.mode === "action" || alsoDid) {
     return {
       stages: [{ kind: "orchestrator" }, { kind: "characters" }],
-      reason: "an action must be resolved before anyone can react to the result",
+      reason:
+        "an action must be resolved before anyone can react to the result",
     };
   }
   return {

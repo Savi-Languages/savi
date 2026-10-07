@@ -1,4 +1,7 @@
-use savi_core::{analyzer::AnalyzerRegistry, review::Deck, subtitle::parse_subtitles, targets::*};
+use savi_core::{
+    analyzer::AnalyzerRegistry, review::Deck, subtitle::parse_subtitles,
+    targets::*,
+};
 use std::collections::HashSet;
 
 #[test]
@@ -62,7 +65,8 @@ fn rules_exclude_known_and_suppressed_and_never_pad_a_short_list() {
 }
 
 #[test]
-fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence() {
+fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence()
+{
     let first = profile(vec![word("shared", 2)]);
     let future = profile(vec![word("shared", 2), word("future", 3)]);
     let ranked = score_profiles(
@@ -106,7 +110,12 @@ fn rejects_mid_cue_names_but_not_german_capitalized_nouns() {
 #[test]
 fn half_known_words_receive_only_the_remaining_comprehension_benefit() {
     let mut deck = Deck::default();
-    savi_core::review::apply_watch_exposure(&mut deck, "partial", 1_000, &Default::default());
+    savi_core::review::apply_watch_exposure(
+        &mut deck,
+        "partial",
+        1_000,
+        &Default::default(),
+    );
     let p = profile(vec![word("partial", 10), word("stranger", 10)]);
     let ranked = score_profiles(
         &[(0, &p)],

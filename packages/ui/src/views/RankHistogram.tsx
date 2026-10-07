@@ -13,7 +13,14 @@
 // where the ticks are.
 
 import { useMemo, type ReactNode } from "react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { histogramAxis } from "../lib/rankHistogram";
 
 export interface HistogramBin {
@@ -67,13 +74,19 @@ export default function RankHistogram({
   return (
     <div className={`${heightClass} w-full`}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }} barCategoryGap={0}>
+        <BarChart
+          data={data}
+          margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+          barCategoryGap={0}
+        >
           <XAxis
             dataKey="center"
             type="number"
             domain={domain}
             ticks={ticks}
-            tickFormatter={(v: number) => (v >= 1000 ? `${v / 1000}k` : String(v))}
+            tickFormatter={(v: number) =>
+              v >= 1000 ? `${v / 1000}k` : String(v)
+            }
             tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             axisLine={{ stroke: "var(--color-border)" }}
             tickLine={{ stroke: "var(--color-border)" }}
@@ -114,13 +127,20 @@ export default function RankHistogram({
                   {[...payload].reverse().map((p) => {
                     const s = series.find((x) => x.key === p.dataKey);
                     return (
-                      <div key={String(p.dataKey)} className="flex items-center gap-2">
+                      <div
+                        key={String(p.dataKey)}
+                        className="flex items-center gap-2"
+                      >
                         <span
                           className="inline-block h-2 w-2 rounded-full"
                           style={{ background: p.color }}
                         />
-                        <span className="text-muted">{s?.label ?? String(p.dataKey)}</span>
-                        <span className="ml-auto tabular-nums text-text">{p.value as number}</span>
+                        <span className="text-muted">
+                          {s?.label ?? String(p.dataKey)}
+                        </span>
+                        <span className="ml-auto tabular-nums text-text">
+                          {p.value as number}
+                        </span>
                       </div>
                     );
                   })}

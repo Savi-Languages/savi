@@ -9,8 +9,8 @@
 //!
 //! The bill arrives at the end. `condense` subtracts measured silence, finds
 //! nothing audible left, and reports `NoSpans` — whose message blames the
-//! subtitle file. A whole episode of "La casa de las flores" was watched, taped,
-//! and lost that way, and the first sign of trouble was a dialog about
+//! subtitle file. A whole episode of "La casa de las flores" was watched,
+//! taped, and lost that way, and the first sign of trouble was a dialog about
 //! subtitles after the fact.
 //!
 //! This is the missing check, in two halves:
@@ -83,7 +83,11 @@ impl SilenceWatch {
         }
         self.silent_seconds += samples.len() as f64 / sample_rate_hz as f64;
         self.recovery_seconds += samples.len() as f64 / sample_rate_hz as f64;
-        let threshold = if self.heard_audio { REARM_SILENCE_SECS } else { GRACE_SECS };
+        let threshold = if self.heard_audio {
+            REARM_SILENCE_SECS
+        } else {
+            GRACE_SECS
+        };
         if self.silent_seconds < threshold as f64 {
             return false;
         }
@@ -204,8 +208,14 @@ mod tests {
     fn fires_once_past_the_grace_period() {
         let mut w = SilenceWatch::new();
         assert!(!w.observe(&silence(20.0), RATE));
-        assert!(w.observe(&silence(11.0), RATE), "should trip past 30s of nothing");
-        assert!(!w.heard_audio(), "a never-audible capture is the permission fault");
+        assert!(
+            w.observe(&silence(11.0), RATE),
+            "should trip past 30s of nothing"
+        );
+        assert!(
+            !w.heard_audio(),
+            "a never-audible capture is the permission fault"
+        );
         // Once told, stay quiet — the user cannot be helped twice.
         assert!(!w.observe(&silence(600.0), RATE));
     }
@@ -218,9 +228,18 @@ mod tests {
         let mut w = SilenceWatch::new();
         assert!(!w.observe(&[0.2, -0.3], RATE));
         assert!(w.heard_audio());
-        assert!(!w.observe(&silence(299.0), RATE), "under five minutes is content");
-        assert!(w.observe(&silence(2.0), RATE), "five unbroken minutes is a dead tap");
-        assert!(w.heard_audio(), "the caller must pick the went-silent fault");
+        assert!(
+            !w.observe(&silence(299.0), RATE),
+            "under five minutes is content"
+        );
+        assert!(
+            w.observe(&silence(2.0), RATE),
+            "five unbroken minutes is a dead tap"
+        );
+        assert!(
+            w.heard_audio(),
+            "the caller must pick the went-silent fault"
+        );
         // Still at most one report per capture.
         assert!(!w.observe(&silence(600.0), RATE));
     }

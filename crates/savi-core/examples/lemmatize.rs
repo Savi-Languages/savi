@@ -18,10 +18,18 @@ fn main() {
         Some((lang, rest)) if !rest.is_empty() => (lang.clone(), rest.to_vec()),
         _ => (
             "es".into(),
-            ["discurso", "discursos", "discursar", "llama", "llamas", "casa", "casas"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            [
+                "discurso",
+                "discursos",
+                "discursar",
+                "llama",
+                "llamas",
+                "casa",
+                "casas",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         ),
     };
 

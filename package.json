@@ -34,5 +34,8 @@
     "ignoredBuiltDependencies": [
       "core-js"
     ]
+  },
+  "devDependencies": {
+    "prettier": "^3.9.9"
   }
 }

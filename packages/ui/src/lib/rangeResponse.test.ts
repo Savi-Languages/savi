@@ -152,11 +152,15 @@ describe("buildRangeResponse — unsatisfiable ranges → 416", () => {
   it("any positional range on an empty body is unsatisfiable", () => {
     const empty = makeBody(0);
     expect(buildRangeResponse(empty, "bytes=0-", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=0-10", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=-5", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=0-", "audio/mp4").headers["content-range"]).toBe(
-      "bytes */0",
+    expect(buildRangeResponse(empty, "bytes=0-10", "audio/mp4").status).toBe(
+      416,
     );
+    expect(buildRangeResponse(empty, "bytes=-5", "audio/mp4").status).toBe(416);
+    expect(
+      buildRangeResponse(empty, "bytes=0-", "audio/mp4").headers[
+        "content-range"
+      ],
+    ).toBe("bytes */0");
   });
 });
 
@@ -186,8 +190,14 @@ describe("parseRangeHeader", () => {
 
   it("parses the three RFC forms to inclusive offsets", () => {
     expect(parseRangeHeader("bytes=0-99", SIZE)).toEqual({ start: 0, end: 99 });
-    expect(parseRangeHeader("bytes=100-", SIZE)).toEqual({ start: 100, end: 999 });
-    expect(parseRangeHeader("bytes=-500", SIZE)).toEqual({ start: 500, end: 999 });
+    expect(parseRangeHeader("bytes=100-", SIZE)).toEqual({
+      start: 100,
+      end: 999,
+    });
+    expect(parseRangeHeader("bytes=-500", SIZE)).toEqual({
+      start: 500,
+      end: 999,
+    });
   });
 
   it("flags out-of-bounds starts as unsatisfiable", () => {

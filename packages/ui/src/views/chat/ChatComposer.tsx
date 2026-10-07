@@ -121,7 +121,13 @@ export default function ChatComposer({
     if (out.kind === "too_short") {
       // Better than sending an empty file and reporting the provider's 400 as
       // "all speech providers failed".
-      setMicError(fault({ component: "ui.chatComposer", code: "mic_too_short", expected: true }));
+      setMicError(
+        fault({
+          component: "ui.chatComposer",
+          code: "mic_too_short",
+          expected: true,
+        }),
+      );
       return;
     }
     try {
@@ -134,9 +140,13 @@ export default function ChatComposer({
       // provider, so hide the microphone rather than let it fail again.
       if ((e as { status?: number })?.status === 501) {
         onSttUnavailable();
-        setMicError(fault({ component: "ui.chatComposer", code: "mic_unavailable" }));
+        setMicError(
+          fault({ component: "ui.chatComposer", code: "mic_unavailable" }),
+        );
       } else {
-        setMicError(toSaviError(e, { component: "ui.chatComposer", code: "stt_failed" }));
+        setMicError(
+          toSaviError(e, { component: "ui.chatComposer", code: "stt_failed" }),
+        );
       }
     }
   };
@@ -159,7 +169,11 @@ export default function ChatComposer({
 
   const labels = {
     speech: { own: "Say", add: "+ say", placeholder: "Say something…" },
-    action: { own: "Do", add: "+ do", placeholder: "Describe what you do — hand over your passport…" },
+    action: {
+      own: "Do",
+      add: "+ do",
+      placeholder: "Describe what you do — hand over your passport…",
+    },
   };
   const other = mode === "speech" ? "action" : "speech";
   // Two controls, always. The second one switches modes while the box is
@@ -204,13 +218,20 @@ export default function ChatComposer({
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-bg pt-3">
       <div className="flex items-center gap-1 text-sm">
-        <ModeTab active title={`You are ${mode === "speech" ? "speaking" : "acting"}`}>
+        <ModeTab
+          active
+          title={`You are ${mode === "speech" ? "speaking" : "acting"}`}
+        >
           {labels[mode].own}
         </ModeTab>
         <ModeTab
           active={false}
           onClick={toggle}
-          title={adding ? `Add something to ${other === "speech" ? "say" : "do"} — Tab` : "Tab"}
+          title={
+            adding
+              ? `Add something to ${other === "speech" ? "say" : "do"} — Tab`
+              : "Tab"
+          }
         >
           {otherLabel}
         </ModeTab>
@@ -263,7 +284,9 @@ export default function ChatComposer({
               onKeyDown={onKeys}
               autoFocus
               placeholder={
-                other === "speech" ? "…and you say…" : "…while you — wave, hand over the ticket…"
+                other === "speech"
+                  ? "…and you say…"
+                  : "…while you — wave, hand over the ticket…"
               }
               disabled={busy}
               className={
@@ -292,7 +315,9 @@ export default function ChatComposer({
         </button>
       </form>
       {speakByDefault && sttAvailable && mode === "speech" && (
-        <p className="text-xs text-muted">Hold the microphone to speak; it lands in the box first.</p>
+        <p className="text-xs text-muted">
+          Hold the microphone to speak; it lands in the box first.
+        </p>
       )}
     </div>
   );

@@ -33,7 +33,9 @@ export const MIME_PREFERENCES = [
 
 export const DEFAULT_MAX_MS = 60_000;
 
-export function pickMimeType(isSupported: (t: string) => boolean): string | undefined {
+export function pickMimeType(
+  isSupported: (t: string) => boolean,
+): string | undefined {
   for (const t of MIME_PREFERENCES) {
     if (isSupported(t)) return t;
   }
@@ -72,7 +74,9 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
     // an insecure origin.
     const denied = name === "NotAllowedError" || name === "SecurityError";
     throw new MicError(
-      denied ? "Microphone permission was declined." : "Could not open the microphone.",
+      denied
+        ? "Microphone permission was declined."
+        : "Could not open the microphone.",
       denied ? "denied" : "failed",
     );
   }
@@ -89,7 +93,10 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
     // The microphone is already open at this point, so failing to construct
     // the recorder must not leave it that way.
     stopTracks();
-    throw new MicError(`Recording is not supported here: ${String(e)}`, "unsupported");
+    throw new MicError(
+      `Recording is not supported here: ${String(e)}`,
+      "unsupported",
+    );
   }
 
   const chunks: Blob[] = [];
@@ -97,7 +104,9 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
     if (event.data && event.data.size > 0) chunks.push(event.data);
   };
 
-  const setT = deps.setTimeout ?? ((fn: () => void, ms: number) => window.setTimeout(fn, ms));
+  const setT =
+    deps.setTimeout ??
+    ((fn: () => void, ms: number) => window.setTimeout(fn, ms));
   const clearT = deps.clearTimeout ?? ((h: number) => window.clearTimeout(h));
 
   let settled = false;
@@ -132,7 +141,9 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
       return new Promise<Blob>((resolve) => {
         const done = () => {
           finish();
-          resolve(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+          resolve(
+            new Blob(chunks, { type: recorder.mimeType || "audio/webm" }),
+          );
         };
         if (recorder.state === "inactive") {
           done();

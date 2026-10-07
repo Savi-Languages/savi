@@ -50,14 +50,19 @@ function normalize(value: unknown): AudioSyncSettings {
   const v = (value ?? {}) as Partial<AudioSyncSettings>;
   return {
     enabled: v.enabled === true,
-    vaultPath: typeof v.vaultPath === "string" && v.vaultPath.trim() ? v.vaultPath : DEFAULT_AUDIO_SYNC.vaultPath,
+    vaultPath:
+      typeof v.vaultPath === "string" && v.vaultPath.trim()
+        ? v.vaultPath
+        : DEFAULT_AUDIO_SYNC.vaultPath,
     vaultFolderId: typeof v.vaultFolderId === "string" ? v.vaultFolderId : null,
     // Must be carried through: normalize() is applied to every write, so
     // dropping an unmodelled field here would silently un-stamp the
     // fragmented-audio migration on the next settings change and re-run it
     // over the user's whole Drive.
     fragmentMigratedAtMs:
-      typeof v.fragmentMigratedAtMs === "number" ? v.fragmentMigratedAtMs : null,
+      typeof v.fragmentMigratedAtMs === "number"
+        ? v.fragmentMigratedAtMs
+        : null,
   };
 }
 

@@ -12,7 +12,8 @@ describe("languageName", () => {
   });
 
   it("falls back to the tag rather than throwing on something unrecognised", () => {
-    // Intl.DisplayNames throws on a malformed tag; the notice must still render.
+    // Intl.DisplayNames throws on a malformed tag; the notice must still
+    // render.
     expect(languageName("!!not-a-tag!!")).toBe("!!not-a-tag!!");
   });
 
@@ -27,7 +28,9 @@ describe("isWindows", () => {
     expect(isWindows("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(true);
     // WebView2 on Arm still says Windows.
     expect(isWindows("Mozilla/5.0 (Windows NT 10.0; ARM64) Edge/1")).toBe(true);
-    expect(isWindows("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe(false);
+    expect(isWindows("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe(
+      false,
+    );
     expect(isWindows("Mozilla/5.0 (X11; Linux x86_64)")).toBe(false);
   });
 

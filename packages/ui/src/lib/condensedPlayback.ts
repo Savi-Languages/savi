@@ -30,7 +30,10 @@ export interface LineWindowLike {
  * last window. Windows are merged first so overlapping padding never reads
  * as a gap.
  */
-export function skipTarget(lines: readonly LineWindowLike[], tMs: number): number | null {
+export function skipTarget(
+  lines: readonly LineWindowLike[],
+  tMs: number,
+): number | null {
   if (lines.length === 0) return null;
   const sorted = [...lines].sort((a, b) => a.startMs - b.startMs);
   const merged: Array<{ startMs: number; endMs: number }> = [];
@@ -61,7 +64,9 @@ export interface CondensedPlaybackSettings {
 }
 
 /** Off by default: the full episode is the product; condensing is opt-in. */
-export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = { enabled: false };
+export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = {
+  enabled: false,
+};
 
 let current: CondensedPlaybackSettings = { ...DEFAULT_CONDENSED_PLAYBACK };
 const listeners = new Set<() => void>();
@@ -108,5 +113,9 @@ export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
 }
 
 export function useCondensedPlayback(): CondensedPlaybackSettings {
-  return useSyncExternalStore(subscribe, getCondensedPlayback, getCondensedPlayback);
+  return useSyncExternalStore(
+    subscribe,
+    getCondensedPlayback,
+    getCondensedPlayback,
+  );
 }

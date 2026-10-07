@@ -30,9 +30,9 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-# A force-push should not leave two runs racing over the same branch. Superseding
-# an in-flight run is safe here — unlike the release workflow, nothing is
-# published.
+# A force-push should not leave two runs racing over the same branch.
+# Superseding an in-flight run is safe here — unlike the release workflow,
+# nothing is published.
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
@@ -116,12 +116,13 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
-      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
-      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
-      # test above never runs it, and a plain `--ignored` run without
-      # `--release` would silently compile the assertion away and pass green
-      # (it now panics loudly in that case instead). This is the only step
-      # that actually exercises the 60s ceiling.
+      # The SV-48 perf regression guard
+      # (crates/savi-core/tests/simulate_scale.rs) is #[ignore]d AND its
+      # assertion is #[cfg(not(debug_assertions))] — the test above never runs
+      # it, and a plain `--ignored` run without `--release` would silently
+      # compile the assertion away and pass green (it now panics loudly in that
+      # case instead). This is the only step that actually exercises the 60s
+      # ceiling.
       #
       # Here only, not on the platform legs: a release build of savi-core is
       # the single most expensive step in this workflow, and the ceiling it
@@ -162,7 +163,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Full history: the gate diffs against the pre-push commit on main,
-          # which a shallow checkout does not have. The repo is small; this is seconds.
+          # which a shallow checkout does not have. The repo is small; this is
+          # seconds.
           fetch-depth: 0
 
       - name: Gate self-test

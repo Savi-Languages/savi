@@ -56,7 +56,8 @@ export interface ShapeProblem {
  *  and flagging it would cost a round trip AND teach the model to mangle a
  *  line that was fine. Names are one or two words ("María", "Señora Ruiz");
  *  clauses are longer. */
-const ATTRIBUTION = /(^|\n)\s*\p{Lu}[\p{L}.'-]{0,15}(?: \p{L}[\p{L}.'-]{0,15})?:\s/u;
+const ATTRIBUTION =
+  /(^|\n)\s*\p{Lu}[\p{L}.'-]{0,15}(?: \p{L}[\p{L}.'-]{0,15})?:\s/u;
 
 /** Every quote pair a model uses for dialogue. Apostrophes are excluded on
  *  purpose — `l'avion` is not a quotation. */
@@ -142,13 +143,19 @@ export function namesOwnActor(gesture: string, speakerName: string): boolean {
  *  their own shoulder by name, so a character who wrote that has slipped
  *  into another character's shoes. Observed live, in a scene where Martín's
  *  spawn answered as the neighbour. Both are caught; the repair differs. */
-export function ownName(gesture: string, speakerName: string): "subject" | "mention" | null {
+export function ownName(
+  gesture: string,
+  speakerName: string,
+): "subject" | "mention" | null {
   const name = speakerName.trim();
   if (name.length < 2) return null;
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})`, "iu").test(gesture)) return null;
+  if (!new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})`, "iu").test(gesture))
+    return null;
   const first = gesture.trim().split(/\s+/)[0] ?? "";
-  return first.replace(/[^\p{L}]/gu, "").toLowerCase() === name.toLowerCase() ? "subject" : "mention";
+  return first.replace(/[^\p{L}]/gu, "").toLowerCase() === name.toLowerCase()
+    ? "subject"
+    : "mention";
 }
 
 /** Where one clause of a stage direction ends and the next begins. */
@@ -164,11 +171,15 @@ const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
  * is gone before the reply exists.
  *
  * Returns what survives and what was taken, because the caller cares about
- * both: the orchestrator can look at the removed clause, find the character named
- * in it, and route them in to actually say the thing.
+ * both: the orchestrator can look at the removed clause, find the character
+ * named in it, and route them in to actually say the thing.
  */
-export function stripReportedSpeech(text: string): { kept: string; removed: string[] } {
-  if (text.trim() === "" || !reportsSpeech(text)) return { kept: text, removed: [] };
+export function stripReportedSpeech(text: string): {
+  kept: string;
+  removed: string[];
+} {
+  if (text.trim() === "" || !reportsSpeech(text))
+    return { kept: text, removed: [] };
   const removed: string[] = [];
   const kept: string[] = [];
   for (const clause of text.split(CLAUSE)) {
@@ -214,7 +225,10 @@ export interface ShapeOptions {
  * legitimate in the field it was found in. A false positive costs a wasted
  * round trip and, worse, teaches the model to mangle a line that was fine.
  */
-export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeProblem[] {
+export function problems(
+  reply: CharacterReply,
+  opts: ShapeOptions = {},
+): ShapeProblem[] {
   const out: ShapeProblem[] = [];
   const say = reply.say.trim();
   const did = reply.did.trim();
@@ -281,7 +295,8 @@ export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeP
   if (opts.withinBudget === false) {
     out.push({
       code: "too_long",
-      instruction: "That was too long. Say the same thing in ONE short sentence.",
+      instruction:
+        "That was too long. Say the same thing in ONE short sentence.",
     });
   }
   return out;
@@ -310,7 +325,10 @@ function extractQuoted(text: string): { quoted: string[]; rest: string } {
   const quoted: string[] = [];
   let rest = text;
   for (const [open, close] of QUOTE_PAIRS) {
-    const pattern = new RegExp(`${escapeRe(open)}([^${escapeRe(close)}]+)${escapeRe(close)}`, "g");
+    const pattern = new RegExp(
+      `${escapeRe(open)}([^${escapeRe(close)}]+)${escapeRe(close)}`,
+      "g",
+    );
     rest = rest.replace(pattern, (_m, inner: string) => {
       quoted.push(inner.trim());
       return " ";
@@ -354,7 +372,10 @@ function tidy(text: string): string {
  * - an asterisked or bracketed action inside `say` is MOVED to `do` rather
  *   than deleted — it is real information in the wrong field.
  */
-export function repair(reply: CharacterReply, opts: ShapeOptions = {}): CharacterReply {
+export function repair(
+  reply: CharacterReply,
+  opts: ShapeOptions = {},
+): CharacterReply {
   let say = reply.say;
   let did = reply.did;
 
@@ -368,12 +389,10 @@ export function repair(reply: CharacterReply, opts: ShapeOptions = {}): Characte
       // just been lifted out. Dropped at CLAUSE level so the rest of the
       // direction survives; bounded to three words so it can only ever be the
       // stub, never a real clause that happens to contain the verb.
-      const kept = rest
-        .split(CLAUSE)
-        .filter((c) => {
-          const words = c.trim().split(/\s+/).filter(Boolean);
-          return words.length > 0 && !(words.length <= 3 && SPEECH_VERB.test(c));
-        });
+      const kept = rest.split(CLAUSE).filter((c) => {
+        const words = c.trim().split(/\s+/).filter(Boolean);
+        return words.length > 0 && !(words.length <= 3 && SPEECH_VERB.test(c));
+      });
       // No word-count guard: the clause filter above already removed the stub
       // it existed for, and applied on top it deleted "turns away" — the
       // surviving half of the direction.
@@ -396,7 +415,9 @@ export function repair(reply: CharacterReply, opts: ShapeOptions = {}): Characte
 
   // 2. A script's speaker prefix. Same bound as ATTRIBUTION — a repair that
   //    is greedier than the check would eat the first clause of a good line.
-  say = say.replace(/^\s*\p{Lu}[\p{L}.'-]{0,15}(?: \p{L}[\p{L}.'-]{0,15})?:\s*/u, "").trim();
+  say = say
+    .replace(/^\s*\p{Lu}[\p{L}.'-]{0,15}(?: \p{L}[\p{L}.'-]{0,15})?:\s*/u, "")
+    .trim();
 
   // 3. Reported speech in the direction. DELETED, not moved: there is
   //    nowhere for it to go — the utterance itself is in `say`, and this is a
@@ -420,7 +441,10 @@ export function repair(reply: CharacterReply, opts: ShapeOptions = {}): Characte
       lifted.push(inner.trim());
       return " ";
     });
-  say = say.replace(/\s+/g, " ").replace(/\s+([,.;:!?])/g, "$1").trim();
+  say = say
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
   if (lifted.length > 0) {
     did = [did.trim(), ...lifted].filter(Boolean).join("; ");
   }

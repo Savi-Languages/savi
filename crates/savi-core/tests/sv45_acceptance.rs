@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 
 use savi_core::encounter::{EncounterContext, TokenEncounter};
 use savi_core::review::{
-    assemble_session, retrievability, Deck, DepthWeights, Direction, ReviewEvent, SessionScoring,
-    DESIRED_RETENTION, EXPLORATION_SHARE, SENSE_CAP,
+    assemble_session, retrievability, Deck, DepthWeights, Direction,
+    ReviewEvent, SessionScoring, DESIRED_RETENTION, EXPLORATION_SHARE,
+    SENSE_CAP,
 };
 use savi_core::wordvalue::{WordValue, DEFAULT_PRIOR_STRENGTH};
 
@@ -54,7 +55,8 @@ fn enc(lemma: &str, at_ms: i64) -> TokenEncounter {
 }
 
 fn rev(lemma: &str, at_ms: i64, rating: u8) -> ReviewEvent {
-    let mut r = ReviewEvent::new("es", lemma, "", Direction::Comprehension, rating);
+    let mut r =
+        ReviewEvent::new("es", lemma, "", Direction::Comprehension, rating);
     r.id = format!("r-{lemma}-{at_ms}");
     r.occurred_at_ms = at_ms;
     r.created_at_ms = at_ms;
@@ -75,7 +77,8 @@ struct Timing {
 }
 
 struct Outcome {
-    /// Of words passed on their first review, the share seen again on a later day.
+    /// Of words passed on their first review, the share seen again on a later
+    /// day.
     pass_return: f64,
     pass_n: usize,
     /// Same, for words failed on their first review.
@@ -88,7 +91,12 @@ struct Outcome {
 /// A learner who watches every day and reviews `per_day` cards, exactly the
 /// posture SV-45 is about: passive encounters keep arriving, so the candidate
 /// pool never empties.
-fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcome {
+fn run(
+    days: i64,
+    tokens_per_day: usize,
+    per_day: usize,
+    vocab: usize,
+) -> Outcome {
     let harmonic: f64 = (1..=vocab).map(|r| 1.0 / r as f64).sum();
     let cdf: Vec<f64> = {
         let mut acc = 0.0;
@@ -99,10 +107,11 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
             })
             .collect()
     };
-    let draw = |u: f64| match cdf.binary_search_by(|c| c.partial_cmp(&u).unwrap()) {
-        Ok(i) => i,
-        Err(i) => i.min(vocab - 1),
-    };
+    let draw =
+        |u: f64| match cdf.binary_search_by(|c| c.partial_cmp(&u).unwrap()) {
+            Ok(i) => i,
+            Err(i) => i.min(vocab - 1),
+        };
 
     let mut rng = Rng(0x5F45_0001);
     let mut encounters: Vec<TokenEncounter> = Vec::new();
@@ -117,19 +126,27 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
         let review_at = START + day * DAY_MS + 20 * 3_600_000;
         for i in 0..tokens_per_day {
             let r = draw(rng.unit());
-            encounters.push(enc(&format!("w{r:05}"), watch_at + i as i64 * 1000));
+            encounters
+                .push(enc(&format!("w{r:05}"), watch_at + i as i64 * 1000));
         }
 
-        let deck = Deck::fold("es", &encounters, &reviews, DepthWeights::default(), |e| {
-            Some(e.surface.clone())
-        });
+        let deck = Deck::fold(
+            "es",
+            &encounters,
+            &reviews,
+            DepthWeights::default(),
+            |e| Some(e.surface.clone()),
+        );
         let counts: HashMap<String, u64> = deck
             .cards
             .iter()
             .filter(|((_, d), _)| *d == Direction::Comprehension)
-            .map(|((l, _), c)| (l.clone(), c.exposure.values().sum::<u64>().max(1)))
+            .map(|((l, _), c)| {
+                (l.clone(), c.exposure.values().sum::<u64>().max(1))
+            })
             .collect();
-        let values = WordValue::from_counts("es", counts, DEFAULT_PRIOR_STRENGTH);
+        let values =
+            WordValue::from_counts("es", counts, DEFAULT_PRIOR_STRENGTH);
         let scoring = SessionScoring::new(&values, tokens_per_day as f64);
         let throughput = deck.throughput_per_day(review_at, 14, 20.0);
 
@@ -146,13 +163,17 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
         );
 
         for (i, card) in session.iter().enumerate() {
-            let cards = deck.cards.get(&(card.lemma.clone(), Direction::Comprehension)).unwrap();
+            let cards = deck
+                .cards
+                .get(&(card.lemma.clone(), Direction::Comprehension))
+                .unwrap();
             let (_, st) = cards.presentable_senses(SENSE_CAP)[0];
             // A perfectly calibrated learner: recalls with the probability the
             // model assigns. Every rule faces the identical learner.
             let r_now = retrievability(st, review_at);
             let rating = if rng.unit() < r_now { 3 } else { 1 };
-            let index = review_days.get(&card.lemma).map(|d| d.len()).unwrap_or(0) + 1;
+            let index =
+                review_days.get(&card.lemma).map(|d| d.len()).unwrap_or(0) + 1;
             timings.push(Timing {
                 index,
                 exploration: card.exploration,
@@ -163,7 +184,11 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
             });
             last_review_at.insert(card.lemma.clone(), review_at);
             first_rating.entry(card.lemma.clone()).or_insert(rating);
-            reviews.push(rev(&card.lemma, review_at + i as i64 * 20_000, rating));
+            reviews.push(rev(
+                &card.lemma,
+                review_at + i as i64 * 20_000,
+                rating,
+            ));
             review_days.entry(card.lemma.clone()).or_default().push(day);
         }
     }
@@ -222,30 +247,51 @@ fn a_word_you_got_right_is_reviewed_again() {
     // eventually? Reported by review index: an expanding gap with the card
     // still reasonably retrievable when shown is what spaced repetition looks
     // like; flat 40-day gaps at R near zero would be "returns, far too late".
-    println!("\n  review #   n   median R when shown   median gap since previous");
+    println!(
+        "\n  review #   n   median R when shown   median gap since previous"
+    );
     for idx in 1..=5usize {
-        let at: Vec<f64> =
-            o.timings.iter().filter(|t| t.index == idx).map(|t| t.r_at_review).collect();
+        let at: Vec<f64> = o
+            .timings
+            .iter()
+            .filter(|t| t.index == idx)
+            .map(|t| t.r_at_review)
+            .collect();
         if at.is_empty() {
             continue;
         }
-        let gaps: Vec<f64> =
-            o.timings.iter().filter(|t| t.index == idx).filter_map(|t| t.gap_days).collect();
-        let g = if gaps.is_empty() { f64::NAN } else { median(gaps) };
+        let gaps: Vec<f64> = o
+            .timings
+            .iter()
+            .filter(|t| t.index == idx)
+            .filter_map(|t| t.gap_days)
+            .collect();
+        let g = if gaps.is_empty() {
+            f64::NAN
+        } else {
+            median(gaps)
+        };
         println!(
             "  {:>8}  {:>4}   {:>18.3}   {:>21}",
             idx,
             at.len(),
             median(at),
-            if g.is_nan() { "—".to_string() } else { format!("{g:.1} d") }
+            if g.is_nan() {
+                "—".to_string()
+            } else {
+                format!("{g:.1} d")
+            }
         );
     }
     println!("  (0.9 = exactly due at FSRS's desired-retention line)\n");
 
     // Who are the cards the learner would call a waste of time?
     let total = o.timings.len();
-    let known: Vec<&Timing> =
-        o.timings.iter().filter(|t| t.r_at_review >= DESIRED_RETENTION).collect();
+    let known: Vec<&Timing> = o
+        .timings
+        .iter()
+        .filter(|t| t.r_at_review >= DESIRED_RETENTION)
+        .collect();
     let known_expl = known.iter().filter(|t| t.exploration).count();
     let expl_total = o.timings.iter().filter(|t| t.exploration).count();
     println!(
@@ -265,7 +311,8 @@ fn a_word_you_got_right_is_reviewed_again() {
         100.0 * expl_total as f64 / total as f64,
         known.len() - known_expl
     );
-    let very: Vec<&Timing> = o.timings.iter().filter(|t| t.r_at_review >= 0.99).collect();
+    let very: Vec<&Timing> =
+        o.timings.iter().filter(|t| t.r_at_review >= 0.99).collect();
     println!(
         "  cards shown at R >= 0.99 (near-certain): {} ({:.1}%), {} of them exploration\n",
         very.len(),
@@ -290,7 +337,11 @@ fn a_word_you_got_right_is_reviewed_again() {
         early.len()
     );
 
-    assert!(o.pass_n >= 100, "too few passed words to conclude anything (n={})", o.pass_n);
+    assert!(
+        o.pass_n >= 100,
+        "too few passed words to conclude anything (n={})",
+        o.pass_n
+    );
 
     // Coming back is not enough — the schedule has to track the forgetting
     // curve. Repeat reviews should land NEAR the desired-retention line: much
@@ -301,9 +352,16 @@ fn a_word_you_got_right_is_reviewed_again() {
     // `passive_seed_stability` (0.02 d), so its retrievability collapses within
     // hours and NO first review can land near the line. That is a property of
     // the seed, not of selection.
-    let repeats: Vec<f64> =
-        o.timings.iter().filter(|t| t.index >= 2).map(|t| t.r_at_review).collect();
-    assert!(repeats.len() >= 100, "too few repeat reviews to judge timing");
+    let repeats: Vec<f64> = o
+        .timings
+        .iter()
+        .filter(|t| t.index >= 2)
+        .map(|t| t.r_at_review)
+        .collect();
+    assert!(
+        repeats.len() >= 100,
+        "too few repeat reviews to judge timing"
+    );
     let m = median(repeats);
     assert!(
         (0.70..=0.97).contains(&m),
@@ -353,12 +411,17 @@ fn a_deck_with_nothing_due_yields_a_short_session_rather_than_filler() {
         encounters.push(enc(&lemma, now - 300 * DAY_MS + i as i64 * 1000));
         // Reviewed repeatedly, ending moments ago: every card sits at R ~ 1.
         for k in 0..4 {
-            reviews.push(rev(&lemma, now - (3 - k) * 60_000 - i as i64 * 1000, 3));
+            reviews.push(rev(
+                &lemma,
+                now - (3 - k) * 60_000 - i as i64 * 1000,
+                3,
+            ));
         }
     }
-    let deck = Deck::fold("es", &encounters, &reviews, DepthWeights::default(), |e| {
-        Some(e.surface.clone())
-    });
+    let deck =
+        Deck::fold("es", &encounters, &reviews, DepthWeights::default(), |e| {
+            Some(e.surface.clone())
+        });
     let counts: HashMap<String, u64> = deck
         .cards
         .iter()
@@ -396,5 +459,9 @@ fn a_deck_with_nothing_due_yields_a_short_session_rather_than_filler() {
         &SessionScoring::new(&values, 200.0).including_not_due(),
         |_| false,
     );
-    assert_eq!(standings.len(), 30, "the word list must not inherit the session's due gate");
+    assert_eq!(
+        standings.len(),
+        30,
+        "the word list must not inherit the session's due gate"
+    );
 }

@@ -20,12 +20,7 @@ export interface TodayStats {
 // ── Word events + bucket projections (vocab.rs) ─────────────────────────
 
 export type WordEventKind =
-  | "heard"
-  | "read"
-  | "mined"
-  | "flagged"
-  | "anki_seed"
-  | "marked_known";
+  "heard" | "read" | "mined" | "flagged" | "anki_seed" | "marked_known";
 
 export interface WordEvent {
   id: string;
@@ -110,7 +105,14 @@ export type EncounterContext =
   | "review_audio"
   | "line_incidental";
 
-export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known" | "target_accepted" | "target_dismissed_known" | "target_dismissed_not_this";
+export type ActionKind =
+  | "mined"
+  | "flagged"
+  | "anki_seed"
+  | "marked_known"
+  | "target_accepted"
+  | "target_dismissed_known"
+  | "target_dismissed_not_this";
 
 /** Deliberate or imported, already lemma-resolved word-level evidence. */
 export interface LearningAction {
@@ -271,7 +273,7 @@ export interface ReviewEvent {
 }
 
 /** Mirror of savi_core::review::Selection. */
-export type ReviewSelection = 'urgency' | 'exploration';
+export type ReviewSelection = "urgency" | "exploration";
 
 export interface EventBatch {
   encounters: TokenEncounter[];

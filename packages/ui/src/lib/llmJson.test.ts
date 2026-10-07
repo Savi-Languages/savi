@@ -25,7 +25,9 @@ const asLine = (v: unknown): Line | null => {
 
 describe("stripCodeFences", () => {
   it("removes a ```json fence", () => {
-    expect(stripCodeFences('```json\n{"say":"hola"}\n```')).toBe('{"say":"hola"}');
+    expect(stripCodeFences('```json\n{"say":"hola"}\n```')).toBe(
+      '{"say":"hola"}',
+    );
   });
   it("removes a bare ``` fence", () => {
     expect(stripCodeFences('```\n{"say":"hola"}\n```')).toBe('{"say":"hola"}');
@@ -37,11 +39,14 @@ describe("stripCodeFences", () => {
 
 describe("extractJsonObject", () => {
   it("ignores prose either side of the object", () => {
-    const raw = 'Sure! Here is the scene:\n{"say":"hola"}\nLet me know if you want changes.';
+    const raw =
+      'Sure! Here is the scene:\n{"say":"hola"}\nLet me know if you want changes.';
     expect(extractJsonObject(raw)).toBe('{"say":"hola"}');
   });
   it("handles a fence AND prose together", () => {
-    expect(extractJsonObject('Here you go:\n```json\n{"say":"hola"}\n```')).toBe('{"say":"hola"}');
+    expect(
+      extractJsonObject('Here you go:\n```json\n{"say":"hola"}\n```'),
+    ).toBe('{"say":"hola"}');
   });
   it("returns the input when there is no object, so the parse fails on the real text", () => {
     expect(extractJsonObject("no json here")).toBe("no json here");
@@ -53,7 +58,9 @@ describe("extractJsonObject", () => {
 
 describe("extractJsonArray", () => {
   it("pulls a top-level array out of prose", () => {
-    expect(extractJsonArray('Here:\n[{"say":"hola"}]\ndone')).toBe('[{"say":"hola"}]');
+    expect(extractJsonArray('Here:\n[{"say":"hola"}]\ndone')).toBe(
+      '[{"say":"hola"}]',
+    );
   });
 });
 
@@ -63,7 +70,9 @@ describe("escapeControlCharsInStrings", () => {
     // stage direction would otherwise throw away the whole scene brief.
     const broken = '{"say":"line one\nline two"}';
     expect(() => JSON.parse(broken)).toThrow();
-    expect(JSON.parse(escapeControlCharsInStrings(broken))).toEqual({ say: "line one\nline two" });
+    expect(JSON.parse(escapeControlCharsInStrings(broken))).toEqual({
+      say: "line one\nline two",
+    });
   });
 
   it("leaves structural whitespace between tokens alone", () => {
@@ -79,7 +88,9 @@ describe("escapeControlCharsInStrings", () => {
   });
 
   it("escapes other control characters as \\uXXXX", () => {
-    expect(escapeControlCharsInStrings('{"a":"x\u0007y"}')).toBe('{"a":"x\\u0007y"}');
+    expect(escapeControlCharsInStrings('{"a":"x\u0007y"}')).toBe(
+      '{"a":"x\\u0007y"}',
+    );
   });
 });
 
@@ -89,11 +100,15 @@ describe("parseLlmJson", () => {
   });
 
   it("parses a fenced reply wrapped in prose", () => {
-    expect(parseLlmJson('Sure:\n```json\n{"say":"hola"}\n```', asLine)).toEqual({ say: "hola" });
+    expect(parseLlmJson('Sure:\n```json\n{"say":"hola"}\n```', asLine)).toEqual(
+      { say: "hola" },
+    );
   });
 
   it("recovers a reply with a raw newline inside a string", () => {
-    expect(parseLlmJson('{"say":"one\ntwo"}', asLine)).toEqual({ say: "one\ntwo" });
+    expect(parseLlmJson('{"say":"one\ntwo"}', asLine)).toEqual({
+      say: "one\ntwo",
+    });
   });
 
   it("returns null for a TRUNCATED object so the caller can retry", () => {
@@ -115,7 +130,9 @@ describe("parseLlmJson", () => {
     // Deliberately NOT handled: rewriting quotes is a rabbit hole that risks
     // corrupting legitimate apostrophes in Spanish and French dialogue. One
     // retry is cheaper and safer than a clever repair.
-    expect(parseLlmJson('{\u201Csay\u201D:\u201Chola\u201D}', asLine)).toBeNull();
+    expect(
+      parseLlmJson("{\u201Csay\u201D:\u201Chola\u201D}", asLine),
+    ).toBeNull();
   });
 
   it("returns null on prose with no JSON at all", () => {
@@ -124,13 +141,14 @@ describe("parseLlmJson", () => {
 
   it("parses an array reply when told to expect one", () => {
     const asLines = (v: unknown): Line[] | null => {
-      const out = asArray(v).map(asLine).filter((l): l is Line => l !== null);
+      const out = asArray(v)
+        .map(asLine)
+        .filter((l): l is Line => l !== null);
       return out.length > 0 ? out : null;
     };
-    expect(parseLlmJson('[{"say":"a"},{"say":"b"}]', asLines, "array")).toEqual([
-      { say: "a" },
-      { say: "b" },
-    ]);
+    expect(parseLlmJson('[{"say":"a"},{"say":"b"}]', asLines, "array")).toEqual(
+      [{ say: "a" }, { say: "b" }],
+    );
   });
 });
 

@@ -1,5 +1,6 @@
-//! Heard-target collection. Cloud knowledge is checked with the caller's relayed
-//! identity; the daemon keeps no credential. The local action/artifact is atomic.
+//! Heard-target collection. Cloud knowledge is checked with the caller's
+//! relayed identity; the daemon keeps no credential. The local action/artifact
+//! is atomic.
 use crate::{ApiError, AppState, OwnerJwt};
 use axum::{extract::State, Extension, Json};
 use base64::Engine;
@@ -73,7 +74,9 @@ pub async fn mine_target(
     if jwt.is_empty() {
         return Err(ApiError {
             status: axum::http::StatusCode::FORBIDDEN,
-            message: "A verified owner account is required for automatic mining".into(),
+            message:
+                "A verified owner account is required for automatic mining"
+                    .into(),
             component: None,
             code: None,
         });
@@ -113,15 +116,18 @@ pub async fn mine_target(
     if !matched || !heard {
         return Err(ApiError {
             status: axum::http::StatusCode::CONFLICT,
-            message: "The matching heard-line event must be recorded first".into(),
+            message: "The matching heard-line event must be recorded first"
+                .into(),
             component: None,
             code: None,
         });
     }
-    tokio::task::spawn_blocking(move || mine_blocking(state, &jwt, body, source))
-        .await
-        .map_err(error)?
-        .map(Json)
+    tokio::task::spawn_blocking(move || {
+        mine_blocking(state, &jwt, body, source)
+    })
+    .await
+    .map_err(error)?
+    .map(Json)
 }
 fn mine_blocking(
     state: Arc<AppState>,
@@ -129,8 +135,9 @@ fn mine_blocking(
     body: MineTargetBody,
     source: String,
 ) -> Result<serde_json::Value, ApiError> {
-    // Serializes automatic exports too, including uncertain addNote reconciliation.
-    // Capture never takes this lock; database locks are held only around SQLite I/O.
+    // Serializes automatic exports too, including uncertain addNote
+    // reconciliation. Capture never takes this lock; database locks are held
+    // only around SQLite I/O.
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     let eligibility: Eligibility = ureq::post(&format!(
@@ -159,7 +166,9 @@ fn mine_blocking(
         .target_mine_get(&id, &body.account)
         .map_err(error)?;
     if prior.is_none() && !eligibility.eligible.contains(&body.lemma) {
-        return Ok(serde_json::json!({"ok":true,"skipped":"known-or-suppressed"}));
+        return Ok(
+            serde_json::json!({"ok":true,"skipped":"known-or-suppressed"}),
+        );
     }
     let (artifact, note_id, created) = if let Some((payload, note)) = prior {
         (
@@ -169,9 +178,11 @@ fn mine_blocking(
         )
     } else {
         let artifact = prepare_artifact(&state, &body, &id, source.clone());
-        let mut action = LearningAction::mined(&body.lang, &body.lemma, Some(source));
+        let mut action =
+            LearningAction::mined(&body.lang, &body.lemma, Some(source));
         action.id = id.clone();
-        // Original heard time, not retry time: a later MarkedKnown must still win.
+        // Original heard time, not retry time: a later MarkedKnown must still
+        // win.
         action.occurred_at_ms = body.occurred_at_ms;
         action.created_at_ms = now_ms();
         state
@@ -212,26 +223,37 @@ fn mine_blocking(
         serde_json::json!({"ok":true,"created":created,"noteId":note,"ankiPending":pending,"hadAudio":artifact.audio_file.is_some(),"hadImage":artifact.image_file.is_some()}),
     )
 }
-fn prepare_artifact(state: &AppState, body: &MineTargetBody, id: &str, source: String) -> Artifact {
+fn prepare_artifact(
+    state: &AppState,
+    body: &MineTargetBody,
+    id: &str,
+    source: String,
+) -> Artifact {
     let dir = state.config.library_dir.join(".target-mine");
     let ready = std::fs::create_dir_all(&dir).is_ok();
     let audio = format!("savi_target_{id}.m4a");
     let out = dir.join(&audio);
-    let resolved = crate::resolve_library_id(&state.config.library_dir, &body.episode_id);
+    let resolved =
+        crate::resolve_library_id(&state.config.library_dir, &body.episode_id);
     let mut audio_ok = false;
     if ready {
         if let Ok(sidecar) = state.load_sidecar(&resolved) {
             if let Some(line) = sidecar.lines.iter().find(|l| {
                 l.source_start_ms == body.line_start_ms
-                    && crate::normalize_ws(&l.text) == crate::normalize_ws(&body.line_text)
+                    && crate::normalize_ws(&l.text)
+                        == crate::normalize_ws(&body.line_text)
             }) {
                 if state.audio_path(&resolved).exists() {
                     let plan = [crate::recap::ReelSegment::Clip {
                         start_ms: line.start_ms,
                         end_ms: line.end_ms,
                     }];
-                    audio_ok =
-                        crate::recap::build_reel(&state.audio_path(&resolved), &plan, &out).is_ok();
+                    audio_ok = crate::recap::build_reel(
+                        &state.audio_path(&resolved),
+                        &plan,
+                        &out,
+                    )
+                    .is_ok();
                 }
             }
         }
@@ -251,9 +273,15 @@ fn prepare_artifact(state: &AppState, body: &MineTargetBody, id: &str, source: S
         && body
             .image_base64
             .as_ref()
-            .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
-            .filter(|bytes| bytes.starts_with(&[0xff, 0xd8]) && bytes.len() <= 450_000)
-            .is_some_and(|bytes| std::fs::write(dir.join(&image), bytes).is_ok());
+            .and_then(|b| {
+                base64::engine::general_purpose::STANDARD.decode(b).ok()
+            })
+            .filter(|bytes| {
+                bytes.starts_with(&[0xff, 0xd8]) && bytes.len() <= 450_000
+            })
+            .is_some_and(|bytes| {
+                std::fs::write(dir.join(&image), bytes).is_ok()
+            });
     Artifact {
         source,
         episode_id: body.episode_id.clone(),
@@ -274,7 +302,11 @@ fn html(text: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
-fn export(state: &AppState, artifact: &Artifact, id: &str) -> Result<i64, String> {
+fn export(
+    state: &AppState,
+    artifact: &Artifact,
+    id: &str,
+) -> Result<i64, String> {
     let url = &state.config.anki_url;
     let tag = format!("savi_target_{}", id.replace('-', ""));
     if let Some(note) = crate::anki_client::find_target_note(url, &tag)? {
@@ -285,7 +317,11 @@ fn export(state: &AppState, artifact: &Artifact, id: &str) -> Result<i64, String
         .flatten()
     {
         let path = state.config.library_dir.join(".target-mine").join(file);
-        crate::anki_client::store_media_file(url, file, &path.to_string_lossy())?;
+        crate::anki_client::store_media_file(
+            url,
+            file,
+            &path.to_string_lossy(),
+        )?;
     }
     let mut front=format!("<div class=word>{}</div><div class=sentence>{}</div><span style=\"display:none\" aria-hidden=\"true\">{tag}</span>",html(&artifact.lemma),html(&artifact.line_text));
     if let Some(audio) = &artifact.audio_file {
@@ -301,8 +337,9 @@ fn export(state: &AppState, artifact: &Artifact, id: &str) -> Result<i64, String
     }
     crate::anki_client::create_deck(url, "savi")?;
     crate::anki_client::ensure_savi_model(url)?;
-    // Stable first field + Anki duplicate prevention protects an uncertain retry
-    // even when addNote completed after the findNotes reconciliation request.
+    // Stable first field + Anki duplicate prevention protects an uncertain
+    // retry even when addNote completed after the findNotes reconciliation
+    // request.
     match crate::anki_client::add_note(
         url,
         "savi",
@@ -312,6 +349,8 @@ fn export(state: &AppState, artifact: &Artifact, id: &str) -> Result<i64, String
         false,
     ) {
         Ok(note) => Ok(note),
-        Err(error) => crate::anki_client::find_target_note(url, &tag)?.ok_or(error),
+        Err(error) => {
+            crate::anki_client::find_target_note(url, &tag)?.ok_or(error)
+        }
     }
 }

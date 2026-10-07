@@ -37,11 +37,13 @@ pub const BAND_SIZE: usize = 1000;
 /// The same list, exposed for the supersense coverage gate — that test needs
 /// real vocabulary to measure against, and this is the realest we have.
 #[cfg(test)]
-pub(crate) const ES_FREQUENCY_FOR_TEST: &str = savi_core::frequency::ES_FREQUENCY;
+pub(crate) const ES_FREQUENCY_FOR_TEST: &str =
+    savi_core::frequency::ES_FREQUENCY;
 
 /// The French list, for the French half of that same gate.
 #[cfg(test)]
-pub(crate) const FR_FREQUENCY_FOR_TEST: &str = savi_core::frequency::FR_FREQUENCY;
+pub(crate) const FR_FREQUENCY_FOR_TEST: &str =
+    savi_core::frequency::FR_FREQUENCY;
 
 /// lemma → band (1-based). Built once per language, on first use.
 pub struct FrequencyBands {
@@ -94,7 +96,10 @@ impl FrequencyBands {
         for band in by_lemma.values() {
             band_sizes[(*band - 1) as usize] += 1;
         }
-        Self { by_lemma, band_sizes }
+        Self {
+            by_lemma,
+            band_sizes,
+        }
     }
 }
 
@@ -106,7 +111,10 @@ impl FrequencyBands {
 ///
 /// Built once per language: the reduction lemmatizes ~20k lines through the
 /// analyzer, which is far too expensive to repeat per request.
-pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static FrequencyBands> {
+pub fn bands_for(
+    lang: &str,
+    analyzer: &dyn Analyzer,
+) -> Option<&'static FrequencyBands> {
     static ES: OnceLock<FrequencyBands> = OnceLock::new();
     static FR: OnceLock<FrequencyBands> = OnceLock::new();
     static DE: OnceLock<FrequencyBands> = OnceLock::new();
@@ -120,7 +128,11 @@ pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static Frequen
     };
     // The list and the analyzer must agree on the language, or the bands would
     // be built by lemmatizing (say) French words with the Spanish analyzer.
-    debug_assert_eq!(analyzer.lang(), lang, "bands_for was handed the wrong analyzer");
+    debug_assert_eq!(
+        analyzer.lang(),
+        lang,
+        "bands_for was handed the wrong analyzer"
+    );
     let words = savi_core::frequency::list_for(lang)?;
     Some(cell.get_or_init(|| FrequencyBands::build(words, analyzer)))
 }
@@ -131,11 +143,14 @@ pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static Frequen
 /// on a Tokio worker.
 pub fn warm_all(analyzers: &AnalyzerRegistry) -> anyhow::Result<()> {
     for lang in ["es", "fr", "de", "ja"] {
-        let analyzer = analyzers
-            .get(lang)
-            .ok_or_else(|| anyhow::anyhow!("frequency list has no {lang} analyzer"))?;
-        bands_for(lang, analyzer.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("frequency bands unavailable for shipped language {lang}"))?;
+        let analyzer = analyzers.get(lang).ok_or_else(|| {
+            anyhow::anyhow!("frequency list has no {lang} analyzer")
+        })?;
+        bands_for(lang, analyzer.as_ref()).ok_or_else(|| {
+            anyhow::anyhow!(
+                "frequency bands unavailable for shipped language {lang}"
+            )
+        })?;
     }
     Ok(())
 }
@@ -156,7 +171,10 @@ mod tests {
         let hormonal = bands.band_of("hormonal");
         assert!(casa <= 3, "casa should be very common, got band {casa}");
         if let Some(h) = hormonal {
-            assert!(h > casa, "hormonal ({h}) must be rarer than casa ({casa})");
+            assert!(
+                h > casa,
+                "hormonal ({h}) must be rarer than casa ({casa})"
+            );
         }
     }
 
@@ -211,7 +229,10 @@ mod tests {
         // Filtering means band 1 is well under BAND_SIZE — reporting it as
         // "of 1000" would be a lie.
         let first = bands.band_sizes()[0];
-        assert!(first > 0 && (first as usize) < BAND_SIZE, "band 1 held {first} lemmas");
+        assert!(
+            first > 0 && (first as usize) < BAND_SIZE,
+            "band 1 held {first} lemmas"
+        );
         // Every banded lemma is counted exactly once.
         let total: u32 = bands.band_sizes().iter().sum();
         assert_eq!(total as usize, bands.by_lemma.len());
@@ -223,7 +244,11 @@ mod tests {
         let ja = registry.get("ja").expect("japanese analyzer");
         let bands = bands_for("ja", ja.as_ref()).expect("japanese bands");
         assert!(bands.band_count() > 0);
-        assert_eq!(bands.band_of("人"), Some(1), "a common Japanese noun belongs in band 1");
+        assert_eq!(
+            bands.band_of("人"),
+            Some(1),
+            "a common Japanese noun belongs in band 1"
+        );
         assert!(
             bands.band_of("畜産").is_some_and(|band| band >= 9),
             "a rare Japanese noun must stay well below the common vocabulary"
@@ -234,16 +259,24 @@ mod tests {
     fn every_reportable_lemma_on_a_source_line_is_banded() {
         struct MultiLemma;
         impl Analyzer for MultiLemma {
-            fn lang(&self) -> &'static str { "xx" }
+            fn lang(&self) -> &'static str {
+                "xx"
+            }
 
-            fn analyze(&self, text: &str) -> Vec<savi_core::analyzer::AnalyzedToken> {
-                ["first", "second"].into_iter().map(|lemma| savi_core::analyzer::AnalyzedToken {
-                    surface: text.to_string(),
-                    lemma: lemma.to_string(),
-                    pos: "content".to_string(),
-                    pos_sub: "content".to_string(),
-                    reading: None,
-                }).collect()
+            fn analyze(
+                &self,
+                text: &str,
+            ) -> Vec<savi_core::analyzer::AnalyzedToken> {
+                ["first", "second"]
+                    .into_iter()
+                    .map(|lemma| savi_core::analyzer::AnalyzedToken {
+                        surface: text.to_string(),
+                        lemma: lemma.to_string(),
+                        pos: "content".to_string(),
+                        pos_sub: "content".to_string(),
+                        reading: None,
+                    })
+                    .collect()
             }
         }
 
@@ -253,7 +286,9 @@ mod tests {
     }
 
     fn analyzer(lang: &str) -> std::sync::Arc<dyn Analyzer> {
-        AnalyzerRegistry::new().get(lang).unwrap_or_else(|| panic!("{lang} analyzer"))
+        AnalyzerRegistry::new()
+            .get(lang)
+            .unwrap_or_else(|| panic!("{lang} analyzer"))
     }
 
     #[test]
@@ -263,15 +298,33 @@ mod tests {
         // common words land in early bands, inflections collapse onto their
         // lemma, and function words never enter a band at all.
         for (lang, common, inflected, base, stops) in [
-            ("fr", "maison", "maisons", "maison", ["le", "de", "que", "et", "les"]),
-            ("de", "haus", "häuser", "haus", ["der", "die", "und", "nicht", "ist"]),
+            (
+                "fr",
+                "maison",
+                "maisons",
+                "maison",
+                ["le", "de", "que", "et", "les"],
+            ),
+            (
+                "de",
+                "haus",
+                "häuser",
+                "haus",
+                ["der", "die", "und", "nicht", "ist"],
+            ),
             ("ja", "人", "行った", "行く", ["の", "に", "は", "を", "が"]),
         ] {
             let a = analyzer(lang);
-            let bands = bands_for(lang, a.as_ref()).unwrap_or_else(|| panic!("{lang} bands"));
+            let bands = bands_for(lang, a.as_ref())
+                .unwrap_or_else(|| panic!("{lang} bands"));
 
-            let band = bands.band_of(common).unwrap_or_else(|| panic!("{lang}: {common} banded"));
-            assert!(band <= 3, "{lang}: {common} should be very common, got band {band}");
+            let band = bands
+                .band_of(common)
+                .unwrap_or_else(|| panic!("{lang}: {common} banded"));
+            assert!(
+                band <= 3,
+                "{lang}: {common} should be very common, got band {band}"
+            );
 
             // The inflected form must reduce to the same key the base does —
             // the whole reason the list is lemmatized at runtime.
@@ -281,13 +334,24 @@ mod tests {
                 .next()
                 .unwrap_or_else(|| panic!("{lang}: {inflected} is reportable"))
                 .lemma;
-            assert_eq!(lemma, base, "{lang}: {inflected} must fold onto {base}");
-            let lemma_band = bands.band_of(&lemma)
+            assert_eq!(
+                lemma, base,
+                "{lang}: {inflected} must fold onto {base}"
+            );
+            let lemma_band = bands
+                .band_of(&lemma)
                 .unwrap_or_else(|| panic!("{lang}: {lemma} must be banded"));
-            assert!(lemma_band <= 3, "{lang}: common lemma {lemma} landed in band {lemma_band}");
+            assert!(
+                lemma_band <= 3,
+                "{lang}: common lemma {lemma} landed in band {lemma_band}"
+            );
 
             for stop in stops {
-                assert_eq!(bands.band_of(stop), None, "{lang}: {stop} must not be banded");
+                assert_eq!(
+                    bands.band_of(stop),
+                    None,
+                    "{lang}: {stop} must not be banded"
+                );
             }
 
             // Filtering means band 1 is well under BAND_SIZE; reporting it as
@@ -307,7 +371,8 @@ mod tests {
 
     #[test]
     fn every_shipped_language_can_be_warmed() {
-        warm_all(&AnalyzerRegistry::new()).expect("all shipped band tables build");
+        warm_all(&AnalyzerRegistry::new())
+            .expect("all shipped band tables build");
     }
 
     #[test]
@@ -316,8 +381,14 @@ mod tests {
         // the Spanish reduction (or rebuild anything on every request).
         let es = bands_for("es", analyzer("es").as_ref()).unwrap();
         let fr = bands_for("fr", analyzer("fr").as_ref()).unwrap();
-        assert!(!std::ptr::eq(es, fr), "languages must not share a band table");
-        assert!(std::ptr::eq(fr, bands_for("fr", analyzer("fr").as_ref()).unwrap()));
+        assert!(
+            !std::ptr::eq(es, fr),
+            "languages must not share a band table"
+        );
+        assert!(std::ptr::eq(
+            fr,
+            bands_for("fr", analyzer("fr").as_ref()).unwrap()
+        ));
     }
 
     #[test]

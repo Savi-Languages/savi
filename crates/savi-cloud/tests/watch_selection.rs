@@ -44,7 +44,8 @@ fn low_confidence_and_hallucinated_quotes_are_deferred() {
 }
 
 #[test]
-fn useful_grounded_candidate_is_not_vetoed_by_an_uncalibrated_confidence_score() {
+fn useful_grounded_candidate_is_not_vetoed_by_an_uncalibrated_confidence_score()
+{
     let mut p = pick("new_word");
     p.confidence = 0.75;
     assert!(validate_decision(p, "準備した", &ev(false)).is_ok());
@@ -64,8 +65,12 @@ fn ordinary_familiar_line_is_skipped() {
 
 #[test]
 fn strong_lane_never_uses_a_generic_free_or_fast_provider() {
-    use savi_cloud::ai::{select_watch_line, AiState, ChatMessage, ChatProvider, FakeLlm};
-    let fake = std::sync::Arc::new(FakeLlm::default().with_chat("groq", Ok("weak fallback")));
+    use savi_cloud::ai::{
+        select_watch_line, AiState, ChatMessage, ChatProvider, FakeLlm,
+    };
+    let fake = std::sync::Arc::new(
+        FakeLlm::default().with_chat("groq", Ok("weak fallback")),
+    );
     let ai = AiState::from_parts(
         vec![ChatProvider::new("groq", false, "fast")],
         vec![],

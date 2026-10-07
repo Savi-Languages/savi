@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CAST_CEILING, admit, appendToChannel, createCast, present, spawnBriefFor, transcriptFor } from "./cast";
+import {
+  CAST_CEILING,
+  admit,
+  appendToChannel,
+  createCast,
+  present,
+  spawnBriefFor,
+  transcriptFor,
+} from "./cast";
 import type { PersonaSheet, TranscriptLine } from "./types";
 import { PLAYER } from "./types";
 
@@ -28,7 +36,11 @@ describe("cast", () => {
 
   it("delivers a scene line to everyone", () => {
     let cast = createCast([persona("maria"), persona("officer")]);
-    cast = appendToChannel(cast, { kind: "scene" }, line("maria", "buenos días"));
+    cast = appendToChannel(
+      cast,
+      { kind: "scene" },
+      line("maria", "buenos días"),
+    );
     for (const id of present(cast)) {
       expect(transcriptFor(cast, id)).toHaveLength(1);
     }
@@ -56,7 +68,11 @@ describe("cast", () => {
     // A character who cannot remember what they just said is a worse bug than
     // one extra recipient.
     let cast = createCast([persona("maria"), persona("officer")]);
-    cast = appendToChannel(cast, { kind: "private", participants: ["officer"] }, line("maria", "shh"));
+    cast = appendToChannel(
+      cast,
+      { kind: "private", participants: ["officer"] },
+      line("maria", "shh"),
+    );
     expect(transcriptFor(cast, "maria")).toHaveLength(1);
     expect(transcriptFor(cast, "officer")).toHaveLength(1);
     expect(transcriptFor(cast, PLAYER)).toHaveLength(0);
@@ -64,7 +80,11 @@ describe("cast", () => {
 
   it("ignores participants who are not in the scene", () => {
     let cast = createCast([persona("maria")]);
-    cast = appendToChannel(cast, { kind: "private", participants: ["ghost"] }, line("maria", "hola"));
+    cast = appendToChannel(
+      cast,
+      { kind: "private", participants: ["ghost"] },
+      line("maria", "hola"),
+    );
     expect(Object.keys(cast.channels).sort()).toEqual(["maria", PLAYER].sort());
   });
 
@@ -75,7 +95,10 @@ describe("cast", () => {
 
     expect(transcriptFor(empty, "maria")).toHaveLength(0);
     expect(transcriptFor(one, "maria")).toHaveLength(1);
-    expect(transcriptFor(two, "maria").map((l) => l.say)).toEqual(["uno", "dos"]);
+    expect(transcriptFor(two, "maria").map((l) => l.say)).toEqual([
+      "uno",
+      "dos",
+    ]);
   });
 
   it("has no spawn brief for an unknown character", () => {
@@ -117,7 +140,11 @@ describe("admit", () => {
   });
 
   it("stops at the ceiling", () => {
-    const many = Array.from({ length: CAST_CEILING + 3 }, (_, i) => persona(`p${i}`));
-    expect(Object.keys(admit(createCast([]), many).personas)).toHaveLength(CAST_CEILING);
+    const many = Array.from({ length: CAST_CEILING + 3 }, (_, i) =>
+      persona(`p${i}`),
+    );
+    expect(Object.keys(admit(createCast([]), many).personas)).toHaveLength(
+      CAST_CEILING,
+    );
   });
 });

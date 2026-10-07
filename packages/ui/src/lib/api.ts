@@ -124,7 +124,8 @@ export function hostOf(url: string): string {
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
     const where = e.url ? ` (${hostOf(e.url)})` : "";
-    if (e.unreachable) return `Couldn't reach the server${where}. Is it running?`;
+    if (e.unreachable)
+      return `Couldn't reach the server${where}. Is it running?`;
     if (e.status === 401 || e.status === 403) {
       return `Not authorized${where}. Try signing in again`;
     }
@@ -133,7 +134,9 @@ export function describeError(e: unknown): string {
     // one. Three stale model ids once surfaced as a bare "server error 502"
     // while the server was already saying exactly which models were gone.
     if (e.status >= 500) {
-      return e.detail ? `${e.detail}${where}` : `Server error ${e.status}${where}`;
+      return e.detail
+        ? `${e.detail}${where}`
+        : `Server error ${e.status}${where}`;
     }
     return `Request failed (${e.status})${where}`;
   }
@@ -163,7 +166,9 @@ function defaultStorage(): KeyValueStore {
 }
 
 function defaultOriginFallback(): string {
-  return typeof window !== "undefined" ? window.location.origin : "http://localhost";
+  return typeof window !== "undefined"
+    ? window.location.origin
+    : "http://localhost";
 }
 
 export interface ApiClientOptions {
@@ -319,8 +324,10 @@ export class ApiClient {
         // The server's own component/code, when it sent them (CLAUDE.md →
         // Errors). Carried through so a cloud failure reaches the UI as
         // `cloud.ai/ai_chain_failed` rather than as "HTTP 502".
-        if (typeof body?.component === "string" && body.component.trim()) component = body.component;
-        if (typeof body?.code === "string" && body.code.trim()) code = body.code;
+        if (typeof body?.component === "string" && body.component.trim())
+          component = body.component;
+        if (typeof body?.code === "string" && body.code.trim())
+          code = body.code;
       } catch {
         /* not JSON; the status alone will have to do */
       }
@@ -360,7 +367,9 @@ export class ApiClient {
 
   /** Audio element src for the episode audio. */
   audioUrl(episodeId: string): string {
-    return this.tokenizedUrl(`${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/audio`);
+    return this.tokenizedUrl(
+      `${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/audio`,
+    );
   }
 
   /** Audio element src for the recap reel (404s until built via buildRecap). */
@@ -385,7 +394,9 @@ export class ApiClient {
   }
 
   getSidecar(episodeId: string): Promise<Sidecar> {
-    return this.getJson<Sidecar>(`/v2/episodes/${encodeURIComponent(episodeId)}`);
+    return this.getJson<Sidecar>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}`,
+    );
   }
 
   getSynthesis(episodeId: string): Promise<SynthesisReport> {
@@ -433,11 +444,15 @@ export class ApiClient {
 
   /** Lexical coverage by frequency band. 501 for a language with no shipped
    *  frequency list — render that as "not available here", not an error. */
-  wordsDistribution(lang: string, gainsFromMs: number[] = []): Promise<DistributionResponse> {
+  wordsDistribution(
+    lang: string,
+    gainsFromMs: number[] = [],
+  ): Promise<DistributionResponse> {
     // The cutoffs are LOCAL midnights, computed by the caller. The server does
     // no calendar arithmetic — same contract as `/v2/stats/engagement` — so
     // "today" has to be measured on the side that knows the timezone.
-    const q = gainsFromMs.length > 0 ? `?gainsFrom=${gainsFromMs.join(",")}` : "";
+    const q =
+      gainsFromMs.length > 0 ? `?gainsFrom=${gainsFromMs.join(",")}` : "";
     return this.getJson<DistributionResponse>(
       `/v2/words/${encodeURIComponent(lang)}/distribution${q}`,
     );
@@ -499,8 +514,11 @@ export class ApiClient {
       toMs: String(params.toMs),
     });
     if (params.lang) q.set("lang", params.lang);
-    if (params.bucketMs !== undefined) q.set("bucketMs", String(params.bucketMs));
-    return this.getJson<EngagementReport>(`/v2/stats/engagement?${q.toString()}`);
+    if (params.bucketMs !== undefined)
+      q.set("bucketMs", String(params.bucketMs));
+    return this.getJson<EngagementReport>(
+      `/v2/stats/engagement?${q.toString()}`,
+    );
   }
 
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {
@@ -512,14 +530,22 @@ export class ApiClient {
   /** TMDB search for the simulation picker, over either media type. 501
    *  when the deployment has no TMDB token — render as "not configured
    *  here", not an error. */
-  mediaSearch(query: string, mediaType: "tv" | "movie"): Promise<ShowSearchResponse> {
+  mediaSearch(
+    query: string,
+    mediaType: "tv" | "movie",
+  ): Promise<ShowSearchResponse> {
     const q = new URLSearchParams({ q: query, type: mediaType });
     return this.getJson<ShowSearchResponse>(`/v2/media/search?${q.toString()}`);
   }
 
   /** Show detail (genres, rating) + one season's episodes with runtimes. */
-  mediaSeason(tmdbId: number, seasonNumber: number): Promise<ShowSeasonResponse> {
-    return this.getJson<ShowSeasonResponse>(`/v2/media/tv/${tmdbId}/season/${seasonNumber}`);
+  mediaSeason(
+    tmdbId: number,
+    seasonNumber: number,
+  ): Promise<ShowSeasonResponse> {
+    return this.getJson<ShowSeasonResponse>(
+      `/v2/media/tv/${tmdbId}/season/${seasonNumber}`,
+    );
   }
 
   /** A film's full detail — the movie counterpart to `mediaSeason`. TMDB's
@@ -558,7 +584,10 @@ export class ApiClient {
     tmdbId?: number;
     seasonNumber?: number;
   }): Promise<EpisodeSubtitlesPayload> {
-    return this.postJson<EpisodeSubtitlesPayload>("/v2/media/parse-subtitles", body);
+    return this.postJson<EpisodeSubtitlesPayload>(
+      "/v2/media/parse-subtitles",
+      body,
+    );
   }
 
   /** The staged pipeline's final compute call — runs the FSRS simulation,
@@ -570,7 +599,9 @@ export class ApiClient {
   /** The watchlist: summaries for one language, newest first. */
   listSimulations(lang: string): Promise<SimulationsResponse> {
     const q = new URLSearchParams({ lang });
-    return this.getJson<SimulationsResponse>(`/v2/media/simulations?${q.toString()}`);
+    return this.getJson<SimulationsResponse>(
+      `/v2/media/simulations?${q.toString()}`,
+    );
   }
 
   /** Full detail incl. the gained-lemma distribution (fetched on expand). */
@@ -581,12 +612,16 @@ export class ApiClient {
   }
 
   deleteSimulation(id: string): Promise<{ ok: boolean }> {
-    return this.deleteJson<{ ok: boolean }>(`/v2/media/simulations/${encodeURIComponent(id)}`);
+    return this.deleteJson<{ ok: boolean }>(
+      `/v2/media/simulations/${encodeURIComponent(id)}`,
+    );
   }
 
   /** The user's own third-party API keys (OpenSubtitles), oldest first. */
   listApiKeys(provider?: string): Promise<UserApiKeysResponse> {
-    const q = provider ? `?${new URLSearchParams({ provider }).toString()}` : "";
+    const q = provider
+      ? `?${new URLSearchParams({ provider }).toString()}`
+      : "";
     return this.getJson<UserApiKeysResponse>(`/v2/api-keys${q}`);
   }
 
@@ -627,7 +662,10 @@ export class ApiClient {
    *  Constant-size whatever the scene's length, where re-sending the whole
    *  transcript every turn grew with it. Idempotent on `seq`: re-posting a
    *  turn replaces it. */
-  appendChatTurn(id: string, body: Record<string, unknown>): Promise<ChatSessionSummary> {
+  appendChatTurn(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<ChatSessionSummary> {
     return this.postJson<ChatSessionSummary>(
       `/v2/chat/sessions/${encodeURIComponent(id)}/turns`,
       body,
@@ -637,24 +675,33 @@ export class ApiClient {
   /** The resume list — metadata only, newest first. */
   listChatSessions(lang?: string): Promise<{ sessions: ChatSessionSummary[] }> {
     const q = lang ? `?${new URLSearchParams({ lang }).toString()}` : "";
-    return this.getJson<{ sessions: ChatSessionSummary[] }>(`/v2/chat/sessions${q}`);
+    return this.getJson<{ sessions: ChatSessionSummary[] }>(
+      `/v2/chat/sessions${q}`,
+    );
   }
 
   /** One scene with its transcript, for reopening it. */
   getChatSession(id: string): Promise<ChatSessionDetail> {
-    return this.getJson<ChatSessionDetail>(`/v2/chat/sessions/${encodeURIComponent(id)}`);
+    return this.getJson<ChatSessionDetail>(
+      `/v2/chat/sessions/${encodeURIComponent(id)}`,
+    );
   }
 
   /** Remove a scene AND its transcript. */
   deleteChatSession(id: string): Promise<{ ok: boolean }> {
-    return this.deleteJson<{ ok: boolean }>(`/v2/chat/sessions/${encodeURIComponent(id)}`);
+    return this.deleteJson<{ ok: boolean }>(
+      `/v2/chat/sessions/${encodeURIComponent(id)}`,
+    );
   }
 
   /** Fold this user+language's Level-2 projection now, so the first gloss of
    *  a scene (or a video) does not pay ~20s for a cold fold. Fire and forget;
    *  a failure only means the first call is slow. */
   warmWords(lang: string): Promise<{ ok: boolean }> {
-    return this.postJson<{ ok: boolean }>(`/v2/words/${encodeURIComponent(lang)}/warm`, {});
+    return this.postJson<{ ok: boolean }>(
+      `/v2/words/${encodeURIComponent(lang)}/warm`,
+      {},
+    );
   }
 
   /** Transcribe a push-to-talk clip (SV-10).
@@ -720,12 +767,17 @@ export class ApiClient {
   }
 
   deleteApiKey(id: string): Promise<{ ok: boolean }> {
-    return this.deleteJson<{ ok: boolean }>(`/v2/api-keys/${encodeURIComponent(id)}`);
+    return this.deleteJson<{ ok: boolean }>(
+      `/v2/api-keys/${encodeURIComponent(id)}`,
+    );
   }
 
   /** Durably set an episode's language (daemon: sidecar + capture metadata,
    *  so take-rebuilds keep it). Used to tag null-lang captures. */
-  setEpisodeLang(episodeId: string, lang: string): Promise<{ ok: boolean; lang: string }> {
+  setEpisodeLang(
+    episodeId: string,
+    lang: string,
+  ): Promise<{ ok: boolean; lang: string }> {
     return this.postJson<{ ok: boolean; lang: string }>(
       `/v2/episodes/${encodeURIComponent(episodeId)}/lang`,
       { lang },
@@ -733,13 +785,17 @@ export class ApiClient {
   }
 
   wordsReport(lang: string): Promise<WordsReport> {
-    return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
+    return this.getJson<WordsReport>(
+      `/v2/words/${encodeURIComponent(lang)}/report`,
+    );
   }
 
   /** Known-inclusive per-lemma bucket map — gloss a word iff its lemma is not
    *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this. */
   wordsBuckets(lang: string): Promise<WordsBuckets> {
-    return this.getJson<WordsBuckets>(`/v2/words/${encodeURIComponent(lang)}/buckets`);
+    return this.getJson<WordsBuckets>(
+      `/v2/words/${encodeURIComponent(lang)}/buckets`,
+    );
   }
 
   // ── Reviewer (SV-20, cloud) ─────────────────────────────────────────────
@@ -767,7 +823,8 @@ export class ApiClient {
   ): Promise<ReviewOverviewResponse> {
     const params = new URLSearchParams();
     if (mode) params.set("mode", mode);
-    if (reviewedSinceMs !== undefined) params.set("reviewedSinceMs", String(reviewedSinceMs));
+    if (reviewedSinceMs !== undefined)
+      params.set("reviewedSinceMs", String(reviewedSinceMs));
     const query = params.size > 0 ? `?${params}` : "";
     return this.getJson<ReviewOverviewResponse>(
       `/v2/review/${encodeURIComponent(lang)}/overview${query}`,
@@ -820,11 +877,19 @@ export class ApiClient {
 
   /** Last-write-wins upsert; returns the WINNING row (a lost race converges
    *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
-  putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
-    return this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, {
-      value,
-      updatedAtMs,
-    });
+  putSetting(
+    key: string,
+    value: unknown,
+    updatedAtMs: number,
+  ): Promise<SettingRow> {
+    return this.request<SettingRow>(
+      "PUT",
+      `/v2/settings/${encodeURIComponent(key)}`,
+      {
+        value,
+        updatedAtMs,
+      },
+    );
   }
 
   // ── Playback positions (cloud, LWW) ──────────────────────────────────────
@@ -834,7 +899,9 @@ export class ApiClient {
    *  never the identity itself. A 404 means the route isn't deployed and is
    *  thrown like any other failure, never mistaken for "nothing saved". */
   getPlaybackPosition(keyHash: string): Promise<PlaybackPositionRow | null> {
-    return this.getJson<PlaybackPositionRow | null>(`/v2/playback-positions/${keyHash}`);
+    return this.getJson<PlaybackPositionRow | null>(
+      `/v2/playback-positions/${keyHash}`,
+    );
   }
 
   /** Last-write-wins upsert; returns the WINNING row. `keepalive` lets the
@@ -862,7 +929,10 @@ export class ApiClient {
 
   /** Finalize a pending link after the user approves the shown account. */
   confirmDrive(): Promise<{ ok: boolean; googleEmail: string | null }> {
-    return this.postJson<{ ok: boolean; googleEmail: string | null }>("/v2/drive/confirm", {});
+    return this.postJson<{ ok: boolean; googleEmail: string | null }>(
+      "/v2/drive/confirm",
+      {},
+    );
   }
 
   /** Connection state: not-connected / pending-confirmation / connected. */
@@ -873,7 +943,9 @@ export class ApiClient {
   /** Mint a short-lived Drive access token. 404 not connected; 409 pending
    *  confirmation; 410 revoked-at-Google (reconnect). */
   getDriveToken(): Promise<{ accessToken: string; expiresAtMs: number }> {
-    return this.getJson<{ accessToken: string; expiresAtMs: number }>("/v2/drive/token");
+    return this.getJson<{ accessToken: string; expiresAtMs: number }>(
+      "/v2/drive/token",
+    );
   }
 
   /** Disconnect: revoke at Google + forget the refresh token. Also the way to
@@ -883,7 +955,10 @@ export class ApiClient {
   }
 
   /** Build (or rebuild) the episode recap reel. 400 = no recap-worthy words. */
-  buildRecap(episodeId: string, options: RecapOptions = {}): Promise<RecapResponse> {
+  buildRecap(
+    episodeId: string,
+    options: RecapOptions = {},
+  ): Promise<RecapResponse> {
     return this.postJson<RecapResponse>(
       `/v2/episodes/${encodeURIComponent(episodeId)}/recap`,
       options,
@@ -894,12 +969,17 @@ export class ApiClient {
 
   /** List an episode's captures (takes) with coverage + enabled state. */
   getTakes(episodeId: string): Promise<TakesResponse> {
-    return this.getJson<TakesResponse>(`/v2/episodes/${encodeURIComponent(episodeId)}/takes`);
+    return this.getJson<TakesResponse>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/takes`,
+    );
   }
 
   /** Apply a selection (reorder + enable/disable) and rebuild. 400 if it
    * would leave no enabled take. */
-  selectTakes(episodeId: string, payload: SelectTakesPayload): Promise<SelectTakesResponse> {
+  selectTakes(
+    episodeId: string,
+    payload: SelectTakesPayload,
+  ): Promise<SelectTakesResponse> {
     return this.postJson<SelectTakesResponse>(
       `/v2/episodes/${encodeURIComponent(episodeId)}/takes/select`,
       payload,

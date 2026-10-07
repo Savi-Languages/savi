@@ -60,7 +60,12 @@ export function isIndexedFragmentedMp4(bytes: Uint8Array): boolean {
   let sidx = false;
   while (off + 8 <= bytes.byteLength) {
     const size = view.getUint32(off);
-    const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    const type = String.fromCharCode(
+      bytes[off + 4],
+      bytes[off + 5],
+      bytes[off + 6],
+      bytes[off + 7],
+    );
     if (type === "sidx") sidx = true;
     if (type === "moof") return sidx;
     if (size < 8) return false;
@@ -132,7 +137,9 @@ export async function fragmentDriveAudio(
   // Audio and recap are the two streamed kinds; sidecars and subtitles are
   // JSON/text and have nothing to fragment.
   const audio = files.filter(
-    (f) => f.appProperties?.saviType === "audio" || f.appProperties?.saviType === "recap",
+    (f) =>
+      f.appProperties?.saviType === "audio" ||
+      f.appProperties?.saviType === "recap",
   );
   let converted = 0;
   let alreadyCurrent = 0;
@@ -142,8 +149,14 @@ export async function fragmentDriveAudio(
     try {
       // The head alone says whether a file is current: don't download a whole
       // episode to learn there is nothing to do.
-      const head = await deps.drive.getMedia(file.id, `bytes=0-${HEAD_CHECK_BYTES - 1}`);
-      if (head.ok && isIndexedFragmentedMp4(new Uint8Array(await head.arrayBuffer()))) {
+      const head = await deps.drive.getMedia(
+        file.id,
+        `bytes=0-${HEAD_CHECK_BYTES - 1}`,
+      );
+      if (
+        head.ok &&
+        isIndexedFragmentedMp4(new Uint8Array(await head.arrayBuffer()))
+      ) {
         alreadyCurrent += 1;
         continue;
       }
@@ -158,7 +171,8 @@ export async function fragmentDriveAudio(
       // Belt and braces: never write back something that is not actually in
       // the current format, or a "successful" pass would achieve nothing and
       // then stamp itself done, making the failure permanent.
-      if (!isIndexedFragmentedMp4(fragmented)) throw new Error("daemon returned audio without the index");
+      if (!isIndexedFragmentedMp4(fragmented))
+        throw new Error("daemon returned audio without the index");
       await deps.drive.resumableUpdate(file.id, fragmented, "audio/mp4", {
         appProperties: (file.appProperties ?? {}) as SaviAppProperties,
       });
@@ -182,7 +196,9 @@ export async function fragmentDriveAudio(
  * app becoming usable — the only user-visible effect of it not having run yet
  * is that a clip costs more bytes than it needs to.
  */
-export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void {
+export function startFragmentMigration(
+  deps?: FragmentMigrationDeps,
+): () => void {
   let stopped = false;
   const timer = setTimeout(() => {
     if (stopped) return;
@@ -246,7 +262,9 @@ const currentVault = (): string | null => getAudioSync().vaultFolderId;
 function tauriMigrationDeps(): FragmentMigrationDeps {
   return {
     getDaemon: async () => {
-      const info = await invoke<{ url: string; token: string }>("get_server_info");
+      const info = await invoke<{ url: string; token: string }>(
+        "get_server_info",
+      );
       return { url: info.url, token: info.token };
     },
     drive: driveSingleton,
@@ -255,10 +273,16 @@ function tauriMigrationDeps(): FragmentMigrationDeps {
     isDone: async () => {
       const row = (await api.getSettings()).settings[INDEX_MIGRATION_KEY];
       const v = row?.value as Partial<IndexMigrationStamp> | undefined;
-      return typeof v?.completedAtMs === "number" && v.vaultFolderId === currentVault();
+      return (
+        typeof v?.completedAtMs === "number" &&
+        v.vaultFolderId === currentVault()
+      );
     },
     markDone: async (atMs) => {
-      const stamp: IndexMigrationStamp = { vaultFolderId: currentVault(), completedAtMs: atMs };
+      const stamp: IndexMigrationStamp = {
+        vaultFolderId: currentVault(),
+        completedAtMs: atMs,
+      };
       await api.putSetting(INDEX_MIGRATION_KEY, stamp, atMs);
     },
     now: () => Date.now(),

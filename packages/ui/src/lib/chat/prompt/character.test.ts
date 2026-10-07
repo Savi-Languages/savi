@@ -7,24 +7,35 @@ import type { CharacterSpawn } from "../cast";
 
 describe("parseCharacterReply", () => {
   it("reads the fields it asked for", () => {
-    const out = parseCharacterReply(JSON.stringify({ say: "Hola.", do: "she nods" }));
-    expect(out).toMatchObject({ say: "Hola.", did: "she nods", didFirst: false });
+    const out = parseCharacterReply(
+      JSON.stringify({ say: "Hola.", do: "she nods" }),
+    );
+    expect(out).toMatchObject({
+      say: "Hola.",
+      did: "she nods",
+      didFirst: false,
+    });
   });
 
   it("takes `when` as the order the beat happened in", () => {
     expect(
-      parseCharacterReply(JSON.stringify({ say: "A las 12:30.", do: "checks", when: "before" }))
-        ?.didFirst,
+      parseCharacterReply(
+        JSON.stringify({ say: "A las 12:30.", do: "checks", when: "before" }),
+      )?.didFirst,
     ).toBe(true);
     // Anything unrecognised reads as after — what every reply rendered as
     // before the field existed, and the commoner order.
-    expect(parseCharacterReply(JSON.stringify({ say: "Sí.", do: "nods" }))?.didFirst).toBe(false);
+    expect(
+      parseCharacterReply(JSON.stringify({ say: "Sí.", do: "nods" }))?.didFirst,
+    ).toBe(false);
   });
 
   it("hands the reply on UNREPAIRED, so the shape check can see it", () => {
     // A parser that quietly tidied its input would leave that check nothing to
     // find, and the model would never be asked to do better.
-    const out = parseCharacterReply(JSON.stringify({ say: "", do: 'dice, "Son treinta euros."' }));
+    const out = parseCharacterReply(
+      JSON.stringify({ say: "", do: 'dice, "Son treinta euros."' }),
+    );
     expect(out?.say).toBe("");
     expect(out?.did).toContain("Son treinta euros.");
   });
@@ -73,7 +84,10 @@ describe("buildCharacterPrompt", () => {
     const flat = p.replace(/\s+/g, " ");
     const doField = flat.slice(flat.indexOf('"gesture" —'));
     expect(doField).toContain("Written in English, and never Spanish");
-    const sayField = flat.slice(flat.indexOf('"say" —'), flat.indexOf('"gesture" —'));
+    const sayField = flat.slice(
+      flat.indexOf('"say" —'),
+      flat.indexOf('"gesture" —'),
+    );
     expect(sayField).toContain("ONLY Spanish");
     expect(sayField).toContain("Never English");
   });
@@ -94,7 +108,8 @@ describe("buildCharacterPrompt", () => {
     // Sliced to the block, not to the end of the prompt: the examples sit in
     // the system message now, and the transcript after them is full of real
     // Spanish by design.
-    const examples = prompt().split("<examples>")[1]?.split("</examples>")[0] ?? "";
+    const examples =
+      prompt().split("<examples>")[1]?.split("</examples>")[0] ?? "";
     expect(examples.length).toBeGreaterThan(0);
     expect(examples).not.toMatch(/Hola|Buenos días|¿/);
   });
@@ -108,7 +123,13 @@ describe("buildCharacterPrompt", () => {
       spawn: {
         persona: spawn.persona,
         transcript: [
-          { id: "1", speaker: "agent", say: "", did: "holds out a mop", atMs: 1 },
+          {
+            id: "1",
+            speaker: "agent",
+            say: "",
+            did: "holds out a mop",
+            atMs: 1,
+          },
           { id: "2", speaker: "player", say: "¿Sí?", did: "", atMs: 2 },
         ],
       } as unknown as CharacterSpawn,
@@ -122,7 +143,9 @@ describe("buildCharacterPrompt", () => {
     expect(text).toContain("<scene_so_far>");
     expect(text).toContain("you holds out a mop");
     // Whitespace-normalised: the prompt is wrapped for reading.
-    expect(text.replace(/\s+/g, " ")).toMatch(/do not invent an object that is not in it/i);
+    expect(text.replace(/\s+/g, " ")).toMatch(
+      /do not invent an object that is not in it/i,
+    );
   });
 
   it("prints each fact once", () => {
@@ -134,7 +157,13 @@ describe("buildCharacterPrompt", () => {
       spawn: {
         persona: spawn.persona,
         transcript: [
-          { id: "1", speaker: "agent", say: "Hola", did: "holds out a mop", atMs: 1 },
+          {
+            id: "1",
+            speaker: "agent",
+            say: "Hola",
+            did: "holds out a mop",
+            atMs: 1,
+          },
           { id: "2", speaker: "player", say: "¿Sí?", did: "", atMs: 2 },
         ],
       } as unknown as CharacterSpawn,
@@ -150,7 +179,12 @@ describe("buildCharacterPrompt", () => {
 
   it("separates the kinds of content it mixes", () => {
     const p = prompt();
-    for (const tag of ["<scene_so_far>", "<just_now>", "<output_format>", "<examples>"]) {
+    for (const tag of [
+      "<scene_so_far>",
+      "<just_now>",
+      "<output_format>",
+      "<examples>",
+    ]) {
       expect(p, `missing ${tag}`).toContain(tag);
     }
   });
@@ -171,7 +205,15 @@ describe("the vocabulary block", () => {
     // permission to skip — so they were skipped, every turn. This is the
     // situational vocabulary as a register: use one when it says what you
     // were going to say anyway.
-    const words = ["pasaporte", "vuelo", "puerta", "maleta", "facturar", "mostrador", "asiento"];
+    const words = [
+      "pasaporte",
+      "vuelo",
+      "puerta",
+      "maleta",
+      "facturar",
+      "mostrador",
+      "asiento",
+    ];
     const req = buildCharacterPrompt({
       spawn: { persona, transcript: [] },
       targetLangName: "Spanish",
@@ -179,7 +221,10 @@ describe("the vocabulary block", () => {
       input: "the player says hola",
       steer: words,
     });
-    const block = req.messages[1].content.split("<vocabulary>")[1]?.split("</vocabulary>")[0] ?? "";
+    const block =
+      req.messages[1].content
+        .split("<vocabulary>")[1]
+        ?.split("</vocabulary>")[0] ?? "";
     for (const w of words) expect(block).toContain(w);
     expect(block).toMatch(/register/i);
     expect(block).not.toMatch(/if — and only if/i);
@@ -241,7 +286,14 @@ describe("the cacheable prefix", () => {
 });
 
 describe("the focus word", () => {
-  const persona = { id: "agent", name: "Lucía", role: "agent", voice: "v", knows: "k", wants: "w" };
+  const persona = {
+    id: "agent",
+    name: "Lucía",
+    role: "agent",
+    voice: "v",
+    knows: "k",
+    wants: "w",
+  };
   const build = (focus?: string) =>
     buildCharacterPrompt({
       spawn: { persona, transcript: [] },

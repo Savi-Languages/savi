@@ -11,10 +11,18 @@ import type { SaviError } from "./saviError";
 
 export function targetPreparationError(error: unknown): SaviError {
   if (error instanceof ApiError && error.status === 412) {
-    return fault({ component: "targets", code: "opensubs_key_missing", facts: { status: 412 } });
+    return fault({
+      component: "targets",
+      code: "opensubs_key_missing",
+      facts: { status: 412 },
+    });
   }
   if (error instanceof ApiError && error.status === 429) {
-    return fault({ component: "targets", code: "quota_exhausted", facts: { status: 429 } });
+    return fault({
+      component: "targets",
+      code: "quota_exhausted",
+      facts: { status: 429 },
+    });
   }
   return toSaviError(error, { component: "targets", code: "load_failed" });
 }

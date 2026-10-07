@@ -148,7 +148,8 @@ jobs:
             --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
-      # Comment only when the preview is first set up (the tagged URL is stable).
+      # Comment only when the preview is first set up (the tagged URL is
+      # stable).
       - name: Comment preview URL
         # `ready_for_review` covers a PR that was labeled while still a
         # draft: IS_PREVIEW was false then (nothing deployed, no comment), so

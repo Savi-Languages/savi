@@ -33,9 +33,7 @@ export function episodeTargetsPath(
 }
 
 export type TargetDecision =
-  | "target_accepted"
-  | "target_dismissed_known"
-  | "target_dismissed_not_this";
+  "target_accepted" | "target_dismissed_known" | "target_dismissed_not_this";
 export function targetAction(
   identity: MediaIdentity,
   lang: string,

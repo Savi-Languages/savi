@@ -1,7 +1,8 @@
-//! Persistent, loopback-only backend for desktop feature testing.
-//! Requires SAVI_TEST_DATABASE_URL and SUPABASE_JWKS_URL. DATABASE_URL is ignored.
-//! Optional one-time seed: SAVI_SEED_SOURCE_URL_FILE + SAVI_SEED_USER. The source
-//! connection is read-only; migrations and all writes target the local database.
+//! Persistent, loopback-only backend for desktop feature testing. Requires
+//! SAVI_TEST_DATABASE_URL and SUPABASE_JWKS_URL. DATABASE_URL is ignored.
+//! Optional one-time seed: SAVI_SEED_SOURCE_URL_FILE + SAVI_SEED_USER. The
+//! source connection is read-only; migrations and all writes target the local
+//! database.
 use anyhow::{bail, Context, Result};
 use savi_cloud::{
     auth::{Auth, JwksVerifier},
@@ -45,10 +46,12 @@ async fn main() -> Result<()> {
     let destination = std::env::var("SAVI_TEST_DATABASE_URL")
         .context("SAVI_TEST_DATABASE_URL required; no in-memory fallback")?;
     validate_destination(&destination)?;
-    let jwks = std::env::var("SUPABASE_JWKS_URL").context("real JWT verification required")?;
+    let jwks = std::env::var("SUPABASE_JWKS_URL")
+        .context("real JWT verification required")?;
     let verifier = Arc::new(JwksVerifier::new(
         jwks,
-        std::env::var("SUPABASE_JWT_AUD").unwrap_or_else(|_| "authenticated".into()),
+        std::env::var("SUPABASE_JWT_AUD")
+            .unwrap_or_else(|_| "authenticated".into()),
     ));
     verifier
         .refresh()
@@ -58,11 +61,13 @@ async fn main() -> Result<()> {
     store.migrate().await?;
     if let Ok(path) = std::env::var("SAVI_SEED_SOURCE_URL_FILE") {
         let user = std::env::var("SAVI_SEED_USER")?;
-        let source =
-            PgStore::connect_for_tests(&read_only_source(std::fs::read_to_string(path)?.trim())?)
-                .await?;
+        let source = PgStore::connect_for_tests(&read_only_source(
+            std::fs::read_to_string(path)?.trim(),
+        )?)
+        .await?;
         for lang in ["ja", "es", "en", "fr", "de"] {
-            let (encounters, actions, reviews) = source.streams(&user, lang).await?;
+            let (encounters, actions, reviews) =
+                source.streams(&user, lang).await?;
             let result = store
                 .ingest(
                     &user,
@@ -87,7 +92,8 @@ async fn main() -> Result<()> {
                     .await?;
             }
         }
-        // Do not copy provider credentials: configure local test keys explicitly.
+        // Do not copy provider credentials: configure local test keys
+        // explicitly.
     }
     let bg = verifier.clone();
     tokio::spawn(async move {
@@ -117,7 +123,9 @@ async fn main() -> Result<()> {
     let port: u16 = std::env::var("PORT")
         .unwrap_or_else(|_| "8080".into())
         .parse()?;
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let listener =
+        tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+            .await?;
     eprintln!("persistent test backend listening on 127.0.0.1:{port}");
     axum::serve(listener, build_router(state)).await?;
     Ok(())
@@ -142,10 +150,10 @@ mod tests {
     }
     #[test]
     fn destination_is_an_explicit_local_test_database() {
-        assert!(
-            validate_destination("postgres://savi:secret@127.0.0.1:55431/savi_feature_test")
-                .is_ok()
-        );
+        assert!(validate_destination(
+            "postgres://savi:secret@127.0.0.1:55431/savi_feature_test"
+        )
+        .is_ok());
         for value in [
             "postgres://savi:secret@production.example:5432/savi_feature_test",
             "postgres://savi:secret@127.0.0.1:55431/postgres",

@@ -28,7 +28,12 @@ export async function immersionLibrary(): Promise<{
         return [];
       })
     : [];
-  return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+  return {
+    episodes: mergeLibrary(local, remote).sort((a, b) =>
+      compareEpisodesLatestFirst(b, a),
+    ),
+    warnings,
+  };
 }
 /** The merged library plus whether every source answered — for callers that
  *  must not mistake "a source failed" for "not in the library"

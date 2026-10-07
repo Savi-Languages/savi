@@ -4,8 +4,22 @@ import type { PersonaSheet, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
 const cast: PersonaSheet[] = [
-  { id: "maria", name: "María", role: "neighbour", voice: "v", knows: "k", wants: "w" },
-  { id: "carlos", name: "Carlos", role: "manager", voice: "v", knows: "k", wants: "w" },
+  {
+    id: "maria",
+    name: "María",
+    role: "neighbour",
+    voice: "v",
+    knows: "k",
+    wants: "w",
+  },
+  {
+    id: "carlos",
+    name: "Carlos",
+    role: "manager",
+    voice: "v",
+    knows: "k",
+    wants: "w",
+  },
 ];
 
 /** A fixed instant so the clock column is stable across machines. */
@@ -28,7 +42,12 @@ describe("sceneLog", () => {
     // holding out. Its own row fixes that; a second block was not needed.
     const out = sceneLog(
       [
-        line({ speaker: "maria", say: "¿Necesita ayuda?", did: "holds out a mop", atMs: at(14, 2) }),
+        line({
+          speaker: "maria",
+          say: "¿Necesita ayuda?",
+          did: "holds out a mop",
+          atMs: at(14, 2),
+        }),
         line({ speaker: PLAYER, say: "Sí, gracias", did: "", atMs: at(14, 3) }),
       ],
       cast,
@@ -45,13 +64,21 @@ describe("sceneLog", () => {
     // It used to appear twice — as a parenthetical in the transcript and as a
     // ledger row — and this codebase has already been bitten by a line
     // appearing twice: a character read it as two utterances.
-    const out = sceneLog([line({ say: "Hola", did: "holds out a mop" })], cast, "carlos");
+    const out = sceneLog(
+      [line({ say: "Hola", did: "holds out a mop" })],
+      cast,
+      "carlos",
+    );
     expect(out.match(/mop/g)).toHaveLength(1);
     expect(out.match(/Hola/g)).toHaveLength(1);
   });
 
   it("says YOU for the character reading it", () => {
-    const out = sceneLog([line({ speaker: "maria", did: "holds out a mop" })], cast, "maria");
+    const out = sceneLog(
+      [line({ speaker: "maria", did: "holds out a mop" })],
+      cast,
+      "maria",
+    );
     expect(out).toContain("you holds out a mop");
   });
 
@@ -61,7 +88,9 @@ describe("sceneLog", () => {
       cast,
       "carlos",
     );
-    expect(out.indexOf("checks the screen")).toBeLessThan(out.indexOf("Aquí tiene"));
+    expect(out.indexOf("checks the screen")).toBeLessThan(
+      out.indexOf("Aquí tiene"),
+    );
   });
 
   it("gives a orchestrator fact no actor", () => {
@@ -77,7 +106,10 @@ describe("sceneLog", () => {
 
   it("excludes the turn reported separately as what just happened", () => {
     const out = sceneLog(
-      [line({ say: "uno", atMs: at(14, 1) }), line({ say: "dos", atMs: at(14, 2) })],
+      [
+        line({ say: "uno", atMs: at(14, 1) }),
+        line({ say: "dos", atMs: at(14, 2) }),
+      ],
       cast,
       "carlos",
       1,
@@ -91,6 +123,8 @@ describe("sceneLog", () => {
   });
 
   it("survives a line with no usable timestamp", () => {
-    expect(sceneLog([line({ did: "nods", atMs: 0 })], cast, "carlos")).toBe("María nods");
+    expect(sceneLog([line({ did: "nods", atMs: 0 })], cast, "carlos")).toBe(
+      "María nods",
+    );
   });
 });

@@ -34,12 +34,17 @@ export const DEFAULT_THRESHOLDS: DifficultyThresholds = {
  *  not hard at all. */
 export function contentWords(words: GlossWord[]): GlossWord[] {
   return words.filter(
-    (w) => w.skip !== "function-word" && w.skip !== "untokenized" && w.skip !== "no-analyzer",
+    (w) =>
+      w.skip !== "function-word" &&
+      w.skip !== "untokenized" &&
+      w.skip !== "no-analyzer",
   );
 }
 
 export function unknownWords(words: GlossWord[], recall: number): GlossWord[] {
-  return contentWords(words).filter((w) => w.skip !== "known" && (w.proficiency ?? 0) < recall);
+  return contentWords(words).filter(
+    (w) => w.skip !== "known" && (w.proficiency ?? 0) < recall,
+  );
 }
 
 /** Fraction of content words this learner probably cannot recall. `0` for a
@@ -66,7 +71,10 @@ export function tooHard(words: GlossWord[], t: DifficultyThresholds): boolean {
 /** Labels to render unprompted. Empty unless the learner asked for them —
  *  tapping is the on-demand control, and a line pre-labelled everywhere is a
  *  translation, not a scene. */
-export function glossesToShow(words: GlossWord[], t: DifficultyThresholds): GlossWord[] {
+export function glossesToShow(
+  words: GlossWord[],
+  t: DifficultyThresholds,
+): GlossWord[] {
   if (!t.autoGloss) return [];
   return unknownWords(words, t.recall).filter((w) => (w.gloss ?? "") !== "");
 }

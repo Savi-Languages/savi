@@ -39,7 +39,12 @@ interface Props {
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Props) {
+export default function EpisodeList({
+  onOpen,
+  onOpenTakes,
+  showKey,
+  onBack,
+}: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   // `null` until the Drive half answers — see showLibrary.ts: a Drive-synced
   // library has no local episodes, so gating the empty state on the daemon
@@ -47,7 +52,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   const [offline, setOffline] = useState(false);
-  const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
+  const [downloads, setDownloads] = useState<
+    ReadonlyMap<string, DownloadState>
+  >(new Map());
   const aliveRef = useRef(true);
   const audioSync = useAudioSync();
 
@@ -83,7 +90,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   // collision (a re-captured episode hides its still-present Drive copy).
   const merged = mergeLibrary(episodes ?? [], driveEps ?? []);
   const settled = episodes !== null && driveEps !== null;
-  const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+  const langEpisodes = merged.filter(
+    (ep) => ep.lang == null || ep.lang === lang,
+  );
 
   // Scope comes from the route: a show key (the shows grid is the navigation
   // now — the old in-page dropdown duplicated it and is gone), an
@@ -95,8 +104,12 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   // aliasing so pre-showId and Drive copies land together.
   const groups = showGroups(langEpisodes);
   const singleId = singleEpisodeId(showKey);
-  const single = singleId !== undefined ? langEpisodes.find((ep) => ep.id === singleId) : undefined;
-  const inShow = showKey !== undefined && showKey !== "" && singleId === undefined;
+  const single =
+    singleId !== undefined
+      ? langEpisodes.find((ep) => ep.id === singleId)
+      : undefined;
+  const inShow =
+    showKey !== undefined && showKey !== "" && singleId === undefined;
   const headerTitle =
     singleId !== undefined
       ? single !== undefined
@@ -155,7 +168,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
         .setEpisodeLang(ep.id, lang)
         .then(({ lang: tagged }) => {
           if (!aliveRef.current) return;
-          setEpisodes((prev) => prev?.map((e) => (e.id === ep.id ? { ...e, lang: tagged } : e)) ?? prev);
+          setEpisodes(
+            (prev) =>
+              prev?.map((e) => (e.id === ep.id ? { ...e, lang: tagged } : e)) ??
+              prev,
+          );
         })
         .catch(() => {
           // Offline / cached list — stays null (still visible everywhere).
@@ -179,7 +196,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
           if (!aliveRef.current) return;
           setDownloads((prev) => {
             const next = new Map(prev);
-            for (const id of ids) if (next.get(id) !== "downloading") next.set(id, "downloaded");
+            for (const id of ids)
+              if (next.get(id) !== "downloading") next.set(id, "downloaded");
             return next;
           });
         })
@@ -194,20 +212,28 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
       })
       .catch(async (e: unknown) => {
         // Daemon unreachable — fall back to episodes downloaded for offline.
-        const cached = await episodeCache.listDownloadedSummaries().catch(() => []);
+        const cached = await episodeCache
+          .listDownloadedSummaries()
+          .catch(() => []);
         if (!aliveRef.current) return;
         if (cached.length > 0) {
           setOffline(true);
           setEpisodes(cached);
           setDownloads(new Map(cached.map((ep) => [ep.id, "downloaded"])));
         } else {
-          setError(toSaviError(e, { component: "ui.episodeList", code: "save_failed" }));
+          setError(
+            toSaviError(e, {
+              component: "ui.episodeList",
+              code: "save_failed",
+            }),
+          );
         }
       });
   }, [unwired]);
 
   // Reload on mount, and whenever the library changes elsewhere (e.g. episodes
-  // restored to disk on Drive disconnect, so they show up without an app reload).
+  // restored to disk on Drive disconnect, so they show up without an app
+  // reload).
   const libraryRevision = useLibraryRevision();
   useEffect(() => {
     load();
@@ -256,7 +282,10 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   };
 
   const remove = (ep: EpisodeSummary) => {
-    if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
+    if (
+      !window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)
+    )
+      return;
     void episodeCache
       .removeDownload(ep.id)
       .then(() => setDownload(ep.id, null))
@@ -267,20 +296,33 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     const state = downloads.get(ep.id);
     if (state === "downloading") {
       return (
-        <button className="dl-btn downloading" aria-label="Downloading…" aria-busy="true" disabled>
+        <button
+          className="dl-btn downloading"
+          aria-label="Downloading…"
+          aria-busy="true"
+          disabled
+        >
           <Icon name="download" />
         </button>
       );
     }
     if (state === "downloaded") {
       return (
-        <button className="dl-btn downloaded" aria-label="Downloaded — tap to remove" onClick={() => remove(ep)}>
+        <button
+          className="dl-btn downloaded"
+          aria-label="Downloaded — tap to remove"
+          onClick={() => remove(ep)}
+        >
           <Icon name="check" />
         </button>
       );
     }
     return (
-      <button className="dl-btn" aria-label="Download for offline" onClick={() => download(ep)}>
+      <button
+        className="dl-btn"
+        aria-label="Download for offline"
+        onClick={() => download(ep)}
+      >
         <Icon name="download" />
       </button>
     );
@@ -346,19 +388,27 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
               <button
                 className="episode-open"
                 onClick={() => {
-                  trackAnalyticsEvent({ event: "episode_opened", properties: { source: ep.source } });
+                  trackAnalyticsEvent({
+                    event: "episode_opened",
+                    properties: { source: ep.source },
+                  });
                   onOpen(ep);
                 }}
               >
                 <span className="episode-title">
-                  {inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))}
+                  {inShow
+                    ? episodeLabel(ep)
+                    : displayTitle(ep, groups.labelFor(ep))}
                 </span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
                   <span>{formatDuration(ep.durationMs)}</span>
                   {ep.source === "drive" && (
-                    <span className="cloud-chip" title="Synced to your Google Drive">
+                    <span
+                      className="cloud-chip"
+                      title="Synced to your Google Drive"
+                    >
                       <Icon name="cloud" size={14} />
                     </span>
                   )}
@@ -378,27 +428,33 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                   <span className="takes-n">{ep.takeCount}</span>
                 </button>
               )}
-              {ep.source === "daemon" && episodeCache.available && downloadButton(ep)}
+              {ep.source === "daemon" &&
+                episodeCache.available &&
+                downloadButton(ep)}
               <DeleteEpisodeButton
-                  episode={ep}
-                  driveCopy={driveCopyOf(ep, driveEps ?? [])}
-                  onDeleted={(removedCaptureId) => {
-                    // Drop it locally AND bump the revision, so the shows grid
-                    // (a separate loader) re-counts instead of showing a stale
-                    // episode count for the show.
-                    // Drop BOTH halves optimistically. The Drive list is not
-                    // refetched by `load()` (it reloads only when audio-sync
-                    // toggles), so without this the row survives until the
-                    // view is remounted — which is what the founder saw.
-                    setEpisodes((prev) => prev?.filter((e) => e.id !== ep.id) ?? prev);
-                    if (removedCaptureId !== undefined) {
-                      setDriveEps((prev) =>
-                        prev ? prev.filter((d) => d.captureId !== removedCaptureId) : prev,
-                      );
-                    }
-                    bumpLibrary();
-                  }}
-                />
+                episode={ep}
+                driveCopy={driveCopyOf(ep, driveEps ?? [])}
+                onDeleted={(removedCaptureId) => {
+                  // Drop it locally AND bump the revision, so the shows grid
+                  // (a separate loader) re-counts instead of showing a stale
+                  // episode count for the show.
+                  // Drop BOTH halves optimistically. The Drive list is not
+                  // refetched by `load()` (it reloads only when audio-sync
+                  // toggles), so without this the row survives until the
+                  // view is remounted — which is what the founder saw.
+                  setEpisodes(
+                    (prev) => prev?.filter((e) => e.id !== ep.id) ?? prev,
+                  );
+                  if (removedCaptureId !== undefined) {
+                    setDriveEps((prev) =>
+                      prev
+                        ? prev.filter((d) => d.captureId !== removedCaptureId)
+                        : prev,
+                    );
+                  }
+                  bumpLibrary();
+                }}
+              />
             </div>
           ))}
         </main>
@@ -467,7 +523,11 @@ function DeleteEpisodeButton({
             ? `Delete ${episode.title} from this computer and Google Drive`
             : `Delete ${episode.title} from this computer`
         }
-        title={driveCopy ? "Delete here and from Google Drive" : "Delete from this computer"}
+        title={
+          driveCopy
+            ? "Delete here and from Google Drive"
+            : "Delete from this computer"
+        }
         onClick={() => setArmed(true)}
       >
         <Icon name="trash" />
@@ -512,7 +572,12 @@ function DeleteEpisodeButton({
             setArmed(false);
             // 409 = a capture is still running for this episode; the daemon's
             // message says so, and retrying after it finishes is the fix.
-            setError(toSaviError(e, { component: "ui.episodeList", code: "save_failed" }));
+            setError(
+              toSaviError(e, {
+                component: "ui.episodeList",
+                code: "save_failed",
+              }),
+            );
           }
         })();
       }}

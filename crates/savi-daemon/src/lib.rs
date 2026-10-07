@@ -20,16 +20,13 @@
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod ambient;
-pub mod annotate;
-mod review_prompt;
-mod target_mining;
 pub mod anki;
 pub mod anki_client;
+pub mod annotate;
 pub mod auth_jwt;
 pub mod capture;
 pub mod capture_audio;
 pub mod card;
-mod library_sources;
 pub mod condense;
 pub mod dict;
 mod enrichment;
@@ -37,13 +34,16 @@ pub mod episode_store;
 mod fmp4_index;
 mod index_migration;
 pub mod kanji;
+mod library_sources;
 pub mod proc;
 pub mod recap;
+mod review_prompt;
 pub mod silence_watch;
 pub mod stats;
 pub mod store;
 pub mod synthesis;
 pub mod tap;
+mod target_mining;
 pub mod transcribe;
 pub mod youtube;
 
@@ -61,12 +61,12 @@ use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
 use crate::annotate::{annotate_line, AnnotatedToken};
 use crate::condense::Sidecar;
-use savi_core::encounter::{LearningAction, TokenEncounter};
 use crate::store::EventStore;
 use crate::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
+use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
+use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::vocab::{Bucket, BucketReport};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
@@ -85,8 +85,9 @@ pub struct ServerConfig {
     #[serde(default = "default_anki_url")]
     pub anki_url: String,
     /// The cloud AI proxy base URL (SV-16). Segment/explain/mine relay the
-    /// caller's Supabase JWT here for LLM completions — the daemon holds no key.
-    /// Defaults to the production domain; a dev build points it at a local cloud.
+    /// caller's Supabase JWT here for LLM completions — the daemon holds no
+    /// key. Defaults to the production domain; a dev build points it at a local
+    /// cloud.
     #[serde(default = "default_cloud_url")]
     pub cloud_url: String,
     /// GGML whisper model for ambient transcription. None (or a missing file,
@@ -142,7 +143,8 @@ fn default_cloud_url() -> String {
 
 /// Builds the capture-audio source for a browser hint. Injected so route
 /// tests can substitute scripted sources for the real Core Audio tap.
-pub type TapFactory = Box<dyn Fn(Option<&str>) -> Box<dyn tap::CaptureSource> + Send + Sync>;
+pub type TapFactory =
+    Box<dyn Fn(Option<&str>) -> Box<dyn tap::CaptureSource> + Send + Sync>;
 
 pub struct AppState {
     pub store: Mutex<EventStore>,
@@ -222,7 +224,9 @@ pub struct AppState {
 /// Read once and cached: this is consulted inside the segment loop.
 pub fn verbose_logging() -> bool {
     static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *VERBOSE.get_or_init(|| verbose_from_env(std::env::var("SAVI_VERBOSE").ok().as_deref()))
+    *VERBOSE.get_or_init(|| {
+        verbose_from_env(std::env::var("SAVI_VERBOSE").ok().as_deref())
+    })
 }
 
 /// The parsing half, split out because [`verbose_logging`] caches in a
@@ -230,7 +234,9 @@ pub fn verbose_logging() -> bool {
 pub(crate) fn verbose_from_env(value: Option<&str>) -> bool {
     match value.map(str::trim) {
         None | Some("") => false,
-        Some(v) => !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false"),
+        Some(v) => {
+            !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false")
+        }
     }
 }
 
@@ -302,7 +308,9 @@ pub(crate) fn capture_error_code(message: &str) -> &'static str {
         "unsupported_os"
     } else if m.contains("no default output device") {
         "no_output_device"
-    } else if m.contains("did not start within") || m.contains("stopped before it started") {
+    } else if m.contains("did not start within")
+        || m.contains("stopped before it started")
+    {
         "timeout"
     } else if m.contains("catapdescription") || m.contains("core audio") {
         "core_audio"
@@ -458,7 +466,10 @@ impl AppState {
     /// to record. Reset by a fresh `capture/start`, so a later session for the
     /// same episode is heard again.
     fn note_audio_off_once(&self, capture_id: &str) -> bool {
-        self.audio_off_warned.lock().unwrap().insert(capture_id.to_string())
+        self.audio_off_warned
+            .lock()
+            .unwrap()
+            .insert(capture_id.to_string())
     }
 
     fn clear_audio_off_warning(&self, capture_id: &str) {
@@ -483,16 +494,23 @@ impl AppState {
     /// Announce a capture warning. Always logged; relayed toward analytics
     /// only when a shell has installed a sink.
     pub fn report_warning(&self, warning: CaptureWarning) {
-        eprintln!("savi: CAPTURE WARNING [{}] — {}", warning.code, warning.message);
+        eprintln!(
+            "savi: CAPTURE WARNING [{}] — {}",
+            warning.code, warning.message
+        );
         if let Some(sink) = self.warn_sink.get() {
             sink(warning);
         }
     }
 
     pub fn note_self_audio(&self, playing: bool) {
-        let until =
-            if playing { savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS } else { 0 };
-        self.self_audio_busy_until_ms.store(until, std::sync::atomic::Ordering::Relaxed);
+        let until = if playing {
+            savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS
+        } else {
+            0
+        };
+        self.self_audio_busy_until_ms
+            .store(until, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether ambient should ignore this process right now.
@@ -517,13 +535,18 @@ impl AppState {
     ///   of both the words and the time. Capture *recording* was already safe
     ///   (the hub switches to Focused mode), but watching WITHOUT recording is
     ///   the common case, since `saviCaptureEnabled` defaults false.
-    pub fn ambient_should_skip(&self, bundle_id: &str, owner: tap::ProcessOwner) -> bool {
+    pub fn ambient_should_skip(
+        &self,
+        bundle_id: &str,
+        owner: tap::ProcessOwner,
+    ) -> bool {
         // Our own sound is out loud right now: record nothing, from anyone.
         // The tap hears whatever is in the room, and on a platform that cannot
         // name the process behind a stream, "ours" is not a decidable
         // question — so this rule does not ask it.
-        let self_audio_until =
-            self.self_audio_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let self_audio_until = self
+            .self_audio_busy_until_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
         if savi_core::event::now_ms() < self_audio_until {
             return true;
         }
@@ -548,8 +571,11 @@ impl AppState {
         {
             return true;
         }
-        if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
-            let until = self.browser_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES)
+        {
+            let until = self
+                .browser_busy_until_ms
+                .load(std::sync::atomic::Ordering::Relaxed);
             return savi_core::event::now_ms() < until;
         }
         false
@@ -572,7 +598,8 @@ const SELF_PROCESS_PREFIXES: &[&str] = &["dev.leoncao.savi", "savi.exe"];
 ///
 /// - macOS: the WebKit XPC helpers (`com.apple.WebKit.GPU` et al.);
 /// - Windows: the WebView2 host every Edge-based embedder spawns.
-const WEBVIEW_HELPER_PREFIXES: &[&str] = &["com.apple.webkit", "msedgewebview2.exe"];
+const WEBVIEW_HELPER_PREFIXES: &[&str] =
+    &["com.apple.webkit", "msedgewebview2.exe"];
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
@@ -591,7 +618,9 @@ impl AppState {
         // from disk so a restarted daemon — in particular an external one the
         // app never re-provisions — resumes verifying the owner's JWT instead
         // of dropping every caller into `accountUnverified` (savi#30).
-        let trust = auth_jwt::TrustState::persisted_at(config.library_dir.join(".trust.json"));
+        let trust = auth_jwt::TrustState::persisted_at(
+            config.library_dir.join(".trust.json"),
+        );
         let tap_hub = tap::hub::TapHub::system();
         let factory_hub = tap_hub.clone();
         Ok(Arc::new(Self {
@@ -617,14 +646,16 @@ impl AppState {
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             fault_sink: Default::default(),
             warn_sink: Default::default(),
-        audio_off_warned: Default::default(),
-        event_sink: Default::default(),
+            audio_off_warned: Default::default(),
+            event_sink: Default::default(),
         }))
     }
 
     fn analyzer(&self, lang: &str) -> Result<Arc<dyn Analyzer>, ApiError> {
         self.analyzers.get(lang).ok_or_else(|| {
-            ApiError::bad_request(format!("no analyzer registered for language '{lang}'"))
+            ApiError::bad_request(format!(
+                "no analyzer registered for language '{lang}'"
+            ))
         })
     }
 
@@ -632,7 +663,8 @@ impl AppState {
         library_sources::root_for(&self.config.library_dir, id)
     }
     fn read_sidecar_path(&self, id: &str) -> PathBuf {
-        self.read_library_root(id).join(format!("{id}.sidecar.json"))
+        self.read_library_root(id)
+            .join(format!("{id}.sidecar.json"))
     }
     fn read_audio_path(&self, id: &str) -> PathBuf {
         self.read_library_root(id).join(format!("{id}.m4a"))
@@ -654,14 +686,19 @@ impl AppState {
         if !valid_id(id) {
             return Err(ApiError::bad_request("invalid episode id"));
         }
-        let raw = std::fs::read_to_string(self.read_sidecar_path(id))
-            .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
-        serde_json::from_str(&raw)
-            .map_err(|e| ApiError::internal(format!("corrupt sidecar for '{id}': {e}")))
+        let raw = std::fs::read_to_string(self.read_sidecar_path(id)).map_err(
+            |_| ApiError::not_found(format!("episode '{id}' not found")),
+        )?;
+        serde_json::from_str(&raw).map_err(|e| {
+            ApiError::internal(format!("corrupt sidecar for '{id}': {e}"))
+        })
     }
 
     fn episode_lang(&self, sidecar: &Sidecar) -> String {
-        let raw = sidecar.lang.clone().unwrap_or_else(|| self.config.default_lang.clone());
+        let raw = sidecar
+            .lang
+            .clone()
+            .unwrap_or_else(|| self.config.default_lang.clone());
         normalize_lang(&raw)
     }
 }
@@ -680,7 +717,9 @@ fn valid_id(id: &str) -> bool {
     if components.is_empty() || components.len() > 2 {
         return false;
     }
-    components.iter().all(|c| !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.'))
+    components.iter().all(|c| {
+        !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.')
+    })
 }
 
 /// Base language subtag for analyzer + word-event lookup: `ja-CC` → `ja`,
@@ -688,7 +727,11 @@ fn valid_id(id: &str) -> bool {
 /// region), but analyzers and word events are keyed by the base language, so
 /// everything must collapse to it or buckets split and the analyzer is missed.
 pub(crate) fn normalize_lang(lang: &str) -> String {
-    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
+    lang.split(['-', '_'])
+        .next()
+        .unwrap_or(lang)
+        .trim()
+        .to_lowercase()
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────
@@ -712,7 +755,12 @@ pub struct ApiError {
 
 impl ApiError {
     fn of(status: StatusCode, m: impl Into<String>) -> Self {
-        Self { status, message: m.into(), component: None, code: None }
+        Self {
+            status,
+            message: m.into(),
+            component: None,
+            code: None,
+        }
     }
     fn bad_request(m: impl Into<String>) -> Self {
         Self::of(StatusCode::BAD_REQUEST, m)
@@ -732,7 +780,11 @@ impl ApiError {
 
     /// Name the component and the code.
     #[allow(dead_code)]
-    pub fn at(mut self, component: impl Into<String>, code: impl Into<String>) -> Self {
+    pub fn at(
+        mut self,
+        component: impl Into<String>,
+        code: impl Into<String>,
+    ) -> Self {
         self.component = Some(component.into());
         self.code = Some(code.into());
         self
@@ -800,7 +852,8 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        ApiError::internal(format!("store: {e}")).at("daemon.store", "store_failed")
+        ApiError::internal(format!("store: {e}"))
+            .at("daemon.store", "store_failed")
     }
 }
 
@@ -814,7 +867,10 @@ mod error_tests {
         assert_eq!(ApiError::not_found("x").code_or_default(), "not_found");
         assert_eq!(ApiError::conflict("x").code_or_default(), "conflict");
         assert_eq!(ApiError::internal("x").code_or_default(), "internal");
-        assert_eq!(ApiError::upstream("x").code_or_default(), "upstream_failed");
+        assert_eq!(
+            ApiError::upstream("x").code_or_default(),
+            "upstream_failed"
+        );
     }
 
     #[test]
@@ -824,7 +880,8 @@ mod error_tests {
         assert_eq!(b["component"], "daemon");
         assert_eq!(b["code"], "internal");
 
-        let named = ApiError::upstream("ffmpeg died").at("daemon.condense", "condense_failed");
+        let named = ApiError::upstream("ffmpeg died")
+            .at("daemon.condense", "condense_failed");
         assert_eq!(named.body()["component"], "daemon.condense");
         assert_eq!(named.body()["code"], "condense_failed");
     }
@@ -838,7 +895,8 @@ mod error_tests {
 
     #[test]
     fn the_log_line_names_component_code_status_and_message() {
-        let e = ApiError::upstream("ffmpeg died").at("daemon.condense", "condense_failed");
+        let e = ApiError::upstream("ffmpeg died")
+            .at("daemon.condense", "condense_failed");
         let line = e.log_line();
         assert!(line.contains("daemon.condense/condense_failed"), "{line}");
         assert!(line.contains("502"), "{line}");
@@ -850,7 +908,10 @@ mod error_tests {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/v2/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
+        .route(
+            "/v2/health",
+            get(|| async { Json(serde_json::json!({"ok": true})) }),
+        )
         // Build identification: global semver + git SHA + build time. Behind
         // the same auth as everything else (loopback is not a trust boundary).
         .route(
@@ -873,15 +934,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/lang", post(post_episode_lang))
         .route("/v2/episodes/{id}/audio", get(get_audio))
         .route("/v2/episodes/{id}/subtitles", get(get_subtitles))
-        // Raw sidecar bytes (byte-exact for upload; the parsed /v2/episodes/{id}
-        // re-serializes and would not match the sync-manifest md5).
+        // Raw sidecar bytes (byte-exact for upload; the parsed
+        // /v2/episodes/{id} re-serializes and would not match the sync-manifest
+        // md5).
         .route("/v2/episodes/{id}/sidecar", get(get_sidecar_raw))
         .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
         // Restore a Drive-synced episode back onto local disk (on disconnect),
         // so the library survives. Audio rides as base64 in a JSON body.
         .route(
             "/v2/episodes/{id}/restore",
-            post(post_restore).layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+            post(post_restore)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
         )
         .route("/v2/episodes/{id}/synthesis", get(get_synthesis))
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
@@ -911,10 +974,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/capture/state", get(get_capture_state))
         .route(
             "/v2/capture/chunk",
-            post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+            post(post_capture_chunk)
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
         .route("/v2/capture/subtitles", post(post_capture_subtitles))
-        .route("/v2/capture/playback-state", post(post_capture_playback_state))
+        .route(
+            "/v2/capture/playback-state",
+            post(post_capture_playback_state),
+        )
         .route("/v2/capture/finish", post(post_capture_finish))
         .route("/v2/episode/transcript", post(post_episode_transcript))
         .route("/v2/episodes/{id}/takes", get(get_takes))
@@ -923,11 +990,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // it. Audio rides as base64 in a JSON body, like /restore.
         .route(
             "/v2/episodes/{id}/takes/import",
-            post(post_take_import).layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+            post(post_take_import)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
         )
         .route("/v2/episodes/{id}/takes/select", post(post_select_takes))
         .route("/v2/episodes/{id}/takes/{takeId}", delete(delete_take))
-        .route("/v2/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
+        .route(
+            "/v2/episodes/{id}/takes/{takeId}/audio",
+            get(get_take_audio),
+        )
         .route("/v2/anki/decks", get(get_anki_decks))
         .route("/v2/anki/knowledge", get(get_anki_knowledge))
         .route("/v2/anki/import", post(post_anki_import))
@@ -949,7 +1020,8 @@ pub fn build_app(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router {
             let index = dir.join("index.html");
             // .fallback (not .not_found_service): SPA route misses must serve
             // index.html with 200 — not_found_service would force a 404 status.
-            let spa = tower_http::services::ServeDir::new(&dir).fallback(ServeFile::new(index));
+            let spa = tower_http::services::ServeDir::new(&dir)
+                .fallback(ServeFile::new(index));
             api.fallback_service(spa)
         }
         None => api,
@@ -980,7 +1052,9 @@ pub async fn serve(
         let state = state.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(ORPHAN_SWEEP_EVERY);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.set_missed_tick_behavior(
+                tokio::time::MissedTickBehavior::Delay,
+            );
             loop {
                 tick.tick().await;
                 sweep_orphan_captures(&state, ORPHAN_IDLE).await;
@@ -990,11 +1064,17 @@ pub async fn serve(
     let app = build_app(state, static_dir);
     match tls {
         Some((cert, key)) => {
-            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
-            axum_server::bind_rustls(addr, config).serve(app.into_make_service()).await?;
+            let config =
+                axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
+                    .await?;
+            axum_server::bind_rustls(addr, config)
+                .serve(app.into_make_service())
+                .await?;
         }
         None => {
-            axum_server::bind(addr).serve(app.into_make_service()).await?;
+            axum_server::bind(addr)
+                .serve(app.into_make_service())
+                .await?;
         }
     }
     Ok(())
@@ -1008,7 +1088,8 @@ struct TokenQuery {
 /// How often to re-check for a model that isn't there yet. The shell may be
 /// downloading it right now; a stat call every 15s costs nothing and the task
 /// ends the moment it lands.
-const MODEL_POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+const MODEL_POLL_EVERY: std::time::Duration =
+    std::time::Duration::from_secs(15);
 
 /// Boot the ambient exposure pipeline when everything it needs exists: the
 /// `whisper` feature, a readable model file, and a platform with taps. Any
@@ -1037,7 +1118,10 @@ fn start_ambient_if_configured(state: &Arc<AppState>) {
         return;
     }
 
-    eprintln!("savi: ambient exposure waiting for a model at {}", model.display());
+    eprintln!(
+        "savi: ambient exposure waiting for a model at {}",
+        model.display()
+    );
     let state = state.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(MODEL_POLL_EVERY);
@@ -1065,13 +1149,19 @@ fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
         };
         let events = state.tap_hub.start_ambient();
         // Leaked deliberately: the pipeline lives for the daemon's lifetime.
-        std::mem::forget(ambient::start_ambient_engine(state.clone(), transcriber, events));
+        std::mem::forget(ambient::start_ambient_engine(
+            state.clone(),
+            transcriber,
+            events,
+        ));
         eprintln!("savi: ambient exposure ON (model {})", model.display());
     }
     #[cfg(not(feature = "whisper"))]
     {
         let _ = (state, model);
-        eprintln!("savi: ambient exposure off (built without the whisper feature)");
+        eprintln!(
+            "savi: ambient exposure off (built without the whisper feature)"
+        );
     }
 }
 
@@ -1161,11 +1251,14 @@ async fn auth(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string);
-    let lan_ok = bearer.as_deref() == Some(expected) || q.token.as_deref() == Some(expected);
+    let lan_ok = bearer.as_deref() == Some(expected)
+        || q.token.as_deref() == Some(expected);
     // A bearer that verifies as the pinned owner's Supabase JWT both grants
     // access and IS the identity (the desktop webview path).
-    let bearer_owner =
-        bearer.as_deref().filter(|b| state.trust.verify_owner(b).is_ok()).map(str::to_string);
+    let bearer_owner = bearer
+        .as_deref()
+        .filter(|b| state.trust.verify_owner(b).is_ok())
+        .map(str::to_string);
 
     if !lan_ok && bearer_owner.is_none() {
         return ApiError {
@@ -1188,8 +1281,12 @@ async fn auth(
             Err(why) => {
                 state.trust.log_rejection(&why);
                 let status = match why {
-                    auth_jwt::VerifyError::WrongAccount => AccountStatus::Mismatch,
-                    auth_jwt::VerifyError::Other(_) => AccountStatus::Unverified,
+                    auth_jwt::VerifyError::WrongAccount => {
+                        AccountStatus::Mismatch
+                    }
+                    auth_jwt::VerifyError::Other(_) => {
+                        AccountStatus::Unverified
+                    }
                 };
                 (String::new(), status)
             }
@@ -1224,7 +1321,10 @@ async fn post_auth_trust(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TrustBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let keys = state.trust.install(&body.jwks, &body.owner_sub).map_err(ApiError::bad_request)?;
+    let keys = state
+        .trust
+        .install(&body.jwks, &body.owner_sub)
+        .map_err(ApiError::bad_request)?;
     Ok(Json(serde_json::json!({ "ok": true, "keys": keys })))
 }
 
@@ -1310,34 +1410,57 @@ async fn list_episodes(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut episodes = Vec::new();
     for library in &library_sources::roots(&state.config.library_dir) {
-    // takeCount + captureId per deliverable path, scanned once from the stores.
-    let counts = episode_store::store_index(library);
-    let entries = match std::fs::read_dir(library) {
-        Ok(entries) => entries,
-        Err(e) if library == &state.config.library_dir => return Err(ApiError::internal(format!("library dir: {e}"))),
-        Err(_) => continue,
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        // Skip the daemon's own dot-dirs (`.capture` in-flight working dirs,
-        // `.episodes` take stores) — they hold no deliverable sidecars.
-        if name.starts_with('.') {
-            continue;
-        }
-        if let Some(stem) = name.strip_suffix(".sidecar.json") {
-            // Flat legacy episode: `<library>/<id>.sidecar.json`.
-            push_episode(&state, library, stem.to_string(), &counts, &mut episodes);
-        } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one level
-            // deep only — captures live exactly one folder under the root).
-            let Ok(inner) = std::fs::read_dir(entry.path()) else { continue };
-            for sub in inner.flatten() {
-                let sub_name = sub.file_name().to_string_lossy().to_string();
-                let Some(stem) = sub_name.strip_suffix(".sidecar.json") else { continue };
-                push_episode(&state, library, format!("{name}/{stem}"), &counts, &mut episodes);
+        // takeCount + captureId per deliverable path, scanned once from the
+        // stores.
+        let counts = episode_store::store_index(library);
+        let entries = match std::fs::read_dir(library) {
+            Ok(entries) => entries,
+            Err(e) if library == &state.config.library_dir => {
+                return Err(ApiError::internal(format!("library dir: {e}")))
+            }
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            // Skip the daemon's own dot-dirs (`.capture` in-flight working
+            // dirs, `.episodes` take stores) — they hold no deliverable
+            // sidecars.
+            if name.starts_with('.') {
+                continue;
+            }
+            if let Some(stem) = name.strip_suffix(".sidecar.json") {
+                // Flat legacy episode: `<library>/<id>.sidecar.json`.
+                push_episode(
+                    &state,
+                    library,
+                    stem.to_string(),
+                    &counts,
+                    &mut episodes,
+                );
+            } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one
+                // level deep only — captures live exactly one folder under the
+                // root).
+                let Ok(inner) = std::fs::read_dir(entry.path()) else {
+                    continue;
+                };
+                for sub in inner.flatten() {
+                    let sub_name =
+                        sub.file_name().to_string_lossy().to_string();
+                    let Some(stem) = sub_name.strip_suffix(".sidecar.json")
+                    else {
+                        continue;
+                    };
+                    push_episode(
+                        &state,
+                        library,
+                        format!("{name}/{stem}"),
+                        &counts,
+                        &mut episodes,
+                    );
+                }
             }
         }
-    }
     }
     episodes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Json(serde_json::json!({ "episodes": episodes })))
@@ -1353,10 +1476,19 @@ fn push_episode(
     stores: &std::collections::HashMap<String, episode_store::StoreMeta>,
     episodes: &mut Vec<EpisodeSummary>,
 ) {
-    if !valid_id(&id) || episodes.iter().any(|e| e.id == id) || state.read_library_root(&id) != library { return; }
+    if !valid_id(&id)
+        || episodes.iter().any(|e| e.id == id)
+        || state.read_library_root(&id) != library
+    {
+        return;
+    }
     let path = library.join(format!("{id}.sidecar.json"));
-    let Ok(raw) = std::fs::read_to_string(&path) else { return };
-    let Ok(sidecar) = serde_json::from_str::<Sidecar>(&raw) else { return };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(sidecar) = serde_json::from_str::<Sidecar>(&raw) else {
+        return;
+    };
     // No store entry → legacy/ingested single-file episode → one take, no id.
     let meta = stores.get(&id);
     let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
@@ -1365,8 +1497,12 @@ fn push_episode(
     // restored from cloud sync after its takes were deleted) falls back to
     // what `rebuild_deliverable` stamped into its sidecar, so it still groups
     // with its show after a display-name change.
-    let show = meta.and_then(|m| m.show.clone()).or_else(|| sidecar.show.clone());
-    let show_id = meta.and_then(|m| m.show_id.clone()).or_else(|| sidecar.show_id.clone());
+    let show = meta
+        .and_then(|m| m.show.clone())
+        .or_else(|| sidecar.show.clone());
+    let show_id = meta
+        .and_then(|m| m.show_id.clone())
+        .or_else(|| sidecar.show_id.clone());
     let created_at_ms = std::fs::metadata(&path)
         .and_then(|m| m.modified())
         .ok()
@@ -1414,19 +1550,26 @@ async fn post_episode_lang(
         return Err(ApiError::bad_request("invalid episode id"));
     }
     let lang = body.lang.trim().to_lowercase();
-    if lang.is_empty() || lang.len() > 8 || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if lang.is_empty()
+        || lang.len() > 8
+        || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         return Err(ApiError::bad_request("invalid lang"));
     }
 
     // Sidecar — via serde_json::Value to preserve fields this build ignores.
     let sidecar_path = state.sidecar_path(&id);
-    let raw = std::fs::read_to_string(&sidecar_path)
-        .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
-    let mut sidecar: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| ApiError::internal(format!("sidecar parse: {e}")))?;
+    let raw = std::fs::read_to_string(&sidecar_path).map_err(|_| {
+        ApiError::not_found(format!("episode '{id}' not found"))
+    })?;
+    let mut sidecar: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| ApiError::internal(format!("sidecar parse: {e}")))?;
     sidecar["lang"] = serde_json::Value::String(lang.clone());
-    std::fs::write(&sidecar_path, serde_json::to_string_pretty(&sidecar).unwrap())
-        .map_err(|e| ApiError::internal(format!("sidecar write: {e}")))?;
+    std::fs::write(
+        &sidecar_path,
+        serde_json::to_string_pretty(&sidecar).unwrap(),
+    )
+    .map_err(|e| ApiError::internal(format!("sidecar write: {e}")))?;
 
     // The capture metadata (if this episode came from a capture): match on
     // libraryId so future take-rebuilds regenerate the sidecar WITH the lang.
@@ -1434,11 +1577,20 @@ async fn post_episode_lang(
     if let Ok(entries) = std::fs::read_dir(&captures_dir) {
         for entry in entries.flatten() {
             let meta_path = entry.path().join("episode.json");
-            let Ok(meta_raw) = std::fs::read_to_string(&meta_path) else { continue };
-            let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&meta_raw) else { continue };
+            let Ok(meta_raw) = std::fs::read_to_string(&meta_path) else {
+                continue;
+            };
+            let Ok(mut meta) =
+                serde_json::from_str::<serde_json::Value>(&meta_raw)
+            else {
+                continue;
+            };
             if meta["libraryId"].as_str() == Some(id.as_str()) {
                 meta["lang"] = serde_json::Value::String(lang.clone());
-                let _ = std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap());
+                let _ = std::fs::write(
+                    &meta_path,
+                    serde_json::to_string_pretty(&meta).unwrap(),
+                );
             }
         }
     }
@@ -1491,14 +1643,32 @@ async fn get_subtitles(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    if !valid_id(&id) { return Err(ApiError::bad_request("invalid episode id")); }
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
     let root = library_sources::root_for(&state.config.library_dir, &id);
     let store = episode_store::EpisodeStore::find_by_library_id(&root, &id)
-        .map_err(|_| ApiError::not_found("Full subtitles are unavailable for this recording"))?
-        .ok_or_else(|| ApiError::not_found("Full subtitles are unavailable for this recording"))?;
-    let bytes = std::fs::read(store.subtitles_path())
-        .map_err(|_| ApiError::not_found(format!("subtitles for '{id}' not found")))?;
-    Ok(([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
+        .map_err(|_| {
+            ApiError::not_found(
+                "Full subtitles are unavailable for this recording",
+            )
+        })?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "Full subtitles are unavailable for this recording",
+            )
+        })?;
+    let bytes = std::fs::read(store.subtitles_path()).map_err(|_| {
+        ApiError::not_found(format!("subtitles for '{id}' not found"))
+    })?;
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; charset=utf-8",
+        )],
+        bytes,
+    )
+        .into_response())
 }
 
 /// `GET /v2/episodes/{id}/sidecar` — the sidecar file's raw bytes, byte-exact
@@ -1511,9 +1681,14 @@ async fn get_sidecar_raw(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let bytes = std::fs::read(state.read_sidecar_path(&id))
-        .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
-    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], bytes).into_response())
+    let bytes = std::fs::read(state.read_sidecar_path(&id)).map_err(|_| {
+        ApiError::not_found(format!("episode '{id}' not found"))
+    })?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(Serialize)]
@@ -1555,19 +1730,26 @@ async fn get_sync_manifest(
     Path(id): Path<String>,
 ) -> Result<Json<SyncManifest>, ApiError> {
     let sidecar = state.load_sidecar(&id)?; // includes the valid_id guard
-    let store = episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, &id)?;
-    let (capture_id, subtitles_format, last_take_at_ms, subtitles_path) = match &store {
-        Some(s) => (
-            Some(s.capture_id().to_string()),
-            Some(s.subtitles_format().to_string()),
-            s.last_take_at_ms()?,
-            Some(s.subtitles_path()),
-        ),
-        None => (None, None, None, None),
-    };
+    let store = episode_store::EpisodeStore::find_by_library_id(
+        &state.config.library_dir,
+        &id,
+    )?;
+    let (capture_id, subtitles_format, last_take_at_ms, subtitles_path) =
+        match &store {
+            Some(s) => (
+                Some(s.capture_id().to_string()),
+                Some(s.subtitles_format().to_string()),
+                s.last_take_at_ms()?,
+                Some(s.subtitles_path()),
+            ),
+            None => (None, None, None, None),
+        };
     let capturing = capture_id
         .as_deref()
-        .map(|cid| capture::CaptureManager::global(&state.config.library_dir).is_active(cid))
+        .map(|cid| {
+            capture::CaptureManager::global(&state.config.library_dir)
+                .is_active(cid)
+        })
         .unwrap_or(false);
 
     let mut candidates: Vec<(&'static str, PathBuf)> = vec![
@@ -1578,17 +1760,21 @@ async fn get_sync_manifest(
     if let Some(path) = subtitles_path {
         candidates.push(("subtitles", path));
     }
-    let files = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<SyncFileEntry>> {
-        let mut files = Vec::new();
-        for (kind, path) in candidates {
-            match md5_file(&path) {
-                Ok((size, md5)) => files.push(SyncFileEntry { kind, size, md5 }),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+    let files = tokio::task::spawn_blocking(
+        move || -> std::io::Result<Vec<SyncFileEntry>> {
+            let mut files = Vec::new();
+            for (kind, path) in candidates {
+                match md5_file(&path) {
+                    Ok((size, md5)) => {
+                        files.push(SyncFileEntry { kind, size, md5 })
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
             }
-        }
-        Ok(files)
-    })
+            Ok(files)
+        },
+    )
     .await
     .map_err(|e| ApiError::internal(format!("manifest task: {e}")))?
     .map_err(|e| ApiError::internal(format!("manifest hash: {e}")))?;
@@ -1611,7 +1797,11 @@ fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = md5::Md5::new();
     let size = std::io::copy(&mut file, &mut hasher)?;
-    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     Ok((size, hex))
 }
 
@@ -1724,12 +1914,13 @@ async fn post_restore(
     let audio = b64
         .decode(body.audio_base64.as_bytes())
         .map_err(|_| ApiError::bad_request("audio is not valid base64"))?;
-    let recap = match body.recap_base64.as_deref() {
-        Some(r) => {
-            Some(b64.decode(r.as_bytes()).map_err(|_| ApiError::bad_request("recap is not valid base64"))?)
-        }
-        None => None,
-    };
+    let recap =
+        match body.recap_base64.as_deref() {
+            Some(r) => Some(b64.decode(r.as_bytes()).map_err(|_| {
+                ApiError::bad_request("recap is not valid base64")
+            })?),
+            None => None,
+        };
 
     let audio_path = state.audio_path(&id);
     let sidecar_path = state.sidecar_path(&id);
@@ -1764,7 +1955,8 @@ struct TakeImportBody {
     audio_base64: String,
     /// The remote audio file's MD5 — the idempotency key for re-imports.
     source_md5: String,
-    /// Wall-clock time of the remote copy (take ordering display); now if absent.
+    /// Wall-clock time of the remote copy (take ordering display); now if
+    /// absent.
     created_at_ms: Option<i64>,
 }
 
@@ -1789,14 +1981,22 @@ async fn post_take_import(
         return Err(ApiError::bad_request("invalid episode id"));
     }
     let library = state.config.library_dir.clone();
-    let Some(store) = episode_store::EpisodeStore::find_by_library_id(&library, &id)? else {
-        return Err(ApiError::not_found(format!("no take store for episode '{id}'")));
+    let Some(store) =
+        episode_store::EpisodeStore::find_by_library_id(&library, &id)?
+    else {
+        return Err(ApiError::not_found(format!(
+            "no take store for episode '{id}'"
+        )));
     };
     if capture::CaptureManager::global(&library).is_active(store.capture_id()) {
-        return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+        return Err(ApiError::conflict(format!(
+            "capture in progress for '{id}'"
+        )));
     }
     if store.has_import(&body.source_md5)? {
-        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+        return Ok(Json(
+            serde_json::json!({ "ok": true, "alreadyImported": true }),
+        ));
     }
     let sidecar = serde_json::from_str::<Sidecar>(&body.sidecar_json)
         .map_err(|e| ApiError::bad_request(format!("invalid sidecar: {e}")))?;
@@ -1804,7 +2004,8 @@ async fn post_take_import(
     let audio = base64::engine::general_purpose::STANDARD
         .decode(body.audio_base64.as_bytes())
         .map_err(|_| ApiError::bad_request("audio is not valid base64"))?;
-    let created_at_ms = body.created_at_ms.unwrap_or_else(episode_store::now_ms);
+    let created_at_ms =
+        body.created_at_ms.unwrap_or_else(episode_store::now_ms);
     let source_md5 = body.source_md5.clone();
 
     let lock_key = store.capture_id().to_string();
@@ -1848,7 +2049,9 @@ async fn post_take_import(
     .map_err(ApiError::from)?;
 
     let Some((take_id, covered)) = imported else {
-        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+        return Ok(Json(
+            serde_json::json!({ "ok": true, "alreadyImported": true }),
+        ));
     };
     let covered_ms: i64 = covered.iter().map(|(a, b)| b - a).sum();
     Ok(Json(serde_json::json!({
@@ -1886,9 +2089,12 @@ async fn post_heard(
         .lines
         .iter()
         .find(|l| l.index == body.line_id)
-        .ok_or_else(|| ApiError::not_found(format!("line {} not in episode", body.line_id)))?;
+        .ok_or_else(|| {
+            ApiError::not_found(format!("line {} not in episode", body.line_id))
+        })?;
 
-    let source = Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
+    let source =
+        Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
     for token in analyzer.reportable_lemmas(&line.text) {
@@ -1926,7 +2132,11 @@ impl GlossedEntry {
     fn parts(&self) -> (String, Option<String>, Option<i64>) {
         match self {
             GlossedEntry::Word(w) => (w.to_lowercase(), None, None),
-            GlossedEntry::Labeled { word, gloss, dwell_ms } => {
+            GlossedEntry::Labeled {
+                word,
+                gloss,
+                dwell_ms,
+            } => {
                 let label = gloss.trim();
                 (
                     word.to_lowercase(),
@@ -1998,7 +2208,11 @@ async fn post_watched(
     // for audio-less captures they're the ONLY steady signal — so an open
     // session for this episode is alive, not an orphan. Source shape:
     // `watch:<episodeId>:<lineStartMs>`.
-    if let Some(rest) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
+    if let Some(rest) = body
+        .source
+        .as_deref()
+        .and_then(|s| s.strip_prefix("watch:"))
+    {
         if let Some(episode_id) = rest.rsplit_once(':').map(|(id, _)| id) {
             capture::CaptureManager::global(&state.config.library_dir)
                 .touch(&capture::safe(episode_id));
@@ -2019,7 +2233,10 @@ async fn post_watched(
             (word, label)
         })
         .collect();
-    let hover_words: std::collections::HashMap<String, (Option<String>, Option<i64>)> = body
+    let hover_words: std::collections::HashMap<
+        String,
+        (Option<String>, Option<i64>),
+    > = body
         .hover_glossed_words
         .iter()
         .map(|e| {
@@ -2033,7 +2250,8 @@ async fn post_watched(
     let mut glossed_n = 0u64;
     let mut hover_n = 0u64;
     for token in analyzer.reportable_lemmas(&body.text) {
-        let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
+        let mut e =
+            TokenEncounter::new(&lang, &token.surface, body.source.clone());
         e.reading = token.reading;
         e.pos = Some(token.pos);
         let key = token.surface.to_lowercase();
@@ -2056,14 +2274,18 @@ async fn post_watched(
         // permanently: the log is append-only, so a bad instant cannot be
         // edited out later. Falling back to the daemon's own clock loses a
         // little precision and keeps the row usable.
-        if let Some(at) = body.occurred_at_ms.filter(|at| savi_core::review::plausible_instant(*at))
+        if let Some(at) = body
+            .occurred_at_ms
+            .filter(|at| savi_core::review::plausible_instant(*at))
         {
             e.occurred_at_ms = at;
         }
         store.insert_encounter(&e)?;
         n += 1;
     }
-    Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n })))
+    Ok(Json(
+        serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -2107,7 +2329,8 @@ async fn post_events_session(
     if body.id.trim().is_empty() {
         return Err(ApiError::bad_request("id must not be blank"));
     }
-    let Some(kind) = savi_core::engagement::ActivityKind::parse(&body.kind) else {
+    let Some(kind) = savi_core::engagement::ActivityKind::parse(&body.kind)
+    else {
         return Err(ApiError::bad_request("unknown activity kind"));
     };
 
@@ -2122,7 +2345,10 @@ async fn post_events_session(
         tz_offset_min: body.tz_offset_min,
         speaking_ms: body.speaking_ms,
         spoken_token_count: body.spoken_token_count,
-        gloss_mode: body.gloss_mode.as_deref().and_then(savi_core::engagement::GlossMode::parse),
+        gloss_mode: body
+            .gloss_mode
+            .as_deref()
+            .and_then(savi_core::engagement::GlossMode::parse),
         created_at_ms: savi_core::event::now_ms(),
     };
 
@@ -2130,21 +2356,30 @@ async fn post_events_session(
     // already in the client's hands and a 4xx would just have it retried
     // forever. A row with nothing creditable left is accepted and dropped.
     if !session.sanitize(savi_core::event::now_ms()) {
-        return Ok(Json(serde_json::json!({ "ok": true, "stored": false, "engagedMs": 0 })));
+        return Ok(Json(
+            serde_json::json!({ "ok": true, "stored": false, "engagedMs": 0 }),
+        ));
     }
 
     // Capture heartbeat, same as `watched`. This matters most in exactly the
     // case watched-lines can't cover: a long pause spent studying one line
     // emits no new lines at all, so without this the orphan sweep could
     // auto-finish a capture the user is actively working through.
-    if let Some(episode_id) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
-        capture::CaptureManager::global(&state.config.library_dir).touch(&capture::safe(episode_id));
+    if let Some(episode_id) = body
+        .source
+        .as_deref()
+        .and_then(|s| s.strip_prefix("watch:"))
+    {
+        capture::CaptureManager::global(&state.config.library_dir)
+            .touch(&capture::safe(episode_id));
     }
 
     let engaged_ms = session.engaged_ms;
     let store = state.store.lock().unwrap();
     store.insert_session(&session)?;
-    Ok(Json(serde_json::json!({ "ok": true, "stored": true, "engagedMs": engaged_ms })))
+    Ok(Json(
+        serde_json::json!({ "ok": true, "stored": true, "engagedMs": engaged_ms }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -2175,14 +2410,21 @@ async fn post_flag(
         .lines
         .iter()
         .find(|l| l.index == body.line_id)
-        .ok_or_else(|| ApiError::not_found(format!("line {} not in episode", body.line_id)))?;
+        .ok_or_else(|| {
+            ApiError::not_found(format!("line {} not in episode", body.line_id))
+        })?;
 
-    let source = Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
+    let source =
+        Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
     let store = state.store.lock().unwrap();
     // One Level-2 pass over the user's history gives every lemma's prior
     // bucket, so the Known shield is applied without a per-token DB round-trip.
     let prior = savi_core::vocab::buckets(&*store, &lang, |e| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        analyzer
+            .reportable_lemmas(&e.surface)
+            .into_iter()
+            .next()
+            .map(|t| t.lemma)
     })?;
     let mut flagged = Vec::new();
     for token in analyzer.reportable_lemmas(&line.text) {
@@ -2190,8 +2432,16 @@ async fn post_flag(
         if bucket == Some(Bucket::Known) {
             continue;
         }
-        store.insert_action(&LearningAction::flagged(&lang, &token.lemma, source.clone()))?;
-        flagged.push(FlaggedLemma { lemma: token.lemma, reading: token.reading, bucket });
+        store.insert_action(&LearningAction::flagged(
+            &lang,
+            &token.lemma,
+            source.clone(),
+        ))?;
+        flagged.push(FlaggedLemma {
+            lemma: token.lemma,
+            reading: token.reading,
+            bucket,
+        });
     }
     Ok(Json(serde_json::json!({ "flagged": flagged })))
 }
@@ -2208,7 +2458,10 @@ async fn post_mark_known(
     Json(body): Json<MarkKnownBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let store = state.store.lock().unwrap();
-    store.insert_action(&LearningAction::marked_known(&body.lang, &body.lemma))?;
+    store.insert_action(&LearningAction::marked_known(
+        &body.lang,
+        &body.lemma,
+    ))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -2231,8 +2484,8 @@ struct OutboxAck {
 /// Outbox drain (push-only sync). The client (the desktop shell) reads pending
 /// events here and pushes them to the cloud under the user's token, then acks
 /// the ids the cloud accepted. The daemon itself never talks to the cloud and
-/// holds no credential — the cloud is the sole source of truth + Level-2 engine,
-/// so the word report is read from the cloud, not here.
+/// holds no credential — the cloud is the sole source of truth + Level-2
+/// engine, so the word report is read from the cloud, not here.
 async fn get_outbox(
     State(state): State<Arc<AppState>>,
     Query(q): Query<OutboxQuery>,
@@ -2245,7 +2498,12 @@ async fn get_outbox(
     // No review stream here — reviews originate in the UI and go straight to
     // the cloud (see docs/review-algorithm.md), unlike engaged time, which the
     // extension writes through the daemon.
-    Ok(Json(savi_core::sync::EventBatch { encounters, actions, sessions, ..Default::default() }))
+    Ok(Json(savi_core::sync::EventBatch {
+        encounters,
+        actions,
+        sessions,
+        ..Default::default()
+    }))
 }
 
 /// Mark outbox rows the cloud has accepted as synced. Idempotent.
@@ -2271,8 +2529,9 @@ async fn get_dict(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let base = normalize_lang(&lang);
     let (entries, kanji) = if base == "ja" {
-        // Lead with a grammar note for function words (particles/auxiliaries) so
-        // the grammatical role outranks any homonym; the real entries follow.
+        // Lead with a grammar note for function words (particles/auxiliaries)
+        // so the grammatical role outranks any homonym; the real entries
+        // follow.
         let mut entries = crate::dict::lookup(&term);
         if let Some(g) = crate::dict::grammar_entry(&term) {
             entries.insert(0, g);
@@ -2281,7 +2540,9 @@ async fn get_dict(
     } else {
         (Vec::new(), Vec::new())
     };
-    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji })))
+    Ok(Json(
+        serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji }),
+    ))
 }
 
 #[derive(Serialize)]
@@ -2294,14 +2555,17 @@ struct KanjiFullView {
 
 /// Full per-kanji breakdown for one word — KANJIDIC readings/meanings, RTK
 /// keyword + components + mnemonic stories, plus example compound words. The
-/// example scan is heavier than a hover dict lookup, so this is its own endpoint
-/// (the tap panel calls it; the hover popup keeps the lean dict kanji).
+/// example scan is heavier than a hover dict lookup, so this is its own
+/// endpoint (the tap panel calls it; the hover popup keeps the lean dict
+/// kanji).
 async fn get_kanji(
     Path((lang, term)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let base = normalize_lang(&lang);
     if base != "ja" {
-        return Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": [] })));
+        return Ok(Json(
+            serde_json::json!({ "lang": base, "term": term, "kanji": [] }),
+        ));
     }
     let term_for_task = term.clone();
     let kanji = tokio::task::spawn_blocking(move || {
@@ -2320,7 +2584,9 @@ async fn get_kanji(
     })
     .await
     .map_err(|e| ApiError::internal(format!("kanji task: {e}")))?;
-    Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": kanji })))
+    Ok(Json(
+        serde_json::json!({ "lang": base, "term": term, "kanji": kanji }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -2352,7 +2618,9 @@ async fn post_tokenize(
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
-    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens, "rawTokens": raw_tokens })))
+    Ok(Json(
+        serde_json::json!({ "lang": lang, "tokens": tokens, "rawTokens": raw_tokens }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -2385,19 +2653,31 @@ async fn post_segment(
     let library_dir = state.config.library_dir.clone();
     let cloud_url = state.config.cloud_url.clone();
     let lang_for_task = lang.clone(); // moved into the blocking task; `lang` stays for the response
-    let SegmentBody { text, prev_lines, next_lines, episode_id, .. } = body;
+    let SegmentBody {
+        text,
+        prev_lines,
+        next_lines,
+        episode_id,
+        ..
+    } = body;
 
     let (ai, tokens) = tokio::task::spawn_blocking(move || {
         // Relay the caller's JWT to the cloud AI proxy (SV-16). Empty jwt (a
         // LAN-token caller) → the cloud call is skipped, falling back below.
-        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
+        let cloud = enrichment::Cloud {
+            base_url: &cloud_url,
+            jwt: &jwt,
+        };
         let seg_cache = library_dir.join(".segment");
         let enrich_cache = library_dir.join(".enrichment");
-        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        // Reuse the episode gist (same .enrichment cache as mining) for scene
+        // context.
         let gist = episode_id
             .as_deref()
             .and_then(|id| episode_transcript(&library_dir, id))
-            .and_then(|lines| enrichment::episode_gist(&cloud, &enrich_cache, &lines));
+            .and_then(|lines| {
+                enrichment::episode_gist(&cloud, &enrich_cache, &lines)
+            });
         match enrichment::segment_line(
             &cloud,
             &seg_cache,
@@ -2408,10 +2688,14 @@ async fn post_segment(
             gist.as_deref(),
             analyzer.as_ref(),
         ) {
-            Some(chunks) => (true, serde_json::to_value(chunks).unwrap_or_default()),
+            Some(chunks) => {
+                (true, serde_json::to_value(chunks).unwrap_or_default())
+            }
             None => {
-                let toks =
-                    crate::dict::merge_compounds(&lang_for_task, annotate_line(analyzer.as_ref(), &text));
+                let toks = crate::dict::merge_compounds(
+                    &lang_for_task,
+                    annotate_line(analyzer.as_ref(), &text),
+                );
                 (false, serde_json::to_value(toks).unwrap_or_default())
             }
         }
@@ -2458,17 +2742,30 @@ async fn post_explain(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let library_dir = state.config.library_dir.clone();
     let cloud_url = state.config.cloud_url.clone();
-    let ExplainBody { term, reading, text, prev_lines, next_lines, episode_id } = body;
+    let ExplainBody {
+        term,
+        reading,
+        text,
+        prev_lines,
+        next_lines,
+        episode_id,
+    } = body;
 
     let explanation = tokio::task::spawn_blocking(move || {
-        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
+        let cloud = enrichment::Cloud {
+            base_url: &cloud_url,
+            jwt: &jwt,
+        };
         let explain_cache = library_dir.join(".explain");
         let enrich_cache = library_dir.join(".enrichment");
-        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        // Reuse the episode gist (same .enrichment cache as mining) for scene
+        // context.
         let gist = episode_id
             .as_deref()
             .and_then(|id| episode_transcript(&library_dir, id))
-            .and_then(|lines| enrichment::episode_gist(&cloud, &enrich_cache, &lines));
+            .and_then(|lines| {
+                enrichment::episode_gist(&cloud, &enrich_cache, &lines)
+            });
         enrichment::explain_word(
             &cloud,
             &explain_cache,
@@ -2505,8 +2802,11 @@ async fn get_synthesis(
     let sidecar = state.load_sidecar(&id)?;
     let lang = state.episode_lang(&sidecar);
     let analyzer = state.analyzer(&lang)?;
-    let lines: Vec<(u32, String)> =
-        sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
+    let lines: Vec<(u32, String)> = sidecar
+        .lines
+        .iter()
+        .map(|l| (l.index as u32, l.text.clone()))
+        .collect();
     let store = state.store.lock().unwrap();
     let report = synthesize(&*store, analyzer.as_ref(), &id, &lines)?;
     Ok(Json(report))
@@ -2547,37 +2847,56 @@ async fn get_annotated(
     let sidecar = state.load_sidecar(&id)?;
     let lang = state.episode_lang(&sidecar);
     let analyzer = state.analyzer(&lang)?;
-    let lines: Vec<(usize, String)> =
-        sidecar.lines.iter().map(|l| (l.index, l.text.clone())).collect();
+    let lines: Vec<(usize, String)> = sidecar
+        .lines
+        .iter()
+        .map(|l| (l.index, l.text.clone()))
+        .collect();
     let state2 = state.clone();
     let lang2 = lang.clone();
 
     let annotated = tokio::task::spawn_blocking(move || {
         // Tokenize all lines first (no store lock during lindera work), then
         // take the lock once for every bucket lookup.
-        let tokenized: Vec<(usize, Vec<(AnnotatedToken, Vec<AnnotatedToken>)>)> = lines
+        let tokenized: Vec<(
+            usize,
+            Vec<(AnnotatedToken, Vec<AnnotatedToken>)>,
+        )> = lines
             .into_iter()
             .map(|(idx, text)| {
                 let raw = annotate_line(analyzer.as_ref(), &text);
                 let merged = crate::dict::merge_compounds(&lang2, raw.clone());
                 let mut raw = raw.into_iter().peekable();
-                let tokens = merged.into_iter().map(|token| {
-                    let mut parts = Vec::new(); let mut bytes = 0;
-                    while bytes < token.text.len() {
-                        let Some(part) = raw.next() else { break; };
-                        bytes += part.text.len(); parts.push(part);
-                    }
-                    if parts.len() <= 1 { parts.clear(); }
-                    (token,parts)
-                }).collect();
-                (idx,tokens)
+                let tokens = merged
+                    .into_iter()
+                    .map(|token| {
+                        let mut parts = Vec::new();
+                        let mut bytes = 0;
+                        while bytes < token.text.len() {
+                            let Some(part) = raw.next() else {
+                                break;
+                            };
+                            bytes += part.text.len();
+                            parts.push(part);
+                        }
+                        if parts.len() <= 1 {
+                            parts.clear();
+                        }
+                        (token, parts)
+                    })
+                    .collect();
+                (idx, tokens)
             })
             .collect();
         let store = state2.store.lock().unwrap();
         // One Level-2 pass resolves every lemma's bucket up front; the
         // per-token lookups below are then a plain HashMap read.
         let prior = savi_core::vocab::buckets(&*store, &lang2, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+            analyzer
+                .reportable_lemmas(&e.surface)
+                .into_iter()
+                .next()
+                .map(|t| t.lemma)
         })
         .unwrap_or_default();
         drop(store);
@@ -2586,9 +2905,18 @@ async fn get_annotated(
             .map(|(index, toks)| {
                 let tokens = toks
                     .into_iter()
-                    .map(|(t,parts)| {
-                        let bucket = t.lemma.as_ref().and_then(|l| prior.get(l).copied());
-                        AnnotatedTokenView { parts, text: t.text, reading: t.reading, lemma: t.lemma, bucket }
+                    .map(|(t, parts)| {
+                        let bucket = t
+                            .lemma
+                            .as_ref()
+                            .and_then(|l| prior.get(l).copied());
+                        AnnotatedTokenView {
+                            parts,
+                            text: t.text,
+                            reading: t.reading,
+                            lemma: t.lemma,
+                            bucket,
+                        }
                     })
                     .collect();
                 AnnotatedLine { index, tokens }
@@ -2598,7 +2926,9 @@ async fn get_annotated(
     .await
     .map_err(|e| ApiError::internal(format!("annotate task: {e}")))?;
 
-    Ok(Json(serde_json::json!({ "lang": lang, "lines": annotated })))
+    Ok(Json(
+        serde_json::json!({ "lang": lang, "lines": annotated }),
+    ))
 }
 
 // ── Recap reel ───────────────────────────────────────────────────────────
@@ -2642,7 +2972,10 @@ fn select_recap_words(
         .take(limit)
         .filter_map(|e| {
             let line_index = *e.line_indexes.first()? as usize;
-            Some(recap::RecapWord { lemma: e.lemma.clone(), line_index })
+            Some(recap::RecapWord {
+                lemma: e.lemma.clone(),
+                line_index,
+            })
         })
         .collect()
 }
@@ -2664,14 +2997,21 @@ async fn post_recap(
     }
     let repeat = body.repeat.unwrap_or(recap::DEFAULT_REPEAT);
 
-    let lines: Vec<(u32, String)> =
-        sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
+    let lines: Vec<(u32, String)> = sidecar
+        .lines
+        .iter()
+        .map(|l| (l.index as u32, l.text.clone()))
+        .collect();
     // Scoped: the store lock must not be held across the build await.
     let words = {
         let store = state.store.lock().unwrap();
         let synthesis = synthesize(&*store, analyzer.as_ref(), &id, &lines)?;
         let report = savi_core::vocab::report(&*store, &lang, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+            analyzer
+                .reportable_lemmas(&e.surface)
+                .into_iter()
+                .next()
+                .map(|t| t.lemma)
         })?;
         select_recap_words(&synthesis, &report, limit)
     };
@@ -2684,7 +3024,13 @@ async fn post_recap(
     let library = state.config.library_dir.clone();
     let episode_id = id.clone();
     let output = tokio::task::spawn_blocking(move || {
-        recap::recap_for_episode(&library, &episode_id, &sidecar, &words, repeat)
+        recap::recap_for_episode(
+            &library,
+            &episode_id,
+            &sidecar,
+            &words,
+            repeat,
+        )
     })
     .await
     .map_err(|e| ApiError::internal(format!("recap task: {e}")))?
@@ -2709,7 +3055,9 @@ async fn get_recap_audio(
     }
     let path = state.read_library_root(&id).join(format!("{id}.recap.m4a"));
     if !path.exists() {
-        return Err(ApiError::not_found(format!("recap audio for '{id}' not found")));
+        return Err(ApiError::not_found(format!(
+            "recap audio for '{id}' not found"
+        )));
     }
     let res = ServeFile::new_with_mime(path, &m4a_mime())
         .oneshot(req)
@@ -2741,7 +3089,13 @@ async fn post_ingest(
     let output = tokio::task::spawn_blocking(move || {
         // Manual ingest: the supplied audio covers the whole subtitle track,
         // so keep every line (no covered-range filtering).
-        condense::condense(&body.subtitle_path, &body.audio_path, &library, &id, None)
+        condense::condense(
+            &body.subtitle_path,
+            &body.audio_path,
+            &library,
+            &id,
+            None,
+        )
     })
     .await
     .map_err(|e| ApiError::internal(format!("ingest task: {e}")))?
@@ -2780,7 +3134,9 @@ impl From<youtube::YoutubeError> for ApiError {
             | YE::AutoNotAllowed { .. }
             | YE::TranslatedRefused { .. } => ApiError::bad_request(message),
             // Our environment is wrong, not the request.
-            YE::YtDlpNotFound | YE::Spawn(_) | YE::Io { .. } => ApiError::internal(message),
+            YE::YtDlpNotFound | YE::Spawn(_) | YE::Io { .. } => {
+                ApiError::internal(message)
+            }
             // YouTube (via yt-dlp) failed or answered with something unusable.
             YE::YtDlp { .. } | YE::Metadata(_) | YE::MissingOutput { .. } => {
                 ApiError::upstream(message)
@@ -2819,11 +3175,17 @@ async fn post_ingest_youtube(
     Json(body): Json<YoutubeIngestBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let video_id = youtube::extract_video_id(&body.url)?;
-    let episode_id = body.episode_id.unwrap_or_else(|| youtube::default_episode_id(&video_id));
+    let episode_id = body
+        .episode_id
+        .unwrap_or_else(|| youtube::default_episode_id(&video_id));
     if !valid_id(&episode_id) {
-        return Err(ApiError::bad_request(format!("invalid episode id {episode_id:?}")));
+        return Err(ApiError::bad_request(format!(
+            "invalid episode id {episode_id:?}"
+        )));
     }
-    let lang = normalize_lang(body.lang.as_deref().unwrap_or(&state.config.default_lang));
+    let lang = normalize_lang(
+        body.lang.as_deref().unwrap_or(&state.config.default_lang),
+    );
 
     // Downloads land under a dot-prefixed working dir, which `valid_id`
     // rejects — so a scratch dir can never be mistaken for an episode.
@@ -2838,17 +3200,26 @@ async fn post_ingest_youtube(
         .join(format!("{video_id}-{}", uuid::Uuid::new_v4()));
     let library = state.config.library_dir.clone();
     let allow_auto = body.allow_auto_captions;
-    let (work, id, want_lang) = (work_dir.clone(), episode_id.clone(), lang.clone());
+    let (work, id, want_lang) =
+        (work_dir.clone(), episode_id.clone(), lang.clone());
 
     let fetched = tokio::task::spawn_blocking(move || {
         let fetched = youtube::fetch(&video_id, &want_lang, allow_auto, &work)?;
         // Auto-captions are rolling windows; collapse before condensing or
         // duplicated text inflates every per-lemma exposure count.
-        let (subtitles, collapsed_away) =
-            youtube::normalize_subtitles(&fetched.subtitle_path, fetched.track.trust)?;
+        let (subtitles, collapsed_away) = youtube::normalize_subtitles(
+            &fetched.subtitle_path,
+            fetched.track.trust,
+        )?;
         // yt-dlp audio covers the whole track, so no covered-range filtering.
-        let condensed = condense::condense(&subtitles, &fetched.audio_path, &library, &id, None)
-            .map_err(|e| ApiError::bad_request(format!("condense: {e}")))?;
+        let condensed = condense::condense(
+            &subtitles,
+            &fetched.audio_path,
+            &library,
+            &id,
+            None,
+        )
+        .map_err(|e| ApiError::bad_request(format!("condense: {e}")))?;
         Ok::<_, ApiError>((fetched, condensed, collapsed_away))
     })
     .await
@@ -2875,7 +3246,10 @@ async fn post_ingest_youtube(
 
     // Patch what condense couldn't know (it only ever saw two files).
     let mut sidecar = state.load_sidecar(&episode_id)?;
-    sidecar.title = body.title.or(fetched.meta.title.clone()).or(Some(episode_id.clone()));
+    sidecar.title = body
+        .title
+        .or(fetched.meta.title.clone())
+        .or(Some(episode_id.clone()));
     sidecar.lang = Some(lang.clone());
     sidecar.source = Some(youtube::canonical_url(&fetched.meta.id));
     sidecar.caption_trust = Some(fetched.track.trust.as_str().to_string());
@@ -2909,19 +3283,23 @@ impl From<capture::CaptureError> for ApiError {
     fn from(e: capture::CaptureError) -> Self {
         use capture::CaptureError as CE;
         match e {
-            CE::UnknownSession => ApiError::not_found("unknown capture session"),
+            CE::UnknownSession => {
+                ApiError::not_found("unknown capture session")
+            }
             CE::NoSubtitles | CE::NoSegments | CE::RateOutOfRange(_) => {
                 ApiError::bad_request(e.to_string())
             }
             CE::UnknownTake(_) => ApiError::not_found(e.to_string()),
             CE::NoEnabledTakes => ApiError::bad_request(e.to_string()),
-            // Reaching the generic converter with this means a caller other than
-            // post_capture_finish (which handles it as a transcript-only fallback
-            // plus a warning) hit it — a lost recording is our failure, not the
-            // request's.
-            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) | CE::AllSegmentsLost { .. } => {
-                ApiError::internal(e.to_string())
-            }
+            // Reaching the generic converter with this means a caller other
+            // than post_capture_finish (which handles it as a transcript-only
+            // fallback plus a warning) hit it — a lost recording is our
+            // failure, not the request's.
+            CE::Io(_)
+            | CE::Ffmpeg { .. }
+            | CE::Condense(_)
+            | CE::Manifest(_)
+            | CE::AllSegmentsLost { .. } => ApiError::internal(e.to_string()),
         }
     }
 }
@@ -2948,16 +3326,25 @@ struct CaptureStartBody {
 
 /// The `audio` object in capture-start (and `audio` string in playback-state)
 /// responses, so the extension can surface "recording (no audio)" states.
-fn audio_status_json(state: &str, reason: Option<String>, source_app: Option<String>) -> serde_json::Value {
+fn audio_status_json(
+    state: &str,
+    reason: Option<String>,
+    source_app: Option<String>,
+) -> serde_json::Value {
     serde_json::json!({ "state": state, "reason": reason, "sourceApp": source_app })
 }
 
 /// The engine's close callback: record final wav sizes into the session
 /// manifest. Best-effort — the session may already have finished.
-fn segment_close_reporter(library_dir: &std::path::Path, capture_id: String) -> capture_audio::SegmentClosed {
+fn segment_close_reporter(
+    library_dir: &std::path::Path,
+    capture_id: String,
+) -> capture_audio::SegmentClosed {
     let manager = capture::CaptureManager::global(library_dir);
     Arc::new(move |segment_id: &str, bytes: u64| {
-        if let Err(e) = manager.finish_local_segment(&capture_id, segment_id, bytes) {
+        if let Err(e) =
+            manager.finish_local_segment(&capture_id, segment_id, bytes)
+        {
             eprintln!("savi: segment size record failed for {capture_id}/{segment_id}: {e}");
         }
     })
@@ -2982,7 +3369,9 @@ fn segment_close_reporter(library_dir: &std::path::Path, capture_id: String) -> 
 /// earlier, unrecoverable without closing the tab.
 ///
 /// Read-only, cheap (a lock and a clone), and safe to poll.
-async fn get_capture_state(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+async fn get_capture_state(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     let active: Vec<serde_json::Value> = manager
         .active_sessions()
@@ -3020,23 +3409,33 @@ async fn post_capture_start(
         Some(false) => audio_status_json("disabled", None, None),
         Some(true) => {
             let source = (state.tap_factory)(body.browser.as_deref());
-            let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
+            let reporter = segment_close_reporter(
+                &state.config.library_dir,
+                capture_id.clone(),
+            );
             // Takes the tap from whatever held it: this call is a person
             // opening something to watch, and it must outrank a keepalive from
             // a tab they have forgotten about. Without that, a stale session —
             // typically one restored from disk after a daemon restart, whose
             // extension is still sending ops — holds the tap and the episode
             // actually being watched is refused outright.
-            match state.audio_engine.start_taking_over(&capture_id, source, reporter) {
+            match state.audio_engine.start_taking_over(
+                &capture_id,
+                source,
+                reporter,
+            ) {
                 Ok(()) => {
-                    let (_, source_app) = state.audio_engine.status(&capture_id);
+                    let (_, source_app) =
+                        state.audio_engine.status(&capture_id);
                     // The happy path printed NOTHING, so "is it recording, and
                     // off what?" could only be answered by watching wav files
                     // appear in the working dir. `sourceApp` was already in the
                     // response and surfaced nowhere.
                     eprintln!(
                         "savi: capture {capture_id} recording audio from {}",
-                        source_app.as_deref().unwrap_or("(source not yet known)")
+                        source_app
+                            .as_deref()
+                            .unwrap_or("(source not yet known)")
                     );
                     // The head of the funnel. `sourceApp` is a process/bundle
                     // id — WHICH app is being tapped, not WHAT is playing in
@@ -3062,7 +3461,9 @@ async fn post_capture_start(
             }
         }
     };
-    Ok(Json(serde_json::json!({ "captureId": capture_id, "audio": audio })))
+    Ok(Json(
+        serde_json::json!({ "captureId": capture_id, "audio": audio }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3089,8 +3490,13 @@ async fn post_capture_chunk(
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let written =
-        manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
+    let written = manager.append_chunk(
+        &q.capture_id,
+        &q.segment_id,
+        q.media_time_ms,
+        q.rate,
+        &body,
+    )?;
     Ok(Json(serde_json::json!({ "bytes": written })))
 }
 
@@ -3108,7 +3514,8 @@ async fn post_capture_chunk(
 /// (fragmented AND indexed with a `sidx`) is returned untouched, so a re-run
 /// costs one structural check. Fragmented input WITHOUT the index — the
 /// 0.29.0–0.76.5 format — gets it inserted, bit-preserving (0.76.6); anything
-/// else is stream-copy remuxed and then indexed (`condense::fragment_audio_bytes`).
+/// else is stream-copy remuxed and then indexed
+/// (`condense::fragment_audio_bytes`).
 async fn post_audio_fragment(
     body: axum::body::Bytes,
 ) -> Result<axum::response::Response, ApiError> {
@@ -3117,13 +3524,19 @@ async fn post_audio_fragment(
         return Err(ApiError::bad_request("empty body"));
     }
     if condense::is_indexed_fragmented_mp4(&body) {
-        return Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], body).into_response());
+        return Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], body)
+            .into_response());
     }
-    let out = tokio::task::spawn_blocking(move || condense::fragment_audio_bytes(&body))
-        .await
-        .map_err(|e| ApiError::internal(format!("fragment task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("fragment: {e}")))?;
-    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], out).into_response())
+    let out = tokio::task::spawn_blocking(move || {
+        condense::fragment_audio_bytes(&body)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("fragment task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("fragment: {e}")))?;
+    Ok(
+        ([(axum::http::header::CONTENT_TYPE, "audio/mp4")], out)
+            .into_response(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -3151,7 +3564,9 @@ async fn post_capture_playback_state(
         // (orphan sweep after a long idle, daemon restart). Saying so lets
         // the extension drop its stale bookkeeping and restart the capture —
         // the new take merges with what was already finished.
-        return Ok(Json(serde_json::json!({ "ok": false, "sessionGone": true })));
+        return Ok(Json(
+            serde_json::json!({ "ok": false, "sessionGone": true }),
+        ));
     }
     manager.touch(&body.capture_id);
 
@@ -3178,10 +3593,17 @@ async fn post_capture_playback_state(
     if state.audio_engine.live_capture_id().is_none() {
         if let Some(hint) = manager.audio_hint(&body.capture_id) {
             let source = (state.tap_factory)(hint.as_deref());
-            let reporter =
-                segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
-            if let Err(e) = state.audio_engine.start(&body.capture_id, source, reporter) {
-                eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+            let reporter = segment_close_reporter(
+                &state.config.library_dir,
+                body.capture_id.clone(),
+            );
+            if let Err(e) =
+                state.audio_engine.start(&body.capture_id, source, reporter)
+            {
+                eprintln!(
+                    "savi: audio re-arm failed for {}: {e}",
+                    body.capture_id
+                );
             }
         }
     }
@@ -3248,13 +3670,21 @@ async fn post_capture_playback_state(
                         body.capture_id, segment.media_time_ms
                     );
                 }
-                engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
+                engine_ops.push(capture_audio::EngineOp::Begin {
+                    segment_id: key,
+                    path,
+                });
             }
-            capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
+            capture_audio::WireSegmentOp::End => {
+                engine_ops.push(capture_audio::EngineOp::End)
+            }
         }
     }
 
-    let outcome = state.audio_engine.apply_ops(&body.capture_id, body.seq, engine_ops);
+    let outcome =
+        state
+            .audio_engine
+            .apply_ops(&body.capture_id, body.seq, engine_ops);
     // What is ACTUALLY being recorded, so the client can notice that a segment
     // it believes open was closed underneath it (liveness timeout, refused
     // re-open) and cut a fresh one at the live playhead. Read after applying,
@@ -3292,7 +3722,11 @@ async fn post_capture_subtitles(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let format = match body.format.as_str() {
         "srt" | "vtt" => body.format,
-        other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "unsupported format '{other}'"
+            )))
+        }
     };
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     manager.set_subtitles(&body.capture_id, body.content, format)?;
@@ -3310,11 +3744,11 @@ struct EpisodeTranscriptBody {
 
 /// Store an episode's FULL subtitle track without a capture/recording session,
 /// so the episode-gist (whole-episode context for the scene lens) works even
-/// when the user only hover-mines. The extension sends `currentSubtitles()` once
-/// per episode; we write it where [`episode_transcript`] reads from
+/// when the user only hover-mines. The extension sends `currentSubtitles()`
+/// once per episode; we write it where [`episode_transcript`] reads from
 /// (`.episodes/<captureId>/subtitles.<fmt>`). Idempotent: re-sending the same
-/// track overwrites with identical bytes (so the gist cache key is unchanged). A
-/// later real capture writes the same path — first/last writer is harmless.
+/// track overwrites with identical bytes (so the gist cache key is unchanged).
+/// A later real capture writes the same path — first/last writer is harmless.
 async fn post_episode_transcript(
     State(state): State<Arc<AppState>>,
     Json(body): Json<EpisodeTranscriptBody>,
@@ -3325,8 +3759,8 @@ async fn post_episode_transcript(
     if body.content.trim().is_empty() {
         return Err(ApiError::bad_request("content required"));
     }
-    // Allowlist the extension (path component) so a hostile `format` can't escape
-    // the episode directory.
+    // Allowlist the extension (path component) so a hostile `format` can't
+    // escape the episode directory.
     let ext = match body.format.as_deref() {
         Some("vtt") => "vtt",
         Some("ass") => "ass",
@@ -3339,7 +3773,10 @@ async fn post_episode_transcript(
         .join(capture::safe(&body.episode_id));
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(format!("subtitles.{ext}")), body.content.as_bytes())
+        std::fs::write(
+            dir.join(format!("subtitles.{ext}")),
+            body.content.as_bytes(),
+        )
     })
     .await
     .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
@@ -3357,7 +3794,9 @@ async fn post_capture_finish(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    finish_capture_session(&state, &body.capture_id).await.map(Json)
+    finish_capture_session(&state, &body.capture_id)
+        .await
+        .map(Json)
 }
 
 /// Finish one capture session — the shared body of `POST /v2/capture/finish`
@@ -3387,7 +3826,8 @@ async fn finish_capture_session(
     // What a failure dialog calls this capture. Title over id: the id can be a
     // platform number ("netflix_80220473") or, on bad days, a placeholder — and
     // an unnamed fault gets pinned on whatever episode the user touched last.
-    let display_name = session.title.clone().unwrap_or_else(|| episode_id.clone());
+    let display_name =
+        session.title.clone().unwrap_or_else(|| episode_id.clone());
 
     // DETACHED, and that is the whole point of this function's shape.
     //
@@ -3426,11 +3866,11 @@ async fn finish_capture_session(
             Ok(output) => {
                 // The outcome, on the one path that had nothing to say about
                 // itself. Arming the tap and opening each segment are logged; a
-                // finish printed only when it FAILED, so "did the episode actually
-                // land in the library?" could be answered only by listing
-                // `.episodes` or re-reading the response the client already threw
-                // away. It is the last question a capture raises and was the only
-                // one with no answer in the log.
+                // finish printed only when it FAILED, so "did the episode
+                // actually land in the library?" could be answered only by
+                // listing `.episodes` or re-reading the response the client
+                // already threw away. It is the last question a capture raises
+                // and was the only one with no answer in the log.
                 eprintln!(
                     "savi: capture {capture_id} stored as \"{}\" — {} segment(s), {} line(s), {:.1} min kept of {:.1} min covered",
                     output.library_id,
@@ -3439,8 +3879,9 @@ async fn finish_capture_session(
                     output.condense.kept_duration_ms as f64 / 60_000.0,
                     output.covered_ms as f64 / 60_000.0,
                 );
-                // The same moment, counted. Note what is NOT here: `library_id`,
-                // which the line above prints and which is an episode title.
+                // The same moment, counted. Note what is NOT here:
+                // `library_id`, which the line above prints and which is an
+                // episode title.
                 state.report_event(CaptureEvent {
                     code: "capture_stored".into(),
                     properties: serde_json::json!({
@@ -3451,10 +3892,10 @@ async fn finish_capture_session(
                     }),
                 });
                 // The 42 KB-stub check: a finish whose kept audio is absurd for
-                // what was watched succeeded MECHANICALLY while failing the user.
-                // Say so everywhere the numbers travel — stderr, the analytics
-                // relay, and the finish response (so the extension's console names
-                // it in the browser where the user actually is).
+                // what was watched succeeded MECHANICALLY while failing the
+                // user. Say so everywhere the numbers travel — stderr, the
+                // analytics relay, and the finish response (so the extension's
+                // console names it in the browser where the user actually is).
                 let suspicious = capture::suspicious_condense(
                     output.covered_ms,
                     output.condense.kept_duration_ms,
@@ -3472,8 +3913,9 @@ async fn finish_capture_session(
                     });
                 }
                 Ok(serde_json::json!({
-                    // Relative library id `<show>/<episode>` — what the library API
-                    // now addresses this episode by (not the flat file stem).
+                    // Relative library id `<show>/<episode>` — what the library
+                    // API now addresses this episode by (not the flat file
+                    // stem).
                     "episodeId": output.library_id,
                     "segmentsStitched": output.segments_stitched,
                     "totalLines": output.condense.total_lines,
@@ -3484,15 +3926,16 @@ async fn finish_capture_session(
             }
             Err(no_audio @ (capture::CaptureError::NoSegments | capture::CaptureError::AllSegmentsLost { .. })) => {
                 // Two very different reasons to have no audio to stitch, one
-                // outcome: keep the transcript. `NoSegments` is the expected quiet
-                // case (recording off / tap unavailable). `AllSegmentsLost` is the
-                // user having recorded with audio ON and every segment being gone —
-                // the end of a watch session is the worst place to say nothing, so
-                // it goes through the warning channel (stderr + analytics + the
-                // finish response the extension console prints) before we fall
-                // back. Before this, both landed here identically, and several
-                // dogfood captures lost all their audio to a mid-capture daemon
-                // restart with the only trace being ffmpeg lines in a log.
+                // outcome: keep the transcript. `NoSegments` is the expected
+                // quiet case (recording off / tap unavailable).
+                // `AllSegmentsLost` is the user having recorded with audio ON
+                // and every segment being gone — the end of a watch session is
+                // the worst place to say nothing, so it goes through the
+                // warning channel (stderr + analytics + the finish response the
+                // extension console prints) before we fall back. Before this,
+                // both landed here identically, and several dogfood captures
+                // lost all their audio to a mid-capture daemon restart with the
+                // only trace being ffmpeg lines in a log.
                 let audio_lost = match &no_audio {
                     capture::CaptureError::AllSegmentsLost {
                         announced,
@@ -3500,11 +3943,11 @@ async fn finish_capture_session(
                         unreadable,
                         silent,
                     } => {
-                        // `silent` gets its own sentence rather than a count in a
-                        // list, because it points somewhere else entirely: the
-                        // files were fine and empty, so the thing that failed is
-                        // the tap, and "unreadable" sent at least one reader off
-                        // to audit the wav writer instead.
+                        // `silent` gets its own sentence rather than a count in
+                        // a list, because it points somewhere else entirely:
+                        // the files were fine and empty, so the thing that
+                        // failed is the tap, and "unreadable" sent at least one
+                        // reader off to audit the wav writer instead.
                         let why = if *silent > 0 && *missing == 0 && *unreadable == 0 {
                             format!(
                                 "recorded {announced} audio segment(s) and kept none — every one was EMPTY, \
@@ -3559,9 +4002,9 @@ async fn finish_capture_session(
                     "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
                     if audio_requested { " (audio was requested and none was recorded)" } else { "" }
                 );
-                // `audioRequested` is the whole point: false is a mode, true is a
-                // watched episode that produced no take. Without this the two are
-                // one number and the failure is uncountable.
+                // `audioRequested` is the whole point: false is a mode, true is
+                // a watched episode that produced no take. Without this the two
+                // are one number and the failure is uncountable.
                 state.report_event(CaptureEvent {
                     code: "capture_stored_subtitles_only".into(),
                     properties: serde_json::json!({
@@ -3573,25 +4016,27 @@ async fn finish_capture_session(
                 Ok(serde_json::json!({
                     "transcriptOnly": true,
                     "totalLines": total_lines,
-                    // Present only when audio was recorded and lost — the extension
-                    // console names it where the user actually is.
+                    // Present only when audio was recorded and lost — the
+                    // extension console names it where the user actually is.
                     "audioLost": audio_lost,
                     // Whether audio was asked for at all. `true` here means the
-                    // session recorded nothing it was told to record: not a save.
+                    // session recorded nothing it was told to record: not a
+                    // save.
                     "audioRequested": audio_requested,
                 }))
             }
             Err(e) => {
-                // The end of a watch session is the worst place to fail quietly:
-                // the recording is over, the episode is not in the library, and the
-                // only signal is a toast in a browser tab the user has probably
-                // already closed. Stitching writes the take and the deliverable, so
-                // a full disk lands here as readily as it does mid-capture.
+                // The end of a watch session is the worst place to fail
+                // quietly: the recording is over, the episode is not in the
+                // library, and the only signal is a toast in a browser tab the
+                // user has probably already closed. Stitching writes the take
+                // and the deliverable, so a full disk lands here as readily as
+                // it does mid-capture.
                 //
-                // The marker keeps this failure from RECURRING: without it, reload
-                // resurrects the session on every daemon start and the orphan
-                // sweeper re-runs this same finish — same failure, same dialog —
-                // 90 idle minutes later, indefinitely.
+                // The marker keeps this failure from RECURRING: without it,
+                // reload resurrects the session on every daemon start and the
+                // orphan sweeper re-runs this same finish — same failure, same
+                // dialog — 90 idle minutes later, indefinitely.
                 capture::record_finish_failure(&session_dir, &e.to_string());
                 eprintln!("savi: capture {capture_id} finish failed: {e}");
                 let detail = capture::finish_failure_message(&e);
@@ -3616,19 +4061,26 @@ async fn finish_capture_session(
 /// browser went away without finishing (quit/crash/sleep). Generous, so a
 /// long dinner-break pause never trips it — and even if it did, the
 /// extension's sessionGone handling restarts the capture and the takes merge.
-const ORPHAN_IDLE: std::time::Duration = std::time::Duration::from_secs(90 * 60);
-const ORPHAN_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const ORPHAN_IDLE: std::time::Duration =
+    std::time::Duration::from_secs(90 * 60);
+const ORPHAN_SWEEP_EVERY: std::time::Duration =
+    std::time::Duration::from_secs(5 * 60);
 
 /// Finish every capture session idle for at least `idle_for`. Best-effort:
 /// a session that can't finish (e.g. empty — no subtitles, no segments) is
 /// still removed from the registry, so a dead session can never block audio
 /// sync forever; its working dir stays on disk for a future resume.
-async fn sweep_orphan_captures(state: &Arc<AppState>, idle_for: std::time::Duration) {
+async fn sweep_orphan_captures(
+    state: &Arc<AppState>,
+    idle_for: std::time::Duration,
+) {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     for capture_id in manager.idle_ids(idle_for) {
         match finish_capture_session(state, &capture_id).await {
             Ok(result) => {
-                eprintln!("savi: auto-finished idle capture '{capture_id}': {result}");
+                eprintln!(
+                    "savi: auto-finished idle capture '{capture_id}': {result}"
+                );
             }
             Err(e) => {
                 eprintln!("savi: idle capture '{capture_id}' could not finish ({e:?}) — session released");
@@ -3643,16 +4095,26 @@ async fn sweep_orphan_captures(state: &Arc<AppState>, idle_for: std::time::Durat
 fn valid_take_id(take_id: &str) -> bool {
     !take_id.is_empty()
         && take_id.len() <= 64
-        && take_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && take_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Resolve the take store backing a deliverable id (`<show>/<episode>`).
-fn find_store(state: &AppState, id: &str) -> Result<episode_store::EpisodeStore, ApiError> {
+fn find_store(
+    state: &AppState,
+    id: &str,
+) -> Result<episode_store::EpisodeStore, ApiError> {
     if !valid_id(id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, id)?
-        .ok_or_else(|| ApiError::not_found(format!("episode '{id}' has no take store")))
+    episode_store::EpisodeStore::find_by_library_id(
+        &state.config.library_dir,
+        id,
+    )?
+    .ok_or_else(|| {
+        ApiError::not_found(format!("episode '{id}' has no take store"))
+    })
 }
 
 #[derive(Serialize)]
@@ -3693,7 +4155,11 @@ async fn get_takes(
             enabled: t.enabled,
         })
         .collect();
-    Ok(Json(TakesResponse { library_id: store.library_id().to_string(), episode_max_ms, takes: views }))
+    Ok(Json(TakesResponse {
+        library_id: store.library_id().to_string(),
+        episode_max_ms,
+        takes: views,
+    }))
 }
 
 /// Serve one take's media-time-true audio (Range-aware, like episode audio)
@@ -3746,7 +4212,9 @@ async fn post_select_takes(
             }
         }
         if !store.takes()?.iter().any(|t| t.enabled) {
-            return Err(ApiError::bad_request("at least one take must stay enabled"));
+            return Err(ApiError::bad_request(
+                "at least one take must stay enabled",
+            ));
         }
         Ok(())
     })
@@ -3767,8 +4235,11 @@ async fn delete_take(
         // Counted from the record as re-read under the lock, not from the one
         // the handler saw: a finish that landed in between adds a take, and
         // "this is the only one" must not be decided from a stale list.
-        let remaining: Vec<_> =
-            store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
+        let remaining: Vec<_> = store
+            .takes()?
+            .into_iter()
+            .filter(|t| t.take_id != take_id)
+            .collect();
         if remaining.is_empty() {
             return Err(ApiError::bad_request("can't delete the only take"));
         }
@@ -3795,15 +4266,22 @@ async fn delete_take(
 async fn mutate_and_rebuild(
     store: episode_store::EpisodeStore,
     library: PathBuf,
-    mutate: impl FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError> + Send + 'static,
+    mutate: impl FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError>
+        + Send
+        + 'static,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let capture_id = store.capture_id().to_string();
     let out = tokio::task::spawn_blocking(
         move || -> Result<condense::CondenseOutput, ApiError> {
             let lock = episode_store::store_lock(&capture_id);
             let _serialized = lock.lock();
-            let mut store = episode_store::EpisodeStore::open(&library, &capture_id)?
-                .ok_or_else(|| ApiError::not_found(format!("no take store for '{capture_id}'")))?;
+            let mut store =
+                episode_store::EpisodeStore::open(&library, &capture_id)?
+                    .ok_or_else(|| {
+                        ApiError::not_found(format!(
+                            "no take store for '{capture_id}'"
+                        ))
+                    })?;
             mutate(&mut store)?;
             Ok(episode_store::rebuild_deliverable(&store, &library)?)
         },
@@ -3823,10 +4301,11 @@ async fn get_anki_decks(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let url = state.config.anki_url.clone();
-    let decks = tokio::task::spawn_blocking(move || anki_client::deck_names(&url))
-        .await
-        .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
-        .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+    let decks =
+        tokio::task::spawn_blocking(move || anki_client::deck_names(&url))
+            .await
+            .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+            .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
     Ok(Json(serde_json::json!({ "decks": decks })))
 }
 
@@ -3835,7 +4314,8 @@ struct AnkiKnowledgeQuery {
     lang: String,
 }
 
-static ANKI_KNOWLEDGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static ANKI_KNOWLEDGE_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
 
 async fn get_anki_knowledge(
     State(state): State<Arc<AppState>>,
@@ -3891,10 +4371,12 @@ async fn post_anki_import(
     let analyzer = state.analyzer(&body.lang)?;
     let url = state.config.anki_url.clone();
     let deck = body.deck.clone();
-    let (notes, cards) = tokio::task::spawn_blocking(move || anki_client::fetch_deck(&url, &deck))
-        .await
-        .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
-        .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+    let (notes, cards) = tokio::task::spawn_blocking(move || {
+        anki_client::fetch_deck(&url, &deck)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+    .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
 
     let spec = crate::anki::ImportSpec {
         lang: body.lang.clone(),
@@ -3903,13 +4385,20 @@ async fn post_anki_import(
         seed_all_words: body.seed_all_words,
     };
     let lemmatize = |cleaned: &str| {
-        analyzer.reportable_lemmas(cleaned).into_iter().map(|t| t.lemma).collect::<Vec<_>>()
+        analyzer
+            .reportable_lemmas(cleaned)
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect::<Vec<_>>()
     };
-    let outcome = crate::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
+    let outcome =
+        crate::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
 
     let store = state.store.lock().unwrap();
     let inserted = crate::anki::apply_seed(&store, &outcome.events)?;
-    Ok(Json(serde_json::json!({ "report": outcome.report, "inserted": inserted })))
+    Ok(Json(
+        serde_json::json!({ "report": outcome.report, "inserted": inserted }),
+    ))
 }
 
 // ── Anki: mine a subtitle line → card ────────────────────────────────────
@@ -3956,8 +4445,8 @@ async fn post_anki_mine(
     let cloud_url = state.config.cloud_url.clone();
     let deck = body.deck.clone().unwrap_or_else(|| "savi".to_string());
     // The captured episode (audio + per-line windows) may not exist yet — a
-    // user can mine a definition before ever recording. Missing → text-only card.
-    // The extension sends the platform id (`netflix:<videoId>`), but the
+    // user can mine a definition before ever recording. Missing → text-only
+    // card. The extension sends the platform id (`netflix:<videoId>`), but the
     // stitched deliverable lives under `<show>/<ep>` — translate via the
     // capture's episode.json so mining finds the audio + per-line timings.
     let resolved_id = resolve_library_id(&library_dir, &body.episode_id);
@@ -3967,7 +4456,10 @@ async fn post_anki_mine(
     let analyzer = state.analyzer("ja").ok();
 
     let outcome = tokio::task::spawn_blocking(move || {
-        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
+        let cloud = enrichment::Cloud {
+            base_url: &cloud_url,
+            jwt: &jwt,
+        };
         mine_line_blocking(MineArgs {
             anki_url: &anki_url,
             library_dir: &library_dir,
@@ -4020,22 +4512,33 @@ async fn post_review_card(
     Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
     Json(body): Json<ReviewCardBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if !valid_id(&body.episode_id) || body.term.trim().is_empty() || body.term.len() > 500 || body.line_text.len() > 12000 || body.context.len() > 20 || body.context.iter().any(|line|line.len() > 4000) {
+    if !valid_id(&body.episode_id)
+        || body.term.trim().is_empty()
+        || body.term.len() > 500
+        || body.line_text.len() > 12000
+        || body.context.len() > 20
+        || body.context.iter().any(|line| line.len() > 4000)
+    {
         return Err(ApiError::bad_request("Review card is too large"));
     }
     if body.prompt.is_some() {
-        return Err(ApiError::bad_request("The full prompt is read-only. Edit teaching preferences instead."));
+        return Err(ApiError::bad_request(
+            "The full prompt is read-only. Edit teaching preferences instead.",
+        ));
     }
     if let Some(instructions) = &body.instructions {
         review_prompt::validate(instructions).map_err(ApiError::bad_request)?;
-        if body.enrich && jwt.is_empty() { return Err(ApiError::bad_request("Sign in to regenerate")); }
+        if body.enrich && jwt.is_empty() {
+            return Err(ApiError::bad_request("Sign in to regenerate"));
+        }
     }
     let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let saved_path = review_prompt::path(&state.config.library_dir, &jwt, &body.episode_id, &body.term, &body.line_text);
         if body.instructions.is_none() && !body.default_prompt {
             if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
         }
-        // An exact existing card keeps the learner's own explanations and captured media.
+        // An exact existing card keeps the learner's own explanations and
+        // captured media.
         if !body.prompt_only && body.instructions.is_none() {
         if let Some(saved) = anki_client::saved_review_card(&state.config.anki_url, &body.line_text, &body.term, &body.episode_id) {
             return Ok(saved);
@@ -4123,8 +4626,14 @@ struct PreparedCard {
     ai_prompt: String,
 }
 
-// Shared by Anki mining and Savi review; preparing content never writes an Anki note.
-fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lines: &[String]) -> PreparedCard {
+// Shared by Anki mining and Savi review; preparing content never writes an Anki
+// note.
+fn prepare_card(
+    args: &MineArgs,
+    sentence: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+) -> PreparedCard {
     // 2. Dictionary glosses for the headword (offline JMdict).
     let entries: Vec<crate::card::CardEntry> = crate::dict::lookup(args.term)
         .into_iter()
@@ -4134,7 +4643,10 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
             senses: e
                 .senses
                 .into_iter()
-                .map(|s| crate::card::CardSense { pos: s.pos, glosses: s.glosses })
+                .map(|s| crate::card::CardSense {
+                    pos: s.pos,
+                    glosses: s.glosses,
+                })
                 .collect(),
         })
         .collect();
@@ -4149,7 +4661,10 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
                 .into_iter()
                 .filter(|e| e.word != args.term) // don't list the mined word itself
                 .take(3)
-                .map(|e| crate::card::CardKanjiExample { word: e.word, reading: e.reading })
+                .map(|e| crate::card::CardKanjiExample {
+                    word: e.word,
+                    reading: e.reading,
+                })
                 .collect();
             crate::card::CardKanji {
                 ch,
@@ -4172,7 +4687,12 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
             if k.components.is_empty() {
                 format!("{}: {}", k.ch, k.keyword)
             } else {
-                format!("{}: {} (components: {})", k.ch, k.keyword, k.components.join(", "))
+                format!(
+                    "{}: {} (components: {})",
+                    k.ch,
+                    k.keyword,
+                    k.components.join(", ")
+                )
             }
         })
         .collect::<Vec<_>>()
@@ -4191,12 +4711,26 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
             .take(8)
             .collect();
         let cache_dir = args.library_dir.join(".enrichment");
-        // Whole-episode gist for the scene-level lens — read the FULL transcript
-        // the capture stored (every line, not just the watched ones), summarized
-        // once and cached per episode. None for a never-captured episode.
-        let episode_gist = library_sources::roots(args.library_dir).iter().find_map(|root|episode_transcript(root, args.episode_id))
-            .and_then(|lines| enrichment::episode_gist(args.cloud, &cache_dir, &lines));
-        ai_prompt = enrichment::build_prompt(args.term, args.reading, sentence, &glosses, &kanji_context, prev_lines, next_lines, episode_gist.as_deref());
+        // Whole-episode gist for the scene-level lens — read the FULL
+        // transcript the capture stored (every line, not just the watched
+        // ones), summarized once and cached per episode. None for a
+        // never-captured episode.
+        let episode_gist = library_sources::roots(args.library_dir)
+            .iter()
+            .find_map(|root| episode_transcript(root, args.episode_id))
+            .and_then(|lines| {
+                enrichment::episode_gist(args.cloud, &cache_dir, &lines)
+            });
+        ai_prompt = enrichment::build_prompt(
+            args.term,
+            args.reading,
+            sentence,
+            &glosses,
+            &kanji_context,
+            prev_lines,
+            next_lines,
+            episode_gist.as_deref(),
+        );
         enrichment::enrich(
             args.cloud,
             &cache_dir,
@@ -4217,13 +4751,23 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
             .into_iter()
             .map(|t| {
                 let is_target = args.surface == Some(t.text.as_str());
-                crate::card::CardFuriganaToken { text: t.text, reading: t.reading, is_target }
+                crate::card::CardFuriganaToken {
+                    text: t.text,
+                    reading: t.reading,
+                    is_target,
+                }
             })
             .collect(),
         None => Vec::new(),
     };
 
-    PreparedCard { entries, kanji, furigana, ai_enrichment, ai_prompt }
+    PreparedCard {
+        entries,
+        kanji,
+        furigana,
+        ai_enrichment,
+        ai_prompt,
+    }
 }
 
 /// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
@@ -4251,25 +4795,37 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     //     sections. Empty when the line isn't in a captured sidecar (text-only
     //     mine) — enrichment then works from the single line alone.
     const SCENE_WINDOW: usize = 6;
-    let (prev_lines, next_lines): (Vec<String>, Vec<String>) = match (args.sidecar, matched_pos) {
-        (Some(s), Some(i)) => {
-            let lo = i.saturating_sub(SCENE_WINDOW);
-            let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
-            (
-                s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
-                s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
-            )
-        }
-        _ => (Vec::new(), Vec::new()),
-    };
+    let (prev_lines, next_lines): (Vec<String>, Vec<String>) =
+        match (args.sidecar, matched_pos) {
+            (Some(s), Some(i)) => {
+                let lo = i.saturating_sub(SCENE_WINDOW);
+                let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
+                (
+                    s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
+                    s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
+                )
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
 
-    let PreparedCard { entries, kanji, furigana, ai_enrichment, .. } =
-        prepare_card(&args, sentence, &prev_lines, &next_lines);
+    let PreparedCard {
+        entries,
+        kanji,
+        furigana,
+        ai_enrichment,
+        ..
+    } = prepare_card(&args, sentence, &prev_lines, &next_lines);
 
     // A filesystem-safe stem shared by the line's audio + screenshot media.
     let stem = match matched {
-        Some(l) => format!("savi_{}_{}", sanitize_filename(args.episode_id), l.index),
-        None => format!("savi_{}_{}", sanitize_filename(args.episode_id), short_hash(sentence)),
+        Some(l) => {
+            format!("savi_{}_{}", sanitize_filename(args.episode_id), l.index)
+        }
+        None => format!(
+            "savi_{}_{}",
+            sanitize_filename(args.episode_id),
+            short_hash(sentence)
+        ),
     };
 
     // 4. Clip the line's audio out of the condensed episode (best-effort).
@@ -4280,17 +4836,26 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             if std::fs::create_dir_all(&mine_dir).is_ok() {
                 let filename = format!("{stem}.m4a");
                 let out = mine_dir.join(&filename);
-                let plan =
-                    [recap::ReelSegment::Clip { start_ms: line.start_ms, end_ms: line.end_ms }];
+                let plan = [recap::ReelSegment::Clip {
+                    start_ms: line.start_ms,
+                    end_ms: line.end_ms,
+                }];
                 match recap::build_reel(args.audio_path, &plan, &out) {
                     Ok(()) => {
                         if let Some(path) = out.to_str() {
-                            anki_client::store_media_file(args.anki_url, &filename, path)?;
+                            anki_client::store_media_file(
+                                args.anki_url,
+                                &filename,
+                                path,
+                            )?;
                             stored_audio = Some(filename);
                         }
                         let _ = std::fs::remove_file(&out);
                     }
-                    Err(e) => eprintln!("savi mine: clip failed for '{}': {e}", args.episode_id),
+                    Err(e) => eprintln!(
+                        "savi mine: clip failed for '{}': {e}",
+                        args.episode_id
+                    ),
                 }
             }
         }
@@ -4314,14 +4879,23 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             ) {
                 Ok(()) => {
                     if let Some(path) = out.to_str() {
-                        if anki_client::store_media_file(args.anki_url, &filename, path).is_ok() {
+                        if anki_client::store_media_file(
+                            args.anki_url,
+                            &filename,
+                            path,
+                        )
+                        .is_ok()
+                        {
                             stored_audio = Some(filename);
                         }
                     }
                     let _ = std::fs::remove_file(&out);
                 }
                 Err(e) => {
-                    eprintln!("savi mine: live-buffer clip skipped for '{}': {e}", args.episode_id)
+                    eprintln!(
+                        "savi mine: live-buffer clip skipped for '{}': {e}",
+                        args.episode_id
+                    )
                 }
             }
         }
@@ -4331,9 +4905,13 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     let mut stored_image: Option<String> = None;
     if let Some(b64) = args.image_base64.filter(|s| !s.is_empty()) {
         let filename = format!("{stem}.jpg");
-        match anki_client::store_media_file_data(args.anki_url, &filename, b64) {
+        match anki_client::store_media_file_data(args.anki_url, &filename, b64)
+        {
             Ok(_) => stored_image = Some(filename),
-            Err(e) => eprintln!("savi mine: image store failed for '{}': {e}", args.episode_id),
+            Err(e) => eprintln!(
+                "savi mine: image store failed for '{}': {e}",
+                args.episode_id
+            ),
         }
     }
 
@@ -4354,8 +4932,14 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     // 6. Ensure deck + model, then add the note.
     anki_client::create_deck(args.anki_url, args.deck)?;
     anki_client::ensure_savi_model(args.anki_url)?;
-    let note_id =
-        anki_client::add_note(args.anki_url, args.deck, &card.front, &card.back, &card.tags, false)?;
+    let note_id = anki_client::add_note(
+        args.anki_url,
+        args.deck,
+        &card.front,
+        &card.back,
+        &card.tags,
+        false,
+    )?;
 
     Ok(MineOutcome {
         note_id,
@@ -4375,7 +4959,9 @@ fn normalize_ws(s: &str) -> String {
 /// Filesystem-safe stem for a media filename — ASCII alphanumerics kept,
 /// everything else (episode ids carry `:`) replaced with `_`.
 fn sanitize_filename(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 /// Read the episode's FULL transcript — every subtitle line, not just the
@@ -4384,11 +4970,16 @@ fn sanitize_filename(s: &str) -> String {
 /// loads the entire subtitle file up front, before the episode is watched), so
 /// it's available even mid-episode. Returns the cue texts in order, or `None`
 /// when no capture exists for this episode.
-fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option<Vec<String>> {
-    let dir = library_dir.join(".episodes").join(capture::safe(episode_id));
-    let content = ["srt", "vtt", "ass"]
-        .iter()
-        .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
+fn episode_transcript(
+    library_dir: &std::path::Path,
+    episode_id: &str,
+) -> Option<Vec<String>> {
+    let dir = library_dir
+        .join(".episodes")
+        .join(capture::safe(episode_id));
+    let content = ["srt", "vtt", "ass"].iter().find_map(|ext| {
+        std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok()
+    })?;
     let lines: Vec<String> = crate::condense::parse_subtitles(&content)
         .ok()?
         .into_iter()
@@ -4401,13 +4992,21 @@ fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option
 /// Translate the extension's platform episode id (`netflix:<videoId>`) into the
 /// deliverable's library path (`<show>/<ep>`) by reading the capture's
 /// `episode.json`. Falls back to the raw id (flat / legacy / not-yet-captured).
-fn resolve_library_id(library_dir: &std::path::Path, episode_id: &str) -> String {
+fn resolve_library_id(
+    library_dir: &std::path::Path,
+    episode_id: &str,
+) -> String {
     let capture_id = capture::safe(episode_id);
-    let meta = library_dir.join(".episodes").join(&capture_id).join("episode.json");
+    let meta = library_dir
+        .join(".episodes")
+        .join(&capture_id)
+        .join("episode.json");
     if let Ok(raw) = std::fs::read_to_string(&meta) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(lib) =
-                v.get("libraryId").and_then(|x| x.as_str()).filter(|s| !s.is_empty())
+            if let Some(lib) = v
+                .get("libraryId")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
             {
                 return lib.to_string();
             }

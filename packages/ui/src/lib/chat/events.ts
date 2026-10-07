@@ -85,7 +85,12 @@ export function playerSpokenPayloads(
   for (const modality of ["spoken", "echo"] as const) {
     const text = split[modality].map((w) => w.word).join(" ");
     if (text.trim() === "") continue;
-    out.push({ lang, text, source: chatSource(modality, sceneId), occurredAtMs: atMs });
+    out.push({
+      lang,
+      text,
+      source: chatSource(modality, sceneId),
+      occurredAtMs: atMs,
+    });
   }
   return out;
 }

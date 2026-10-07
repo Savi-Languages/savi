@@ -13,7 +13,11 @@ import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { cloudLlm } from "../../lib/chat/llm";
-import { buildDebriefPrompt, parseDebrief, wordReport } from "../../lib/chat/prompt/debrief";
+import {
+  buildDebriefPrompt,
+  parseDebrief,
+  wordReport,
+} from "../../lib/chat/prompt/debrief";
 import type { Debrief } from "../../lib/chat/prompt/debrief";
 import type { Ending } from "../../lib/chat/scene";
 import type { SceneState } from "../../lib/chat/types";
@@ -60,7 +64,16 @@ export default function SceneDebrief({
         }),
       )
       .then((reply) => alive && setDebrief(parseDebrief(reply.text)))
-      .catch((e) => alive && setError(toSaviError(e, { component: "ui.sceneDebrief", code: "save_failed" })))
+      .catch(
+        (e) =>
+          alive &&
+          setError(
+            toSaviError(e, {
+              component: "ui.sceneDebrief",
+              code: "save_failed",
+            }),
+          ),
+      )
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -88,7 +101,12 @@ export default function SceneDebrief({
           words={report.produced}
           tone="text-success"
         />
-        <WordRow label="You met" hint="heard or read them" words={report.met} tone="text-accent" />
+        <WordRow
+          label="You met"
+          hint="heard or read them"
+          words={report.met}
+          tone="text-accent"
+        />
       </section>
 
       {loading && <p className="text-sm text-muted">Looking back over it…</p>}
@@ -96,12 +114,19 @@ export default function SceneDebrief({
 
       {debrief && (
         <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
-          {debrief.summary !== "" && <p className="text-[15px] text-text">{debrief.summary}</p>}
+          {debrief.summary !== "" && (
+            <p className="text-[15px] text-text">{debrief.summary}</p>
+          )}
           {debrief.notes.map((note, i) => (
-            <div key={i} className="flex flex-col gap-0.5 border-l-2 border-border pl-3 text-sm">
+            <div
+              key={i}
+              className="flex flex-col gap-0.5 border-l-2 border-border pl-3 text-sm"
+            >
               <span className="text-muted line-through">{note.said}</span>
               <span className="text-text">{note.better}</span>
-              {note.why !== "" && <span className="text-xs text-muted">{note.why}</span>}
+              {note.why !== "" && (
+                <span className="text-xs text-muted">{note.why}</span>
+              )}
             </div>
           ))}
         </section>

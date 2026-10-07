@@ -55,7 +55,10 @@ export interface Debrief {
  *
  *  The learner's turns are marked, because they are the only ones that can be
  *  corrected — everything else is context. */
-function conversation(transcript: TranscriptLine[], cast: SceneBrief["cast"]): string {
+function conversation(
+  transcript: TranscriptLine[],
+  cast: SceneBrief["cast"],
+): string {
   const nameOf = (id: string) => cast.find((c) => c.id === id)?.name ?? id;
   const lines = transcript
     // The learner is graded on the conversation they were in, not on notes
@@ -63,9 +66,17 @@ function conversation(transcript: TranscriptLine[], cast: SceneBrief["cast"]): s
     .filter(heardByPlayer)
     .map((l) => {
       const who =
-        l.speaker === PLAYER ? "LEARNER" : l.speaker === NARRATOR ? "" : nameOf(l.speaker);
-      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
-      const body = (l.didFirst ? [l.did && `(${l.did})`, l.say && `"${l.say}"`] : parts)
+        l.speaker === PLAYER
+          ? "LEARNER"
+          : l.speaker === NARRATOR
+            ? ""
+            : nameOf(l.speaker);
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(
+        Boolean,
+      );
+      const body = (
+        l.didFirst ? [l.did && `(${l.did})`, l.say && `"${l.say}"`] : parts
+      )
         .filter(Boolean)
         .join(" ");
       if (!body) return null;
@@ -132,13 +143,17 @@ export function parseDebrief(text: string): Debrief | null {
         const r = asRecord(n);
         const said = r && asText(r.said);
         const better = r && asText(r.better);
-        return said && better ? { said, better, why: (r && asText(r.why)) ?? "" } : null;
+        return said && better
+          ? { said, better, why: (r && asText(r.why)) ?? "" }
+          : null;
       })
       .filter((n): n is Debrief["notes"][number] => n !== null)
       .slice(0, MAX_NOTES);
     // A debrief with neither prose nor notes has nothing to say; showing an
     // empty panel would be worse than showing the counted words alone.
-    return summary || notes.length > 0 ? { summary: summary ?? "", notes } : null;
+    return summary || notes.length > 0
+      ? { summary: summary ?? "", notes }
+      : null;
   });
 }
 

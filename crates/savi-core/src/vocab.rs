@@ -29,7 +29,9 @@ pub const MATURE_INTERVAL_DAYS: i64 = 21;
 pub const GRADUATION_EXPOSURE_DAYS: u64 = 5;
 
 /// Canonical kind strings are snake_case in JSON, SQLite, and the TS mirror.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WordEventKind {
     /// Exposure: the lemma played in a line the user actually heard.
@@ -127,7 +129,12 @@ impl WordEvent {
         ev
     }
 
-    pub fn anki_seed(lang: &str, lemma: &str, interval_days: i64, deck: &str) -> Self {
+    pub fn anki_seed(
+        lang: &str,
+        lemma: &str,
+        interval_days: i64,
+        deck: &str,
+    ) -> Self {
         let mut ev = Self::base(WordEventKind::AnkiSeed, lang, lemma);
         ev.interval_days = Some(interval_days);
         ev.source = Some(format!("anki:{deck}"));
@@ -165,7 +172,9 @@ impl WordEvent {
 }
 
 /// Computed word state. `None` from a projection means untracked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Bucket {
     /// First encounter — Khalifa's "bucket".
@@ -191,7 +200,11 @@ pub fn classify(
     match (latest_known_at_ms, latest_box_at_ms) {
         // Latest explicit evidence wins; ties go to Known (the user's last
         // deliberate signal is at the same instant — be generous).
-        (Some(k), Some(b)) => Some(if k >= b { Bucket::Known } else { Bucket::WordBox }),
+        (Some(k), Some(b)) => Some(if k >= b {
+            Bucket::Known
+        } else {
+            Bucket::WordBox
+        }),
         (Some(_), None) => Some(Bucket::Known),
         (None, Some(_)) => Some(Bucket::WordBox),
         (None, None) => match exposures {
@@ -327,7 +340,9 @@ pub fn aggregate_into(
         let Some(lemma) = lemmatize(e) else { continue };
         timeline.push((e.occurred_at_ms, Ev::Enc(lemma)));
     }
-    for a in actions.iter().filter(|a| a.lang == lang && (a.is_known_evidence() || a.is_box_evidence())) {
+    for a in actions.iter().filter(|a| {
+        a.lang == lang && (a.is_known_evidence() || a.is_box_evidence())
+    }) {
         timeline.push((a.occurred_at_ms, Ev::Act(a)));
     }
     // Stable, so same-instant events keep stream order — encounters before
@@ -389,10 +404,14 @@ pub fn report_over(
 /// path. `report_over` delegates here, so there is one implementation of the
 /// bucket rules, not two that drift.
 pub fn report_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> BucketReport {
-    let mut report = BucketReport { new: Vec::new(), word_box: Vec::new() };
+    let mut report = BucketReport {
+        new: Vec::new(),
+        word_box: Vec::new(),
+    };
     for (lemma, agg) in aggs {
         let lemma = lemma.clone();
-        let bucket = classify(agg.latest_known_at, agg.latest_box_at, agg.exposures);
+        let bucket =
+            classify(agg.latest_known_at, agg.latest_box_at, agg.exposures);
         let exposure_days = agg.exposure_days.len() as u64;
         let summary = LemmaSummary {
             lemma,
@@ -412,7 +431,9 @@ pub fn report_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> BucketReport {
     // Recency-sorted (last_seen DESC), with a lemma tie-break so the report is
     // deterministic despite the unordered HashMap aggregation.
     let by_recency = |a: &LemmaSummary, b: &LemmaSummary| {
-        b.last_seen_ms.cmp(&a.last_seen_ms).then_with(|| a.lemma.cmp(&b.lemma))
+        b.last_seen_ms
+            .cmp(&a.last_seen_ms)
+            .then_with(|| a.lemma.cmp(&b.lemma))
     };
     report.new.sort_by(by_recency);
     report.word_box.sort_by(by_recency);
@@ -452,11 +473,17 @@ pub fn inventory_over(
 }
 
 /// [`inventory_over`] over aggregates the caller already holds (SV-26).
-pub fn inventory_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaEntry> {
+pub fn inventory_from_aggs(
+    aggs: &HashMap<String, LemmaAgg>,
+) -> Vec<LemmaEntry> {
     let mut out: Vec<LemmaEntry> = aggs
         .iter()
         .filter_map(|(lemma, agg)| {
-            let bucket = classify(agg.latest_known_at, agg.latest_box_at, agg.exposures)?;
+            let bucket = classify(
+                agg.latest_known_at,
+                agg.latest_box_at,
+                agg.exposures,
+            )?;
             Some(LemmaEntry {
                 lemma: lemma.clone(),
                 bucket,
@@ -470,7 +497,11 @@ pub fn inventory_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaEntry> 
     // Deterministic despite the unordered HashMap aggregation — the caller
     // re-sorts, but a stable base order keeps paging from shuffling rows that
     // tie on the requested key.
-    out.sort_by(|a, b| b.last_seen_ms.cmp(&a.last_seen_ms).then_with(|| a.lemma.cmp(&b.lemma)));
+    out.sort_by(|a, b| {
+        b.last_seen_ms
+            .cmp(&a.last_seen_ms)
+            .then_with(|| a.lemma.cmp(&b.lemma))
+    });
     out
 }
 
@@ -488,7 +519,9 @@ pub fn buckets_over(
 }
 
 /// [`buckets_over`] over aggregates the caller already holds (SV-26).
-pub fn buckets_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> HashMap<String, Bucket> {
+pub fn buckets_from_aggs(
+    aggs: &HashMap<String, LemmaAgg>,
+) -> HashMap<String, Bucket> {
     aggs.iter()
         .filter_map(|(lemma, agg)| agg.bucket().map(|b| (lemma.clone(), b)))
         .collect()
@@ -500,7 +533,10 @@ pub fn buckets_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> HashMap<String, Bu
 /// implementation, two backends.
 pub trait EventLog {
     type Error;
-    fn encounters(&self, lang: &str) -> Result<Vec<TokenEncounter>, Self::Error>;
+    fn encounters(
+        &self,
+        lang: &str,
+    ) -> Result<Vec<TokenEncounter>, Self::Error>;
     fn actions(&self, lang: &str) -> Result<Vec<LearningAction>, Self::Error>;
 }
 
@@ -561,14 +597,24 @@ mod tests {
 
     #[test]
     fn evidence_classes_are_disjoint_per_event() {
-        let mature = WordEvent::anki_seed("ja", "承認", MATURE_INTERVAL_DAYS, "Mining");
+        let mature =
+            WordEvent::anki_seed("ja", "承認", MATURE_INTERVAL_DAYS, "Mining");
         assert!(mature.is_known_evidence() && !mature.is_box_evidence());
 
-        let young = WordEvent::anki_seed("ja", "承認", MATURE_INTERVAL_DAYS - 1, "Mining");
+        let young = WordEvent::anki_seed(
+            "ja",
+            "承認",
+            MATURE_INTERVAL_DAYS - 1,
+            "Mining",
+        );
         assert!(!young.is_known_evidence() && young.is_box_evidence());
 
         let heard = WordEvent::heard("ja", "承認", None);
-        assert!(heard.is_exposure() && !heard.is_known_evidence() && !heard.is_box_evidence());
+        assert!(
+            heard.is_exposure()
+                && !heard.is_known_evidence()
+                && !heard.is_box_evidence()
+        );
     }
 
     #[test]
@@ -606,7 +652,11 @@ mod report_over_tests {
     const DAY: i64 = DAY_MS;
 
     fn enc(lang: &str, surface: &str, at_ms: i64) -> TokenEncounter {
-        let mut e = TokenEncounter::new(lang, surface, Some("episode:e1:line:1".into()));
+        let mut e = TokenEncounter::new(
+            lang,
+            surface,
+            Some("episode:e1:line:1".into()),
+        );
         e.occurred_at_ms = at_ms;
         e
     }
@@ -619,7 +669,10 @@ mod report_over_tests {
     #[test]
     fn first_exposure_new_second_word_box() {
         let r = report_over("ja", &[enc("ja", "黙秘", 1000)], &[], identity);
-        assert_eq!(r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(), vec!["黙秘"]);
+        assert_eq!(
+            r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            vec!["黙秘"]
+        );
         assert!(r.word_box.is_empty());
 
         let encs = vec![enc("ja", "黙秘", 1000), enc("ja", "黙秘", 2000)];
@@ -643,8 +696,13 @@ mod report_over_tests {
     #[test]
     fn lemmatizer_none_drops_noise() {
         let encs = vec![enc("ja", "。", 1000), enc("ja", "黙秘", 2000)];
-        let r = report_over("ja", &encs, &[], |e| (e.surface != "。").then(|| e.surface.clone()));
-        assert_eq!(r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(), vec!["黙秘"]);
+        let r = report_over("ja", &encs, &[], |e| {
+            (e.surface != "。").then(|| e.surface.clone())
+        });
+        assert_eq!(
+            r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            vec!["黙秘"]
+        );
     }
 
     #[test]
@@ -675,7 +733,11 @@ mod report_over_tests {
 
         let report = report_over("ja", &encs, &[known.clone()], identity);
         assert!(
-            !report.new.iter().chain(&report.word_box).any(|s| s.lemma == "取締役"),
+            !report
+                .new
+                .iter()
+                .chain(&report.word_box)
+                .any(|s| s.lemma == "取締役"),
             "report_over hides Known by design"
         );
 
@@ -684,8 +746,15 @@ mod report_over_tests {
             inv.iter().map(|e| (e.lemma.as_str(), e)).collect();
 
         let toriShimariyaku = by_lemma["取締役"];
-        assert_eq!(toriShimariyaku.bucket, Bucket::Known, "Known is present here");
-        assert_eq!(toriShimariyaku.exposures, 1, "…with its exposure history intact");
+        assert_eq!(
+            toriShimariyaku.bucket,
+            Bucket::Known,
+            "Known is present here"
+        );
+        assert_eq!(
+            toriShimariyaku.exposures, 1,
+            "…with its exposure history intact"
+        );
 
         let mokuhi = by_lemma["黙秘"];
         assert_eq!(mokuhi.bucket, Bucket::WordBox);
@@ -701,7 +770,9 @@ mod report_over_tests {
     fn inventory_order_is_deterministic_across_runs() {
         // Paging depends on it: the same request must not shuffle rows that
         // tie on the sort key, and `aggregate` returns an unordered HashMap.
-        let encs: Vec<_> = (0..40).map(|i| enc("ja", &format!("語{i}"), 5_000)).collect();
+        let encs: Vec<_> = (0..40)
+            .map(|i| enc("ja", &format!("語{i}"), 5_000))
+            .collect();
         let a = inventory_over("ja", &encs, &[], identity);
         let b = inventory_over("ja", &encs, &[], identity);
         assert_eq!(a, b);
@@ -724,7 +795,12 @@ mod report_over_tests {
         let r = report_over("ja", &[], &[flag(1000), known(2000)], identity);
         assert!(r.new.is_empty() && r.word_box.is_empty());
         // A later flag re-demotes → WordBox.
-        let r = report_over("ja", &[], &[flag(1000), known(2000), flag(3000)], identity);
+        let r = report_over(
+            "ja",
+            &[],
+            &[flag(1000), known(2000), flag(3000)],
+            identity,
+        );
         assert_eq!(r.word_box.len(), 1);
     }
 
@@ -736,11 +812,17 @@ mod report_over_tests {
             a
         };
         let actions = vec![
-            seed("承認", MATURE_INTERVAL_DAYS),     // mature → Known (excluded)
+            seed("承認", MATURE_INTERVAL_DAYS), // mature → Known (excluded)
             seed("弊社", MATURE_INTERVAL_DAYS - 1), // young  → WordBox
         ];
         let r = report_over("ja", &[], &actions, identity);
-        assert_eq!(r.word_box.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(), vec!["弊社"]);
+        assert_eq!(
+            r.word_box
+                .iter()
+                .map(|s| s.lemma.as_str())
+                .collect::<Vec<_>>(),
+            vec!["弊社"]
+        );
     }
 
     #[test]
@@ -751,7 +833,10 @@ mod report_over_tests {
             enc("ja", "弊社", 8000),
         ];
         let r = report_over("ja", &encs, &[], identity);
-        assert_eq!(r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(), vec!["弊社", "黙秘"]);
+        assert_eq!(
+            r.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            vec!["弊社", "黙秘"]
+        );
         assert!(r.word_box.is_empty());
     }
 
@@ -766,7 +851,8 @@ mod report_over_tests {
         assert!(r.word_box[0].graduation_candidate);
 
         // Same-day repeats count one day → no candidacy.
-        let encs: Vec<_> = (0..6).map(|h| enc("ja", "容疑者", h * 3_600_000)).collect();
+        let encs: Vec<_> =
+            (0..6).map(|h| enc("ja", "容疑者", h * 3_600_000)).collect();
         let r = report_over("ja", &encs, &[], identity);
         assert_eq!(r.word_box[0].exposures, 6);
         assert_eq!(r.word_box[0].exposure_days, 1);

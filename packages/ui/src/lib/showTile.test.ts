@@ -75,7 +75,9 @@ describe("youtubeThumbnail", () => {
   });
 
   it("accepts ids containing the sanitizer-safe characters", () => {
-    expect(youtubeThumbnail("youtube_a-B_c1D2e3F")).toContain("/vi/a-B_c1D2e3F/");
+    expect(youtubeThumbnail("youtube_a-B_c1D2e3F")).toContain(
+      "/vi/a-B_c1D2e3F/",
+    );
   });
 
   it("rejects anything that isn't exactly an 11-character YouTube id", () => {

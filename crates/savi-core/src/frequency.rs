@@ -1,4 +1,5 @@
-//! Per-language word-frequency order — the vendored rank lists, and nothing else.
+//! Per-language word-frequency order — the vendored rank lists, and nothing
+//! else.
 //!
 //! ## Why this lives in savi-core
 //!
@@ -96,7 +97,10 @@ fn ranks(lang: &str) -> Option<&'static HashMap<&'static str, u32>> {
 fn index(text: &'static str) -> HashMap<&'static str, u32> {
     let mut map = HashMap::with_capacity(20_000);
     for (i, line) in text.lines().enumerate() {
-        let word = line.trim_start_matches('\u{feff}').trim_end_matches('\r').trim();
+        let word = line
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches('\r')
+            .trim();
         if word.is_empty() {
             continue;
         }
@@ -116,14 +120,22 @@ mod tests {
         // this ever fails a vendored file was re-sorted and every rank-derived
         // decision in the codebase (bands, lemma disambiguation) silently
         // changed meaning.
-        for (lang, top, ordinary) in
-            [("es", "de", "casa"), ("fr", "de", "maison"), ("de", "ich", "haus")]
-        {
-            let top_rank = rank(lang, top).unwrap_or_else(|| panic!("`{top}` must be in the {lang} list"));
-            let ordinary_rank =
-                rank(lang, ordinary).unwrap_or_else(|| panic!("`{ordinary}` must be in the {lang} top 20k"));
+        for (lang, top, ordinary) in [
+            ("es", "de", "casa"),
+            ("fr", "de", "maison"),
+            ("de", "ich", "haus"),
+        ] {
+            let top_rank = rank(lang, top).unwrap_or_else(|| {
+                panic!("`{top}` must be in the {lang} list")
+            });
+            let ordinary_rank = rank(lang, ordinary).unwrap_or_else(|| {
+                panic!("`{ordinary}` must be in the {lang} top 20k")
+            });
             assert!(top_rank < ordinary_rank, "{lang}: {top} ({top_rank}) should outrank {ordinary} ({ordinary_rank})");
-            assert!(top_rank < 20, "{lang}: {top} should be in the top 20, was {top_rank}");
+            assert!(
+                top_rank < 20,
+                "{lang}: {top} should be in the top 20, was {top_rank}"
+            );
         }
     }
 
@@ -138,10 +150,15 @@ mod tests {
     #[test]
     fn japanese_ships_lemma_frequency_ranks() {
         assert!(list_for("ja").is_some());
-        for common in ["言う", "思う", "見る", "する", "食べる", "行く"] {
-            let common_rank = rank("ja", common).unwrap_or_else(|| panic!("{common} must be ranked"));
+        for common in ["言う", "思う", "見る", "する", "食べる", "行く"]
+        {
+            let common_rank = rank("ja", common)
+                .unwrap_or_else(|| panic!("{common} must be ranked"));
             let rare_rank = rank("ja", "畜産").expect("畜産 must be ranked");
-            assert!(common_rank < rare_rank, "{common} ({common_rank}) must outrank 畜産 ({rare_rank})");
+            assert!(
+                common_rank < rare_rank,
+                "{common} ({common_rank}) must outrank 畜産 ({rare_rank})"
+            );
         }
     }
 
@@ -149,10 +166,16 @@ mod tests {
     fn the_lists_are_the_expected_size() {
         for lang in ["es", "fr", "de"] {
             let n = len(lang).expect("shipped list");
-            assert!((19_000..=20_000).contains(&n), "{lang}: expected ~20k entries, got {n}");
+            assert!(
+                (19_000..=20_000).contains(&n),
+                "{lang}: expected ~20k entries, got {n}"
+            );
         }
         let ja = len("ja").expect("shipped Japanese list");
-        assert!((14_000..=15_000).contains(&ja), "ja: expected ~15k entries, got {ja}");
+        assert!(
+            (14_000..=15_000).contains(&ja),
+            "ja: expected ~15k entries, got {ja}"
+        );
     }
 
     #[test]
@@ -163,7 +186,10 @@ mod tests {
         // changing how ambiguous forms resolve.
         let pasa = rank("es", "pasa").expect("pasa");
         let pasar = rank("es", "pasar").expect("pasar");
-        assert!(pasa < pasar, "expected the conjugation to outrank the infinitive");
+        assert!(
+            pasa < pasar,
+            "expected the conjugation to outrank the infinitive"
+        );
     }
 
     #[test]
@@ -174,8 +200,12 @@ mod tests {
         // `rank` returns None for both "rare" and "wrong case".
         for lang in ["es", "fr", "de"] {
             let text = list_for(lang).expect("shipped list");
-            let cased = text.lines().find(|w| w.chars().any(char::is_uppercase));
-            assert!(cased.is_none(), "{lang}: expected an all-lowercase list, found {cased:?}");
+            let cased =
+                text.lines().find(|w| w.chars().any(char::is_uppercase));
+            assert!(
+                cased.is_none(),
+                "{lang}: expected an all-lowercase list, found {cased:?}"
+            );
         }
     }
 }

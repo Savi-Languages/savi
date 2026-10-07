@@ -15,8 +15,17 @@ import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import { withinBudget } from "../brevity";
 import type { BeatBudget } from "../brevity";
-import { SECOND_PERSON_RULE, scaffoldLanguageRule, toSecondPerson } from "./person";
-import type { PersonaSheet, PlannedBeat, SceneBrief, TargetWord } from "../types";
+import {
+  SECOND_PERSON_RULE,
+  scaffoldLanguageRule,
+  toSecondPerson,
+} from "./person";
+import type {
+  PersonaSheet,
+  PlannedBeat,
+  SceneBrief,
+  TargetWord,
+} from "../types";
 import { NARRATOR, PLAYER } from "../types";
 import {
   HONEST_CONSEQUENCES_RULE,
@@ -74,11 +83,17 @@ export interface PlannerInput {
 
 function poolLines(pool: TargetWord[]): string {
   return pool
-    .map((w) => `- ${w.lemma} (${w.gloss})${w.direction === "production" ? " [aim to elicit]" : ""}`)
+    .map(
+      (w) =>
+        `- ${w.lemma} (${w.gloss})${w.direction === "production" ? " [aim to elicit]" : ""}`,
+    )
     .join("\n");
 }
 
-export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue" = "new"): LlmRequest {
+export function buildPlannerPrompt(
+  input: PlannerInput,
+  mode: "new" | "continue" = "new",
+): LlmRequest {
   const system = rules(
     `You are the designer of a short, playable roleplay scene for someone learning ${input.targetLangName}. You design it; you do not act it out.`,
     languageRule(input.targetLangName, input.narrationLangName),
@@ -134,9 +149,10 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
   "lexicon": ["<every lemma from the list above that could plausibly come up in THIS situation — as many as genuinely belong, typically 15–30. Include the targets>"]
 }`;
 
-  const vocab = input.pool.length === 0
-    ? `No words are due for this learner right now. Write the scene without a vocabulary: leave "lexicon" and "targets" empty and give every beat an empty "pull". Do not invent words.`
-    : `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
+  const vocab =
+    input.pool.length === 0
+      ? `No words are due for this learner right now. Write the scene without a vocabulary: leave "lexicon" and "targets" empty and give every beat an empty "pull". Do not invent words.`
+      : `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
 
 Two lists come out of this, and they do different jobs.
 
@@ -170,7 +186,10 @@ Already used, so prefer other words: ${input.previous.covered.join(", ") || "(no
     maxTokens: PLANNER_MAX_TOKENS,
     messages: [
       { role: "system", content: system },
-      { role: "user", content: `${vocab}\n\n${task}\n\nReply with exactly this shape:\n${shape}` },
+      {
+        role: "user",
+        content: `${vocab}\n\n${task}\n\nReply with exactly this shape:\n${shape}`,
+      },
     ],
   };
 }
@@ -189,7 +208,10 @@ export function asPersona(v: unknown): PersonaSheet | null {
   return {
     // Slugify: the id becomes a record key and appears in prompts, so a stray
     // space or capital would make two spellings of the same character.
-    id: id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+    id: id
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, ""),
     name,
     role: asText(o.role) ?? "",
     voice: asText(o.voice) ?? "",
@@ -275,7 +297,11 @@ function resolveTarget(raw: string, idx: Set<string>): string | null {
  * beat of the scene, and it has to read at a glance. One sentence and twenty
  * words is the budget that separates the three above the way a reader does.
  */
-export const GOAL_BUDGET: BeatBudget = { maxSentences: 1, maxWords: 20, maxCjkChars: 40 };
+export const GOAL_BUDGET: BeatBudget = {
+  maxSentences: 1,
+  maxWords: 20,
+  maxCjkChars: 40,
+};
 
 /** Is the brief's chrome within the goal's budget?
  *
@@ -285,7 +311,10 @@ export const GOAL_BUDGET: BeatBudget = { maxSentences: 1, maxWords: 20, maxCjkCh
  *  after a form, not after a phone call to someone else" — is three lines of
  *  chrome above every beat. Measured in the narration language, which is why
  *  it borrows `brevity`'s budget rather than inventing one. */
-export function goalWithinBudget(brief: SceneBrief, narrationLang: string): boolean {
+export function goalWithinBudget(
+  brief: SceneBrief,
+  narrationLang: string,
+): boolean {
   return withinBudget(brief.goal, narrationLang, GOAL_BUDGET);
 }
 
@@ -319,7 +348,10 @@ export function withShorterGoal(req: LlmRequest, previous: string): LlmRequest {
  * see exactly where it stopped, which is a far better instruction than any
  * number of words about length.
  */
-export function withSmallerBrief(req: LlmRequest, previous: string): LlmRequest {
+export function withSmallerBrief(
+  req: LlmRequest,
+  previous: string,
+): LlmRequest {
   return {
     ...req,
     label: `${req.label}:smaller`,
@@ -334,7 +366,10 @@ export function withSmallerBrief(req: LlmRequest, previous: string): LlmRequest 
   };
 }
 
-export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief | null {
+export function parseSceneBrief(
+  value: unknown,
+  pool?: TargetWord[],
+): SceneBrief | null {
   const o = asRecord(value);
   if (!o) return null;
 
@@ -355,12 +390,12 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
     .map(asPersona)
     .filter((p): p is PersonaSheet => p !== null)
     // Drop any character claiming a RESERVED id. Observed live: asked for the
-    // cast, a model listed `player` among them — reading "who is in this
-    // scene" rather than "who do you voice". Left in, that persona would take
-    // over the learner's own transcript channel, and the orchestrator naming it as
-    // a speaker would spawn a call that writes the player's lines — the one
-    // thing every prompt in this feature forbids. Structurally impossible is
-    // better than forbidden.
+    // cast, a model listed `player` among them — reading "who is in this scene"
+    // rather than "who do you voice". Left in, that persona would take over the
+    // learner's own transcript channel, and the orchestrator naming it as a
+    // speaker would spawn a call that writes the player's lines — the one thing
+    // every prompt in this feature forbids. Structurally impossible is better
+    // than forbidden.
     .filter((p) => p.id !== PLAYER && p.id !== NARRATOR);
   // Pulls are resolved to pool lemmas HERE, so `steerFor` and `startCoverage`
   // are reading the same strings coverage will be matched against.
@@ -405,14 +440,25 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
     targets: [...planned],
     lexicon: [...lexicon],
     // Who is there at the curtain. Filtered to the cast; absent means all.
-    present: o.present === undefined ? undefined : asArray(o.present)
-      .map(asText)
-      .filter((s): s is string => s !== null)
-      .map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
-      .filter((s) => cast.some((c) => c.id === s)),
+    present:
+      o.present === undefined
+        ? undefined
+        : asArray(o.present)
+            .map(asText)
+            .filter((s): s is string => s !== null)
+            .map((s) =>
+              s
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-|-$/g, ""),
+            )
+            .filter((s) => cast.some((c) => c.id === s)),
   };
 }
 
-export function parsePlannerReply(text: string, pool?: TargetWord[]): SceneBrief | null {
+export function parsePlannerReply(
+  text: string,
+  pool?: TargetWord[],
+): SceneBrief | null {
   return parseLlmJson(text, (v) => parseSceneBrief(v, pool));
 }

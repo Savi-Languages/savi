@@ -21,9 +21,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use savi_core::analyzer::Analyzer;
-use crate::annotate::{annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk};
+use crate::annotate::{
+    annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk,
+};
 use crate::card::CardEnrichment;
+use savi_core::analyzer::Analyzer;
 
 // A full card (pitch + core meaning + 3 examples with JP+reading+EN + similar +
 // opposites + note + translation + contextual) in JSON runs long once the
@@ -56,7 +58,8 @@ const MAX_TRANSCRIPT_CHARS: usize = 16_000;
 
 /// Where to reach the cloud AI proxy, plus the caller's bearer to relay. The
 /// daemon holds no key (SV-16) — it forwards the Supabase JWT it already
-/// verified on the inbound request; the cloud holds the keys and runs the chain.
+/// verified on the inbound request; the cloud holds the keys and runs the
+/// chain.
 pub struct Cloud<'a> {
     /// Cloud base URL, e.g. `https://savi.tianxiaocao.com` (no trailing `/v2`).
     pub base_url: &'a str,
@@ -70,7 +73,8 @@ fn user_message(prompt: &str) -> Vec<serde_json::Value> {
     vec![serde_json::json!({ "role": "user", "content": prompt })]
 }
 
-/// A cloud completion plus whether the provider cut it off at the token ceiling.
+/// A cloud completion plus whether the provider cut it off at the token
+/// ceiling.
 ///
 /// The flag matters only to callers that PERSIST the text. A truncated reply is
 /// still worth showing — a cut-off answer beats none — but caching one turns a
@@ -81,9 +85,9 @@ struct CloudReply {
 }
 
 /// Ask the cloud AI proxy for a completion, relaying the caller's JWT. Returns
-/// the reply, or `None` on any failure (no JWT, no cloud, network, non-2xx, or a
-/// reply without non-empty `text`) — the caller then falls back. The cloud runs
-/// the multi-provider chain internally; `profile` is `"fast"`/`"quality"`.
+/// the reply, or `None` on any failure (no JWT, no cloud, network, non-2xx, or
+/// a reply without non-empty `text`) — the caller then falls back. The cloud
+/// runs the multi-provider chain internally; `profile` is `"fast"`/`"quality"`.
 fn call_cloud(
     cloud: &Cloud,
     messages: Vec<serde_json::Value>,
@@ -113,19 +117,45 @@ fn call_cloud(
             return None;
         }
     };
-    let text = resp["text"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty())?;
+    let text = resp["text"]
+        .as_str()
+        .map(str::to_string)
+        .filter(|s| !s.trim().is_empty())?;
     // A missing `truncated` (older cloud build) reads as false — never invent
     // truncation, or a perfectly good reply gets thrown away.
-    Some(CloudReply { text, truncated: resp["truncated"].as_bool().unwrap_or(false) })
+    Some(CloudReply {
+        text,
+        truncated: resp["truncated"].as_bool().unwrap_or(false),
+    })
 }
 
-/// Explicit regeneration sends the editor text verbatim and never reuses an old completion.
-pub(crate) fn regenerate(cloud: &Cloud, prompt: &str) -> Option<CardEnrichment> {
-    let reply = call_cloud(cloud, user_message(prompt), MAX_TOKENS, "learning")?;
-    if reply.truncated { return None; }
+/// Explicit regeneration sends the editor text verbatim and never reuses an old
+/// completion.
+pub(crate) fn regenerate(
+    cloud: &Cloud,
+    prompt: &str,
+) -> Option<CardEnrichment> {
+    let reply =
+        call_cloud(cloud, user_message(prompt), MAX_TOKENS, "learning")?;
+    if reply.truncated {
+        return None;
+    }
     let card = parse_enrichment(&reply.text)?;
-    if card.word_in_context.as_deref().unwrap_or("").trim().is_empty()
-        || card.sentence_in_context.as_deref().unwrap_or("").trim().is_empty() { return None; }
+    if card
+        .word_in_context
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+        || card
+            .sentence_in_context
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+    {
+        return None;
+    }
     Some(card)
 }
 
@@ -153,9 +183,18 @@ pub fn enrich(
     if let Some(cached) = read_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let prompt =
-        build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines, episode_gist);
-    let text = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "learning")?.text;
+    let prompt = build_prompt(
+        term,
+        reading,
+        sentence,
+        glosses,
+        kanji_context,
+        prev_lines,
+        next_lines,
+        episode_gist,
+    );
+    let text =
+        call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "learning")?.text;
     match parse_enrichment(&text) {
         Some(enriched) => {
             write_cache(cache_dir, &key, &enriched);
@@ -172,10 +211,15 @@ pub fn enrich(
 
 /// Summarize a whole-episode transcript into a short gist (setting, characters,
 /// overall situation), cached on disk by transcript content. One cloud call,
-/// reused by every card in the episode, so the scene-level lens can reason about
-/// the episode arc — not just the ±N surrounding lines. `None` when the caller
-/// isn't signed in, the cloud fails, or the transcript is too short to summarize.
-pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option<String> {
+/// reused by every card in the episode, so the scene-level lens can reason
+/// about the episode arc — not just the ±N surrounding lines. `None` when the
+/// caller isn't signed in, the cloud fails, or the transcript is too short to
+/// summarize.
+pub fn episode_gist(
+    cloud: &Cloud,
+    cache_dir: &Path,
+    lines: &[String],
+) -> Option<String> {
     if lines.len() < 10 {
         return None;
     }
@@ -184,7 +228,8 @@ pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option
         return Some(cached);
     }
     let prompt = build_gist_prompt(&condense_transcript(lines));
-    let reply = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "learning")?;
+    let reply =
+        call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "learning")?;
     let gist = reply.text.trim().to_string();
     if gist.is_empty() {
         return None;
@@ -194,7 +239,8 @@ pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option
     // the gist is fed into `build_explain_prompt`, `build_segment_prompt` and
     // `build_prompt`, so a cached fragment silently degrades the context of
     // every explain, segment and enrichment call for this episode, forever.
-    // `gist_cache_key` is derived from the transcript, so the bad key is stable.
+    // `gist_cache_key` is derived from the transcript, so the bad key is
+    // stable.
     if reply.truncated {
         eprintln!("savi ai: episode gist hit the {MAX_TOKENS}-token ceiling — returning it uncached");
         return Some(gist);
@@ -225,7 +271,12 @@ fn condense_transcript(lines: &[String]) -> String {
     }
     let keep = (lines.len() * MAX_TRANSCRIPT_CHARS / total).max(1);
     let stride = (lines.len() / keep).max(1);
-    lines.iter().step_by(stride).cloned().collect::<Vec<_>>().join("\n")
+    lines
+        .iter()
+        .step_by(stride)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn gist_cache_key(lines: &[String]) -> String {
@@ -315,9 +366,13 @@ pub fn segment_line(
         return Some(cached);
     }
     // Segmentation is interactive (fires on a word tap) → the "fast" profile
-    // tells the cloud to prefer Groq/Cerebras (sub-second) over qwen/OpenRouter.
-    let prompt = build_segment_prompt(line, prev_lines, next_lines, episode_gist);
-    let text = call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?.text;
+    // tells the cloud to prefer Groq/Cerebras (sub-second) over
+    // qwen/OpenRouter.
+    let prompt =
+        build_segment_prompt(line, prev_lines, next_lines, episode_gist);
+    let text =
+        call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?
+            .text;
     let raw = match parse_segmentation(&text) {
         Some(raw) => raw,
         None => {
@@ -326,8 +381,8 @@ pub fn segment_line(
             return None;
         }
     };
-    // Validate the surfaces reproduce the line (offset invariant). A hallucinated
-    // boundary is rejected here → fall back to rule-based tokens.
+    // Validate the surfaces reproduce the line (offset invariant). A
+    // hallucinated boundary is rejected here → fall back to rule-based tokens.
     let raw_chunks: Vec<RawChunk> = raw
         .iter()
         .map(|c| RawChunk {
@@ -349,9 +404,10 @@ pub fn segment_line(
     Some(chunks)
 }
 
-/// Map the reconciled tokens (which may include spliced whitespace gaps) back to
-/// the model's chunks IN ORDER, attaching each chunk's contextual gloss/grammar
-/// and resolving its reading (AI reading preferred, else regenerated for kanji).
+/// Map the reconciled tokens (which may include spliced whitespace gaps) back
+/// to the model's chunks IN ORDER, attaching each chunk's contextual
+/// gloss/grammar and resolving its reading (AI reading preferred, else
+/// regenerated for kanji).
 fn finalize_chunks(
     reconciled: Vec<crate::annotate::AnnotatedToken>,
     raw: &[RawSegment],
@@ -360,39 +416,60 @@ fn finalize_chunks(
     let mut out = Vec::with_capacity(reconciled.len());
     let mut ri = 0; // next raw chunk to consume
     for tok in reconciled {
-        // A reconciled token is a real chunk when it matches the next raw surface;
-        // otherwise it's a spliced gap (dropped whitespace) → inert, no gloss.
+        // A reconciled token is a real chunk when it matches the next raw
+        // surface; otherwise it's a spliced gap (dropped whitespace) → inert,
+        // no gloss.
         if raw.get(ri).map(|r| r.surface == tok.text).unwrap_or(false) {
             let r = &raw[ri];
             ri += 1;
-            let opt =
-                |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+            let opt = |o: &Option<String>| {
+                o.as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            };
             out.push(SegmentChunk {
-                reading: chunk_reading(&tok.text, r.reading.as_deref(), analyzer),
+                reading: chunk_reading(
+                    &tok.text,
+                    r.reading.as_deref(),
+                    analyzer,
+                ),
                 lemma: tok.lemma.or_else(|| opt(&r.lemma)),
                 gloss: opt(&r.meaning),
                 grammar: opt(&r.grammar),
                 text: tok.text,
             });
         } else {
-            out.push(SegmentChunk { text: tok.text, reading: None, lemma: None, gloss: None, grammar: None });
+            out.push(SegmentChunk {
+                text: tok.text,
+                reading: None,
+                lemma: None,
+                gloss: None,
+                grammar: None,
+            });
         }
     }
     out
 }
 
 /// Resolve a chunk's hiragana reading: prefer the AI's contextual reading (it
-/// knows は = "wa"), normalized to hiragana; else, only for kanji-bearing chunks,
-/// regenerate from the analyzer so furigana never goes blank.
-fn chunk_reading(text: &str, ai_reading: Option<&str>, analyzer: &dyn Analyzer) -> Option<String> {
+/// knows は = "wa"), normalized to hiragana; else, only for kanji-bearing
+/// chunks, regenerate from the analyzer so furigana never goes blank.
+fn chunk_reading(
+    text: &str,
+    ai_reading: Option<&str>,
+    analyzer: &dyn Analyzer,
+) -> Option<String> {
     if let Some(r) = ai_reading.map(str::trim).filter(|s| !s.is_empty()) {
         return Some(kata_to_hira(r));
     }
     if !contains_kanji(text) {
         return None;
     }
-    let regen: String =
-        annotate_line(analyzer, text).into_iter().map(|t| t.reading.unwrap_or(t.text)).collect();
+    let regen: String = annotate_line(analyzer, text)
+        .into_iter()
+        .map(|t| t.reading.unwrap_or(t.text))
+        .collect();
     (!regen.is_empty()).then_some(regen)
 }
 
@@ -440,12 +517,20 @@ fn build_segment_prompt(
 fn parse_segmentation(text: &str) -> Option<Vec<RawSegment>> {
     let cleaned = escape_control_chars_in_strings(&extract_json_object(text));
     let parsed: RawSegmentation = serde_json::from_str(&cleaned).ok()?;
-    let chunks: Vec<RawSegment> =
-        parsed.chunks.into_iter().filter(|c| !c.surface.trim().is_empty()).collect();
+    let chunks: Vec<RawSegment> = parsed
+        .chunks
+        .into_iter()
+        .filter(|c| !c.surface.trim().is_empty())
+        .collect();
     (!chunks.is_empty()).then_some(chunks)
 }
 
-fn segment_cache_key(line: &str, prev: &[String], next: &[String], episode_gist: Option<&str>) -> String {
+fn segment_cache_key(
+    line: &str,
+    prev: &[String],
+    next: &[String],
+    episode_gist: Option<&str>,
+) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     line.hash(&mut h);
@@ -473,10 +558,11 @@ fn write_segment_cache(dir: &Path, key: &str, chunks: &[SegmentChunk]) {
 }
 
 /// A tutor-style explanation of ONE word as used in a specific sentence — what
-/// it means HERE, its grammatical role, and its nuance, in 2-3 sentences. Cached
-/// on disk by (term, sentence, scene), **except when the reply was truncated**
-/// (see below). The "fast" profile is used (this is interactive — fires on a
-/// word tap). `None` when the caller isn't signed in or the cloud fails.
+/// it means HERE, its grammatical role, and its nuance, in 2-3 sentences.
+/// Cached on disk by (term, sentence, scene), **except when the reply was
+/// truncated** (see below). The "fast" profile is used (this is interactive —
+/// fires on a word tap). `None` when the caller isn't signed in or the cloud
+/// fails.
 #[allow(clippy::too_many_arguments)]
 pub fn explain_word(
     cloud: &Cloud,
@@ -491,20 +577,30 @@ pub fn explain_word(
     if term.trim().is_empty() || sentence.trim().is_empty() {
         return None;
     }
-    let key = explain_cache_key(term, sentence, prev_lines, next_lines, episode_gist);
+    let key =
+        explain_cache_key(term, sentence, prev_lines, next_lines, episode_gist);
     if let Some(cached) = read_explain_cache(cache_dir, &key) {
         return Some(cached);
     }
     // Interactive (fires on a tap) → "fast" profile (Groq/Cerebras first).
-    let prompt = build_explain_prompt(term, reading, sentence, prev_lines, next_lines, episode_gist);
-    let reply = call_cloud(cloud, user_message(&prompt), EXPLAIN_MAX_TOKENS, "fast")?;
+    let prompt = build_explain_prompt(
+        term,
+        reading,
+        sentence,
+        prev_lines,
+        next_lines,
+        episode_gist,
+    );
+    let reply =
+        call_cloud(cloud, user_message(&prompt), EXPLAIN_MAX_TOKENS, "fast")?;
     let explanation = reply.text.trim().to_string();
     if explanation.is_empty() {
         return None;
     }
     // Show a truncated explanation but NEVER cache it. The cache has no TTL and
-    // no invalidation, so writing a fragment here would serve that half-sentence
-    // for this word forever; leaving it out means the next tap simply retries.
+    // no invalidation, so writing a fragment here would serve that
+    // half-sentence for this word forever; leaving it out means the next tap
+    // simply retries.
     if reply.truncated {
         eprintln!(
             "savi ai: explanation for {term:?} hit the {EXPLAIN_MAX_TOKENS}-token ceiling — \
@@ -516,8 +612,8 @@ pub fn explain_word(
     Some(explanation)
 }
 
-/// A teaching prompt: explain one word in the context of its sentence, the way a
-/// patient sensei would — grounded in this exact line, not a generic gloss.
+/// A teaching prompt: explain one word in the context of its sentence, the way
+/// a patient sensei would — grounded in this exact line, not a generic gloss.
 fn build_explain_prompt(
     term: &str,
     reading: Option<&str>,
@@ -601,8 +697,14 @@ pub(crate) fn build_prompt(
     next_lines: &[String],
     episode_gist: Option<&str>,
 ) -> String {
-    let reading = reading.map(|r| format!("\nReading: {r}")).unwrap_or_default();
-    let meanings = if glosses.is_empty() { "(none)".to_string() } else { glosses.join("; ") };
+    let reading = reading
+        .map(|r| format!("\nReading: {r}"))
+        .unwrap_or_default();
+    let meanings = if glosses.is_empty() {
+        "(none)".to_string()
+    } else {
+        glosses.join("; ")
+    };
     let kanji = if kanji_context.is_empty() {
         String::new()
     } else {
@@ -611,7 +713,11 @@ pub(crate) fn build_prompt(
     let episode = episode_gist
         .map(|g| g.trim())
         .filter(|g| !g.is_empty())
-        .map(|g| format!("Episode context (overall gist of the whole episode):\n{g}\n\n"))
+        .map(|g| {
+            format!(
+                "Episode context (overall gist of the whole episode):\n{g}\n\n"
+            )
+        })
         .unwrap_or_default();
     let dialogue = format_dialogue(sentence, prev_lines, next_lines);
     format!(
@@ -647,11 +753,17 @@ pub(crate) fn build_prompt(
 /// prompt, marking the target with ▶ so the model knows which line the word was
 /// mined from. With no neighbors (text-only mine) it degrades to a single
 /// labelled line.
-fn format_dialogue(sentence: &str, prev_lines: &[String], next_lines: &[String]) -> String {
+fn format_dialogue(
+    sentence: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+) -> String {
     if prev_lines.is_empty() && next_lines.is_empty() {
         return format!("Target line: {sentence}");
     }
-    let mut d = String::from("Surrounding dialogue (in spoken order; ▶ marks the target line):\n");
+    let mut d = String::from(
+        "Surrounding dialogue (in spoken order; ▶ marks the target line):\n",
+    );
     for l in prev_lines {
         d.push_str(&format!("   {l}\n"));
     }
@@ -702,7 +814,9 @@ fn escape_control_chars_in_strings(s: &str) -> String {
                 '\n' => out.push_str("\\n"),
                 '\r' => out.push_str("\\r"),
                 '\t' => out.push_str("\\t"),
-                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c if (c as u32) < 0x20 => {
+                    out.push_str(&format!("\\u{:04x}", c as u32))
+                }
                 _ => out.push(c),
             }
         } else {
@@ -726,7 +840,9 @@ fn extract_json_object(text: &str) -> String {
 }
 
 fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
-    let opt = |o: Option<String>| o.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let opt = |o: Option<String>| {
+        o.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
     e.pitch_display = opt(e.pitch_display);
     e.core_meaning = opt(e.core_meaning);
     e.metaphorical = opt(e.metaphorical);
@@ -735,7 +851,8 @@ fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
     e.contextual_meaning = opt(e.contextual_meaning);
     e.word_in_context = opt(e.word_in_context);
     e.sentence_in_context = opt(e.sentence_in_context);
-    e.examples.retain(|x| !x.jp.trim().is_empty() && !x.en.trim().is_empty());
+    e.examples
+        .retain(|x| !x.jp.trim().is_empty() && !x.en.trim().is_empty());
     e.examples.truncate(3);
     e.similar.retain(|r| !r.word.trim().is_empty());
     e.opposites.retain(|r| !r.word.trim().is_empty());
@@ -756,7 +873,10 @@ fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
 
 fn strip_code_fences(text: &str) -> String {
     let t = text.trim();
-    let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .unwrap_or(t);
     let t = t.strip_suffix("```").unwrap_or(t);
     t.trim().to_string()
 }
@@ -801,8 +921,9 @@ mod tests {
     use super::*;
 
     // The provider fallback chain + keys moved to savi-cloud (SV-16); its
-    // ordering/retry/quota-fallthrough is tested there (crates/savi-cloud/src/ai.rs).
-    // Here we only guard the daemon's side: no relayed JWT → no cloud call.
+    // ordering/retry/quota-fallthrough is tested there
+    // (crates/savi-cloud/src/ai.rs). Here we only guard the daemon's side: no
+    // relayed JWT → no cloud call.
 
     /// A one-shot loopback stand-in for `POST /v2/ai/chat`.
     ///
@@ -818,34 +939,92 @@ mod tests {
     fn regeneration_sends_exact_prompt_and_rejects_incomplete_output() {
         let prompt = "Custom instruction\nKeep this literal: 教授";
         let base = crate::test_http::one_shot_json_cloud(move |req| {
-            let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-            assert_eq!(body["messages"][0]["content"], "Custom instruction\nKeep this literal: 教授");
+            let body: serde_json::Value =
+                serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap())
+                    .unwrap();
+            assert_eq!(
+                body["messages"][0]["content"],
+                "Custom instruction\nKeep this literal: 教授"
+            );
             serde_json::json!({"text": "{\"word_in_context\":\"career goal\",\"sentence_in_context\":\"reported ambition\"}", "truncated":false}).to_string()
         });
-        let cloud = Cloud {base_url:&base,jwt:"test"};
-        assert_eq!(regenerate(&cloud,prompt).unwrap().word_in_context.as_deref(),Some("career goal"));
-        let base = fake_cloud(serde_json::json!({"text":"{}", "truncated":false}));
-        assert!(regenerate(&Cloud{base_url:&base,jwt:"test"},prompt).is_none());
-        let base = fake_cloud(serde_json::json!({"text":"{}", "truncated":true}));
-        assert!(regenerate(&Cloud{base_url:&base,jwt:"test"},prompt).is_none());
+        let cloud = Cloud {
+            base_url: &base,
+            jwt: "test",
+        };
+        assert_eq!(
+            regenerate(&cloud, prompt)
+                .unwrap()
+                .word_in_context
+                .as_deref(),
+            Some("career goal")
+        );
+        let base =
+            fake_cloud(serde_json::json!({"text":"{}", "truncated":false}));
+        assert!(regenerate(
+            &Cloud {
+                base_url: &base,
+                jwt: "test"
+            },
+            prompt
+        )
+        .is_none());
+        let base =
+            fake_cloud(serde_json::json!({"text":"{}", "truncated":true}));
+        assert!(regenerate(
+            &Cloud {
+                base_url: &base,
+                jwt: "test"
+            },
+            prompt
+        )
+        .is_none());
     }
 
     fn cached_files(dir: &std::path::Path) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-        entries.filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned())).collect()
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|e| {
+                Some(e.ok()?.file_name().to_string_lossy().into_owned())
+            })
+            .collect()
     }
 
-    fn explain_against(reply: serde_json::Value, cache: &std::path::Path) -> Option<String> {
+    fn explain_against(
+        reply: serde_json::Value,
+        cache: &std::path::Path,
+    ) -> Option<String> {
         let base = fake_cloud(reply);
-        let cloud = Cloud { base_url: &base, jwt: "test-jwt" };
-        explain_word(&cloud, cache, "なんて", None, "なんて言えばいい", &[], &[], None)
+        let cloud = Cloud {
+            base_url: &base,
+            jwt: "test-jwt",
+        };
+        explain_word(
+            &cloud,
+            cache,
+            "なんて",
+            None,
+            "なんて言えばいい",
+            &[],
+            &[],
+            None,
+        )
     }
 
     /// `episode_gist` needs >= 10 lines to get past its early return.
-    fn gist_against(reply: serde_json::Value, cache: &std::path::Path) -> Option<String> {
+    fn gist_against(
+        reply: serde_json::Value,
+        cache: &std::path::Path,
+    ) -> Option<String> {
         let base = fake_cloud(reply);
-        let cloud = Cloud { base_url: &base, jwt: "test-jwt" };
-        let lines: Vec<String> = (0..12).map(|i| format!("línea {i} del episodio")).collect();
+        let cloud = Cloud {
+            base_url: &base,
+            jwt: "test-jwt",
+        };
+        let lines: Vec<String> =
+            (0..12).map(|i| format!("línea {i} del episodio")).collect();
         episode_gist(&cloud, cache, &lines)
     }
 
@@ -853,8 +1032,8 @@ mod tests {
     fn a_truncated_episode_gist_is_returned_but_never_cached() {
         // Worse than the explain case: the gist feeds build_explain_prompt,
         // build_segment_prompt AND build_prompt, so a cached fragment degrades
-        // every AI call for the episode — and gist_cache_key is derived from the
-        // transcript, so the poisoned key is stable forever.
+        // every AI call for the episode — and gist_cache_key is derived from
+        // the transcript, so the poisoned key is stable forever.
         let cache = tempfile::tempdir().unwrap();
         let out = gist_against(
             serde_json::json!({
@@ -863,7 +1042,10 @@ mod tests {
             }),
             cache.path(),
         );
-        assert_eq!(out.as_deref(), Some("A detective drama set in Osaka. The lead is"));
+        assert_eq!(
+            out.as_deref(),
+            Some("A detective drama set in Osaka. The lead is")
+        );
         assert!(
             cached_files(cache.path()).is_empty(),
             "a truncated gist must leave the cache untouched, got {:?}",
@@ -881,8 +1063,15 @@ mod tests {
             }),
             cache.path(),
         );
-        assert_eq!(out.as_deref(), Some("A complete three-sentence summary of the episode."));
-        assert_eq!(cached_files(cache.path()).len(), 1, "the finished gist is cached");
+        assert_eq!(
+            out.as_deref(),
+            Some("A complete three-sentence summary of the episode.")
+        );
+        assert_eq!(
+            cached_files(cache.path()).len(),
+            1,
+            "the finished gist is cached"
+        );
     }
 
     #[test]
@@ -898,7 +1087,10 @@ mod tests {
             }),
             cache.path(),
         );
-        assert_eq!(out.as_deref(), Some("It marks surprise, and the speaker is"));
+        assert_eq!(
+            out.as_deref(),
+            Some("It marks surprise, and the speaker is")
+        );
         assert!(
             cached_files(cache.path()).is_empty(),
             "a truncated reply must leave the cache untouched, got {:?}",
@@ -917,7 +1109,11 @@ mod tests {
             cache.path(),
         );
         assert_eq!(out.as_deref(), Some("A complete, finished explanation."));
-        assert_eq!(cached_files(cache.path()).len(), 1, "the finished reply is cached");
+        assert_eq!(
+            cached_files(cache.path()).len(),
+            1,
+            "the finished reply is cached"
+        );
     }
 
     #[test]
@@ -930,17 +1126,27 @@ mod tests {
             cache.path(),
         );
         assert_eq!(out.as_deref(), Some("Older cloud build."));
-        assert_eq!(cached_files(cache.path()).len(), 1, "absent truncated → cacheable");
+        assert_eq!(
+            cached_files(cache.path()).len(),
+            1,
+            "absent truncated → cacheable"
+        );
     }
 
     #[test]
     fn call_cloud_returns_none_without_a_jwt() {
         // A LAN-token caller (no signed-in identity) has no JWT to relay, so AI
         // is unavailable and the caller falls back — no network is attempted.
-        let cloud = Cloud { base_url: "https://savi.example", jwt: "" };
+        let cloud = Cloud {
+            base_url: "https://savi.example",
+            jwt: "",
+        };
         assert!(call_cloud(&cloud, user_message("hi"), 100, "fast").is_none());
         // And with no cloud configured, likewise None.
-        let cloud = Cloud { base_url: "", jwt: "some-jwt" };
+        let cloud = Cloud {
+            base_url: "",
+            jwt: "some-jwt",
+        };
         assert!(call_cloud(&cloud, user_message("hi"), 100, "fast").is_none());
     }
 
@@ -959,12 +1165,21 @@ mod tests {
             "sentence_in_context": "the suspect is stonewalling the detective"
         }"#;
         let e = parse_enrichment(text).expect("usable");
-        assert_eq!(e.core_meaning.as_deref(), Some("the right to remain silent"));
+        assert_eq!(
+            e.core_meaning.as_deref(),
+            Some("the right to remain silent")
+        );
         assert!(e.metaphorical.is_none(), "empty string trims to None");
         assert_eq!(e.examples[0].reading, "もくひする");
         assert_eq!(e.opposites[0].word, "自白");
-        assert_eq!(e.word_in_context.as_deref(), Some("here it marks an active refusal, not mere quiet"));
-        assert_eq!(e.sentence_in_context.as_deref(), Some("the suspect is stonewalling the detective"));
+        assert_eq!(
+            e.word_in_context.as_deref(),
+            Some("here it marks an active refusal, not mere quiet")
+        );
+        assert_eq!(
+            e.sentence_in_context.as_deref(),
+            Some("the suspect is stonewalling the detective")
+        );
     }
 
     #[test]
@@ -981,34 +1196,59 @@ mod tests {
         );
         // The neighbors are present and the target line is marked with ▶.
         assert!(prompt.contains("Surrounding dialogue"));
-        assert!(prompt.contains("▶  黙秘します"), "target line marked: {prompt}");
-        assert!(prompt.contains("弁護士を呼んでください") && prompt.contains("話す気はありません"));
+        assert!(
+            prompt.contains("▶  黙秘します"),
+            "target line marked: {prompt}"
+        );
+        assert!(
+            prompt.contains("弁護士を呼んでください")
+                && prompt.contains("話す気はありません")
+        );
         // Both context lenses are requested.
-        assert!(prompt.contains("word_in_context") && prompt.contains("sentence_in_context"));
+        assert!(
+            prompt.contains("word_in_context")
+                && prompt.contains("sentence_in_context")
+        );
     }
 
     #[test]
     fn prompt_degrades_to_a_single_line_with_no_neighbors() {
-        let prompt = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
+        let prompt =
+            build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
         assert!(prompt.contains("Target line: 猫が好き"));
         assert!(!prompt.contains("Surrounding dialogue"));
     }
 
     #[test]
     fn prompt_includes_the_episode_gist_when_present() {
-        let with = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], Some("A lonely detective adopts a cat."));
+        let with = build_prompt(
+            "猫",
+            None,
+            "猫が好き",
+            &[],
+            "",
+            &[],
+            &[],
+            Some("A lonely detective adopts a cat."),
+        );
         assert!(with.contains("Episode context"));
         assert!(with.contains("A lonely detective adopts a cat."));
         // Absent when no gist is supplied.
-        let without = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
+        let without =
+            build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
         assert!(!without.contains("Episode context"));
     }
 
     #[test]
     fn condense_transcript_samples_a_long_episode_within_budget() {
-        let lines: Vec<String> = (0..5000).map(|i| format!("セリフ{i}です")).collect();
+        let lines: Vec<String> =
+            (0..5000).map(|i| format!("セリフ{i}です")).collect();
         let out = condense_transcript(&lines);
-        assert!(out.chars().count() <= MAX_TRANSCRIPT_CHARS * 2, "sampled down: {}", out.chars().count());
+        assert!(
+            out.chars().count() <= MAX_TRANSCRIPT_CHARS * 2,
+            "sampled down: {}",
+            out.chars().count()
+        );
         // A short transcript is returned whole.
         let short = vec!["一".to_string(), "二".to_string()];
         assert_eq!(condense_transcript(&short), "一\n二");
@@ -1032,17 +1272,20 @@ mod tests {
     #[test]
     fn salvages_a_raw_newline_inside_a_string_value() {
         // The exact gemini-2.5-flash failure: a multi-line string value with a
-        // literal newline (invalid JSON), wrapped in a ```json fence. Before the
-        // sanitizer this returned None and the card silently lost its enrichment.
+        // literal newline (invalid JSON), wrapped in a ```json fence. Before
+        // the sanitizer this returned None and the card silently lost its
+        // enrichment.
         let text = "```json\n{\n\"pitch_display\": \"【LHL】 (nakadaka)\",\n\"core_meaning\": \"first line\nsecond line\"\n}\n```";
-        let e = parse_enrichment(text).expect("salvaged despite the raw newline");
+        let e =
+            parse_enrichment(text).expect("salvaged despite the raw newline");
         assert_eq!(e.pitch_display.as_deref(), Some("【LHL】 (nakadaka)"));
         assert_eq!(e.core_meaning.as_deref(), Some("first line\nsecond line"));
     }
 
     #[test]
     fn salvages_a_raw_tab_inside_a_string_value() {
-        let e = parse_enrichment("{\"core_meaning\":\"a\tb\"}").expect("salvaged despite the raw tab");
+        let e = parse_enrichment("{\"core_meaning\":\"a\tb\"}")
+            .expect("salvaged despite the raw tab");
         assert_eq!(e.core_meaning.as_deref(), Some("a\tb"));
     }
 
@@ -1058,7 +1301,9 @@ mod tests {
     fn empty_or_contentless_yields_none() {
         assert!(parse_enrichment("not json").is_none());
         assert!(parse_enrichment(r#"{"unrelated":1}"#).is_none());
-        assert!(parse_enrichment(r#"{"core_meaning":"","examples":[]}"#).is_none());
+        assert!(
+            parse_enrichment(r#"{"core_meaning":"","examples":[]}"#).is_none()
+        );
     }
 
     #[test]
@@ -1076,15 +1321,22 @@ mod tests {
         // The same word + line in two different scenes must not collide — the
         // in-context reading depends on the neighbors.
         let bare = cache_key("黙秘", "黙秘します", &[], &[], None);
-        let scene_a = cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None);
-        let scene_b = cache_key("黙秘", "黙秘します", &["やめろ".into()], &[], None);
+        let scene_a =
+            cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None);
+        let scene_b =
+            cache_key("黙秘", "黙秘します", &["やめろ".into()], &[], None);
         assert_ne!(bare, scene_a);
         assert_ne!(scene_a, scene_b);
         // ...but the identical line re-mined (same neighbors) reuses the cache.
-        assert_eq!(scene_a, cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None));
+        assert_eq!(
+            scene_a,
+            cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None)
+        );
         // The episode gist also keys the cache (same line, different episode).
-        let gist_a = cache_key("黙秘", "黙秘します", &[], &[], Some("courtroom drama"));
-        let gist_b = cache_key("黙秘", "黙秘します", &[], &[], Some("school comedy"));
+        let gist_a =
+            cache_key("黙秘", "黙秘します", &[], &[], Some("courtroom drama"));
+        let gist_b =
+            cache_key("黙秘", "黙秘します", &[], &[], Some("school comedy"));
         assert_ne!(bare, gist_a);
         assert_ne!(gist_a, gist_b);
     }
@@ -1121,18 +1373,30 @@ mod tests {
     #[test]
     fn segment_prompt_demands_exact_concatenation_with_the_でも_example() {
         let p = build_segment_prompt("でも、行きたくない", &[], &[], None);
-        assert!(p.contains("でも at the START"), "covers the conjunction case");
+        assert!(
+            p.contains("でも at the START"),
+            "covers the conjunction case"
+        );
         assert!(p.contains("本でも"), "covers the で+も case");
-        assert!(p.contains("reproduce the line EXACTLY"), "hard concatenation requirement");
+        assert!(
+            p.contains("reproduce the line EXACTLY"),
+            "hard concatenation requirement"
+        );
         assert!(p.contains("でも、行きたくない"), "includes the line");
     }
 
     #[test]
     fn segment_prompt_includes_the_gist_when_present() {
-        let with = build_segment_prompt("猫", &[], &[], Some("A lonely detective adopts a cat."));
+        let with = build_segment_prompt(
+            "猫",
+            &[],
+            &[],
+            Some("A lonely detective adopts a cat."),
+        );
         assert!(with.contains("Episode context"));
         assert!(with.contains("A lonely detective adopts a cat."));
-        assert!(!build_segment_prompt("猫", &[], &[], None).contains("Episode context"));
+        assert!(!build_segment_prompt("猫", &[], &[], None)
+            .contains("Episode context"));
     }
 
     #[test]
@@ -1149,7 +1413,10 @@ mod tests {
         }];
         write_segment_cache(dir.path(), &key, &chunks);
         assert_eq!(read_segment_cache(dir.path(), &key), Some(chunks));
-        assert_ne!(key, segment_cache_key("でもね", &[], &[], Some("courtroom")));
+        assert_ne!(
+            key,
+            segment_cache_key("でもね", &[], &[], Some("courtroom"))
+        );
         assert_ne!(key, segment_cache_key("でもね", &["前".into()], &[], None));
         assert!(key.starts_with("seg-"));
     }

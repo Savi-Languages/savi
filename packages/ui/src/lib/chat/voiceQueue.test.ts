@@ -77,7 +77,13 @@ describe("voiceQueue", () => {
 
   it("passes the voice options through", async () => {
     const seen: Record<string, unknown>[] = [];
-    const q = voiceQueue<Record<string, unknown>>((_t, o) => { seen.push(o); o.onDone(); }, () => {});
+    const q = voiceQueue<Record<string, unknown>>(
+      (_t, o) => {
+        seen.push(o);
+        o.onDone();
+      },
+      () => {},
+    );
     await q.say("x", { pitch: 1.2, rate: 0.9 });
     expect(seen[0]).toMatchObject({ pitch: 1.2, rate: 0.9 });
   });

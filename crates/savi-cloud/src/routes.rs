@@ -8,8 +8,9 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
-    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementBucket,
-    EngagementByKind, EngagementSession, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
+    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind,
+    EngagementBucket, EngagementByKind, EngagementSession, SourceTotal,
+    SpeechByKind, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -111,13 +112,18 @@ fn bridge_deliberate_gaps(
     raw: &[EngagementSession],
     deliberate: &[String],
 ) -> Vec<EngagementSession> {
-    let mut by_source: BTreeMap<&str, Vec<&EngagementSession>> = BTreeMap::new();
+    let mut by_source: BTreeMap<&str, Vec<&EngagementSession>> =
+        BTreeMap::new();
     for s in raw {
         if s.kind != ActivityKind::Ambient {
             continue;
         }
-        let Some(src) = s.source.as_deref() else { continue };
-        let Some(bundle) = src.strip_prefix("ambient:") else { continue };
+        let Some(src) = s.source.as_deref() else {
+            continue;
+        };
+        let Some(bundle) = src.strip_prefix("ambient:") else {
+            continue;
+        };
         if is_deliberate_bundle(&bundle.to_ascii_lowercase(), deliberate) {
             by_source.entry(src).or_default().push(s);
         }
@@ -159,9 +165,17 @@ fn bridge_deliberate_gaps(
 /// decomposition flattens values into typed scalar leaves and rejects arrays
 /// outright (`flatten` returns an error for them).
 async fn deliberate_apps(state: &Arc<AppState>, user: &str) -> Vec<String> {
-    let Ok(settings) = state.store.settings(user).await else { return Vec::new() };
-    let Some(row) = settings.get("engagement") else { return Vec::new() };
-    let raw = row.value.get("deliberateApps").and_then(|v| v.as_str()).unwrap_or("");
+    let Ok(settings) = state.store.settings(user).await else {
+        return Vec::new();
+    };
+    let Some(row) = settings.get("engagement") else {
+        return Vec::new();
+    };
+    let raw = row
+        .value
+        .get("deliberateApps")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     raw.split(',')
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
@@ -201,7 +215,8 @@ pub struct ImportedDay {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementReport {
-    /// Date-only runtime estimates; never part of measured buckets, speech, or streaks.
+    /// Date-only runtime estimates; never part of measured buckets, speech, or
+    /// streaks.
     imported_days: Vec<ImportedDay>,
     /// Sparse `(bucketStart, kind)` totals — empty buckets are absent.
     buckets: Vec<EngagementBucket>,
@@ -219,11 +234,12 @@ pub struct EngagementReport {
 /// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
 ///
 /// This endpoint deliberately performs no calendar arithmetic and returns no
-/// date arithmetic for measured time. It takes a half-open window of UTC instants and answers with
-/// fixed-width UTC buckets; the CLIENT cuts local days out of those with a real
-/// IANA timezone. That is the only layer that can get DST, half-hour zones, and
-/// historical rule changes right — and doing it here would mean shipping a
-/// tzdata copy inside the binary that silently goes stale between deploys.
+/// date arithmetic for measured time. It takes a half-open window of UTC
+/// instants and answers with fixed-width UTC buckets; the CLIENT cuts local
+/// days out of those with a real IANA timezone. That is the only layer that can
+/// get DST, half-hour zones, and historical rule changes right — and doing it
+/// here would mean shipping a tzdata copy inside the binary that silently goes
+/// stale between deploys.
 ///
 /// The default 15-minute grain is what makes that division lossless: every UTC
 /// offset in real-world use is a whole multiple of 15 minutes (+05:30 India,
@@ -237,7 +253,8 @@ pub async fn get_stats_engagement(
     if q.to_ms <= q.from_ms {
         return Err(ApiError::bad_request("toMs must be greater than fromMs"));
     }
-    if q.to_ms.checked_sub(q.from_ms).unwrap_or(i64::MAX) > MAX_STATS_WINDOW_MS {
+    if q.to_ms.checked_sub(q.from_ms).unwrap_or(i64::MAX) > MAX_STATS_WINDOW_MS
+    {
         return Err(ApiError::bad_request("window too large (max 730 days)"));
     }
     let bucket_ms = q.bucket_ms.unwrap_or(DEFAULT_BUCKET_MS);
@@ -266,7 +283,13 @@ pub async fn get_stats_engagement(
     // rollup a second time to keep a handful of import groups (SV-49), so it
     // is filtered to the import prefix in the STORE.
     let (measured, imported_groups) = tokio::try_join!(
-        state.store.sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms),
+        state.store.sessions_rolled_up(
+            &user,
+            q.lang.as_deref(),
+            q.from_ms,
+            q.to_ms,
+            bucket_ms
+        ),
         state.store.sessions_rolled_up_by_source_prefix(
             &user,
             q.lang.as_deref(),
@@ -278,13 +301,25 @@ pub async fn get_stats_engagement(
     )?;
     let mut sessions: Vec<_> = measured
         .into_iter()
-        .filter(|s| !s.source.as_deref().is_some_and(|source| source.starts_with(IMPORT_SOURCE_PREFIX)))
+        .filter(|s| {
+            !s.source
+                .as_deref()
+                .is_some_and(|source| source.starts_with(IMPORT_SOURCE_PREFIX))
+        })
         .collect();
 
-    let mut imported: std::collections::BTreeMap<String, i64> = Default::default();
+    let mut imported: std::collections::BTreeMap<String, i64> =
+        Default::default();
     for s in &imported_groups {
-        if let Some(date) = s.source.as_deref().and_then(|source| source.rsplit(':').nth(1)) {
-            if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' {
+        if let Some(date) = s
+            .source
+            .as_deref()
+            .and_then(|source| source.rsplit(':').nth(1))
+        {
+            if date.len() == 10
+                && date.as_bytes()[4] == b'-'
+                && date.as_bytes()[7] == b'-'
+            {
                 *imported.entry(date.to_owned()).or_default() += s.engaged_ms;
             }
         }
@@ -302,7 +337,9 @@ pub async fn get_stats_engagement(
             if s.kind != ActivityKind::Ambient {
                 continue;
             }
-            let Some(bundle) = s.source.as_deref().and_then(|x| x.strip_prefix("ambient:")) else {
+            let Some(bundle) =
+                s.source.as_deref().and_then(|x| x.strip_prefix("ambient:"))
+            else {
                 continue;
             };
             let bundle = bundle.to_ascii_lowercase();
@@ -319,13 +356,22 @@ pub async fn get_stats_engagement(
         // rows was ~24 MB/day of egress the response never contained.
         let raw = state
             .store
-            .deliberate_ambient_sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms, &deliberate)
+            .deliberate_ambient_sessions(
+                &user,
+                q.lang.as_deref(),
+                q.from_ms,
+                q.to_ms,
+                &deliberate,
+            )
             .await?;
         sessions.extend(bridge_deliberate_gaps(&raw, &deliberate));
     }
 
     Ok(Json(EngagementReport {
-        imported_days: imported.into_iter().map(|(date, estimated_ms)| ImportedDay { date, estimated_ms }).collect(),
+        imported_days: imported
+            .into_iter()
+            .map(|(date, estimated_ms)| ImportedDay { date, estimated_ms })
+            .collect(),
         buckets: bucket_over(&sessions, bucket_ms),
         bucket_ms,
         totals: totals_over(&sessions),
@@ -346,11 +392,18 @@ pub async fn get_session_history(
 ) -> ApiResult<Json<serde_json::Value>> {
     let span = q.to_ms.checked_sub(q.from_ms).unwrap_or(i64::MAX);
     if span <= 0 || span > 31 * 86_400_000 {
-        return Err(ApiError::bad_request("history windows must be between 1 ms and 31 days"));
+        return Err(ApiError::bad_request(
+            "history windows must be between 1 ms and 31 days",
+        ));
     }
-    let sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    let sessions = state
+        .store
+        .sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms)
+        .await?;
     if sessions.len() > 50_000 {
-        return Err(ApiError::bad_request("too many sessions; request a smaller date window"));
+        return Err(ApiError::bad_request(
+            "too many sessions; request a smaller date window",
+        ));
     }
     Ok(Json(serde_json::json!({ "sessions": sessions })))
 }
@@ -397,7 +450,9 @@ pub async fn get_posters(
     Query(q): Query<PosterQuery>,
 ) -> ApiResult<Json<PosterResponse>> {
     let Some(posters) = state.posters.clone() else {
-        return Err(ApiError::not_implemented("poster lookup is not configured"));
+        return Err(ApiError::not_implemented(
+            "poster lookup is not configured",
+        ));
     };
     if q.show_key.trim().is_empty() || q.title.trim().is_empty() {
         return Err(ApiError::bad_request("showKey and title are required"));
@@ -412,7 +467,8 @@ pub async fn get_posters(
         // lookup rather than waiting out the 7-day miss TTL. Without this, a
         // show that missed once stayed blank for a week even after its name
         // was fixed.
-        let same_title = row.title.as_deref().map(str::trim).unwrap_or("") == q.title.trim();
+        let same_title =
+            row.title.as_deref().map(str::trim).unwrap_or("") == q.title.trim();
         if row.is_fresh(now) && (!row.miss || same_title) {
             return Ok(Json(to_response(&row)));
         }
@@ -470,8 +526,14 @@ pub async fn get_posters(
 
 fn to_response(row: &PosterRow) -> PosterResponse {
     PosterResponse {
-        poster_url: row.poster_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
-        backdrop_url: row.backdrop_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+        poster_url: row
+            .poster_path
+            .as_deref()
+            .map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+        backdrop_url: row
+            .backdrop_path
+            .as_deref()
+            .map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
         title: row.title.clone(),
         year: row.year,
         tmdb_id: row.tmdb_id,
@@ -497,7 +559,9 @@ pub async fn get_words_buckets(
 ) -> ApiResult<Json<BucketsResponse>> {
     // SV-26: the shared fold, not a private replay of the whole history.
     let projections = projections(&state, &user, &lang).await?;
-    Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
+    Ok(Json(BucketsResponse {
+        buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs),
+    }))
 }
 
 #[derive(Serialize)]
@@ -674,8 +738,15 @@ pub async fn get_words_distribution(
     if state.analyzers.get(&lang).is_none() {
         return Err(ApiError::not_implemented("no analyzer for this language"));
     }
-    if crate::frequency::bands_for(&lang, state.analyzers.get(&lang).unwrap().as_ref()).is_none() {
-        return Err(ApiError::not_implemented("no frequency list for this language"));
+    if crate::frequency::bands_for(
+        &lang,
+        state.analyzers.get(&lang).unwrap().as_ref(),
+    )
+    .is_none()
+    {
+        return Err(ApiError::not_implemented(
+            "no frequency list for this language",
+        ));
     }
 
     let cutoffs = gain_cutoffs(&q, now_ms())?;
@@ -699,7 +770,9 @@ pub async fn get_words_distribution(
     }
 
     let built = build_distribution(&state, &lang, &cutoffs, &projections)?;
-    Ok(Json((*state.distribution_cache.put(key, version, built)).clone()))
+    Ok(Json(
+        (*state.distribution_cache.put(key, version, built)).clone(),
+    ))
 }
 
 /// The cache key's `(user, lang)` prefix — every cutoff set for one user's
@@ -714,7 +787,11 @@ pub(crate) fn distribution_key_prefix(user: &str, lang: &str) -> String {
 }
 
 fn distribution_key(user: &str, lang: &str, cutoffs: &[i64]) -> String {
-    let joined = cutoffs.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let joined = cutoffs
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     format!("{}{joined}", distribution_key_prefix(user, lang))
 }
 
@@ -732,14 +809,21 @@ mod distribution_key_tests {
         assert_ne!(base, distribution_key("u", "ja", &[1, 2]), "language");
         assert_ne!(base, distribution_key("u", "es", &[1, 3]), "cutoffs");
         assert_ne!(base, distribution_key("u", "es", &[1]), "cutoff count");
-        assert_eq!(base, distribution_key("u", "es", &[1, 2]), "same question, same key");
+        assert_eq!(
+            base,
+            distribution_key("u", "es", &[1, 2]),
+            "same question, same key"
+        );
     }
 
     /// The separator must not be forgeable out of the fields themselves —
     /// otherwise a crafted user id could address another user's entry.
     #[test]
     fn fields_cannot_run_together_into_another_keys_bytes() {
-        assert_ne!(distribution_key("a\u{1f}es", "x", &[1]), distribution_key("a", "es", &[1]));
+        assert_ne!(
+            distribution_key("a\u{1f}es", "x", &[1]),
+            distribution_key("a", "es", &[1])
+        );
     }
 }
 
@@ -751,7 +835,9 @@ fn gain_cutoffs(q: &DistributionQuery, now: i64) -> Result<Vec<i64>, ApiError> {
             let mut parsed: Vec<i64> = Vec::new();
             for part in raw.split(',') {
                 let Ok(at) = part.trim().parse::<i64>() else {
-                    return Err(ApiError::bad_request(format!("bad gainsFrom instant: {part}")));
+                    return Err(ApiError::bad_request(format!(
+                        "bad gainsFrom instant: {part}"
+                    )));
                 };
                 // A future cutoff would report every word as "gained".
                 parsed.push(at.min(now));
@@ -763,7 +849,10 @@ fn gain_cutoffs(q: &DistributionQuery, now: i64) -> Result<Vec<i64>, ApiError> {
         // These move every millisecond, so a caller relying on them (curl, an
         // older client) never hits the response cache. Real clients send
         // `gainsFrom` — stable local midnights — and do.
-        _ => Ok(GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect()),
+        _ => Ok(GAIN_WINDOWS_DAYS
+            .iter()
+            .map(|&d| now - d * 86_400_000)
+            .collect()),
     }
 }
 
@@ -779,10 +868,14 @@ fn build_distribution(
     projections: &Arc<crate::deck_cache::Projections>,
 ) -> Result<DistributionResponse, ApiError> {
     let lang = lang.to_string();
-    let analyzer =
-        state.analyzers.get(&lang).ok_or_else(|| ApiError::not_implemented("no analyzer"))?;
+    let analyzer = state
+        .analyzers
+        .get(&lang)
+        .ok_or_else(|| ApiError::not_implemented("no analyzer"))?;
     let bands = crate::frequency::bands_for(&lang, analyzer.as_ref())
-        .ok_or_else(|| ApiError::not_implemented("no frequency list for this language"))?;
+        .ok_or_else(|| {
+            ApiError::not_implemented("no frequency list for this language")
+        })?;
 
     // ONE read of the shared fold answers the chart, the summary AND every
     // gains window (SV-26).
@@ -802,7 +895,8 @@ fn build_distribution(
     // exposure, false a day later) and answers the backlog's question, not
     // this chart's. The event log is untouched; this is a read-time projection
     // like every other Level-2 number.
-    let standings = review::bucket_standings(&projections.deck, &projections.aggs);
+    let standings =
+        review::bucket_standings(&projections.deck, &projections.aggs);
 
     // ── Headline summary + the per-window gains row ──────────────────────
     //
@@ -813,8 +907,15 @@ fn build_distribution(
     let gains = cutoffs
         .iter()
         .map(|&from_ms| {
-            let mut gain = WindowGain { from_ms, known: 0, word_box: 0, new: 0 };
-            for standing in standings.values().filter(|s| s.entered_since(from_ms)) {
+            let mut gain = WindowGain {
+                from_ms,
+                known: 0,
+                word_box: 0,
+                new: 0,
+            };
+            for standing in
+                standings.values().filter(|s| s.entered_since(from_ms))
+            {
                 match standing.bucket {
                     Bucket::Known => gain.known += 1,
                     Bucket::WordBox => gain.word_box += 1,
@@ -825,8 +926,13 @@ fn build_distribution(
         })
         .collect();
 
-    let mut summary =
-        WordsSummary { known: 0, word_box: 0, new: 0, tracked: standings.len() as u32, gains };
+    let mut summary = WordsSummary {
+        known: 0,
+        word_box: 0,
+        new: 0,
+        tracked: standings.len() as u32,
+        gains,
+    };
     for standing in standings.values() {
         match standing.bucket {
             Bucket::Known => summary.known += 1,
@@ -892,10 +998,13 @@ fn build_distribution(
 
     // Semantic domains over the SAME bucket map, so the two charts on the page
     // describe one vocabulary rather than two.
-    let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> = Default::default();
+    let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> =
+        Default::default();
     if let Some(senses) = crate::supersense::supersenses_for(&lang) {
         for (lemma, standing) in &standings {
-            let Some(domain) = senses.domain_of(lemma) else { continue };
+            let Some(domain) = senses.domain_of(lemma) else {
+                continue;
+            };
             let slot = domains.entry(domain).or_default();
             match standing.bucket {
                 Bucket::Known => slot.0 += 1,
@@ -921,7 +1030,12 @@ fn build_distribution(
             .then_with(|| a.domain.cmp(&b.domain))
     });
 
-    Ok(DistributionResponse { summary, bands: bands_out, off_list: off, supersenses })
+    Ok(DistributionResponse {
+        summary,
+        bands: bands_out,
+        off_list: off,
+        supersenses,
+    })
 }
 
 #[derive(Deserialize)]
@@ -957,7 +1071,11 @@ pub struct HeardTextBody {
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
 pub(crate) fn base_lang(lang: &str) -> String {
-    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
+    lang.split(['-', '_'])
+        .next()
+        .unwrap_or(lang)
+        .trim()
+        .to_lowercase()
 }
 
 /// `POST /v2/events/heard` — playback exposure for a Drive-sourced episode
@@ -978,11 +1096,14 @@ pub async fn post_heard(
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
-            let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
+            let mut e =
+                TokenEncounter::new(&lang, &token.surface, body.source.clone());
             e.reading = token.reading;
             e.pos = Some(token.pos);
             e.encounter_context = match (&focus, body.focus_context) {
-                (Some(f), Some(ctx)) if *f == token.surface.to_lowercase() => ctx,
+                (Some(f), Some(ctx)) if *f == token.surface.to_lowercase() => {
+                    ctx
+                }
                 _ => default_ctx,
             };
             if let Some(ms) = body.occurred_at_ms {
@@ -992,7 +1113,15 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
+    ingest(
+        &state,
+        &user,
+        EventBatch {
+            encounters,
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
@@ -1020,7 +1149,9 @@ pub struct PutSettingBody {
 fn valid_setting_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 64
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// `PUT /v2/settings/{key}` — last-write-wins upsert. Always answers with the
@@ -1036,10 +1167,19 @@ pub async fn put_setting(
     }
     // Cap the value size: settings are small config objects, not blob storage.
     const MAX_VALUE_BYTES: usize = 16 * 1024;
-    if serde_json::to_vec(&body.value).map(|v| v.len()).unwrap_or(usize::MAX) > MAX_VALUE_BYTES {
-        return Err(ApiError::bad_request("setting value too large (16 KiB max)"));
+    if serde_json::to_vec(&body.value)
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX)
+        > MAX_VALUE_BYTES
+    {
+        return Err(ApiError::bad_request(
+            "setting value too large (16 KiB max)",
+        ));
     }
-    let row = state.store.put_setting(&user, &key, body.value, body.updated_at_ms).await?;
+    let row = state
+        .store
+        .put_setting(&user, &key, body.value, body.updated_at_ms)
+        .await?;
     Ok(Json(row))
 }
 
@@ -1114,7 +1254,15 @@ pub async fn post_mark_known(
     Json(body): Json<MarkKnownBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let action = LearningAction::marked_known(&body.lang, &body.lemma);
-    ingest(&state, &user, EventBatch { actions: vec![action], ..Default::default() }).await?;
+    ingest(
+        &state,
+        &user,
+        EventBatch {
+            actions: vec![action],
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -1154,8 +1302,10 @@ pub(crate) fn tokens_per_day(
     aggs: &std::collections::HashMap<String, savi_core::vocab::LemmaAgg>,
 ) -> f64 {
     let total: u64 = aggs.values().map(|a| a.exposures).sum();
-    let days: std::collections::HashSet<i64> =
-        aggs.values().flat_map(|a| a.exposure_days.iter().copied()).collect();
+    let days: std::collections::HashSet<i64> = aggs
+        .values()
+        .flat_map(|a| a.exposure_days.iter().copied())
+        .collect();
     (total as f64 / days.len().max(1) as f64).max(1.0)
 }
 
@@ -1190,25 +1340,29 @@ pub(crate) async fn projections(
         // means a read paid for something.
         return Ok(cached);
     }
-    // DETACHED, and that is the whole point. Everything below used to run inline
-    // in the request future, so a client that gave up — the extension aborts a
-    // gloss fetch at 8s — dropped the handler mid-fold and `deck_cache.put`
-    // never ran. The next line restarted the same ~20s fold and died the same
-    // way, so a cold cache could never be warmed and glossing stayed broken
-    // until the process was restarted. `tokio::spawn` decouples the WORK from
-    // the WAITER: dropping a JoinHandle detaches its task rather than aborting
-    // it, so an abandoned request still leaves a published fold for the next
-    // one. Same reasoning as the `persist` spawn at the bottom of the fold.
+    // DETACHED, and that is the whole point. Everything below used to run
+    // inline in the request future, so a client that gave up — the extension
+    // aborts a gloss fetch at 8s — dropped the handler mid-fold and
+    // `deck_cache.put` never ran. The next line restarted the same ~20s fold
+    // and died the same way, so a cold cache could never be warmed and glossing
+    // stayed broken until the process was restarted. `tokio::spawn` decouples
+    // the WORK from the WAITER: dropping a JoinHandle detaches its task rather
+    // than aborting it, so an abandoned request still leaves a published fold
+    // for the next one. Same reasoning as the `persist` spawn at the bottom of
+    // the fold.
     //
     // The trade this spends: a disconnecting client can no longer shed the
     // work behind its own request, since the spawned task keeps running
     // regardless of whether anyone is still waiting on it. Deliberate at this
     // scale (single-flight per key, two users) — flagged here so a heavier
     // fold added behind this seam later doesn't inherit it by accident.
-    let (bg_state, bg_user, bg_lang) = (state.clone(), user.to_string(), lang.to_string());
-    tokio::spawn(async move { build_projections(&bg_state, &bg_user, &bg_lang).await })
-        .await
-        .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
+    let (bg_state, bg_user, bg_lang) =
+        (state.clone(), user.to_string(), lang.to_string());
+    tokio::spawn(async move {
+        build_projections(&bg_state, &bg_user, &bg_lang).await
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
 }
 
 /// The expensive half of [`projections`], run on its own task so no caller's
@@ -1264,7 +1418,11 @@ async fn build_projections(
     if state.deck_cache.get_stale(user, lang).is_none() {
         if let Ok(Some(saved)) = state
             .store
-            .lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION)
+            .lemma_state_load(
+                user,
+                lang,
+                crate::lemma_state::PROJECTION_VERSION,
+            )
             .await
         {
             let restored = saved.rows.len();
@@ -1305,7 +1463,9 @@ async fn build_projections(
         //
         // A probe failure is NEVER fatal — fall through to the delta path,
         // which is always correct, just slower.
-        if let Ok((max_seq, total_rows)) = state.store.event_watermark(user, lang).await {
+        if let Ok((max_seq, total_rows)) =
+            state.store.event_watermark(user, lang).await
+        {
             // `total_rows` is the load-bearing half: the log is append-only, so
             // an unchanged count means nothing was added. `max_seq` is checked
             // too because it is free here, and `None` (no events in this
@@ -1335,7 +1495,10 @@ async fn build_projections(
             }
         }
 
-        let delta = state.store.streams_since(user, lang, stale.folded_through_seq).await?;
+        let delta = state
+            .store
+            .streams_since(user, lang, stale.folded_through_seq)
+            .await?;
         let (encs, acts, revs) = &delta.streams;
         let new_rows = (encs.len() + acts.len() + revs.len()) as i64;
 
@@ -1356,9 +1519,15 @@ async fn build_projections(
         // `bucket_since_ms` records a TRANSITION, and a backdated
         // `marked_known` replayed last would date the word's arrival in Known
         // to the wrong instant and misreport every gains window after it.
-        let in_order = encs.iter().all(|e| e.occurred_at_ms >= stale.max_occurred_at_ms)
-            && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms)
-            && acts.iter().all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
+        let in_order = encs
+            .iter()
+            .all(|e| e.occurred_at_ms >= stale.max_occurred_at_ms)
+            && revs
+                .iter()
+                .all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms)
+            && acts
+                .iter()
+                .all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
 
         if complete && in_order {
             if new_rows == 0 {
@@ -1381,18 +1550,43 @@ async fn build_projections(
             }
             let mut deck = stale.deck.clone();
             let mut aggs = stale.aggs.clone();
-            let max_at = latest_instant(encs, acts, revs).max(stale.max_occurred_at_ms);
+            let max_at =
+                latest_instant(encs, acts, revs).max(stale.max_occurred_at_ms);
             match state.analyzers.get(lang) {
                 Some(analyzer) => {
                     let lemmatize = |e: &TokenEncounter| {
-                        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+                        analyzer
+                            .reportable_lemmas(&e.surface)
+                            .into_iter()
+                            .next()
+                            .map(|t| t.lemma)
                     };
-                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), &lemmatize);
-                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, &lemmatize);
+                    deck.fold_more(
+                        lang,
+                        encs,
+                        revs,
+                        review::DepthWeights::default(),
+                        &lemmatize,
+                    );
+                    savi_core::vocab::aggregate_into(
+                        &mut aggs, lang, encs, acts, &lemmatize,
+                    );
                 }
                 None => {
-                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), |_| None);
-                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None);
+                    deck.fold_more(
+                        lang,
+                        encs,
+                        revs,
+                        review::DepthWeights::default(),
+                        |_| None,
+                    );
+                    savi_core::vocab::aggregate_into(
+                        &mut aggs,
+                        lang,
+                        encs,
+                        acts,
+                        |_| None,
+                    );
                 }
             }
             savi_info!(
@@ -1419,8 +1613,12 @@ async fn build_projections(
             // write — free on the egress meter — and caps what any future
             // cold start can be asked to re-fetch at the threshold.
             if new_rows >= PERSIST_DELTA_ROWS {
-                let (bg_state, bg_user, bg_lang, bg_proj) =
-                    (state.clone(), user.to_string(), lang.to_string(), projections.clone());
+                let (bg_state, bg_user, bg_lang, bg_proj) = (
+                    state.clone(),
+                    user.to_string(),
+                    lang.to_string(),
+                    projections.clone(),
+                );
                 tokio::spawn(async move {
                     persist(&bg_state, &bg_user, &bg_lang, &bg_proj).await;
                 });
@@ -1440,10 +1638,22 @@ async fn build_projections(
     let deck = deck_over(state, lang, encs, revs);
     let mut aggs = HashMap::new();
     match state.analyzers.get(lang) {
-        Some(analyzer) => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None),
+        Some(analyzer) => {
+            savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |e| {
+                analyzer
+                    .reportable_lemmas(&e.surface)
+                    .into_iter()
+                    .next()
+                    .map(|t| t.lemma)
+            })
+        }
+        None => savi_core::vocab::aggregate_into(
+            &mut aggs,
+            lang,
+            encs,
+            acts,
+            |_| None,
+        ),
     }
     // The store's own count, not the fetched lengths — it is what the delta
     // path's completeness guard compares against, so they must agree.
@@ -1454,8 +1664,16 @@ async fn build_projections(
          expected only on a cold start, a rebuild, or an out-of-order batch",
         started.elapsed()
     );
-    let projections =
-        state.deck_cache.put(user, lang, deck, aggs, all.max_seq, rows, max_at, now);
+    let projections = state.deck_cache.put(
+        user,
+        lang,
+        deck,
+        aggs,
+        all.max_seq,
+        rows,
+        max_at,
+        now,
+    );
     // Written in the BACKGROUND, never in the request path. Persisting a real
     // deck is tens of thousands of rows across five tables, and awaiting that
     // made every cold read wait for the whole write to Supabase before
@@ -1464,8 +1682,12 @@ async fn build_projections(
     // Fire-and-forget is safe precisely because this is a cache: the reader
     // already has its answer from memory, and if the write is lost the next
     // cold start just folds from the log again.
-    let (bg_state, bg_user, bg_lang, bg_proj) =
-        (state.clone(), user.to_string(), lang.to_string(), projections.clone());
+    let (bg_state, bg_user, bg_lang, bg_proj) = (
+        state.clone(),
+        user.to_string(),
+        lang.to_string(),
+        projections.clone(),
+    );
     tokio::spawn(async move {
         persist(&bg_state, &bg_user, &bg_lang, &bg_proj).await;
     });
@@ -1516,7 +1738,12 @@ async fn persist(
     let started = std::time::Instant::now();
     match state
         .store
-        .lemma_state_save(user, lang, &saved, crate::lemma_state::PROJECTION_VERSION)
+        .lemma_state_save(
+            user,
+            lang,
+            &saved,
+            crate::lemma_state::PROJECTION_VERSION,
+        )
         .await
     {
         // Logged on SUCCESS too, not just failure: this write is what turns
@@ -1564,10 +1791,20 @@ pub(crate) fn deck_over(
             revs,
             review::DepthWeights::default(),
             |e: &TokenEncounter| {
-                analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+                analyzer
+                    .reportable_lemmas(&e.surface)
+                    .into_iter()
+                    .next()
+                    .map(|t| t.lemma)
             },
         ),
-        None => review::Deck::fold(lang, encs, revs, review::DepthWeights::default(), |_| None),
+        None => review::Deck::fold(
+            lang,
+            encs,
+            revs,
+            review::DepthWeights::default(),
+            |_| None,
+        ),
     }
 }
 
@@ -1690,7 +1927,10 @@ pub struct SessionSenseDto {
 /// every single time, forever, and the learner concludes the rotation does not
 /// work. `mix64` decorrelates the day, so consecutive and regularly-spaced
 /// days pick independently and every form gets an equal share of first views.
-fn card_contexts(variants: &[review::EncounterRef], offset: u64) -> Vec<CardContextDto> {
+fn card_contexts(
+    variants: &[review::EncounterRef],
+    offset: u64,
+) -> Vec<CardContextDto> {
     review::rotation_order(variants, offset)
         .into_iter()
         .map(|i| CardContextDto {
@@ -1720,17 +1960,24 @@ pub async fn get_review_session(
     let mode = match q.mode.as_deref() {
         None | Some("comprehension") => review::Direction::Comprehension,
         Some("production") => review::Direction::Production,
-        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+        Some(other) => {
+            return Err(ApiError::bad_request(format!("unknown mode: {other}")))
+        }
     };
     let projections = review_deck(&state, &user, &lang).await?;
     let deck = &projections.deck;
     let now = savi_core::event::now_ms();
-    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let throughput = deck.throughput_per_day(
+        now,
+        THROUGHPUT_WINDOW_DAYS,
+        DEFAULT_THROUGHPUT,
+    );
     // Session identity doubles as the vicinity-shuffle seed: same day + same
     // backlog → same session (deterministic), new day → fresh rotation.
     let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
     let values = word_values(&lang, &projections.aggs);
-    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    let scoring =
+        review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
     let cards = {
         let deck_ref = &deck;
         // The exploration slice (SV-23): 10% of the session is drawn uniformly
@@ -1758,11 +2005,13 @@ pub async fn get_review_session(
         1,
         // `backlogSize` counts everything below the retention line; gating to
         // due cards here would make it count the session, not the backlog.
-        &review::SessionScoring::new(&values, tokens_per_day(&projections.aggs))
-            .including_not_due(),
-        |lemma| {
-            review::is_probable_proper_noun(&deck, lemma)
-        });
+        &review::SessionScoring::new(
+            &values,
+            tokens_per_day(&projections.aggs),
+        )
+        .including_not_due(),
+        |lemma| review::is_probable_proper_noun(&deck, lemma),
+    );
 
     // Fallback gloss generation for senseless (bare-only) words.
     let mut dtos = Vec::with_capacity(cards.len());
@@ -1789,8 +2038,13 @@ pub async fn get_review_session(
         if senses.is_empty() {
             continue; // a word whose only sense had no label and no generator
         }
-        let variants = deck.encountered_as.get(&card.lemma).map(Vec::as_slice).unwrap_or(&[]);
-        let contexts = card_contexts(variants, mix64(seed ^ fxhash(&card.lemma)));
+        let variants = deck
+            .encountered_as
+            .get(&card.lemma)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let contexts =
+            card_contexts(variants, mix64(seed ^ fxhash(&card.lemma)));
         dtos.push(SessionCardDto {
             lemma: card.lemma,
             direction: card.direction,
@@ -1811,15 +2065,22 @@ pub async fn get_review_session(
     }))
 }
 
-async fn generate_gloss(state: &Arc<AppState>, user: &str, lang: &str, lemma: &str) -> Option<String> {
+async fn generate_gloss(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+    lemma: &str,
+) -> Option<String> {
     let ai = state.ai.clone()?;
     let user_ai = crate::ai::user_ai(state, user).await;
     let lang = lang.to_string();
     let lemma = lemma.to_string();
-    tokio::task::spawn_blocking(move || crate::ai::gloss_word(&ai, &user_ai, &lang, &lemma))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || {
+        crate::ai::gloss_word(&ai, &user_ai, &lang, &lemma)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// SplitMix64 finalizer — an avalanching integer mix.
@@ -1838,7 +2099,9 @@ fn mix64(mut x: u64) -> u64 {
 
 /// Cheap deterministic string hash for the per-user seed component.
 fn fxhash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x1000_0000_01b3))
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x1000_0000_01b3)
+    })
 }
 
 #[derive(Serialize)]
@@ -1882,13 +2145,22 @@ async fn words_practised_since(
     lang: &str,
     since: i64,
 ) -> anyhow::Result<i64> {
-    let mut words: std::collections::HashSet<String> =
-        state.store.reviewed_lemmas_since(user, lang, since).await?.into_iter().collect();
-    let surfaces = state.store.scene_practice_surfaces_since(user, lang, since).await?;
+    let mut words: std::collections::HashSet<String> = state
+        .store
+        .reviewed_lemmas_since(user, lang, since)
+        .await?
+        .into_iter()
+        .collect();
+    let surfaces = state
+        .store
+        .scene_practice_surfaces_since(user, lang, since)
+        .await?;
     match state.analyzers.get(lang) {
         Some(analyzer) => {
             for surface in &surfaces {
-                if let Some(t) = analyzer.reportable_lemmas(surface).into_iter().next() {
+                if let Some(t) =
+                    analyzer.reportable_lemmas(surface).into_iter().next()
+                {
                     words.insert(t.lemma);
                 }
             }
@@ -1915,26 +2187,37 @@ pub async fn get_review_overview(
     let mode = match q.mode.as_deref() {
         None | Some("comprehension") => review::Direction::Comprehension,
         Some("production") => review::Direction::Production,
-        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+        Some(other) => {
+            return Err(ApiError::bad_request(format!("unknown mode: {other}")))
+        }
     };
     let projections = review_deck(&state, &user, &lang).await?;
     let deck = &projections.deck;
     let now = savi_core::event::now_ms();
-    let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
+    let measured =
+        deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
     let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
     let values = word_values(&lang, &projections.aggs);
-    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    let scoring =
+        review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
     // The histogram describes the whole backlog, so it must not apply the due
     // gate either — the not-yet-due mass is most of the curve.
     let scoring = scoring.including_not_due();
-    let (backlog_size, histogram) =
-        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, &scoring, |lemma| {
-            review::is_probable_proper_noun(&deck, lemma)
-        });
+    let (backlog_size, histogram) = review::urgency_histogram(
+        &deck,
+        mode,
+        now,
+        throughput,
+        OVERVIEW_BINS,
+        &scoring,
+        |lemma| review::is_probable_proper_noun(&deck, lemma),
+    );
     // Clamped to `now`: a future "today" would count nothing and read as "you
     // have done no work", which is a lie told by a clock skew.
     let reviewed_since = match q.reviewed_since_ms.map(|at| at.min(now)) {
-        Some(since) => words_practised_since(&state, &user, &lang, since).await.ok(),
+        Some(since) => words_practised_since(&state, &user, &lang, since)
+            .await
+            .ok(),
         None => None,
     };
     Ok(Json(ReviewOverviewResponse {
@@ -2055,10 +2338,17 @@ pub async fn get_words_list(
         Some("new") => Some(Bucket::New),
         Some("word_box") => Some(Bucket::WordBox),
         Some("known") => Some(Bucket::Known),
-        Some(other) => return Err(ApiError::bad_request(format!("unknown bucket: {other}"))),
+        Some(other) => {
+            return Err(ApiError::bad_request(format!(
+                "unknown bucket: {other}"
+            )))
+        }
     };
     let sort = q.sort.as_deref().unwrap_or("urgent");
-    if !matches!(sort, "urgent" | "proficiency" | "recent" | "alpha" | "exposures") {
+    if !matches!(
+        sort,
+        "urgent" | "proficiency" | "recent" | "alpha" | "exposures"
+    ) {
         return Err(ApiError::bad_request(format!("unknown sort: {sort}")));
     }
 
@@ -2071,9 +2361,14 @@ pub async fn get_words_list(
     let mut rows_src = savi_core::vocab::inventory_from_aggs(&projections.aggs);
 
     let now = now_ms();
-    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let throughput = deck.throughput_per_day(
+        now,
+        THROUGHPUT_WINDOW_DAYS,
+        DEFAULT_THROUGHPUT,
+    );
     let values = word_values(&lang, &projections.aggs);
-    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    let scoring =
+        review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
     // The list describes every tracked word, so it must NOT apply the session's
     // due gate — a word that is not due still needs a row.
     let scoring = scoring.including_not_due();
@@ -2093,15 +2388,18 @@ pub async fn get_words_list(
 
     if let Some(want) = bucket_filter {
         rows_src.retain(|e| {
-            let bucket = if e.bucket != Bucket::Known && known.contains(&e.lemma) {
-                Bucket::Known
-            } else {
-                e.bucket
-            };
+            let bucket =
+                if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                    Bucket::Known
+                } else {
+                    e.bucket
+                };
             bucket == want
         });
     }
-    if let Some(needle) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(needle) =
+        q.q.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
         let needle = search_key(needle);
         rows_src.retain(|e| search_key(&e.lemma).contains(&needle));
     }
@@ -2111,7 +2409,8 @@ pub async fn get_words_list(
         .map(|e| {
             let standing = standings.get(&e.lemma);
             WordListRow {
-                bucket: if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                bucket: if e.bucket != Bucket::Known && known.contains(&e.lemma)
+                {
                     Bucket::Known
                 } else {
                     e.bucket
@@ -2134,7 +2433,8 @@ pub async fn get_words_list(
     // Every comparison falls back to the lemma, so paging is stable: without a
     // total order, two rows that tie on the key can swap between page requests
     // and the user sees a row twice or never.
-    let cmp_f = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
+    let cmp_f =
+        |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
     rows.sort_by(|a, b| {
         let primary = match sort {
             // Unreviewable words sort last rather than first: `None` must not
@@ -2157,8 +2457,17 @@ pub async fn get_words_list(
 
     let total = rows.len();
     let words = rows.into_iter().skip(offset).take(limit).collect();
-    savi_info!("words/list {lang} — served in {:?}", handler_started.elapsed());
-    Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
+    savi_info!(
+        "words/list {lang} — served in {:?}",
+        handler_started.elapsed()
+    );
+    Ok(Json(WordListResponse {
+        words,
+        total,
+        offset,
+        limit,
+        generated_at: now,
+    }))
 }
 
 #[derive(Serialize)]
@@ -2253,14 +2562,20 @@ mod rotation_tests {
         for lemma in 0..4000 {
             let seed = 20_000u64 ^ fxhash("user-abc");
             *counts
-                .entry(opens_on(&vs, mix64(seed ^ fxhash(&format!("lemma{lemma}")))))
+                .entry(opens_on(
+                    &vs,
+                    mix64(seed ^ fxhash(&format!("lemma{lemma}"))),
+                ))
                 .or_default() += 1;
         }
         assert_eq!(counts.len(), 4, "every form must open some card");
         let expected = 4000 / 4;
         for (form, &c) in &counts {
             let drift = (c as i64 - expected as i64).abs();
-            assert!(drift < expected as i64 / 5, "{form} opened {c}, expected ~{expected}");
+            assert!(
+                drift < expected as i64 / 5,
+                "{form} opened {c}, expected ~{expected}"
+            );
         }
     }
 
@@ -2274,7 +2589,10 @@ mod rotation_tests {
         };
         let once = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
         let twice = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
-        assert_eq!(once, twice, "the whole rotation is stable, not just its head");
+        assert_eq!(
+            once, twice,
+            "the whole rotation is stable, not just its head"
+        );
     }
 
     /// The point of serving a list: the learner's SECOND view of a card in one
@@ -2285,9 +2603,15 @@ mod rotation_tests {
         let vs = variants(3, 3);
         let cs = card_contexts(&vs, 0);
         assert_eq!(cs.len(), vs.len(), "every candidate reaches the client");
-        let first_three: Vec<_> = cs[..3].iter().map(|c| c.surface.as_str()).collect();
-        let distinct: std::collections::HashSet<_> = first_three.iter().collect();
-        assert_eq!(distinct.len(), 3, "all three forms before any repeat: {first_three:?}");
+        let first_three: Vec<_> =
+            cs[..3].iter().map(|c| c.surface.as_str()).collect();
+        let distinct: std::collections::HashSet<_> =
+            first_three.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            3,
+            "all three forms before any repeat: {first_three:?}"
+        );
     }
 
     /// `contexts` is additive: `context` stays as its head so a client built
@@ -2307,7 +2631,10 @@ mod rotation_tests {
             contexts,
         };
         let json = serde_json::to_value(&card).expect("serialize");
-        assert_eq!(json["context"], json["contexts"][0], "old and new clients must agree");
+        assert_eq!(
+            json["context"], json["contexts"][0],
+            "old and new clients must agree"
+        );
 
         // A word that reached a card through an import has no encounter behind
         // it, and must not serialise an empty rotation the client would then
@@ -2323,7 +2650,10 @@ mod rotation_tests {
             contexts: Vec::new(),
         };
         let json = serde_json::to_value(&bare).expect("serialize");
-        assert!(json.get("context").is_none(), "no context key when there is none");
+        assert!(
+            json.get("context").is_none(),
+            "no context key when there is none"
+        );
         assert!(json.get("contexts").is_none(), "no contexts key either");
     }
 }
@@ -2344,7 +2674,10 @@ mod heard_context_tests {
     fn an_absent_context_still_means_bare() {
         let b = body(serde_json::json!({ "lang": "es", "text": "no es mía" }));
         assert_eq!(b.encounter_context, None);
-        assert_eq!(b.encounter_context.unwrap_or_default(), EncounterContext::Bare);
+        assert_eq!(
+            b.encounter_context.unwrap_or_default(),
+            EncounterContext::Bare
+        );
         assert_eq!(b.focus_surface, None);
     }
 
@@ -2367,9 +2700,19 @@ mod heard_context_tests {
     #[test]
     fn the_new_contexts_use_their_canonical_strings() {
         assert_eq!(EncounterContext::ReviewAudio.as_str(), "review_audio");
-        assert_eq!(EncounterContext::LineIncidental.as_str(), "line_incidental");
-        for c in [EncounterContext::ReviewAudio, EncounterContext::LineIncidental] {
-            assert_eq!(EncounterContext::parse(c.as_str()), Some(c), "{c:?} must round-trip");
+        assert_eq!(
+            EncounterContext::LineIncidental.as_str(),
+            "line_incidental"
+        );
+        for c in [
+            EncounterContext::ReviewAudio,
+            EncounterContext::LineIncidental,
+        ] {
+            assert_eq!(
+                EncounterContext::parse(c.as_str()),
+                Some(c),
+                "{c:?} must round-trip"
+            );
         }
     }
 }

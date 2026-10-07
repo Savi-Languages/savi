@@ -18,7 +18,13 @@ interface Props {
 
 /** The header every in-shell page uses, so they line up with each other.
  *  Full-bleed episode views keep their own `.topbar` from styles.css. */
-export default function PageHeader({ title, subtitle, wrapSubtitle, onBack, actions }: Props) {
+export default function PageHeader({
+  title,
+  subtitle,
+  wrapSubtitle,
+  onBack,
+  actions,
+}: Props) {
   return (
     <header className="flex items-center gap-3">
       {onBack && (
@@ -32,9 +38,13 @@ export default function PageHeader({ title, subtitle, wrapSubtitle, onBack, acti
         </button>
       )}
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="truncate text-xl font-semibold tracking-tight">
+          {title}
+        </h1>
         {subtitle && (
-          <p className={`text-sm text-muted ${wrapSubtitle ? "text-pretty" : "truncate"}`}>
+          <p
+            className={`text-sm text-muted ${wrapSubtitle ? "text-pretty" : "truncate"}`}
+          >
             {subtitle}
           </p>
         )}

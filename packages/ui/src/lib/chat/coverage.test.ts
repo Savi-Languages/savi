@@ -33,21 +33,35 @@ const w = (word: string, lemma?: string): GlossWord => ({ word, lemma });
 describe("coverage", () => {
   it("puts the targets first, then the rest of the lexicon, lowercased and deduped", () => {
     const cov = startCoverage(brief);
-    expect(cov.lexicon).toEqual(["maleta", "facturar", "mostrador", "pasaporte", "vuelo", "puerta"]);
+    expect(cov.lexicon).toEqual([
+      "maleta",
+      "facturar",
+      "mostrador",
+      "pasaporte",
+      "vuelo",
+      "puerta",
+    ]);
   });
 
   it("holds no denominator", () => {
     // It had two — six committed words, then a quota — and both were a number
     // the scene had no business promising. What is left is the register and
     // what landed from it.
-    expect(Object.keys(startCoverage(brief)).sort()).toEqual(["lexicon", "surfaced"]);
+    expect(Object.keys(startCoverage(brief)).sort()).toEqual([
+      "lexicon",
+      "surfaced",
+    ]);
   });
 
   it("credits a CONJUGATED surface via its lemma", () => {
     // The whole reason this runs off /v2/gloss. A surface-keyed check would
     // report every conjugation as a miss — the exact bug SV-40 fixed for
     // glossing.
-    const cov = noteSurfaced(startCoverage(brief), [w("facturé", "facturar")], "player");
+    const cov = noteSurfaced(
+      startCoverage(brief),
+      [w("facturé", "facturar")],
+      "player",
+    );
     expect(covered(cov)).toEqual(["facturar"]);
   });
 
@@ -81,7 +95,13 @@ describe("coverage", () => {
 
   it("tracks what remains, in priority order", () => {
     const cov = noteSurfaced(startCoverage(brief), [w("pasaporte")], "npc");
-    expect(remaining(cov)).toEqual(["maleta", "facturar", "mostrador", "vuelo", "puerta"]);
+    expect(remaining(cov)).toEqual([
+      "maleta",
+      "facturar",
+      "mostrador",
+      "vuelo",
+      "puerta",
+    ]);
   });
 
   it("is exhausted only when there WAS a register and all of it came up", () => {
@@ -94,7 +114,11 @@ describe("coverage", () => {
       "npc",
     );
     expect(exhausted(all)).toBe(true);
-    expect(exhausted(startCoverage({ ...brief, targets: [], beats: [], lexicon: [] }))).toBe(false);
+    expect(
+      exhausted(
+        startCoverage({ ...brief, targets: [], beats: [], lexicon: [] }),
+      ),
+    ).toBe(false);
   });
 
   it("offers this beat's own words first, then the rest of the lexicon", () => {
@@ -119,7 +143,10 @@ describe("coverage", () => {
     // Three was right for a checklist and wrong for a register — see
     // OFFERED_LIMIT. A word picked blind against a line the model was about
     // to write anyway either did not fit or was forced.
-    const many = { ...brief, lexicon: Array.from({ length: 40 }, (_, i) => `w${i}`) };
+    const many = {
+      ...brief,
+      lexicon: Array.from({ length: 40 }, (_, i) => `w${i}`),
+    };
     const out = steerFor(startCoverage(many), 0, many);
     expect(out.length).toBe(OFFERED_LIMIT);
     expect(OFFERED_LIMIT).toBeGreaterThanOrEqual(20);
@@ -136,7 +163,10 @@ describe("coverage", () => {
 });
 
 describe("carryCoverage", () => {
-  const met = { lexicon: ["a", "b", "c", "d"], surfaced: { a: "player" as const } };
+  const met = {
+    lexicon: ["a", "b", "c", "d"],
+    surfaced: { a: "player" as const },
+  };
   const next = { ...brief, targets: ["e", "f"], lexicon: ["e", "f", "g"] };
 
   it("keeps what the learner already produced", () => {
@@ -148,7 +178,15 @@ describe("carryCoverage", () => {
   });
 
   it("always widens the lexicon — candidates cost nothing", () => {
-    expect(carryCoverage(met, next).lexicon).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+    expect(carryCoverage(met, next).lexicon).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+    ]);
   });
 
   it("is no longer exhausted after a refresh", () => {

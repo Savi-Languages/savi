@@ -49,7 +49,10 @@ export const KNOWLEDGE_RULE = `You know only what you have personally seen or be
  *  directions are the learner's choice, since narration is scaffolding rather
  *  than the exercise, and forcing it into the target language raises
  *  difficulty in a way that has nothing to do with speaking. */
-export function languageRule(targetLangName: string, narrationLangName: string): string {
+export function languageRule(
+  targetLangName: string,
+  narrationLangName: string,
+): string {
   return `All spoken dialogue must be in ${targetLangName}, and ONLY ${targetLangName} — never translate it, never gloss it, never put ${narrationLangName} in a character's mouth. Stage directions and narration are written in ${narrationLangName}.`;
 }
 
@@ -75,5 +78,7 @@ export function describeAct(act: LearnerAct): string {
   // In the order it happened. A character told "does X, and says Y" reacts to
   // a different beat from one told "says Y, and does X" — which is the whole
   // reason the composer records which box was filled first.
-  return act.didFirst ? `does: ${did}, and at the same time ${said}` : `${said}, and at the same time does: ${did}`;
+  return act.didFirst
+    ? `does: ${did}, and at the same time ${said}`
+    : `${said}, and at the same time does: ${did}`;
 }

@@ -68,7 +68,9 @@ const ICONS = {
   // ── Status & actions ──────────────────────────────────────────────
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   x: <path d="M18 6 6 18M6 6l12 12" />,
-  star: <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />,
+  star: (
+    <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />
+  ),
   warning: (
     <>
       <path d="M12 4 2.8 19.5a1 1 0 0 0 .9 1.5h16.6a1 1 0 0 0 .9-1.5z" />
@@ -90,7 +92,13 @@ const ICONS = {
     </>
   ),
   /** The flagged-line marker — solid, so it reads at 16px beside text. */
-  flag: <path d="M5 21V4a1 1 0 0 1 1-1h11.6a1 1 0 0 1 .8 1.6L15.5 9l2.9 4.4a1 1 0 0 1-.8 1.6H5" fill="currentColor" stroke="none" />,
+  flag: (
+    <path
+      d="M5 21V4a1 1 0 0 1 1-1h11.6a1 1 0 0 1 .8 1.6L15.5 9l2.9 4.4a1 1 0 0 1-.8 1.6H5"
+      fill="currentColor"
+      stroke="none"
+    />
+  ),
   /** Two overlapping frames: multiple captures ("takes") of one episode. */
   copies: (
     <>
@@ -112,27 +120,71 @@ const ICONS = {
   ),
 
   // ── Transport ─────────────────────────────────────────────────────
-  play: <path d="M7 4.5v15a.5.5 0 0 0 .8.4l11.6-7.5a.5.5 0 0 0 0-.8L7.8 4.1a.5.5 0 0 0-.8.4z" fill="currentColor" stroke="none" />,
+  play: (
+    <path
+      d="M7 4.5v15a.5.5 0 0 0 .8.4l11.6-7.5a.5.5 0 0 0 0-.8L7.8 4.1a.5.5 0 0 0-.8.4z"
+      fill="currentColor"
+      stroke="none"
+    />
+  ),
   pause: (
     <>
-      <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
-      <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+      <rect
+        x="6"
+        y="4"
+        width="4"
+        height="16"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
+      <rect
+        x="14"
+        y="4"
+        width="4"
+        height="16"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
     </>
   ),
   "skip-back": (
     <>
-      <path d="M19 5v14a.5.5 0 0 1-.8.4L8 12.4a.5.5 0 0 1 0-.8l10.2-7a.5.5 0 0 1 .8.4z" fill="currentColor" stroke="none" />
-      <rect x="4" y="4" width="2.5" height="16" rx="1" fill="currentColor" stroke="none" />
+      <path
+        d="M19 5v14a.5.5 0 0 1-.8.4L8 12.4a.5.5 0 0 1 0-.8l10.2-7a.5.5 0 0 1 .8.4z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <rect
+        x="4"
+        y="4"
+        width="2.5"
+        height="16"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
     </>
   ),
   /** Situation practice (SV-10): a speech bubble. */
-  speech: (
-    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z" />
-  ),
+  speech: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z" />,
   "skip-forward": (
     <>
-      <path d="M5 5v14a.5.5 0 0 0 .8.4L16 12.4a.5.5 0 0 0 0-.8l-10.2-7a.5.5 0 0 0-.8.4z" fill="currentColor" stroke="none" />
-      <rect x="17.5" y="4" width="2.5" height="16" rx="1" fill="currentColor" stroke="none" />
+      <path
+        d="M5 5v14a.5.5 0 0 0 .8.4L16 12.4a.5.5 0 0 0 0-.8l-10.2-7a.5.5 0 0 0-.8.4z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <rect
+        x="17.5"
+        y="4"
+        width="2.5"
+        height="16"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
     </>
   ),
 } satisfies Record<string, ReactNode>;
