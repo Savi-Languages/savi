@@ -463,16 +463,6 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         detail.transcript as Parameters<typeof fromSaveBody>[0],
         detail.parts as (TranscriptPart | null)[] | undefined,
       );
-      if (!restored) {
-        setError(
-          fault({
-            component: "chat.history",
-            code: "scene_unreadable",
-            detail: "the row exists but its head object is missing or unusable",
-          }),
-        );
-        return;
-      }
       setScene(restored.scene);
       setBeats(restored.scene.transcript);
       setGlossed(restored.glossed);
@@ -481,7 +471,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       sceneToken.current += 1;
       setSettling(false);
     } catch (e) {
-      setError(toSaviError(e, { component: "chat.scene", code: "unknown" }));
+      // `scene_unreadable` is only the ACTIVITY, and it is a fallback: a fault
+      // that already knows better passes straight through `toSaviError`, so a
+      // head that is gone reaches the learner AS `scene_head_missing` rather
+      // than under "the saved scene could not be reopened". This pair is what
+      // an un-faulted throw gets — a transport failure, most likely.
+      setError(toSaviError(e, { component: "chat.history", code: "scene_unreadable" }));
     } finally {
       setBusy(false);
     }

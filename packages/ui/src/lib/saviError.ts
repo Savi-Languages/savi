@@ -154,8 +154,20 @@ export const FAULT_SUMMARIES: Record<string, string> = {
 
   // ══ CAUSE: the reply ══ it arrived and was unusable.
   brief_unparsable: "The planner's reply was not a usable scene",
+  brief_truncated:
+    "The planner ran out of room before it finished the scene. Its token "
+    + "ceiling is too low for the model's reasoning",
   ai_reply_unusable: "The model's reply could not be used",
   stt_failed: "That recording could not be transcribed",
+
+  // ══ CAUSE: stored data ══ it was written once and will not read back.
+  // Distinct from the far end being down: these do not come back on a
+  // retry, so a UI that offers one is lying.
+  scene_head_missing:
+    "This scene's transcript is gone from storage. The row outlived the "
+    + "object it pointed at, so the scene cannot be reopened; delete it",
+  scene_head_malformed:
+    "This scene's stored transcript is not the shape the app expects",
 
   // ══ CAUSE: the microphone ══
   mic_too_short: "Didn't catch that. Hold the button down while you speak",

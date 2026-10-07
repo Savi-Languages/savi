@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCast } from "./cast";
 import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
+import type { TranscriptPart } from "./persistence";
 import type { SceneBrief, SceneState } from "./types";
 import { PLAYER } from "./types";
 
@@ -76,13 +77,59 @@ describe("fromSaveBody", () => {
     expect(restored.scene.cast.channels[PLAYER]).toHaveLength(2);
   });
 
-  it("refuses half a scene rather than opening a broken one", () => {
-    // A row can outlive its object.
-    expect(fromSaveBody(null)).toBeNull();
-    expect(fromSaveBody(undefined)).toBeNull();
-    const body = toSaveBody(scene, glossed, null);
-    expect(fromSaveBody({ ...body, transcript: undefined as never })).toBeNull();
-    expect(fromSaveBody({ ...body, transcript: { ...body.transcript, lines: null as never } })).toBeNull();
+  // Reported as `chat.history/scene_unreadable`, with a detail that read "the
+  // row exists but its head object is missing or unusable" — a GUESS, written
+  // at the call site, because this function returned `Restored | null` and
+  // three unrelated structural failures arrived as the same null. "Missing"
+  // and "unusable" are different incidents with different fixes, and the one
+  // place that knew which had happened threw the answer away.
+  const emptyPart = (): TranscriptPart => ({ lines: [], surfaced: {}, glossed: {} });
+
+  describe("refusing half a scene, and saying which half", () => {
+    it("distinguishes a head that is ABSENT", () => {
+      // The row outlived its object: the scene can never be opened again,
+      // whatever anyone does, because the brief lived only in that object.
+      for (const absent of [null, undefined]) {
+        expect(() => fromSaveBody(absent)).toThrow(
+          expect.objectContaining({
+            component: "chat.history",
+            code: "scene_head_missing",
+          }),
+        );
+      }
+      const body = toSaveBody(scene, glossed, null);
+      expect(() => fromSaveBody({ ...body, transcript: undefined as never })).toThrow(
+        expect.objectContaining({ code: "scene_head_missing" }),
+      );
+    });
+
+    it("distinguishes a head that is PRESENT but the wrong shape", () => {
+      // A different incident entirely: the object was written and read back,
+      // so storage is fine and the writer or the schema is not.
+      const body = toSaveBody(scene, glossed, null);
+      expect(() =>
+        fromSaveBody({ ...body, transcript: { ...body.transcript, lines: null as never } }),
+      ).toThrow(expect.objectContaining({ code: "scene_head_malformed" }));
+      expect(() =>
+        fromSaveBody({
+          ...body,
+          transcript: { ...body.transcript, brief: { ...body.transcript.brief, cast: null as never } },
+        }),
+      ).toThrow(expect.objectContaining({ code: "scene_head_malformed" }));
+    });
+
+    it("counts the turns that survived, because that is what says how much was lost", () => {
+      // A head gone with twelve turns behind it is a different story from a
+      // head gone on a scene that never got past its opening, and the number
+      // is the only thing that tells them apart afterwards.
+      let thrown: unknown;
+      try {
+        fromSaveBody(null, [emptyPart(), emptyPart(), null]);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toMatchObject({ facts: { parts: 3, usableParts: 2 } });
+    });
   });
 
   it("tolerates a body missing its optional parts", () => {

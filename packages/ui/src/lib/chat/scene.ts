@@ -15,10 +15,12 @@ import {
   goalWithinBudget,
   parsePlannerReply,
   withShorterGoal,
+  withSmallerBrief,
 } from "./prompt/planner";
 import { truncateAtSentence } from "./brevity";
 import { fault, toSaviError } from "../saviError";
 import type { PlannerInput } from "./prompt/planner";
+import type { LlmRequest } from "./llm";
 import type { CharacterId, LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
@@ -46,12 +48,19 @@ export async function planScene(
   lang: string,
   mode: "new" | "continue" = "new",
 ): Promise<SceneState> {
-  const req = buildPlannerPrompt(input, mode);
+  const first = buildPlannerPrompt(input, mode);
   let brief: SceneBrief | null = null;
   let raw = "";
   let truncated = false;
+  let outputTokens = 0;
   let attempts = 0;
   for (; attempts < 2 && !brief; attempts++) {
+    // The second attempt is only worth making if it differs from the first.
+    // A reply that was CUT OFF will be cut off again at the same ceiling, so
+    // that case asks for a smaller brief; a reply that would not PARSE gets
+    // the same request again, which is what a transient garbling deserves.
+    const req: LlmRequest =
+      attempts === 0 ? first : truncated ? withSmallerBrief(first, raw) : first;
     const reply = await ports.llm
       .complete(req)
       .catch((e: unknown) => {
@@ -62,16 +71,20 @@ export async function planScene(
       });
     raw = reply.text;
     truncated = reply.truncated;
+    outputTokens = reply.usage?.outputTokens ?? outputTokens;
     brief = parsePlannerReply(raw, input.pool);
   }
   if (!brief) {
-    // `truncated` is the fact worth having: a model that REFUSED and a model
-    // that ran out of room look identical from here, and only one of them is
-    // fixed by raising PLANNER_MAX_TOKENS.
+    // Two different faults with two different fixes, and they are
+    // indistinguishable from the text alone: a model that REFUSED wrote prose
+    // where JSON belonged, and a model that ran OUT OF ROOM wrote correct JSON
+    // and stopped mid-token. Only the second one is about a token ceiling,
+    // and `outputTokens` next to that ceiling is what says whether the answer
+    // or the reasoning spent it.
     throw fault({
       component: "chat.planner",
-      code: "brief_unparsable",
-      facts: { attempts, truncated, replyChars: raw.length },
+      code: truncated ? "brief_truncated" : "brief_unparsable",
+      facts: { attempts, truncated, replyChars: raw.length, outputTokens },
       detail: raw,
     });
   }
@@ -80,7 +93,7 @@ export async function planScene(
   // same three defences a spoken line gets: measure, retry once, truncate
   // regardless. A four-clause goal is three rows of chrome over every beat.
   if (!goalWithinBudget(brief, input.narrationLangName)) {
-    const retry = await ports.llm.complete(withShorterGoal(req, raw));
+    const retry = await ports.llm.complete(withShorterGoal(first, raw));
     const shorter = parsePlannerReply(retry.text, input.pool);
     if (shorter && goalWithinBudget(shorter, input.narrationLangName)) brief = shorter;
   }

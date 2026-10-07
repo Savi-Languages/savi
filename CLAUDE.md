@@ -54,7 +54,7 @@ One **global semver** covers every component — **including the asbplayer fork*
 | --- | --- | --- |
 | `component` | where it happened, coarse → fine | `chat.planner`, `api`, `cloud.ai` |
 | `code` | what happened — stable, snake_case | `ai_credit_exhausted` |
-| `summary` | what that code means, one fixed line | "every stored AI key is out of credit…" |
+| `summary` | what that code means, one fixed line | "Every stored AI key is out of credit. Top one up…" |
 | `detail` | provider bodies, HTTP text, stacks | *(local only — see below)* |
 | `facts` | numbers and booleans worth counting | `{ status: 502, truncated: true }` |
 | `cause` | the fault underneath this one | |
@@ -68,6 +68,7 @@ One **global semver** covers every component — **including the asbplayer fork*
 5. **`detail` never leaves the device.** It carries prompt fragments, provider output and the learner's own sentences. It is for the screen and the clipboard. `facts` is typed to numbers and booleans so a string cannot smuggle text past the boundary; identity belongs in `component`/`code`.
 6. **Reporting happens at construction, not at display** — a fault that is swallowed or retried is exactly the one worth knowing about, and "remember to report it" is not a mechanism. Once per fault: `toSaviError` passes an existing one through rather than re-reporting. `expected: true` opts out, and should be argued for at the call site.
 7. **Catch blocks normalise.** `toSaviError(e, { component, code })` is the shape every `catch` uses; the original is preserved in `detail`, so nothing is lost on the way up.
+8. **No em dash in any message, and summaries are written as sentences** — capital first letter, no trailing full stop (the renderer adds it). Both are enforced by tests over `FAULT_SUMMARIES`, not by review, because both were conventions for a day and both broke on the next entry someone added. Where two messages are joined, the joiner is a colon: `faultHeadline` and `ApiError`'s `HTTP 502 from host/path: …` are the only two places a message is assembled rather than written, and they were how a swept-clean dictionary grew a dash back.
 
 **Where each pipe takes it** (the three pipes are in [docs/observability.md](docs/observability.md)):
 

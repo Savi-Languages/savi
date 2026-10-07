@@ -378,22 +378,6 @@ describe("when a scene cannot be planned", () => {
     });
   });
 
-  it("records whether the reply was CUT OFF — the difference between a model\n     that refused and one that ran out of room", async () => {
-    const cut = {
-      complete: async () => ({
-        text: '{"title":"Half a brief","setting":"x","goal":"y","opening":"z","cast":[{"id":"a","name":"A"}],"beats":[{"intent":"i","pull":["mal',
-        truncated: true,
-        provider: "fake",
-        model: "fake",
-      }),
-    };
-    const p = { ...ports(new FakeLlm()), llm: cut } as ScenePorts;
-    await expect(planScene(plannerInput, p, "es")).rejects.toMatchObject({
-      code: "brief_unparsable",
-      facts: { truncated: true },
-    });
-  });
-
   it("does not bury the provider's own failure under a parse error", async () => {
     // An unscripted FakeLlm throws. That is a transport failure, and saying
     // "the planner's reply was not usable" about it would be a lie.
@@ -409,5 +393,104 @@ describe("when a scene cannot be planned", () => {
     const f = await planScene(plannerInput, ports(llm), "es").catch((e) => e);
     expect(f.toText()).toContain("chat.planner/scene_unplannable");
     expect(f.detail).toBeTruthy();
+  });
+});
+
+// ── A truncated brief is its own fault, with its own fix ─────────────────────
+//
+// Observed in a real session: `attempts=2 truncated=true replyChars=1622`, the
+// JSON cut off mid-beat. 1622 characters is ~480 tokens against a 2500-token
+// ceiling, so ~2000 tokens went to reasoning: `max_tokens` bounds thinking AND
+// answer, and the planner is the largest answer in the feature. Two separate
+// bugs sat in that one line of facts.
+
+describe("planScene when the reply is cut off", () => {
+  const cutOff = (text: string) => ({
+    text,
+    truncated: true,
+    provider: "fake",
+    model: "fake",
+  });
+  const halfBrief =
+    '{"title":"Half a brief","setting":"x","goal":"y","opening":"z",' +
+    '"cast":[{"id":"a","name":"A"}],"beats":[{"intent":"i","pull":["mal';
+
+  it("names running out of room, not a reply that would not parse", async () => {
+    // `brief_unparsable` sends a reader to the prompt. The fix here is a
+    // token ceiling, and nothing about "not a usable scene" says so.
+    const llm = { complete: async () => cutOff(halfBrief) };
+    await expect(
+      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+    ).rejects.toMatchObject({
+      component: "chat.planner",
+      code: "brief_truncated",
+      facts: { truncated: true },
+    });
+  });
+
+  it("asks the second attempt for a SMALLER brief", async () => {
+    // The retry used to send the identical request, so a ceiling that cut the
+    // first reply cut the second one the same way: two expensive calls, one
+    // answer, and `attempts=2` in the facts to show for it. A retry that
+    // changes nothing is not a retry.
+    const sent: string[] = [];
+    const llm = {
+      complete: async (req: { messages: { content: string }[] }) => {
+        sent.push(req.messages.map((m) => m.content).join("\n"));
+        return cutOff(halfBrief);
+      },
+    };
+    await expect(
+      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+    ).rejects.toMatchObject({ code: "brief_truncated" });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).not.toMatch(/ran out of room/i);
+    expect(sent[1]).toMatch(/ran out of room/i);
+  });
+
+  it("takes the smaller brief when the second attempt fits", async () => {
+    let call = 0;
+    const llm = {
+      complete: async () => {
+        call += 1;
+        return call === 1
+          ? cutOff(halfBrief)
+          : {
+              text: JSON.stringify({
+                title: "Smaller",
+                setting: "a counter",
+                goal: "ask for the thing",
+                opening: "You are at the counter.",
+                present: ["a"],
+                cast: [{ id: "a", name: "A", role: "clerk", voice: "flat", knows: "x", wants: "y" }],
+                beats: [{ intent: "the clerk looks up", pull: [] }],
+                targets: [],
+                lexicon: [],
+              }),
+              truncated: false,
+              provider: "fake",
+              model: "fake",
+            };
+      },
+    };
+    const scene = await planScene(
+      plannerInput,
+      { ...ports(new FakeLlm()), llm } as ScenePorts,
+      "es",
+    );
+    expect(scene.brief.title).toBe("Smaller");
+  });
+
+  it("carries the output token count, so the next one diagnoses itself", async () => {
+    // The whole point of the facts: "truncated" says it hit the ceiling and
+    // `outputTokens` says how much of the ceiling the ANSWER got. A small
+    // number against a large ceiling is reasoning eating the budget, and
+    // there is no other way to tell that from a dashboard.
+    const llm = {
+      complete: async () => ({ ...cutOff(halfBrief), usage: { inputTokens: 3200, outputTokens: 480, cacheReadTokens: 0, cacheWriteTokens: 0 } }),
+    };
+    await expect(
+      planScene(plannerInput, { ...ports(new FakeLlm()), llm } as ScenePorts, "es"),
+    ).rejects.toMatchObject({ facts: { outputTokens: 480 } });
   });
 });

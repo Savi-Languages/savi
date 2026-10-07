@@ -13,6 +13,7 @@
 
 import { appendToChannel, createCast } from "./cast";
 import { openingPresence } from "./scene";
+import { fault } from "../saviError";
 import type { GlossWord } from "../types";
 import type { TurnDiagnostic } from "./beat";
 import type { CharacterId, Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
@@ -146,27 +147,56 @@ export interface Restored {
   glossed: Record<string, GlossWord[]>;
 }
 
-/** Rebuild a scene from a saved head and its appended turns.
+/**
+ * Rebuild a scene from a saved head and its appended turns.
  *
- *  `null` when the head is missing or unusable — a row can outlive its object,
- *  and half a scene is worse than an honest "this one can't be reopened".
+ * THROWS a `SaviError` when the head cannot be used. It used to return
+ * `Restored | null`, and the caller turned that null into a detail that read
+ * "the row exists but its head object is missing or unusable" — a guess,
+ * because the one function that knew which it was had already dropped the
+ * answer. They are not the same incident:
  *
- *  A missing PART is different: the rest of the conversation is still real, so
- *  it is skipped and the scene opens without it. The server sends `null` in
- *  place for exactly this reason — a dropped part would renumber the turns
- *  after it and silently rewrite what was said. */
+ *   `scene_head_missing`   the row outlived its object. Storage lost it (or
+ *                          never had it), the brief lived only there, and no
+ *                          amount of retrying will open this scene again.
+ *   `scene_head_malformed` the object was written and read back fine, and its
+ *                          shape is wrong. The writer or the schema is at
+ *                          fault, and every scene saved by that build is too.
+ *
+ * A missing PART is different again, and not a fault: the rest of the
+ * conversation is still real, so it is skipped and the scene opens without it.
+ * The server sends `null` in place for exactly this reason — a dropped part
+ * would renumber the turns after it and silently rewrite what was said.
+ */
 export function fromSaveBody(
   body: SaveBody | null | undefined,
   parts?: readonly (TranscriptPart | null | undefined)[],
-): Restored | null {
-  if (!body?.transcript?.brief) return null;
-  const { brief, surfaced, glossed } = body.transcript;
-  const head = body.transcript.lines;
-  if (!Array.isArray(head) || !Array.isArray(brief.cast)) return null;
-
+): Restored {
   const usable = (parts ?? []).filter(
     (p): p is TranscriptPart => !!p && Array.isArray(p.lines),
   );
+  // How much of the conversation outlived the brief. Numbers only, so they
+  // can ride to the analytics pipe: "the head went with twelve turns behind
+  // it" and "the head went on a scene that never started" are the same code
+  // and very different events.
+  const scale = { parts: (parts ?? []).length, usableParts: usable.length };
+  if (!body?.transcript) {
+    throw fault({ component: "chat.history", code: "scene_head_missing", facts: scale });
+  }
+  const { brief, surfaced, glossed } = body.transcript;
+  const head = body.transcript.lines;
+  if (!brief || !Array.isArray(head) || !Array.isArray(brief.cast)) {
+    throw fault({
+      component: "chat.history",
+      code: "scene_head_malformed",
+      facts: {
+        ...scale,
+        hasBrief: !!brief,
+        hasLines: Array.isArray(head),
+        hasCast: Array.isArray(brief?.cast),
+      },
+    });
+  }
   // Deduplicated by line id, first occurrence winning.
   //
   // Re-planning REWRITES the head — with the whole transcript as it stood at

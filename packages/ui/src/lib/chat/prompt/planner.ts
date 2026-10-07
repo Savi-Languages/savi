@@ -32,9 +32,24 @@ import {
  *  cap would make the planner cut a character the scene needs. */
 export const SOFT_NPC_CAP = 5;
 
-/** Completion budget for a brief. Generous next to a beat (which is ~400) —
- *  the brief is written once and everything downstream depends on it. */
-export const PLANNER_MAX_TOKENS = 2500;
+/**
+ * Completion budget for a brief, and the largest one in the feature.
+ *
+ * It has to be, because `max_tokens` bounds THINKING plus answer on a
+ * reasoning model (docs/cloud-api/post-ai-chat.md), and the planner is both
+ * the biggest answer here — a title, a setting, a goal, an opening, up to
+ * `SOFT_NPC_CAP` full persona sheets, the beats and a 15-30 word lexicon, call
+ * it ~900 tokens of JSON — and the hardest think. At 2500 a real session came
+ * back cut off mid-beat after 1622 characters: ~480 tokens of answer, so
+ * ~2000 went to reasoning, and the ceiling deleted the rest of the scene.
+ *
+ * 4096 is the cloud's `MAX_TOKENS_CAP`, so this is as much headroom as the
+ * endpoint can currently give. It is a COST bound with room to spare, not a
+ * length control — brevity is enforced by the layers that measure the reply
+ * (`goalWithinBudget` here, `brevity.ts` for lines), which is the only kind
+ * that works on a model whose thinking is not ours to see.
+ */
+export const PLANNER_MAX_TOKENS = 4096;
 
 export interface PlannerInput {
   targetLangName: string;
@@ -283,6 +298,35 @@ export function withShorterGoal(req: LlmRequest, previous: string): LlmRequest {
       {
         role: "user",
         content: `The "goal" was too long. It sits above every line of the scene, so it has to read at a glance: ONE sentence, at most ${GOAL_BUDGET.maxWords} words. Send the same brief again with a shorter goal — the same goal, said plainly, with the qualifications dropped — and nothing else changed.`,
+      },
+    ],
+  };
+}
+
+/**
+ * Retry a brief that was CUT OFF rather than refused.
+ *
+ * The retry used to send the identical request, which is not a retry: the
+ * ceiling that cut the first reply cuts the second one in the same place, and
+ * the only record of it was `attempts=2 truncated=true` in a fault. Raising
+ * `PLANNER_MAX_TOKENS` buys room; this is what to do when even that runs out,
+ * and the thing to give up is the brief's SIZE, since the scene can be built
+ * from fewer people and fewer beats but not from half a JSON object.
+ *
+ * The cut-off text goes back as the assistant turn deliberately. The model can
+ * see exactly where it stopped, which is a far better instruction than any
+ * number of words about length.
+ */
+export function withSmallerBrief(req: LlmRequest, previous: string): LlmRequest {
+  return {
+    ...req,
+    label: `${req.label}:smaller`,
+    messages: [
+      ...req.messages,
+      { role: "assistant", content: previous },
+      {
+        role: "user",
+        content: `That reply ran out of room before the JSON was finished — you can see where it stops. Send the whole brief again, complete, in less space: at most two people in "cast", at most three "beats", and one short clause for each of "role", "voice", "knows" and "wants". Keep "lexicon" as generous as before; it is cheap. A smaller scene that parses is worth more than a richer one that arrives half-written.`,
       },
     ],
   };
