@@ -21,9 +21,12 @@ import { singleEpisodeId } from "../lib/showLibrary";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
+import FaultNotice from "./FaultNotice";
+import { faultHeadline } from "./faultPresentation";
 
 interface Props {
   onOpen(episode: LibraryEpisode): void;
@@ -42,7 +45,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   // library has no local episodes, so gating the empty state on the daemon
   // fetch alone flashed "No episodes" before Drive arrived.
   const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
   const aliveRef = useRef(true);
@@ -198,7 +201,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
           setEpisodes(cached);
           setDownloads(new Map(cached.map((ep) => [ep.id, "downloaded"])));
         } else {
-          setError(describeError(e));
+          setError(toSaviError(e, { component: "ui.episodeList", code: "save_failed" }));
         }
       });
   }, [unwired]);
@@ -302,7 +305,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
       {error !== null && (
         <div className="center-state">
           <div>
-            <p>Couldn't load episodes — {error}</p>
+            <FaultNotice fault={error} />
             <p className="state-detail">
               Re-listen episodes come from the local daemon. Check it's running,
               or the server URL/token in settings.
@@ -432,7 +435,7 @@ function DeleteEpisodeButton({
 }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   // Disarm on a beat of inactivity, so a half-pressed delete never lingers
   // waiting for an accidental second click.
@@ -446,9 +449,9 @@ function DeleteEpisodeButton({
     return (
       <button
         className="episode-delete error"
-        title={error}
+        title={error.toText()}
         onClick={() => setError(null)}
-        aria-label={`Delete failed: ${error}`}
+        aria-label={`Delete failed: ${faultHeadline(error)}`}
       >
         !
       </button>
@@ -509,7 +512,7 @@ function DeleteEpisodeButton({
             setArmed(false);
             // 409 = a capture is still running for this episode; the daemon's
             // message says so, and retrying after it finishes is the fix.
-            setError(describeError(e));
+            setError(toSaviError(e, { component: "ui.episodeList", code: "save_failed" }));
           }
         })();
       }}

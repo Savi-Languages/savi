@@ -692,42 +692,157 @@ pub(crate) fn normalize_lang(lang: &str) -> String {
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────
+//
+// The daemon's half of the repo-wide fault standard (CLAUDE.md → Errors): the
+// same `component`/`code` pair the cloud sends, so a webview showing a daemon
+// failure and one showing a cloud failure reach the learner identically.
+//
+// `code` is derived from the status when nobody sets one, which is what let
+// all 119 existing call sites join without being touched. `.at()` is how a
+// handler says something more useful than the status.
 
 #[derive(Debug, thiserror::Error)]
 #[error("{status}: {message}")]
 pub struct ApiError {
     pub status: StatusCode,
     pub message: String,
+    pub component: Option<String>,
+    pub code: Option<String>,
 }
 
 impl ApiError {
+    fn of(status: StatusCode, m: impl Into<String>) -> Self {
+        Self { status, message: m.into(), component: None, code: None }
+    }
     fn bad_request(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_REQUEST, message: m.into() }
+        Self::of(StatusCode::BAD_REQUEST, m)
     }
     fn not_found(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::NOT_FOUND, message: m.into() }
+        Self::of(StatusCode::NOT_FOUND, m)
     }
     fn conflict(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::CONFLICT, message: m.into() }
+        Self::of(StatusCode::CONFLICT, m)
     }
     fn internal(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: m.into() }
+        Self::of(StatusCode::INTERNAL_SERVER_ERROR, m)
     }
     fn upstream(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_GATEWAY, message: m.into() }
+        Self::of(StatusCode::BAD_GATEWAY, m)
+    }
+
+    /// Name the component and the code.
+    #[allow(dead_code)]
+    pub fn at(mut self, component: impl Into<String>, code: impl Into<String>) -> Self {
+        self.component = Some(component.into());
+        self.code = Some(code.into());
+        self
+    }
+
+    /// Never anonymous: an explicit code, or one derived from the status.
+    pub fn code_or_default(&self) -> &str {
+        if let Some(c) = self.code.as_deref() {
+            return c;
+        }
+        match self.status {
+            StatusCode::BAD_REQUEST => "bad_request",
+            StatusCode::UNAUTHORIZED => "unauthorized",
+            StatusCode::FORBIDDEN => "forbidden",
+            StatusCode::NOT_FOUND => "not_found",
+            StatusCode::CONFLICT => "conflict",
+            StatusCode::PAYLOAD_TOO_LARGE => "too_large",
+            StatusCode::NOT_IMPLEMENTED => "not_configured",
+            StatusCode::BAD_GATEWAY => "upstream_failed",
+            StatusCode::SERVICE_UNAVAILABLE => "unavailable",
+            _ if self.status.is_server_error() => "internal",
+            _ => "request_failed",
+        }
+    }
+
+    pub fn component_or_default(&self) -> &str {
+        self.component.as_deref().unwrap_or("daemon")
+    }
+
+    /// `error` is unchanged, so a webview that has never heard of the other
+    /// two behaves exactly as it did.
+    pub fn body(&self) -> serde_json::Value {
+        serde_json::json!({
+            "error": self.message,
+            "component": self.component_or_default(),
+            "code": self.code_or_default(),
+        })
+    }
+
+    /// The daemon's stderr line. It MAY name an episode — that is the
+    /// documented difference between this pipe and product analytics.
+    pub fn log_line(&self) -> String {
+        format!(
+            "savi: {}/{} [{}] {}",
+            self.component_or_default(),
+            self.code_or_default(),
+            self.status.as_u16(),
+            self.message
+        )
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = Json(serde_json::json!({ "error": self.message }));
+        // The one place every daemon error passes through on its way out. A
+        // 4xx is the caller's mistake and would otherwise drown the rest, so
+        // only our own failures are logged.
+        if self.status.is_server_error() {
+            eprintln!("{}", self.log_line());
+        }
+        let body = Json(self.body());
         (self.status, body).into_response()
     }
 }
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        ApiError::internal(format!("store: {e}"))
+        ApiError::internal(format!("store: {e}")).at("daemon.store", "store_failed")
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+
+    #[test]
+    fn every_error_carries_a_code_even_when_nobody_set_one() {
+        assert_eq!(ApiError::bad_request("x").code_or_default(), "bad_request");
+        assert_eq!(ApiError::not_found("x").code_or_default(), "not_found");
+        assert_eq!(ApiError::conflict("x").code_or_default(), "conflict");
+        assert_eq!(ApiError::internal("x").code_or_default(), "internal");
+        assert_eq!(ApiError::upstream("x").code_or_default(), "upstream_failed");
+    }
+
+    #[test]
+    fn the_body_names_the_component_and_the_code_beside_the_unchanged_error() {
+        let b = ApiError::internal("disk on fire").body();
+        assert_eq!(b["error"], "disk on fire");
+        assert_eq!(b["component"], "daemon");
+        assert_eq!(b["code"], "internal");
+
+        let named = ApiError::upstream("ffmpeg died").at("daemon.condense", "condense_failed");
+        assert_eq!(named.body()["component"], "daemon.condense");
+        assert_eq!(named.body()["code"], "condense_failed");
+    }
+
+    #[test]
+    fn a_store_failure_names_the_store() {
+        let e: ApiError = rusqlite::Error::QueryReturnedNoRows.into();
+        assert_eq!(e.component_or_default(), "daemon.store");
+        assert_eq!(e.code_or_default(), "store_failed");
+    }
+
+    #[test]
+    fn the_log_line_names_component_code_status_and_message() {
+        let e = ApiError::upstream("ffmpeg died").at("daemon.condense", "condense_failed");
+        let line = e.log_line();
+        assert!(line.contains("daemon.condense/condense_failed"), "{line}");
+        assert!(line.contains("502"), "{line}");
+        assert!(line.contains("ffmpeg died"), "{line}");
     }
 }
 
@@ -1056,6 +1171,8 @@ async fn auth(
         return ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: "missing or wrong token".into(),
+            component: None,
+            code: None,
         }
         .into_response();
     }

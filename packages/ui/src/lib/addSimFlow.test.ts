@@ -9,6 +9,11 @@ import {
   type RunState,
 } from "./addSimFlow";
 import type { EpisodeSubtitlesPayload } from "./types";
+import { fault as makeFault } from "./saviError";
+
+/** One stand-in failure. The flow only carries it; it never reads it, which
+ *  is why a single instance serves every case. */
+const boom = makeFault({ component: "test", code: "http_error", expected: true });
 
 function payload(
   episode: number,
@@ -90,10 +95,10 @@ describe("the staged-fetch run state", () => {
   it("a failure is retryable", () => {
     let state = run(
       { type: "fetching", episode: 1 },
-      { type: "failed", episode: 1, message: "OpenSubtitles: HTTP 503" },
+      { type: "failed", episode: 1, fault: boom },
     );
     // Errors wait for a manual retry; the run continues past them.
-    expect(state.episodes[1]).toEqual({ status: "error", message: "OpenSubtitles: HTTP 503" });
+    expect(state.episodes[1]).toEqual({ status: "error", fault: boom });
     expect(nextPending(state)).toBe(2);
     state = runReducer(state, { type: "retry", episode: 1 });
     expect(nextPending(state)).toBe(1);
@@ -111,9 +116,9 @@ describe("the staged-fetch run state", () => {
       { type: "fetching", episode: 1 },
       { type: "fetched", episode: 1, payload: payload(1), elapsedMs: 900 },
       { type: "fetching", episode: 2 },
-      { type: "quota", message: "resets at UTC midnight" },
+      { type: "quota", fault: boom },
     );
-    expect(state.halt).toEqual({ kind: "quota", message: "resets at UTC midnight" });
+    expect(state.halt).toEqual({ kind: "quota", fault: boom });
     expect(nextPending(state)).toBeNull();
     state = runReducer(state, { type: "resume" });
     expect(state.halt).toBeNull();

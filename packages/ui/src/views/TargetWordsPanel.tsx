@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
 import { targetPreparationError } from "../lib/targetErrors";
 import {
   readIdentity,
@@ -16,6 +16,8 @@ import {
 import { accountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
 import MediaIdentityPicker from "./MediaIdentityPicker";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   source: string;
@@ -38,7 +40,7 @@ export default function TargetWordsPanel({
   const [decisionBusy, setDecisionBusy] = useState(false);
   const resultAccount = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SaviError | null>(null);
   const [matching, setMatching] = useState(false);
   const revision = useRef(0);
   const playingRef = useRef(playing);
@@ -52,7 +54,7 @@ export default function TargetWordsPanel({
     setResult(null);
     setAccepted(new Set());
     resultAccount.current = null;
-    setError("");
+    setError(null);
     setMatching(false);
     callback.current?.([]);
     return () => {
@@ -84,7 +86,7 @@ export default function TargetWordsPanel({
       },
     };
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       const settings = (await api.getSettings()).settings;
       if (stale()) return;
@@ -167,7 +169,7 @@ export default function TargetWordsPanel({
       }
       drainSoon();
     } catch (e) {
-      if (generation === revision.current) setError(describeError(e));
+      if (generation === revision.current) setError(toSaviError(e, { component: "ui.targetWordsPanel", code: "save_failed" }));
     } finally {
       deciding.current = false;
       setDecisionBusy(false);
@@ -205,7 +207,7 @@ export default function TargetWordsPanel({
       })
       .catch((e) => {
         playbackAccepted.current.delete(snapshot);
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "ui.targetWordsPanel", code: "save_failed" }));
       });
   }, [playing, result, identity, lang, accepted, source]);
   return (
@@ -238,9 +240,10 @@ export default function TargetWordsPanel({
         </p>
       )}
       {error && (
-        <p className="mt-2 text-sm text-muted" role="alert">
-          {error} Playback is still available.
-        </p>
+        <div>
+          <FaultNotice fault={error} tone="muted" />
+          <p className="text-xs text-muted">Playback is still available.</p>
+        </div>
       )}
       {matching && !playing && (
         <MediaIdentityPicker

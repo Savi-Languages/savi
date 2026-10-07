@@ -6,7 +6,8 @@ import { recoveryPositionMs, shouldAutoRecover } from "../lib/audioRecovery";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { episodeKey, type LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
-import { describeError } from "../lib/api";
+import { fault, toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
@@ -36,6 +37,7 @@ import type {
 
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -73,10 +75,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
   // <audio> element can clear ITS failure without hiding a sidecar failure.
-  const [audioError, setAudioError] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<SaviError | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
@@ -297,7 +299,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         fallbackRevokeRef.current = resolved.revoke ?? null;
         setAudioSrc(resolved.url);
       })
-      .catch((e: unknown) => setAudioError(describeError(e)));
+      .catch((e: unknown) =>
+        setAudioError(toSaviError(e, { component: "ui.playerView", code: "audio_unloadable" })),
+      );
   };
 
   // How the audio reaches the element. Streamed (streamingAudio.ts) wherever
@@ -339,7 +343,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     })().catch((e: unknown) => {
       // An AUDIO failure, not a transcript one — so Retry knows to start the
       // audio over rather than reload the sidecar.
-      if (!cancelled) setAudioError(describeError(e));
+      if (!cancelled) setAudioError(toSaviError(e, { component: "ui.playerView", code: "audio_unloadable" }));
     });
     return () => {
       cancelled = true;
@@ -391,7 +395,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setSidecar(s);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
+        if (!cancelled) setError(toSaviError(e, { component: "ui.playerView", code: "save_failed" }));
       });
     return () => {
       cancelled = true;
@@ -994,8 +998,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           if (audio.error) return; // onError reports it
           // A newer load() superseding this one is not a failure to show.
           if (e instanceof DOMException && e.name === "AbortError") return;
-          const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-          setAudioError(`Playback failed — ${detail}`);
+          setAudioError(toSaviError(e, { component: "ui.playerView", code: "playback_failed" }));
         });
       }
     },
@@ -1020,8 +1023,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         if (audio.error) return;
         // Surface the REAL failure — a DOMException name like
         // NotAllowedError (autoplay policy) points straight at the cause.
-        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-        setAudioError(`Playback failed — ${detail}`);
+        setAudioError(toSaviError(e, { component: "ui.playerView", code: "playback_failed" }));
       });
     } else audio.pause();
   }, [recoverAudio]);
@@ -1200,7 +1202,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         <div className="center-state">
           <div>
             <p>Couldn't load the episode.</p>
-            <p className="state-detail">{shownError}</p>
+            <FaultNotice fault={shownError} />
             <button
               className="primary-btn"
               onClick={() => {
@@ -1386,9 +1388,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           }
           const names = ["", "aborted", "network error", "decode error", "source not supported"];
           setAudioError(
-            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
-              me?.message ? ` (${me.message})` : ""
-            }`,
+            fault({
+              component: "ui.playerView",
+              code: "audio_unloadable",
+              facts: me ? { mediaErrorCode: me.code } : undefined,
+              detail: `${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+                me?.message ? ` (${me.message})` : ""
+              }`,
+            }),
           );
         }}
         onTimeUpdate={handleTimeUpdate}

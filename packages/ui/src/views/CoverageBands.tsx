@@ -8,7 +8,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import RankHistogram from "./RankHistogram";
@@ -18,6 +19,7 @@ import type {
   DomainCoverage,
   WordsSummary,
 } from "../lib/types";
+import FaultNotice from "./FaultNotice";
 
 /** Gain periods, newest-first. `days: 1` means "since local midnight", not
  *  "the last 24 hours" — see `windows` below. */
@@ -48,7 +50,7 @@ export default function CoverageBands() {
   }, [timeZone]);
   const [data, setData] = useState<DistributionResponse | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "unavailable" | "error">("loading");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -72,7 +74,7 @@ export default function CoverageBands() {
           setState("unavailable");
           return;
         }
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "ui.coverageBands", code: "save_failed" }));
         setState("error");
       });
     return () => {
@@ -89,7 +91,7 @@ export default function CoverageBands() {
       </Note>
     );
   }
-  if (state === "error" || !data) return <Note>Couldn't load coverage — {error}</Note>;
+  if (state === "error" || !data) return <Note>{error ? <FaultNotice fault={error} /> : "Couldn't load coverage."}</Note>;
 
   // Bands past the user's reach are all-zero and just push the interesting
   // rows off screen; show through the last band they've touched, plus one.

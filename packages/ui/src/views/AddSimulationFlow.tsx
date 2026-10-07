@@ -19,7 +19,8 @@ import {
   type RunState,
 } from "../lib/addSimFlow";
 import { trackAnalyticsEvent } from "../lib/analytics";
-import { ApiError, describeError } from "../lib/api";
+import { ApiError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { api } from "../lib/instances";
 import { navigate } from "../lib/navigation";
@@ -32,6 +33,9 @@ import type {
 } from "../lib/types";
 import { FakeProgressBar } from "./FakeProgressBar";
 import Icon from "./Icon";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
+import { faultHeadline } from "./faultPresentation";
 
 interface Props {
   /** "tv" renders the season picker and simulates one season; "movie" skips
@@ -75,7 +79,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
   const [searchState, setSearchState] = useState<"idle" | "busy" | "unavailable" | "error">(
     "idle",
   );
-  const [searchError, setSearchError] = useState("");
+  const [searchError, setSearchError] = useState<SaviError | null>(null);
 
   // ── setup (season + rates) ──
   const [picked, setPicked] = useState<{ tmdbId: number; title: string } | null>(
@@ -83,7 +87,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
   );
   const [seasonNumber, setSeasonNumber] = useState(prefill?.seasonNumber ?? 1);
   const [setup, setSetup] = useState<MediaSetup | null>(null);
-  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupError, setSetupError] = useState<SaviError | null>(null);
   const [defaultRuntime, setDefaultRuntime] = useState(FALLBACK_RUNTIME_MIN);
   const [reviewsPerDay, setReviewsPerDay] = useState(prefill?.reviewsPerDay ?? 20);
   const [reviewsEstimated, setReviewsEstimated] = useState(true);
@@ -98,7 +102,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
   const aliveRef = useRef(true);
   const [simulating, setSimulating] = useState(false);
   const simulatingRef = useRef(false);
-  const [simError, setSimError] = useState<string | null>(null);
+  const [simError, setSimError] = useState<SaviError | null>(null);
   const simProgress = useFakeProgress(simulating, 6000);
   // Set once the user has looked at the your-file episodes and said go. A
   // cached upload resolves instantly and silently, so without this pause a
@@ -145,7 +149,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
           );
     request
       .then((next) => alive && setSetup(next))
-      .catch((e) => alive && setSetupError(describeError(e)));
+      .catch((e) => alive && setSetupError(toSaviError(e, { component: "ui.addSimulationFlow", code: "save_failed" })));
     return () => {
       alive = false;
     };
@@ -225,8 +229,8 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
           const status = e instanceof ApiError ? e.status : 0;
           if (status === 404) apply({ type: "notFound", episode });
           else if (status === 412) apply({ type: "noKey" });
-          else if (status === 429) apply({ type: "quota", message: describeError(e) });
-          else apply({ type: "failed", episode, message: describeError(e) });
+          else if (status === 429) apply({ type: "quota", fault: toSaviError(e, { component: "ui.addSimulationFlow", code: "quota_exhausted" }) });
+          else apply({ type: "failed", episode, fault: toSaviError(e, { component: "ui.addSimulationFlow", code: "save_failed" }) });
         }
       }
     } finally {
@@ -288,7 +292,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
         if (!aliveRef.current) return;
         simulatingRef.current = false;
         setSimulating(false);
-        setSimError(describeError(e));
+        setSimError(toSaviError(e, { component: "ui.addSimulationFlow", code: "save_failed" }));
       });
   }, [run, uploadsConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
 
@@ -336,7 +340,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
                 if (e instanceof ApiError && e.status === 501) {
                   setSearchState("unavailable");
                 } else {
-                  setSearchError(describeError(e));
+                  setSearchError(toSaviError(e, { component: "ui.addSimulationFlow", code: "save_failed" }));
                   setSearchState("error");
                 }
               });
@@ -397,7 +401,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
                 })
                 .then((payload) => apply({ type: "uploaded", episode, payload }))
                 .catch((e) =>
-                  apply({ type: "failed", episode, message: describeError(e) }),
+                  apply({ type: "failed", episode, fault: toSaviError(e, { component: "ui.addSimulationFlow", code: "save_failed" }) }),
                 ),
             );
           }}
@@ -432,7 +436,7 @@ function SearchStep({
   setQuery(q: string): void;
   results: ShowSearchResult[] | null;
   state: "idle" | "busy" | "unavailable" | "error";
-  error: string;
+  error: SaviError | null;
   onSearch(): void;
   onPick(hit: ShowSearchResult): void;
 }) {
@@ -467,7 +471,7 @@ function SearchStep({
           {isTv ? "Show" : "Movie"} search isn't configured on this server.
         </p>
       )}
-      {state === "error" && <p className="text-sm text-danger">Search failed — {error}</p>}
+      {state === "error" && error !== null && <FaultNotice fault={error} />}
       {results !== null && results.length === 0 && state === "idle" && (
         <p className="text-sm text-muted">Nothing matched.</p>
       )}
@@ -500,7 +504,7 @@ function SearchStep({
 function SetupStep(props: {
   mediaType: "tv" | "movie";
   setup: MediaSetup | null;
-  setupError: string | null;
+  setupError: SaviError | null;
   seasonNumber: number;
   setSeasonNumber(n: number): void;
   defaultRuntime: number;
@@ -546,7 +550,7 @@ function SetupStep(props: {
     <div className="flex flex-col gap-4">
       {props.setupError !== null && (
         <p className="text-sm text-danger">
-          Couldn't load the {isTv ? "season" : "film"} — {props.setupError}
+          <FaultNotice fault={props.setupError} />
         </p>
       )}
       {setup === null && props.setupError === null && (
@@ -700,7 +704,7 @@ function RunningStep({
   lang: string;
   simulating: boolean;
   simProgress: number;
-  simError: string | null;
+  simError: SaviError | null;
   onUpload(episode: number, file: File): void;
   onRetry(episode: number): void;
   onResume(): void;
@@ -755,7 +759,7 @@ function RunningStep({
       )}
       {run.halt?.kind === "quota" && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-bg p-3 text-sm">
-          <span className="text-danger">{run.halt.message}</span>
+          <span className="text-danger">{faultHeadline(run.halt.fault)}</span>
           <button type="button" onClick={onResume} className="text-muted underline">
             Added another key — continue
           </button>
@@ -819,7 +823,7 @@ function RunningStep({
               )}
               {ep.status === "error" && (
                 <>
-                  <span className="text-danger">{ep.message}</span>
+                  <span className="text-danger" title={ep.fault.toText()}>{faultHeadline(ep.fault)}</span>
                   <button
                     type="button"
                     onClick={() => onRetry(n)}
@@ -864,7 +868,7 @@ function RunningStep({
         </div>
       )}
       {simError !== null && (
-        <p className="text-sm text-danger">Simulation failed — {simError}</p>
+        <FaultNotice fault={simError} />
       )}
     </div>
   );

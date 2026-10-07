@@ -6,7 +6,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useAppLang } from "../lib/appLang";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api, daemonApi } from "../lib/instances";
 import { buildSourceNames, EMPTY_SOURCE_NAMES, sourceLabel, type SourceNames } from "../lib/sourceLabel";
 import { formatDuration, KIND_FIELD, KIND_META, kindColors } from "../lib/kindPalette";
@@ -23,6 +24,7 @@ import {
   type LocalDay,
   type LocalHour,
 } from "../lib/localDays";
+import FaultNotice from "./FaultNotice";
 
 /** Days of history to fetch regardless of the selected range.
  *
@@ -47,7 +49,7 @@ export default function EngagementStats() {
   // also the cheaper fetch.
   const [rangeDays, setRangeDays] = useState<number>(1);
   const [report, setReport] = useState<EngagementReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
 
   const timeZone = useMemo(() => currentTimeZone(), []);
@@ -119,7 +121,7 @@ export default function EngagementStats() {
         if (!cancelled) setReport(r);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
+        if (!cancelled) setError(toSaviError(e, { component: "ui.engagementStats", code: "save_failed" }));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -150,7 +152,7 @@ export default function EngagementStats() {
     return <Panel>Loading…</Panel>;
   }
   if (error) {
-    return <Panel>Couldn't load your learning time — {error}</Panel>;
+    return <Panel>{error ? <FaultNotice fault={error} /> : "Couldn't load your learning time."}</Panel>;
   }
 
   const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);

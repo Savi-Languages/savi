@@ -74,6 +74,8 @@ pub async fn mine_target(
         return Err(ApiError {
             status: axum::http::StatusCode::FORBIDDEN,
             message: "A verified owner account is required for automatic mining".into(),
+            component: None,
+            code: None,
         });
     }
     if body.account.is_empty()
@@ -112,6 +114,8 @@ pub async fn mine_target(
         return Err(ApiError {
             status: axum::http::StatusCode::CONFLICT,
             message: "The matching heard-line event must be recorded first".into(),
+            component: None,
+            code: None,
         });
     }
     tokio::task::spawn_blocking(move || mine_blocking(state, &jwt, body, source))
@@ -143,6 +147,8 @@ fn mine_blocking(
         return Err(ApiError {
             status: axum::http::StatusCode::FORBIDDEN,
             message: "Account mismatch".into(),
+            component: None,
+            code: None,
         });
     }
     let id = mine_id(&body);

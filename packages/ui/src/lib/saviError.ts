@@ -97,6 +97,27 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   scene_unreadable: "the saved scene could not be reopened",
   gloss_failed: "word lookup is unavailable, so word tracking may be wrong",
   stt_failed: "that recording could not be transcribed",
+  mic_too_short: "didn't catch that — hold the button down while you speak",
+  mic_unavailable: "speaking isn't available here — type your turn instead",
+  mic_failed: "the microphone could not be used",
+  // ── Views ────────────────────────────────────────────────────────────
+  // Most of a view's failures are one of these two. A view with a failure
+  // worth distinguishing should add its own code rather than reuse them.
+  load_failed: "that could not be loaded",
+  words_unloadable: "your words could not be loaded",
+  coverage_unloadable: "coverage could not be loaded",
+  engagement_unloadable: "your learning time could not be loaded",
+  episodes_unloadable: "those episodes could not be loaded",
+  watchlist_unloadable: "your watchlist could not be loaded",
+  synthesis_unloadable: "that synthesis could not be loaded",
+  playback_failed: "playback failed",
+  audio_unloadable: "that audio could not be loaded",
+  consent_unsaved: "your choice could not be recorded",
+  save_failed: "that change could not be saved",
+  action_failed: "that did not work",
+  delete_failed: "that could not be deleted",
+  quota_exhausted: "every stored key is out of quota — try again after midnight UTC",
+  opensubs_key_missing: "add an OpenSubtitles API key in Settings to prepare target words",
   // ── Everything else ──────────────────────────────────────────────────
   settings_unsaved: "the setting could not be saved",
   unknown: "something went wrong",

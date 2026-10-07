@@ -9,13 +9,15 @@
 // carry on.
 
 import { useEffect, useState } from "react";
-import { describeError } from "../../lib/api";
+import { toSaviError } from "../../lib/saviError";
+import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { cloudLlm } from "../../lib/chat/llm";
 import { buildDebriefPrompt, parseDebrief, wordReport } from "../../lib/chat/prompt/debrief";
 import type { Debrief } from "../../lib/chat/prompt/debrief";
 import type { Ending } from "../../lib/chat/scene";
 import type { SceneState } from "../../lib/chat/types";
+import FaultNotice from "../FaultNotice";
 
 interface Props {
   scene: SceneState;
@@ -40,7 +42,7 @@ export default function SceneDebrief({
   onNewScene,
 }: Props) {
   const [debrief, setDebrief] = useState<Debrief | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
   const report = wordReport(scene.coverage);
 
@@ -58,7 +60,7 @@ export default function SceneDebrief({
         }),
       )
       .then((reply) => alive && setDebrief(parseDebrief(reply.text)))
-      .catch((e) => alive && setError(describeError(e)))
+      .catch((e) => alive && setError(toSaviError(e, { component: "ui.sceneDebrief", code: "save_failed" })))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -90,7 +92,7 @@ export default function SceneDebrief({
       </section>
 
       {loading && <p className="text-sm text-muted">Looking back over it…</p>}
-      {error !== null && <p className="text-sm text-danger">{error}</p>}
+      {error !== null && <FaultNotice fault={error} />}
 
       {debrief && (
         <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">

@@ -7,10 +7,12 @@
 // bottom. The first paint costs 20 rows regardless of vocabulary size.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { useAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import type { Bucket, WordListRow, WordListSort } from "../lib/types";
+import FaultNotice from "./FaultNotice";
 
 /** Rows per request. Small enough that the first page paints immediately,
  *  large enough that a fast scroller doesn't outrun the loader. */
@@ -45,7 +47,7 @@ export default function WordList({ onBack }: Props) {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [appending, setAppending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   // Typing must not fire a request per keystroke; 250 ms is below the pause
   // that reads as lag and above a fast typist's inter-key interval.
@@ -79,7 +81,7 @@ export default function WordList({ onBack }: Props) {
       })
       .catch((e: unknown) => {
         if (gen !== generation.current) return;
-        setError(describeError(e));
+        setError(toSaviError(e, { component: "ui.wordList", code: "save_failed" }));
         setLoading(false);
       });
   }, [lang, debounced, sort, bucket]);
@@ -190,7 +192,7 @@ export default function WordList({ onBack }: Props) {
       </div>
 
       {error ? (
-        <Note>Couldn't load words — {error}</Note>
+        <Note>{error ? <FaultNotice fault={error} /> : "Couldn't load words."}</Note>
       ) : loading ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (

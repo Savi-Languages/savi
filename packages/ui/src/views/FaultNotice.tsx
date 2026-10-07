@@ -26,7 +26,10 @@ export default function FaultNotice({
   const colour = tone === "danger" ? "text-danger" : "text-muted";
 
   return (
-    <div className="flex flex-col gap-1 text-sm">
+    // `alert` on the failing tone: a message that appears because something
+    // broke should be announced, not waited for. A degraded-but-working
+    // notice (`muted`) is not urgent and does not interrupt.
+    <div className="flex flex-col gap-1 text-sm" role={tone === "danger" ? "alert" : undefined}>
       <p className={colour}>{faultHeadline(fault)}</p>
       {hasDetail(fault) && (
         <details className="group">

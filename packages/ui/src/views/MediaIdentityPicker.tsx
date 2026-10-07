@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
 import {
   identitySeason,
   parseMediaTitle,
@@ -9,6 +9,8 @@ import {
   type MediaIdentity,
   type IdentitySeason,
 } from "../lib/mediaIdentity";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 
 export default function MediaIdentityPicker({
   initialTitle,
@@ -32,15 +34,15 @@ export default function MediaIdentityPicker({
   const [episodes, setEpisodes] = useState<
     IdentitySeason["season"]["episodes"]
   >([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SaviError | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       await fn();
     } catch (e) {
-      setError(describeError(e));
+      setError(toSaviError(e, { component: "ui.mediaIdentityPicker", code: "save_failed" }));
     } finally {
       setBusy(false);
     }
@@ -156,7 +158,7 @@ export default function MediaIdentityPicker({
       </div>
       {error && (
         <p role="alert" className="text-sm text-muted">
-          {error}
+          <FaultNotice fault={error} />
         </p>
       )}
       {busy && (

@@ -6,7 +6,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAppLang } from "../lib/appLang";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { navigate, type MediaTab } from "../lib/navigation";
 import {
@@ -27,6 +28,7 @@ import AddSimulationFlow from "./AddSimulationFlow";
 import PageHeader from "./PageHeader";
 import SimulationRow from "./SimulationRow";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 const SORT_LABELS: Record<SimSortKey, string> = {
   gainPerHour: "Gain per hour",
@@ -48,7 +50,7 @@ export default function MediaPage({ tab }: Props) {
   const lang = useAppLang();
   const library = useShowLibrary();
   const [sims, setSims] = useState<ShowSimulationSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [explainerOpen, setExplainerOpen] = useState(false);
   const [sort, setSort] = useState<SimSort>({ key: "gainPerHour", dir: "desc" });
   const [filters, setFilters] = useState<SimFilters>(NO_FILTERS);
@@ -86,7 +88,7 @@ export default function MediaPage({ tab }: Props) {
     api
       .listSimulations(lang)
       .then((res) => setSims(res.simulations))
-      .catch((e) => setError(describeError(e)));
+      .catch((e) => setError(toSaviError(e, { component: "ui.mediaPage", code: "save_failed" })));
   }, [lang]);
 
   useEffect(() => {
@@ -236,7 +238,7 @@ export default function MediaPage({ tab }: Props) {
 
       {error !== null && (
         <div className="rounded-card border border-border bg-surface p-4 text-sm text-danger">
-          Couldn't load your watchlist — {error}
+          <FaultNotice fault={error} />
           <button type="button" onClick={load} className="ml-2 underline">
             Retry
           </button>

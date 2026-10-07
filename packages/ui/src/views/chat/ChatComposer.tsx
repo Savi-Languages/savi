@@ -13,7 +13,7 @@
 // the greeting before the wave existed, which is not how it happened.
 
 import { useRef, useState } from "react";
-import { describeError } from "../../lib/api";
+import { fault, toSaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { startRecording, MicError } from "../../lib/chat/mic";
 import { createPushToTalk } from "../../lib/chat/pushToTalk";
@@ -21,6 +21,8 @@ import { canSpeak, composeAct } from "./chatPresentation";
 import { MicIcon, RecordingIcon } from "./icons";
 import Icon from "../Icon";
 import type { LearnerAct } from "../../lib/chat/types";
+import type { SaviError } from "../../lib/saviError";
+import FaultNotice from "../FaultNotice";
 
 interface Props {
   lang: string;
@@ -48,7 +50,7 @@ export default function ChatComposer({
   /** The other kind, added below it. `null` = not offered yet. */
   const [extra, setExtra] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
+  const [micError, setMicError] = useState<SaviError | null>(null);
   // The press and the release talk through this rather than through whatever
   // the recorder happens to be doing — see pushToTalk.ts for the race it
   // exists to close.
@@ -101,7 +103,15 @@ export default function ChatComposer({
     try {
       out = await ptt.current.release();
     } catch (e) {
-      setMicError(e instanceof MicError ? e.message : describeError(e));
+      setMicError(
+        // A MicError already carries a learner-ready sentence; keep it as the
+        // detail rather than throwing it away for the generic one.
+        toSaviError(e, {
+          component: "ui.chatComposer",
+          code: "mic_failed",
+          detail: e instanceof MicError ? e.message : undefined,
+        }),
+      );
       return;
     }
     // Nothing outstanding — the second of the mouseup/mouseleave pair that a
@@ -111,7 +121,7 @@ export default function ChatComposer({
     if (out.kind === "too_short") {
       // Better than sending an empty file and reporting the provider's 400 as
       // "all speech providers failed".
-      setMicError("Didn't catch that — hold the button down while you speak.");
+      setMicError(fault({ component: "ui.chatComposer", code: "mic_too_short", expected: true }));
       return;
     }
     try {
@@ -124,9 +134,9 @@ export default function ChatComposer({
       // provider, so hide the microphone rather than let it fail again.
       if ((e as { status?: number })?.status === 501) {
         onSttUnavailable();
-        setMicError("Speaking isn't available here — type your turn instead.");
+        setMicError(fault({ component: "ui.chatComposer", code: "mic_unavailable" }));
       } else {
-        setMicError(describeError(e));
+        setMicError(toSaviError(e, { component: "ui.chatComposer", code: "stt_failed" }));
       }
     }
   };
@@ -216,7 +226,7 @@ export default function ChatComposer({
         )}
       </div>
 
-      {micError !== null && <p className="text-sm text-danger">{micError}</p>}
+      {micError !== null && <FaultNotice fault={micError} />}
 
       <form
         className="flex flex-col gap-2"

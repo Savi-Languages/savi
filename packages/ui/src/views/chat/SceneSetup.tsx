@@ -12,8 +12,8 @@
 
 import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
-import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
+import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import FaultNotice from "../FaultNotice";
 import type { ChatSessionSummary } from "../../lib/types";
@@ -25,7 +25,8 @@ interface Props {
   /** Why the last attempt to start a scene failed. */
   fault: SaviError | null;
   /** A plain message with no fault behind it — the word pool failing to load. */
-  error: string | null;
+  /** The word pool failing to load — the scene cannot start without it. */
+  poolFault: SaviError | null;
   onStart(request: string | null): void;
   onResume(id: string): void;
   onBack(): void;
@@ -33,17 +34,17 @@ interface Props {
 
 export default function SceneSetup({
   fault,
+  poolFault,
   lang,
   poolSize,
   busy,
-  error,
   onStart,
   onResume,
   onBack,
 }: Props) {
   const [request, setRequest] = useState("");
   const [recent, setRecent] = useState<ChatSessionSummary[] | null>(null);
-  const [recentError, setRecentError] = useState<string | null>(null);
+  const [recentError, setRecentError] = useState<SaviError | null>(null);
 
   // A list that could not be read is NOT an empty list. Collapsing the two
   // was how a broken store came to state, in the app's own voice, that the
@@ -60,7 +61,7 @@ export default function SceneSetup({
       .catch((e) => {
         if (!alive) return;
         setRecent([]);
-        setRecentError(describeError(e));
+        setRecentError(toSaviError(e, { component: "ui.sceneSetup", code: "save_failed" }));
       });
     return () => {
       alive = false;
@@ -107,7 +108,7 @@ export default function SceneSetup({
         </label>
 
         {fault !== null && <FaultNotice fault={fault} />}
-        {error !== null && <p className="text-sm text-danger">{error}</p>}
+        {poolFault !== null && <FaultNotice fault={poolFault} />}
 
         {/* Not before the words are here. A scene begun while the review
             session was still loading was planned from an empty pool, and the
@@ -158,9 +159,7 @@ export default function SceneSetup({
           </ul>
         </section>
       )}
-      {recentError !== null && (
-        <p className="text-sm text-danger">Couldn't load earlier scenes — {recentError}</p>
-      )}
+      {recentError !== null && <FaultNotice fault={recentError} tone="muted" />}
       {recentError === null && recent !== null && recent.length === 0 && (
         <p className="text-sm text-muted">
           No earlier scenes yet — finished and abandoned ones both show up here, and you can pick

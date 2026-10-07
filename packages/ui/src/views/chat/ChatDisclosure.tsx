@@ -10,19 +10,21 @@
 
 import { useState } from "react";
 import { acceptChatConsent } from "../../lib/chat/chatConsent";
-import { describeError } from "../../lib/api";
+import { toSaviError } from "../../lib/saviError";
+import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
+import FaultNotice from "../FaultNotice";
 
 export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   const accept = () => {
     setBusy(true);
     setError(null);
     acceptChatConsent(api)
       .then(onAccepted)
-      .catch((e) => setError(describeError(e)))
+      .catch((e) => setError(toSaviError(e, { component: "ui.chatDisclosure", code: "save_failed" })))
       .finally(() => setBusy(false));
   };
 
@@ -65,7 +67,7 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
         </div>
       </section>
 
-      {error !== null && <p className="text-sm text-danger">{error}</p>}
+      {error !== null && <FaultNotice fault={error} />}
 
       <div className="flex flex-wrap items-center gap-3">
         <button

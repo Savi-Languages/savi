@@ -17,13 +17,15 @@ import {
 } from "../lib/aiProviders";
 import { useModelChoices } from "../lib/aiSettings";
 import ModelPicker from "./ModelPicker";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import type { UserApiKey } from "../lib/types";
+import FaultNotice from "./FaultNotice";
 
 export default function AiProvidersSection() {
   const [keys, setKeys] = useState<UserApiKey[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [provider, setProvider] = useState(AI_PROVIDERS[0].id);
   const [newKey, setNewKey] = useState("");
   const [adding, setAdding] = useState(false);
@@ -35,7 +37,7 @@ export default function AiProvidersSection() {
     api
       .listApiKeys()
       .then((res) => setKeys(inPrecedenceOrder(res.keys.filter((k) => isAiProvider(k.provider)))))
-      .catch((e) => setError(describeError(e)));
+      .catch((e) => setError(toSaviError(e, { component: "ui.aiProvidersSection", code: "save_failed" })));
   };
   useEffect(load, []);
 
@@ -54,7 +56,7 @@ export default function AiProvidersSection() {
         setNewKey("");
         load();
       })
-      .catch((e) => setError(describeError(e)))
+      .catch((e) => setError(toSaviError(e, { component: "ui.aiProvidersSection", code: "save_failed" })))
       .finally(() => setAdding(false));
   };
 
@@ -67,7 +69,7 @@ export default function AiProvidersSection() {
         </p>
       </div>
 
-      {error !== null && <p className="text-sm text-danger">{error}</p>}
+      {error !== null && <FaultNotice fault={error} />}
 
       {keys !== null && keys.length > 0 && (
         <ul className="flex flex-col gap-1.5">

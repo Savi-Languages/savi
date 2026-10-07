@@ -10,17 +10,19 @@
 // go looking.
 
 import { useEffect, useState } from "react";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { useChatSettings } from "../lib/chat/settings";
 import { isAiProvider, reachableProviders } from "../lib/aiProviders";
 import type { UserApiKey } from "../lib/types";
 import ModelPicker from "./ModelPicker";
 import type { ChatSettings } from "../lib/chat/settings";
+import FaultNotice from "./FaultNotice";
 
 export default function ScenePracticeSection() {
   const { settings, loaded, update } = useChatSettings(api);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   // The providers the learner holds a key for, so the model rows below are
   // only the ones that could actually serve a scene.
   const [keys, setKeys] = useState<UserApiKey[] | null>(null);
@@ -32,7 +34,7 @@ export default function ScenePracticeSection() {
   }, []);
 
   const set = (patch: Partial<ChatSettings>) => {
-    update({ ...settings, ...patch }).catch((e) => setError(describeError(e)));
+    update({ ...settings, ...patch }).catch((e) => setError(toSaviError(e, { component: "ui.scenePracticeSection", code: "save_failed" })));
   };
   const setThreshold = (patch: Partial<ChatSettings["thresholds"]>) => {
     set({ thresholds: { ...settings.thresholds, ...patch } });
@@ -48,7 +50,7 @@ export default function ScenePracticeSection() {
         </p>
       </div>
 
-      {error !== null && <p className="text-sm text-danger">{error}</p>}
+      {error !== null && <FaultNotice fault={error} />}
 
       {/* The scene's own model, apart from the everyday one. Scenes are the
           one place a prompt cache pays — the character prompt has a ~1300-

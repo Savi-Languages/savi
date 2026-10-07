@@ -5,7 +5,8 @@
 // only manages the credential + config.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import {
   updateAudioSync,
   useAudioSync,
@@ -19,6 +20,7 @@ import { api, daemonApi, drive } from "../lib/instances";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   /** Open a URL in the system browser. Desktop injects the Tauri opener; web
@@ -66,7 +68,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const syncStatus = useDriveSyncStatus();
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [vaultDraft, setVaultDraft] = useState(settings.vaultPath);
   // True from opening the consent URL until status becomes pending/connected.
   const [awaitingBrowser, setAwaitingBrowser] = useState(false);
@@ -93,7 +95,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
     } catch (e) {
       // 501 = broker not configured on this deployment: treat as unavailable.
       setStatus({ connected: false });
-      setError(describeError(e));
+      setError(toSaviError(e, { component: "ui.driveSyncSection", code: "save_failed" }));
       return null;
     }
   }, []);
@@ -145,7 +147,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
     try {
       await fn();
     } catch (e) {
-      setError(describeError(e));
+      setError(toSaviError(e, { component: "ui.driveSyncSection", code: "save_failed" }));
     } finally {
       opRef.current = false;
       setBusy(null);
@@ -446,7 +448,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
       )}
 
       {notice && <p className="drawer-status success">{notice}</p>}
-      {error && <p className="drawer-status error">{error}</p>}
+      {error && <FaultNotice fault={error} />}
     </div>
   );
 }

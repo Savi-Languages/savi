@@ -4,6 +4,7 @@
 // per-episode fallbacks (404 → upload, error → retry) the endpoint's status
 // vocabulary defines. Pure so the transitions are unit-testable without a
 // network or a component tree.
+import type { SaviError } from "./saviError";
 
 import type { EpisodeSubtitlesPayload } from "./types";
 
@@ -14,13 +15,13 @@ export type EpisodeFetchState =
   /** 404 — OpenSubtitles has nothing; the row offers a file upload. */
   | { status: "needsUpload" }
   /** Anything retryable (502 etc.); waits for a manual retry. */
-  | { status: "error"; message: string };
+  | { status: "error"; fault: SaviError };
 
 export type Halt =
   /** 412 — no OpenSubtitles key stored; the flow points at Settings. */
   | { kind: "noKey" }
   /** 429 — every key quota-exhausted; resumable after adding a key. */
-  | { kind: "quota"; message: string }
+  | { kind: "quota"; fault: SaviError }
   | null;
 
 export interface RunState {
@@ -37,11 +38,11 @@ export type RunEvent =
   | { type: "fetching"; episode: number }
   | { type: "fetched"; episode: number; payload: EpisodeSubtitlesPayload; elapsedMs: number }
   | { type: "notFound"; episode: number }
-  | { type: "failed"; episode: number; message: string }
+  | { type: "failed"; episode: number; fault: SaviError }
   | { type: "uploaded"; episode: number; payload: EpisodeSubtitlesPayload }
   | { type: "retry"; episode: number }
   | { type: "noKey" }
-  | { type: "quota"; message: string }
+  | { type: "quota"; fault: SaviError }
   /** Halt cleared (a key was added); pending episodes go again. */
   | { type: "resume" };
 
@@ -77,7 +78,7 @@ export function runReducer(state: RunState, ev: RunEvent): RunState {
     case "notFound":
       return withEpisode(state, ev.episode, { status: "needsUpload" });
     case "failed":
-      return withEpisode(state, ev.episode, { status: "error", message: ev.message });
+      return withEpisode(state, ev.episode, { status: "error", fault: ev.fault });
     case "uploaded":
       return withEpisode(state, ev.episode, { status: "done", payload: ev.payload });
     case "retry":
@@ -87,7 +88,7 @@ export function runReducer(state: RunState, ev: RunEvent): RunState {
     case "quota":
       return {
         ...state,
-        halt: { kind: "quota", message: ev.message },
+        halt: { kind: "quota", fault: ev.fault },
         episodes: rollBackInFlight(state),
       };
     case "resume":

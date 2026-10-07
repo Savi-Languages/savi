@@ -116,7 +116,11 @@ export function hostOf(url: string): string {
 
 /** A clear, granular one-liner for any request error — names the backend host
  *  and the failure kind (unreachable / auth / not-found / server). Callers pair
- *  it with an operation headline, e.g. `Couldn't load episodes — ${describeError(e)}`. */
+ *  SUPERSEDED for anything shown to a learner — see CLAUDE.md → Errors.
+ *  `toSaviError(e, { component, code })` is the shape every catch block uses
+ *  now, because a sentence cannot carry a component, a code, or a detail the
+ *  UI can open up. This is kept for the handful of places that genuinely want
+ *  one line of prose and nothing more, and for its own tests. */
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
     const where = e.url ? ` (${hostOf(e.url)})` : "";

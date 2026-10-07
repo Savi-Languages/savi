@@ -51,6 +51,12 @@ Which id each endpoint expects (request) or returns (response):
 
 The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
 
+## Errors
+
+Every non-2xx response carries `{ "error": …, "component": …, "code": … }` — the same shape the cloud sends (see [the cloud's note](../cloud-api/README.md#errors) and CLAUDE.md → Errors), so a webview showing a daemon failure and one showing a cloud failure reach the learner identically. `code` is explicit where a handler names one and otherwise derived from the status, so no error is anonymous. `error` is unchanged, so an older webview behaves exactly as it did.
+
+Server errors (5xx) also print one line to the daemon's stderr: `savi: <component>/<code> [<status>] <message>`. That line MAY name an episode — the documented difference between the daemon's own log and the product-analytics pipe.
+
 ## Endpoint index
 
 | Method | Path | Purpose | Doc |

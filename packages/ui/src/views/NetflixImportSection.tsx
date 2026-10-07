@@ -4,13 +4,15 @@ import type { NetflixPreviewRow as PreviewRow } from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
 import { useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
 import { LANGS, langName, useAppLang } from "../lib/appLang";
 import { currentTimeZone } from "../lib/localDays";
 import { readIdentity, resolveIdentity, saveIdentity, validIdentity, type MediaIdentity } from "../lib/mediaIdentity";
 import { buildImportedSessions, classifyImport, importAccount, importAnchor, importRowId, parseNetflixCsv, type DateOrder, type ImportOptions } from "../lib/netflixImport";
 import type { EngagementSessionPayload } from "../lib/types";
 import MediaIdentityPicker from "./MediaIdentityPicker";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 
 const DAY = 86_400_000;
 export default function NetflixImportSection() {
@@ -22,6 +24,9 @@ export default function NetflixImportSection() {
   const [csv, setCsv] = useState("");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
+  // Row-level parse messages are strings; a THROWN failure is a fault, and
+  // mixing the two in one array loses the fault's detail.
+  const [fault, setFault] = useState<SaviError | null>(null);
   const [history, setHistory] = useState<EngagementSessionPayload[]>([]);
   const [captureMap, setCaptureMap] = useState<Record<string, MediaIdentity>>({});
   const [options, setOptions] = useState<ImportOptions | null>(null);
@@ -30,14 +35,14 @@ export default function NetflixImportSection() {
   const [matching, setMatching] = useState<number | null>(null);
   const revision = useRef(0);
   const ai = useRef<ReturnType<typeof createNetflixAi> | null>(null);
-  const reset = () => { revision.current++; ai.current = null; setRows([]); setOptions(null); setMatching(null); setStatus(""); setErrors([]); };
+  const reset = () => { revision.current++; ai.current = null; setRows([]); setOptions(null); setMatching(null); setStatus(""); setErrors([]); setFault(null); };
   const input = "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border bg-surface-2 px-3 text-base text-text";
   const optionsNow = (): ImportOptions => ({ account: importAccount(api.token), profile, lang, timeZone: zone, now: Date.now() });
 
   const preview = async () => {
     const generation = ++revision.current;
     ai.current = null;
-    setBusy(true); setErrors([]); setStatus("Checking viewing history…"); setRows([]);
+    setBusy(true); setErrors([]); setFault(null); setStatus("Checking viewing history…"); setRows([]);
     try {
       const opts = optionsNow();
       if (!profile.trim()) throw new Error("Enter the Netflix profile name. Use the same name for future imports.");
@@ -105,7 +110,7 @@ export default function NetflixImportSection() {
       setRows(result); setHistory(events); setCaptureMap(map); setOptions(opts);
       setErrors(parsed.errors.map(e => `Row ${e.line}: ${e.message}`));
       setStatus(`${result.length} viewing records checked. Review matches and runtime estimates before importing.${unavailable ? ` Metadata was unavailable for ${unavailable} records; preview again to retry those lookups.` : ""}`);
-    } catch (e) { if (generation === revision.current) setErrors([describeError(e)]); }
+    } catch (e) { if (generation === revision.current) setFault(toSaviError(e, { component: "ui.netflixImportSection", code: "load_failed" })); }
     finally { setBusy(false); }
   };
   const updateIdentities = async (changes: { index: number; identity: MediaIdentity; onlyMissingRuntime?: boolean }[]) => {
@@ -122,13 +127,13 @@ export default function NetflixImportSection() {
         ensureCurrent();
       }
       setRows(next); setMatching(null);
-    } catch (e) { setErrors([describeError(e)]); }
+    } catch (e) { setFault(toSaviError(e, { component: "ui.netflixImportSection", code: "save_failed" })); }
     finally { setBusy(false); }
   };
   const updateIdentity = (index: number, identity: MediaIdentity) => updateIdentities([{ index, identity }]);
   const importRows = async () => {
     if (!options) return;
-    setBusy(true); setErrors([]);
+    setBusy(true); setErrors([]); setFault(null);
     let queued = 0;
     try {
       if (importAccount(api.token) !== options.account) throw new Error("Account changed. Preview the file again.");
@@ -142,7 +147,7 @@ export default function NetflixImportSection() {
       const drained = await queue.drain(api, daemonApi);
       setStatus(drained.remaining ? `${queued} viewing records queued. ${drained.remaining} queued items are waiting for sync.` : `${queued} viewing records imported. Existing imports and captured watches were skipped.`);
       setRows(prev => prev.map(r => !r.skip && (r.status === "ready" || (["needs-capture-match", "already-captured"].includes(r.status) && r.overrideCapture)) ? { ...r, status: drained.remaining ? "queued" : "already-imported" } : r));
-    } catch (e) { setErrors([`${queued} records queued. ${describeError(e)}`]); }
+    } catch (e) { setErrors([`${queued} records queued. ${toSaviError(e, { component: "ui.netflixImportSection", code: "save_failed" })}`]); }
     finally { setBusy(false); }
   };
   const ready = rows.filter(r => !r.skip && (r.status === "ready" || (["needs-capture-match", "already-captured"].includes(r.status) && r.overrideCapture))).length;
@@ -160,6 +165,7 @@ export default function NetflixImportSection() {
       <button type="button" className={input} disabled={!csv || !profile.trim()} onClick={() => void preview()}>Preview import</button>
     </fieldset>
     {status && <p role="status" className="text-sm text-muted">{status}</p>}
+    {fault !== null && <FaultNotice fault={fault} />}
     {errors.length > 0 && <div role="alert" className="text-sm text-muted">{errors.slice(0, 10).map((e, i) => <p key={i}>{e}</p>)}{errors.length > 10 && <p>{errors.length - 10} more invalid rows</p>}</div>}
     {rows.length > 0 && <><NetflixImportPreview key={revision.current} rows={rows} busy={busy} onMatch={setMatching}
       onSuggest={async group => {

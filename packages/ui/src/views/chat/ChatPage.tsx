@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
 import FaultNotice from "../FaultNotice";
-import { describeError } from "../../lib/api";
+import { toSaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { useStickToBottom } from "../../lib/chat/autoscroll";
 import { loadChatConsent, useChatConsent } from "../../lib/chat/chatConsent";
@@ -23,6 +23,7 @@ import ChatDisclosure from "./ChatDisclosure";
 import SceneDebrief from "./SceneDebrief";
 import SceneSetup from "./SceneSetup";
 import SceneTranscript from "./SceneTranscript";
+import type { SaviError } from "../../lib/saviError";
 
 /** How many due words the planner gets to choose from.
  *
@@ -45,7 +46,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   const consent = useChatConsent();
   const { settings, nativeLanguage } = useChatSettings(api);
   const [pool, setPool] = useState<TargetWord[] | null>(null);
-  const [poolError, setPoolError] = useState<string | null>(null);
+  const [poolError, setPoolError] = useState<SaviError | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
   const [sttAvailable, setSttAvailable] = useState(true);
   /** The debrief REPLACES the transcript, so it is not something to be
@@ -113,7 +114,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         }
         setPool(words);
       })
-      .catch((e) => alive && setPoolError(describeError(e)));
+      .catch((e) => alive && setPoolError(toSaviError(e, { component: "ui.chatPage", code: "save_failed" })));
     return () => {
       alive = false;
     };
@@ -155,7 +156,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         poolSize={pool?.length ?? null}
         busy={chat.busy}
         fault={chat.error}
-        error={poolError}
+        poolFault={poolError}
         onBack={onBack}
         onStart={(request) => void chat.start({ ...plannerInput, request }, lang)}
         onResume={(id) => void chat.resume(id)}

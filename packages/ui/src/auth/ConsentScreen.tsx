@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { acceptCaptureConsent } from "../lib/captureConsent";
 import { api } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "../views/FaultNotice";
 
 interface Props {
   /** Sign-out is the only alternative to accepting — see the note below. */
@@ -34,7 +36,7 @@ interface Props {
  */
 export default function ConsentScreen({ onDecline }: Props) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   async function accept() {
     setBusy(true);
@@ -45,7 +47,7 @@ export default function ConsentScreen({ onDecline }: Props) {
     } catch (e) {
       // Keep blocking. Letting the app open with no record on file is the one
       // outcome this screen must never produce.
-      setError(describeError(e));
+      setError(toSaviError(e, { component: "ui.consentScreen", code: "save_failed" }));
       setBusy(false);
     }
   }
@@ -96,9 +98,10 @@ export default function ConsentScreen({ onDecline }: Props) {
         </p>
 
         {error !== null && (
-          <p className="text-sm text-danger" role="alert">
-            Couldn't record your choice — {error}. Check your connection and try again.
-          </p>
+          <div>
+            <FaultNotice fault={error} />
+            <p className="text-xs text-muted">Check your connection and try again.</p>
+          </div>
         )}
 
         <div className="flex flex-col gap-2 sm:flex-row-reverse">

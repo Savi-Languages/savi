@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { describeError } from '../lib/api';
+import { toSaviError } from "../lib/saviError";
 import type { NetflixShowGroup } from '../lib/netflixPreview';
 import type { NetflixAiResult, NetflixSuggestion } from '../lib/netflixAi';
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 
 export interface NetflixAiReviewProps {
   group: NetflixShowGroup;
@@ -12,32 +14,32 @@ export interface NetflixAiReviewProps {
 /** Parent keys this panel by the preview rows so stale suggestions cannot survive edits. */
 export default function NetflixAiReview({ group, busy, onSuggest, onApply }: NetflixAiReviewProps) {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<SaviError | null>(null);
   const [result, setResult] = useState<NetflixAiResult | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const suggest = async () => {
-    setLoading(true); setError('');
+    setLoading(true); setError(null);
     try {
       const next = await onSuggest(group);
       if (!mounted.current) return;
       setResult(next); setSelected(new Set());
-    } catch (e) { if (mounted.current) setError(describeError(e)); }
+    } catch (e) { if (mounted.current) setError(toSaviError(e, { component: "ui.netflixAiReview", code: "save_failed" })); }
     finally { if (mounted.current) setLoading(false); }
   };
   const apply = async () => {
     if (!result || busy || loading) return;
-    setLoading(true); setError('');
+    setLoading(true); setError(null);
     try { await onApply(result.suggestions.filter(s => selected.has(s.index))); }
-    catch (e) { if (mounted.current) setError(describeError(e)); }
+    catch (e) { if (mounted.current) setError(toSaviError(e, { component: "ui.netflixAiReview", code: "save_failed" })); }
     finally { if (mounted.current) setLoading(false); }
   };
   const button = 'min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-accent disabled:opacity-50';
   return <section aria-label={`AI review for ${group.title}`} className="flex flex-col gap-3 border-t border-border p-3 text-sm">
     <p className="text-muted">AI researches titles and checks proposed matches against source excerpts. This sends titles to the configured AI and search providers. Review the evidence and select matches to apply. Runtimes are catalog estimates, not verified Netflix durations.</p>
     <button type="button" className={button} disabled={busy || loading} onClick={() => void suggest()}>{loading ? 'Working…' : 'Suggest matches with AI'}</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <FaultNotice fault={error} />}
     {result && <>
       <p role="status" className="text-muted">{result.suggestions.length ? `${result.suggestions.length} suggested match${result.suggestions.length === 1 ? '' : 'es'} · ${result.unresolved} still unresolved` : 'No supported matches found. Use Change match or leave these records unresolved.'}</p>
       {result.research && <details open className="rounded-[10px] border border-border p-3">

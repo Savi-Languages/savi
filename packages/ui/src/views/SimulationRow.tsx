@@ -4,7 +4,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { trackAnalyticsEvent } from "../lib/analytics";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
@@ -13,6 +14,7 @@ import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 import type { SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -45,7 +47,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   const [targetEpisode, setTargetEpisode] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ShowSimulationDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<SaviError | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +76,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     api
       .getSimulation(sim.id)
       .then((d) => alive && setDetail(d))
-      .catch((e) => alive && setDetailError(describeError(e)));
+      .catch((e) => alive && setDetailError(toSaviError(e, { component: "ui.simulationRow", code: "save_failed" })));
     return () => {
       alive = false;
     };
@@ -200,9 +202,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
       {open && (
         <div className="flex flex-col gap-4 border-t border-border p-4">
           {detailError !== null && (
-            <p className="text-sm text-danger">
-              Couldn't load details — {detailError}
-            </p>
+            <FaultNotice fault={detailError} tone="muted" />
           )}
           {detail === null && detailError === null && (
             <p className="text-sm text-muted">Loading details…</p>
@@ -436,7 +436,7 @@ function DeleteSimulationButton({
 }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   useEffect(() => {
     if (!armed) return;
@@ -445,7 +445,7 @@ function DeleteSimulationButton({
   }, [armed]);
 
   if (error !== null) {
-    return <span className="text-sm text-danger">{error}</span>;
+    return <FaultNotice fault={error} />;
   }
   return (
     <button
@@ -465,7 +465,7 @@ function DeleteSimulationButton({
           })
           .catch((e) => {
             setBusy(false);
-            setError(`Couldn't delete — ${describeError(e)}`);
+            setError(toSaviError(e, { component: "ui.simulationRow", code: "delete_failed" }));
           });
       }}
       className={

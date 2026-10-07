@@ -5,9 +5,11 @@
 // roughly 20 subtitle downloads a day, and one season can eat that.
 
 import { useEffect, useState } from "react";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import type { UserApiKey } from "../lib/types";
+import FaultNotice from "./FaultNotice";
 
 function masked(key: string): string {
   return key.length <= 4 ? "••••" : `••••${key.slice(-4)}`;
@@ -15,7 +17,7 @@ function masked(key: string): string {
 
 export default function ApiKeysSection() {
   const [keys, setKeys] = useState<UserApiKey[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [newKey, setNewKey] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [adding, setAdding] = useState(false);
@@ -24,7 +26,7 @@ export default function ApiKeysSection() {
     api
       .listApiKeys("opensubtitles")
       .then((res) => setKeys(res.keys))
-      .catch((e) => setError(describeError(e)));
+      .catch((e) => setError(toSaviError(e, { component: "ui.apiKeysSection", code: "save_failed" })));
   };
   useEffect(load, []);
 
@@ -71,7 +73,7 @@ export default function ApiKeysSection() {
         setNewLabel("");
         load();
       })
-      .catch((e) => setError(describeError(e)))
+      .catch((e) => setError(toSaviError(e, { component: "ui.apiKeysSection", code: "save_failed" })))
       .finally(() => setAdding(false));
   };
 
@@ -88,7 +90,7 @@ export default function ApiKeysSection() {
         </p>
       </div>
 
-      {error !== null && <p className="text-sm text-danger">{error}</p>}
+      {error !== null && <FaultNotice fault={error} />}
 
       {keys !== null && keys.length > 0 && (
         <ul className="flex flex-col gap-1.5">
