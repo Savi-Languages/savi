@@ -311,7 +311,7 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
     // Drop any character claiming a RESERVED id. Observed live: asked for the
     // cast, a model listed `player` among them — reading "who is in this
     // scene" rather than "who do you voice". Left in, that persona would take
-    // over the learner's own transcript channel, and the narrator naming it as
+    // over the learner's own transcript channel, and the orchestrator naming it as
     // a speaker would spawn a call that writes the player's lines — the one
     // thing every prompt in this feature forbids. Structurally impossible is
     // better than forbidden.

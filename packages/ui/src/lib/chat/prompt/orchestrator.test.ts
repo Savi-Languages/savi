@@ -1,7 +1,7 @@
-// The narrator prompt: what it is told, and when.
+// The orchestrator prompt: what it is told, and when.
 
 import { describe, expect, it } from "vitest";
-import { buildNarratorPrompt, parseNarratorReply, repairNarration } from "./narrator";
+import { buildOrchestratorPrompt, parseOrchestratorReply, repairNarration } from "./orchestrator";
 import type { LearnerAct, SceneBrief } from "../types";
 
 const brief: SceneBrief = {
@@ -18,7 +18,7 @@ const brief: SceneBrief = {
 };
 
 const prompt = (act: LearnerAct) =>
-  buildNarratorPrompt({
+  buildOrchestratorPrompt({
     brief,
     targetLangName: "Spanish",
     narrationLangName: "English",
@@ -31,7 +31,7 @@ const prompt = (act: LearnerAct) =>
     .messages.map((m) => m.content)
     .join("\n");
 
-describe("buildNarratorPrompt", () => {
+describe("buildOrchestratorPrompt", () => {
   it("REQUIRES narration when the player acted", () => {
     // "I check the current situation and decide where to pull over" came back
     // with no narration at all and the other driver talking instead. The rule
@@ -65,9 +65,9 @@ describe("buildNarratorPrompt", () => {
   });
 });
 
-describe("parseNarratorReply", () => {
+describe("parseOrchestratorReply", () => {
   it("drops a character the scene does not have", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "n", speakers: ["roberto", "ghost"], goal: "open" }),
       [{ id: "roberto", name: "Roberto" }],
     );
@@ -133,7 +133,7 @@ describe("bringing someone on", () => {
     // Order matters inside the parser: speakers are filtered against the cast,
     // so arrivals have to be read FIRST or the person who just walked in is
     // stripped out of the very reply that introduced them.
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "She steps out.", speakers: ["sofia"], enter: [sheet], goal: "open" }),
       [{ id: "agent", name: "Lucía" }],
     )!;
@@ -142,7 +142,7 @@ describe("bringing someone on", () => {
   });
 
   it("still drops a speaker who arrives with no sheet", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: ["ghost"], enter: [], goal: "open" }),
       [{ id: "agent", name: "Lucía" }],
     )!;
@@ -150,7 +150,7 @@ describe("bringing someone on", () => {
   });
 
   it("ignores an arrival who is already in the scene", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], enter: [{ ...sheet, id: "agent" }], goal: "open" }),
       [{ id: "agent", name: "Lucía" }],
     )!;
@@ -159,7 +159,7 @@ describe("bringing someone on", () => {
 
   it("refuses the reserved ids", () => {
     // A persona on `player` would take over the learner's own channel.
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({
         narration: "",
         speakers: [],
@@ -172,7 +172,7 @@ describe("bringing someone on", () => {
   });
 
   it("treats a reply with no arrivals as none", () => {
-    const out = parseNarratorReply(JSON.stringify({ narration: "x", speakers: [], goal: "open" }), [])!;
+    const out = parseOrchestratorReply(JSON.stringify({ narration: "x", speakers: [], goal: "open" }), [])!;
     expect(out.enter).toEqual([]);
   });
 });
@@ -192,15 +192,15 @@ describe("the cacheable prefix", () => {
     // The acted/spoke rule used to live in the system message, so the prefix
     // alternated between two texts and a cache keyed on it missed on every
     // switch. It is per-turn content and lives with the turn now.
-    const spoke = buildNarratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
-    const acted = buildNarratorPrompt({ ...base, act: { mode: "action", text: "I wave" } });
+    const spoke = buildOrchestratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
+    const acted = buildOrchestratorPrompt({ ...base, act: { mode: "action", text: "I wave" } });
     expect(spoke.messages[0].content).toBe(acted.messages[0].content);
     expect(acted.messages[1].content).toMatch(/Narration is REQUIRED/);
     expect(spoke.messages[1].content).not.toMatch(/Narration is REQUIRED/);
   });
 
   it("marks the system message as the cache breakpoint", () => {
-    const req = buildNarratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
+    const req = buildOrchestratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
     expect(req.messages[0].cache).toBe(true);
     expect(req.messages[0].content).toContain("Reply as JSON");
   });
@@ -208,14 +208,14 @@ describe("the cacheable prefix", () => {
 
 describe("an arrival who is already here", () => {
   // Observed live: the cast listed `vecina — Rosa, your neighbour`, and when
-  // Rosa knocked the narrator entered her again as `rosa`. Two Rosas, one
-  // with an empty memory. Matched by name; the narrator's `rosa` routes to
+  // Rosa knocked the orchestrator entered her again as `rosa`. Two Rosas, one
+  // with an empty memory. Matched by name; the orchestrator's `rosa` routes to
   // the Rosa who was already here.
   const cast = [{ id: "vecina", name: "Rosa" }, { id: "esposo", name: "Martín" }];
   const rosaAgain = { id: "rosa", name: "Rosa", role: "nurse", voice: "v", knows: "k", wants: "w" };
 
   it("is not entered twice", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], enter: [rosaAgain], goal: "open" }),
       cast,
     )!;
@@ -223,7 +223,7 @@ describe("an arrival who is already here", () => {
   });
 
   it("has what was said about the duplicate routed to the original", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: ["rosa"], enter: [rosaAgain], goal: "open" }),
       cast,
     )!;
@@ -231,7 +231,7 @@ describe("an arrival who is already here", () => {
   });
 
   it("matches the name regardless of case or spacing", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], enter: [{ ...rosaAgain, name: " rosa " }], goal: "open" }),
       cast,
     )!;
@@ -242,14 +242,14 @@ describe("an arrival who is already here", () => {
 describe("meanwhile", () => {
   const cast = [{ id: "jorge", name: "Jorge" }, { id: "vecina", name: "Rosa" }];
   it("is read per character and trimmed", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], meanwhile: { jorge: "  Jorge checked the basement. " }, goal: "open" }),
       cast,
     )!;
     expect(out.meanwhile).toEqual({ jorge: "Jorge checked the basement." });
   });
   it("drops an unknown character and an empty note", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], meanwhile: { ghost: "x", jorge: "" }, goal: "open" }),
       cast,
     )!;
@@ -257,14 +257,14 @@ describe("meanwhile", () => {
   });
   it("routes a duplicate arrival's note to the original", () => {
     const rosaAgain = { id: "rosa", name: "Rosa", role: "r", voice: "v", knows: "k", wants: "w" };
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: [], enter: [rosaAgain], meanwhile: { rosa: "Rosa fetched her kit." }, goal: "open" }),
       cast,
     )!;
     expect(out.meanwhile).toEqual({ vecina: "Rosa fetched her kit." });
   });
   it("is empty when absent", () => {
-    expect(parseNarratorReply(JSON.stringify({ narration: "", speakers: [], goal: "open" }), cast)!.meanwhile).toEqual({});
+    expect(parseOrchestratorReply(JSON.stringify({ narration: "", speakers: [], goal: "open" }), cast)!.meanwhile).toEqual({});
   });
 });
 
@@ -273,7 +273,7 @@ describe("focus", () => {
   const register = ["riesgo", "medida", "cubrir"];
 
   it("is one register word per named speaker", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: ["jorge"], focus: { jorge: "Medida" }, goal: "open" }),
       cast,
       register,
@@ -282,7 +282,7 @@ describe("focus", () => {
   });
 
   it("drops a word outside the register, and a speaker who was not named", () => {
-    const out = parseNarratorReply(
+    const out = parseOrchestratorReply(
       JSON.stringify({ narration: "", speakers: ["jorge"], focus: { jorge: "tubería", maria: "riesgo" }, goal: "open" }),
       cast,
       register,
@@ -291,7 +291,7 @@ describe("focus", () => {
   });
 
   it("is empty when absent", () => {
-    expect(parseNarratorReply(JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }), cast, register)!.focus).toEqual({});
+    expect(parseOrchestratorReply(JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }), cast, register)!.focus).toEqual({});
   });
 });
 
@@ -306,7 +306,7 @@ describe("who the player is answering", () => {
     remaining: [],
   };
   it("names the last speaker, and whether they asked something", () => {
-    const req = buildNarratorPrompt({
+    const req = buildOrchestratorPrompt({
       ...base,
       act: { mode: "speech", text: "No, la del sótano" },
       lastSpeaker: { id: brief.cast[0].id, asked: true },

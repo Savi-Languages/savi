@@ -2,7 +2,7 @@
 //
 // Every rule here is a lesson from the aviation sim's SKILL.md, restated for a
 // language scene. They live in one file, exported individually, because the
-// planner / character / narrator prompts need overlapping subsets and six
+// planner / character / orchestrator prompts need overlapping subsets and six
 // hand-copied paraphrases would drift into six different games.
 //
 // Note what is NOT here: brevity is stated, but it is not ENFORCED here. A
@@ -62,7 +62,7 @@ export function rules(...lines: string[]): string {
 
 /** How one learner act is described TO a model.
  *
- *  Shared by the narrator and character prompts so a combined say-and-do beat
+ *  Shared by the orchestrator and character prompts so a combined say-and-do beat
  *  reads the same to both — a character that heard only the speech would react
  *  to half of what happened. Quoted deliberately: it delimits the learner's
  *  words from the frame around them, which matters most when what they said is

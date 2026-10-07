@@ -94,7 +94,7 @@ export interface CharacterPromptInput {
    *  these says it, use that one", and a word that does not fit the line is
    *  meant to be ignored. See coverage.ts for why this stopped being three. */
   steer?: string[];
-  /** The one register word the narrator judged this moment gives this
+  /** The one register word the orchestrator judged this moment gives this
    *  character a reason to say. Optional; a nudge with a reason behind it,
    *  where the register alone was thirty words and no reason. */
   focus?: string;
@@ -240,7 +240,7 @@ ${EXAMPLES}`;
   // lines: "when you would naturally reach for a word" only ever swaps a
   // synonym in, and most of these words are not synonyms for anything — they
   // are ANGLES (`riesgo`, `medida`, `cubrir`) that the line has to be about.
-  // So: aim for one per line, and the narrator, having read the moment, names
+  // So: aim for one per line, and the orchestrator, having read the moment, names
   // the one that fits it.
   const rest = (input.steer ?? []).filter((w) => w !== input.focus);
   const steer =

@@ -26,11 +26,11 @@ import {
 import type { CharacterReply } from "./prompt/character";
 import { problems as shapeProblems, repair as repairShape, repairAsk } from "./prompt/shape";
 import {
-  buildNarratorPrompt,
-  parseNarratorReply,
+  buildOrchestratorPrompt,
+  parseOrchestratorReply,
   repairNarration,
-  withNarratorNudge,
-} from "./prompt/narrator";
+  withOrchestratorNudge,
+} from "./prompt/orchestrator";
 import { describeAct } from "./prompt/rules";
 import type { GlossWord } from "../types";
 import type {
@@ -85,7 +85,7 @@ export interface TurnDiagnostic {
   simplified: boolean;
   /** Lexicon lemmas in the line as finally spoken. Filled in by `applyTurn`. */
   hits: string[];
-  /** The one word the narrator picked for this speaker this turn, if any. */
+  /** The one word the orchestrator picked for this speaker this turn, if any. */
   focus?: string;
   /** Who served the line that was kept, and what the prompt cache did for
    *  it. `cacheRead` of zero on every call is the signature of a marker
@@ -103,7 +103,7 @@ export interface TurnResult {
   diagnostics: TurnDiagnostic[];
   /** Lines produced this turn, in order — the learner's own act first. */
   beats: TranscriptLine[];
-  /** Whether the narrator called the goal this turn. */
+  /** Whether the orchestrator called the goal this turn. */
   goal: "open" | "succeeded" | "failed";
   /** Per-line gloss results, keyed by line id.
    *
@@ -279,7 +279,7 @@ async function glossLine(
   }
 }
 
-/** Who answers when the narrator names nobody.
+/** Who answers when the orchestrator names nobody.
  *
  *  The character who spoke most recently — the one the learner is plainly
  *  talking to — falling back to the first in the cast. Not "everyone": a
@@ -297,24 +297,24 @@ function defaultResponder(state: SceneState): CharacterId | null {
   return here[0];
 }
 
-/** Parse a narrator reply and put it back in its lane.
+/** Parse a orchestrator reply and put it back in its lane.
  *
- *  The narrator narrating a character's LINE is the one fault worth repairing
+ *  The orchestrator narrating a character's LINE is the one fault worth repairing
  *  here rather than only forbidding: the repair has somewhere to send it. See
  *  `repairNarration`.
  */
-function narrate(text: string, state: SceneState, register: readonly string[]) {
-  const parsed = parseNarratorReply(text, state.brief.cast, register);
-  // Arrivals count as cast for the repair: if the narrator reported the line
+function orchestrate(text: string, state: SceneState, register: readonly string[]) {
+  const parsed = parseOrchestratorReply(text, state.brief.cast, register);
+  // Arrivals count as cast for the repair: if the orchestrator reported the line
   // of someone who walks in this turn, that line should be routed to them
   // rather than stranded in the narration.
   return parsed ? repairNarration(parsed, [...state.brief.cast, ...parsed.enter]) : null;
 }
 
-/** Bring on whoever the narrator says has arrived.
+/** Bring on whoever the orchestrator says has arrived.
  *
  *  Both halves are needed and they are easy to get half-right: the BRIEF's
- *  cast is what the narrator and the UI read (who is here, whose name is on a
+ *  cast is what the orchestrator and the UI read (who is here, whose name is on a
  *  line), and the CAST is what `spawnBriefFor` reads (who has a persona and a
  *  channel, i.e. who can be asked to speak). A person in one and not the other
  *  is exactly the mute newcomer this fixes.
@@ -338,7 +338,7 @@ function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
   };
 }
 
-/** Apply the narrator's word on who is with the learner after this turn.
+/** Apply the orchestrator's word on who is with the learner after this turn.
  *  `null` is "unchanged". Ids are already filtered to the cast by the parser. */
 function withPresent(state: SceneState, present: CharacterId[] | null): SceneState {
   if (present === null) return state;
@@ -375,7 +375,7 @@ export async function resolveTurn(
   const emit = (line0: TranscriptLine) => emitTo(line0, withThePlayer(state.present).participants);
 
   // Time passed for whoever was away. On the turn they are back, the
-  // narrator's one line about what they did meanwhile goes to THEM alone —
+  // orchestrator's one line about what they did meanwhile goes to THEM alone —
   // in the transcript, so it survives a reopen; not to the learner, who was
   // not there for it. It is what the character knows when they next speak.
   const before = new Set(state.present);
@@ -412,8 +412,8 @@ export async function resolveTurn(
   // the save sequence), so `beats[turn]` looked up the extension's beats[0]
   // at index 12 — undefined, every turn, for the whole extension.
   const planIndex = input.state.turn - (input.state.planFrom ?? 0);
-  // The intent is the narrator's, and ONLY the narrator's. It is a plan indexed
-  // by beat, so it lags a learner who moves faster than it — the narrator can
+  // The intent is the orchestrator's, and ONLY the orchestrator's. It is a plan indexed
+  // by beat, so it lags a learner who moves faster than it — the orchestrator can
   // weigh that against what actually happened; a character handed it just
   // performs the beat, however stale.
   const intent = input.state.brief.beats[planIndex]?.intent ?? null;
@@ -424,20 +424,20 @@ export async function resolveTurn(
   // own words first and tops up from whatever the scene still owes, so the
   // nudge never runs dry while a word is outstanding.
   const steer = steerFor(input.state.coverage, planIndex, input.state.brief);
-  // The narrator sees the whole register, because it now picks from it: one
+  // The orchestrator sees the whole register, because it now picks from it: one
   // word per speaker that THIS moment gives them a reason to say. It used to
   // see only the head of the list, back when its only job with words was to
   // shape the situation toward them.
   const remaining = steer;
   // Who the learner is answering. The last character to speak to them, and
-  // whether that line asked something — the narrator routes replies on it.
+  // whether that line asked something — the orchestrator routes replies on it.
   const lastLine = [...input.state.transcript]
     .reverse()
     .find((l) => l.speaker !== PLAYER && l.speaker !== NARRATOR && l.say.trim() !== "");
   const lastSpeaker = lastLine ? { id: lastLine.speaker, asked: /[?？]\s*$/.test(lastLine.say.trim()) } : null;
   const heard = `the player ${describeAct(act)}`;
 
-  const narratorReq = buildNarratorPrompt({
+  const orchestratorReq = buildOrchestratorPrompt({
     brief: state.brief,
     targetLangName: input.settings.targetLangName,
     narrationLangName: input.settings.narrationLangName,
@@ -457,15 +457,15 @@ export async function resolveTurn(
   let focus: Record<CharacterId, string> = {};
   let fastLine: TranscriptLine | null = null;
 
-  if (plan.stages[0].kind === "narrator+character") {
+  if (plan.stages[0].kind === "orchestrator+character") {
     // The single-character fast path: nobody is waiting on anybody, so one
     // round trip covers the whole turn.
     const only = plan.stages[0].id;
-    const [narratorReply, spoken] = await Promise.all([
-      ports.llm.complete(narratorReq),
+    const [orchestratorReply, spoken] = await Promise.all([
+      ports.llm.complete(orchestratorReq),
       speak({ ...input, state }, only, heard, steer, failures),
     ]);
-    const parsed = narrate(narratorReply.text, state, steer);
+    const parsed = orchestrate(orchestratorReply.text, state, steer);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     state = withArrivals(state, parsed?.enter ?? []);
@@ -477,8 +477,8 @@ export async function resolveTurn(
       diagnostics.push(spoken.diag);
     }
   } else {
-    const narratorReply = await ports.llm.complete(narratorReq);
-    const parsed = narrate(narratorReply.text, state, steer);
+    const orchestratorReply = await ports.llm.complete(orchestratorReq);
+    const parsed = orchestrate(orchestratorReply.text, state, steer);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     speakers = parsed?.speakers ?? [];
@@ -498,13 +498,13 @@ export async function resolveTurn(
   // sign, counting your change: a real moment with no audience, where the
   // right answer is a line of narration and silence from everyone else.
   // Conscripting a character there invents someone looking over the
-  // learner's shoulder. So an empty reply is treated as the narrator
+  // learner's shoulder. So an empty reply is treated as the orchestrator
   // FAILING to answer — including the case where it failed to parse, which
-  // lands identically — and the narrator is asked again before anyone else
+  // lands identically — and the orchestrator is asked again before anyone else
   // is asked to cover for it.
   if (!fastLine && speakers.length === 0 && narration === "") {
-    const retry = await ports.llm.complete(withNarratorNudge(narratorReq));
-    const parsed = narrate(retry.text, state, steer);
+    const retry = await ports.llm.complete(withOrchestratorNudge(orchestratorReq));
+    const parsed = orchestrate(retry.text, state, steer);
     if (parsed) {
       narration = parsed.narration;
       goal = parsed.goal;
@@ -516,16 +516,16 @@ export async function resolveTurn(
     }
   }
 
-  // Only now, with the narrator given its second chance and its instruction,
+  // Only now, with the orchestrator given its second chance and its instruction,
   // does anyone get conscripted — and the ordering is the point. A solo act
-  // that the narrator DESCRIBED needs nobody, and that is the normal path for
+  // that the orchestrator DESCRIBED needs nobody, and that is the normal path for
   // "I check my own passport". This covers what is left: a spoken turn nobody
   // answered, which is a dead end however well narrated, and a turn that
   // still has nothing on screen at all, which is the stall.
   //
   // `!fastLine` matters — on the single-character fast path somebody has
   // already answered, and firing this there would spawn them twice.
-  // Held to in code, whatever the narrator said: a speaker who is not with
+  // Held to in code, whatever the orchestrator said: a speaker who is not with
   // the learner cannot be heard. This is the line that used to let the
   // superintendent answer from the lobby.
   speakers = speakers.filter((id) => state.present.includes(id));

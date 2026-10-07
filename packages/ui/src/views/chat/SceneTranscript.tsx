@@ -39,7 +39,7 @@ export default function SceneTranscript({
 }: Props) {
   return (
     <ol className="flex flex-col gap-3">
-      {/* Only what the learner witnessed. A line the narrator wrote to one
+      {/* Only what the learner witnessed. A line the orchestrator wrote to one
           character about their time away is theirs, not the learner's. */}
       {beats.filter(heardByPlayer).map((line) => (
         <Beat

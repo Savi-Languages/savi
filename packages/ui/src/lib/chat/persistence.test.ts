@@ -160,7 +160,7 @@ describe("a scene that grew a character", () => {
     wants: "w",
   };
 
-  it("reopens with the person the narrator brought on", () => {
+  it("reopens with the person the orchestrator brought on", () => {
     // The head is written once, at the start, and has never heard of them. If
     // the part does not carry the cast, a resumed scene has them in the
     // transcript and in nobody's cast — mute, and now permanently so.

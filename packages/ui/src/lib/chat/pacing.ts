@@ -1,6 +1,6 @@
 // Waiting for the scene to finish speaking before the debrief replaces it.
 //
-// The scene's last line is still being voiced when the narrator calls the
+// The scene's last line is still being voiced when the orchestrator calls the
 // goal, so showing the debrief the instant the turn resolves cuts the closing
 // line off mid-sentence — and that line is usually the one that says whether
 // it worked.

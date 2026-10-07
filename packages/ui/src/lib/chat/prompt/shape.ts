@@ -164,7 +164,7 @@ const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
  * is gone before the reply exists.
  *
  * Returns what survives and what was taken, because the caller cares about
- * both: the narrator can look at the removed clause, find the character named
+ * both: the orchestrator can look at the removed clause, find the character named
  * in it, and route them in to actually say the thing.
  */
 export function stripReportedSpeech(text: string): { kept: string; removed: string[] } {

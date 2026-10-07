@@ -78,7 +78,7 @@ export type Speaker = CharacterId;
 
 /** Did the learner witness this line?
  *
- *  Nearly always. The exception is a line the narrator writes to ONE character
+ *  Nearly always. The exception is a line the orchestrator writes to ONE character
  *  about what they did while they were away from the learner — it is in the
  *  transcript so it survives a reopen, and it is nobody else's: not shown,
  *  not spoken aloud, not counted as something the learner read. Every
@@ -165,7 +165,7 @@ export interface SceneState {
   transcript: TranscriptLine[];
   coverage: Coverage;
   /** Who is with the learner right now — the characters who hear what is
-   *  said and can answer. The narrator moves people in and out; a character
+   *  said and can answer. The orchestrator moves people in and out; a character
    *  left on the ground floor when the learner climbs to the third does not
    *  hear the third floor and cannot speak from it. That is the failure this
    *  exists for: the superintendent kept talking from the lobby. */

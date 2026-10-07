@@ -64,7 +64,7 @@ describe("sceneLog", () => {
     expect(out.indexOf("checks the screen")).toBeLessThan(out.indexOf("Aquí tiene"));
   });
 
-  it("gives a narrator fact no actor", () => {
+  it("gives a orchestrator fact no actor", () => {
     // "the water spreads across the floor" is true of the world and belongs to
     // nobody, which is why it has to be here — it exists nowhere else.
     const out = sceneLog(

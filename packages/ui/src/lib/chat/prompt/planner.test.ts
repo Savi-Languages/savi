@@ -119,7 +119,7 @@ describe("parseSceneBrief", () => {
     // Observed live (2026-08-30): asked for the cast, gpt-oss-120b listed
     // `player` among them — reading "who is in this scene" rather than "who do
     // you voice". Left in, that persona takes over the learner's own channel,
-    // and the narrator naming it as a speaker spawns a call that writes the
+    // and the orchestrator naming it as a speaker spawns a call that writes the
     // player's lines.
     const out = parseSceneBrief({
       ...brief,

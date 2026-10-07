@@ -12,12 +12,12 @@
 import type { CharacterId, LearnerAct, SceneState } from "./types";
 
 export type TurnStage =
-  /** Narrator and the single responding character, fired together. */
-  | { kind: "narrator+character"; id: CharacterId }
-  /** Narrator alone — it must adjudicate before anyone can react. */
-  | { kind: "narrator" }
+  /** Orchestrator and the single responding character, fired together. */
+  | { kind: "orchestrator+character"; id: CharacterId }
+  /** Orchestrator alone — it must adjudicate before anyone can react. */
+  | { kind: "orchestrator" }
   /** Every reacting character, concurrently. Ids are known only after the
-   *  narrator has spoken, so they are filled in at runtime. */
+   *  orchestrator has spoken, so they are filled in at runtime. */
   | { kind: "characters" };
 
 export interface TurnPlan {
@@ -39,13 +39,13 @@ export function npcIds(state: SceneState): CharacterId[] {
  * Two shapes:
  *
  * - **Speech at a single character** — the overwhelmingly common turn. The
- *   character is answering the player directly, and the narrator is only
+ *   character is answering the player directly, and the orchestrator is only
  *   observing, so neither depends on the other: one stage, one round trip.
  *   Speech that comes WITH a non-verbal act does not qualify: there is
  *   something to adjudicate again.
  * - **Anything else** — a non-verbal action has to be adjudicated before
  *   anyone can react to its outcome, and with several characters present the
- *   narrator is what decides who speaks. Two stages. The characters still run
+ *   orchestrator is what decides who speaks. Two stages. The characters still run
  *   concurrently: three NPCs is never three sequential calls.
  */
 export function planTurnCalls(state: SceneState, act: LearnerAct): TurnPlan {
@@ -57,19 +57,19 @@ export function planTurnCalls(state: SceneState, act: LearnerAct): TurnPlan {
   const alsoDid = act.mode === "speech" && (act.did?.trim() ?? "") !== "";
   if (act.mode === "speech" && !alsoDid && npcs.length === 1) {
     return {
-      stages: [{ kind: "narrator+character", id: npcs[0] }],
+      stages: [{ kind: "orchestrator+character", id: npcs[0] }],
       reason: "speech at the only character present — nothing to adjudicate first",
     };
   }
   if (act.mode === "action" || alsoDid) {
     return {
-      stages: [{ kind: "narrator" }, { kind: "characters" }],
+      stages: [{ kind: "orchestrator" }, { kind: "characters" }],
       reason: "an action must be resolved before anyone can react to the result",
     };
   }
   return {
-    stages: [{ kind: "narrator" }, { kind: "characters" }],
-    reason: "several characters present — the narrator decides who answers",
+    stages: [{ kind: "orchestrator" }, { kind: "characters" }],
+    reason: "several characters present — the orchestrator decides who answers",
   };
 }
 

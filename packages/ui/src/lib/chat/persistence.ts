@@ -38,7 +38,7 @@ export interface TranscriptPart {
   glossed: Record<string, GlossWord[]>;
   /** The cast as of this turn.
    *
-   *  The narrator can bring someone on mid-scene, and the head — written once,
+   *  The orchestrator can bring someone on mid-scene, and the head — written once,
    *  at the start — has never heard of them. Carried on the PART rather than by
    *  rewriting the head, because the head holds the whole transcript-so-far
    *  while the parts hold the turns after it: rewriting it mid-scene would
@@ -194,7 +194,7 @@ export function fromSaveBody(
     glossed ?? {},
   );
 
-  // Anyone the narrator brought on mid-scene. Without this they are in the
+  // Anyone the orchestrator brought on mid-scene. Without this they are in the
   // transcript but in nobody's cast, which is the mute newcomer again — only
   // now permanent, since a resumed scene can no longer admit them.
   const people = [...brief.cast];

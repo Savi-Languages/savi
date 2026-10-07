@@ -42,10 +42,10 @@ function ports(llm: FakeLlm, lemmas: Record<string, string> = {}): ScenePorts {
   };
 }
 
-const narratorOpen = JSON.stringify({ narration: "", speakers: [], goal: "open" });
+const orchestratorOpen = JSON.stringify({ narration: "", speakers: [], goal: "open" });
 
 describe("planScene", () => {
-  it("builds a scene and opens it with a narrator beat", async () => {
+  it("builds a scene and opens it with a orchestrator beat", async () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(brief));
     const state = (await planScene(plannerInput, ports(llm), "es"))!;
     expect(state.brief.title).toBe("Check-in");
@@ -120,7 +120,7 @@ describe("the goal's budget", () => {
 describe("applyTurn", () => {
   it("credits the learner for producing a planned word", async () => {
     const llm = new FakeLlm()
-      .on("narrator", narratorOpen)
+      .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "Sí.", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
     const r = await applyTurn(
@@ -134,7 +134,7 @@ describe("applyTurn", () => {
 
   it("credits an NPC use as npc, not player", async () => {
     const llm = new FakeLlm()
-      .on("narrator", narratorOpen)
+      .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
@@ -146,7 +146,7 @@ describe("applyTurn", () => {
     // now it is one of the two reasons to re-plan and keep going. The goal
     // is still open, so the planner will be asked for words, not a new goal.
     const llm = new FakeLlm()
-      .on("narrator", narratorOpen)
+      .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
@@ -158,7 +158,7 @@ describe("applyTurn", () => {
     // could finish owing eleven of its fifteen words. Then it meant "extend if
     // words are owed". Nothing is owed now: it means the scene needs a goal.
     const llm = new FakeLlm()
-      .on("narrator", JSON.stringify({ narration: "She closes the desk.", speakers: [], goal: "failed" }))
+      .on("orchestrator", JSON.stringify({ narration: "She closes the desk.", speakers: [], goal: "failed" }))
       .on("character", JSON.stringify({ say: "No.", do: "" }));
     const state = sceneFrom({ ...brief, targets: ["nunca"], beats: [] }, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Por favor" }, settings, ports(llm));
@@ -189,8 +189,8 @@ describe("replanReason", () => {
   });
 
   it("never fires for running long — there is no turn ceiling", () => {
-    // There was a hint at turn 20 telling the narrator to look for an ending.
-    // With the loop re-planning to keep going, a narrator winding down while
+    // There was a hint at turn 20 telling the orchestrator to look for an ending.
+    // With the loop re-planning to keep going, a orchestrator winding down while
     // the loop spins up a fresh goal is a scene fighting itself. Gone.
     const state = { ...at(null, ["a"], {}), turn: 99 };
     expect(replanReason(state)).toBeNull();
@@ -329,7 +329,7 @@ describe("a words-only re-plan", () => {
 describe("diagnostics with hits", () => {
   it("names the lexicon lemmas each line carried", async () => {
     const llm = new FakeLlm()
-      .on("narrator", narratorOpen)
+      .on("orchestrator", orchestratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));

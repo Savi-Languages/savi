@@ -1,6 +1,6 @@
-// The narrator: the world's referee for one turn.
+// The orchestrator: the world's referee for one turn.
 //
-// Split from the characters on purpose. The narrator holds scene-level truth
+// Split from the characters on purpose. The orchestrator holds scene-level truth
 // (the goal, who is present, whether an action worked) which no character is
 // allowed to know in full; and separating them gives each its own token
 // budget, so neither can monologue on the other's behalf.
@@ -28,10 +28,10 @@ import {
 
 /** As `BEAT_MAX_TOKENS`: headroom so reasoning cannot starve the answer, not
  *  a brevity device. This was the budget that actually failed in the field —
- *  at 300 the narrator returned nothing about one turn in five. */
-export const NARRATOR_MAX_TOKENS = 700;
+ *  at 300 the orchestrator returned nothing about one turn in five. */
+export const ORCHESTRATOR_MAX_TOKENS = 700;
 
-export interface NarratorPromptInput {
+export interface OrchestratorPromptInput {
   brief: SceneBrief;
   targetLangName: string;
   narrationLangName: string;
@@ -60,7 +60,7 @@ function renderScene(lines: TranscriptLine[]): string {
     .join("\n");
 }
 
-export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
+export function buildOrchestratorPrompt(input: OrchestratorPromptInput): LlmRequest {
   const cast = input.brief.cast.map((c) => `${c.id} — ${c.name}, ${c.role}`).join("\n");
 
   // An act with a body in it — a pure action, or speech that came with one.
@@ -69,26 +69,26 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
 
   const system = rules(
     `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
-    // The observed failure: the narrator announced the beat — "Laura smiles,
+    // The observed failure: the orchestrator announced the beat — "Laura smiles,
     // pulls a book from the shelf, and asks if you need a library card" — and
     // then Laura said it. The line arrives twice, once as narration in the
     // wrong language, and the surprise of the reply is gone before it lands.
     `A character who has something to say goes in "speakers" — that is what the field is FOR, and it is the only way their words reach the player in ${input.targetLangName}. You never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
     // The mute-newcomer bug, stated as a mechanism rather than a rule. Only
     // the characters in the cast have a voice — every other name is a string
-    // in a sentence — so a person the narrator merely DESCRIBED arriving could
+    // in a sentence — so a person the orchestrator merely DESCRIBED arriving could
     // be seen doing things for the rest of the scene and never say a word.
     // Observed live: a woman joined the scene, acted for several turns, and
-    // never spoke once. Telling the narrator not to invent people would have
+    // never spoke once. Telling the orchestrator not to invent people would have
     // been the wrong fix; scenes legitimately send you to somebody else.
     // The superintendent kept talking from the lobby after the player had
     // climbed to the third floor. Nothing tracked where anyone was: every
     // line went to every character, and any character could answer any
-    // turn. The narrator is the only thing that knows where people are, so
+    // turn. The orchestrator is the only thing that knows where people are, so
     // it says — and the code holds it to that: only "present" hear, only
     // "present" speak.
     // Observed: María asked "¿La llave de qué?", the player answered her,
-    // and the narrator sent the answer to Don Carlos. The narrator is told
+    // and the orchestrator sent the answer to Don Carlos. The orchestrator is told
     // each turn who spoke last and whether they asked something.
     `A reply goes to whoever the player is answering. By default that is the last character who spoke to them — above all if that character asked them something — unless the player names someone else or the words are plainly for someone else. Others may add a line after, but the person addressed answers first.`,
     `You keep track of WHERE people are. Only the characters with the player hear what is said and can answer. When the player moves — up a floor, into another room, out to the street — say who goes with them and who stays; anyone who stays cannot hear the next exchange or speak in it until the story brings them back together, and when it does, say so. "present" is the list of characters with the player AFTER this turn.`,
@@ -137,9 +137,9 @@ When someone who was ELSEWHERE is with the player again, add "meanwhile": {"<the
   // the prefix rather than under the transcript.
   //
   // Honest measurement: ~900 tokens without it, ~940 with a one-person cast,
-  // and a realistic scene lands around the 1024 floor — so the narrator's
+  // and a realistic scene lands around the 1024 floor — so the orchestrator's
   // prefix caches on some scenes and not others. That is accepted rather than
-  // fought: the marker costs nothing below the minimum, the narrator is one
+  // fought: the marker costs nothing below the minimum, the orchestrator is one
   // call a turn where a character is one to three, and the character's prefix
   // (~1300) is where the money is.
   const header = `Scene: ${input.brief.title} — ${input.brief.setting}
@@ -170,9 +170,9 @@ ${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.`;
 
   return {
-    label: "narrator",
+    label: "orchestrator",
     profile: "fast",
-    maxTokens: NARRATOR_MAX_TOKENS,
+    maxTokens: ORCHESTRATOR_MAX_TOKENS,
     messages: [
       { role: "system", content: `${system}\n\n${header}\n\n${shape}`, cache: true },
       { role: "user", content: user },
@@ -180,19 +180,19 @@ Decide: what the world does in response, which characters (if any) react now, an
   };
 }
 
-export interface NarratorReply {
+export interface OrchestratorReply {
   narration: string;
   speakers: CharacterId[];
   /** People the scene brings on this turn, as full persona sheets.
    *
-   *  The narrator is the only component that knows scene-level truth, so it is
+   *  The orchestrator is the only component that knows scene-level truth, so it is
    *  the only one that can decide a new person has walked in. Until this field
    *  existed it could only DESCRIBE them, and a described person has no
    *  persona, no channel and no voice — visible for the rest of the scene and
    *  permanently mute. */
   enter: PersonaSheet[];
   /** Who is with the learner after this turn, or `null` for "unchanged" —
-   *  the narrator did not say, and silence is not everyone leaving. */
+   *  the orchestrator did not say, and silence is not everyone leaving. */
   present: CharacterId[] | null;
   /** One register word per named speaker that this moment gives them a reason
    *  to say. The old three-word nudge was picked blind, before the line
@@ -211,9 +211,9 @@ export interface NarratorReply {
  *  An empty narration with no speakers is indistinguishable from a reply that
  *  failed to parse, and both leave the turn with no beat in it. Rather than
  *  conscript a character to cover — which invents an audience for an act that
- *  may have had none — the narrator is told what it did and asked for the one
+ *  may have had none — the orchestrator is told what it did and asked for the one
  *  thing only it can give. */
-export function withNarratorNudge(req: LlmRequest): LlmRequest {
+export function withOrchestratorNudge(req: LlmRequest): LlmRequest {
   return {
     ...req,
     label: `${req.label}:retry`,
@@ -230,7 +230,7 @@ export function withNarratorNudge(req: LlmRequest): LlmRequest {
 /**
  * Take reported speech out of the narration, and route the speaker in.
  *
- * "María knocks on your door, asking what's happening" is the narrator doing
+ * "María knocks on your door, asking what's happening" is the orchestrator doing
  * a character's job: the line arrives as English prose, so it is never spoken
  * in the target language, never glossed and never counted — and María, who
  * should have said it, was never asked to.
@@ -241,7 +241,7 @@ export function withNarratorNudge(req: LlmRequest): LlmRequest {
  * trying to be. A prompt rule already forbids this; the rule has been there
  * through three sightings.
  */
-export function repairNarration(reply: NarratorReply, cast: PersonaSheet[]): NarratorReply {
+export function repairNarration(reply: OrchestratorReply, cast: PersonaSheet[]): OrchestratorReply {
   const { kept, removed } = stripReportedSpeech(reply.narration);
   if (removed.length === 0) return reply;
 
@@ -265,21 +265,21 @@ export function repairNarration(reply: NarratorReply, cast: PersonaSheet[]): Nar
 }
 
 /** What the parser needs to know about who is already here: ids, and names,
- *  because the narrator matches on either. */
+ *  because the orchestrator matches on either. */
 export type KnownCast = readonly { id: CharacterId; name: string }[];
 
-export function parseNarratorReply(
+export function parseOrchestratorReply(
   text: string,
   known: KnownCast,
-  /** The register the narrator was shown, so a focus word can be checked. */
+  /** The register the orchestrator was shown, so a focus word can be checked. */
   remaining: readonly string[] = [],
-): NarratorReply | null {
+): OrchestratorReply | null {
   const register = new Set(remaining.map((w) => w.toLowerCase()));
-  return parseLlmJson<NarratorReply>(text, (v) => {
+  return parseLlmJson<OrchestratorReply>(text, (v) => {
     const o = asRecord(v);
     if (!o) return null;
     const goalRaw = asText(o.goal);
-    const goal: NarratorReply["goal"] =
+    const goal: OrchestratorReply["goal"] =
       goalRaw === "succeeded" || goalRaw === "failed" ? goalRaw : "open";
     const ids = known.map((c) => c.id);
     const byName = (name: string) =>
@@ -291,9 +291,9 @@ export function parseNarratorReply(
     // a newcomer ends up mute.
     //
     // Matched by NAME as well as id. Observed live: the cast listed
-    // `vecina — Rosa, your neighbour`, and when Rosa knocked, the narrator
+    // `vecina — Rosa, your neighbour`, and when Rosa knocked, the orchestrator
     // entered her again as `rosa` — a second Rosa with an empty memory. The
-    // arrival is dropped, and anything the narrator said about `rosa` this
+    // arrival is dropped, and anything the orchestrator said about `rosa` this
     // turn is routed to the Rosa who was already here.
     const enter: PersonaSheet[] = [];
     const alias = new Map<string, CharacterId>();

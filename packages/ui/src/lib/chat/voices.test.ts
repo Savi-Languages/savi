@@ -39,7 +39,7 @@ describe("assignVoices", () => {
     expect(a).toEqual(b);
   });
 
-  it("leaves the narrator out", () => {
+  it("leaves the orchestrator out", () => {
     // It speaks the learner's own language; a character voice would make
     // stage directions sound like dialogue.
     const out = assignVoices(["agent", NARRATOR], catalogue, "es");

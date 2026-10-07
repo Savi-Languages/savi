@@ -59,7 +59,7 @@ function conversation(transcript: TranscriptLine[], cast: SceneBrief["cast"]): s
   const nameOf = (id: string) => cast.find((c) => c.id === id)?.name ?? id;
   const lines = transcript
     // The learner is graded on the conversation they were in, not on notes
-    // the narrator passed to a character behind their back.
+    // the orchestrator passed to a character behind their back.
     .filter(heardByPlayer)
     .map((l) => {
       const who =

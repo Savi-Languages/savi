@@ -103,7 +103,7 @@ pub struct ChatMessage {
     /// End a prompt-cache prefix here.
     ///
     /// Set by the CLIENT, because only the client knows which prompts repeat:
-    /// a scene's character and narrator prompts share a large stable head
+    /// a scene's character and orchestrator prompts share a large stable head
     /// across every turn, while the planner runs once per scene and caching
     /// it would be a write nobody reads back (1.25x for nothing). Honoured
     /// where the provider has explicit caching (Anthropic); ignored where it
@@ -133,7 +133,7 @@ pub struct ChatRequest {
     max_tokens: Option<u32>,
     #[serde(default)]
     profile: Profile,
-    /// What this call is FOR ("planner", "narrator", "character:agent").
+    /// What this call is FOR ("planner", "orchestrator", "character:agent").
     ///
     /// Never sent to a provider — it exists so a failure can say which call
     /// died. Without it, "every provider failed" is identical whether the

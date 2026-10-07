@@ -645,11 +645,11 @@ async fn a_failure_says_which_call_died() {
 
     let body = serde_json::json!({
         "messages": [{ "role": "user", "content": "hola" }],
-        "label": "narrator"
+        "label": "orchestrator"
     });
     let (status, res) = send(&app, post("/v2/ai/chat", body)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(res["error"].as_str().unwrap_or_default().starts_with("narrator: "), "{res}");
+    assert!(res["error"].as_str().unwrap_or_default().starts_with("orchestrator: "), "{res}");
 }
 
 #[tokio::test]

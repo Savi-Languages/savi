@@ -182,7 +182,7 @@ pub struct AppendTurnBody {
 }
 
 /// A scene cannot have more turns than this. Well above the soft ceiling the
-/// narrator is nudged with, and it exists so a client bug cannot write an
+/// orchestrator is nudged with, and it exists so a client bug cannot write an
 /// unbounded number of objects that only `part_count` knows how to delete.
 pub const MAX_PARTS: i32 = 500;
 
