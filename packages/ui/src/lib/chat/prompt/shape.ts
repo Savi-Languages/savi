@@ -67,6 +67,123 @@ const QUOTED = /["“”«»「」]/u;
  *  speech, and both have a field of their own to go in. */
 const STAGE_IN_SPEECH = /\*[^*]+\*|\([^)]{2,}\)/u;
 
+/**
+ * The alternation lists behind the three speech detectors below.
+ *
+ * Lists rather than one long literal only because a 403-character regex does
+ * not fit a line and cannot be wrapped: a regex literal takes no
+ * continuation. `new RegExp` builds the identical pattern — asserted in
+ * shape.test.ts, which compares `.source` and `.flags` against the literals
+ * these replaced.
+ */
+const SPEECH_VERBS = [
+  "say",
+  "says",
+  "said",
+  "saying",
+  "ask",
+  "asks",
+  "asked",
+  "asking",
+  "tell",
+  "tells",
+  "told",
+  "telling",
+  "explain",
+  "explains",
+  "explained",
+  "explaining",
+  "repeat",
+  "repeats",
+  "repeated",
+  "repeating",
+  "reply",
+  "replies",
+  "replied",
+  "replying",
+  "answer",
+  "answers",
+  "answered",
+  "answering",
+  "mention",
+  "mentions",
+  "mentioned",
+  "mentioning",
+  "add",
+  "adds",
+  "added",
+  "adding",
+  "state",
+  "states",
+  "stated",
+  "stating",
+  "insist",
+  "insists",
+  "insisted",
+  "insisting",
+  "emphasise",
+  "emphasises",
+  "emphasize",
+  "emphasizes",
+  "emphasizing",
+  "emphasising",
+];
+
+/** Words that open a reported clause: "repeats THAT you must wait". */
+const CLAUSE_OPENERS = [
+  "that",
+  "if",
+  "whether",
+  "what",
+  "whats",
+  "where",
+  "when",
+  "why",
+  "who",
+  "whom",
+  "whose",
+  "which",
+  "how",
+];
+
+/** After `to`, these mean a noun phrase follows, not an infinitive. */
+const NOT_AN_INFINITIVE = [
+  "the",
+  "a",
+  "an",
+  "his",
+  "her",
+  "their",
+  "its",
+  "my",
+  "your",
+  "our",
+  "one",
+  "another",
+  "each",
+  "both",
+];
+
+/** Nouns that name a speech act, so a gesture holding one is reporting it. */
+const SPEECH_OBJECTS = [
+  "instruction",
+  "instructions",
+  "question",
+  "questions",
+  "explanation",
+  "warning",
+  "apology",
+  "greeting",
+  "remark",
+  "remarks",
+  "comment",
+  "comments",
+  "announcement",
+  "words",
+  "sentence",
+  "phrase",
+];
+
 /** Verbs that CAN report speech. Necessary evidence, never sufficient.
  *
  *  An earlier version treated a hit here as proof and deleted the clause,
@@ -78,8 +195,7 @@ const STAGE_IN_SPEECH = /\*[^*]+\*|\([^)]{2,}\)/u;
  *    form · states the form on the counter · repeats the gesture
  *
  *  Every one of those is a body doing something. See [`reportsSpeech`]. */
-const SPEECH_VERB =
-  /\b(say|says|said|saying|ask|asks|asked|asking|tell|tells|told|telling|explain|explains|explained|explaining|repeat|repeats|repeated|repeating|reply|replies|replied|replying|answer|answers|answered|answering|mention|mentions|mentioned|mentioning|add|adds|added|adding|state|states|stated|stating|insist|insists|insisted|insisting|emphasise|emphasises|emphasize|emphasizes|emphasizing|emphasising)\b/i;
+export const SPEECH_VERB = new RegExp(`\\b(${SPEECH_VERBS.join("|")})\\b`, "i");
 
 /** What turns a speech verb into reported speech: a clause it introduces.
  *
@@ -95,8 +211,11 @@ const SPEECH_VERB =
  *  The `to` arm excludes determiners, or it swallows every prepositional
  *  phrase in the language: "adds a stamp TO THE form" is a hand doing
  *  something, and reading it as an infinitive deleted it. */
-const REPORTING_CLAUSE =
-  /\b(that|if|whether|what|whats|where|when|why|who|whom|whose|which|how)\b|\bto\s+(?!the|a|an|his|her|their|its|my|your|our|one|another|each|both)\p{Ll}+\b/u;
+export const REPORTING_CLAUSE = new RegExp(
+  `\\b(${CLAUSE_OPENERS.join("|")})\\b` +
+    `|\\bto\\s+(?!${NOT_AN_INFINITIVE.join("|")})\\p{Ll}+\\b`,
+  "u",
+);
 
 /** Or an object that is ITSELF an utterance.
  *
@@ -116,8 +235,10 @@ const REPORTING_CLAUSE =
  *  `answer` and `offer` went the same way — an answer can be written in a
  *  box. Two "can be speech" signals multiplied together are still not proof;
  *  what makes the pair work is that each half is certain on its own. */
-const SPEECH_OBJECT =
-  /\b(instruction|instructions|question|questions|explanation|warning|apology|greeting|remark|remarks|comment|comments|announcement|words|sentence|phrase)\b/i;
+export const SPEECH_OBJECT = new RegExp(
+  `\\b(${SPEECH_OBJECTS.join("|")})\\b`,
+  "i",
+);
 
 function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;

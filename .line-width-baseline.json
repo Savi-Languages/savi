@@ -1,7 +1,7 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 78,
+  "total": 74,
   "files": {
     "apps/web/qa/review.tsx": 4,
     "packages/ui/src/lib/__fixtures__/realFragmentedMp4.ts": 2,
@@ -10,9 +10,8 @@
     "packages/ui/src/lib/chat/brevity.ts": 1,
     "packages/ui/src/lib/chat/prompt/character.ts": 1,
     "packages/ui/src/lib/chat/prompt/orchestrator.ts": 2,
-    "packages/ui/src/lib/chat/prompt/planner.ts": 2,
+    "packages/ui/src/lib/chat/prompt/planner.ts": 1,
     "packages/ui/src/lib/chat/prompt/rules.ts": 1,
-    "packages/ui/src/lib/chat/prompt/shape.ts": 3,
     "packages/ui/src/lib/chat/scene.ts": 1,
     "packages/ui/src/lib/episodeDiscovery.ts": 1,
     "packages/ui/src/lib/mediaIdentity.ts": 1,

@@ -3,6 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { GESTURE_MAX_WORDS } from "./character";
 import {
+  REPORTING_CLAUSE,
+  SPEECH_OBJECT,
+  SPEECH_VERB,
   namesOwnActor,
   ownName,
   problems,
@@ -410,5 +413,47 @@ describe("repair", () => {
     ]) {
       expect(problems(repair(bad), { withinBudget: true })).toEqual([]);
     }
+  });
+});
+
+// ── The detectors are built, not written ────────────────────────────────────
+//
+// Three of these were single regex LITERALS of up to 403 characters, which is
+// not a line anyone can read and not a line that can be wrapped either: a
+// regex literal takes no continuation. They are `new RegExp` over an
+// alternation list now, and these tests pin the compiled pattern against the
+// literal each one replaced — so the restructuring cannot have changed what
+// they match.
+
+describe("the speech detectors, as compiled", () => {
+  it("SPEECH_VERB is the literal it replaced", () => {
+    expect(SPEECH_VERB.source).toBe(
+      "\\b(say|says|said|saying|ask|asks|asked|asking|tell|tells|told|" +
+        "telling|explain|explains|explained|explaining|repeat|repeats|" +
+        "repeated|repeating|reply|replies|replied|replying|answer|answers|" +
+        "answered|answering|mention|mentions|mentioned|mentioning|add|adds|" +
+        "added|adding|state|states|stated|stating|insist|insists|insisted|" +
+        "insisting|emphasise|emphasises|emphasize|emphasizes|emphasizing|" +
+        "emphasising)\\b",
+    );
+    expect(SPEECH_VERB.flags).toBe("i");
+  });
+
+  it("REPORTING_CLAUSE is the literal it replaced", () => {
+    expect(REPORTING_CLAUSE.source).toBe(
+      "\\b(that|if|whether|what|whats|where|when|why|who|whom|whose|which|" +
+        "how)\\b|\\bto\\s+(?!the|a|an|his|her|their|its|my|your|our|one|" +
+        "another|each|both)\\p{Ll}+\\b",
+    );
+    expect(REPORTING_CLAUSE.flags).toBe("u");
+  });
+
+  it("SPEECH_OBJECT is the literal it replaced", () => {
+    expect(SPEECH_OBJECT.source).toBe(
+      "\\b(instruction|instructions|question|questions|explanation|warning|" +
+        "apology|greeting|remark|remarks|comment|comments|announcement|" +
+        "words|sentence|phrase)\\b",
+    );
+    expect(SPEECH_OBJECT.flags).toBe("i");
   });
 });

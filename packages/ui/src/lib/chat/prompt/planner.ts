@@ -287,11 +287,43 @@ function asBeat(v: unknown): PlannedBeat | null {
   return { intent, pull };
 }
 
+/** Articles in the languages this repo plans scenes in. `an?` is a regex
+ *  fragment on purpose: it covers both "a" and "an". */
+const LEADING_ARTICLES = [
+  "el",
+  "la",
+  "los",
+  "las",
+  "un",
+  "una",
+  "unos",
+  "unas",
+  "lo",
+  "le",
+  "les",
+  "du",
+  "de",
+  "des",
+  "the",
+  "an?",
+  "der",
+  "die",
+  "das",
+  "il",
+  "lo",
+  "gli",
+  "o",
+  "os",
+  "as",
+];
+
 /** Leading articles and determiners, for the handful of languages a pool can
  *  currently be in. Only ever used to try a SECOND lookup — a word is never
  *  rewritten unless the stripped form is itself in the pool. */
-const LEADING_ARTICLE =
-  /^(?:el|la|los|las|un|una|unos|unas|lo|le|les|du|de|des|the|an?|der|die|das|il|lo|gli|o|os|as)\s+/iu;
+const LEADING_ARTICLE = new RegExp(
+  `^(?:${LEADING_ARTICLES.join("|")})\\s+`,
+  "iu",
+);
 
 /** Every lemma the pool actually holds, lowercased. */
 function lemmaIndex(pool: TargetWord[]): Set<string> {
