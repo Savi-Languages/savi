@@ -69,6 +69,10 @@ interface MediaSetup {
   episodes: ShowSeasonEpisode[];
 }
 
+/** Subtitle file types the picker offers, in both upload controls. */
+const ACCEPT_SUBTITLES =
+  ".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml";
+
 export default function AddSimulationFlow({
   mediaType,
   prefill,
@@ -360,7 +364,9 @@ export default function AddSimulationFlow({
           }),
         );
       });
-  }, [run, uploadsConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
+    // eslint-disable-next-line react-hooks/exhaustive-deps --
+    // payload completion is the trigger
+  }, [run, uploadsConfirmed]);
 
   return (
     <div
@@ -989,7 +995,7 @@ function RunningStep({
                     replace
                     <input
                       type="file"
-                      accept=".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml"
+                      accept={ACCEPT_SUBTITLES}
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1011,7 +1017,7 @@ function RunningStep({
                     upload {lang.toUpperCase()} subtitles
                     <input
                       type="file"
-                      accept=".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml"
+                      accept={ACCEPT_SUBTITLES}
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];

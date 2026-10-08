@@ -1,10 +1,9 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 74,
+  "total": 69,
   "files": {
     "apps/web/qa/review.tsx": 4,
-    "packages/ui/src/lib/__fixtures__/realFragmentedMp4.ts": 2,
     "packages/ui/src/lib/ankiKnowledge.ts": 1,
     "packages/ui/src/lib/api.test.ts": 2,
     "packages/ui/src/lib/chat/brevity.ts": 1,
@@ -21,7 +20,7 @@
     "packages/ui/src/lib/offlineQueue.ts": 1,
     "packages/ui/src/lib/saviError.ts": 1,
     "packages/ui/src/lib/showTile.ts": 1,
-    "packages/ui/src/views/AddSimulationFlow.tsx": 5,
+    "packages/ui/src/views/AddSimulationFlow.tsx": 2,
     "packages/ui/src/views/AiProvidersSection.tsx": 1,
     "packages/ui/src/views/CoverageBands.tsx": 2,
     "packages/ui/src/views/DriveSyncSection.tsx": 1,
