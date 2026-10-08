@@ -65,7 +65,10 @@ test("reports a long line in any checked file", () => {
 });
 
 test("reports nothing for a file that fits", () => {
-  assert.deepEqual(scan(["a.ts"], () => "x".repeat(LIMIT)), {});
+  assert.deepEqual(
+    scan(["a.ts"], () => "x".repeat(LIMIT)),
+    {},
+  );
 });
 
 test("THE REPO: nothing is over 80 columns", () => {
