@@ -20,6 +20,12 @@
 // field: an empty answer about one turn in five). Only the layers that
 // MEASURE the reply are model-independent, and they are the ones that hold.
 
+/** The scripts that have no inter-word spaces, so a word count is
+ *  meaningless for them and characters are counted instead. */
+const CJK_SCRIPT_NAMES = ["Han", "Hiragana", "Katakana", "Hangul"];
+const CJK_CLASS = `[${CJK_SCRIPT_NAMES.map((n) => `\\p{Script=${n}}`).join("")}]`;
+const CJK_SCRIPTS_G = new RegExp(CJK_CLASS, "gu");
+
 const CJK_LANGS = new Set(["ja", "zh", "ko", "yue"]);
 
 export interface BeatBudget {
@@ -81,11 +87,7 @@ export function measure(text: string, lang: string): Measure {
   const sentences = sentencesOf(text, lang).length;
   if (isCjk(lang)) {
     // Count only script characters: spaces and punctuation are not effort.
-    const units = (
-      text.match(
-        /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu,
-      ) ?? []
-    ).length;
+    const units = (text.match(CJK_SCRIPTS_G) ?? []).length;
     return { units, sentences, unit: "chars" };
   }
   const units = text.trim() === "" ? 0 : text.trim().split(/\s+/u).length;

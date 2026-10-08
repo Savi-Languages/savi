@@ -211,7 +211,8 @@ export default function AiProvidersSection() {
           runs a stronger model than a scene beat needs. It is a separate
           choice, because a learner may well want Haiku for every beat and
           Opus for the cards the scene produces. Only providers in that chain
-          are listed; a key for another is spent on the everyday paths alone. */}
+          are listed; a key for another is spent on the everyday paths
+          alone. */}
       {keys !== null &&
         reachableProviders(keys).some((p) => p.learningModel) && (
           <div className="flex flex-col gap-2 border-t border-border pt-3">

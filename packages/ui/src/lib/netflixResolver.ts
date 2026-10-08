@@ -107,7 +107,8 @@ function interpretations(raw: string): Query[] {
   return queries;
 }
 
-/** A preview-scoped resolver: metadata requests and concurrent duplicates share promises.
+/** A preview-scoped resolver: metadata requests and concurrent duplicates
+ *  share promises.
  * Saved user mappings remain the caller's first choice. A failed candidate
  * lookup rejects the row rather than turning an incomplete shortlist into false
  * certainty.

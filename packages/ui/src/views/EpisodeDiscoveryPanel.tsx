@@ -10,6 +10,9 @@ import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { WatchReviewItem } from "../lib/watchReview";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
 
+const JMDICT_PROJECT_URL =
+  "https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html";
+
 export default function EpisodeDiscoveryPanel({
   episodes,
   items,
@@ -54,7 +57,8 @@ export default function EpisodeDiscoveryPanel({
     setBusy(true);
     setError("");
     setReport(null);
-    const key = `${episode.id}:${episode.createdAtMs}:${Math.floor(Date.now() / 86400000)}`;
+    const day = Math.floor(Date.now() / 86400000);
+    const key = `${episode.id}:${episode.createdAtMs}:${day}`;
     attempted.current.set(key, Date.now());
     try {
       const r = await discoverEpisode(episode, items);
@@ -81,7 +85,8 @@ export default function EpisodeDiscoveryPanel({
       running.current
     )
       return;
-    const key = `${episode.id}:${episode.createdAtMs}:${Math.floor(Date.now() / 86400000)}`;
+    const day = Math.floor(Date.now() / 86400000);
+    const key = `${episode.id}:${episode.createdAtMs}:${day}`;
     if (!attempted.current.has(key)) void scan();
   }, [
     saving,
@@ -229,7 +234,7 @@ export default function EpisodeDiscoveryPanel({
                         .{" "}
                         <a
                           className="text-accent"
-                          href="https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html"
+                          href={JMDICT_PROJECT_URL}
                           target="_blank"
                           rel="noreferrer"
                         >

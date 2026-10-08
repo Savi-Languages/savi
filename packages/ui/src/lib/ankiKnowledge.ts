@@ -142,7 +142,8 @@ export function refreshAnkiKnowledge(
         return current;
       }
       const previous = await api.fetchRaw(
-        `${cloudBaseUrl}/v2/watch-review/knowledge?lang=${encodeURIComponent(lang)}`,
+        `${cloudBaseUrl}/v2/watch-review/knowledge` +
+          `?lang=${encodeURIComponent(lang)}`,
         { headers: authHeaders(cloudToken) },
       );
       if (requestGeneration !== generation || api.token !== cloudToken)

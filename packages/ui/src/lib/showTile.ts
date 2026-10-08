@@ -8,6 +8,10 @@
 /** Stable 32-bit hash. FNV-1a: tiny, and it avoids the clustering a naive
  *  charCode sum produces for the near-identical keys we get from one platform
  *  ("netflix:80209013" vs "netflix:80209014"). */
+/** Scripts with no inter-word spaces: initials are taken per character. */
+const CJK_SCRIPTS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|\p{Script=Hangul}/u;
+
 function hash32(input: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -71,11 +75,7 @@ export function initialsOf(label: string): string {
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
   );
   if (cjk) {
-    const glyphs = [...trimmed].filter((c) =>
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
-        c,
-      ),
-    );
+    const glyphs = [...trimmed].filter((c) => CJK_SCRIPTS.test(c));
     return glyphs.slice(0, 2).join("");
   }
 

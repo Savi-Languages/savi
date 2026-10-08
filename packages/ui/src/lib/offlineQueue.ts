@@ -193,7 +193,8 @@ function randomId(): string {
     return crypto.randomUUID();
   }
   // crypto.randomUUID needs a secure context; LAN-http dev does not have one.
-  return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `q-${Date.now().toString(36)}-${rand}`;
 }
 
 export interface DrainResult {

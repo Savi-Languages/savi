@@ -197,7 +197,8 @@ describe("recapAudioUrl", () => {
       storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
       storage.setItem(TOKEN_KEY, "to/ken+x");
       expect(client.recapAudioUrl("ep1")).toBe(
-        "https://savi-mac.local:8443/v2/episodes/ep1/recap/audio?token=to%2Fken%2Bx",
+        "https://savi-mac.local:8443/v2/episodes/ep1/recap/audio" +
+          "?token=to%2Fken%2Bx",
       );
     },
   );
@@ -223,7 +224,8 @@ describe("takeAudioUrl", () => {
     storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
     storage.setItem(TOKEN_KEY, "to/ken+x");
     expect(client.takeAudioUrl("My Show/Ep", "take-0001")).toBe(
-      "https://savi-mac.local:8443/v2/episodes/My%20Show%2FEp/takes/take-0001/audio?token=to%2Fken%2Bx",
+      "https://savi-mac.local:8443/v2/episodes/My%20Show%2FEp" +
+        "/takes/take-0001/audio?token=to%2Fken%2Bx",
     );
   });
 

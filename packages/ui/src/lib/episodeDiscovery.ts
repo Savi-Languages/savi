@@ -63,7 +63,8 @@ export async function discoverEpisode(
     response = await drive.getMedia(episode.drive.subtitlesFileId);
   } else {
     response = await daemonApi.fetchRaw(
-      `${daemonApi.baseUrl}/v2/episodes/${encodeURIComponent(episode.id)}/subtitles`,
+      `${daemonApi.baseUrl}/v2/episodes/` +
+        `${encodeURIComponent(episode.id)}/subtitles`,
       { headers: { authorization: `Bearer ${daemonApi.token ?? ""}` } },
     );
   }

@@ -448,7 +448,8 @@ export default function DriveSyncSection({ openExternal }: Props) {
             </>
           )}
 
-          {/* What the upload loop is doing (desktop only — the loop runs there). */}
+          {/* What the upload loop is doing (desktop only — the loop runs
+              there). */}
           {daemonAvailable && hasVault && !disconnectPrompt && (
             <p className="hint">{syncStatusText(syncStatus)}</p>
           )}

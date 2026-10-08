@@ -235,7 +235,8 @@ export class SaviError extends Error {
   toText(): string {
     return this.chain()
       .map((f, i) => {
-        const head = `${i === 0 ? "" : "caused by "}${f.component}/${f.code}: ${f.summary}`;
+        const lead = i === 0 ? "" : "caused by ";
+        const head = `${lead}${f.component}/${f.code}: ${f.summary}`;
         const facts = f.facts
           ? Object.entries(f.facts)
               .map(([k, v]) => `${k}=${v}`)

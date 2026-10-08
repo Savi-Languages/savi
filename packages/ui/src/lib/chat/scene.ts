@@ -257,7 +257,8 @@ export function recentTranscript(state: SceneState, lines = 8): string {
     .slice(-lines)
     .map((l) => {
       const who = l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase();
-      return `${who}: ${[l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean).join(" ")}`;
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`];
+      return `${who}: ${parts.filter(Boolean).join(" ")}`;
     })
     .join("\n");
 }
