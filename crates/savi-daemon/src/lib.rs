@@ -4356,12 +4356,25 @@ async fn delete_take(
 /// call — a finish runs detached and outlives its capture session by the
 /// length of a condense — and a reorder written from the earlier snapshot
 /// would drop the take it appended. See [`episode_store::store_lock`].
+/// The closure `mutate_and_rebuild` takes, named so its bound fits on a line.
+/// A blanket impl rather than an alias, because `trait_alias` is unstable.
+trait Mutation:
+    FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError>
+    + Send
+    + 'static
+{
+}
+impl<T> Mutation for T where
+    T: FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError>
+        + Send
+        + 'static
+{
+}
+
 async fn mutate_and_rebuild(
     store: episode_store::EpisodeStore,
     library: PathBuf,
-    mutate: impl FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError>
-        + Send
-        + 'static,
+    mutate: impl Mutation,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let capture_id = store.capture_id().to_string();
     let out = tokio::task::spawn_blocking(
@@ -4655,9 +4668,18 @@ async fn post_review_card(
         let roots = library_sources::roots(&state.config.library_dir);
         let source = roots.into_iter().find_map(|root| {
             let id = resolve_library_id(&root, &body.episode_id);
+            // `valid_id` FIRST, and not as one `&&` operand among three: it is
+            // the path-traversal guard, and `id` comes from the request body.
+            // Binding the two `is_file()` probes to locals first (which is
+            // what I did while wrapping this line) made them run on a path
+            // built from an unvalidated id — an existence oracle for anything
+            // on disk, gated only afterwards.
+            if !valid_id(&id) {
+                return None;
+            }
             let has_sidecar = root.join(format!("{id}.sidecar.json")).is_file();
             let has_audio = root.join(format!("{id}.m4a")).is_file();
-            (valid_id(&id) && has_sidecar && has_audio).then_some((root, id))
+            (has_sidecar && has_audio).then_some((root, id))
         });
         let sidecar = source
             .as_ref()
