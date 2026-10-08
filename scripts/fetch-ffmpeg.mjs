@@ -58,12 +58,16 @@ export const BIN_DIR = join(
  */
 export const TARGETS = {
   "x86_64-pc-windows-msvc": {
-    url: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip",
+    url:
+      "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest" +
+      "/ffmpeg-master-latest-win64-lgpl.zip",
     archive: "zip",
     exeSuffix: ".exe",
   },
   "aarch64-pc-windows-msvc": {
-    url: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-lgpl.zip",
+    url:
+      "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest" +
+      "/ffmpeg-master-latest-winarm64-lgpl.zip",
     archive: "zip",
     exeSuffix: ".exe",
   },

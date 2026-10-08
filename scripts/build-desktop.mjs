@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Build the desktop bundle, refusing to build the WRONG one.
 //
-//   node scripts/build-desktop.mjs host|macos|windows [--with-app] [extra tauri args...]
+//   node scripts/build-desktop.mjs host|macos|windows [--with-app]
+//     [extra tauri args...]
 //
 // `tauri build` always targets the machine it runs on. So `pnpm build:windows`
 // on a Mac used to produce `Savi.app` and a `.dmg` — a command that names a

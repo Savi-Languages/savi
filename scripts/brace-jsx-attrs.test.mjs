@@ -117,7 +117,7 @@ test("leaves the line that OPENS a template literal alone", () => {
   assert.equal(res.text, line);
 });
 
-test("braces a JSX attribute that follows a closed string on the same line", () => {
+test("braces an attribute that follows a closed string on one line", () => {
   const line = `  <div title={t} className="flex ${classes(13)}">`;
   assert.ok(line.length > 80);
   const out = braceAttr(line, 80);

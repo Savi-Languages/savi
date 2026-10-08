@@ -1,6 +1,8 @@
 // Development-only entry: real shared components, in-memory sample API
 // responses. Never imports App/AuthGate, calls AI, or writes the learner's
 // actual history.
+import type { NetflixPreviewRow } from "@savi/ui";
+import { NetflixImportPreview, NetflixImportSection } from "@savi/ui";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../src/index.css";
@@ -11,11 +13,8 @@ import PlayerView from "../../../packages/ui/src/views/PlayerView";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
-import NetflixImportSection from "../../../packages/ui/src/views/NetflixImportSection";
-import NetflixImportPreview from "../../../packages/ui/src/views/NetflixImportPreview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
-import type { NetflixPreviewRow } from "../../../packages/ui/src/lib/netflixPreview";
 
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
 const base: WatchReviewItem = {

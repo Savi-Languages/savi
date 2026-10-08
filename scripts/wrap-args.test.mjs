@@ -116,7 +116,8 @@ test("never breaks inside a regex literal", () => {
   // `\d{1,2}` holds a comma. Breaking there produced "Unterminated regular
   // expression literal" in mediaIdentity.ts, caught by typecheck.
   const line =
-    "    const m = /^(.*?)\\s*(?:\\/|:\\s*|\\s)S\\s*(\\d{1,2})\\s*:?\\s*E\\s*(\\d{1,3})(.*)$/i.exec(title);";
+    "    const m = /^(.*?)\\s*(?:\\/|:\\s*|\\s)S\\s*(\\d{1,2})" +
+    "\\s*:?\\s*E\\s*(\\d{1,3})(.*)$/i.exec(title);";
   assert.ok(line.length > 80);
   const breaks = commaBreaks(line, "js");
   // The only comma that counts is the one in `exec(title)`'s arg list — and

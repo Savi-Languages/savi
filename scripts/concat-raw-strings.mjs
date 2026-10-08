@@ -118,10 +118,9 @@ export function piecesFor(body, prefix, hashes, indent, limit = LIMIT) {
         const pad = prefix.length + h.length * 2 + 3 + 1;
         // A piece needing extra hashes may no longer fit; re-chunk it.
         if (indent + pad + Array.from(part).length > limit) {
+          const h2 = (x) => hashesFor(x, hashes);
           for (const small of chunk(part, limit - indent - pad)) {
-            pieces.push(
-              `${prefix}${hashesFor(small, hashes)}"${small}"${hashesFor(small, hashes)}`,
-            );
+            pieces.push(`${prefix}${h2(small)}"${small}"${h2(small)}`);
           }
         } else {
           pieces.push(`${prefix}${h}"${part}"${h}`);
@@ -176,7 +175,9 @@ export function rewrite(src, limit = LIMIT) {
     const pieces = piecesFor(lit.body, lit.prefix, lit.hashes, indent, limit);
     if (!pieces || !verify(pieces, lit.body)) continue;
     const pad = " ".repeat(indent);
-    const expr = `concat!(\n${pieces.map((p) => `${pad}${p},`).join("\n")}\n${" ".repeat(indent - 4)})`;
+    const body = pieces.map((p) => `${pad}${p},`).join("\n");
+    const close = " ".repeat(indent - 4);
+    const expr = `concat!(\n${body}\n${close})`;
     out = out.slice(0, lit.start) + expr + out.slice(lit.end);
     changed += 1;
   }

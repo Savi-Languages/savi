@@ -52,7 +52,7 @@ test("adds hashes so a piece cannot terminate itself", () => {
   assert.equal(hashesFor('ends with "', "#"), "#");
 });
 
-test("a JSON body with no spaces still wraps, because the join is exact", () => {
+test("a JSON body with no spaces wraps: the join is exact", () => {
   // The whole reason this approach works where a `\` continuation cannot:
   // there is no need for a space at the boundary.
   const body = '{"lemma":"casa","gloss":"house","reading":null,"reason":"x"}';
