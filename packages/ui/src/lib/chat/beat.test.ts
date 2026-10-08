@@ -679,7 +679,9 @@ describe("resolveTurn", () => {
 });
 
 describe("difficulty steering", () => {
-  /** Ports whose gloss knows NOTHING, so every content word reads as unknown. */
+  /**
+   * Ports whose gloss knows NOTHING, so every content word reads as unknown.
+   */
   function hardPorts(llm: FakeLlm): ScenePorts {
     let n = 0;
     return {

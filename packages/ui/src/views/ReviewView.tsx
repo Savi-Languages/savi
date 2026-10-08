@@ -918,7 +918,9 @@ function CardStage({
    *  line — as one value, so the highlighted surface always belongs to the
    *  sentence printed beside it. */
   presented: Presented;
-  /** Speak + record. Playing is an encounter, so it must not be done locally. */
+  /**
+   * Speak + record. Playing is an encounter, so it must not be done locally.
+   */
   onPlayWord(text: string): void;
   onPlayLine(line: ResolvedLine, focusSurface?: string): void;
   /** Which line's real audio is currently being fetched, if any. */

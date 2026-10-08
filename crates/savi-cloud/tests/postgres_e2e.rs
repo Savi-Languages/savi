@@ -4,8 +4,8 @@
 //! path a deployed client takes.
 //!
 //! Skipped unless BOTH `DATABASE_URL` and `SUPABASE_JWT_URL` are set:
-//!   set -a && . crates/savi-cloud/.env && set +a
-//!   cargo test -p savi-cloud --features postgres --test postgres_e2e -- --nocapture
+//!   set -a && . crates/savi-cloud/.env && set +a cargo test -p savi-cloud
+//!   --features postgres --test postgres_e2e -- --nocapture
 #![cfg(feature = "postgres")]
 
 use std::sync::Arc;

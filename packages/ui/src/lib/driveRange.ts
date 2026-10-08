@@ -23,7 +23,9 @@ import { parseRangeHeader } from "./rangeResponse";
 export const DRIVE_AUDIO_MIME = "audio/mp4";
 
 export type DriveRangePlan =
-  /** Serve the whole file: no Range header, an ignorable one, or unknown size. */
+  /**
+   * Serve the whole file: no Range header, an ignorable one, or unknown size.
+   */
   | { kind: "full" }
   | { kind: "range"; start: number; end: number }
   | { kind: "unsatisfiable"; total: number };

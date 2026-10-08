@@ -50,9 +50,10 @@ import {
  *  one identical prompt ranged 372–1318 characters, and the long tail spent
  *  the entire 400-token budget before emitting a single character of answer.
  *
- *  So this is a COST bound with enough headroom that thinking cannot starve
- *  the answer. Brevity is enforced where it can actually be enforced: by
- *  measuring the reply (see brevity.ts), which no model can talk its way past. */
+ *  So this is a COST bound with enough headroom that thinking cannot starve the
+ *  answer. Brevity is enforced where it can actually be enforced: by measuring
+ *  the reply (see brevity.ts), which no model can talk its way past.
+ */
 export const BEAT_MAX_TOKENS = 900;
 
 /** Longest a gesture may be, in words.

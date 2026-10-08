@@ -227,7 +227,9 @@ function clangMajorsIn(llvmRoot) {
   }
 }
 
-/** Look for the pieces on disk. Impure by nature; kept apart for that reason. */
+/**
+ * Look for the pieces on disk. Impure by nature; kept apart for that reason.
+ */
 export function discover(env = process.env) {
   const programFiles = env.ProgramFiles ?? "C:\\Program Files";
   const programFilesX86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";

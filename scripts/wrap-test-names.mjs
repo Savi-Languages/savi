@@ -70,7 +70,9 @@ export function testName(line) {
   return null;
 }
 
-/** Where to cut: just after a comma if there is one, else nearest the middle. */
+/**
+ * Where to cut: just after a comma if there is one, else nearest the middle.
+ */
 export function cutPoint(body) {
   const spaces = [];
   for (let i = 0; i < body.length; i += 1) {

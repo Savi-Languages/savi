@@ -13,8 +13,8 @@
 //! Runs against the LARGEST user in the database, because a plan that is fine
 //! on 5 rows is exactly the plan that goes quadratic on 40,000.
 //!
-//!   set -a && . crates/savi-cloud/.env && set +a
-//!   cargo test -p savi-cloud --features postgres --test query_plans -- --nocapture
+//!   set -a && . crates/savi-cloud/.env && set +a cargo test -p savi-cloud
+//!   --features postgres --test query_plans -- --nocapture
 #![cfg(feature = "postgres")]
 
 use savi_cloud::store::PgStore;

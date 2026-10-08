@@ -4885,9 +4885,9 @@ fn prepare_card(
 /// a failed mine.
 fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     // 1. Resolve the canonical sentence + audio window. Prefer the captured
-    //    line (its text is exactly what was timed); fall back to on-screen text.
-    //    Keep the matched line's POSITION in the sidecar so we can pull the
-    //    surrounding lines (the scene) for the AI's in-context sections.
+    //    line (its text is exactly what was timed); fall back to on-screen
+    //    text. Keep the matched line's POSITION in the sidecar so we can pull
+    //    the surrounding lines (the scene) for the AI's in-context sections.
     let matched_pos = args.sidecar.and_then(|s| {
         let want = normalize_ws(args.line_text);
         s.lines.iter().position(|l| normalize_ws(&l.text) == want)

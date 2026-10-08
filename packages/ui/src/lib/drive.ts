@@ -13,7 +13,9 @@ import type { AudioSyncSettings, SyncFileKind } from "./types";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
-/** Bump if the appProperties schema changes; the library query anchors on it. */
+/**
+ * Bump if the appProperties schema changes; the library query anchors on it.
+ */
 export const SAVI_SCHEMA = "1";
 /** Refresh the token this far before its stated expiry, so it never lapses
  *  mid-upload. */

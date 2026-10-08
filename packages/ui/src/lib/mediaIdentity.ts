@@ -18,7 +18,10 @@ export interface ParsedMediaTitle {
 const normalized = (s: string) =>
   s.normalize("NFKC").trim().toLocaleLowerCase();
 
-/** Parse only anchored locale labels. Digits in titles are never episode numbers. */
+/**
+ * Parse only anchored locale labels. Digits in titles are never episode
+ * numbers.
+ */
 export function parseMediaTitle(raw: string): ParsedMediaTitle {
   const title = raw.normalize("NFKC").trim();
   const compact =
@@ -79,7 +82,10 @@ export function validIdentity(value: unknown): value is MediaIdentity {
   );
 }
 
-/** One independently writable mapping per source, below the settings key's 64-char limit. */
+/**
+ * One independently writable mapping per source, below the settings key's
+ * 64-char limit.
+ */
 export async function identitySettingKey(source: string): Promise<string> {
   const hash = await crypto.subtle.digest(
     "SHA-256",

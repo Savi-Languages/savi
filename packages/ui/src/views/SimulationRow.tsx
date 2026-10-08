@@ -62,7 +62,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         if (alive && api.token === token) setTargets(result);
       })
       .catch(() => {
-        /* Optional cached preview; no error or provider work on the watchlist. */
+        /*
+         * Optional cached preview; no error or provider work on the watchlist.
+         */
       });
     return () => {
       alive = false;

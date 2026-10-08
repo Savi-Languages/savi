@@ -73,7 +73,8 @@ export default function ChatComposer({
   };
 
   /** Tab: switch modes while the box is empty, add the other half once it is
-   *  not. One key for "the other kind of thing", which is how it reads in use. */
+   *  not. One key for "the other kind of thing", which is how it reads in use.
+   */
   const toggle = () => {
     if (text.trim() === "") {
       setMode(mode === "speech" ? "action" : "speech");

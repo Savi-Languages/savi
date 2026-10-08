@@ -46,14 +46,15 @@ export interface TranscriptPart {
   glossed: Record<string, GlossWord[]>;
   /** The cast as of this turn.
    *
-   *  The orchestrator can bring someone on mid-scene, and the head — written once,
-   *  at the start — has never heard of them. Carried on the PART rather than by
-   *  rewriting the head, because the head holds the whole transcript-so-far
-   *  while the parts hold the turns after it: rewriting it mid-scene would
-   *  restore every one of those lines twice.
+   *  The orchestrator can bring someone on mid-scene, and the head — written
+   *  once, at the start — has never heard of them. Carried on the PART rather
+   *  than by rewriting the head, because the head holds the whole
+   *  transcript-so-far while the parts hold the turns after it: rewriting it
+   *  mid-scene would restore every one of those lines twice.
    *
    *  The whole list, not a delta. It is a handful of small objects next to a
-   *  turn's lines and glosses, and a union needs no ordering to be got right. */
+   *  turn's lines and glosses, and a union needs no ordering to be got right.
+   */
   cast?: PersonaSheet[];
   /** What happened inside each character call — see `TurnDiagnostic`.
    *  Counts and flags, never text. Stored so a scene that lands few words

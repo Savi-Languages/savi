@@ -217,7 +217,9 @@ function fileName(
   }
 }
 
-/** The daemon endpoint serving one kind's raw bytes (md5 matches the manifest). */
+/**
+ * The daemon endpoint serving one kind's raw bytes (md5 matches the manifest).
+ */
 function bytesPath(id: string, kind: SyncFileKind): string {
   const e = encodeURIComponent(id);
   switch (kind) {
@@ -283,7 +285,8 @@ function fnv1a(s: string): string {
  *  index matches stamped `saviCaptureId` against the local manifest), and two
  *  long ids sharing a prefix would collide. A hash of the FULL id rides in the
  *  last 9 bytes, so distinct ids stay distinct. Values that already fit pass
- *  through untouched — every pre-existing Latin-named upload keeps its stamp. */
+ *  through untouched — every pre-existing Latin-named upload keeps its stamp.
+ */
 export function fitId(key: string, value: string): string {
   const budget = PROP_BYTE_CAP - byteLen(key);
   if (byteLen(value) <= budget) return value;

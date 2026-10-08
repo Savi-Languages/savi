@@ -11,7 +11,10 @@ export interface NetflixAiReviewProps {
   onSuggest: (group: NetflixShowGroup) => Promise<NetflixAiResult>;
   onApply: (suggestions: NetflixSuggestion[]) => Promise<void>;
 }
-/** Parent keys this panel by the preview rows so stale suggestions cannot survive edits. */
+/**
+ * Parent keys this panel by the preview rows so stale suggestions cannot
+ * survive edits.
+ */
 export default function NetflixAiReview({
   group,
   busy,

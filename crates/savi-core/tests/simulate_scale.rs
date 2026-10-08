@@ -2,7 +2,8 @@
 //!
 //! Run explicitly (it is #[ignore]d — a timing probe, not an assertion suite):
 //!   cargo test -p savi-core --test simulate_scale -- --ignored --nocapture
-//!   cargo test -p savi-core --release --test simulate_scale -- --ignored --nocapture
+//!   cargo test -p savi-core --release --test simulate_scale -- --ignored
+//!   --nocapture
 
 use std::time::Instant;
 

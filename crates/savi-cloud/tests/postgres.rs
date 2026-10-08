@@ -4,7 +4,8 @@
 //!
 //! Run it once Supabase is provisioned:
 //!   DATABASE_URL=postgres://... \
-//!     cargo test -p savi-cloud --features postgres --test postgres -- --nocapture
+//!     cargo test -p savi-cloud --features postgres --test postgres --
+//!     --nocapture
 #![cfg(feature = "postgres")]
 
 use savi_cloud::store::{PgStore, Store};

@@ -28,7 +28,9 @@ export interface BuiltRangeResponse {
 
 type ParsedRange = { start: number; end: number } | "unsatisfiable" | null;
 
-/** A single byte-range spec; the unit token is case-insensitive per RFC 9110. */
+/**
+ * A single byte-range spec; the unit token is case-insensitive per RFC 9110.
+ */
 const RANGE_RE = /^bytes=(\d*)-(\d*)$/i;
 
 /**

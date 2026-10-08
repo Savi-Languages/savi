@@ -130,7 +130,9 @@ export function providerName(id: string): string {
   return findProvider(id)?.name ?? id;
 }
 
-/** Whether this row belongs in the AI section rather than the OpenSubtitles one. */
+/**
+ * Whether this row belongs in the AI section rather than the OpenSubtitles one.
+ */
 export function isAiProvider(id: string): boolean {
   return AI_PROVIDERS.some((p) => p.id === id);
 }

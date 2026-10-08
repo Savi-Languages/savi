@@ -6,8 +6,8 @@
 //! into a seven-minute transfer that the client gives up on first.
 //!
 //! Run it whenever reads feel slow, or after changing networks:
-//!   set -a && . crates/savi-cloud/.env && set +a
-//!   cargo test -p savi-cloud --features postgres --test db_speed -- --nocapture
+//!   set -a && . crates/savi-cloud/.env && set +a cargo test -p savi-cloud
+//!   --features postgres --test db_speed -- --nocapture
 #![cfg(feature = "postgres")]
 
 use savi_cloud::store::PgStore;

@@ -97,7 +97,9 @@ export interface TurnDiagnostic {
   simplified: boolean;
   /** Lexicon lemmas in the line as finally spoken. Filled in by `applyTurn`. */
   hits: string[];
-  /** The one word the orchestrator picked for this speaker this turn, if any. */
+  /**
+   * The one word the orchestrator picked for this speaker this turn, if any.
+   */
   focus?: string;
   /** Who served the line that was kept, and what the prompt cache did for
    *  it. `cacheRead` of zero on every call is the signature of a marker
@@ -339,9 +341,9 @@ function defaultResponder(state: SceneState): CharacterId | null {
 
 /** Parse a orchestrator reply and put it back in its lane.
  *
- *  The orchestrator narrating a character's LINE is the one fault worth repairing
- *  here rather than only forbidding: the repair has somewhere to send it. See
- *  `repairNarration`.
+ *  The orchestrator narrating a character's LINE is the one fault worth
+ *  repairing here rather than only forbidding: the repair has somewhere to send
+ *  it. See `repairNarration`.
  */
 function orchestrate(
   text: string,
@@ -392,7 +394,8 @@ function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
 }
 
 /** Apply the orchestrator's word on who is with the learner after this turn.
- *  `null` is "unchanged". Ids are already filtered to the cast by the parser. */
+ *  `null` is "unchanged". Ids are already filtered to the cast by the parser.
+ */
 function withPresent(
   state: SceneState,
   present: CharacterId[] | null,

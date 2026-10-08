@@ -29,7 +29,10 @@ export const needsNetflixReview = (r: NetflixPreviewRow) =>
   !r.skip &&
   ["needs-match", "needs-runtime", "needs-capture-match"].includes(r.status);
 
-/** Display grouping only. It never changes identity, row IDs or import eligibility. */
+/**
+ * Display grouping only. It never changes identity, row IDs or import
+ * eligibility.
+ */
 export function groupNetflixRows(
   rows: NetflixPreviewRow[],
 ): NetflixShowGroup[] {

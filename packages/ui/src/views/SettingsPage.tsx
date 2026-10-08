@@ -14,7 +14,9 @@ import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 
 interface Props {
-  /** When provided (the web/desktop hosts pass it), render a sign-out action. */
+  /**
+   * When provided (the web/desktop hosts pass it), render a sign-out action.
+   */
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
    *  Tauri opener; defaults to window.open. */

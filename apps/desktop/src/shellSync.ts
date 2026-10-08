@@ -70,7 +70,9 @@ export async function refreshStaleSession(
   return true;
 }
 
-/** Coalesce repeated shell events while one rotating-token refresh is active. */
+/**
+ * Coalesce repeated shell events while one rotating-token refresh is active.
+ */
 export function staleTokenHandler(
   client: SessionRefresher,
   push: (session: Session) => Promise<void> = pushSessionToShell,

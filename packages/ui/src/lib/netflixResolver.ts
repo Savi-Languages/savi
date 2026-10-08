@@ -9,7 +9,9 @@ import {
   type MediaIdentity,
 } from "./mediaIdentity";
 
-/** Formatting differences only, never edit distance or substring title matching. */
+/**
+ * Formatting differences only, never edit distance or substring title matching.
+ */
 const key = (value: string) =>
   value
     .normalize("NFKC")

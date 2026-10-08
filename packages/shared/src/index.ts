@@ -171,7 +171,8 @@ export interface EngagementSession {
   /** The device's UTC offset in MINUTES EAST of UTC at capture time
    *  (`-new Date().getTimezoneOffset()`; -180 in Buenos Aires). Lets a client
    *  attribute a session to the local day it actually happened on, so moving
-   *  timezones never re-buckets history. Absent on older clients (default 0). */
+   *  timezones never re-buckets history. Absent on older clients (default 0).
+   */
   tzOffsetMin?: number;
   /** SV-30 measured WPM: overlap-merged ms of actual SPEECH the user was
    *  exposed to in this block — distinct from engagedMs, which also credits

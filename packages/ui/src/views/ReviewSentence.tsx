@@ -28,7 +28,9 @@ async function request(path: string, body?: unknown) {
   return response.json();
 }
 
-/** Read-only dictionary lookup. Mount per review item to clear pending results. */
+/**
+ * Read-only dictionary lookup. Mount per review item to clear pending results.
+ */
 export default function ReviewSentence({
   text,
   lang,

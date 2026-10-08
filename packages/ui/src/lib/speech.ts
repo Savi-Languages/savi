@@ -88,7 +88,9 @@ export function voiceStatus(lang: string): VoiceStatus {
   return pickVoice(voices, lang) ? "ready" : "missing";
 }
 
-/** Re-run `cb` when the platform's voice list changes. Returns an unsubscribe. */
+/**
+ * Re-run `cb` when the platform's voice list changes. Returns an unsubscribe.
+ */
 export function onVoicesChanged(cb: () => void): () => void {
   const s = speech();
   if (!s || typeof s.addEventListener !== "function") return () => {};
@@ -136,7 +138,8 @@ function endHold(): void {
  *
  *  A scene can have several characters, and on most platforms there is exactly
  *  one voice for a given language — so telling them apart has to come from
- *  pitch and rate. Optional and additive: every existing caller is unchanged. */
+ *  pitch and rate. Optional and additive: every existing caller is unchanged.
+ */
 export interface SpeakOptions {
   /** Prefer this specific voice by name, when the platform has it. */
   voiceName?: string;

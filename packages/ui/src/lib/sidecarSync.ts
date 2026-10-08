@@ -6,10 +6,15 @@
 
 import type { SidecarLine } from "./types";
 
-/** How long (ms) a finished line keeps being reported as active inside a gap. */
+/**
+ * How long (ms) a finished line keeps being reported as active inside a gap.
+ */
 export const DEFAULT_LINGER_MS = 1500;
 
-/** Grace window (ms): "previous" pressed right after a line started goes one line further back. */
+/**
+ * Grace window (ms): "previous" pressed right after a line started goes one
+ * line further back.
+ */
 export const DEFAULT_PREV_GRACE_MS = 800;
 
 /**

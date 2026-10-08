@@ -46,7 +46,10 @@ const styles: Record<string, string> = {
   pos: "block text-sm text-muted",
   gloss: "block",
 };
-/** Render only inert semantic markup. Anki HTML never runs scripts, styles, URLs or handlers. */
+/**
+ * Render only inert semantic markup. Anki HTML never runs scripts, styles, URLs
+ * or handlers.
+ */
 export function safeCardNode(
   node: Node,
   media: Record<string, string>,

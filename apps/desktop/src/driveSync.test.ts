@@ -459,7 +459,9 @@ describe("driveSyncCycle skip rules", () => {
 });
 
 describe("driveSyncCycle merge-back", () => {
-  /** A cloud copy (audio+sidecar) whose audio md5 differs from the local build. */
+  /**
+   * A cloud copy (audio+sidecar) whose audio md5 differs from the local build.
+   */
   const cloudFiles = (): DriveFile[] => [
     {
       id: "cloud-audio",

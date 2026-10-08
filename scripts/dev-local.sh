@@ -24,7 +24,8 @@
 #       default → in-memory store (fresh data each run, prod untouched), REAL
 #                 JWT verification via the project's public JWKS (derived from
 #                 apps/.env's VITE_SUPABASE_URL). AI provider keys are loaded
-#                 from crates/savi-cloud/.env if present, so /v2/ai works (SV-16);
+#                 from crates/savi-cloud/.env if present, so /v2/ai works
+#                 (SV-16);
 #       --db    → the REAL Supabase Postgres: loads crates/savi-cloud/.env
 #                 (DATABASE_URL + SUPABASE_JWKS_URL + AI keys) and builds with
 #                 --features postgres. Writes hit production data — beware.

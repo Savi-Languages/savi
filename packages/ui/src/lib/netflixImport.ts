@@ -69,7 +69,10 @@ export function dateParts(raw: string, order: DateOrder): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** RFC4180 quoting, including embedded CRLF; malformed records are never silently discarded. */
+/**
+ * RFC4180 quoting, including embedded CRLF; malformed records are never
+ * silently discarded.
+ */
 export function parseNetflixCsv(
   csv: string,
   order: DateOrder,
@@ -142,7 +145,10 @@ export function parseNetflixCsv(
   return { rows, errors };
 }
 
-/** RFC4122 UUIDv5, DNS namespace. The name includes schema + authenticated account + selected Netflix profile. */
+/**
+ * RFC4122 UUIDv5, DNS namespace. The name includes schema + authenticated
+ * account + selected Netflix profile.
+ */
 async function uuid5(name: string): Promise<string> {
   const ns = Uint8Array.from(
     "6ba7b8109dad11d180b400c04fd430c8"
@@ -182,7 +188,10 @@ export function importRowId(
   );
 }
 
-/** A storage anchor only. Every chunk uses the same instant and source calendar date. Never chart it by hour. */
+/**
+ * A storage anchor only. Every chunk uses the same instant and source calendar
+ * date. Never chart it by hour.
+ */
 export function importAnchor(
   date: string,
   timeZone: string,

@@ -51,7 +51,9 @@ export interface TakeSummary {
 
 export interface TakesResponse {
   libraryId: string;
-  /** Furthest media-time any take reaches — natural width for a coverage bar. */
+  /**
+   * Furthest media-time any take reaches — natural width for a coverage bar.
+   */
   episodeMaxMs: number;
   /** Takes in priority order (index 0 wins overlaps). */
   takes: TakeSummary[];
@@ -289,8 +291,9 @@ export interface WordsProficiency {
 }
 
 /** One rating posted from the reviewer: the ReviewEvent plus its paired
- *  review-context TokenEncounter, ingested together via POST /v2/events.
- *  IDs are client-generated at enqueue time so drain retries stay idempotent. */
+ *  review-context TokenEncounter, ingested together via POST /v2/events. IDs
+ *  are client-generated at enqueue time so drain retries stay idempotent.
+ */
 export interface ReviewRatePayload {
   review: {
     id: string;
@@ -484,7 +487,9 @@ export interface TranslateResponse {
   text: string;
   /** Which provider served it: "deepl" or "llm:<provider>". */
   provider: string;
-  /** DeepL's detected source language (uppercase ISO), when it served the call. */
+  /**
+   * DeepL's detected source language (uppercase ISO), when it served the call.
+   */
   detectedSourceLang?: string;
 }
 
@@ -512,7 +517,10 @@ export interface SynthesisReport {
 
 export interface HeardTextPayload {
   lang: string;
-  /** The subtitle line text; the cloud tokenizes it (web/phone have no analyzer). */
+  /**
+   * The subtitle line text; the cloud tokenizes it (web/phone have no
+   * analyzer).
+   */
   text: string;
   source?: string;
   occurredAtMs?: number;
@@ -542,19 +550,25 @@ export interface SettingsResponse {
 }
 
 /** One re-listen episode's resume point (cloud, LWW). `positionMs: 0` is the
- *  "finished — start fresh" tombstone. Mirrors savi-cloud `PlaybackPositionRow`. */
+ *  "finished — start fresh" tombstone. Mirrors savi-cloud
+ *  `PlaybackPositionRow`.
+ */
 export interface PlaybackPositionRow {
   positionMs: number;
   durationMs: number | null;
   updatedAtMs: number;
 }
 
-/** The `audioSync` setting value — roams the Drive-sync config across devices. */
+/**
+ * The `audioSync` setting value — roams the Drive-sync config across devices.
+ */
 export interface AudioSyncSettings {
   enabled: boolean;
   /** User-chosen vault path (nested allowed, e.g. "Learning/Savi"). */
   vaultPath: string;
-  /** Drive folder id of the vault leaf, once created (stable across renames). */
+  /**
+   * Drive folder id of the vault leaf, once created (stable across renames).
+   */
   vaultFolderId: string | null;
   /** When the one-off fragmented-MP4 migration finished for this connection
    *  (0.30.0), or absent/null if it has not run.
@@ -939,7 +953,9 @@ export interface WordListRow {
 
 export interface WordListResponse {
   words: WordListRow[];
-  /** Matching rows BEFORE paging — drives "of N" and "is there another page". */
+  /**
+   * Matching rows BEFORE paging — drives "of N" and "is there another page".
+   */
   total: number;
   offset: number;
   limit: number;

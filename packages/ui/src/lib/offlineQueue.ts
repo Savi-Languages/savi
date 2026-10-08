@@ -84,7 +84,9 @@ function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
   );
 }
 
-/** In-memory fallback with IndexedDB put-by-key semantics (same id overwrites). */
+/**
+ * In-memory fallback with IndexedDB put-by-key semantics (same id overwrites).
+ */
 export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
 

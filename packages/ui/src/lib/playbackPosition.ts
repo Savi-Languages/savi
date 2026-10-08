@@ -45,7 +45,9 @@ const USER_KEY_PREFIX = "savi.pos.u:";
  *  {@link PlaybackPositions.readUntilAnswered}. */
 export const REMOTE_RETRY_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000, 60_000];
 
-/** Below this, a position isn't worth remembering — you'd barely have started. */
+/**
+ * Below this, a position isn't worth remembering — you'd barely have started.
+ */
 export const MIN_RESUME_MS = 3000;
 
 /** Within this of the end, treat the episode as finished and start fresh

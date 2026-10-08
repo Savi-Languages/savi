@@ -45,8 +45,8 @@ export function npcIds(state: SceneState): CharacterId[] {
  *   something to adjudicate again.
  * - **Anything else** — a non-verbal action has to be adjudicated before
  *   anyone can react to its outcome, and with several characters present the
- *   orchestrator is what decides who speaks. Two stages. The characters still run
- *   concurrently: three NPCs is never three sequential calls.
+ *   orchestrator is what decides who speaks. Two stages. The characters still
+ *   run concurrently: three NPCs is never three sequential calls.
  */
 export function planTurnCalls(state: SceneState, act: LearnerAct): TurnPlan {
   const npcs = npcIds(state);

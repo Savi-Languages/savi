@@ -244,11 +244,12 @@ export interface OrchestratorReply {
   speakers: CharacterId[];
   /** People the scene brings on this turn, as full persona sheets.
    *
-   *  The orchestrator is the only component that knows scene-level truth, so it is
-   *  the only one that can decide a new person has walked in. Until this field
-   *  existed it could only DESCRIBE them, and a described person has no
+   *  The orchestrator is the only component that knows scene-level truth, so it
+   *  is the only one that can decide a new person has walked in. Until this
+   *  field existed it could only DESCRIBE them, and a described person has no
    *  persona, no channel and no voice — visible for the rest of the scene and
-   *  permanently mute. */
+   *  permanently mute.
+   */
   enter: PersonaSheet[];
   /** Who is with the learner after this turn, or `null` for "unchanged" —
    *  the orchestrator did not say, and silence is not everyone leaving. */
@@ -270,8 +271,9 @@ export interface OrchestratorReply {
  *  An empty narration with no speakers is indistinguishable from a reply that
  *  failed to parse, and both leave the turn with no beat in it. Rather than
  *  conscript a character to cover — which invents an audience for an act that
- *  may have had none — the orchestrator is told what it did and asked for the one
- *  thing only it can give. */
+ *  may have had none — the orchestrator is told what it did and asked for the
+ *  one thing only it can give.
+ */
 export function withOrchestratorNudge(req: LlmRequest): LlmRequest {
   return {
     ...req,
@@ -340,7 +342,9 @@ export type KnownCast = readonly { id: CharacterId; name: string }[];
 export function parseOrchestratorReply(
   text: string,
   known: KnownCast,
-  /** The register the orchestrator was shown, so a focus word can be checked. */
+  /**
+   * The register the orchestrator was shown, so a focus word can be checked.
+   */
   remaining: readonly string[] = [],
 ): OrchestratorReply | null {
   const register = new Set(remaining.map((w) => w.toLowerCase()));

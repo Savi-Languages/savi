@@ -7,8 +7,8 @@
 // READS these caches and serves range slices out of them.
 //
 // Cache layout (one cache per episode, so removal is a single delete):
-//   cache name : "savi-episode-<id>"            — keyed by EPISODE ID, never by token
-//   entries    : <baseUrl>/v2/episodes/<id>        (sidecar JSON)
+//   cache name : "savi-episode-<id>" — keyed by EPISODE ID, never by token
+//   entries : <baseUrl>/v2/episodes/<id> (sidecar JSON)
 //                <baseUrl>/v2/episodes/<id>/audio  (full 200 audio body)
 //
 // Keys are normalized by construction: downloadEpisode builds them from
@@ -58,7 +58,9 @@ export async function matchByPathname(
 // ── EpisodeCache ─────────────────────────────────────────────────────────
 
 export interface EpisodeCacheDeps {
-  /** Lazy: Cache API is missing in node and in non-secure (plain-http) contexts. */
+  /**
+   * Lazy: Cache API is missing in node and in non-secure (plain-http) contexts.
+   */
   cacheStorage(): CacheStorage | null;
   fetchFn: typeof fetch;
   getBaseUrl(): string;

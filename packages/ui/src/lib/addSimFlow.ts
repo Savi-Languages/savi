@@ -25,7 +25,9 @@ export type Halt =
   | null;
 
 export interface RunState {
-  /** Episode numbers in season order — the fetch order and the assembly order. */
+  /**
+   * Episode numbers in season order — the fetch order and the assembly order.
+   */
   order: readonly number[];
   episodes: Record<number, EpisodeFetchState>;
   halt: Halt;
@@ -148,7 +150,9 @@ export function cachedUploadEpisodes(state: RunState): number[] {
   });
 }
 
-/** Every episode's payload in season order — or null while any is unresolved. */
+/**
+ * Every episode's payload in season order — or null while any is unresolved.
+ */
 export function payloads(state: RunState): EpisodeSubtitlesPayload[] | null {
   const out: EpisodeSubtitlesPayload[] = [];
   for (const n of state.order) {

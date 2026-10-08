@@ -26,9 +26,11 @@
 //!   `CEREBRAS_API_KEY` / `OPENAI_API_KEY` / `SAVI_ANTHROPIC_API_KEY`
 //!   — the chat fallback chain, tried in that order.
 //! - `SAVI_<PROVIDER>_MODEL`     per-provider model override (OpenRouter takes a
-//!                               comma/newline list via `SAVI_OPENROUTER_MODEL`).
+//!                               comma/newline list via
+//!                               `SAVI_OPENROUTER_MODEL`).
 //! - `DEEPL_API_KEYS`            comma-separated DeepL keys (quota-fallthrough);
-//!                               `DEEPL_API_KEY` also accepted for a single key.
+//!                               `DEEPL_API_KEY` also accepted for a single
+//!                               key.
 
 use std::sync::Arc;
 

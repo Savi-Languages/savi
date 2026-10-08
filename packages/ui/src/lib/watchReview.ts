@@ -52,7 +52,9 @@ export async function watchReviewRequest<T>(
   }
   return response.json() as Promise<T>;
 }
-/** Browser times are source times; audio in the library uses condensed times. */
+/**
+ * Browser times are source times; audio in the library uses condensed times.
+ */
 export function locateReviewAudio(
   sidecar: Sidecar,
   sourceStartMs: number,

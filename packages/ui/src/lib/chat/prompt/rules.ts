@@ -102,11 +102,12 @@ export function rules(...lines: string[]): string {
 
 /** How one learner act is described TO a model.
  *
- *  Shared by the orchestrator and character prompts so a combined say-and-do beat
- *  reads the same to both — a character that heard only the speech would react
- *  to half of what happened. Quoted deliberately: it delimits the learner's
- *  words from the frame around them, which matters most when what they said is
- *  itself a fragment. */
+ *  Shared by the orchestrator and character prompts so a combined say-and-do
+ *  beat reads the same to both — a character that heard only the speech would
+ *  react to half of what happened. Quoted deliberately: it delimits the
+ *  learner's words from the frame around them, which matters most when what
+ *  they said is itself a fragment.
+ */
 export function describeAct(act: LearnerAct): string {
   if (act.mode === "action") return `does: ${act.text}`;
   const said = `says: "${act.text}"`;

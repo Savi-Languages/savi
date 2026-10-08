@@ -16,7 +16,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 interface Props {
   children: ReactNode;
   /** Changing this resets the boundary — pass the route, so navigating away
-   *  from a broken page clears the error instead of stranding the user on it. */
+   *  from a broken page clears the error instead of stranding the user on it.
+   */
   resetKey?: unknown;
 }
 

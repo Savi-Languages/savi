@@ -278,8 +278,9 @@ export class ApiClient {
   }
 
   /** One request path for GET/POST/DELETE, with granular errors: a network
-   *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
-   *  status + host. Both include the URL so the caller knows WHICH backend. */
+   *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries
+   *  the status + host. Both include the URL so the caller knows WHICH backend.
+   */
   private async request<T>(
     method: string,
     path: string,
@@ -641,7 +642,8 @@ export class ApiClient {
     maxTokens?: number;
     profile?: "fast" | "quality";
     /** What this call is for ("planner", "orchestrator"). Never sent to a
-     *  provider — echoed back in a failure so the error says which call died. */
+     *  provider — echoed back in a failure so the error says which call died.
+     */
     label?: string;
     /** Per-provider model for this call — the scene's own choice. */
     model?: Record<string, string>;
@@ -791,7 +793,8 @@ export class ApiClient {
   }
 
   /** Known-inclusive per-lemma bucket map — gloss a word iff its lemma is not
-   *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this. */
+   *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this.
+   */
   wordsBuckets(lang: string): Promise<WordsBuckets> {
     return this.getJson<WordsBuckets>(
       `/v2/words/${encodeURIComponent(lang)}/buckets`,
@@ -852,8 +855,9 @@ export class ApiClient {
   /** Translate `text` into `targetLang` (e.g. "en") via the cloud AI proxy —
    *  DeepL first, LLM fallback. `sourceLang` is optional (auto-detected).
    *  `context` (e.g. the full sentence) influences the translation but is not
-   *  itself translated — it powers a context-aware single-word gloss (SV-12/13).
-   *  The cloud holds every key; clients hold none. */
+   *  itself translated — it powers a context-aware single-word gloss
+   *  (SV-12/13). The cloud holds every key; clients hold none.
+   */
   translate(
     text: string,
     targetLang: string,
@@ -876,7 +880,8 @@ export class ApiClient {
   }
 
   /** Last-write-wins upsert; returns the WINNING row (a lost race converges
-   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
+   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker).
+   */
   putSetting(
     key: string,
     value: unknown,

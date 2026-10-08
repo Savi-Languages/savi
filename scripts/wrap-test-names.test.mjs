@@ -27,7 +27,7 @@ test("recognises the call forms this repo uses", () => {
 
 test("is not a test call", () => {
   assert.equal(testName("  expect(x).toBe(1);"), null);
-  assert.equal(testName("  omit(\"a\", 1);"), null);
+  assert.equal(testName('  omit("a", 1);'), null);
 });
 
 test("leaves an interpolated name alone", () => {
@@ -55,12 +55,16 @@ test("keeps the space on the first piece, so nothing is lost", () => {
   const [first, second] = out
     .match(/"(?:\\.|[^"])*"/g)
     .map((s) => s.slice(1, -1));
-  assert.ok(first.endsWith(" "), `first piece should end with a space: ${first}`);
+  assert.ok(
+    first.endsWith(" "),
+    `first piece should end with a space: ${first}`,
+  );
   assert.equal(first + second, long);
 });
 
 test("prefers a comma as the break, so the wrap reads deliberate", () => {
-  const body = "is zero when the incoming spans add nothing, the duplicate case";
+  const body =
+    "is zero when the incoming spans add nothing, the duplicate case";
   const cut = cutPoint(body);
   assert.equal(body[cut - 1], ",");
 });

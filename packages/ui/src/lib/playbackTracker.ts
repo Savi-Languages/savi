@@ -34,7 +34,10 @@ import type { SidecarLine } from "./types";
 export type HeardCallback = (lineIndex: number, atMs: number) => void;
 
 export interface PlaybackTrackerOptions {
-  /** Fraction of a line's duration that must play before it counts as heard. Default 0.5. */
+  /**
+   * Fraction of a line's duration that must play before it counts as heard.
+   * Default 0.5.
+   */
   minPlayedFraction?: number;
   /**
    * Largest tick-to-tick delta (ms) still believed to be continuous playback.
@@ -134,7 +137,9 @@ export class PlaybackTracker {
       this.playedMs.set(index, (this.playedMs.get(index) ?? 0) + overlap);
   }
 
-  /** Evaluate the in-progress line; call on 'ended' or when leaving the player. */
+  /**
+   * Evaluate the in-progress line; call on 'ended' or when leaving the player.
+   */
   flush(): void {
     if (this.lastTickMs !== null) {
       this.maybeFire(this.currentIndex, this.lastTickMs);

@@ -2,8 +2,8 @@
 // The GLOBAL semver, fanned out from the root package.json to every component
 // (except the asbplayer fork, which versions independently):
 //
-//   node scripts/set-version.mjs 0.2.0   # set everywhere
-//   node scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
+//   node scripts/set-version.mjs 0.2.0 # set everywhere node
+//   scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
 //
 // Touched files: root + workspace package.json "version", the Cargo workspace
 // version ([workspace.package] — every crate inherits via version.workspace),
@@ -73,12 +73,13 @@ const workspaceCrates = () => {
 
 /** The `[[package]]` header for one of our crates, up to its version value.
  *
- *  `\r?\n`, not `\n`: a Windows checkout has Cargo.lock in CRLF, and a `\n`-only
- *  pattern matches NOTHING there. It fails silently in both directions — the
- *  rewrite quietly changes no lines, and the check reports "absent" rather than
- *  a mismatch — so `version:set` appeared to succeed while leaving the lock at
- *  the old version, which is precisely the stale-lock state that dirties the
- *  worktree on every subsequent cargo run. */
+ *  `\r?\n`, not `\n`: a Windows checkout has Cargo.lock in CRLF, and a
+ *  `\n`-only pattern matches NOTHING there. It fails silently in both
+ *  directions — the rewrite quietly changes no lines, and the check reports
+ *  "absent" rather than a mismatch — so `version:set` appeared to succeed while
+ *  leaving the lock at the old version, which is precisely the stale-lock state
+ *  that dirties the worktree on every subsequent cargo run.
+ */
 const packageHead = (name) =>
   `\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = `;
 

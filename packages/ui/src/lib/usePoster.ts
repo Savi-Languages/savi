@@ -17,7 +17,8 @@ const memo = new Map<string, Art | null>();
 const inFlight = new Map<string, Promise<Art | null>>();
 
 /** Both shapes TMDB gives us. Tiles are 16:9, so the backdrop is the primary
- *  and the poster is the fallback — the reverse of what the API name suggests. */
+ *  and the poster is the fallback — the reverse of what the API name suggests.
+ */
 export interface Art {
   posterUrl: string | null;
   backdropUrl: string | null;

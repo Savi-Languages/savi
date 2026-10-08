@@ -63,7 +63,8 @@ async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
 }
 
 /** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
- *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
+ *  first; for drive-blob, fetches the file and returns an object URL + revoke.
+ */
 export async function resolveAudioUrl(
   episode: LibraryEpisode,
 ): Promise<ResolvedAudio> {

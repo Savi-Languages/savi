@@ -146,7 +146,9 @@ export function mediaTimescale(init: Uint8Array): number | null {
   return ts > 0 ? ts : null;
 }
 
-/** Size of the trailing `mfra`, read from the `mfro` box in the last 4 bytes. */
+/**
+ * Size of the trailing `mfra`, read from the `mfro` box in the last 4 bytes.
+ */
 export function mfraSizeFromTail(tail: Uint8Array): number | null {
   if (tail.byteLength < 4) return null;
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);

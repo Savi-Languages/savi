@@ -64,7 +64,9 @@ function ReviewOption({
   );
 }
 
-/** Review options: contextual watching review and the existing word scheduler. */
+/**
+ * Review options: contextual watching review and the existing word scheduler.
+ */
 export default function ReviewPage() {
   const lang = useAppLang();
   const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");

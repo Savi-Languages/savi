@@ -33,17 +33,45 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  *  block comment. Longest marker first so `///` is not read as `//`. */
 const MARKERS = ["//!", "///", "//", "#", "*"];
 
-/** Split a comment line into indentation, marker and text, or null. */
+/**
+ * Split a comment line into indentation, marker, gap and text, or null.
+ *
+ * The GAP matters and used to be thrown away. Parts of this repo write JSDoc
+ * continuations as `*  text` with TWO spaces, and collapsing that into the
+ * text made every such line look INDENTED — which `isStructural` reads as a
+ * code sample and refuses to touch. 28 lines were skipped for that reason
+ * alone. Keeping the gap separate means the text starts at the first real
+ * word, and a run is only joined when every line shares the same gap, so a
+ * genuinely indented sample still breaks it.
+ */
 export function parseComment(line) {
-  const match = /^(\s*)(\S+)(\s?)(.*)$/.exec(line);
+  const match = /^(\s*)(\S+)(\s*)(.*)$/.exec(line);
   if (!match) return null;
   const [, indent, token, gap, rest] = match;
   const marker = MARKERS.find((m) => token === m);
   if (!marker) return null;
   // `#!/usr/bin/env node` is not prose, and `*/` closes a block.
   if (rest.startsWith("!") || token === "*/") return null;
+  // `*foo` is a dereference or a bullet, not a block-comment continuation.
   if (marker === "*" && gap === "" && rest !== "") return null;
-  return { indent, marker, text: rest };
+  return { indent, marker, gap: gap === "" ? " " : gap, text: rest };
+}
+
+/**
+ * A self-contained `/** … *\/` on one line, as an object like
+ * `parseComment`'s, or null.
+ *
+ * 48 of the comments left over were this shape, and the parser could not see
+ * them at all: the token is `/**`, which is not a continuation marker. They
+ * become the ordinary three-line block — opener, body, closer — which is
+ * what the multi-line JSDoc in this repo already looks like.
+ */
+export function parseOneLineBlock(line) {
+  const m = /^(\s*)\/\*(\*?)\s+(.*?)\s*\*\/\s*$/.exec(line);
+  if (!m) return null;
+  const [, indent, star, text] = m;
+  if (text === "") return null;
+  return { indent, doc: star === "*", text };
 }
 
 /** Text that must not be reflowed, because its SHAPE carries meaning. */
@@ -90,6 +118,23 @@ export function reflow(text, limit = LIMIT) {
   let i = 0;
   let changed = 0;
   while (i < lines.length) {
+    // A `/** … */` that is over on one line becomes the ordinary three-line
+    // block. Handled before the run logic because its opener is `/**`, which
+    // is not a continuation marker and never starts a run.
+    const block = parseOneLineBlock(lines[i]);
+    if (block && lines[i].replace(/\r$/, "").length > limit) {
+      const prefix = `${block.indent} * `;
+      const width = limit - prefix.length;
+      const words = block.text.split(/\s+/);
+      if (width >= 24 && words.every((w) => w.length <= width)) {
+        out.push(`${block.indent}/*${block.doc ? "*" : ""}`);
+        for (const l of wrap(words, width)) out.push(`${prefix}${l}`);
+        out.push(`${block.indent} */`);
+        changed += 1;
+        i += 1;
+        continue;
+      }
+    }
     const head = parseComment(lines[i]);
     if (!head || head.text.trim() === "") {
       out.push(lines[i]);
@@ -98,17 +143,31 @@ export function reflow(text, limit = LIMIT) {
     }
     // Collect the run.
     const run = [];
+    let closer = null;
     let j = i;
     while (j < lines.length) {
       const c = parseComment(lines[j]);
       if (!c) break;
       if (c.indent !== head.indent || c.marker !== head.marker) break;
+      // A different gap is a different shape: an aligned table, or a code
+      // sample indented under the prose.
+      if (c.gap !== head.gap) break;
       if (c.text.trim() === "") break;
       if (isStructural(c.text)) break;
-      run.push(c.text.trim());
+      // A line ending in `*/` closes the block. Leaving the closer in the
+      // text pushed it onto a line of its own as ` *  */`, which is valid
+      // and reads like a mistake; it is re-emitted as a proper closer below.
+      const closes = /\s*\*\/\s*$/.test(c.text);
+      run.push(c.text.replace(/\s*\*\/\s*$/, "").trim());
       j += 1;
+      if (closes) {
+        // The `*` of the closer lines up with the `*` of the continuations,
+        // which is where `head.indent` already ends.
+        closer = `${head.indent}*/`;
+        break;
+      }
     }
-    const prefix = `${head.indent}${head.marker} `;
+    const prefix = `${head.indent}${head.marker}${head.gap}`;
     const width = limit - prefix.length;
     const tooWide = lines
       .slice(i, j)
@@ -117,6 +176,7 @@ export function reflow(text, limit = LIMIT) {
     // prefix leaves room worth wrapping into.
     const wrappable =
       run.length > 0 &&
+      run.some((t) => t !== "") &&
       tooWide &&
       width >= 24 &&
       run.every((t) => t.split(/\s+/).every((w) => w.length <= width));
@@ -128,6 +188,7 @@ export function reflow(text, limit = LIMIT) {
     for (const line of wrap(run.join(" ").split(/\s+/), width)) {
       out.push(`${prefix}${line}`);
     }
+    if (closer !== null) out.push(closer);
     changed += 1;
     i = j;
   }

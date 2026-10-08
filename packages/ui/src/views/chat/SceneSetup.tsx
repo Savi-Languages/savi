@@ -24,7 +24,9 @@ interface Props {
   busy: boolean;
   /** Why the last attempt to start a scene failed. */
   fault: SaviError | null;
-  /** A plain message with no fault behind it — the word pool failing to load. */
+  /**
+   * A plain message with no fault behind it — the word pool failing to load.
+   */
   /** The word pool failing to load — the scene cannot start without it. */
   poolFault: SaviError | null;
   onStart(request: string | null): void;
