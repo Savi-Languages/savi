@@ -75,7 +75,10 @@ class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div \
 class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span \
 class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and \
 spacing.</p></div></div>
-<div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
+<div class="section"><div class="section-title">読み方</div><div \
+class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ru\
+by>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt\
+></ruby>させたんだぞ</div></div>
 <div class="section"><div class="section-title">Meaning</div><p>A noticeable \
 or considerable change, often used in formal descriptions.</p></div>
 <div class="section"><div class="section-title">Examples</div><div \

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isPlainText,
   rejoin,
   templateState,
   wrapLine,
@@ -81,8 +82,14 @@ test("leaves a line that already fits", () => {
   assert.equal(wrapLine("short enough", 80, true), null);
 });
 
-test("leaves a line with nothing to cut at", () => {
-  assert.equal(wrapLine("x".repeat(200), 80, true), null);
+test("hard-breaks a line with nothing to cut at, rather than give up", () => {
+  // It used to return null here. A hard break is exact inside a template
+  // literal, so refusing was leaving a long line for no reason.
+  const body = "x".repeat(200);
+  const out = wrapLine(body, 80, true);
+  assert.ok(out);
+  for (const l of out) assert.ok(l.length <= 80);
+  assert.equal(rejoin(out), body);
 });
 
 test("only touches lines that START inside a literal", () => {
@@ -151,4 +158,43 @@ test("refuses a nested-template line rather than split an expression", () => {
   if (out) assert.equal(rejoin(out), line);
   for (const l of out ?? [])
     assert.ok(!/`\\$/.test(l) || l.indexOf("`") === l.lastIndexOf("`"));
+});
+
+test("hard-breaks a line with no space, still exactly", () => {
+  // Markup and CJK: `<div class="furigana"><ruby>弁護士<rt>べんごし</rt>…`
+  // has no space to cut at for 246 characters. A hard break is exact anyway,
+  // because the continuation starts at column 0 and adds nothing.
+  const body =
+    '<div class="section"><div class="section-title">読み方</div>' +
+    '<div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の' +
+    "<ruby>信用<rt>しんよう</rt></ruby>と</div></div>";
+  assert.ok(body.length > 80);
+  const out = wrapLine(body, 80, true);
+  assert.ok(out, "should wrap");
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(rejoin(out), body);
+});
+
+test("never splits a backslash escape in half", () => {
+  // The hard break cut `\n` into `\` and `n`, which both changes the string
+  // and stops the file compiling.
+  const body = `start${"\\n".repeat(60)}end`;
+  const out = wrapLine(body, 80, true);
+  if (out) {
+    for (const l of out.slice(0, -1)) {
+      // A piece may end with `\` only as the continuation marker itself.
+      assert.doesNotMatch(l, /[^\\]\\\\$/, `escape split: ${l}`);
+    }
+    assert.equal(rejoin(out), body);
+  }
+});
+
+test("refuses a line sitting inside a multi-line interpolation", () => {
+  // character.ts has one, and the break landed on the `}` that closed it —
+  // an expression position, where a backslash before a newline is a syntax
+  // error rather than a continuation.
+  assert.equal(isPlainText('        }${rest.length > 0 ? `x` : ""}'), false);
+  assert.equal(isPlainText("plain text ${a} and more"), true);
+  const line = `        }\${x ? "y" : ""}${"z".repeat(90)}`;
+  assert.equal(wrapLine(line, 80, true), null);
 });

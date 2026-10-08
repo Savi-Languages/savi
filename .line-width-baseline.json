@@ -1,9 +1,8 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 15,
+  "total": 14,
   "files": {
-    "apps/web/qa/review.tsx": 1,
     "packages/ui/src/lib/chat/prompt/character.ts": 1,
     "packages/ui/src/lib/chat/prompt/orchestrator.ts": 2,
     "packages/ui/src/lib/chat/prompt/planner.ts": 1,

@@ -95,6 +95,40 @@ export function templateState(line, open = false) {
   return { open: inTemplate, holes, openedAt };
 }
 
+/** Does a cut after `i` fall inside a backslash escape? */
+export function splitsEscape(text, i) {
+  if (text[i] === "\\") return true;
+  let n = 0;
+  for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) n += 1;
+  return n % 2 === 1;
+}
+
+/**
+ * Is this line plainly template TEXT, safe to break anywhere?
+ *
+ * It must not be inside a multi-line interpolation, which `templateState`
+ * cannot see: it tracks `${…}` within one line only. A line whose own braces
+ * balance, and which does not open with a closer, is text.
+ */
+export function isPlainText(line) {
+  if (/^\s*[}\])]/.test(line)) return false;
+  let depth = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (line[i] === "$" && line[i + 1] === "{") {
+      depth += 1;
+      i += 1;
+    } else if (line[i] === "}") {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
 /** Split a line that lies inside a template literal, with continuations. */
 export function wrapLine(line, limit = LIMIT, entering = true) {
   const width = line.replace(/\r$/, "").length;
@@ -112,7 +146,32 @@ export function wrapLine(line, limit = LIMIT, entering = true) {
     while (cut > 0 && !safe(line.length - rest.length + cut)) {
       cut = rest.lastIndexOf(" ", cut - 1);
     }
-    if (cut <= 0) return null;
+    if (cut <= 0) {
+      // No space to cut at — markup and CJK, mostly. A hard break is still
+      // EXACT here, because the continuation begins at column 0 and so
+      // contributes nothing. But only on a line that is plainly TEXT:
+      //
+      //  - It must not sit inside a multi-line `${…}`. character.ts has one,
+      //    and the break landed on the `}` that closed it — an expression
+      //    position, where a backslash before a newline is a syntax error
+      //    rather than a continuation. `templateState` only tracks
+      //    interpolations within a line, so the honest test is that this
+      //    line's own braces balance and it does not open with a closer.
+      //  - It must not cut an ESCAPE in half. The same break split a `\n`
+      //    into a backslash and an `n`, which changes the string too.
+      if (!isPlainText(line)) return null;
+      cut = budget - 1;
+      while (
+        cut > 0 &&
+        (!safe(line.length - rest.length + cut) || splitsEscape(rest, cut))
+      ) {
+        cut -= 1;
+      }
+      if (cut <= 0) return null;
+      out.push(`${rest.slice(0, cut + 1)}\\`);
+      rest = rest.slice(cut + 1);
+      continue;
+    }
     out.push(`${rest.slice(0, cut + 1)}\\`);
     rest = rest.slice(cut + 1);
     budget = limit - 1;
