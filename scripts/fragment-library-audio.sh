@@ -70,12 +70,14 @@ same_audio() {
   python3 -c '
 import subprocess, sys
 def pcm(p):
-    return subprocess.run(["ffmpeg","-nostdin","-v","error","-i",p,"-f","s16le","-"],
+    return subprocess.run(["ffmpeg","-nostdin","-v","error","-i",p,
+                            "-f","s16le","-"],
                           capture_output=True, stdin=subprocess.DEVNULL).stdout
 a, b = pcm(sys.argv[1]), pcm(sys.argv[2])
 if not a or not b: sys.exit(1)
 gap = len(b) - len(a)
-if gap < 0 or gap > 4096: sys.exit(1)          # never shorter; at most one frame
+# never shorter; at most one frame
+if gap < 0 or gap > 4096: sys.exit(1)
 if a == b: sys.exit(0)
 # Binary-search the first divergence, then require a pure silent insertion.
 lo, hi = 0, min(len(a), len(b))
@@ -101,10 +103,12 @@ for f in "${files[@]}"; do
   tmp="${f%.m4a}.frag-tmp.m4a"
   if ! ffmpeg -hide_banner -nostdin -loglevel error -y -i "$f" -c copy \
         -movflags +cmaf -frag_duration 2000000 "$tmp" </dev/null; then
-    echo "  FAILED to convert, original untouched" >&2; rm -f "$tmp"; failed=$((failed + 1)); continue
+    echo "  FAILED to convert, original untouched" >&2
+    rm -f "$tmp"; failed=$((failed + 1)); continue
   fi
   if ! same_audio "$f" "$tmp"; then
-    echo "  FAILED verification, original untouched" >&2; rm -f "$tmp"; failed=$((failed + 1)); continue
+    echo "  FAILED verification, original untouched" >&2
+    rm -f "$tmp"; failed=$((failed + 1)); continue
   fi
   mv "$tmp" "$f"
   converted=$((converted + 1))
