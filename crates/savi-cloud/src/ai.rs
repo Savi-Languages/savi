@@ -676,7 +676,7 @@ fn snippet(who: &str, resp: &serde_json::Value) -> String {
     format!("{who}: no usable text in response: {s}")
 }
 
-// ── State ─────────────────────────────────────────────────────────────────────
+// ── State ────────────────────────────────────────────────────────────────────
 
 /// One user's OWN provider credentials, assembled from the `api_keys` table.
 ///
@@ -1485,7 +1485,7 @@ fn deepl_source(lang: &str) -> String {
         .to_ascii_uppercase()
 }
 
-// ── Handlers ──────────────────────────────────────────────────────────────────
+// ── Handlers ─────────────────────────────────────────────────────────────────
 
 /// The `Option<AiState>` gate: 501 when the deployment configured no keys.
 fn configured(state: &AppState) -> Result<Arc<AiState>, ApiError> {
@@ -1790,7 +1790,7 @@ pub fn translate_in_context(
     .map(|r| r.text)
 }
 
-// ── Test double ───────────────────────────────────────────────────────────────
+// ── Test double ──────────────────────────────────────────────────────────────
 
 /// In-memory fake transport for tests: scripted per provider-name / DeepL-key,
 /// recording call order so fallback + retry are assertable. Public (not
@@ -1972,8 +1972,7 @@ mod tests {
     }
 
     #[test]
-    fn learning_cards_use_the_strong_chain_without_repeating_failed_generic_models(
-    ) {
+    fn learning_cards_use_the_strong_chain_without_repeating_generic_models() {
         let fake = Arc::new(
             FakeLlm::new()
                 .with_chat("learning-card-anthropic", Ok("card details")),
@@ -2200,7 +2199,9 @@ mod tests {
                 "reason {reason:?} must not read as truncated"
             );
         }
-        let missing = serde_json::json!({ "choices": [{ "message": { "content": "done" } }] });
+        let missing = serde_json::json!({
+            "choices": [{ "message": { "content": "done" } }]
+        });
         assert!(
             !openai_truncated(&missing),
             "absent finish_reason must read as finished"
@@ -2341,29 +2342,48 @@ mod tests {
         // already saw. "every stored key is out of credit" says what to DO.
         // Real bodies, trimmed: these are what the providers actually send.
         assert_eq!(
-            failed(&[("anthropic", "claude-sonnet-5",
-                r#"http 400: {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API"}}"#)])
-                .cause_code(),
+            failed(&[(
+                "anthropic",
+                "claude-sonnet-5",
+                r#"http 400: {"error":{"type":"invalid_request_error",
+                  "message":"Your credit balance is too low to access
+                  the Anthropic API"}}"#
+            )])
+            .cause_code(),
             "ai_credit_exhausted"
         );
         assert_eq!(
-            failed(&[("openai", "gpt-4o-mini",
-                r#"http 429: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing"}}"#)])
-                .cause_code(),
+            failed(&[(
+                "openai",
+                "gpt-4o-mini",
+                r#"http 429: {"error":{"code":"insufficient_quota",
+                  "message":"You exceeded your current quota,
+                  please check your plan and billing"}}"#
+            )])
+            .cause_code(),
             "ai_credit_exhausted",
             "OpenAI sends billing exhaustion as a 429 — the body decides, not \
                  the status"
         );
         assert_eq!(
-            failed(&[("anthropic", "claude-sonnet-5",
-                r#"http 429: {"error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}"#)])
-                .cause_code(),
+            failed(&[(
+                "anthropic",
+                "claude-sonnet-5",
+                r#"http 429: {"error":{"type":"rate_limit_error",
+                  "message":"Number of requests has
+                  exceeded your rate limit"}}"#
+            )])
+            .cause_code(),
             "ai_rate_limited"
         );
         assert_eq!(
-            failed(&[("anthropic", "claude-sonnet-5",
-                r#"http 401: {"error":{"type":"authentication_error","message":"invalid x-api-key"}}"#)])
-                .cause_code(),
+            failed(&[(
+                "anthropic",
+                "claude-sonnet-5",
+                r#"http 401: {"error":{"type":"authentication_error",
+                  "message":"invalid x-api-key"}}"#
+            )])
+            .cause_code(),
             "ai_key_rejected"
         );
         assert_eq!(
@@ -2376,9 +2396,14 @@ mod tests {
             "ai_model_unavailable"
         );
         assert_eq!(
-            failed(&[("anthropic", "claude-sonnet-5",
-                r#"http 400: {"error":{"message":"prompt is too long: 250000 tokens > 200000 maximum context length"}}"#)])
-                .cause_code(),
+            failed(&[(
+                "anthropic",
+                "claude-sonnet-5",
+                r#"http 400: {"error":{"message":
+                  "prompt is too long: 250000 tokens >
+                  200000 maximum context length"}}"#
+            )])
+            .cause_code(),
             "ai_context_too_long"
         );
         assert_eq!(
@@ -2959,7 +2984,8 @@ mod research_tests {
     #[test]
     fn research_rejects_unexecuted_tool_calls() {
         for message in [
-            serde_json::json!({"content":"<|tool_call_start|>[google(query='show')]<|tool_call_end|>"}),
+            serde_json::json!({"content":"<|tool_call_start|>\
+                 [google(query='show')]<|tool_call_end|>"}),
             serde_json::json!({"content":"Searching now",
                  "tool_calls":[{"id":"call_1"}]}),
         ] {
@@ -2982,14 +3008,17 @@ mod research_tests {
         );
         assert_eq!(request["plugins"][0]["max_results"], 5);
         assert_eq!(request["plugins"][0]["engine"], "exa");
-        let result = parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"length","message":{"content":"See https://invented.test","annotations":[
+        let result = parse_research_response(&serde_json::json!({"choices":[{
+            "finish_reason":"length",
+            "message":{"content":"See https://invented.test","annotations":[
           {"type":"url_citation",
               "url_citation":{"url":"https://source.test","title":"Source"}},
           {"type":"url_citation",
               "url_citation":{"url":"https://source.test","title":"Duplicate"}},
           {"type":"url_citation",
               "url_citation":{"url":"javascript:alert(1)","title":"Unsafe"}}
-        ]}}]})).unwrap();
+        ]}}]}))
+        .unwrap();
         assert!(result.truncated);
         assert_eq!(
             result.sources,

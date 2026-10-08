@@ -3072,7 +3072,9 @@ async fn post_recap(
     Ok(Json(serde_json::json!({
         "recapPath": output.audio_path,
         "words": output.words,
-        "durationMs": output.actual_duration_ms.unwrap_or(output.planned_duration_ms),
+        "durationMs": output
+            .actual_duration_ms
+            .unwrap_or(output.planned_duration_ms),
     })))
 }
 
@@ -3486,7 +3488,9 @@ async fn post_capture_start(
                     // capture raises.
                     state.report_event(CaptureEvent {
                         code: "capture_armed".into(),
-                        properties: serde_json::json!({ "sourceApp": source_app }),
+                        properties: serde_json::json!({
+                            "sourceApp": source_app
+                        }),
                     });
                     audio_status_json("recording", None, source_app)
                 }
@@ -3496,7 +3500,9 @@ async fn post_capture_start(
                     // device names.
                     state.report_event(CaptureEvent {
                         code: "capture_audio_unavailable".into(),
-                        properties: serde_json::json!({ "reason": capture_error_code(&e.to_string()) }),
+                        properties: serde_json::json!({
+                            "reason": capture_error_code(&e.to_string())
+                        }),
                     });
                     audio_status_json("unavailable", Some(e.to_string()), None)
                 }
@@ -4619,80 +4625,126 @@ async fn post_review_card(
             return Err(ApiError::bad_request("Sign in to regenerate"));
         }
     }
-    let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
-        let saved_path = review_prompt::path(&state.config.library_dir,
-             &jwt,
-             &body.episode_id,
-             &body.term,
-             &body.line_text);
+    type Prepared = Result<serde_json::Value, String>;
+    let result = tokio::task::spawn_blocking(move || -> Prepared {
+        let saved_path = review_prompt::path(
+            &state.config.library_dir,
+            &jwt,
+            &body.episode_id,
+            &body.term,
+            &body.line_text,
+        );
         if body.instructions.is_none() && !body.default_prompt {
-            if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
+            let saved = saved_path.as_deref().and_then(review_prompt::load);
+            if let Some(saved) = saved {
+                return Ok(saved);
+            }
         }
         // An exact existing card keeps the learner's own explanations and
         // captured media.
         if !body.prompt_only && body.instructions.is_none() {
-        if let Some(
-            saved
-            ) = anki_client::saved_review_card(&state.config.anki_url,
-             &body.line_text,
-             &body.term,
-         &body.episode_id) {
-            return Ok(saved);
+            if let Some(saved) = anki_client::saved_review_card(
+                &state.config.anki_url,
+                &body.line_text,
+                &body.term,
+                &body.episode_id,
+            ) {
+                return Ok(saved);
+            }
         }
-        }
-        let source = library_sources::roots(&state.config.library_dir).into_iter().find_map(|root| {
+        let roots = library_sources::roots(&state.config.library_dir);
+        let source = roots.into_iter().find_map(|root| {
             let id = resolve_library_id(&root, &body.episode_id);
-            (valid_id(&id) && root.join(format!("{id}.sidecar.json")).is_file() && root.join(format!("{id}.m4a")).is_file()).then_some((root,id))
+            let has_sidecar = root.join(format!("{id}.sidecar.json")).is_file();
+            let has_audio = root.join(format!("{id}.m4a")).is_file();
+            (valid_id(&id) && has_sidecar && has_audio).then_some((root, id))
         });
-        let sidecar = source.as_ref().and_then(|(root,
-            id)|std::fs::read(root.join(format!("{id}.sidecar.json"))).ok())
-            .and_then(|raw|serde_json::from_slice::<Sidecar>(&raw).ok());
-        let matched = sidecar.as_ref().and_then(|s| s.lines.iter().position(|l| normalize_ws(&l.text) == normalize_ws(&body.line_text)));
+        let sidecar = source
+            .as_ref()
+            .and_then(|(root, id)| {
+                std::fs::read(root.join(format!("{id}.sidecar.json"))).ok()
+            })
+            .and_then(|raw| serde_json::from_slice::<Sidecar>(&raw).ok());
+        let wanted = normalize_ws(&body.line_text);
+        let matched = sidecar.as_ref().and_then(|s| {
+            s.lines.iter().position(|l| normalize_ws(&l.text) == wanted)
+        });
         let (prev, next) = match (sidecar.as_ref(), matched) {
             (Some(s), Some(i)) => (
-                s.lines[i.saturating_sub(6)..i].iter().map(|l|l.text.clone()).collect(),
-                s.lines[i+1..(i+7).min(s.lines.len())].iter().map(|l|l.text.clone()).collect()),
+                s.lines[i.saturating_sub(6)..i]
+                    .iter()
+                    .map(|l| l.text.clone())
+                    .collect(),
+                s.lines[i + 1..(i + 7).min(s.lines.len())]
+                    .iter()
+                    .map(|l| l.text.clone())
+                    .collect(),
+            ),
             _ => (body.context.clone(), Vec::new()),
         };
-        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.instructions.is_none() { &jwt } else { "" } };
+        let want_ai = body.enrich && body.instructions.is_none();
+        let cloud = enrichment::Cloud {
+            base_url: &state.config.cloud_url,
+            jwt: if want_ai { &jwt } else { "" },
+        };
         let analyzer = state.analyzer("ja").ok();
-        let audio_path = source.as_ref().map(|(root,
-            id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
-        let args = MineArgs { anki_url: &state.config.anki_url,
-             library_dir: &state.config.library_dir,
+        let audio_path = source
+            .as_ref()
+            .map(|(root, id)| root.join(format!("{id}.m4a")))
+            .unwrap_or_default();
+        let args = MineArgs {
+            anki_url: &state.config.anki_url,
+            library_dir: &state.config.library_dir,
             cloud: &cloud,
-                 audio_path: &audio_path,
-                 episode_id: &body.episode_id,
-                 sidecar: sidecar.as_ref(),
+            audio_path: &audio_path,
+            episode_id: &body.episode_id,
+            sidecar: sidecar.as_ref(),
             analyzer: analyzer.as_deref(),
-                 line_text: &body.line_text,
-                 surface: Some(&body.term),
-            term: &body.term, reading: None, image_base64: None, deck: "savi" };
+            line_text: &body.line_text,
+            surface: Some(&body.term),
+            term: &body.term,
+            reading: None,
+            image_base64: None,
+            deck: "savi",
+        };
         let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
         let prompt_status = if let Some(instructions) = &body.instructions {
-            prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt,
-                 instructions);
+            prepared.ai_prompt =
+                review_prompt::compose(&prepared.ai_prompt, instructions);
             if body.enrich {
                 let cloud = enrichment::Cloud {
-                     base_url: &state.config.cloud_url,
-                     jwt: &jwt
-                 };
-                prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, &prepared.ai_prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
+                    base_url: &state.config.cloud_url,
+                    jwt: &jwt,
+                };
+                let fresh = enrichment::regenerate(&cloud, &prepared.ai_prompt)
+                    .ok_or(
+                        "AI could not generate valid details. Your previous \
+                         explanation is unchanged.",
+                    )?;
+                prepared.ai_enrichment = Some(fresh);
                 "sent"
-            } else { "prepared" }
-        } else { "prepared" };
-        let reading = prepared.entries.first().and_then(|e|e.readings.first()).map(String::as_str);
+            } else {
+                "prepared"
+            }
+        } else {
+            "prepared"
+        };
+        let reading = prepared
+            .entries
+            .first()
+            .and_then(|e| e.readings.first())
+            .map(String::as_str);
         let card = crate::card::build_card(&crate::card::CardInput {
             term: &body.term,
-                 surface: Some(&body.term),
-                 reading,
-                 sentence: &body.line_text,
+            surface: Some(&body.term),
+            reading,
+            sentence: &body.line_text,
             entries: &prepared.entries,
-                 kanji: &prepared.kanji,
-                 furigana: &prepared.furigana,
+            kanji: &prepared.kanji,
+            furigana: &prepared.furigana,
             enrichment: prepared.ai_enrichment.as_ref(),
-                 image_filename: None,
-                 audio_filename: None,
+            image_filename: None,
+            audio_filename: None,
         });
         let result = serde_json::json!({"html":card.back,
              "source":"savi",
@@ -4702,13 +4754,18 @@ async fn post_review_card(
                  "promptStatus":prompt_status,
              "instructions":body.instructions.as_deref().unwrap_or("")});
         if body.instructions.is_some() && body.enrich {
-            let path = saved_path.ok_or("Could not identify the signed-in owner")?;
-            review_prompt::save(&path, &result).map_err(|_|"Could not save \
-                 regenerated details")?;
+            let path =
+                saved_path.ok_or("Could not identify the signed-in owner")?;
+            review_prompt::save(&path, &result).map_err(|_| {
+                "Could not save \
+                 regenerated details"
+            })?;
         }
         Ok(result)
-    }).await.map_err(|e|ApiError::internal(format!("Review card: {e}")))?
-      .map_err(ApiError::internal)?;
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Review card: {e}")))?
+    .map_err(ApiError::internal)?;
     Ok(Json(result))
 }
 
