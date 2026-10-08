@@ -323,7 +323,10 @@ mod tests {
         let store = store_with("k");
         assert_eq!(
             store.url("chat/user-1/scene-9.json"),
-            "https://proj.supabase.co/storage/v1/object/savi/chat/user-1/scene-9.json"
+            concat!(
+                "https://proj.supabase.co/storage/v1/object/savi",
+                "/chat/user-1/scene-9.json"
+            )
         );
     }
 }

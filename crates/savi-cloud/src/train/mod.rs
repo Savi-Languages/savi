@@ -320,7 +320,8 @@ pub fn run(
 
     if report.examples < 30 {
         report.halted = Some(format!(
-            "only {} usable examples after exclusions — too few to fit anything",
+            "only {} usable examples after exclusions — too few to fit \
+             anything",
             report.examples
         ));
         return report;
@@ -393,7 +394,8 @@ impl TrainingReport {
         );
         let _ = writeln!(
             s,
-            "  excluded              {} no prior state, {} same-session repeats",
+            "  excluded              {} no prior state, {} same-session \
+             repeats",
             self.exclusions.no_prior_state, self.exclusions.same_session_repeat
         );
         let _ = writeln!(

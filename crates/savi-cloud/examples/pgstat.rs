@@ -34,7 +34,8 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     for q in [
-        "SELECT lang, count(*)::bigint AS n FROM token_encounters GROUP BY lang",
+        "SELECT lang, count(*)::bigint AS n FROM token_encounters \
+         GROUP BY lang",
         "SELECT count(DISTINCT user_id)::bigint AS n FROM token_encounters",
         "SELECT count(*)::bigint AS n FROM learning_actions",
     ] {
@@ -44,7 +45,9 @@ async fn main() -> anyhow::Result<()> {
                     let lang: Option<String> = r.try_get("lang").ok();
                     println!("{q} -> lang={lang:?} n={}", r.get::<i64, _>("n"));
                 }
-                if rows.is_empty() { println!("{q} -> (no rows)"); }
+                if rows.is_empty() {
+                    println!("{q} -> (no rows)");
+                }
             }
             Err(e) => println!("{q} -> err {e}"),
         }

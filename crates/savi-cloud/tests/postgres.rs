@@ -1001,30 +1001,41 @@ async fn deliberate_ambient_filter_on_real_postgres() {
             &user,
             EventBatch {
                 sessions: vec![
-                    session("hit",
-                         Ambient,
-                         "ambient:com.rosettastone.Learn",
-                         T0),
+                    session(
+                        "hit",
+                        Ambient,
+                        "ambient:com.rosettastone.Learn",
+                        T0,
+                    ),
                     session(
                         "wrapped",
                         Ambient,
-                        "ambient:maccatalyst.com.rosettastone.totale.companionhd",
+                        concat!(
+                            "ambient:maccatalyst.com.",
+                            "rosettastone.totale.companionhd"
+                        ),
                         T0 + 60_000,
                     ),
-                    session("cased",
-                         Ambient,
-                         "ambient:com.Rosettastone.Other",
-                         T0 + 120_000),
-                    session("noise",
-                         Ambient,
-                         "ambient:com.spotify.client",
-                         T0 + 180_000),
+                    session(
+                        "cased",
+                        Ambient,
+                        "ambient:com.Rosettastone.Other",
+                        T0 + 120_000,
+                    ),
+                    session(
+                        "noise",
+                        Ambient,
+                        "ambient:com.spotify.client",
+                        T0 + 180_000,
+                    ),
                     session("watch", Watch, "watch:ep1", T0 + 240_000),
                     // In the log but outside the asked window.
-                    session("late",
-                         Ambient,
-                         "ambient:com.rosettastone.Learn",
-                         T0 + 7_200_000),
+                    session(
+                        "late",
+                        Ambient,
+                        "ambient:com.rosettastone.Learn",
+                        T0 + 7_200_000,
+                    ),
                 ],
                 ..Default::default()
             },

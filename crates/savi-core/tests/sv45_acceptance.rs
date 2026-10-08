@@ -296,7 +296,8 @@ fn a_word_you_got_right_is_reviewed_again() {
     let known_expl = known.iter().filter(|t| t.exploration).count();
     let expl_total = o.timings.iter().filter(|t| t.exploration).count();
     println!(
-        "  cards shown at R >= 0.9 (already known): {}/{} = {:.1}% of all slots",
+        "  cards shown at R >= 0.9 (already known): {}/{} = {:.1}% of all \
+         slots",
         known.len(),
         total,
         100.0 * known.len() as f64 / total as f64

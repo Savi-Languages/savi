@@ -165,8 +165,14 @@ async fn main() -> anyhow::Result<()> {
                         "baseRate": report.base_rate.log_loss,
                         "anchored": report.anchored.log_loss,
                         "fitted": report.fitted.log_loss,
-                        "cvAnchored": report.cv.as_ref().map(|c| c.anchored.log_loss),
-                        "cvFitted": report.cv.as_ref().map(|c| c.fitted.log_loss),
+                        "cvAnchored": report
+                            .cv
+                            .as_ref()
+                            .map(|c| c.anchored.log_loss),
+                        "cvFitted": report
+                            .cv
+                            .as_ref()
+                            .map(|c| c.fitted.log_loss),
                         "cvImprovementSe": report.cv.as_ref().map(|c| c.z),
                     },
                 },

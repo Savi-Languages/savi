@@ -621,9 +621,11 @@ mod tests {
         assert_eq!(
             build_reel_filter(&segments),
             "[0:a]atrim=start=0.750:end=2.250,asetpts=PTS-STARTPTS,\
-             aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[s0];\
+             aformat=sample_fmts=fltp:sample_rates=44100:\
+             channel_layouts=stereo[s0];\
              anullsrc=r=44100:cl=stereo,atrim=end=0.400,asetpts=PTS-STARTPTS,\
-             aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[s1];\
+             aformat=sample_fmts=fltp:sample_rates=44100:\
+             channel_layouts=stereo[s1];\
              [s0][s1]concat=n=2:v=0:a=1[out]"
         );
     }

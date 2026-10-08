@@ -321,7 +321,8 @@ fn page(status: StatusCode, title: &str, detail: &str) -> Response {
         "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
          content=\"width=device-width\">\
          <title>Savi — {title}</title>\
-         <body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:80vh;margin:0\">\
+         <body style=\"font-family:system-ui,sans-serif;display:grid;\
+         place-items:center;min-height:80vh;margin:0\">\
          <div style=\"text-align:center;max-width:26rem;padding:1rem\">\
          <h1 style=\"font-size:1.25rem\">{title}</h1><p \
           style=\"color:#555\">{detail}</p></div>"

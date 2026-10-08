@@ -338,8 +338,11 @@ mod tests {
         );
         for common in ["言う", "思う", "見る", "する", "食べる", "行く"]
         {
-            assert!(v.rate(common) > v.rate("畜産"),
-                "Japanese frequency should prefer common {common} over rare 畜産");
+            assert!(
+                v.rate(common) > v.rate("畜産"),
+                "Japanese frequency should prefer common {common} over \
+                 rare 畜産"
+            );
         }
     }
 

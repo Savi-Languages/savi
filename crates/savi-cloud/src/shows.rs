@@ -224,7 +224,10 @@ impl MediaMetaProvider for UreqMediaMeta {
         token: &str,
         tmdb_id: i64,
     ) -> Result<ShowDetail, MetaError> {
-        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"))?;
+        let url = format!(
+            "{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"
+        );
+        let body = tmdb_get(token, &url)?;
         parse_detail(&body).ok_or(MetaError::NotFound)
     }
 

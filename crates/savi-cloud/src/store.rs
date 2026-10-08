@@ -449,6 +449,11 @@ pub struct SubtitleUploadRow {
 
 /// One row of `show_simulations` — a persisted show-selector result (SV-30).
 /// Derived, deletable, replaced on re-run; never an event stream.
+/// A stored simulation as it is read back: the row, its target lemmas,
+/// and the per-word gains. Named so the signatures that return it fit.
+pub type SavedSimulation =
+    Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowSimulationRow {
     pub id: String,
@@ -992,7 +997,7 @@ pub trait Store: Send + Sync {
         &self,
         user_id: &str,
         id: &str,
-    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>>;
+    ) -> anyhow::Result<SavedSimulation>;
 
     /// True when a row was deleted (children cascade with it).
     async fn simulation_delete(
@@ -2131,8 +2136,7 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
         id: &str,
-    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>>
-    {
+    ) -> anyhow::Result<SavedSimulation> {
         let inner = self.inner.lock().unwrap();
         Ok(inner
             .simulations
@@ -4660,7 +4664,8 @@ mod pg {
                    poster_path = EXCLUDED.poster_path, backdrop_path = \
                     EXCLUDED.backdrop_path,
                    tmdb_id = EXCLUDED.tmdb_id, tmdb_kind = EXCLUDED.tmdb_kind,
-                   miss = EXCLUDED.miss, fetched_at_ms = EXCLUDED.fetched_at_ms",
+                   miss = EXCLUDED.miss,
+                   fetched_at_ms = EXCLUDED.fetched_at_ms",
             )
             .bind(&row.show_key)
             .bind(&row.title)
@@ -5760,22 +5765,31 @@ mod tests {
         };
         let batch = EventBatch {
             sessions: vec![
-                mk("hit",
-                     ActivityKind::Ambient,
-                     Some("ambient:com.rosettastone.Learn")),
+                mk(
+                    "hit",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.rosettastone.Learn"),
+                ),
                 // The Catalyst wrapper must not hide a named app.
                 mk(
                     "wrapped",
                     ActivityKind::Ambient,
-                    Some("ambient:maccatalyst.com.rosettastone.totale.companionhd"),
+                    Some(concat!(
+                        "ambient:maccatalyst.com.",
+                        "rosettastone.totale.companionhd"
+                    )),
                 ),
                 // A prefix match is case-insensitive on the bundle.
-                mk("cased",
-                     ActivityKind::Ambient,
-                     Some("ambient:com.Rosettastone.Other")),
-                mk("other-app",
-                     ActivityKind::Ambient,
-                     Some("ambient:com.spotify.client")),
+                mk(
+                    "cased",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.Rosettastone.Other"),
+                ),
+                mk(
+                    "other-app",
+                    ActivityKind::Ambient,
+                    Some("ambient:com.spotify.client"),
+                ),
                 // Not an `ambient:` source — bridging strips that prefix, so a
                 // row without it can never be used.
                 mk("not-ambient-src", ActivityKind::Watch, Some("watch:ep1")),

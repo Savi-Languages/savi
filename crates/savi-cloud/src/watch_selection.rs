@@ -123,7 +123,8 @@ pub(crate) fn evidence_version(
     }
     let digest = hasher.finalize();
     format!(
-        "{folded_through_seq}:{folded_rows}:baseline-v4:{baseline}:learner:{digest:x}"
+        "{folded_through_seq}:{folded_rows}:baseline-v4:{baseline}\
+         :learner:{digest:x}"
     )
 }
 
@@ -636,7 +637,8 @@ pub async fn assess(
                 "dismissed":v.dismissed,
                 "feedback":v.feedback,
                 "learningKind":v.learning_kind,
-                "scheduleReviews":v.schedule.map(|schedule| schedule.reviews).unwrap_or(0),
+                "scheduleReviews":
+                    v.schedule.map(|s| s.reviews).unwrap_or(0),
                 "stabilityDays":v.schedule.map(|schedule| schedule.stability),
                 "dueAtMs":v.due_at_ms,
             })

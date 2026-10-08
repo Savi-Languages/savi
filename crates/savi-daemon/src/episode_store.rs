@@ -1472,7 +1472,10 @@ mod tests {
         // Take 2 (media-true): silence 0..3s, tone at 3..6s (covers 3..6s).
         // Together they should yield dialogue at lines in 0..3 and 3..6.
         let take1 = tone(tmp.path(), "t1.m4a", 440, 3); // 0..3s of audio
-                                                        // Build a 0..6 file with tone only in 3..6 for take 2 by delaying.
+                                                        // Build a 0..6 file
+                                                        // with tone only in
+                                                        // 3..6 for take 2 by
+                                                        // delaying.
         let take2 = {
             let raw = tone(tmp.path(), "t2raw.m4a", 660, 3);
             let out = tmp.path().join("t2.m4a");

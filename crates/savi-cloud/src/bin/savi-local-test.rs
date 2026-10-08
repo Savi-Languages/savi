@@ -160,7 +160,10 @@ mod tests {
         for value in [
             "postgres://savi:secret@production.example:5432/savi_feature_test",
             "postgres://savi:secret@127.0.0.1:55431/postgres",
-            "postgres://savi:secret@127.0.0.1:55431/savi_feature_test?host=production.example",
+            concat!(
+                "postgres://savi:secret@127.0.0.1:55431/savi_feature_test",
+                "?host=production.example"
+            ),
             "https://127.0.0.1:55431/savi_feature_test",
             "postgres://savi:secret@localhost:55431/savi_feature_test",
         ] {

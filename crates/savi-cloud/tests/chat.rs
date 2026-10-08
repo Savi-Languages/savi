@@ -242,7 +242,8 @@ async fn scenes_list_newest_first_and_filter_by_language() {
 async fn an_oversized_transcript_is_413() {
     let (app, objects) = app();
     let mut big = scene("s1");
-    big["transcript"] = json!({ "blob": "x".repeat(savi_cloud::chat::MAX_TRANSCRIPT_BYTES + 100) });
+    let blob = "x".repeat(savi_cloud::chat::MAX_TRANSCRIPT_BYTES + 100);
+    big["transcript"] = json!({ "blob": blob });
     let (status, _) =
         send(&app, req("POST", "/v2/chat/sessions", "leon", Some(big))).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);

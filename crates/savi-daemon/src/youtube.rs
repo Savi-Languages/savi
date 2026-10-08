@@ -787,9 +787,10 @@ mod tests {
 
     #[test]
     fn reads_v_param_regardless_of_position_and_ignores_playlist() {
-        let id = extract_video_id(
-            "https://www.youtube.com/watch?list=PLabc&v=dQw4w9WgXcQ&index=3&t=42s",
-        )
+        let id = extract_video_id(concat!(
+            "https://www.youtube.com/watch",
+            "?list=PLabc&v=dQw4w9WgXcQ&index=3&t=42s"
+        ))
         .unwrap();
         assert_eq!(id, "dQw4w9WgXcQ", "`v` must be found after other params");
     }
