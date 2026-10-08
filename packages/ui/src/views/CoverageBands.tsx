@@ -23,6 +23,8 @@ import FaultNotice from "./FaultNotice";
 
 /** Gain periods, newest-first. `days: 1` means "since local midnight", not
  *  "the last 24 hours" — see `windows` below. */
+const NUM = "tabular-nums text-text";
+
 const GAIN_PERIODS = [1, 7, 30, 90] as const;
 
 export default function CoverageBands() {
@@ -123,6 +125,9 @@ export default function CoverageBands() {
     { known: 0, total: 0 },
   );
 
+  const offListTotal =
+    data.offList.known + data.offList.wordBox + data.offList.new;
+
   return (
     <section className="flex flex-col gap-4">
       {data.summary && <Summary summary={data.summary} windows={windows} />}
@@ -168,9 +173,8 @@ export default function CoverageBands() {
               "thousand."
             }
           >
-            <span className={"tabular-nums text-text"}>{totals.known}</span> of{" "}
-            <span className="tabular-nums text-text">{totals.total}</span> known
-            in these bands
+            <span className={NUM}>{totals.known}</span> of{" "}
+            <span className={NUM}>{totals.total}</span> known in these bands
           </span>
         )}
       </header>
@@ -181,14 +185,10 @@ export default function CoverageBands() {
 
       {data.supersenses.length > 0 && <Domains domains={data.supersenses} />}
 
-      {data.offList.known + data.offList.wordBox + data.offList.new > 0 && (
+      {offListTotal > 0 && (
         <p className="text-xs text-muted">
-          Plus {data.offList.known + data.offList.wordBox + data.offList.new}{" "}
-          tracked word
-          {data.offList.known + data.offList.wordBox + data.offList.new === 1
-            ? ""
-            : "s"}{" "}
-          outside this ranked list.
+          Plus {offListTotal} tracked word
+          {offListTotal === 1 ? "" : "s"} outside this ranked list.
         </p>
       )}
     </section>

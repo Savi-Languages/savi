@@ -1,6 +1,16 @@
 import type { ApiClient } from "./api";
 import type { SettingsResponse } from "./types";
 
+/** `Show / S1:E2 Title`, in the shapes the extension actually sends:
+ *  a slash, a colon or a space before the season, and an optional
+ *  colon between season and episode. */
+const SEASON_EPISODE = new RegExp(
+  "^(.*?)\\s*(?:\\/|:\\s*|\\s)" +
+    "S\\s*(\\d{1,2})\\s*:?\\s*E\\s*(\\d{1,3})" +
+    "(?:\\b|\\s)(.*)$",
+  "i",
+);
+
 export interface MediaIdentity {
   mediaType: "tv" | "movie";
   tmdbId: number;
@@ -24,10 +34,7 @@ const normalized = (s: string) =>
  */
 export function parseMediaTitle(raw: string): ParsedMediaTitle {
   const title = raw.normalize("NFKC").trim();
-  const compact =
-    /^(.*?)\s*(?:\/|:\s*|\s)S\s*(\d{1,2})\s*:?\s*E\s*(\d{1,3})(?:\b|\s)(.*)$/i.exec(
-      title,
-    );
+  const compact = SEASON_EPISODE.exec(title);
   if (compact?.[1])
     return {
       title: compact[1].trim(),

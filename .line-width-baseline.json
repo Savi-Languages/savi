@@ -1,18 +1,12 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 14,
+  "total": 6,
   "files": {
     "packages/ui/src/lib/chat/prompt/character.ts": 1,
     "packages/ui/src/lib/chat/prompt/orchestrator.ts": 2,
     "packages/ui/src/lib/chat/prompt/planner.ts": 1,
-    "packages/ui/src/lib/mediaIdentity.ts": 1,
-    "packages/ui/src/views/AddSimulationFlow.tsx": 2,
-    "packages/ui/src/views/CoverageBands.tsx": 2,
-    "packages/ui/src/views/Icon.test.tsx": 1,
-    "packages/ui/src/views/MediaPage.tsx": 1,
-    "packages/ui/src/views/SimulationRow.tsx": 1,
-    "packages/ui/src/views/WatchingReview.tsx": 1,
-    "packages/ui/src/views/chat/SceneSetup.tsx": 1
+    "packages/ui/src/views/AddSimulationFlow.tsx": 1,
+    "packages/ui/src/views/SimulationRow.tsx": 1
   }
 }

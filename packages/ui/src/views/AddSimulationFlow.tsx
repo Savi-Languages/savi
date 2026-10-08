@@ -630,6 +630,7 @@ function SetupStep(props: {
   const isTv = mediaType === "tv";
   const missingRuntimes =
     setup?.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
+  const one = missingRuntimes === 1;
   const metaParts: ReactNode[] = [];
   if (setup !== null) {
     if (isTv) {
@@ -715,9 +716,8 @@ function SetupStep(props: {
             <label className="flex items-center gap-1.5 text-sm text-muted">
               {isTv ? (
                 <>
-                  {missingRuntimes} episode{missingRuntimes === 1 ? "" : "s"}{" "}
-                  {missingRuntimes === 1 ? "has" : "have"} no listed runtime —
-                  assume
+                  {missingRuntimes} episode{one ? "" : "s"}{" "}
+                  {one ? "has" : "have"} no listed runtime — assume
                 </>
               ) : (
                 "TMDB lists no runtime for this film — assume"

@@ -590,7 +590,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <section aria-label="Episodes" className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted">
-                {groupedItems.reduce((n, show) => n + show.episodes.length, 0)}{" "}
+                {groupedItems.reduce((n, s) => n + s.episodes.length, 0)}{" "}
                 episodes · {filteredItems.length} items ready
               </p>
               <button

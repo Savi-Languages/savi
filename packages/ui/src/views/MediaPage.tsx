@@ -424,9 +424,8 @@ export function SimulationExplainer({
       </p>
       <p>
         Subtitles come from OpenSubtitles, so a {unit} needs an API key in
-        Settings;{" "}
-        {isMovie ? "a film it does not carry" : "episodes it does not carry"}{" "}
-        can be uploaded by hand.
+        Settings; {isMovie ? "a film" : "episodes"} it does not carry can be
+        uploaded by hand.
       </p>
     </section>
   );

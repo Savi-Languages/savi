@@ -371,7 +371,7 @@ function Expanded({
             {Math.round(detail.viewMinutesPerDay)} min/day,{" "}
             {Math.round(detail.reviewsPerDay)} reviews/day,{" "}
             {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays}{" "}
-            days
+            days days
           </dd>
         </div>
         <div>

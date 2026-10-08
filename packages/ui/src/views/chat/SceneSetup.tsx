@@ -179,7 +179,8 @@ export default function SceneSetup({
                     }
                   >
                     {session.coveredLemmas.length}{" "}
-                    {session.coveredLemmas.length === 1 ? "word" : "words"} ·{" "}
+                    {session.coveredLemmas.length === 1 ? "word" : "words"}
+                    {" · "}
                     {session.outcome ?? "unfinished"}
                   </span>
                 </button>

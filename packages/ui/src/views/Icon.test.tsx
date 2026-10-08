@@ -33,8 +33,14 @@ it("sizes and classes from props", () => {
 // icon on one is a coloured blob on another. Icons are inline SVG (`Icon`),
 // so no UI source may carry one in rendered text. Arrows and chevrons used as
 // punctuation (← → ▾ ›) are text glyphs and stay.
-const EMOJI_PRONE =
-  /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{23E9}-\u{23FA}\u{25B6}\u{25C0}\u{2934}\u{2935}\u{2B05}-\u{2B07}\u{29C9}\u{2601}]/u;
+const EMOJI_PRONE = new RegExp(
+  "[" +
+    "\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{2B00}-\\u{2BFF}" +
+    "\\u{23E9}-\\u{23FA}\\u{25B6}\\u{25C0}\\u{2934}\\u{2935}" +
+    "\\u{2B05}-\\u{2B07}\\u{29C9}\\u{2601}" +
+    "]",
+  "u",
+);
 
 // Every UI source under src/, minus tests, as raw text (Vite's glob — the
 // package has no Node types, and this stays inside vite/client).
