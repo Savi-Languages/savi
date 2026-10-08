@@ -335,9 +335,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         "loadedmetadata",
         () => {
           if (!alive.current || generation !== playGeneration.current) return;
-          setAudioMessage(
-            `Episode line at ${Math.floor(clip.startMs / 60000)}:${String(Math.floor(clip.startMs / 1000) % 60).padStart(2, "0")}.`,
+          const mm = Math.floor(clip.startMs / 60000);
+          const ss = String(Math.floor(clip.startMs / 1000) % 60).padStart(
+            2,
+            "0",
           );
+          setAudioMessage(`Episode line at ${mm}:${ss}.`);
           audio.currentTime = clip.startMs / 1000;
           void audio.play().catch(() => {
             if (!active()) return;
@@ -740,7 +743,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <div
               className="h-full bg-accent transition-all"
               style={{
-                width: `${(100 * (session.ids.length - remaining.length)) / (session.ids.length || 1)}%`,
+                width: `${
+                  (100 * (session.ids.length - remaining.length)) /
+                  (session.ids.length || 1)
+                }%`,
               }}
             />
           </div>

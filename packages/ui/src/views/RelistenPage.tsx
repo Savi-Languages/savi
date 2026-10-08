@@ -36,7 +36,8 @@ export default function RelistenPage({ onOpenShow }: Props) {
           it in regardless of the daemon, and `resolveAudioUrl` serves a
           drive-sourced episode without one. Short-circuiting on `unwired`
           hid a library the user could already play. EpisodeList has always
-          drawn the line at `unwired && !audioSync.enabled`; this now matches. */}
+          drawn the line at `unwired && !audioSync.enabled`; this now
+          matches. */}
       {error ? (
         <Empty>Couldn't reach the library — {error}</Empty>
       ) : loading ? (

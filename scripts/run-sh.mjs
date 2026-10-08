@@ -27,10 +27,13 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Bash on PATH first; then where Git for Windows puts it. */
 function findBash() {
   if (process.platform !== "win32") return "bash";
+  const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+  const programFilesX86 =
+    process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
   const candidates = [
     process.env.SAVI_BASH,
-    `${process.env.ProgramFiles ?? "C:\\Program Files"}\\Git\\bin\\bash.exe`,
-    `${process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)"}\\Git\\bin\\bash.exe`,
+    `${programFiles}\\Git\\bin\\bash.exe`,
+    `${programFilesX86}\\Git\\bin\\bash.exe`,
     `${process.env.LOCALAPPDATA ?? ""}\\Programs\\Git\\bin\\bash.exe`,
   ].filter(Boolean);
   for (const candidate of candidates) {

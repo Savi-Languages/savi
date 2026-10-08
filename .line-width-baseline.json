@@ -1,10 +1,9 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 39,
+  "total": 26,
   "files": {
     "apps/web/qa/review.tsx": 4,
-    "packages/ui/src/lib/chat/brevity.ts": 1,
     "packages/ui/src/lib/chat/prompt/character.ts": 1,
     "packages/ui/src/lib/chat/prompt/orchestrator.ts": 2,
     "packages/ui/src/lib/chat/prompt/planner.ts": 1,
@@ -12,21 +11,15 @@
     "packages/ui/src/views/AddSimulationFlow.tsx": 2,
     "packages/ui/src/views/CoverageBands.tsx": 2,
     "packages/ui/src/views/Icon.test.tsx": 1,
-    "packages/ui/src/views/Icon.tsx": 1,
     "packages/ui/src/views/MediaPage.tsx": 1,
-    "packages/ui/src/views/NetflixImportSection.tsx": 3,
-    "packages/ui/src/views/RelistenPage.tsx": 1,
-    "packages/ui/src/views/ReviewTargetPicker.tsx": 1,
-    "packages/ui/src/views/ReviewView.tsx": 2,
-    "packages/ui/src/views/SimulationRow.tsx": 2,
-    "packages/ui/src/views/WatchingReview.tsx": 3,
+    "packages/ui/src/views/SimulationRow.tsx": 1,
+    "packages/ui/src/views/WatchingReview.tsx": 1,
     "packages/ui/src/views/chat/SceneSetup.tsx": 1,
     "scripts/brace-jsx-attrs.test.mjs": 1,
     "scripts/build-desktop.mjs": 1,
     "scripts/concat-raw-strings.mjs": 2,
     "scripts/concat-raw-strings.test.mjs": 1,
     "scripts/fetch-ffmpeg.mjs": 2,
-    "scripts/run-sh.mjs": 1,
     "scripts/wrap-args.test.mjs": 1
   }
 }

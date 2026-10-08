@@ -191,7 +191,8 @@ export default function NetflixImportSection() {
             try {
               identity = await resolveNetflix(row.title, row.date);
             } catch {
-              unavailable++; /* incomplete metadata cannot establish a unique match */
+              // Incomplete metadata cannot establish a unique match.
+              unavailable++;
             }
           resolved.set(resolutionKey, identity);
         }
@@ -236,7 +237,12 @@ export default function NetflixImportSection() {
       setOptions(opts);
       setErrors(parsed.errors.map((e) => `Row ${e.line}: ${e.message}`));
       setStatus(
-        `${result.length} viewing records checked. Review matches and runtime estimates before importing.${unavailable ? ` Metadata was unavailable for ${unavailable} records; preview again to retry those lookups.` : ""}`,
+        `${result.length} viewing records checked. Review matches and ` +
+          "runtime estimates before importing." +
+          (unavailable
+            ? ` Metadata was unavailable for ${unavailable} records; ` +
+              "preview again to retry those lookups."
+            : ""),
       );
     } catch (e) {
       if (generation === revision.current)
@@ -374,7 +380,10 @@ export default function NetflixImportSection() {
       );
     } catch (e) {
       setErrors([
-        `${queued} records queued. ${toSaviError(e, { component: "ui.netflixImportSection", code: "save_failed" })}`,
+        `${queued} records queued. ${toSaviError(e, {
+          component: "ui.netflixImportSection",
+          code: "save_failed",
+        })}`,
       ]);
     } finally {
       setBusy(false);

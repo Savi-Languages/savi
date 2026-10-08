@@ -23,7 +23,9 @@
 /** The scripts that have no inter-word spaces, so a word count is
  *  meaningless for them and characters are counted instead. */
 const CJK_SCRIPT_NAMES = ["Han", "Hiragana", "Katakana", "Hangul"];
-const CJK_CLASS = `[${CJK_SCRIPT_NAMES.map((n) => `\\p{Script=${n}}`).join("")}]`;
+const CJK_CLASS = `[${CJK_SCRIPT_NAMES.map((n) => `\\p{Script=${n}}`).join(
+  "",
+)}]`;
 const CJK_SCRIPTS_G = new RegExp(CJK_CLASS, "gu");
 
 const CJK_LANGS = new Set(["ja", "zh", "ko", "yue"]);

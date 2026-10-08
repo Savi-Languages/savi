@@ -259,7 +259,9 @@ export default function Icon({
       aria-hidden="true"
       // `shrink-0` because most sites are flex rows; the slight negative
       // alignment sits a 14–16px icon on the text baseline when inline.
-      className={`inline-block shrink-0 align-[-0.15em] ${className ?? ""}`.trim()}
+      className={`inline-block shrink-0 align-[-0.15em] ${
+        className ?? ""
+      }`.trim()}
     >
       {ICONS[name]}
     </svg>

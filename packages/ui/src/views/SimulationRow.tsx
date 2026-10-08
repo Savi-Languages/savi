@@ -56,7 +56,8 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     setTargetEpisode(null);
     api
       .getJson<SeasonTargets>(
-        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets?lang=${encodeURIComponent(sim.lang)}`,
+        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets` +
+          `?lang=${encodeURIComponent(sim.lang)}`,
       )
       .then((result) => {
         if (alive && api.token === token) setTargets(result);

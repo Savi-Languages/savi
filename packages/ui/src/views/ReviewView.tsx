@@ -144,7 +144,8 @@ function newId(): string {
   ) {
     return crypto.randomUUID();
   }
-  return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `r-${Date.now().toString(36)}-${rand}`;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -832,7 +833,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
             {/* Not filler,
                and not a promise: session selection really does rank
                 by urgency — the stability a review buys NOW versus the same
-                review later — rather than by due date (docs/review-algorithm.md,
+                review later — rather than by due date
+                (docs/review-algorithm.md,
                 "Modification 3"). Saying so is the difference between a wait
                 that looks arbitrary and one that reads as deliberate. */}
             <p className="state-detail">

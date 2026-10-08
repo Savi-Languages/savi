@@ -189,7 +189,11 @@ export default function ReviewTargetPicker({
                 aria-checked={selected.some((t) => t.focus === target.focus)}
                 disabled={busy}
                 onClick={() => toggle(target)}
-                className={`rounded-lg border px-3 py-2 ${selected.some((t) => t.focus === target.focus) ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface-2"}`}
+                className={`rounded-lg border px-3 py-2 ${
+                  selected.some((t) => t.focus === target.focus)
+                    ? "border-accent bg-accent/15 text-accent"
+                    : "border-border bg-surface-2"
+                }`}
               >
                 {target.quote}
               </button>
