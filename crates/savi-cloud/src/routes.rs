@@ -543,7 +543,8 @@ fn to_response(row: &PosterRow) -> PosterResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BucketsResponse {
-    /// lemma → bucket (`new` | `word_box` | `known`). Untracked lemmas are absent.
+    /// lemma → bucket (`new` | `word_box` | `known`). Untracked lemmas are
+    /// absent.
     buckets: HashMap<String, Bucket>,
 }
 

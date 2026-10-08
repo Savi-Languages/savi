@@ -239,7 +239,13 @@ mod tests {
         r#"5M_sRmtthGe9LRyzTI","y":"GVyTkwFDc1o0yhdN3ulIl08qjQD9JEjbv07PfP3z"#,
         r#"0es","alg":"ES256","use":"sig","kid":"test-key-1"}]}"#,
     );
-    const TEST_EC_PK8: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgDO/oeGwTZRSyxTLk\nzaHeyt1+MijIlSvgKhvWJS34WKKhRANCAATtKoSt0DxoAXdkmMttSPkVCEFXkz+x\nGa22EZ70tHLNMhlck5MBQ3NaNMoXTd7pSJdPKo0A/SRI279Oz3z989Hr\n-----END PRIVATE KEY-----\n";
+    const TEST_EC_PK8: &str = concat!(
+        "-----BEGIN PRIVATE KEY-----\n",
+        "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgDO/oeGwTZRSyxTLk\n",
+        "zaHeyt1+MijIlSvgKhvWJS34WKKhRANCAATtKoSt0DxoAXdkmMttSPkVCEFXkz+x\n",
+        "Ga22EZ70tHLNMhlck5MBQ3NaNMoXTd7pSJdPKo0A/SRI279Oz3z989Hr\n",
+        "-----END PRIVATE KEY-----\n",
+    );
 
     fn es256_token(kid: &str, aud: &str, sub: &str) -> String {
         use jsonwebtoken::{encode, EncodingKey, Header};

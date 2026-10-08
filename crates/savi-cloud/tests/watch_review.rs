@@ -1034,8 +1034,7 @@ async fn known_feedback_updates_exact_focus_knowledge_and_retry_is_safe() {
     assert!(!other.to_string().contains("手間取る"));
 }
 #[tokio::test]
-async fn adds_multiple_learning_targets_from_one_line_without_resetting_existing_reviews(
-) {
+async fn adds_many_targets_from_one_line_without_resetting_reviews() {
     let a = app();
     let mut b = item();
     b["lineText"] = "検察官は ありもしない制約を 義務付けられる".into();

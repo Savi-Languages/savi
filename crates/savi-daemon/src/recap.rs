@@ -320,7 +320,8 @@ fn assemble_single_pass(
     run_ffmpeg(cmd)
 }
 
-/// `[0:a]atrim=…,asetpts=…,aformat[s0];anullsrc=…,atrim=…,asetpts=…,aformat[s1];
+/// `[0:a]atrim=…,asetpts=…,aformat[s0];
+/// anullsrc=…,atrim=…,asetpts=…,aformat[s1];
 /// …;[s0][s1]concat=n=K:v=0:a=1[out]`
 ///
 /// `anullsrc` is an infinite source capped with `atrim` (works on every
@@ -330,13 +331,17 @@ fn build_reel_filter(segments: &[ReelSegment]) -> String {
     let mut filter = String::new();
     for (i, segment) in segments.iter().enumerate() {
         match segment {
-            ReelSegment::Clip { start_ms, end_ms } => filter.push_str(&format!(
-                "[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
-                format_seconds(*start_ms),
-                format_seconds(*end_ms),
-            )),
+            ReelSegment::Clip { start_ms, end_ms } => {
+                filter.push_str(&format!(
+                    "[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS,\
+                 {AFORMAT}[s{i}];",
+                    format_seconds(*start_ms),
+                    format_seconds(*end_ms),
+                ))
+            }
             ReelSegment::Silence { duration_ms } => filter.push_str(&format!(
-                "anullsrc=r=44100:cl=stereo,atrim=end={},asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
+                "anullsrc=r=44100:cl=stereo,atrim=end={},\
+                 asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
                 format_seconds(*duration_ms),
             )),
         }
@@ -788,7 +793,7 @@ mod tests {
     fn batched_reel_assembly_stitches_chunks_with_the_concat_demuxer() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
             eprintln!(
-                "skipping batched_reel_assembly_stitches_chunks_with_the_concat_demuxer: \
+                "skipping batched_reel_assembly_stitches_chunks: \
                  ffmpeg not on PATH"
             );
             return;

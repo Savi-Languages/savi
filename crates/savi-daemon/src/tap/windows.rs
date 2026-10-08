@@ -7,8 +7,10 @@
 //! | | macOS | Windows |
 //! |---|---|---|
 //! | whole system | global `CATapDescription` | render-endpoint loopback |
-//! | one process | `initMonoMixdownOfProcesses:` | `ActivateAudioInterfaceAsync` + `PROCESS_LOOPBACK` |
-//! | who is emitting | `kAudioHardwarePropertyProcessObjectList` | `IAudioSessionManager2` sessions |
+//! | one process | `initMonoMixdownOfProcesses:` |
+//!   `ActivateAudioInterfaceAsync` + `PROCESS_LOOPBACK` |
+//! | who is emitting | `kAudioHardwarePropertyProcessObjectList` |
+//!   `IAudioSessionManager2` sessions |
 //! | is it ours | responsible process | parent-process chain |
 //!
 //! Availability differs in one way worth knowing. The whole-endpoint loopback
@@ -273,7 +275,8 @@ impl ProcessTable {
 /// Tauri shell's main thread is an STA we must not fight.
 fn ensure_com() {
     thread_local! {
-        static INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static INIT: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
     }
     INIT.with(|done| {
         if done.get() {
@@ -1253,7 +1256,8 @@ mod tests {
     /// build 20348+.
     /// `cargo test -p savi-daemon live_hub -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs a browser playing audio + Windows 10 20348+; run manually"]
+    #[ignore = "needs a browser playing audio + Windows 10 20348+; \
+                run manually"]
     fn live_hub_focus_captures_browser_chunks() {
         let hub = super::super::hub::TapHub::system();
         let focus = hub

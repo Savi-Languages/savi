@@ -1301,7 +1301,9 @@ pub fn stitch_to_wav(
         // adelay drops it at its media-time offset. After last-take-wins the
         // clips don't overlap, so the amix below never doubles audio.
         filters.push(format!(
-            "[{i}:a]atrim=start={ts:.3}:end={te:.3},asetpts=PTS-STARTPTS,{tempo}aresample=44100,aformat=channel_layouts=stereo,adelay={d}:all=1[s{i}]",
+            "[{i}:a]atrim=start={ts:.3}:end={te:.3},\
+             asetpts=PTS-STARTPTS,{tempo}aresample=44100,\
+             aformat=channel_layouts=stereo,adelay={d}:all=1[s{i}]",
             d = step.delay_ms
         ));
         labels.push(format!("[s{i}]"));
@@ -1968,8 +1970,7 @@ mod tests {
     }
 
     #[test]
-    fn start_recreates_the_working_dir_when_resuming_a_session_whose_dir_was_deleted(
-    ) {
+    fn start_recreates_the_working_dir_when_resuming_a_deleted_session() {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),

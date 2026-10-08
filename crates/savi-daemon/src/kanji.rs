@@ -3,7 +3,8 @@
 //! or a mined card can show a full kanji entry fully offline.
 //!
 //! Two bundled datasets, merged by character:
-//! - `data/kanji-readings.json` (~12.6k) — on'yomi, kun'yomi, KANJIDIC meanings.
+//! - `data/kanji-readings.json` (~12.6k) — on'yomi, kun'yomi, KANJIDIC
+//!   meanings.
 //! - `data/rtk-kanji.json` (~3k) — Heisig keyword, primitive components, and a
 //!   mnemonic story (sourced your-Anki-then-generated).
 //!

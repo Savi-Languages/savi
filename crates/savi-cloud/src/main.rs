@@ -14,7 +14,8 @@
 //! Google Drive token broker (audio sync) — all four or none; when unset the
 //! /v2/drive routes answer 501 and the rest of the API is unaffected:
 //! - `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`
-//! - `GOOGLE_OAUTH_REDIRECT_URL`  e.g. https://savi.tianxiaocao.com/v2/drive/oauth/callback
+//! - `GOOGLE_OAUTH_REDIRECT_URL`  e.g.
+//!     https://savi.tianxiaocao.com/v2/drive/oauth/callback
 //! - `DRIVE_TOKEN_KEY`            base64 of 32 random bytes (Secret Manager);
 //!                                seals refresh tokens at rest
 //!
@@ -25,10 +26,12 @@
 //! - `OPENROUTER_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` /
 //!   `CEREBRAS_API_KEY` / `OPENAI_API_KEY` / `SAVI_ANTHROPIC_API_KEY`
 //!   — the chat fallback chain, tried in that order.
-//! - `SAVI_<PROVIDER>_MODEL`     per-provider model override (OpenRouter takes a
+//! - `SAVI_<PROVIDER>_MODEL`     per-provider model override (OpenRouter
+//!                              takes a
 //!                               comma/newline list via
 //!                               `SAVI_OPENROUTER_MODEL`).
-//! - `DEEPL_API_KEYS`            comma-separated DeepL keys (quota-fallthrough);
+//! - `DEEPL_API_KEYS`            comma-separated DeepL keys
+//!                              (quota-fallthrough);
 //!                               `DEEPL_API_KEY` also accepted for a single
 //!                               key.
 

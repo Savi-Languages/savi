@@ -328,11 +328,23 @@ pub(crate) mod test_keys {
         })
     }
 
-    pub const EC_PK8: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgyheuOG/YQO95O7nr\nHKO/T0Hi74go+KSiQiRwTYPXSrqhRANCAAQrrjWSunyTRVt7aMLrJuKJczboCdOV\nDtZQ8Lieh2kxzXOlVXHui8x/SZsMGPoQmnmXRiokCpZU2t5G62m/pNac\n-----END PRIVATE KEY-----\n";
+    pub const EC_PK8: &str = concat!(
+        "-----BEGIN PRIVATE KEY-----\n",
+        "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgyheuOG/YQO95O7nr\n",
+        "HKO/T0Hi74go+KSiQiRwTYPXSrqhRANCAAQrrjWSunyTRVt7aMLrJuKJczboCdOV\n",
+        "DtZQ8Lieh2kxzXOlVXHui8x/SZsMGPoQmnmXRiokCpZU2t5G62m/pNac\n",
+        "-----END PRIVATE KEY-----\n",
+    );
 
     /// A DIFFERENT P-256 private key (its public half is NOT in the JWKS) —
     /// signs "forged" tokens that claim the trusted kid.
-    pub const WRONG_EC_PK8: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOi2PvZE07nvXdQGD\n0Uhc4TvWpCy61qaNesyEEU8+OIOhRANCAAT3hAxez4PWo7rGfxHLHbH8YcU4hKl7\n95/9o1N0lPRTJjOo5pdf2aWrZJguaWsHE33jEaCp6aTrJes9z+AEK4VM\n-----END PRIVATE KEY-----\n";
+    pub const WRONG_EC_PK8: &str = concat!(
+        "-----BEGIN PRIVATE KEY-----\n",
+        "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOi2PvZE07nvXdQGD\n",
+        "0Uhc4TvWpCy61qaNesyEEU8+OIOhRANCAAT3hAxez4PWo7rGfxHLHbH8YcU4hKl7\n",
+        "95/9o1N0lPRTJjOo5pdf2aWrZJguaWsHE33jEaCp6aTrJes9z+AEK4VM\n",
+        "-----END PRIVATE KEY-----\n",
+    );
 
     /// Sign an ES256 token with the given key, kid, audience, and sub.
     pub fn token_with(

@@ -542,7 +542,8 @@ mod tests {
         let vtt = "WEBVTT\nKind: captions\nLanguage: es\n\n\
                    NOTE\nA comment block\nstill the comment\n\n\
                    STYLE\n::cue { color: yellow }\n\n\
-                   intro\n00:01.000 --> 00:04.500 align:start position:10%\nPrimera línea\n\n\
+                   intro\n00:01.000 --> 00:04.500 align:start position:10%\
+                   \nPrimera línea\n\n\
                    00:01:00.000 --> 00:01:02.000\nSegunda\n";
         let lines = parse_subtitles(vtt).unwrap();
         assert_eq!(
@@ -566,8 +567,10 @@ mod tests {
 
     #[test]
     fn strips_inline_tags_and_drops_cues_left_empty() {
-        let srt = "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}<i>Señor</i>  <b>López</b>\n\n\
-                   2\n00:00:03,000 --> 00:00:04,000\n<c.yellow>¡<00:00:03.500>Vamos!</c>\n\n\
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\
+                   \n{\\an8}<i>Señor</i>  <b>López</b>\n\n\
+                   2\n00:00:03,000 --> 00:00:04,000\
+                   \n<c.yellow>¡<00:00:03.500>Vamos!</c>\n\n\
                    3\n00:00:05,000 --> 00:00:06,000\n<i></i>\n";
         let lines = parse_subtitles(srt).unwrap();
         assert_eq!(lines.len(), 2, "the tags-only cue must be dropped");

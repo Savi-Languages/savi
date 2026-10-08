@@ -622,8 +622,7 @@ async fn simulate_japanese_serves_frequency_distribution_with_core_metrics() {
 }
 
 #[tokio::test]
-async fn a_saved_japanese_simulation_from_before_frequency_support_is_rebanded_on_read(
-) {
+async fn a_japanese_simulation_from_before_frequency_is_rebanded_on_read() {
     let store = Arc::new(InMemoryStore::default());
     store
         .simulation_put(
