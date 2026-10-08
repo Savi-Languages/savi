@@ -110,7 +110,8 @@ const OUTPUT_LANG = { spa: "es", fra: "fr", deu: "de", jpn: "ja", eng: "en" };
 const [dictDir, omwTab] = process.argv.slice(2);
 if (!dictDir || !omwTab) {
   console.error(
-    "usage: node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-XXX.tab>",
+    "usage: node scripts/build-supersenses.mjs <wn30-dict-dir> " +
+      "<wn-data-XXX.tab>",
   );
   process.exit(1);
 }
@@ -118,14 +119,16 @@ if (!dictDir || !omwTab) {
 const iso3 = path.basename(omwTab).match(/^wn-data-([a-z]{3})\.tab$/)?.[1];
 if (!iso3) {
   console.error(
-    `expected a file named wn-data-<iso639-3>.tab, got ${path.basename(omwTab)}`,
+    `expected a file named wn-data-<iso639-3>.tab, got ` +
+      `${path.basename(omwTab)}`,
   );
   process.exit(1);
 }
 const outLang = OUTPUT_LANG[iso3];
 if (!outLang) {
   console.error(
-    `no Savi language code mapped for ISO 639-3 "${iso3}" — add one to OUTPUT_LANG`,
+    `no Savi language code mapped for ISO 639-3 "${iso3}" — add one to ` +
+      `OUTPUT_LANG`,
   );
   process.exit(1);
 }
@@ -183,11 +186,13 @@ if (rows.length === 0) {
   // ISO code than its name), which would otherwise commit an empty map that
   // silently disables the domains chart for that language.
   console.error(
-    `no rows matched "${lemmaField}" in ${path.basename(omwTab)} — refusing to write`,
+    `no rows matched "${lemmaField}" in ${path.basename(omwTab)} — refusing ` +
+      `to write`,
   );
   process.exit(1);
 }
 await writeFile(outPath, rows.join("\n") + "\n");
 console.error(
-  `${outPath}: lemmas: ${rows.length}, synsets with no supersense: ${unmatched}`,
+  `${outPath}: lemmas: ${rows.length}, synsets with no supersense: ` +
+    `${unmatched}`,
 );

@@ -42,7 +42,8 @@ const PLATFORMS = {
 };
 
 export const USAGE =
-  "usage: build-desktop.mjs host|macos|windows [--with-app] [extra tauri args...]";
+  "usage: build-desktop.mjs host|macos|windows [--with-app] [extra tauri " +
+  "args...]";
 
 // Keep the .app beside the .dmg instead of letting tauri clean it up. Consumed
 // here and never forwarded — `tauri build` does not know this flag.
@@ -53,12 +54,14 @@ function wrongPlatformMessage(requested, wanted, platform) {
     Object.values(PLATFORMS).find((p) => p.node === platform)?.label ??
     platform;
   return (
-    `\n  pnpm build:${requested} builds ${wanted.label} (${wanted.bundles}), and you are on ${running}.\n` +
+    `\n  pnpm build:${requested} builds ${wanted.label} ` +
+    `(${wanted.bundles}), and you are on ${running}.\n` +
     `\n  tauri build always targets the machine it runs on, and it cannot\n` +
     `  cross-compile to ${wanted.label}: the bundlers and the whisper.cpp\n` +
     `  toolchain both have to be native. Two ways to get one:\n` +
     `\n    • run this same command on a ${wanted.label} machine` +
-    `\n    • merge a PR that bumps the version — CI builds macOS AND Windows\n` +
+    `\n    • merge a PR that bumps the version — CI builds macOS AND ` +
+    `Windows\n` +
     `      into a GitHub Release (.github/workflows/release-desktop.yml)\n` +
     `\n  To build for THIS machine instead: pnpm build:desktop\n` +
     `  Details: docs/windows.md\n`
@@ -130,15 +133,21 @@ export function findApiUrl({ env = {}, readFile }) {
   return {
     found: false,
     message:
-      "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle cannot work without it.\n" +
-      '  The app would build and install, then sit on "Loading…" forever: with no cloud\n' +
-      "  base URL every request goes to the webview's own origin, so the consent load never\n" +
-      "  resolves and <AuthGate> never advances. A release build has no devtools to show it.\n" +
+      "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle " +
+      "cannot work without it.\n" +
+      '  The app would build and install, then sit on "Loading…" forever: ' +
+      "with no cloud\n" +
+      "  base URL every request goes to the webview's own origin, so the " +
+      "consent load never\n" +
+      "  resolves and <AuthGate> never advances. A release build has no " +
+      "devtools to show it.\n" +
       "\n" +
       "  Fix, per apps/desktop/.env.example:\n" +
-      "    echo VITE_SAVI_API_URL=https://savi.tianxiaocao.com > apps/desktop/.env.local\n" +
+      "    echo VITE_SAVI_API_URL=https://savi.tianxiaocao.com > " +
+      "apps/desktop/.env.local\n" +
       "\n" +
-      "  (`pnpm dev:*:desktop` is unaffected — with-env.mjs supplies it there.)",
+      "  (`pnpm dev:*:desktop` is unaffected — with-env.mjs supplies it " +
+      "there.)",
   };
 }
 

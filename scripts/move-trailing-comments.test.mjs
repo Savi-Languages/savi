@@ -9,8 +9,10 @@ import { moveComment, moveText } from "./move-trailing-comments.mjs";
 const pad = (n) => "x".repeat(n);
 
 test("moves the comment above, keeping the indentation", () => {
-  const line = `    send(&app, post("/v2/events", r)).await; // first time: stores 1`;
-  const long = `    ${pad(40)}(); // and then the comment pushes it over the edge`;
+  const line =
+    `    send(&app, post("/v2/events", r)).await; // first time: ` + `stores 1`;
+  const long =
+    `    ${pad(40)}(); // and then the comment pushes it over ` + `the edge`;
   assert.ok(long.length > 80);
   assert.deepEqual(moveComment(long, 80), [
     "    // and then the comment pushes it over the edge",

@@ -136,7 +136,9 @@ test("never leaves trailing whitespace, which rustfmt refuses outright", () => {
   // `rustfmt` fails to format a whole FILE once one of these exists:
   // "error[internal]: left behind trailing whitespace". Cutting at
   // `close - 1` produced `jwt: &jwt ` and stopped the formatter dead.
-  const line = `            f(SomeStruct { a: &aaa, b: &bbb, ${"c".repeat(40)}: &ccc });`;
+  const line =
+    `            f(SomeStruct { a: &aaa, b: &bbb, ` +
+    `${"c".repeat(40)}: &ccc });`;
   const out = wrapLine(line, 80, 4, "rs");
   assert.ok(out);
   for (const l of out) assert.doesNotMatch(l, /\s$/, `trailing space: ${l}`);

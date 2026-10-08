@@ -132,7 +132,12 @@ function main(argv) {
   })
     .split("\0")
     .filter(
-      (p) => p !== "" && isChecked(p) && [".ts", ".tsx"].includes(extname(p)),
+      (p) =>
+        p !== "" &&
+        isChecked(p) &&
+        // `.mjs` too: `node --test` uses `test("…", () => {` and prettier
+        // hugs that exactly as it hugs vitest's `it`.
+        [".ts", ".tsx", ".mjs", ".js"].includes(extname(p)),
     );
 
   let split = 0;

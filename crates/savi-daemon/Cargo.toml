@@ -1,7 +1,9 @@
 [package]
 name = "savi-daemon"
 version.workspace = true
-description = "Savi daemon: loopback-only API for Level-1 capture, episode media, the outbox, ingest, and Anki import"
+description = """
+Savi daemon: loopback-only API for Level-1 capture, episode media, \
+the outbox, ingest, and Anki import"""
 edition.workspace = true
 
 [dependencies]
@@ -71,7 +73,8 @@ libc = "0.2"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",                  # WASAPI: clients, sessions, loopback
-    "Win32_Security",                     # SECURITY_ATTRIBUTES, for CreateEventW
+    # SECURITY_ATTRIBUTES, for CreateEventW
+    "Win32_Security",
     "Win32_System_Com",                   # CoInitializeEx / CoCreateInstance
     "Win32_System_Com_StructuredStorage", # PROPVARIANT (activation params)
     "Win32_System_Diagnostics_ToolHelp",  # process names + parents

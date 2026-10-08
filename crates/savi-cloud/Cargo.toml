@@ -1,7 +1,9 @@
 [package]
 name = "savi-cloud"
 version.workspace = true
-description = "Savi cloud: all-Rust source-of-truth API — event ingest/pull, Level-2 projections, Supabase JWT auth"
+description = """
+Savi cloud: all-Rust source-of-truth API — event ingest/pull, \
+Level-2 projections, Supabase JWT auth"""
 edition.workspace = true
 # The crate gained a second binary in SV-23 (`train-weights`), which made a
 # bare `cargo run -p savi-cloud` ambiguous and broke scripts/dev-local.sh.
@@ -34,7 +36,10 @@ ureq = { version = "2", features = ["json", "socks-proxy"] }
 aes-gcm = "0.10"
 sha2 = "0.10"
 # Rules-only target glosses reuse the daemon's embedded Japanese dictionary.
-jmdict = { version = "2", default-features = false, features = ["translations-eng", "scope-uncommon"] }
+jmdict = { version = "2", default-features = false, features = [
+  "translations-eng",
+  "scope-uncommon",
+] }
 rand = "0.8"
 base64 = "0.22"
 url = "2"

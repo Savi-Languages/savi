@@ -55,7 +55,9 @@ tokio = { workspace = true, features = ["time", "sync"] }
 # CPU, which on an M3 could not keep up with ambient speech: the gate's queue
 # filled and windows were dropped, losing the exposure they held.
 [target.'cfg(target_os = "macos")'.dependencies]
-savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper-metal"] }
+savi-daemon = { path = "../../../crates/savi-daemon", features = [
+  "whisper-metal",
+] }
 
 # Windows has no equivalent line, and that is deliberate: the GPU backend
 # there is Vulkan, which needs an SDK installed to BUILD at all (see

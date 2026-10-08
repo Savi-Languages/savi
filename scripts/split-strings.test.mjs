@@ -66,7 +66,9 @@ test("sees into a template literal, and marks its interpolations", () => {
 });
 
 test("never cuts inside an interpolation", () => {
-  const body = `start ${"filler ".repeat(8)}\${a + b + c} tail ${"more ".repeat(6)}end`;
+  const body =
+    `start ${"filler ".repeat(8)}\${a + b + c} tail ` +
+    `${"more ".repeat(6)}end`;
   const line = `  const s = \`${body}\`;`;
   const out = splitLine(line, "ts", 80);
   assert.ok(out, "should be splittable");

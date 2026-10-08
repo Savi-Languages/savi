@@ -32,7 +32,9 @@ test("is not a test call", () => {
 
 test("leaves an interpolated name alone", () => {
   // prettier is not hugging it either, so there is nothing to defeat.
-  const line = `  it(\`a \${kind} name that is quite long indeed truly\`, async () => {`;
+  const line =
+    `  it(\`a \${kind} name that is quite long indeed truly\`, ` +
+    `async () => {`;
   assert.equal(testName(line), null);
 });
 
