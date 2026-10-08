@@ -1,7 +1,7 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 310,
+  "total": 289,
   "files": {
     "apps/desktop/src/driveSync.ts": 4,
     "apps/web/qa/review.tsx": 9,
@@ -36,8 +36,6 @@
     "crates/savi-core/tests/sv45_acceptance.rs": 1,
     "crates/savi-core/tests/targets.rs": 1,
     "crates/savi-daemon/src/ambient.rs": 7,
-    "crates/savi-daemon/src/anki.rs": 3,
-    "crates/savi-daemon/src/anki_client.rs": 18,
     "crates/savi-daemon/src/auth_jwt.rs": 2,
     "crates/savi-daemon/src/capture.rs": 3,
     "crates/savi-daemon/src/capture_audio.rs": 1,
