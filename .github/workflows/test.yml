@@ -53,7 +53,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savi/web exec playwright install --with-deps chromium webkit
+      - run: |
+          pnpm --filter @savi/web exec playwright install \
+            --with-deps chromium webkit
       - run: pnpm test:mobile
       - uses: actions/upload-artifact@v4
         if: always()
@@ -128,7 +130,9 @@ jobs:
       # the single most expensive step in this workflow, and the ceiling it
       # guards is about the algorithm, not the host.
       - name: savi-core perf guard (simulate_scale, release)
-        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
+        run: |
+          cargo test -p savi-core --release --test simulate_scale \
+            -- --ignored
 
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
@@ -145,8 +149,10 @@ jobs:
       - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
-          cargo check -p savi-daemon --all-targets --target x86_64-pc-windows-gnu
+          sudo apt-get install -y -qq --no-install-recommends \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          cargo check -p savi-daemon --all-targets \
+            --target x86_64-pc-windows-gnu
 
   # Decides whether `rust-platforms` runs. ~10 seconds on ubuntu, so the
   # decision itself costs nothing worth counting. The rule lives in the script
@@ -180,7 +186,8 @@ jobs:
           HEAD: ${{ github.sha }}
         run: |
           bash .github/scripts/platform-gate.sh "$BASE" "$HEAD"
-          echo "::notice title=Platform gate::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
+          reason="$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
+          echo "::notice title=Platform gate::$reason"
 
   rust-platforms:
     # BOTH shipping platforms, each on its own machine — when `gate` says so.

@@ -1,15 +1,11 @@
 {
   "_comment": "Lines over 80 columns, per file, as of the last --update. The check fails when a count goes UP. Paying one down and running `node scripts/line-width.mjs --update` is how the backlog shrinks.",
   "limit": 80,
-  "total": 479,
+  "total": 451,
   "files": {
     ".github/scripts/platform-gate.sh": 4,
     ".github/scripts/platform-gate.test.sh": 7,
-    ".github/workflows/deploy-cloud.yml": 13,
-    ".github/workflows/deploy-web.yml": 8,
     ".github/workflows/release-desktop.yml": 29,
-    ".github/workflows/request-review.yml": 2,
-    ".github/workflows/test.yml": 5,
     "apps/desktop/src/driveSync.ts": 4,
     "apps/web/qa/review.tsx": 9,
     "crates/savi-cloud/examples/pgstat.rs": 1,
