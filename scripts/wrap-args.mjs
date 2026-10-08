@@ -63,6 +63,15 @@ export function commaBreaks(
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
     if (quote) {
+      // A raw string's terminator is `"` plus its hashes, and a backslash in
+      // there is just a backslash — so it is matched as a whole, not escaped.
+      if (quote.length > 1) {
+        const end = line.indexOf(quote, i);
+        if (end === -1) break;
+        i = end + quote.length - 1;
+        quote = null;
+        continue;
+      }
       if (c === "\\") {
         i += 1;
         continue;
@@ -79,6 +88,20 @@ export function commaBreaks(
         i = past - 1;
         continue;
       }
+    }
+    // `r"…"`, `r#"…"#`, `br#"…"#`: the terminator carries the hash count.
+    const raw = /^[br]*(#*)"/.exec(line.slice(i));
+    if (lang === "rs" && raw && /[br]/.test(c) && raw[0].endsWith('"')) {
+      quote = `"${raw[1]}`;
+      const after = i + raw[0].length;
+      const end = line.indexOf(quote, after);
+      if (end === -1) {
+        i = line.length;
+        continue;
+      }
+      i = end + quote.length - 1;
+      quote = null;
+      continue;
     }
     if (c === '"' || c === "`") {
       quote = c;
@@ -136,20 +159,34 @@ export function rejoin(lines, cont = "") {
  * wrapper's job, and a line whose code is over on its own needs real
  * breaking.
  */
-export function onlyCommentIsOver(line, limit = LIMIT) {
-  const at = trailingCommentAt(line);
+export function onlyCommentIsOver(line, limit = LIMIT, lang = "js") {
+  const at = trailingCommentAt(line, lang);
   if (at === -1) return false;
   return line.slice(0, at).trimEnd().length <= limit;
 }
 
 /** Index where a trailing `//` comment starts, or -1. */
-export function trailingCommentAt(line) {
+export function trailingCommentAt(line, lang = "js") {
   let quote = null;
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
     if (quote) {
       if (c === "\\") i += 1;
       else if (c === quote) quote = null;
+      continue;
+    }
+    // `r"…"`, `r#"…"#`, `br#"…"#`: the terminator carries the hash count.
+    const raw = /^[br]*(#*)"/.exec(line.slice(i));
+    if (lang === "rs" && raw && /[br]/.test(c) && raw[0].endsWith('"')) {
+      quote = `"${raw[1]}`;
+      const after = i + raw[0].length;
+      const end = line.indexOf(quote, after);
+      if (end === -1) {
+        i = line.length;
+        continue;
+      }
+      i = end + quote.length - 1;
+      quote = null;
       continue;
     }
     if (c === '"' || c === "`") {
@@ -196,7 +233,7 @@ export function wrapLine(
   // script's problem, and breaking its argument list does not fix it:
   // rustfmt sees code that fits, rejoins it, and the comment is over again.
   // `move-trailing-comments.mjs` is what handles these.
-  if (onlyCommentIsOver(line, limit)) return null;
+  if (onlyCommentIsOver(line, limit, lang)) return null;
   const baseIndent = /^\s*/.exec(line)[0];
   const cont = `${baseIndent}${" ".repeat(indentWidth)}`;
 
@@ -263,6 +300,20 @@ export function containerAt(
         i = past - 1;
         continue;
       }
+    }
+    // `r"…"`, `r#"…"#`, `br#"…"#`: the terminator carries the hash count.
+    const raw = /^[br]*(#*)"/.exec(line.slice(i));
+    if (lang === "rs" && raw && /[br]/.test(c) && raw[0].endsWith('"')) {
+      quote = `"${raw[1]}`;
+      const after = i + raw[0].length;
+      const end = line.indexOf(quote, after);
+      if (end === -1) {
+        i = line.length;
+        continue;
+      }
+      i = end + quote.length - 1;
+      quote = null;
+      continue;
     }
     if (c === '"' || c === "`") {
       quote = c;

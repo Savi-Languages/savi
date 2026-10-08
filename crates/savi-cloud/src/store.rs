@@ -4877,14 +4877,13 @@ mod pg {
             .await?;
             sqlx::query(
                 "INSERT INTO show_simulations
-                   (id, user_id, lang, tmdb_id, media_type, season_number, \
-                    title, poster_url,
-                    rating, episode_count, total_runtime_minutes, known_ratio, \
-                     gain_per_hour,
-                    gained_count, seeded_count, words_per_minute, speaking_ms, \
-                     token_count,
-                    reviews_per_day, view_minutes_per_day, watch_glossed, \
-                     sim_days, created_at_ms)
+                   (id, user_id, lang, tmdb_id, media_type, season_number,
+                    title, poster_url, rating, episode_count,
+                    total_runtime_minutes, known_ratio, gain_per_hour,
+                    gained_count, seeded_count, words_per_minute,
+                    speaking_ms, token_count, reviews_per_day,
+                    view_minutes_per_day, watch_glossed, sim_days,
+                    created_at_ms)
                  VALUES ($1,
                      $2,
                      $3,

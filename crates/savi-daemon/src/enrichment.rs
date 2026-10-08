@@ -1216,9 +1216,7 @@ mod tests {
             "pitch_display": "【LHL】 (nakadaka)",
             "core_meaning": "the right to remain silent",
             "metaphorical": "",
-            "examples": [{"jp":"黙秘する",
-                "reading":"もくひする",
-                "en":"to remain silent"}],
+            "examples": [{"jp":"黙秘する","reading":"もくひする","en":"to remain silent"}],
             "similar": [{"word":"沈黙","reading":"ちんもく","meaning":"silence"}],
             "opposites": [{"word":"自白","reading":"じはく","meaning":"confession"}],
             "interesting": "a legal term",
@@ -1411,16 +1409,8 @@ mod tests {
     #[test]
     fn parse_segmentation_reads_chunks() {
         let text = r#"{"chunks":[
-            {"surface":"でも",
-                "reading":"でも",
-                "lemma":"でも",
-                "meaning":"but/however",
-                "grammar":"conjunction"},
-            {"surface":"ね",
-                "reading":"ね",
-                "lemma":"ね",
-                "meaning":"right?",
-                "grammar":"sentence-final particle"}
+            {"surface":"でも","reading":"でも","lemma":"でも","meaning":"but/however","grammar":"conjunction"},
+            {"surface":"ね","reading":"ね","lemma":"ね","meaning":"right?","grammar":"sentence-final particle"}
         ]}"#;
         let raw = parse_segmentation(text).expect("parses");
         assert_eq!(raw.len(), 2);

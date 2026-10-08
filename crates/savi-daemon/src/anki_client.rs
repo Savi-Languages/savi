@@ -68,9 +68,7 @@ pub fn deck_names(url: &str) -> Result<Vec<String>, String> {
 pub const SAVI_MODEL: &str = "savi";
 
 const SAVI_MODEL_CSS: &str = r#"
-.card { font-family: "Hiragino Mincho ProN",
-     "Yu Mincho",
-     serif; font-size: 19px;
+.card { font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-size: 19px;
         text-align: center; background: #202020; color: #F0EDE8; padding: 18px; line-height: 1.75; }
 .sentence-front { font-size: 24px; line-height: 1.85; }
 .word { font-size: 40px; margin-bottom: 6px; }

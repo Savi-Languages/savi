@@ -865,11 +865,8 @@ mod tests {
             "title": "Nihongo no Ressun",
             "duration": 1234.5,
             "language": "ja",
-            "subtitles": { "ja": [{"ext": "vtt"}],
-                 "en": [{"ext": "vtt"}],
-                 "live_chat": [] },
-            "automatic_captions": { "ja": [{"ext": "vtt"}],
-                 "fr": [{"ext": "vtt"}] }
+            "subtitles": { "ja": [{"ext": "vtt"}], "en": [{"ext": "vtt"}], "live_chat": [] },
+            "automatic_captions": { "ja": [{"ext": "vtt"}], "fr": [{"ext": "vtt"}] }
         }"#
     }
 
