@@ -20,19 +20,27 @@
 //
 // ## How it reports
 //
-// Each step's pass/fail count is parsed out of its own output — vitest's
-// "Tests  N passed", node:test's "# pass N", cargo's "test result:" lines —
-// and totalled. A step with no countable tests (a typecheck, a format check)
-// reports as a single check. Every step runs even when an earlier one fails,
-// because "what else is broken?" is the question you actually have after the
-// first red line; the exit code is non-zero if any step failed.
+// Each step's output is streamed through LIVE, under a header naming it, and
+// the summary comes after. It used to capture everything and print only what
+// failed, which was wrong twice over: a `savi-cloud` run is three minutes of
+// apparent silence, and when the TypeScript step failed the vitest output
+// that said WHY had been swallowed — the summary could only report "1
+// FAILED".
+//
+// The pass/fail counts are parsed from that same output as it goes by —
+// vitest's "Tests  N passed", node:test's "# pass N", cargo's "test result:"
+// lines — and totalled at the end. A step with no countable tests (a
+// typecheck, a format check) reports as a single check. Every step runs even
+// when an earlier one fails, because "what else is broken?" is the question
+// you actually have after the first red line; the exit code is non-zero if
+// any step failed.
 //
 //   pnpm test             everything
 //   pnpm test --quick     skip the cargo suites
 //   pnpm test --mobile    add the Playwright run
 //   pnpm test --list      print the steps and exit
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -133,26 +141,45 @@ export function stepsFor({ quick = false, mobile = false } = {}) {
 /** Pad a name so the result column lines up. */
 const pad = (s, n) => s + " ".repeat(Math.max(0, n - s.length));
 
+/**
+ * Run one step, streaming its output and keeping a copy to count from.
+ *
+ * `stdio: "inherit"` would stream without letting us count; capturing would
+ * count without letting us stream. So: pipe, and tee each chunk to our own
+ * stdout as it arrives.
+ */
 function run(step) {
-  const started = Date.now();
-  const [cmd, ...args] = step.cmd;
-  const res = spawnSync(cmd, args, {
-    cwd: ROOT,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const [cmd, ...args] = step.cmd;
+    const child = spawn(cmd, args, { cwd: ROOT });
+    let out = "";
+    const tee = (chunk) => {
+      const text = chunk.toString();
+      out += text;
+      process.stdout.write(text);
+    };
+    child.stdout.on("data", tee);
+    child.stderr.on("data", tee);
+    child.on("error", (e) => {
+      out += `${e.message}\n`;
+      process.stdout.write(`${e.message}\n`);
+    });
+    child.on("close", (code) => {
+      const counter = step.count ? COUNTERS[step.count] : null;
+      resolve({
+        ...step,
+        ok: code === 0,
+        seconds: (Date.now() - started) / 1000,
+        counts: counter ? counter(out) : null,
+      });
+    });
   });
-  const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
-  const counter = step.count ? COUNTERS[step.count] : null;
-  return {
-    ...step,
-    ok: res.status === 0,
-    seconds: (Date.now() - started) / 1000,
-    counts: counter ? counter(out) : null,
-    out,
-  };
 }
 
-function main(argv) {
+const RULE = "─".repeat(72);
+
+async function main(argv) {
   const quick = argv.includes("--quick");
   const mobile = argv.includes("--mobile");
   const steps = stepsFor({ quick, mobile });
@@ -162,36 +189,36 @@ function main(argv) {
     return 0;
   }
 
-  const width = Math.max(...steps.map((s) => s.name.length));
   const results = [];
   for (const step of steps) {
-    process.stdout.write(`${pad(step.name, width)}  … `);
-    const r = run(step);
-    results.push(r);
+    console.log(`\n${RULE}\n▶ ${step.name}  (${step.cmd.join(" ")})\n`);
+    results.push(await run(step));
+  }
+
+  // The table, after everything, so the verdict is the last thing on screen
+  // even though each step's own output has already gone by.
+  const width = Math.max(...steps.map((s) => s.name.length));
+  console.log(`\n${RULE}`);
+  for (const r of results) {
     const count = r.counts
       ? `${r.counts.passed} passed` +
         (r.counts.failed > 0 ? `, ${r.counts.failed} FAILED` : "")
       : r.ok
         ? "ok"
         : "FAILED";
-    process.stdout.write(`${r.ok ? "ok" : "FAIL"}  ${count}`);
-    console.log(`  (${r.seconds.toFixed(1)}s)`);
-  }
-
-  // The output of whatever failed, after the table, so the summary is not
-  // buried under a thousand lines of someone else's logs.
-  const broken = results.filter((r) => !r.ok);
-  for (const r of broken) {
-    console.error(`\n${"─".repeat(72)}\n${r.name}: ${r.cmd.join(" ")}\n`);
-    console.error(r.out.trimEnd());
+    console.log(
+      `${pad(r.name, width)}  ${r.ok ? "ok  " : "FAIL"}  ` +
+        `${pad(count, 22)}(${r.seconds.toFixed(1)}s)`,
+    );
   }
 
   const passed = results.reduce((n, r) => n + (r.counts?.passed ?? 0), 0);
   const failed = results.reduce((n, r) => n + (r.counts?.failed ?? 0), 0);
   const checks = results.filter((r) => !r.counts);
   const seconds = results.reduce((n, r) => n + r.seconds, 0);
+  const broken = results.filter((r) => !r.ok);
 
-  console.log(`\n${"─".repeat(72)}`);
+  console.log(RULE);
   console.log(
     `${passed} tests passed` +
       (failed > 0 ? `, ${failed} FAILED` : "") +
@@ -202,6 +229,7 @@ function main(argv) {
   if (!mobile) console.log("(--mobile to add the Playwright run)");
   if (broken.length > 0) {
     console.log(`FAILED: ${broken.map((r) => r.name).join(", ")}`);
+    console.log("Scroll up to each ▶ heading for that step's own output.");
     return 1;
   }
   console.log("everything green");
@@ -209,5 +237,5 @@ function main(argv) {
 }
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(main(process.argv.slice(2)));
+  process.exit(await main(process.argv.slice(2)));
 }
