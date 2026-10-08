@@ -67,12 +67,12 @@ ctx.fillStyle = "#d8ecf4";
 ctx.font = "64px sans-serif";
 ctx.fillText("Sample scene · mobile layout test", 100, 450);
 const shot = canvas.toDataURL("image/jpeg");
-const html = `<div class={"reading"}>いちじるしい</div><div class={"pitch"}>Dictionary pitch information</div>
-<div class="section"><div class={"section-title"}>Kanji</div><div class="kanji-block"><span class="kanji-char">著</span><span class="kanji-meaning">renowned</span><div class={"kanji-reading-row"}>音<div class={"kanji-reading-chips"}>チョ</div></div><p class="kanji-story"><span class={"kanji-story-src"}>RTK</span>Sample mnemonic text to check wrapping and spacing.</p></div></div>
-<div class={"section"}><div class={"section-title"}>読み方</div><div class={"furigana"}><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
-<div class={"section"}><div class={"section-title"}>Meaning</div><p>A noticeable or considerable change, often used in formal descriptions.</p></div>
-<div class="section"><div class={"section-title"}>Examples</div><div class="example"><p class={"example-jp"}>技術は著しく進歩した。</p><p class={"example-reading"}>ぎじゅつはいちじるしくしんぽした。</p><p class={"example-en"}>Technology advanced considerably.</p></div></div>
-<div class="section"><div class={"section-title"}>In Context</div><p class={"ctx-translation"}>You significantly undermined the trust and order of the legal profession.</p><div class={"ctx-block"}><span class={"ctx-label"}>Word in context</span><p>著しく intensifies the accusation. The speaker stresses how serious the damage is.</p></div><div class="ctx-block"><span class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks long English text wrapping inside a narrow review card.</p></div></div>`;
+const html = `<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch information</div>
+<div class="section"><div class="section-title">Kanji</div><div class="kanji-block"><span class="kanji-char">著</span><span class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and spacing.</p></div></div>
+<div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
+<div class="section"><div class="section-title">Meaning</div><p>A noticeable or considerable change, often used in formal descriptions.</p></div>
+<div class="section"><div class="section-title">Examples</div><div class="example"><p class="example-jp">技術は著しく進歩した。</p><p class="example-reading">ぎじゅつはいちじるしくしんぽした。</p><p class="example-en">Technology advanced considerably.</p></div></div>
+<div class="section"><div class="section-title">In Context</div><p class="ctx-translation">You significantly undermined the trust and order of the legal profession.</p><div class="ctx-block"><span class="ctx-label">Word in context</span><p>著しく intensifies the accusation. The speaker stresses how serious the damage is.</p></div><div class="ctx-block"><span class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks long English text wrapping inside a narrow review card.</p></div></div>`;
 const prompt =
   "You are a Japanese language card generator.\nWord: 著しい\nSubtitle: " +
   line +

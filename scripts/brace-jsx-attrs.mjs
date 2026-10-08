@@ -33,6 +33,45 @@ import { LIMIT, isChecked } from "./line-width.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/**
+ * Index ranges on this line that sit INSIDE a string, plus the quote the line
+ * leaves open.
+ *
+ * Carried state alone was not enough. The line that OPENS a template literal
+ * starts as code, so `const html = \`<div class="reading">…` was still
+ * rewritten — the attribute is inside the literal, but the LINE is not. What
+ * matters is whether the match position is inside a string, which needs the
+ * spans and not just a flag.
+ */
+export function stringRanges(line, entering = null) {
+  const ranges = [];
+  let quote = entering;
+  let start = quote ? 0 : -1;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\") {
+        i += 1;
+        continue;
+      }
+      if (c === quote) {
+        ranges.push([start, i]);
+        quote = null;
+      }
+      continue;
+    }
+    if (c === "/" && line[i + 1] === "/") break;
+    if (c === '"' || c === "'" || c === "`") {
+      quote = c;
+      start = i;
+    }
+  }
+  if (quote) ranges.push([start, line.length]);
+  return { ranges, quote };
+}
+
+const inside = (ranges, i) => ranges.some(([a, b]) => i > a && i < b);
+
 /** `attr="value"` on a line, as `{ start, end, name, value }`, or null. */
 export function stringAttr(line) {
   // The LONGEST such attribute: a line with several is best helped by
@@ -61,12 +100,15 @@ export function isSafeToBrace(value) {
 }
 
 /** The rewritten line, or null to leave it alone. */
-export function braceAttr(line, limit = LIMIT) {
+export function braceAttr(line, limit = LIMIT, entering = null) {
   if (line.replace(/\r$/, "").length <= limit) return null;
   // Already an expression, or a line that is not markup at all.
-  if (!line.includes("=\"")) return null;
+  if (!line.includes('="')) return null;
   const attr = stringAttr(line);
   if (!attr) return null;
+  // Inside a string, this is HTML or data, not JSX.
+  const { ranges } = stringRanges(line, entering);
+  if (inside(ranges, attr.start)) return null;
   if (!isSafeToBrace(attr.value)) return null;
   // Nothing gained if the value alone cannot fit on its own line.
   const indent = /^\s*/.exec(line)[0].length;
@@ -81,8 +123,16 @@ export function braceAttr(line, limit = LIMIT) {
 export function braceText(text, limit = LIMIT) {
   const out = [];
   let braced = 0;
+  // Carried across lines, because `class="reading"` inside an HTML TEMPLATE
+  // LITERAL is not JSX — bracing it produces markup whose class attribute is
+  // literally `{"reading"}`. apps/web/qa/review.tsx holds exactly that: a
+  // multi-line `const html = \`<div class="reading">…\`` for the review-card
+  // preview, and six of its attributes were rewritten before I noticed.
+  let quote = null;
   for (const line of text.split("\n")) {
-    const replacement = braceAttr(line, limit);
+    const enteringQuote = quote;
+    ({ quote } = stringRanges(line, quote));
+    const replacement = braceAttr(line, limit, enteringQuote);
     if (replacement) {
       out.push(replacement);
       braced += 1;

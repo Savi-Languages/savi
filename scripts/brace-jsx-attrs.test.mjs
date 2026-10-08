@@ -72,3 +72,49 @@ test("counts what it changed and leaves the rest alone", () => {
   assert.equal(res.braced, 1);
   assert.ok(res.text.includes('<b className="x">'));
 });
+
+test("leaves HTML inside a template literal alone", () => {
+  // `class="x"` in a template literal is HTML, not JSX. Bracing it gives the
+  // element a class attribute reading `{"x"}` — which is what happened to
+  // apps/web/qa/review.tsx, in six places, before this guard existed.
+  const text = [
+    "const html = `<div class=\"reading\">x</div>",
+    `<div class="section"><div class="section-title">${classes(14)}</div></div>`,
+    "<p class=\"end\">y</p>`;",
+  ].join("\n");
+  const res = braceText(text, 80);
+  assert.equal(res.braced, 0, "HTML in a string is not JSX");
+  assert.equal(res.text, text);
+});
+
+test("still braces real JSX after a template literal has closed", () => {
+  const text = [
+    "const html = `<div class=\"a\">x</div>`;",
+    `  <div className="flex ${classes(14)}">`,
+  ].join("\n");
+  const res = braceText(text, 80);
+  assert.equal(res.braced, 1);
+  assert.ok(res.text.includes('className={"flex'));
+});
+
+test("leaves the line that OPENS a template literal alone", () => {
+  // Carried state is not enough: this line starts as CODE and the attribute
+  // is inside the literal it opens. It was rewritten twice before the fix —
+  // once with no guard, once with a guard that only looked at carried state.
+  const line =
+    'const html = `<div class="reading">x</div><div class="pitch">y</div>' +
+    `<p class="${classes(6)}">z</p>`;
+  assert.ok(line.length > 80);
+  assert.equal(braceAttr(line, 80), null);
+  const res = braceText(line, 80);
+  assert.equal(res.braced, 0);
+  assert.equal(res.text, line);
+});
+
+test("braces a JSX attribute that follows a closed string on the same line", () => {
+  const line = `  <div title={t} className="flex ${classes(13)}">`;
+  assert.ok(line.length > 80);
+  const out = braceAttr(line, 80);
+  assert.ok(out, "the className is real JSX here");
+  assert.ok(out.includes('className={"flex'));
+});
