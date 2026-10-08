@@ -228,7 +228,10 @@ export function splitLine(line, lang, limit = LIMIT) {
 
   // TS/JS: adjacent-literal concatenation. Never valid in an import
   // specifier, which is why those are declined outright.
-  if (/^\s*(import|export)\b/.test(line) && /\bfrom\b/.test(line)) return null;
+  // `from` must appear in the CODE, before any quote — otherwise an
+  // `export const RULE = \`… from …\`` is declined because its PROSE happens
+  // to contain the word, which is what kept rules.ts at 240 columns.
+  if (/^\s*(?:import|export)\b[^"'`]*\bfrom\b/.test(line)) return null;
 
   // A JSX attribute value needs braces before it can hold an expression:
   // `className="a " + "b"` is not valid, `className={"a " + "b"}` is. These

@@ -81,8 +81,7 @@ export function templateState(line, open = false) {
     if (c === "`") {
       inTemplate = true;
       openedAt = i;
-    }
-    else if (c === '"' || c === "'") {
+    } else if (c === '"' || c === "'") {
       // Skip an ordinary literal whole; it cannot reach the next line.
       const q = c;
       let j = i + 1;

@@ -15,7 +15,9 @@ import {
 } from "./concat-raw-strings.mjs";
 
 test("finds raw literals and their bodies", () => {
-  const lits = rawLiterals('let a = r#"one"#; let b = r"two"; let c = br##"3"##;');
+  const lits = rawLiterals(
+    'let a = r#"one"#; let b = r"two"; let c = ' + 'br##"3"##;',
+  );
   assert.deepEqual(
     lits.map((l) => [l.prefix, l.hashes, l.body]),
     [
@@ -80,7 +82,8 @@ test("rewrites a long prompt const, value unchanged", () => {
   const src = `const SYSTEM: &str = r#"${body}"#;\n`;
   const { text, changed } = rewrite(src, 80);
   assert.equal(changed, 1);
-  for (const l of text.split("\n")) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  for (const l of text.split("\n"))
+    assert.ok(l.length <= 80, `${l.length}: ` + `${l}`);
   // Rebuild what the compiler would: every literal inside concat!, in order.
   const rebuilt = [...text.matchAll(/r(#*)"([\s\S]*?)"\1,|"\\n",/g)]
     .map((m) => (m[0] === '"\\n",' ? "\n" : m[2]))
@@ -108,7 +111,8 @@ test("prefers a space, so prose stays readable", () => {
   for (const p of parts) {
     assert.ok(Array.from(p).length <= 24);
     // No piece may start or end mid-word.
-    if (p !== parts[parts.length - 1]) assert.ok(p.endsWith(" "), `mid-word: ${p}`);
+    if (p !== parts[parts.length - 1])
+      assert.ok(p.endsWith(" "), `mid-word: ${p}`);
   }
 });
 

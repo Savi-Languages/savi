@@ -283,3 +283,23 @@ test("a multi-line plain literal round-trips", () => {
   // Undo the continuations and the original two lines come back.
   assert.equal(res.text.replace(/\\\n\s*/g, ""), text.replace(/\\\n\s*/g, ""));
 });
+
+test("an export whose PROSE says 'from' is not an import", () => {
+  // The guard used to test the whole line, so a prompt containing the word
+  // was treated as an `export … from …` and declined. rules.ts stayed at
+  // 240 columns because of it.
+  const line =
+    "export const RULE = `Consequences are honest. A reply that comes " +
+    "from the wrong character is the bug this rule exists to prevent.`;";
+  assert.ok(line.length > 80);
+  const out = splitLine(line, "ts", 80);
+  assert.ok(out, "should split");
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(tsRejoin(out), line);
+});
+
+test("a real import is still declined", () => {
+  const line =
+    `import { aVeryLongName } from ` + `"../../../${"a/".repeat(30)}mod";`;
+  assert.equal(splitLine(line, "ts", 80), null);
+});

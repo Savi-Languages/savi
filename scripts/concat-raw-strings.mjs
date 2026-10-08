@@ -119,7 +119,9 @@ export function piecesFor(body, prefix, hashes, indent, limit = LIMIT) {
         // A piece needing extra hashes may no longer fit; re-chunk it.
         if (indent + pad + Array.from(part).length > limit) {
           for (const small of chunk(part, limit - indent - pad)) {
-            pieces.push(`${prefix}${hashesFor(small, hashes)}"${small}"${hashesFor(small, hashes)}`);
+            pieces.push(
+              `${prefix}${hashesFor(small, hashes)}"${small}"${hashesFor(small, hashes)}`,
+            );
           }
         } else {
           pieces.push(`${prefix}${h}"${part}"${h}`);

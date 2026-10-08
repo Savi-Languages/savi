@@ -88,7 +88,8 @@ test("leaves a line with nothing to cut at", () => {
 test("only touches lines that START inside a literal", () => {
   // The opening line has code on it, and a continuation there would swallow
   // the assignment's own indentation.
-  const text = `  const shape = \`Reply as JSON ${"and more words ".repeat(6)}\`;`;
+  const text =
+    `  const shape = \`Reply as JSON ` + `${"and more words ".repeat(6)}\`;`;
   const res = wrapText(text, 80);
   assert.equal(res.wrapped, 0);
   assert.equal(res.text, text);
@@ -114,7 +115,8 @@ test("a continuation right after the backtick adds nothing", () => {
 });
 
 test("wraps the line that opens a template literal", () => {
-  const line = `  const shape = \`Reply as JSON: ${"and more words ".repeat(6)}done`;
+  const line =
+    `  const shape = \`Reply as JSON: ` + `${"and more words ".repeat(6)}done`;
   assert.ok(line.length > 80);
   const out = wrapOpeningLine(line, 80);
   assert.ok(out, "should wrap");
@@ -141,11 +143,12 @@ test("finds the backtick that is actually still open", () => {
 
 test("refuses a nested-template line rather than split an expression", () => {
   const line =
-    '              detail: `${me ? (names[me.code] ?? `code ${me.code}`) ' +
+    "              detail: `${me ? (names[me.code] ?? `code ${me.code}`) " +
     ': "unknown"}${';
   assert.ok(line.length > 80);
   const out = wrapOpeningLine(line, 80);
   // Either it declines, or whatever it returns rejoins exactly.
   if (out) assert.equal(rejoin(out), line);
-  for (const l of out ?? []) assert.ok(!/`\\$/.test(l) || l.indexOf("`") === l.lastIndexOf("`"));
+  for (const l of out ?? [])
+    assert.ok(!/`\\$/.test(l) || l.indexOf("`") === l.lastIndexOf("`"));
 });

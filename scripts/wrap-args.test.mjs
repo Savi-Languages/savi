@@ -174,7 +174,10 @@ test("depth comes back to zero on a balanced line", () => {
   // A bracket inside a string does not count.
   assert.equal(d('let s = "a ( b";'), 0);
   // An UNTERMINATED string is carried, so the next line is not read as code.
-  assert.equal(depthAfter('let srt = "1\\n00:00:01,000 --> \\', "rs", 0).quote, '"');
+  assert.equal(
+    depthAfter('let srt = "1\\n00:00:01,000 --> \\', "rs", 0).quote,
+    '"',
+  );
 });
 
 test("never breaks a comma inside a multi-line string literal", () => {
@@ -184,8 +187,10 @@ test("never breaks a comma inside a multi-line string literal", () => {
   // Breaking there made parse_subtitles reject the cue:
   //   Parse("bad timestamp \"000\" in timing line ...")
   const text = [
-    '        let srt = "1\\n00:00:01,000 --> 00:00:02,000\\n{\\\\an8}<i>x</i>\\n\\n\\',
-    '                   2\\n00:00:03,000 --> 00:00:04,000\\n<c.yellow>y</c>\\n\\n\\',
+    '        let srt = "1\\n00:00:01,000 --> ' +
+      "00:00:02,000\\n{\\\\an8}<i>x</i>\\n\\n\\",
+    "                   2\\n00:00:03,000 --> " +
+      "00:00:04,000\\n<c.yellow>y</c>\\n\\n\\",
     '                   3\\n00:00:05,000 --> 00:00:06,000\\n<i></i>\\n";',
   ].join("\n");
   const res = wrapText(text, 80, 4, "rs");

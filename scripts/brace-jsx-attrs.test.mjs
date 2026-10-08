@@ -5,7 +5,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { braceAttr, braceText, isSafeToBrace, stringAttr } from "./brace-jsx-attrs.mjs";
+import {
+  braceAttr,
+  braceText,
+  isSafeToBrace,
+  stringAttr,
+} from "./brace-jsx-attrs.mjs";
 
 const classes = (n) => Array.from({ length: n }, (_, i) => `c-${i}`).join(" ");
 
@@ -45,7 +50,7 @@ test("braces a long Tailwind class list, value untouched", () => {
   assert.ok(out);
   assert.ok(out.includes(`className={"${value}"}`));
   // Exactly the original line plus two braces.
-  assert.equal(out.replace("={\"", '="').replace("\"}", '"'), line);
+  assert.equal(out.replace('={"', '="').replace('"}', '"'), line);
 });
 
 test("leaves a line that already fits", () => {
@@ -78,9 +83,10 @@ test("leaves HTML inside a template literal alone", () => {
   // element a class attribute reading `{"x"}` — which is what happened to
   // apps/web/qa/review.tsx, in six places, before this guard existed.
   const text = [
-    "const html = `<div class=\"reading\">x</div>",
-    `<div class="section"><div class="section-title">${classes(14)}</div></div>`,
-    "<p class=\"end\">y</p>`;",
+    'const html = `<div class="reading">x</div>',
+    `<div class="section"><div ` +
+      `class="section-title">${classes(14)}</div></div>`,
+    '<p class="end">y</p>`;',
   ].join("\n");
   const res = braceText(text, 80);
   assert.equal(res.braced, 0, "HTML in a string is not JSX");
@@ -89,7 +95,7 @@ test("leaves HTML inside a template literal alone", () => {
 
 test("still braces real JSX after a template literal has closed", () => {
   const text = [
-    "const html = `<div class=\"a\">x</div>`;",
+    'const html = `<div class="a">x</div>`;',
     `  <div className="flex ${classes(14)}">`,
   ].join("\n");
   const res = braceText(text, 80);

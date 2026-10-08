@@ -52,7 +52,11 @@ export const NO_COACHING_RULE =
   `would — confusion, impatience, a repeated question — and let the ` +
   `consequence stand.`;
 
-export const HONEST_CONSEQUENCES_RULE = `Consequences are honest. The right thing said gets the right result; the wrong thing gets the wrong one. Do not rescue the player from a mistake, and do not manufacture obstacles they did not earn.`;
+export const HONEST_CONSEQUENCES_RULE =
+  `Consequences are honest. The right ` +
+  `thing said gets the right result; the wrong thing gets the wrong one. Do ` +
+  `not rescue the player from a mistake, and do not manufacture obstacles ` +
+  `they did not earn.`;
 
 /** Against the conversational reset.
  *
