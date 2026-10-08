@@ -257,6 +257,8 @@ ${EXAMPLES}`;
   // one per line, and the orchestrator, having read the moment, names the one
   // that fits it.
   const rest = (input.steer ?? []).filter((w) => w !== input.focus);
+  const theRest =
+    rest.length > 0 ? `\n\nThe rest of your register: ${rest.join(", ")}` : "";
   const steer =
     input.steer && input.steer.length > 0
       ? `\
@@ -267,7 +269,11 @@ them belong in this situation.${
               `you were going to say in a way that uses it, if that is at ` +
               `all natural.`
             : ""
-        }${rest.length > 0 ? `\n\nThe rest of your register: ${rest.join(", ")}` : ""}\n\nAim to use one of these in each line — choose the angle that lets you, since these are the words this situation is made of. Never bend a line to fit one in: a sentence that sounds like a vocabulary exercise is worse than one that uses none of them.\n</vocabulary>`
+        }${theRest}\
+\n\nAim to use one of these in each line — choose the angle that lets you, \
+since these are the words this situation is made of. Never bend a line to fit \
+one in: a sentence that sounds like a vocabulary exercise is worse than one \
+that uses none of them.\n</vocabulary>`
       : "";
 
   // ONE chronology. This was two blocks — a prose transcript and a separate

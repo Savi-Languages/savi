@@ -470,3 +470,45 @@ describe("who the player is answering", () => {
     );
   });
 });
+
+// ── The two clauses that had no test ────────────────────────────────────────
+//
+// `Planned for this moment` and `The register — …` were the only parts of this
+// prompt nothing asserted, and they are exactly the two whose interpolations
+// were lifted into locals to get a 225-column line under 80. Asserted
+// verbatim, so a restructuring that changed the WORDS cannot pass.
+
+describe("the planned beat and the register", () => {
+  const withPlan = (intent: string | null, remaining: string[]) =>
+    buildOrchestratorPrompt({
+      brief,
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      transcript: [],
+      act: { mode: "speech", text: "hola" } as LearnerAct,
+      present: brief.cast.map((c) => c.id),
+      intent,
+      remaining,
+    })
+      .messages.map((m) => m.content)
+      .join("\n");
+
+  it("states the planned beat verbatim", () => {
+    expect(withPlan("the driver asks for insurance", [])).toContain(
+      "\n\nPlanned for this moment: the driver asks for insurance",
+    );
+  });
+
+  it("states the register verbatim", () => {
+    expect(withPlan(null, ["seguro", "matrícula"])).toContain(
+      "\n\nThe register — words the player is practising, all of which " +
+        "belong here: seguro, matrícula",
+    );
+  });
+
+  it("says neither when there is nothing to say", () => {
+    const p = withPlan(null, []);
+    expect(p).not.toContain("Planned for this moment");
+    expect(p).not.toContain("The register —");
+  });
+});

@@ -223,12 +223,19 @@ ${cast}`;
   const elsewhere = input.brief.cast
     .map((c) => c.id)
     .filter((id) => !here.includes(id));
-  const where = `With the player right now: ${here.length > 0 ? here.map((id) => `${name(id)} (${id})`).join(", ") : "nobody"}.${
-    elsewhere.length > 0
-      ? ` Elsewhere: ` +
-        `${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.`
-      : ""
-  }`;
+  const planned = input.intent
+    ? `\n\nPlanned for this moment: ${input.intent}`
+    : "";
+  const register =
+    input.remaining.length > 0
+      ? `\n\nThe register — words the player is practising, all of which ` +
+        `belong here: ${input.remaining.join(", ")}`
+      : "";
+  const named = (ids: CharacterId[]) =>
+    ids.map((id) => `${name(id)} (${id})`).join(", ");
+  const where = `With the player right now: ${
+    here.length > 0 ? named(here) : "nobody"
+  }.${elsewhere.length > 0 ? ` Elsewhere: ${named(elsewhere)}.` : ""}`;
 
   const user = `${where}
 
@@ -247,7 +254,7 @@ something"
       : ""
   }
 
-${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nThe register — words the player is practising, all of which belong here: ${input.remaining.join(", ")}` : ""}
+${thisTurn}${planned}${register}
 
 Decide: what the world does in response, which characters (if any) react now, \
 and whether the player's goal has been reached or definitively lost.`;

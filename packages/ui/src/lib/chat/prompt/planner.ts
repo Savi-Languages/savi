@@ -83,10 +83,10 @@ export interface PlannerInput {
 
 function poolLines(pool: TargetWord[]): string {
   return pool
-    .map(
-      (w) =>
-        `- ${w.lemma} (${w.gloss})${w.direction === "production" ? " [aim to elicit]" : ""}`,
-    )
+    .map((w) => {
+      const elicit = w.direction === "production" ? " [aim to elicit]" : "";
+      return `- ${w.lemma} (${w.gloss})${elicit}`;
+    })
     .join("\n");
 }
 

@@ -325,6 +325,7 @@ function Expanded({
   wpm: WpmThreshold;
 }) {
   const ran = new Date(detail.createdAtMs);
+  const gloss = detail.watchGlossed ? "glossed" : "unglossed";
   return (
     <>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
@@ -369,9 +370,8 @@ function Expanded({
           <dt className="text-muted">Simulated plan</dt>
           <dd className="text-text">
             {Math.round(detail.viewMinutesPerDay)} min/day,{" "}
-            {Math.round(detail.reviewsPerDay)} reviews/day,{" "}
-            {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays}{" "}
-            days days
+            {Math.round(detail.reviewsPerDay)} reviews/day, {gloss} —{" "}
+            {detail.simDays} days
           </dd>
         </div>
         <div>

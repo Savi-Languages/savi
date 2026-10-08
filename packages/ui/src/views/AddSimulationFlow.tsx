@@ -70,6 +70,11 @@ interface MediaSetup {
 }
 
 /** Subtitle file types the picker offers, in both upload controls. */
+/** The one-line summary shown beside a fetched episode. Named because the
+ *  inline form ran to 84 columns and prettier will not break JSX text. */
+const doneSummary = (p: { lemmaCounts: unknown[]; cueCount: number }) =>
+  `${p.lemmaCounts.length} words · ${p.cueCount} cues`;
+
 const ACCEPT_SUBTITLES =
   ".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml";
 
@@ -971,8 +976,7 @@ function RunningStep({
               {ep.status === "done" && (
                 <span className="inline-flex items-center gap-1 text-muted">
                   <Icon name="check" size={14} />
-                  {ep.payload.lemmaCounts.length} words · {ep.payload.cueCount}{" "}
-                  cues
+                  {doneSummary(ep.payload)}
                 </span>
               )}
               {/* Your own file — from this run's upload or the server-side

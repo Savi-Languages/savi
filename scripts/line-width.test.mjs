@@ -1,13 +1,10 @@
 // Two jobs in one file, deliberately.
 //
-// The unit tests below pin the ratchet's behaviour — above all that going
-// UNDER the baseline passes, because a check that punishes an improvement is
-// a check someone deletes.
-//
-// The last test is the enforcement itself: it runs the real check over the
-// real repo. That is what puts an 80-column limit in `pnpm test:scripts` —
-// which CI already runs on all three Rust legs, so none of this needed a
-// workflow change.
+// The unit tests below pin what counts as a long line and which files are
+// checked at all. The last one is the enforcement: it runs the real check
+// over the real repo, which is what puts an 80-column limit in
+// `pnpm test:scripts` — and CI already runs that on all three Rust legs, so
+// none of this needed a workflow change.
 
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -18,7 +15,6 @@ import test from "node:test";
 import {
   EXTENSIONS,
   LIMIT,
-  compare,
   isChecked,
   overLongLines,
   scan,
@@ -53,48 +49,31 @@ test("skips what nobody wrote by hand", () => {
   assert.equal(isChecked("apps/desktop/dist-probe/assets/index-a.js"), false);
   assert.equal(isChecked("crates/savi-daemon/src/data/rtk-kanji.json"), false);
   assert.equal(isChecked("apps/web/dist/main.js"), false);
-  // A lockfile is a .yaml the resolver wrote, and it would have been the
-  // fourth-largest entry in the baseline.
+  // A lockfile is a .yaml the resolver wrote.
   assert.equal(isChecked("pnpm-lock.yaml"), false);
 });
 
-test("fails a file that gained a long line", () => {
+test("reports a long line in any checked file", () => {
   const long = `${"x".repeat(LIMIT + 1)}\n${"y".repeat(LIMIT + 1)}`;
-  const violations = scan(["a.ts"], () => long);
-  const { regressions } = compare(violations, { "a.ts": 1 });
-  assert.equal(regressions.length, 1);
-  assert.equal(regressions[0].allowed, 1);
-  assert.equal(regressions[0].actual, 2);
-  // The lines come with it: a count alone gives the author nowhere to look.
+  const violations = scan(["a.ts", "b.md"], () => long);
+  // The .md is not checked at all, so only the .ts is reported.
+  assert.deepEqual(Object.keys(violations), ["a.ts"]);
   assert.deepEqual(
-    regressions[0].lines.map((l) => l.line),
+    violations["a.ts"].map((v) => v.line),
     [1, 2],
   );
 });
 
-test("fails a NEW file's first long line", () => {
-  const violations = scan(["new.rs"], () => "z".repeat(LIMIT + 1));
-  assert.equal(compare(violations, {}).regressions.length, 1);
+test("reports nothing for a file that fits", () => {
+  assert.deepEqual(scan(["a.ts"], () => "x".repeat(LIMIT)), {});
 });
 
-test("passes a file that is under its baseline, and offers to bank it", () => {
-  // The whole point. Failing here would make the ratchet something to switch
-  // off rather than something to pay down.
-  const violations = scan(["a.ts"], () => "x".repeat(LIMIT + 1));
-  const { regressions, improved } = compare(violations, { "a.ts": 4 });
-  assert.deepEqual(regressions, []);
-  assert.deepEqual(improved, [{ path: "a.ts", allowed: 4, actual: 1 }]);
-});
-
-test("notices a file that went all the way clean", () => {
-  const { regressions, improved } = compare({}, { "a.ts": 3 });
-  assert.deepEqual(regressions, []);
-  assert.deepEqual(improved, [{ path: "a.ts", allowed: 3, actual: 0 }]);
-});
-
-test("THE REPO: no file is over its line-width baseline", () => {
-  // The enforcement. `--update` is how a deliberate exception is recorded,
-  // and the commit message is where it is justified.
+test("THE REPO: nothing is over 80 columns", () => {
+  // Absolute, with no baseline and no allowance list — the backlog this
+  // started from (9441 lines) turned out to be entirely solvable, including
+  // the prompts, so there is nothing left to excuse. `concat!` in Rust and a
+  // template-literal line continuation in TS both wrap a string without
+  // changing it, which is what removed the last reason to keep a baseline.
   const run = () =>
     execFileSync("node", [join(ROOT, "scripts/line-width.mjs")], {
       cwd: ROOT,
