@@ -229,7 +229,8 @@ export class DriveClient {
     const q =
       `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
-    const url = `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`;
+    const query = encodeURIComponent(q);
+    const url = `${DRIVE_API}/files?q=${query}&fields=files(id)&pageSize=1`;
     const found = await this.json<{ files: { id: string }[] }>(url, {
       method: "GET",
     });
@@ -293,7 +294,8 @@ export class DriveClient {
 
   private async listWhere(q: string): Promise<DriveFile[]> {
     const fields =
-      "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
+      "nextPageToken,files(id,name,description,size,md5Checksum," +
+      "appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -378,7 +380,8 @@ export class DriveClient {
     metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
-      `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=resumable&fields=id,md5Checksum,size`,
+      `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}` +
+        "?uploadType=resumable&fields=id,md5Checksum,size",
       "PATCH",
       metadata,
     );

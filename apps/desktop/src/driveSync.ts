@@ -392,9 +392,10 @@ export async function driveSyncCycle(
 
   for (const episode of episodes) {
     let manifest: SyncManifest;
+    const id = encodeURIComponent(episode.id);
     try {
       const res = await deps.fetchFn(
-        `${daemonBase}/v2/episodes/${encodeURIComponent(episode.id)}/sync-manifest`,
+        `${daemonBase}/v2/episodes/${id}/sync-manifest`,
         {
           headers: daemonAuth,
         },
@@ -417,6 +418,7 @@ export async function driveSyncCycle(
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
     const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    const epId = encodeURIComponent(manifest.episodeId);
     // The FITTED id — what actually gets stamped remotely, so it is also what
     // every remote-index lookup must use.
     const captureKey = fitId("saviCaptureId", captureId);
@@ -466,7 +468,7 @@ export async function driveSyncCycle(
           // "couldn't optimise" into "episode failed to sync".
           try {
             const localSidecarRes = await deps.fetchFn(
-              `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sidecar`,
+              `${daemonBase}/v2/episodes/${epId}/sidecar`,
               { headers: daemonAuth },
             );
             if (localSidecarRes.ok) {
@@ -493,7 +495,7 @@ export async function driveSyncCycle(
           );
 
           const imp = await deps.fetchFn(
-            `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/takes/import`,
+            `${daemonBase}/v2/episodes/${epId}/takes/import`,
             {
               method: "POST",
               headers: { ...daemonAuth, "content-type": "application/json" },
@@ -514,7 +516,7 @@ export async function driveSyncCycle(
           // The merge rebuilt local files — re-read the manifest for fresh
           // md5s.
           const again = await deps.fetchFn(
-            `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`,
+            `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
             { headers: daemonAuth },
           );
           if (!again.ok) {

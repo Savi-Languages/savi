@@ -1005,7 +1005,9 @@ mod tests {
                 "Custom instruction\nKeep this literal: 教授"
             );
             serde_json::json!({"text": "{\"word_in_context\":\"career \
-                 goal\",\"sentence_in_context\":\"reported ambition\"}", "truncated":false}).to_string()
+                 goal\",\"sentence_in_context\":\"reported ambition\"}",
+                "truncated":false})
+            .to_string()
         });
         let cloud = Cloud {
             base_url: &base,
@@ -1335,7 +1337,10 @@ mod tests {
 
     #[test]
     fn tolerates_a_code_fence_and_drops_blank_items() {
-        let text = "```json\n{\"core_meaning\":\"x\",\"examples\":[{\"jp\":\"\",\"en\":\"\"},{\"jp\":\"あ\",\"en\":\"a\"}]}\n```";
+        let text = concat!(
+            "```json\n{\"core_meaning\":\"x\",\"examples\":",
+            "[{\"jp\":\"\",\"en\":\"\"},{\"jp\":\"あ\",\"en\":\"a\"}]}\n```"
+        );
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("x"));
         assert_eq!(e.examples.len(), 1, "the blank example is dropped");
@@ -1449,7 +1454,10 @@ mod tests {
 
     #[test]
     fn parse_segmentation_tolerates_a_fence_and_drops_empty_surfaces() {
-        let text = "```json\n{\"chunks\":[{\"surface\":\"\"},{\"surface\":\"本\",\"meaning\":\"book\"}]}\n```";
+        let text = concat!(
+            "```json\n{\"chunks\":[{\"surface\":\"\"},",
+            "{\"surface\":\"本\",\"meaning\":\"book\"}]}\n```"
+        );
         let raw = parse_segmentation(text).expect("parses");
         assert_eq!(raw.len(), 1, "the empty-surface chunk is dropped");
         assert_eq!(raw[0].surface, "本");

@@ -128,5 +128,24 @@ pub fn frequency_evidence(term: &str) -> serde_json::Value {
         return serde_json::json!({"source":"JMdict","available":false});
     };
     let (not_common, _, bucket) = commonness_key(entry, term);
-    serde_json::json!({"source":"JMdict priority tags","sourceUrl":"https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html","common":!not_common,"newspaperRankBand":if bucket==u32::MAX {None}else{Some([(bucket-1)*500+1,bucket*500])},"limitation":"Rough matched-spelling commonness; newspaper band is not spoken or sense-specific frequency."})
+    const SOURCE_URL: &str = concat!(
+        "https://www.edrdg.org/wiki/",
+        "JMdict-EDICT_Dictionary_Project.html"
+    );
+    const LIMITATION: &str = concat!(
+        "Rough matched-spelling commonness; newspaper band is not spoken ",
+        "or sense-specific frequency."
+    );
+    let band = if bucket == u32::MAX {
+        None
+    } else {
+        Some([(bucket - 1) * 500 + 1, bucket * 500])
+    };
+    serde_json::json!({
+        "source": "JMdict priority tags",
+        "sourceUrl": SOURCE_URL,
+        "common": !not_common,
+        "newspaperRankBand": band,
+        "limitation": LIMITATION,
+    })
 }

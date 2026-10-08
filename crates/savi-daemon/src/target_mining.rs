@@ -328,7 +328,12 @@ fn export(
             &path.to_string_lossy(),
         )?;
     }
-    let mut front=format!("<div class=word>{}</div><div class=sentence>{}</div><span style=\"display:none\" aria-hidden=\"true\">{tag}</span>",html(&artifact.lemma),html(&artifact.line_text));
+    let mut front = format!(
+        "<div class=word>{}</div><div class=sentence>{}</div>\
+         <span style=\"display:none\" aria-hidden=\"true\">{tag}</span>",
+        html(&artifact.lemma),
+        html(&artifact.line_text)
+    );
     if let Some(audio) = &artifact.audio_file {
         front.push_str(&format!("[sound:{audio}]"));
     }

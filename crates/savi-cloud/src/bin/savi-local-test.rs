@@ -139,7 +139,11 @@ mod tests {
     use super::*;
     #[test]
     fn seed_source_forces_read_only_even_if_options_requested_writes() {
-        let value = read_only_source("postgres://user:secret@source.example/db?sslmode=require&options=-c%20default_transaction_read_only%3Doff").unwrap();
+        let source = concat!(
+            "postgres://user:secret@source.example/db?sslmode=require",
+            "&options=-c%20default_transaction_read_only%3Doff"
+        );
+        let value = read_only_source(source).unwrap();
         let parsed = url::Url::parse(&value).unwrap();
         let options: Vec<_> = parsed
             .query_pairs()

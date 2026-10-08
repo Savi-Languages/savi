@@ -29,7 +29,9 @@ export function episodeTargetsPath(
 ): string {
   if (identity.mediaType !== "tv")
     throw new Error("Target words currently support TV episodes.");
-  return `/v2/episodes/${identity.tmdbId}/${identity.season}/${identity.episode}/targets?lang=${encodeURIComponent(lang)}`;
+  const { tmdbId, season, episode } = identity;
+  const l = encodeURIComponent(lang);
+  return `/v2/episodes/${tmdbId}/${season}/${episode}/targets?lang=${l}`;
 }
 
 export type TargetDecision =
@@ -48,7 +50,8 @@ export function targetAction(
     lemma,
     pos: null,
     intervalDays: null,
-    source: `episode:${identity.tmdbId}:S${identity.season}E${identity.episode}`,
+    source:
+      `episode:${identity.tmdbId}` + `:S${identity.season}E${identity.episode}`,
     occurredAtMs: now,
     createdAtMs: now,
   };

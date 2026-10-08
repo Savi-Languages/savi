@@ -32,6 +32,7 @@
 //! [`MAX_SESSION_MS`]; Level 2 sums them.
 
 use crate::event::now_ms;
+use serde::{Deserialize, Serialize};
 
 /// Longest single session a client may emit. The clock flushes and reopens at
 /// this bound, so a hard crash loses at most this much credit — and it caps the
@@ -63,15 +64,7 @@ pub const DEFAULT_BUCKET_MS: i64 = 15 * 60_000;
 ///
 /// The ordering of the variants is the *depth ladder*, shallowest last.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ActivityKind {
@@ -141,9 +134,7 @@ impl ActivityKind {
 /// still split bare/glossed per the recall threshold, so this records the
 /// *mode*, not any token's outcome. `None` where the axis is meaningless
 /// (ambient, flashcard) and on all history.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GlossMode {
     /// No automatic gloss labels — subtitles unaided (hover may still occur).
@@ -181,7 +172,7 @@ impl GlossMode {
 /// which the user alt-tabbed away twice carries less than 5 minutes. The
 /// invariant `engaged_ms <= ended_at_ms - started_at_ms` is enforced by
 /// [`EngagementSession::sanitize`] at both write points.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementSession {
     pub id: String,
@@ -320,7 +311,7 @@ impl EngagementSession {
 
 /// Engaged milliseconds for one `(bucket, kind)` pair. Sparse — a bucket with
 /// no activity is simply absent, and the client zero-fills what it renders.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementBucket {
     /// Epoch ms (UTC) of the bucket's start — a multiple of the bucket width.
@@ -334,9 +325,7 @@ pub struct EngagementBucket {
 /// Explicit fields rather than a map on purpose: the TS mirror stays
 /// exhaustive, and adding a sixth [`ActivityKind`] becomes a compile error here
 /// instead of a silently-missing zero in every chart.
-#[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementByKind {
     pub flashcard_ms: i64,
@@ -370,7 +359,7 @@ impl EngagementByKind {
 }
 
 /// One provenance's total — "which shows did the time go to".
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceTotal {
     pub source: String,
@@ -415,9 +404,7 @@ pub fn bucket_over(
 }
 
 /// One kind's speech-exposure sums; measured WPM = tokens / (ms / 60000).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechTotal {
     pub speaking_ms: i64,
@@ -427,9 +414,7 @@ pub struct SpeechTotal {
 /// Speech-exposure totals per activity kind — the measured-WPM report seam.
 /// Explicit fields for the same reason as [`EngagementByKind`]: a sixth kind
 /// becomes a compile error, not a silently-missing zero.
-#[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechByKind {
     pub flashcard: SpeechTotal,

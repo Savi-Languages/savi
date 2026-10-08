@@ -412,7 +412,37 @@ async fn run(
             .await?;
         return Ok(Json(r));
     }
-    let payload = json!({"knowledgeBaseline":baseline,"maxPicks":remaining,"episode":{ "id":b.episode_id,"show":b.show,"title":b.episode_title},"transcript":lines.iter().map(|l|json!({"lineIndex":l.index,"text":l.text})).collect::<Vec<_>>(),"wordEvidence":evidence,"ankiStudyExamples":relevant,"candidates":candidates,"hoverChoices":saved.iter().filter(|i|i.lang==b.lang&&i.kind=="hover").map(|i|json!({"focus":i.focus,"meaning":i.meaning,"reason":i.reason,"feedback":i.feedback})).take(100).collect::<Vec<_>>()});
+    let transcript: Vec<_> = lines
+        .iter()
+        .map(|l| json!({ "lineIndex": l.index, "text": l.text }))
+        .collect();
+    let hover_choices: Vec<_> = saved
+        .iter()
+        .filter(|i| i.lang == b.lang && i.kind == "hover")
+        .map(|i| {
+            json!({
+                "focus": i.focus,
+                "meaning": i.meaning,
+                "reason": i.reason,
+                "feedback": i.feedback,
+            })
+        })
+        .take(100)
+        .collect();
+    let payload = json!({
+        "knowledgeBaseline": baseline,
+        "maxPicks": remaining,
+        "episode": {
+            "id": b.episode_id,
+            "show": b.show,
+            "title": b.episode_title,
+        },
+        "transcript": transcript,
+        "wordEvidence": evidence,
+        "ankiStudyExamples": relevant,
+        "candidates": candidates,
+        "hoverChoices": hover_choices,
+    });
     let Some(ai) = s.ai.clone() else {
         return Err(ApiError::bad_request(
             "Strong AI is unavailable; no discoveries were saved",
@@ -546,7 +576,18 @@ async fn run(
                 norm(&p.focus)
             ))
         );
-        let frequency:Vec<_>=candidates.iter().filter(|c|p.target_lemmas.contains(&c.lemma)).map(|c|json!({"lemma":c.lemma,"episodeCount":c.episode_count,"priorExposureDays":c.evidence.prior_exposure_days,"dictionary":c.frequency})).collect();
+        let frequency: Vec<_> = candidates
+            .iter()
+            .filter(|c| p.target_lemmas.contains(&c.lemma))
+            .map(|c| {
+                json!({
+                    "lemma": c.lemma,
+                    "episodeCount": c.episode_count,
+                    "priorExposureDays": c.evidence.prior_exposure_days,
+                    "dictionary": c.frequency,
+                })
+            })
+            .collect();
         let reason = format!(
             "AI discovery #{}: {} Frequency evidence: {}",
             added.len() + 1,

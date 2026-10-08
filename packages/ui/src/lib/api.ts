@@ -375,9 +375,8 @@ export class ApiClient {
 
   /** Audio element src for the recap reel (404s until built via buildRecap). */
   recapAudioUrl(episodeId: string): string {
-    return this.tokenizedUrl(
-      `${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
-    );
+    const id = encodeURIComponent(episodeId);
+    return this.tokenizedUrl(`${this.baseUrl}/v2/episodes/${id}/recap/audio`);
   }
 
   /** Audio element src for previewing a single take in the takes dashboard. */
@@ -810,8 +809,9 @@ export class ApiClient {
     size: number,
     mode: ReviewDirection,
   ): Promise<ReviewSessionResponse> {
+    const l = encodeURIComponent(lang);
     return this.getJson<ReviewSessionResponse>(
-      `/v2/review/${encodeURIComponent(lang)}/session?size=${size}&mode=${mode}`,
+      `/v2/review/${l}/session?size=${size}&mode=${mode}`,
     );
   }
 
@@ -993,8 +993,10 @@ export class ApiClient {
 
   /** Delete a take and rebuild. 400 if it's the only (or last enabled) take. */
   deleteTake(episodeId: string, takeId: string): Promise<SelectTakesResponse> {
+    const id = encodeURIComponent(episodeId);
+    const take = encodeURIComponent(takeId);
     return this.deleteJson<SelectTakesResponse>(
-      `/v2/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
+      `/v2/episodes/${id}/takes/${take}`,
     );
   }
 

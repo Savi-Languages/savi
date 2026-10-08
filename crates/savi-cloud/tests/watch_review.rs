@@ -654,7 +654,20 @@ impl savi_cloud::ai::LlmTransport for BaselineTutor {
             context["knowledgeBaseline"] == "recorded_history_complete";
         self.0.lock().unwrap().push(context);
         let answer = if complete {
-            serde_json::json!({"decision":"save","category":"new_word","focus":"手間取る","quote":"手間取った","meaning":"to take time or have trouble doing something","reason":"This useful verb has no prior matching study or encounter history in the chosen baseline","novelty":"","confidence":0.95,"targetLemmas":["手間取る"]})
+            serde_json::json!({
+                "decision": "save",
+                "category": "new_word",
+                "focus": "手間取る",
+                "quote": "手間取った",
+                "meaning": "to take time or have trouble doing something",
+                "reason": concat!(
+                    "This useful verb has no prior matching study or ",
+                    "encounter history in the chosen baseline"
+                ),
+                "novelty": "",
+                "confidence": 0.95,
+                "targetLemmas": ["手間取る"],
+            })
         } else {
             serde_json::json!({"decision":"defer",
                 "category":"uncertain",
@@ -1238,7 +1251,16 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
         vec![],
         fake.clone(),
     )));
-    let body = json!({"lang":"ja","episodeId":"test-discovery","subtitles":"1\n00:00:01,000 --> 00:00:02,000\n準備が必要です。\n\n2\n00:00:03,000 --> 00:00:04,000\n約束を守る。\n","watchedStartsMs":[1000]});
+    const SUBS: &str = concat!(
+        "1\n00:00:01,000 --> 00:00:02,000\n準備が必要です。\n\n",
+        "2\n00:00:03,000 --> 00:00:04,000\n約束を守る。\n"
+    );
+    let body = json!({
+        "lang": "ja",
+        "episodeId": "test-discovery",
+        "subtitles": SUBS,
+        "watchedStartsMs": [1000],
+    });
     assert_eq!(
         req(&a, "", "POST", "/v2/watch-review/discover", body.clone())
             .await

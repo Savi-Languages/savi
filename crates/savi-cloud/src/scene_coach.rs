@@ -109,7 +109,18 @@ pub async fn coach(
      cache: false }];
     // The user's own keys lead the strong chain here too (SV-10).
     let user_keys = ai::user_ai(&s, &user).await;
-    let result=tokio::task::spawn_blocking(move||ai::select_watch_line(&ai,&user_keys,&messages)).await.map_err(|_|ApiError::internal("Scene worker failed"))?.ok_or_else(||ApiError::new(StatusCode::SERVICE_UNAVAILABLE,"Strong AI could not respond. Check provider quota; no practice or review state changed."))?;
+    const UNAVAILABLE: &str = concat!(
+        "Strong AI could not respond. Check provider quota; ",
+        "no practice or review state changed."
+    );
+    let picked = tokio::task::spawn_blocking(move || {
+        ai::select_watch_line(&ai, &user_keys, &messages)
+    })
+    .await
+    .map_err(|_| ApiError::internal("Scene worker failed"))?;
+    let result = picked.ok_or_else(|| {
+        ApiError::new(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
+    })?;
     let raw = result.text.trim();
     let raw = raw
         .strip_prefix("```json")

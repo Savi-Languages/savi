@@ -88,9 +88,18 @@ pub async fn list(
         .await?
         .get("saviSavePausedHovers")
         .is_some_and(|r| r.value == true);
-    Ok(Json(
-        serde_json::json!({"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
-    ))
+    let decisions: Vec<_> = s
+        .store
+        .watch_context_recent(&user)
+        .await?
+        .iter()
+        .filter_map(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+        .collect();
+    Ok(Json(serde_json::json!({
+        "items": s.store.watch_review_list(&user).await?,
+        "savePausedHovers": enabled,
+        "aiDecisions": decisions,
+    })))
 }
 pub async fn save(
     State(s): State<Arc<AppState>>,

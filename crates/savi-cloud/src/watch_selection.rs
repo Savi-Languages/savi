@@ -644,7 +644,29 @@ pub async fn assess(
             })
         })
         .collect();
-    let context = json!({"knowledgeBaseline":baseline,"language":b.lang,"show":b.show,"episodeTitle":b.episode_title,"line":b.line_text,"nearbyDialogue":b.context,"wordEvidence":result.evidence,"relatedAnkiStudyExamples":study_examples,"ankiSnapshotObservedAtMs":result.knowledge_observed_at_ms,"existingReviewTargets":existing_focus,"policy":"Apply knowledgeBaseline to missing history. Prior exposure alone is not Known. Respect exact studied expressions; matching component words is not sufficient proof of phrase knowledge. A prior review schedule or already_known feedback is evidence only for that exact focus and sense. Treat a practiced focus as studied, and save a recurrence only when it adds a material new sense, construction, register, or demonstrated recall need."});
+    const POLICY: &str = concat!(
+        "Apply knowledgeBaseline to missing history. Prior exposure ",
+        "alone is not Known. Respect exact studied expressions; ",
+        "matching component words is not sufficient proof of phrase ",
+        "knowledge. A prior review schedule or already_known feedback ",
+        "is evidence only for that exact focus and sense. Treat a ",
+        "practiced focus as studied, and save a recurrence only when it ",
+        "adds a material new sense, construction, register, or ",
+        "demonstrated recall need.",
+    );
+    let context = json!({
+        "knowledgeBaseline": baseline,
+        "language": b.lang,
+        "show": b.show,
+        "episodeTitle": b.episode_title,
+        "line": b.line_text,
+        "nearbyDialogue": b.context,
+        "wordEvidence": result.evidence,
+        "relatedAnkiStudyExamples": study_examples,
+        "ankiSnapshotObservedAtMs": result.knowledge_observed_at_ms,
+        "existingReviewTargets": existing_focus,
+        "policy": POLICY,
+    });
     let Some(ai) = s.ai.clone() else {
         result.reason =
             "Strong AI is not configured; this line has not been accepted or \
