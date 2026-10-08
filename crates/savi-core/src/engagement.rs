@@ -574,10 +574,17 @@ mod tests {
     fn tz_offset_defaults_to_utc_when_a_client_omits_it() {
         // Forward-compat with any client that predates the field: degrade to
         // UTC rather than rejecting the whole batch.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010"#,
+            "\n",
+            r#"        }"#,
+        );
         let parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.tz_offset_min, 0);
         assert_eq!(parsed.kind, ActivityKind::Watch);
@@ -847,10 +854,17 @@ mod tests {
     fn speech_fields_default_to_none_when_a_client_omits_them() {
         // Every pre-speech-stats client and all history: the fields are simply
         // absent, and the row must parse — never fail the batch.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010"#,
+            "\n",
+            r#"        }"#,
+        );
         let parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.speaking_ms, None);
         assert_eq!(parsed.spoken_token_count, None);
@@ -877,11 +891,19 @@ mod tests {
     fn an_unrecognized_gloss_mode_survives_parsing_and_sanitizes_to_none() {
         // A future client shipping a third mode must not wedge today's batch
         // ingest; the row keeps its credit and only the mode degrades.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010,
-            "glossMode": "subliminal"
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010,"#,
+            "\n",
+            r#"            "glossMode": "subliminal""#,
+            "\n",
+            r#"        }"#,
+        );
         let mut parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.gloss_mode, Some(GlossMode::Unknown));
         assert!(parsed.sanitize(2_000));

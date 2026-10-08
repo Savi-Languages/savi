@@ -234,7 +234,11 @@ mod tests {
 
     // A throwaway P-256 keypair (NOT a Supabase key — generated only for this
     // test): the JWKS holds the public half, the PKCS#8 PEM signs the token.
-    const TEST_JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","x":"7SqErdA8aAF3ZJjLbUj5FQhBV5M_sRmtthGe9LRyzTI","y":"GVyTkwFDc1o0yhdN3ulIl08qjQD9JEjbv07PfP3z0es","alg":"ES256","use":"sig","kid":"test-key-1"}]}"#;
+    const TEST_JWKS: &str = concat!(
+        r#"{"keys":[{"kty":"EC","crv":"P-256","x":"7SqErdA8aAF3ZJjLbUj5FQhBV"#,
+        r#"5M_sRmtthGe9LRyzTI","y":"GVyTkwFDc1o0yhdN3ulIl08qjQD9JEjbv07PfP3z"#,
+        r#"0es","alg":"ES256","use":"sig","kid":"test-key-1"}]}"#,
+    );
     const TEST_EC_PK8: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgDO/oeGwTZRSyxTLk\nzaHeyt1+MijIlSvgKhvWJS34WKKhRANCAATtKoSt0DxoAXdkmMttSPkVCEFXkz+x\nGa22EZ70tHLNMhlck5MBQ3NaNMoXTd7pSJdPKo0A/SRI279Oz3z989Hr\n-----END PRIVATE KEY-----\n";
 
     fn es256_token(kid: &str, aud: &str, sub: &str) -> String {

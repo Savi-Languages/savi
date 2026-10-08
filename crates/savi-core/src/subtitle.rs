@@ -597,18 +597,37 @@ mod tests {
 
     /// Verbatim shape of a Netflix `es[cc].xml` sidecar: tick timing against
     /// `ttp:tickRate`, styled spans, `<br/>` line breaks.
-    const NETFLIX_TTML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
-<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:tickRate="10000000" ttp:timeBase="media" xml:lang="es">
-<head>
-<metadata nttm:movieID="80220473"/>
-<styling><style xml:id="style1" tts:color="white"/></styling>
-</head>
-<body><div>
-<p xml:id="subtitle1" begin="66050000t" end="90450000t" region="region0"><span style="style1">Entonces ya somos amigas.</span></p>
-<p xml:id="subtitle3" begin="109250000t" end="138450000t" region="region0"><span style="style1">Es buenísimo porque me di cuenta</span><br/><span style="style1">de que sos importante para Go!,</span></p>
-</div></body>
-</tt>
-"#;
+    const NETFLIX_TTML: &str = concat!(
+        r#"<?xml version="1.0" encoding="utf-8"?>"#,
+        "\n",
+        r#"<tt xmlns="http://www.w3.org/ns/ttml" "#,
+        r#"xmlns:ttp="http://www.w3.org/ns/ttml#parameter" "#,
+        r#"ttp:tickRate="10000000" ttp:timeBase="media" xml:lang="es">"#,
+        "\n",
+        r#"<head>"#,
+        "\n",
+        r#"<metadata nttm:movieID="80220473"/>"#,
+        "\n",
+        r#"<styling><style xml:id="style1" tts:color="white"/></styling>"#,
+        "\n",
+        r#"</head>"#,
+        "\n",
+        r#"<body><div>"#,
+        "\n",
+        r#"<p xml:id="subtitle1" begin="66050000t" end="90450000t" "#,
+        r#"region="region0"><span style="style1">Entonces ya somos "#,
+        r#"amigas.</span></p>"#,
+        "\n",
+        r#"<p xml:id="subtitle3" begin="109250000t" end="138450000t" "#,
+        r#"region="region0"><span style="style1">Es buenísimo porque me di "#,
+        r#"cuenta</span><br/><span style="style1">de que sos importante "#,
+        r#"para Go!,</span></p>"#,
+        "\n",
+        r#"</div></body>"#,
+        "\n",
+        r#"</tt>"#,
+        "\n",
+    );
 
     #[test]
     fn parses_netflix_tick_timed_ttml() {

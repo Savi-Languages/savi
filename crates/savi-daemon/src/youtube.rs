@@ -860,14 +860,25 @@ mod tests {
     // ── Metadata parsing ─────────────────────────────────────────────────
 
     fn meta_json() -> &'static str {
-        r#"{
-            "id": "abc12345678",
-            "title": "Nihongo no Ressun",
-            "duration": 1234.5,
-            "language": "ja",
-            "subtitles": { "ja": [{"ext": "vtt"}], "en": [{"ext": "vtt"}], "live_chat": [] },
-            "automatic_captions": { "ja": [{"ext": "vtt"}], "fr": [{"ext": "vtt"}] }
-        }"#
+        concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "abc12345678","#,
+            "\n",
+            r#"            "title": "Nihongo no Ressun","#,
+            "\n",
+            r#"            "duration": 1234.5,"#,
+            "\n",
+            r#"            "language": "ja","#,
+            "\n",
+            r#"            "subtitles": { "ja": [{"ext": "vtt"}], "en": "#,
+            r#"[{"ext": "vtt"}], "live_chat": [] },"#,
+            "\n",
+            r#"            "automatic_captions": { "ja": [{"ext": "vtt"}], "#,
+            r#""fr": [{"ext": "vtt"}] }"#,
+            "\n",
+            r#"        }"#,
+        )
     }
 
     #[test]

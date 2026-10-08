@@ -1727,7 +1727,11 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
                 .or_else(|| l.strip_prefix("Authorization: "))
                 .map(str::to_string)
         });
-        r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#.to_string()
+        concat!(
+            r#"{"text":"It marks the topic "#,
+            r#"here.","provider":"groq","model":"llama"}"#,
+        )
+        .to_string()
     });
 
     // Daemon state pointed at the mock cloud, with account trust provisioned so
@@ -1809,7 +1813,11 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
                 .or_else(|| l.strip_prefix("Authorization: "))
                 .map(str::to_string)
         });
-        r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#.to_string()
+        concat!(
+            r#"{"text":"It marks the topic "#,
+            r#"here.","provider":"groq","model":"llama"}"#,
+        )
+        .to_string()
     });
 
     let library = tempfile::tempdir().unwrap();
@@ -5430,7 +5438,11 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         Arc::get_mut(&mut env.state).unwrap().config.cloud_url =
             crate::test_http::one_shot_json_cloud(|request| {
                 assert!(request.contains("/v2/targets/check"));
-                r#"{"account":"owner-sub","eligible":["casa"],"autoMineToAnki":false}"#.into()
+                concat!(
+                    r#"{"account":"owner-sub","eligible":["casa"],"autoMineT"#,
+                    r#"oAnki":false}"#,
+                )
+                .into()
             });
         let (status, result) = send(
             &env,

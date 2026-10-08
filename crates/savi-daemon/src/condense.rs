@@ -1387,7 +1387,10 @@ mod tests {
             "absent trust must be skipped: {json}"
         );
 
-        let legacy = r#"{"title":"old","source":null,"lang":"ja","spans":[],"lines":[]}"#;
+        let legacy = concat!(
+            r#"{"title":"old","source":null,"lang":"ja","spans":[],"lines":["#,
+            r#"]}"#,
+        );
         let back: Sidecar = serde_json::from_str(legacy).unwrap();
         assert_eq!(back.caption_trust, None);
         assert_eq!(back.title.as_deref(), Some("old"));

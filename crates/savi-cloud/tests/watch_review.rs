@@ -140,7 +140,13 @@ async fn rejects_invalid_cues_and_short_hover() {
 
 #[tokio::test]
 async fn hover_requires_opt_in_and_preserves_dismissal() {
-    let completion = r#"{"decision":"save","category":"new_expression","focus":"～に手間取る","quote":"準備に手間取った","meaning":"Took longer than expected getting ready","reason":"Useful for explaining delays","novelty":"A reusable expression for a task that takes longer than expected","confidence":0.95,"targetLemmas":[]}"#;
+    let completion = concat!(
+        r#"{"decision":"save","category":"new_expression","focus":"～に手間取る",""#,
+        r#"quote":"準備に手間取った","meaning":"Took longer than expected getting "#,
+        r#"ready","reason":"Useful for explaining delays","novelty":"A "#,
+        r#"reusable expression for a task that takes longer than "#,
+        r#"expected","confidence":0.95,"targetLemmas":[]}"#,
+    );
     let fake = savi_cloud::ai::FakeLlm::default()
         .with_chat("watch-review-openrouter", Ok(completion));
     let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
@@ -339,7 +345,12 @@ async fn no_strong_ai_leaves_candidate_pending_not_in_review() {
 
 #[tokio::test]
 async fn known_ordinary_hover_is_skipped_cached_and_private() {
-    let completion = r#"{"decision":"skip","category":"already_known","focus":"","quote":"","meaning":"","reason":"This is the same straightforward use already covered by the mature card","novelty":"","confidence":0.95,"targetLemmas":[]}"#;
+    let completion = concat!(
+        r#"{"decision":"skip","category":"already_known","focus":"","quote":"#,
+        r#""","meaning":"","reason":"This is the same straightforward use "#,
+        r#"already covered by the mature "#,
+        r#"card","novelty":"","confidence":0.95,"targetLemmas":[]}"#,
+    );
     let fake = Arc::new(
         savi_cloud::ai::FakeLlm::default()
             .with_chat("watch-review-openrouter", Ok(completion)),

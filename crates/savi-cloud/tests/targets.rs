@@ -162,9 +162,10 @@ async fn ai_enrichment_cannot_invent_candidates_or_corrupt_scores() {
     .await;
     assert_eq!(invalid["source"], "rules");
     let (_, valid) = get(
-        &configured(
-            r#"[{"lemma":"casa","gloss":"house","reading":null,"reason":"Repeated setting word"}]"#,
-        ),
+        &configured(concat!(
+            r#"[{"lemma":"casa","gloss":"house","reading":null,"reason":"#,
+            r#""Repeated setting word"}]"#,
+        )),
         "Bearer dev:valid",
         PATH,
     )

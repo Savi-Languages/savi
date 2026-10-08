@@ -3127,18 +3127,32 @@ mod tests {
         // segmentGeneration.
         std::fs::write(
             dir.join("manifest.json"),
-            r#"{
-              "episodeId": "netflix:old",
-              "captureId": "netflix_old",
-              "show": "Old Show",
-              "showId": null,
-              "title": "Ep",
-              "lang": "es",
-              "subtitles": null,
-              "segments": [
-                { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0, "bytes": 5, "file": "s0.wav" }
-              ]
-            }"#,
+            concat!(
+                r#"{"#,
+                "\n",
+                r#"              "episodeId": "netflix:old","#,
+                "\n",
+                r#"              "captureId": "netflix_old","#,
+                "\n",
+                r#"              "show": "Old Show","#,
+                "\n",
+                r#"              "showId": null,"#,
+                "\n",
+                r#"              "title": "Ep","#,
+                "\n",
+                r#"              "lang": "es","#,
+                "\n",
+                r#"              "subtitles": null,"#,
+                "\n",
+                r#"              "segments": ["#,
+                "\n",
+                r#"                { "segmentId": "s0", "mediaTimeMs": 0, "#,
+                r#""rate": 1.0, "bytes": 5, "file": "s0.wav" }"#,
+                "\n",
+                r#"              ]"#,
+                "\n",
+                r#"            }"#,
+            ),
         )
         .unwrap();
         std::fs::write(dir.join("s0.wav"), b"first").unwrap();

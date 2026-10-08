@@ -274,7 +274,10 @@ mod tests {
 
     #[test]
     fn redact_maps_invalid_grant_and_strips_bodies() {
-        let res = ureq::Response::new(400, "Bad Request", r#"{"error":"invalid_grant","error_description":"SECRET-ADJACENT TEXT"}"#).unwrap();
+        let res = ureq::Response::new(400, "Bad Request", concat!(
+            r#"{"error":"invalid_grant","error_description":"SECRET-ADJACENT"#,
+            r#" TEXT"}"#,
+        )).unwrap();
         assert!(matches!(
             redact(ureq::Error::Status(400, res)),
             GoogleError::InvalidGrant

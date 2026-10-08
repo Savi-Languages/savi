@@ -1213,18 +1213,36 @@ mod tests {
 
     #[test]
     fn parses_a_full_rich_reply() {
-        let text = r#"{
-            "pitch_display": "【LHL】 (nakadaka)",
-            "core_meaning": "the right to remain silent",
-            "metaphorical": "",
-            "examples": [{"jp":"黙秘する","reading":"もくひする","en":"to remain silent"}],
-            "similar": [{"word":"沈黙","reading":"ちんもく","meaning":"silence"}],
-            "opposites": [{"word":"自白","reading":"じはく","meaning":"confession"}],
-            "interesting": "a legal term",
-            "sentence_translation": "He stays silent.",
-            "word_in_context": "here it marks an active refusal, not mere quiet",
-            "sentence_in_context": "the suspect is stonewalling the detective"
-        }"#;
+        let text = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "pitch_display": "【LHL】 (nakadaka)","#,
+            "\n",
+            r#"            "core_meaning": "the right to remain silent","#,
+            "\n",
+            r#"            "metaphorical": "","#,
+            "\n",
+            r#"            "examples": "#,
+            r#"[{"jp":"黙秘する","reading":"もくひする","en":"to remain silent"}],"#,
+            "\n",
+            r#"            "similar": "#,
+            r#"[{"word":"沈黙","reading":"ちんもく","meaning":"silence"}],"#,
+            "\n",
+            r#"            "opposites": "#,
+            r#"[{"word":"自白","reading":"じはく","meaning":"confession"}],"#,
+            "\n",
+            r#"            "interesting": "a legal term","#,
+            "\n",
+            r#"            "sentence_translation": "He stays silent.","#,
+            "\n",
+            r#"            "word_in_context": "here it marks an active "#,
+            r#"refusal, not mere quiet","#,
+            "\n",
+            r#"            "sentence_in_context": "the suspect is "#,
+            r#"stonewalling the detective""#,
+            "\n",
+            r#"        }"#,
+        );
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(
             e.core_meaning.as_deref(),
@@ -1409,10 +1427,19 @@ mod tests {
 
     #[test]
     fn parse_segmentation_reads_chunks() {
-        let text = r#"{"chunks":[
-            {"surface":"でも","reading":"でも","lemma":"でも","meaning":"but/however","grammar":"conjunction"},
-            {"surface":"ね","reading":"ね","lemma":"ね","meaning":"right?","grammar":"sentence-final particle"}
-        ]}"#;
+        let text = concat!(
+            r#"{"chunks":["#,
+            "\n",
+            r#"            "#,
+            r#"{"surface":"でも","reading":"でも","lemma":"でも","meaning":"but/ho"#,
+            r#"wever","grammar":"conjunction"},"#,
+            "\n",
+            r#"            "#,
+            r#"{"surface":"ね","reading":"ね","lemma":"ね","meaning":"right?",""#,
+            r#"grammar":"sentence-final particle"}"#,
+            "\n",
+            r#"        ]}"#,
+        );
         let raw = parse_segmentation(text).expect("parses");
         assert_eq!(raw.len(), 2);
         assert_eq!(raw[0].surface, "でも");
