@@ -396,6 +396,8 @@ use crate::tap::hub::AmbientEvent;
 use crate::tap::ProcessOwner;
 use crate::transcribe::Transcriber;
 use savi_core::encounter::TokenEncounter;
+use savi_core::engagement::EngagementSession;
+use savi_core::event::now_ms;
 
 /// Windows waiting for transcription. Bounded; when full the OLDEST window
 /// drops — fresher audio beats stale backlog when whisper can't keep up.
@@ -524,19 +526,25 @@ pub fn start_ambient_engine(
     // and transcript text both die here; only token rows persist.
     {
         let stop = stop.clone();
-        let _ = std::thread::Builder::new().name("savi-ambient-transcribe".into()).spawn(
-            move || {
-                let mut sessions = AmbientSessionizer::new(host_tz_offset_min());
-                let store_session = |state: &crate::AppState,
-                                     s: savi_core::engagement::EngagementSession| {
-                    let mut s = s;
-                    if s.sanitize(savi_core::event::now_ms()) {
-                        if let Err(err) = state.store.lock().unwrap().insert_session(&s) {
-                            eprintln!("savi: ambient session insert failed: \
-                                 {err}");
+        let _ = std::thread::Builder::new()
+            .name("savi-ambient-transcribe".into())
+            .spawn(move || {
+                let tz = host_tz_offset_min();
+                let mut sessions = AmbientSessionizer::new(tz);
+                let store_session =
+                    |state: &crate::AppState, s: EngagementSession| {
+                        let mut s = s;
+                        if s.sanitize(savi_core::event::now_ms()) {
+                            let stored =
+                                state.store.lock().unwrap().insert_session(&s);
+                            if let Err(err) = stored {
+                                eprintln!(
+                                    "savi: ambient session insert failed: \
+                                 {err}"
+                                );
+                            }
                         }
-                    }
-                };
+                    };
                 loop {
                     if stop.load(Ordering::Relaxed) {
                         // Shutdown: the open run is real listening — keep it.
@@ -548,68 +556,77 @@ pub fn start_ambient_engine(
                     let next = queue.lock().unwrap().pop_front();
                     let Some((bundle_id, owner, output)) = next else {
                         // Quiet: land any finished run now rather than at exit.
-                        if let Some(s) = sessions.flush_if_idle(savi_core::event::now_ms()) {
+                        let idle = sessions.flush_if_idle(now_ms());
+                        if let Some(s) = idle {
                             store_session(&state, s);
                         }
                         std::thread::sleep(Duration::from_millis(100));
                         continue;
                     };
-                // Re-checked here because the gate's verdict is a snapshot: a
-                // window can span the moment the extension starts reporting
-                // watched lines, and the newer answer is the right one. Also
-                // still cheaper than spending a whisper call to find out.
-                if state.ambient_should_skip(&bundle_id, owner) {
-                    continue;
-                }
-                let window = match output {
-                    GateOutput::Window(w) => w,
-                    GateOutput::Blip { started_at_ms, duration_ms } => {
-                        // Engagement evidence only: no transcription, so no
-                        // language verdict of its own — it rides (and can only
-                        // ride) an open run whose language already passed the
-                        // policy gate. Queued rather than applied at the gate,
-                        // so it lands between the windows it stands between.
-                        sessions.extend_if_open(
-                            &bundle_id,
+                    // Re-checked here because the gate's verdict is a snapshot:
+                    // a window can span the moment the extension starts
+                    // reporting watched lines, and the newer answer is the
+                    // right one. Also still cheaper than spending a whisper
+                    // call to find out.
+                    if state.ambient_should_skip(&bundle_id, owner) {
+                        continue;
+                    }
+                    let window = match output {
+                        GateOutput::Window(w) => w,
+                        GateOutput::Blip {
                             started_at_ms,
-                            started_at_ms + duration_ms,
-                        );
+                            duration_ms,
+                        } => {
+                            // Engagement evidence only: no transcription, so no
+                            // language verdict of its own — it rides (and can
+                            // only ride) an open run whose language already
+                            // passed the policy gate. Queued rather than
+                            // applied at the gate, so it lands between the
+                            // windows it stands between.
+                            sessions.extend_if_open(
+                                &bundle_id,
+                                started_at_ms,
+                                started_at_ms + duration_ms,
+                            );
+                            continue;
+                        }
+                    };
+                    let samples =
+                        resample_to_16k(&window.samples, window.sample_rate_hz);
+                    let transcription = match transcriber.transcribe(&samples) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            eprintln!(
+                                "savi: ambient transcription failed: {e}"
+                            );
+                            continue;
+                        }
+                    };
+                    if transcription.text.trim().is_empty() {
                         continue;
                     }
-                };
-                let samples = resample_to_16k(&window.samples,
-                     window.sample_rate_hz);
-                let transcription = match transcriber.transcribe(&samples) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        eprintln!("savi: ambient transcription failed: {e}");
+                    let lang = crate::normalize_lang(&transcription.lang);
+                    // Only languages the user is actually studying. An analyzer
+                    // exists for English too, so without this every English
+                    // podcast, meeting and video near the machine was
+                    // transcribed into word rows nobody will ever look at — the
+                    // language selector hides them, but they are still stored,
+                    // and still transcribed from the user's surroundings.
+                    if !state.ambient_lang_allowed(&lang) {
                         continue;
                     }
-                };
-                if transcription.text.trim().is_empty() {
-                    continue;
-                }
-                let lang = crate::normalize_lang(&transcription.lang);
-                // Only languages the user is actually studying. An analyzer
-                // exists for English too, so without this every English
-                // podcast, meeting and video near the machine was transcribed
-                // into word rows nobody will ever look at — the language
-                // selector hides them, but they are still stored, and still
-                // transcribed from the user's surroundings.
-                if !state.ambient_lang_allowed(&lang) {
-                    continue;
-                }
-                let Some(analyzer) = state.analyzers.get(&lang) else {
-                    continue; // no analyzer for the detected language — drop
-                };
+                    let Some(analyzer) = state.analyzers.get(&lang) else {
+                        // no analyzer for the detected language — drop
+                        continue;
+                    };
                     let source = Some(format!("ambient:{bundle_id}"));
                     // Engaged time rides the same policy gate as the words: a
                     // window only counts once its speech proved to be in a
                     // language we analyze, so Spotify vocals in English don't
                     // become "learning time" any more than they become
                     // encounters. Duration = the speech itself.
-                    let window_ms =
-                        (window.samples.len() as i64 * 1000) / window.sample_rate_hz.max(1) as i64;
+                    let window_ms = (window.samples.len() as i64 * 1000)
+                        / window.sample_rate_hz.max(1) as i64;
                     if let Some(s) = sessions.push(
                         &bundle_id,
                         &lang,
@@ -620,21 +637,26 @@ pub fn start_ambient_engine(
                         store_session(&state, s);
                     }
                     let store = state.store.lock().unwrap();
-                    for token in analyzer.reportable_lemmas(&transcription.text) {
-                        let mut e = TokenEncounter::new(&lang,
-                             &token.surface,
-                             source.clone());
+                    let lemmas =
+                        analyzer.reportable_lemmas(&transcription.text);
+                    for token in lemmas {
+                        let mut e = TokenEncounter::new(
+                            &lang,
+                            &token.surface,
+                            source.clone(),
+                        );
                         e.reading = token.reading;
                         e.pos = Some(token.pos);
                         e.occurred_at_ms = window.started_at_ms;
                         if let Err(err) = store.insert_encounter(&e) {
-                            eprintln!("savi: ambient encounter insert failed: \
-                                 {err}");
+                            eprintln!(
+                                "savi: ambient encounter insert failed: \
+                                 {err}"
+                            );
                         }
                     }
                 }
-            },
-        );
+            });
     }
 
     AmbientHandle { stop }

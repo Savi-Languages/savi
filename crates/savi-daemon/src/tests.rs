@@ -2643,7 +2643,8 @@ async fn capture_session_through_routes_produces_an_episode() {
         let req = Request::builder()
             .method("POST")
             .uri(format!(
-                "/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"
+                "/v2/capture/chunk?captureId={capture_id}\
+                 &segmentId=s0&mediaTimeMs=0&rate=1"
             ))
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "audio/wav")
@@ -4127,7 +4128,10 @@ async fn capture_finish_without_subtitles_is_a_clear_400() {
 
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
+        .uri(format!(
+            "/v2/capture/chunk?captureId={capture_id}\
+             &segmentId=s0&mediaTimeMs=0&rate=1"
+        ))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .body(Body::from(vec![0u8; 16]))
         .unwrap();
@@ -4234,7 +4238,8 @@ async fn capture_take(
     let req = Request::builder()
         .method("POST")
         .uri(format!(
-            "/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs={seg_media_ms}&rate=1"
+            "/v2/capture/chunk?captureId={capture_id}&segmentId=s0\
+             &mediaTimeMs={seg_media_ms}&rate=1"
         ))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::CONTENT_TYPE, "audio/wav")
@@ -5247,7 +5252,10 @@ async fn orphan_sweep_finishes_idle_sessions_and_ops_report_session_gone() {
     assert!(ok.status.success());
     let chunk = Request::builder()
         .method("POST")
-        .uri(format!("/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
+        .uri(format!(
+            "/v2/capture/chunk?captureId={capture_id}\
+             &segmentId=s0&mediaTimeMs=0&rate=1"
+        ))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::CONTENT_TYPE, "audio/wav")
         .body(Body::from(std::fs::read(&wav).unwrap()))
@@ -5484,8 +5492,7 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
 }
 
 #[tokio::test]
-async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply(
-) {
+async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
     let mut env = test_env();
     let jwt = auth_jwt::test_keys::token("owner-sub");
     env.state

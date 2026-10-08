@@ -920,7 +920,10 @@ async fn posters_return_a_cdn_url_never_bytes() {
 
     let (status, body) = send(
         &app,
-        get("/v2/posters?showKey=netflix:80209013&title=Go%21%20Live%20Your%20Way"),
+        get(concat!(
+            "/v2/posters?showKey=netflix:80209013",
+            "&title=Go%21%20Live%20Your%20Way"
+        )),
     )
     .await;
 
@@ -959,7 +962,10 @@ async fn a_miss_is_cached_so_an_unmatched_show_stops_re_querying() {
     // upstream on every render of the grid, forever.
     let fake = Arc::new(FakePosters::new().with_miss("Some Home Video"));
     let app = poster_app(fake.clone());
-    let uri = "/v2/posters?showKey=name:some%20home%20video&title=Some%20Home%20Video";
+    let uri = concat!(
+        "/v2/posters?showKey=name:some%20home%20video",
+        "&title=Some%20Home%20Video"
+    );
 
     let (status, body) = send(&app, get(uri)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1398,7 +1404,13 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
                     // reverse-DNS id in a `maccatalyst.` prefix. The stats
                     // UI hides that wrapper, so the user lists
                     // `com.rosettastone` — the match must see through it.
-                    session("s3", "ambient:maccatalyst.com.rosettastone.totale.companionhd"),
+                    session(
+                        "s3",
+                        concat!(
+                            "ambient:maccatalyst.com.",
+                            "rosettastone.totale.companionhd"
+                        )
+                    ),
                 ]
             }),
         ),
@@ -1644,14 +1656,20 @@ async fn a_cached_miss_is_retried_when_the_title_improves() {
     );
     let app = poster_app(fake.clone());
 
-    let (_, first) =
-        send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%20Vive%20a%20tu%20manera")).await;
+    let bad_title = concat!(
+        "/v2/posters?showKey=netflix:80209013",
+        "&title=GO%20Vive%20a%20tu%20manera"
+    );
+    let (_, first) = send(&app, get(bad_title)).await;
     assert!(first["posterUrl"].is_null(), "the bad title finds nothing");
 
     // Same show key, better title → immediate re-lookup, not a 7-day wait.
     let (_, second) = send(
         &app,
-        get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera"),
+        get(concat!(
+            "/v2/posters?showKey=netflix:80209013",
+            "&title=GO%21%20Vive%20a%20tu%20manera"
+        )),
     )
     .await;
     assert_eq!(
@@ -1665,7 +1683,11 @@ async fn a_cached_miss_is_retried_when_the_title_improves() {
     );
 
     // And the now-successful row is cached: no third lookup.
-    send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera")).await;
+    let uri = concat!(
+        "/v2/posters?showKey=netflix:80209013",
+        "&title=GO%21%20Vive%20a%20tu%20manera"
+    );
+    send(&app, get(uri)).await;
     assert_eq!(fake.queries().len(), 2);
 }
 
@@ -4100,8 +4122,7 @@ async fn a_lines_words_are_translated_concurrently() {
 }
 
 #[tokio::test]
-async fn netflix_estimates_stay_out_of_measured_buckets_and_history_is_account_scoped(
-) {
+async fn netflix_estimates_stay_out_of_buckets_and_history_is_account_scoped() {
     let app = app();
     let sessions = serde_json::json!([
       {"id":"import-test",
@@ -4127,7 +4148,11 @@ async fn netflix_estimates_stay_out_of_measured_buckets_and_history_is_account_s
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = send(&app, get("/v2/stats/engagement?fromMs=1788300000000&toMs=1788400000000&lang=ja")).await;
+    let uri = concat!(
+        "/v2/stats/engagement",
+        "?fromMs=1788300000000&toMs=1788400000000&lang=ja"
+    );
+    let (status, body) = send(&app, get(uri)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["totals"]["watchMs"], 60000);
     assert_eq!(body["importedDays"][0]["date"], "2026-09-01");
