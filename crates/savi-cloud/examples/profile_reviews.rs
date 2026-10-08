@@ -119,7 +119,11 @@ async fn main() -> anyhow::Result<()> {
             r.get::<i64, _>("ratings")
         );
     }
-    println!("--> {cards_total} cards; {cards_total} of {total} ratings ({:.0}%) are a card's first", 100.0 * cards_total as f64 / total as f64);
+    println!(
+        "--> {cards_total} cards; {cards_total} of {total} ratings \
+         ({:.0}%) are a card's first",
+        100.0 * cards_total as f64 / total as f64
+    );
 
     section("encounter_context mix, all encounters");
     let rows = sqlx::query(

@@ -1004,7 +1004,8 @@ mod tests {
                 body["messages"][0]["content"],
                 "Custom instruction\nKeep this literal: 教授"
             );
-            serde_json::json!({"text": "{\"word_in_context\":\"career goal\",\"sentence_in_context\":\"reported ambition\"}", "truncated":false}).to_string()
+            serde_json::json!({"text": "{\"word_in_context\":\"career \
+                 goal\",\"sentence_in_context\":\"reported ambition\"}", "truncated":false}).to_string()
         });
         let cloud = Cloud {
             base_url: &base,

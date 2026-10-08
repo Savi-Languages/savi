@@ -279,7 +279,12 @@ impl EventStore {
         surface: &str,
         at: i64,
     ) -> rusqlite::Result<bool> {
-        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM token_encounters WHERE lang=?1 AND source=?2 AND surface=?3 AND occurred_at_ms=?4)", params![lang,source,surface,at], |r| r.get(0))
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM token_encounters \
+             WHERE lang=?1 AND source=?2 AND surface=?3 AND occurred_at_ms=?4)",
+            params![lang, source, surface, at],
+            |r| r.get(0),
+        )
     }
     pub fn target_mine_get(
         &self,
@@ -287,7 +292,14 @@ impl EventStore {
         account: &str,
     ) -> rusqlite::Result<Option<(String, Option<i64>)>> {
         use rusqlite::OptionalExtension;
-        self.conn.query_row("SELECT payload, anki_note_id FROM target_mines WHERE id=?1 AND account=?2", params![id,account], |r| Ok((r.get(0)?,r.get(1)?))).optional()
+        self.conn
+            .query_row(
+                "SELECT payload, anki_note_id FROM target_mines \
+             WHERE id=?1 AND account=?2",
+                params![id, account],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
     }
     /// Artifact and Mined action commit together; retries never append evidence
     /// twice.
@@ -298,7 +310,11 @@ impl EventStore {
         payload: &str,
     ) -> rusqlite::Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
-        let added = tx.execute("INSERT OR IGNORE INTO target_mines (id,account,payload,created_at_ms) VALUES (?1,?2,?3,?4)", params![action.id,account,payload,action.created_at_ms])?;
+        let added = tx.execute(
+            "INSERT OR IGNORE INTO target_mines \
+             (id,account,payload,created_at_ms) VALUES (?1,?2,?3,?4)",
+            params![action.id, account, payload, action.created_at_ms],
+        )?;
         if added > 0 {
             self.insert_action(action)?;
         }

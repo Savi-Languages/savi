@@ -264,7 +264,11 @@ fn render_back(input: &CardInput) -> String {
             if let Some(story) =
                 k.community_story.as_deref().filter(|s| !s.is_empty())
             {
-                out.push_str(&format!("<div class=\"kanji-story\"><span class=\"kanji-story-src\">RTK</span> {}</div>", escape_html(story)));
+                out.push_str(&format!(
+                    "<div class=\"kanji-story\"><span \
+                     class=\"kanji-story-src\">RTK</span> {}</div>",
+                    escape_html(story)
+                ));
             }
             // Example words containing the kanji.
             if !k.examples.is_empty() {

@@ -2944,20 +2944,44 @@ mod pg {
             key: &str,
             payload: &str,
         ) -> anyhow::Result<()> {
-            sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;
+            sqlx::query(
+                "INSERT INTO \
+                 watch_review_context(user_id,key,payload,updated_at_ms) \
+                 VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET \
+                 payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms",
+            )
+            .bind(user)
+            .bind(key)
+            .bind(payload)
+            .bind(savi_core::event::now_ms())
+            .execute(&self.pool)
+            .await?;
             Ok(())
         }
         async fn watch_context_recent(
             &self,
             user: &str,
         ) -> anyhow::Result<Vec<String>> {
-            Ok(sqlx::query_scalar("SELECT payload FROM watch_review_context WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY updated_at_ms DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?)
+            Ok(sqlx::query_scalar(
+                "SELECT payload FROM watch_review_context \
+                 WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY \
+                 updated_at_ms DESC LIMIT 100",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?)
         }
         async fn watch_review_list(
             &self,
             user: &str,
         ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-            let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
+            let rows = sqlx::query(
+                "SELECT payload,due_at_ms,dismissed FROM \
+                 watch_review WHERE user_id=$1 ORDER BY due_at_ms",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?;
             let mut items: Vec<crate::watch_review::WatchItem> = rows
                 .iter()
                 .map(|r| -> anyhow::Result<_> {
@@ -2970,7 +2994,13 @@ mod pg {
                     Ok(item)
                 })
                 .collect::<anyhow::Result<_>>()?;
-            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM \
+                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?;
             let actions = raw
                 .iter()
                 .map(|r| serde_json::from_str(r))
@@ -2983,7 +3013,17 @@ mod pg {
             user: &str,
             item: crate::watch_review::WatchItem,
         ) -> anyhow::Result<crate::watch_review::WatchItem> {
-            sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
+            sqlx::query(
+                "INSERT INTO \
+                 watch_review(user_id,id,payload,due_at_ms,dismissed) \
+                 VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING",
+            )
+            .bind(user)
+            .bind(&item.id)
+            .bind(serde_json::to_string(&item)?)
+            .bind(item.due_at_ms)
+            .execute(&self.pool)
+            .await?;
             self.watch_review_list(user)
                 .await?
                 .into_iter()
@@ -3005,7 +3045,13 @@ mod pg {
             .bind(user)
             .execute(&mut *tx)
             .await?;
-            let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
+            let rows = sqlx::query(
+                "SELECT payload,due_at_ms,dismissed FROM \
+                 watch_review WHERE user_id=$1",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?;
             let mut items: Vec<crate::watch_review::WatchItem> = rows
                 .iter()
                 .map(|r| -> anyhow::Result<_> {
@@ -3018,7 +3064,13 @@ mod pg {
                     Ok(i)
                 })
                 .collect::<anyhow::Result<_>>()?;
-            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM \
+                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?;
             let actions = raw
                 .iter()
                 .map(|r| {
@@ -3053,7 +3105,17 @@ mod pg {
             .map_err(anyhow::Error::msg)?;
             crate::watch_review::apply_action(&mut items[index], &action)
                 .map_err(anyhow::Error::msg)?;
-            sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+            sqlx::query(
+                "INSERT INTO \
+                 watch_review_actions(user_id,id,item_id,payload) \
+                 VALUES($1,$2,$3,$4)",
+            )
+            .bind(user)
+            .bind(action.id.to_string())
+            .bind(&action.item_id)
+            .bind(serde_json::to_string(&action)?)
+            .execute(&mut *tx)
+            .await?;
             tx.commit().await?;
             Ok(Some(items[index].clone()))
         }
@@ -3062,7 +3124,14 @@ mod pg {
             &self,
             key: &str,
         ) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
+            Ok(sqlx::query_scalar(
+                "SELECT payload::text FROM episode_profiles \
+                 WHERE profile_key=$1",
+            )
+            .bind(key)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?)
         }
         async fn target_profile_put(
             &self,
@@ -3085,7 +3154,15 @@ mod pg {
             &self,
             prefix: &str,
         ) -> anyhow::Result<Vec<(String, String)>> {
-            Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
+            Ok(sqlx::query_as(
+                "SELECT profile_key, payload::text FROM \
+                 episode_profiles WHERE starts_with(profile_key, $1) ORDER BY \
+                 profile_key LIMIT 1000",
+            )
+            .bind(prefix)
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?)
         }
         async fn target_feedback(
             &self,
@@ -3113,7 +3190,15 @@ mod pg {
             user: &str,
             key: &str,
         ) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
+            Ok(sqlx::query_scalar(
+                "SELECT payload::text FROM episode_targets \
+                 WHERE user_id=$1 AND episode_key=$2",
+            )
+            .bind(user)
+            .bind(key)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?)
         }
         async fn target_pick_put(
             &self,

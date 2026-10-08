@@ -55,7 +55,8 @@ fn main() {
         "\n  surface        → lemma          reportable  rank(surface)  \
          rank(lemma)"
     );
-    println!("  ──────────────────────────────────────────────────────────────────────");
+    println!("  \
+         ──────────────────────────────────────────────────────────────────────");
     for word in &words {
         // `analyze`, not `reportable_lemmas`, so a dropped token still shows
         // WHY it was dropped rather than silently vanishing.

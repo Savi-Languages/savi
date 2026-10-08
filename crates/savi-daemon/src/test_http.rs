@@ -115,7 +115,15 @@ where
                 .unwrap();
             let request = read_full_request(&mut stream);
             if let Some(payload) = respond(&String::from_utf8_lossy(&request)) {
-                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).as_bytes());
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 \
+                     OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    )
+                    .as_bytes(),
+                );
             }
         }
     });

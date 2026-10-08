@@ -22,7 +22,10 @@ fn validate_destination(raw: &str) -> Result<()> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        bail!("test database must be postgres://127.0.0.1:<port>/savi_feature_test without URL options");
+        bail!(
+            "test database must be \
+             postgres://127.0.0.1:<port>/savi_feature_test without URL options"
+        );
     }
     Ok(())
 }

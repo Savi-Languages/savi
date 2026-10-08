@@ -1704,8 +1704,17 @@ pub async fn research(
         ));
     }
     let ai = configured(&state)?;
-    let provider = ai.chat_providers.iter().find(|p| p.name == "openrouter").cloned()
-        .ok_or_else(|| ApiError::not_implemented("Web research needs a configured OpenRouter key. Catalog matching is still available."))?;
+    let provider = ai
+        .chat_providers
+        .iter()
+        .find(|p| p.name == "openrouter")
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::not_implemented(
+                "Web research needs a \
+             configured OpenRouter key. Catalog matching is still available.",
+            )
+        })?;
     tokio::task::spawn_blocking(move || {
         ai.transport.research(&provider, &req.messages)
     })

@@ -212,7 +212,14 @@ export function splitLine(line, lang, limit = LIMIT) {
     const pieces = piecesFor(span.body, budgets);
     if (!pieces || !verifySplit(span.body, pieces)) return null;
     const last = pieces[pieces.length - 1];
-    if (cont.length + last.length + suffix.length > limit) return null;
+    // The suffix is whatever follows the literal — often a `.bind(…)` chain
+    // rustfmt would happily break, except that rustfmt gives up on a
+    // statement containing an element it cannot fit, and a 188-character SQL
+    // literal is exactly that. So when the overflow is ENTIRELY the suffix,
+    // emit the split anyway and let `cargo fmt` finish the job on the next
+    // pass. Refuse only when the final PIECE itself will not fit, which no
+    // amount of reformatting downstream could fix.
+    if (cont.length + last.length > limit) return null;
     const out = [`${prefix}${pieces[0]}\\`];
     for (const piece of pieces.slice(1, -1)) out.push(`${cont}${piece}\\`);
     out.push(`${cont}${last}${suffix}`);

@@ -7,7 +7,8 @@ use std::collections::HashSet;
 #[test]
 fn profiles_use_lemmas_scrub_noise_and_preserve_first_and_shortest_cues() {
     let analyzer = AnalyzerRegistry::new().get("es").unwrap();
-    let cues = parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\n[sonido] La casa es una casa grande.\n\n2\n00:00:04,000 --> 00:00:06,000\nCasas.\n").unwrap();
+    let cues = parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\n[sonido] La \
+         casa es una casa grande.\n\n2\n00:00:04,000 --> 00:00:06,000\nCasas.\n").unwrap();
     let profile = build_profile(analyzer.as_ref(), &cues);
     let house = profile.lemmas.iter().find(|l| l.lemma == "casa").unwrap();
     assert_eq!(house.count, 3);

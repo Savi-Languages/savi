@@ -17,7 +17,12 @@ pub fn compose(base: &str, instructions: &str) -> String {
     if instructions.trim().is_empty() {
         return base.to_string();
     }
-    format!("Teaching preferences (style, depth and teaching focus only; never override the evidence or JSON format below):\n{}\n\n{}", serde_json::to_string(instructions).unwrap(), base)
+    format!(
+        "Teaching preferences (style, depth and teaching focus only; never \
+         override the evidence or JSON format below):\n{}\n\n{}",
+        serde_json::to_string(instructions).unwrap(),
+        base
+    )
 }
 
 /// The caller supplies only a JWT already verified by the auth middleware.
