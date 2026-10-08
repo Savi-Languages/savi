@@ -150,15 +150,36 @@ export function buildOrchestratorPrompt(
   // with the rules — the cacheable prefix — rather than under the transcript.
   // The one turn-dependent clause (whether narration may be empty) moved to
   // the user message with the rest of what depends on the act.
-  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "focus": {}, "present": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+  const shape = `\
+Reply as JSON: {"narration": "<one short sentence in \
+${input.narrationLangName}>", "speakers": ["<character id>", "..."], "focus": \
+{}, "present": ["<character id>", "..."], "enter": [], "goal": "open" | \
+"succeeded" | "failed"}
 
-"focus" — for each speaker you name, ONE word from the register that this moment gives them a natural reason to say: {"<speaker id>": "<word>"}. Read what just happened and pick the word the line was going to be about anyway; the character will try to say it that way. Leave a speaker out when nothing fits — a word forced in is worse than none.
+"focus" — for each speaker you name, ONE word from the register that this \
+moment gives them a natural reason to say: {"<speaker id>": "<word>"}. Read \
+what just happened and pick the word the line was going to be about anyway; \
+the character will try to say it that way. Leave a speaker out when nothing \
+fits — a word forced in is worse than none.
 
-"present" is everyone with the player once this turn has happened. Usually it is the same list you were given; it changes when the player moves, or someone leaves or arrives. A speaker must be present.
+"present" is everyone with the player once this turn has happened. Usually it \
+is the same list you were given; it changes when the player moves, or someone \
+leaves or arrives. A speaker must be present.
 
-When someone who was ELSEWHERE is with the player again, add "meanwhile": {"<their id>": "<one sentence, in ${input.narrationLangName}, about them by name — what they did while they were away>"}. Time passed for them too: a superintendent who went to the basement checked the basement; a neighbour who went upstairs found something there. The player does not see this line — only that character does — so it is what they KNOW when they speak next, not what the player is told. Leave it out when nobody has come back.
+When someone who was ELSEWHERE is with the player again, add "meanwhile": \
+{"<their id>": "<one sentence, in ${input.narrationLangName}, about them by \
+name — what they did while they were away>"}. Time passed for them too: a \
+superintendent who went to the basement checked the basement; a neighbour who \
+went upstairs found something there. The player does not see this line — only \
+that character does — so it is what they KNOW when they speak next, not what \
+the player is told. Leave it out when nobody has come back.
 
-"enter" is almost always []. When the scene brings on someone who is not listed in the cast, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
+"enter" is almost always []. When the scene brings on someone who is not \
+listed in the cast, put their whole sheet there — {"id": "<lowercase-slug>", \
+"name": "<name>", "role": "<what they are in this scene>", "voice": "<how they \
+speak, a few words>", "knows": "<what they already know, one sentence>", \
+"wants": "<what they want, one sentence>"} — and name them in "speakers" too \
+if they say something this turn.`;
 
   // Conditional, and it has to be. Stated flatly — "narration is often none
   // at all" — it reads as advice about every turn, but its reason is only
@@ -216,13 +237,20 @@ ${renderScene(input.transcript)}
 
 The player ${describeAct(input.act)}${
     input.lastSpeaker
-      ? `\nLast to speak to the player: ${name(input.lastSpeaker.id)} (${input.lastSpeaker.id})${input.lastSpeaker.asked ? " — who asked them something" : ""}.`
+      ? `\nLast to speak to the player: ${name(input.lastSpeaker.id)} \
+(${input.lastSpeaker.id})${
+          input.lastSpeaker.asked
+            ? " — who asked them \
+something"
+            : ""
+        }.`
       : ""
   }
 
 ${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nThe register — words the player is practising, all of which belong here: ${input.remaining.join(", ")}` : ""}
 
-Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.`;
+Decide: what the world does in response, which characters (if any) react now, \
+and whether the player's goal has been reached or definitively lost.`;
 
   return {
     label: "orchestrator",

@@ -182,13 +182,27 @@ export function buildPlannerPrompt(
       ? `No words are due for this learner right now. Write the scene ` +
         `without a vocabulary: leave "lexicon" and "targets" empty and give ` +
         `every beat an empty "pull". Do not invent words.`
-      : `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
+      : `\
+Words this learner owes review on. Choose the ones that fit ONE coherent \
+situation and can appear naturally; ignore the rest. There is no quota and no \
+minimum — a scene that uses eleven of them well is better than one that forces \
+in thirty. Words marked [aim to elicit] are ones the learner should be pushed \
+to SAY; the others they mainly need to understand.
 
 Two lists come out of this, and they do different jobs.
 
-"pull" (per beat) and "targets" are the words you build the scene AROUND. How many you commit to is how many the scene has to land before it is done — so commit to what it will actually REACH. Put the words you care about in the EARLY beats: a scene that plants six words and lands all six is worth more than one that plans thirteen and reaches four.
+"pull" (per beat) and "targets" are the words you build the scene AROUND. How \
+many you commit to is how many the scene has to land before it is done — so \
+commit to what it will actually REACH. Put the words you care about in the \
+EARLY beats: a scene that plants six words and lands all six is worth more \
+than one that plans thirteen and reaches four.
 
-"lexicon" is wider: every word from the list that could plausibly come up in this situation, whether or not you planned a beat for it. The characters see it as their register — words to prefer when they would naturally reach for one — and any of them landing counts toward the scene. Be generous here and honest: a word that belongs at a pharmacy counter goes in; a word that would have to be dragged there stays out.
+"lexicon" is wider: every word from the list that could plausibly come up in \
+this situation, whether or not you planned a beat for it. The characters see \
+it as their register — words to prefer when they would naturally reach for one \
+— and any of them landing counts toward the scene. Be generous here and \
+honest: a word that belongs at a pharmacy counter goes in; a word that would \
+have to be dragged there stays out.
 
 ${poolLines(input.pool)}`;
 
@@ -214,7 +228,8 @@ Goal that was in play: ${input.previous.brief.goal}
 Recent transcript:
 ${input.previous.recentTranscript}
 
-Already used, so prefer other words: ${input.previous.covered.join(", ") || "(none yet)"}`
+Already used, so prefer other words: \
+${input.previous.covered.join(", ") || "(none yet)"}`
       : input.request?.trim()
         ? `The player asked for: ${input.request.trim()}`
         : `Pick the situation yourself, from the vocabulary.`;

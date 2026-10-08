@@ -302,7 +302,8 @@ function WordRow({ word }: { word: WordListRow }) {
             <Figure
               label="holds"
               value={formatDays(word.stability)}
-              title={`Stability: this memory decays to a 50/50 recall in roughly ${formatDays(
+              title={`\
+Stability: this memory decays to a 50/50 recall in roughly ${formatDays(
                 word.stability,
               )}. Savi counts a word as known at 21d — Anki's mature line.`}
             />

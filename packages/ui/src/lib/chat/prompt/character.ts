@@ -259,7 +259,9 @@ ${EXAMPLES}`;
   const rest = (input.steer ?? []).filter((w) => w !== input.focus);
   const steer =
     input.steer && input.steer.length > 0
-      ? `\n\n<vocabulary>\nWords the person you are talking to is practising. All of them belong in this situation.${
+      ? `\
+\n\n<vocabulary>\nWords the person you are talking to is practising. All of \
+them belong in this situation.${
           input.focus
             ? `\n\nThe one this moment calls for: ${input.focus}. Say what ` +
               `you were going to say in a way that uses it, if that is at ` +

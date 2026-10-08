@@ -1681,7 +1681,8 @@ export default function PlayerView({
               component: "ui.playerView",
               code: "audio_unloadable",
               facts: me ? { mediaErrorCode: me.code } : undefined,
-              detail: `${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+              detail: `\
+${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
                 me?.message ? ` (${me.message})` : ""
               }`,
             }),
