@@ -168,7 +168,7 @@ export default function CoverageBands() {
               "thousand."
             }
           >
-            <span className="tabular-nums text-text">{totals.known}</span> of{" "}
+            <span className={"tabular-nums text-text"}>{totals.known}</span> of{" "}
             <span className="tabular-nums text-text">{totals.total}</span> known
             in these bands
           </span>
@@ -447,7 +447,9 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
           (row.values.known / Math.max(row.total, 1)) * 100,
         );
         return (
-          <div className="mt-1 border-t border-border pt-1 text-right text-text">
+          <div
+            className={"mt-1 border-t border-border pt-1 text-right text-text"}
+          >
             <span className="tabular-nums">{pct}%</span> known ·{" "}
             <span className="tabular-nums">{row.total}</span> distinct content
             words
@@ -494,12 +496,16 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
             <li key={d.domain} className="flex flex-col gap-1">
               <div className="flex items-baseline gap-2 text-sm">
                 <span className="truncate text-text">{d.label}</span>
-                <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">
+                <span
+                  className={"ml-auto shrink-0 tabular-nums text-xs text-muted"}
+                >
                   {total}
                 </span>
               </div>
               <div
-                className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
+                className={
+                  "flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
+                }
                 role="img"
                 aria-label={
                   `${d.label}: ${d.known} known, ${d.wordBox} ` +
@@ -567,7 +573,11 @@ function Legend() {
     ],
   ];
   return (
-    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+    <ul
+      className={
+        "flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted"
+      }
+    >
       {items.map(([color, label, definition]) => (
         <li
           key={label}
@@ -578,7 +588,9 @@ function Legend() {
           title={definition}
         >
           <span
-            className="inline-block h-2.5 w-2.5 rounded-full border border-border"
+            className={
+              "inline-block h-2.5 w-2.5 rounded-full border border-border"
+            }
             style={{ background: color }}
             aria-hidden
           />

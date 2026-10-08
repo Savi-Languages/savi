@@ -643,7 +643,9 @@ function DepthMix({ days }: { days: LocalDay[] }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-2">
+      <div
+        className={"flex h-3 w-full overflow-hidden rounded-full bg-surface-2"}
+      >
         {totals.map(
           (t) =>
             t.ms > 0 && (
@@ -709,7 +711,9 @@ function TopSources({
               {formatDuration(row.engagedMs)}
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+          <div
+            className={"h-1.5 w-full overflow-hidden rounded-full bg-surface-2"}
+          >
             <div
               className="h-full rounded-full"
               style={{

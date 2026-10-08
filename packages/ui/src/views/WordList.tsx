@@ -267,10 +267,16 @@ function WordRow({ word }: { word: WordListRow }) {
             "41 times · 2d ago · due now" — three bare quantities the reader
             has to guess the meaning of, and "2d ago due now" in particular
             looks like one self-contradicting phrase. */}
-        <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
+        <div
+          className={
+            "mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
+          }
+        >
           <span>
             met{" "}
-            <span className="tabular-nums text-text/80">{word.exposures}×</span>{" "}
+            <span className={"tabular-nums text-text/80"}>
+              {word.exposures}×
+            </span>{" "}
             over{" "}
             <span className="tabular-nums text-text/80">
               {word.exposureDays}
@@ -288,7 +294,11 @@ function WordRow({ word }: { word: WordListRow }) {
             hiding it would leave the bucket unexplainable. Each figure names
             its own quantity and carries the plain-English gloss on hover. */}
         {word.stability !== null && (
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
+          <div
+            className={
+              "mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
+            }
+          >
             <Figure
               label="holds"
               value={formatDays(word.stability)}
@@ -341,7 +351,9 @@ function Figure({
   return (
     <span
       title={title}
-      className="cursor-help decoration-dotted underline-offset-2 hover:underline"
+      className={
+        "cursor-help decoration-dotted underline-offset-2 hover:underline"
+      }
     >
       {label} <span className="tabular-nums text-text/80">{value}</span>
     </span>

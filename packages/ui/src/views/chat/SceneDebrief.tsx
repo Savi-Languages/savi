@@ -94,7 +94,11 @@ export default function SceneDebrief({
       </div>
 
       {/* Counted, not generated. */}
-      <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <WordRow
           label="You used"
           hint="said them yourself"
@@ -126,7 +130,9 @@ export default function SceneDebrief({
           {debrief.notes.map((note, i) => (
             <div
               key={i}
-              className="flex flex-col gap-0.5 border-l-2 border-border pl-3 text-sm"
+              className={
+                "flex flex-col gap-0.5 border-l-2 border-border pl-3 text-sm"
+              }
             >
               <span className="text-muted line-through">{note.said}</span>
               <span className="text-text">{note.better}</span>

@@ -96,7 +96,11 @@ export default function ApiKeysSection() {
   const now = Date.now();
 
   return (
-    <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+    <section
+      className={
+        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+      }
+    >
       <div>
         <h2 className="text-[15px] font-medium text-text">
           OpenSubtitles API keys
@@ -124,7 +128,11 @@ export default function ApiKeysSection() {
                 <span className="text-muted">{key.label}</span>
               )}
               {key.exhaustedUntilMs > now && (
-                <span className="rounded-full bg-danger/15 px-2 py-0.5 text-xs text-danger">
+                <span
+                  className={
+                    "rounded-full bg-danger/15 px-2 py-0.5 text-xs text-danger"
+                  }
+                >
                   quota spent — resets{" "}
                   {new Date(key.exhaustedUntilMs).toLocaleTimeString([], {
                     hour: "2-digit",

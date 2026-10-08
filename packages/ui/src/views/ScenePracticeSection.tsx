@@ -48,7 +48,11 @@ export default function ScenePracticeSection() {
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+    <section
+      className={
+        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+      }
+    >
       <div>
         <h2 className="text-[15px] font-medium text-text">Scene practice</h2>
         <p className="text-sm text-muted">
@@ -119,7 +123,11 @@ export default function ScenePracticeSection() {
       />
 
       <details className="mt-1 text-sm">
-        <summary className="cursor-pointer text-muted transition-colors hover:text-text">
+        <summary
+          className={
+            "cursor-pointer text-muted transition-colors hover:text-text"
+          }
+        >
           Advanced
         </summary>
         <div className="mt-3 flex flex-col gap-3 border-l-2 border-border pl-3">

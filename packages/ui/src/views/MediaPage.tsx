@@ -459,7 +459,9 @@ function SortFilterBar({
           onChange={(e) =>
             onSort({ ...sort, key: e.target.value as SimSortKey })
           }
-          className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+          className={
+            "rounded-md border border-border bg-surface px-2 py-1 text-text"
+          }
         >
           {(Object.keys(SORT_LABELS) as SimSortKey[]).map((key) => (
             <option key={key} value={key}>
@@ -490,7 +492,9 @@ function SortFilterBar({
                 genres: e.target.value === "" ? [] : [e.target.value],
               })
             }
-            className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+            className={
+              "rounded-md border border-border bg-surface px-2 py-1 text-text"
+            }
           >
             <option value="">any</option>
             {genres.map((genre) => (

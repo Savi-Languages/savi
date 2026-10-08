@@ -121,7 +121,9 @@ export default function NetflixImportPreview({
                   {group.mediaType === "movie" ? " · Film" : ""}
                 </span>
               </span>
-              <span className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs">
+              <span
+                className={"flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs"}
+              >
                 {group.needsReview > 0 && (
                   <span className="text-accent">
                     {group.needsReview} need review
@@ -158,7 +160,11 @@ export default function NetflixImportPreview({
                 />
               )}
             {open && missingRuntime.length > 1 && (
-              <div className="flex flex-col gap-2 border-t border-border p-3 text-sm">
+              <div
+                className={
+                  "flex flex-col gap-2 border-t border-border p-3 text-sm"
+                }
+              >
                 <p className="text-muted">
                   Use one estimate for the missing runtimes if these episodes
                   are approximately the same length. Existing runtimes are kept.
@@ -210,7 +216,9 @@ export default function NetflixImportPreview({
                     {group.entries.map(({ value: r, index }) => (
                       <tr
                         key={index}
-                        className="flex flex-col border-t border-border sm:table-row"
+                        className={
+                          "flex flex-col border-t border-border sm:table-row"
+                        }
                       >
                         <td className="block p-3 align-top sm:table-cell">
                           <div>{r.row.title}</div>

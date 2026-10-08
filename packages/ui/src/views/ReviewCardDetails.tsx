@@ -262,7 +262,9 @@ export default function ReviewCardDetails({
     );
   if (!card)
     return (
-      <ReviewLoadingIndicator label="Loading saved card and dictionary details…" />
+      <ReviewLoadingIndicator
+        label={"Loading saved card and dictionary details…"}
+      />
     );
   return (
     <div className="space-y-4 border-t border-border pt-4">
@@ -292,7 +294,9 @@ export default function ReviewCardDetails({
         </button>
       )}
       {enriching && (
-        <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />
+        <ReviewLoadingIndicator
+          label={"AI is generating your explanation… You can keep reviewing."}
+        />
       )}
       {generationError && (
         <p role="alert" className="text-sm text-red-300">

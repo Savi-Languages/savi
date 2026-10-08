@@ -124,7 +124,11 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <label htmlFor="savi-gloss-threshold" className="text-sm font-medium">
           Gloss words below {Math.round(glossThreshold * 100)}% recall
         </label>
@@ -146,7 +150,11 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label
             htmlFor="savi-condensed-playback"
@@ -170,7 +178,11 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
         </label>

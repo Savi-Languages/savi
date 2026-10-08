@@ -154,13 +154,19 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {sim.watchGlossed ? "glossed" : "unglossed"}
             </span>
             {sim.rating !== null && (
-              <span className="inline-flex items-center gap-1 text-sm text-muted">
+              <span
+                className={"inline-flex items-center gap-1 text-sm text-muted"}
+              >
                 <Icon name="star" size={14} />
                 {sim.rating.toFixed(1)}
               </span>
             )}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+          <span
+            className={
+              "mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm"
+            }
+          >
             <span className={knownPctClass(sim.knownRatio)}>
               {knownPct}% known
             </span>
@@ -177,7 +183,11 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               </span>
             )}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <span
+            className={
+              "mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted"
+            }
+          >
             <span>{formatRuntime(sim.totalRuntimeMinutes)}</span>
             {sim.mediaType === "tv" && (
               <>
@@ -201,7 +211,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
 
         {/* The headline metric, prominent. */}
         <span className="shrink-0 text-right">
-          <span className="block text-2xl font-semibold tabular-nums text-accent">
+          <span
+            className={"block text-2xl font-semibold tabular-nums text-accent"}
+          >
             {sim.gainPerHour.toFixed(1)}
           </span>
           <span className="block text-xs text-muted">words/h gained</span>
@@ -241,7 +253,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               <label className="flex flex-wrap items-center gap-3 text-sm">
                 Words to prepare for
                 <select
-                  className="min-h-11 rounded border border-border bg-surface px-2"
+                  className={
+                    "min-h-11 rounded border border-border bg-surface px-2"
+                  }
                   value={targetEpisode ?? targets.episodes[0].episode}
                   onChange={(event) =>
                     setTargetEpisode(Number(event.target.value))

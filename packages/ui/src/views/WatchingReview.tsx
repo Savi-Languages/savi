@@ -542,7 +542,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         >
           {session ? "Back to episodes" : "← Review"}
         </button>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div
+          className={
+            "flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"
+          }
+        >
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">
               {session ? session.title : "Review by episode"}
@@ -605,7 +609,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 Loading your episodes…
               </p>
             ) : groupedItems.length === 0 ? (
-              <div className="rounded-2xl border border-border bg-surface p-8 text-center">
+              <div
+                className={
+                  "rounded-2xl border border-border bg-surface p-8 text-center"
+                }
+              >
                 <h2 className="text-xl font-semibold">No saved episodes yet</h2>
                 <p className="mt-2 text-muted">
                   Saved words and subtitle moments from your watching will
@@ -750,9 +758,19 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 "sm:p-6"
               }
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-                  <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
+              <div
+                className={"flex flex-wrap items-center justify-between gap-3"}
+              >
+                <div
+                  className={
+                    "flex flex-wrap items-center gap-2 text-xs font-medium"
+                  }
+                >
+                  <span
+                    className={
+                      "rounded-full bg-accent-dim px-3 py-1 text-accent"
+                    }
+                  >
                     {item.kind === "discovery"
                       ? "AI discovery"
                       : item.kind === "hover"
@@ -824,7 +842,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               )}
 
               {!revealed ? (
-                <div className="flex flex-col gap-3 border-t border-border pt-4">
+                <div
+                  className={"flex flex-col gap-3 border-t border-border pt-4"}
+                >
                   <p className="text-sm text-muted">
                     Say the meaning to yourself before checking the answer.
                   </p>
@@ -837,7 +857,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-col gap-4 border-t border-border pt-4">
+                <div
+                  className={"flex flex-col gap-4 border-t border-border pt-4"}
+                >
                   <div className="rounded-xl bg-surface-2 p-3 sm:p-4">
                     <ReviewSentence
                       key={item.id}
@@ -870,7 +892,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         }
                       >
                         Review again soon
-                        <span className="mt-1 block text-xs font-normal text-muted">
+                        <span
+                          className={
+                            "mt-1 block text-xs font-normal text-muted"
+                          }
+                        >
                           About 10 minutes
                         </span>
                       </button>
@@ -886,7 +912,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         }
                       >
                         I remembered it
-                        <span className="mt-1 block text-xs font-normal opacity-80">
+                        <span
+                          className={
+                            "mt-1 block text-xs font-normal opacity-80"
+                          }
+                        >
                           Savi chooses the next interval
                         </span>
                       </button>

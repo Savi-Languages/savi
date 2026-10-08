@@ -80,7 +80,11 @@ export default function SceneSetup({
         onBack={onBack}
       />
 
-      <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <p className="text-sm text-muted">
           You'll be dropped into a situation you might encounter in real life.
           Imagine your self in the situation and take actions.
@@ -169,7 +173,11 @@ export default function SceneSetup({
                   <span className="shrink-0 text-xs text-muted">
                     {whenLabel(session.startedAtMs)}
                   </span>
-                  <span className="ml-auto shrink-0 text-xs tabular-nums text-muted">
+                  <span
+                    className={
+                      "ml-auto shrink-0 text-xs tabular-nums text-muted"
+                    }
+                  >
                     {session.coveredLemmas.length}{" "}
                     {session.coveredLemmas.length === 1 ? "word" : "words"} ·{" "}
                     {session.outcome ?? "unfinished"}

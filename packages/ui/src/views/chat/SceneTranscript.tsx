@@ -126,7 +126,9 @@ function Beat({
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-baseline gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted">
+        <span
+          className={"text-xs font-medium uppercase tracking-wide text-muted"}
+        >
           {name}
         </span>
         <button

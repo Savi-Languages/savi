@@ -166,7 +166,9 @@ export default function ReviewSentence({
         <aside
           id={panelId}
           aria-label="Word definition"
-          className="mt-3 rounded-xl border border-accent/40 bg-surface p-3 text-base"
+          className={
+            "mt-3 rounded-xl border border-accent/40 bg-surface p-3 text-base"
+          }
         >
           <div className="flex items-start justify-between gap-3">
             <div>

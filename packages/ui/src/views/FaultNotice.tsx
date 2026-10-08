@@ -65,7 +65,9 @@ export default function FaultNotice({
                 .then(() => setCopied(true))
                 .catch(() => setCopied(false));
             }}
-            className="mt-1 text-xs text-muted transition-colors hover:text-accent"
+            className={
+              "mt-1 text-xs text-muted transition-colors hover:text-accent"
+            }
           >
             {copied ? "Copied" : "Copy"}
           </button>

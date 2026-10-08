@@ -102,7 +102,9 @@ export default function MediaIdentityPicker({
   return (
     <section
       aria-label="Match movie or episode"
-      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+      className={
+        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
+      }
     >
       <div className="flex items-center justify-between">
         <h3 className="font-medium">Match movie or episode</h3>
