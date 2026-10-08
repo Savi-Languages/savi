@@ -139,7 +139,8 @@ async fn seed_casa(app: &axum::Router, user: &str) {
 fn simulate_body(reviews_per_day: f64) -> serde_json::Value {
     json!({
         "lang": "es", "tmdbId": 70523, "seasonNumber": 1,
-        "title": "Dark", "posterUrl": "https://image.tmdb.org/t/p/w500/dark.jpg",
+        "title": "Dark",
+             "posterUrl": "https://image.tmdb.org/t/p/w500/dark.jpg",
         "rating": 8.4, "genres": ["Drama", "Sci-Fi & Fantasy"],
         "reviewsPerDay": reviews_per_day, "viewMinutesPerDay": 60.0,
         "watchGlossed": false,
@@ -168,7 +169,9 @@ async fn a_movie_simulation_persists_and_is_served() {
     body["mediaType"] = "movie".into();
     body["episodes"] = serde_json::json!([{
         "episodeNumber": 1, "runtimeMinutes": 118.0,
-        "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+        "tokenCount": 9000,
+             "speakingMs": 4_000_000,
+         "lemmaCounts": lemma_counts()
     }]);
     body.as_object_mut().unwrap().remove("seasonNumber");
 
@@ -242,7 +245,9 @@ async fn a_movie_media_simulate_request_with_a_season_number_is_rejected() {
     body["mediaType"] = "movie".into();
     body["episodes"] = serde_json::json!([{
         "episodeNumber": 1, "runtimeMinutes": 118.0,
-        "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+        "tokenCount": 9000,
+             "speakingMs": 4_000_000,
+         "lemmaCounts": lemma_counts()
     }]);
     // seasonNumber is left at simulate_body's default (1) — deliberately not
     // removed, since this test is exactly about a movie request that still
@@ -261,7 +266,9 @@ async fn a_movie_simulation_rerun_replaces_the_previous_row_not_forks_it() {
         body.as_object_mut().unwrap().remove("seasonNumber");
         body["episodes"] = serde_json::json!([{
             "episodeNumber": 1, "runtimeMinutes": 118.0,
-            "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+            "tokenCount": 9000,
+                 "speakingMs": 4_000_000,
+             "lemmaCounts": lemma_counts()
         }]);
         body
     };

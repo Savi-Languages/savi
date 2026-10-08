@@ -370,14 +370,20 @@ fn seed_review_batch() -> serde_json::Value {
                 "reading":null,
                 "pos":null,
                 "source":null,
-             "encounterContext":"glossed","gloss":"cloud","occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+             "encounterContext":"glossed",
+                 "gloss":"cloud",
+                 "occurredAtMs": T0 + 1000,
+                 "createdAtMs": T0 + 1000},
             {"id":"g2",
                 "lang":"es",
                 "surface":"llevar",
                 "reading":null,
                 "pos":null,
                 "source":null,
-             "encounterContext":"glossed","gloss":"to carry","occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
+             "encounterContext":"glossed",
+                 "gloss":"to carry",
+                 "occurredAtMs": T0 + 2000,
+             "createdAtMs": T0 + 2000}
         ]
     })
 }
@@ -454,7 +460,10 @@ async fn review_ratings_ingest_and_raise_proficiency() {
                 "reading":null,
                 "pos":null,
                 "source":Some("review:session"),
-             "encounterContext":"review_comprehension","gloss":"cloud","occurredAtMs":now,"createdAtMs":now}
+             "encounterContext":"review_comprehension",
+                 "gloss":"cloud",
+                 "occurredAtMs":now,
+             "createdAtMs":now}
         ],
         "reviews": [
             {"id":"r1",
@@ -462,7 +471,10 @@ async fn review_ratings_ingest_and_raise_proficiency() {
                 "lemma":"nube",
                 "senseKey":"cloud",
                 "gloss":"cloud",
-             "direction":"comprehension","rating":3,"occurredAtMs":now,"createdAtMs":now}
+             "direction":"comprehension",
+                 "rating":3,
+                 "occurredAtMs":now,
+             "createdAtMs":now}
         ]
     });
     let (status, body) = send(&app, post("/v2/events", batch)).await;
@@ -1029,7 +1041,11 @@ async fn distribution_bands_the_users_words_against_the_frequency_list() {
     // Meet a very common word twice (→ WordBox), mark another known.
     let enc = |id: &str, surface: &str, at: i64| {
         serde_json::json!({
-            "id": id, "lang": "es", "surface": surface, "reading": null, "pos": null,
+            "id": id,
+                 "lang": "es",
+                 "surface": surface,
+                 "reading": null,
+                 "pos": null,
             "source": null, "occurredAtMs": at, "createdAtMs": at
         })
     };
@@ -1128,7 +1144,10 @@ async fn distribution_agrees_with_the_words_report_about_buckets() {
             "/v2/events",
             serde_json::json!({
                 "actions": [{
-                    "id": "a1", "kind": "marked_known", "lang": "es", "lemma": "casa",
+                    "id": "a1",
+                         "kind": "marked_known",
+                         "lang": "es",
+                         "lemma": "casa",
                     "pos": null, "source": null, "intervalDays": null,
                     "occurredAtMs": T0 + 1, "createdAtMs": T0 + 1
                 }]
@@ -1246,9 +1265,13 @@ async fn flashcards_move_the_coverage_chart() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id": "e-old", "lang": "es", "surface": "gato", "reading": null,
+                    "id": "e-old",
+                         "lang": "es",
+                         "surface": "gato",
+                         "reading": null,
                     "pos": null, "source": null,
-                    "occurredAtMs": now - 60 * DAY, "createdAtMs": now - 60 * DAY
+                    "occurredAtMs": now - 60 * DAY,
+                     "createdAtMs": now - 60 * DAY
                 }]
             }),
         ),
@@ -1267,7 +1290,8 @@ async fn flashcards_move_the_coverage_chart() {
                 "reviews": [{
                     "id": "r1", "lang": "es", "lemma": lemma, "senseKey": "cat",
                     "gloss": "cat", "direction": "comprehension", "rating": 4,
-                    "occurredAtMs": now - 40 * DAY, "createdAtMs": now - 40 * DAY
+                    "occurredAtMs": now - 40 * DAY,
+                     "createdAtMs": now - 40 * DAY
                 }]
             }),
         ),
@@ -1322,7 +1346,10 @@ async fn a_just_seen_word_is_not_known() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id": "e-fresh", "lang": "es", "surface": "gato", "reading": null,
+                    "id": "e-fresh",
+                         "lang": "es",
+                         "surface": "gato",
+                         "reading": null,
                     "pos": null, "source": null,
                     "occurredAtMs": now - 60_000, "createdAtMs": now - 60_000
                 }]
@@ -1662,7 +1689,11 @@ async fn seed_word_list(app: &axum::Router) {
     // plain "day 1, day 2" values.
     let mut push = |id: &str, surface: &str, at: i64| {
         encounters.push(serde_json::json!({
-            "id": id, "lang": "ja", "surface": surface, "reading": null, "pos": null,
+            "id": id,
+                 "lang": "ja",
+                 "surface": surface,
+                 "reading": null,
+                 "pos": null,
             "source": null, "occurredAtMs": T0 + at, "createdAtMs": T0 + at
         }));
     };
@@ -1689,8 +1720,15 @@ async fn seed_word_list(app: &axum::Router) {
     let batch = serde_json::json!({
         "encounters": encounters,
         "actions": [{
-            "id":"k1","kind":"marked_known","lang":"ja","lemma":"容疑者","pos":null,
-            "source":null,"intervalDays":null,"occurredAtMs": T0 + 4 * DAY,"createdAtMs": T0 + 4 * DAY
+            "id":"k1",
+                "kind":"marked_known",
+                "lang":"ja",
+                "lemma":"容疑者",
+                "pos":null,
+            "source":null,
+                "intervalDays":null,
+                "occurredAtMs": T0 + 4 * DAY,
+            "createdAtMs": T0 + 4 * DAY
         }]
     });
     let (status, body) = send(app, post("/v2/events", batch)).await;
@@ -2055,8 +2093,14 @@ async fn gains_report_bucket_ENTRIES_across_every_window() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"n2","lang":"es","surface":"nube","reading":null,"pos":null,
-                    "source":null,"occurredAtMs": now - 3600_000, "createdAtMs": now - 3600_000
+                    "id":"n2",
+                        "lang":"es",
+                        "surface":"nube",
+                        "reading":null,
+                        "pos":null,
+                    "source":null,
+                        "occurredAtMs": now - 3600_000,
+                     "createdAtMs": now - 3600_000
                 }]
             }),
         ),
@@ -2088,11 +2132,20 @@ async fn a_long_ago_graduation_is_not_counted_as_this_weeks_progress() {
 
     let batch = serde_json::json!({
         "encounters": [{
-            "id":"e1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+            "id":"e1",
+                "lang":"es",
+                "surface":"perro",
+                "reading":null,
+                "pos":null,
+                "source":null,
             "occurredAtMs": now - 400 * DAY, "createdAtMs": now - 400 * DAY
         }],
         "actions": [{
-            "id":"mk-old","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "id":"mk-old",
+                "kind":"marked_known",
+                "lang":"es",
+                "lemma":"perro",
+                "pos":null,
             "source":null,"intervalDays":null,
             "occurredAtMs": now - 300 * DAY, "createdAtMs": now - 300 * DAY
         }]
@@ -2137,8 +2190,14 @@ async fn gains_measure_from_the_cutoffs_the_client_asks_for() {
     let midnight = now - 6 * 3_600_000;
     let batch = serde_json::json!({
         "encounters": [{
-            "id":"y1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
-            "occurredAtMs": now - 20 * 3_600_000, "createdAtMs": now - 20 * 3_600_000
+            "id":"y1",
+                "lang":"es",
+                "surface":"nube",
+                "reading":null,
+                "pos":null,
+                "source":null,
+            "occurredAtMs": now - 20 * 3_600_000,
+             "createdAtMs": now - 20 * 3_600_000
         }]
     });
     let (status, body) = send(&app, post("/v2/events", batch)).await;
@@ -2223,7 +2282,12 @@ async fn repeating_a_distribution_request_reuses_the_first_build() {
 
     let seed = serde_json::json!({
         "encounters": [{
-            "id":"c1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+            "id":"c1",
+                "lang":"es",
+                "surface":"perro",
+                "reading":null,
+                "pos":null,
+                "source":null,
             "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
         }]
     });
@@ -2262,8 +2326,14 @@ async fn an_ingest_invalidates_the_cached_distribution() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"c2","lang":"es","surface":"nube","reading":null,"pos":null,
-                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                    "id":"c2",
+                        "lang":"es",
+                        "surface":"nube",
+                        "reading":null,
+                        "pos":null,
+                    "source":null,
+                        "occurredAtMs": now - DAY,
+                     "createdAtMs": now - DAY
                 }]
             }),
         ),
@@ -2293,7 +2363,12 @@ async fn different_gain_cutoffs_are_cached_separately() {
 
     let seed = serde_json::json!({
         "encounters": [{
-            "id":"c3","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+            "id":"c3",
+                "lang":"es",
+                "surface":"nube",
+                "reading":null,
+                "pos":null,
+                "source":null,
             "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
         }]
     });
@@ -2344,7 +2419,11 @@ async fn a_backdated_action_forces_a_rebuild_rather_than_a_misdated_entry() {
     // Marked known 10 days ago, ingested and folded.
     let recent = serde_json::json!({
         "actions": [{
-            "id":"mk-recent","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "id":"mk-recent",
+                "kind":"marked_known",
+                "lang":"es",
+                "lemma":"perro",
+                "pos":null,
             "source":null,"intervalDays":null,
             "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
         }]
@@ -2364,7 +2443,11 @@ async fn a_backdated_action_forces_a_rebuild_rather_than_a_misdated_entry() {
     // ago — backdated well behind everything already folded.
     let backdated = serde_json::json!({
         "actions": [{
-            "id":"mk-old","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "id":"mk-old",
+                "kind":"marked_known",
+                "lang":"es",
+                "lemma":"perro",
+                "pos":null,
             "source":null,"intervalDays":null,
             "occurredAtMs": now - 200 * DAY, "createdAtMs": now
         }]
@@ -2408,8 +2491,14 @@ async fn revalidating_an_unchanged_fold_fetches_no_events() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"w1","lang":"es","surface":"perro","reading":null,"pos":null,
-                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                    "id":"w1",
+                        "lang":"es",
+                        "surface":"perro",
+                        "reading":null,
+                        "pos":null,
+                    "source":null,
+                        "occurredAtMs": now - DAY,
+                     "createdAtMs": now - DAY
                 }]
             }),
         ),
@@ -2431,7 +2520,11 @@ async fn revalidating_an_unchanged_fold_fetches_no_events() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"w2","lang":"ja","surface":"猫","reading":null,"pos":null,
+                    "id":"w2",
+                        "lang":"ja",
+                        "surface":"猫",
+                        "reading":null,
+                        "pos":null,
                     "source":null,"occurredAtMs": now, "createdAtMs": now
                 }]
             }),
@@ -2470,7 +2563,11 @@ async fn revalidating_a_changed_fold_still_fetches_the_new_events() {
     let enc = |id: &str, at: i64| {
         serde_json::json!({
             "encounters": [{
-                "id": id, "lang":"es","surface":"perro","reading":null,"pos":null,
+                "id": id,
+                     "lang":"es",
+                    "surface":"perro",
+                    "reading":null,
+                    "pos":null,
                 "source":null,"occurredAtMs": at, "createdAtMs": at
             }]
         })
@@ -2510,8 +2607,14 @@ async fn the_distribution_cache_is_per_user() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"c4","lang":"es","surface":"perro","reading":null,"pos":null,
-                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                    "id":"c4",
+                        "lang":"es",
+                        "surface":"perro",
+                        "reading":null,
+                        "pos":null,
+                    "source":null,
+                        "occurredAtMs": now - DAY,
+                     "createdAtMs": now - DAY
                 }]
             }),
         ),
@@ -2766,9 +2869,14 @@ async fn a_word_heard_minutes_ago_is_still_glossed() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"heard-1","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "id":"heard-1",
+                        "lang":"es",
+                        "surface":"iglesia",
+                        "reading":null,
+                        "pos":null,
                     "source":"episode:1:line:7",
-                    "occurredAtMs": now - 5 * 60_000, "createdAtMs": now - 5 * 60_000
+                    "occurredAtMs": now - 5 * 60_000,
+                     "createdAtMs": now - 5 * 60_000
                 }]
             }),
         ),
@@ -2804,9 +2912,14 @@ async fn a_word_heard_once_long_ago_is_also_still_glossed() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"heard-old","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "id":"heard-old",
+                        "lang":"es",
+                        "surface":"iglesia",
+                        "reading":null,
+                        "pos":null,
                     "source":null,
-                    "occurredAtMs": now - 30 * DAY, "createdAtMs": now - 30 * DAY
+                    "occurredAtMs": now - 30 * DAY,
+                     "createdAtMs": now - 30 * DAY
                 }]
             }),
         ),
@@ -2866,9 +2979,16 @@ async fn a_recently_learned_immature_word_is_still_suppressed() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"gl-1","lang":"es","surface":"iglesia","reading":null,"pos":null,
-                    "source":"episode:1:line:3","encounterContext":"glossed","gloss":"church",
-                    "occurredAtMs": now - 3_600_000, "createdAtMs": now - 3_600_000
+                    "id":"gl-1",
+                        "lang":"es",
+                        "surface":"iglesia",
+                        "reading":null,
+                        "pos":null,
+                    "source":"episode:1:line:3",
+                        "encounterContext":"glossed",
+                        "gloss":"church",
+                    "occurredAtMs": now - 3_600_000,
+                     "createdAtMs": now - 3_600_000
                 }]
             }),
         ),
@@ -3026,7 +3146,12 @@ async fn the_overview_counts_words_the_learner_produced_in_a_scene() {
     const HOUR: i64 = 3_600_000;
     let midnight = now - 9 * HOUR;
 
-    let heard = |lang: &str, text: &str, source: &str, at: i64| serde_json::json!({ "lang": lang, "text": text, "source": source, "occurredAtMs": at });
+    let heard = |lang: &str, text: &str, source: &str, at: i64| {
+        serde_json::json!({ "lang": lang,
+         "text": text,
+         "source": source,
+     "occurredAtMs": at })
+    };
     // Said out loud by the learner, in one scene.
     send(
         &app,
@@ -3093,9 +3218,13 @@ async fn a_word_reviewed_and_then_spoken_is_counted_once() {
             "/v2/events",
             serde_json::json!({
                 "reviews": [{
-                    "id": "r-dup", "lang": "es", "lemma": "maleta", "senseKey": "s",
+                    "id": "r-dup",
+                         "lang": "es",
+                         "lemma": "maleta",
+                         "senseKey": "s",
                     "gloss": "g", "direction": "comprehension", "rating": 3,
-                    "occurredAtMs": now - 5 * HOUR, "createdAtMs": now - 5 * HOUR
+                    "occurredAtMs": now - 5 * HOUR,
+                     "createdAtMs": now - 5 * HOUR
                 }]
             }),
         ),
@@ -3751,7 +3880,11 @@ async fn an_abandoned_request_still_publishes_its_fold() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"warm-1","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "id":"warm-1",
+                        "lang":"es",
+                        "surface":"perro",
+                        "reading":null,
+                        "pos":null,
                     "source":null,"occurredAtMs": now, "createdAtMs": now
                 }]
             }),
@@ -3828,7 +3961,11 @@ async fn warm_folds_once_and_reports_whether_it_was_already_warm() {
             "/v2/events",
             serde_json::json!({
                 "encounters": [{
-                    "id":"warm-2","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "id":"warm-2",
+                        "lang":"es",
+                        "surface":"perro",
+                        "reading":null,
+                        "pos":null,
                     "source":null,"occurredAtMs": now, "createdAtMs": now
                 }]
             }),

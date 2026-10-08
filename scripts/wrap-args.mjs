@@ -45,10 +45,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * comment. Depth is counted from the start of the line, so a line that opens
  * more brackets than it closes reports the depths it was actually at.
  */
-export function commaBreaks(line, lang = "js") {
+export function commaBreaks(
+  line,
+  lang = "js",
+  baseDepth = 0,
+  wantDepth = false,
+  baseQuote = null,
+) {
   const breaks = [];
-  let depth = 0;
-  let quote = null;
+  let depth = baseDepth;
+  // Carried IN, because a Rust string literal can span lines and this scanner
+  // used to start every line as code. An SRT fixture inside one
+  // (`"1\n00:00:01,000 --> …"`) therefore offered the comma in a TIMESTAMP as
+  // a break point, and breaking there made the parser reject the cue. The
+  // savi-core suite caught it; nothing else would have.
+  let quote = baseQuote;
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
     if (quote) {
@@ -86,7 +97,19 @@ export function commaBreaks(line, lang = "js") {
     else if (c === ")" || c === "]" || c === "}") depth -= 1;
     else if (c === "," && depth > 0) breaks.push({ at: i, depth });
   }
-  return breaks;
+  return wantDepth ? { depth, quote } : breaks;
+}
+
+/**
+ * Bracket depth after this line, for the next one to start from.
+ *
+ * Needed because a `json!` fixture spans several physical lines, and a
+ * CONTINUATION line's commas look like depth 0 to a scanner that starts
+ * counting at the left margin — so they were rejected as break points, which
+ * is why 51 lines in tests/api.rs survived every pass.
+ */
+export function depthAfter(line, lang = "js", baseDepth = 0, quote = null) {
+  return commaBreaks(line, lang, baseDepth, true, quote);
 }
 
 /**
@@ -159,9 +182,15 @@ export function trailingCommentAt(line) {
  * one line when it is not, which silently undid an entire pass of this script
  * the first time (869 lines over 80, then `cargo fmt`, then 884 again).
  */
-export function wrapLine(line, limit = LIMIT, indentWidth = 4, lang = "js") {
+export function wrapLine(
+  line,
+  limit = LIMIT,
+  indentWidth = 4,
+  lang = "js",
+  baseDepth = 0,
+) {
   if (line.replace(/\r$/, "").length <= limit) return null;
-  const breaks = commaBreaks(line, lang);
+  const breaks = commaBreaks(line, lang, baseDepth);
   if (breaks.length === 0) return null;
   // A line that is only over because of a TRAILING COMMENT is not this
   // script's problem, and breaking its argument list does not fix it:
@@ -174,7 +203,7 @@ export function wrapLine(line, limit = LIMIT, indentWidth = 4, lang = "js") {
   const depths = [...new Set(breaks.map((b) => b.depth))].sort((a, b) => a - b);
   for (const maxDepth of depths) {
     const at = breaks.filter((b) => b.depth <= maxDepth).map((b) => b.at);
-    const container = containerAt(line, maxDepth, at[0], lang);
+    const container = containerAt(line, maxDepth, at[0], lang, baseDepth);
     // Step back over the spaces before the closer. Cutting at `close - 1`
     // left `jwt: &jwt ` with a trailing space, and rustfmt refuses to format
     // a file at all once one of those exists ("left behind trailing
@@ -210,8 +239,14 @@ export function wrapLine(line, limit = LIMIT, indentWidth = 4, lang = "js") {
  * The bracket pair whose entries sit at `depth`, if the first break is inside
  * one. `open` is the index of the opening bracket, `close` of its match.
  */
-export function containerAt(line, depth, firstBreak, lang = "js") {
-  let d = 0;
+export function containerAt(
+  line,
+  depth,
+  firstBreak,
+  lang = "js",
+  baseDepth = 0,
+) {
+  let d = baseDepth;
   let quote = null;
   let open = -1;
   for (let i = 0; i < line.length; i += 1) {
@@ -267,8 +302,16 @@ export function wrapText(text, limit = LIMIT, indentWidth = 4, lang = "js") {
   const out = [];
   let wrapped = 0;
   const refused = [];
+  let depth = 0;
+  let quote = null;
   text.split("\n").forEach((line, i) => {
-    const replacement = wrapLine(line, limit, indentWidth, lang);
+    const entering = depth;
+    const enteringQuote = quote;
+    ({ depth, quote } = depthAfter(line, lang, depth, quote));
+    // A line that STARTS inside a string literal is content, not structure.
+    const replacement = enteringQuote
+      ? null
+      : wrapLine(line, limit, indentWidth, lang, entering);
     if (replacement) {
       out.push(...replacement);
       wrapped += 1;

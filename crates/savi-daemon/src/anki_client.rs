@@ -269,7 +269,9 @@ fn fetch_query(
     for chunk in note_ids.chunks(CHUNK) {
         let resp: NotesInfoResponse = ureq::post(url)
             .send_json(serde_json::json!({
-                "action": "notesInfo", "version": 6, "params": { "notes": chunk }
+                "action": "notesInfo",
+                     "version": 6,
+                 "params": { "notes": chunk }
             }))
             .map_err(|e| format!("notesInfo: {e}"))?
             .into_json()
@@ -284,7 +286,9 @@ fn fetch_query(
     for chunk in card_ids.chunks(CHUNK) {
         let resp: CardsInfoResponse = ureq::post(url)
             .send_json(serde_json::json!({
-                "action": "cardsInfo", "version": 6, "params": { "cards": chunk }
+                "action": "cardsInfo",
+                     "version": 6,
+                 "params": { "cards": chunk }
             }))
             .map_err(|e| format!("cardsInfo: {e}"))?
             .into_json()

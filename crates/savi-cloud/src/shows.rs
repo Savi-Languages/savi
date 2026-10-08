@@ -1874,7 +1874,9 @@ mod tests {
     #[test]
     fn parses_a_tmdb_movie_detail() {
         let body = serde_json::json!({
-            "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+            "id": 1417,
+                 "title": "Pan's Labyrinth",
+                 "release_date": "2006-05-27",
             "poster_path": "/pan.jpg", "vote_average": 7.7, "runtime": 118,
             "genres": [
                 { "id": 18, "name": "Drama" },

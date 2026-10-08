@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   commaBreaks,
   containerAt,
+  depthAfter,
   rejoinMixed,
   wrapLine,
   wrapText,
@@ -143,4 +144,51 @@ test("never leaves trailing whitespace, which rustfmt refuses outright", () => {
   assert.ok(out);
   for (const l of out) assert.doesNotMatch(l, /\s$/, `trailing space: ${l}`);
   assert.equal(exact(out, line, 4), line);
+});
+
+test("a continuation line's commas are break points too", () => {
+  // 51 lines in tests/api.rs survived every pass because of this: a `json!`
+  // fixture spans several physical lines, and a continuation line's commas
+  // look like depth 0 to a scanner that starts counting at the left margin.
+  const opener = '        json!({ "encounters": [';
+  const cont =
+    '             "encounterContext":"glossed","gloss":"cloud",' +
+    '"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},';
+  assert.ok(cont.length > 80);
+  // With no carried depth there is nothing to break at.
+  assert.deepEqual(commaBreaks(cont, "rs"), []);
+  // Carried forward from the opener, there is.
+  const base = depthAfter(opener, "rs", 0).depth;
+  assert.ok(base > 0, `opener should leave depth > 0, got ${base}`);
+  const out = wrapLine(cont, 80, 4, "rs", base);
+  assert.ok(out, "a continuation line should be wrappable");
+  for (const l of out) assert.ok(l.length <= 80, `${l.length}: ${l}`);
+  assert.equal(exact(out, cont, 4), cont);
+});
+
+test("depth comes back to zero on a balanced line", () => {
+  const d = (l, base = 0) => depthAfter(l, "rs", base).depth;
+  assert.equal(d("f(1, g(2, 3));"), 0);
+  assert.equal(d('json!({ "a": ['), 3);
+  assert.equal(d("] });", 3), 0);
+  // A bracket inside a string does not count.
+  assert.equal(d('let s = "a ( b";'), 0);
+  // An UNTERMINATED string is carried, so the next line is not read as code.
+  assert.equal(depthAfter('let srt = "1\\n00:00:01,000 --> \\', "rs", 0).quote, '"');
+});
+
+test("never breaks a comma inside a multi-line string literal", () => {
+  // The bug this exists for: savi-core's SRT fixture is a string literal
+  // spanning lines, and the scanner restarted every line as CODE — so the
+  // comma in the timestamp `00:00:01,000` read as an argument separator.
+  // Breaking there made parse_subtitles reject the cue:
+  //   Parse("bad timestamp \"000\" in timing line ...")
+  const text = [
+    '        let srt = "1\\n00:00:01,000 --> 00:00:02,000\\n{\\\\an8}<i>x</i>\\n\\n\\',
+    '                   2\\n00:00:03,000 --> 00:00:04,000\\n<c.yellow>y</c>\\n\\n\\',
+    '                   3\\n00:00:05,000 --> 00:00:06,000\\n<i></i>\\n";',
+  ].join("\n");
+  const res = wrapText(text, 80, 4, "rs");
+  assert.equal(res.wrapped, 0, "a string's insides are content, not structure");
+  assert.equal(res.text, text);
 });

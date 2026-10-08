@@ -1133,9 +1133,24 @@ fn discovery_and_hover_admission_budgets_are_separate() {
     use savi_cloud::watch_review::{check_admission, WatchAction, WatchItem};
     let make = |id: usize, kind: &str| -> WatchItem {
         serde_json::from_value(serde_json::json!({
-        "id":id.to_string(),"lang":"ja","episodeId":"ep","show":"show","episodeTitle":"ep","lineStartMs":0,"lineEndMs":1000,
-        "lineText":"test","focus":format!("word{id}"),"meaning":"test","reason":"test","kind":kind,"createdAtMs":0,"dueAtMs":0,"dismissed":false,"state":"candidate"
-    })).unwrap()
+            "id":id.to_string(),
+                "lang":"ja",
+                "episodeId":"ep",
+                "show":"show",
+                "episodeTitle":"ep",
+                "lineStartMs":0,
+                "lineEndMs":1000,
+            "lineText":"test",
+                "focus":format!("word{id}"),
+                "meaning":"test",
+                "reason":"test",
+                "kind":kind,
+                "createdAtMs":0,
+                "dueAtMs":0,
+                "dismissed":false,
+            "state":"candidate"
+        }))
+        .unwrap()
     };
     let mut items: Vec<_> = (0..20).map(|i| make(i, "hover")).collect();
     items.extend((20..31).map(|i| make(i, "discovery")));

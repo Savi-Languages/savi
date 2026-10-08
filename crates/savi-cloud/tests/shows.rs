@@ -548,7 +548,10 @@ fn post_as(user: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 /// An upload for the same episode `fetch_body()` asks for.
 fn upload_body(content: &str) -> serde_json::Value {
     json!({
-        "lang": "es", "episodeNumber": 3, "fileName": "ep3.srt", "content": content,
+        "lang": "es",
+             "episodeNumber": 3,
+             "fileName": "ep3.srt",
+             "content": content,
         "tmdbId": 70523, "seasonNumber": 1
     })
 }
@@ -795,7 +798,11 @@ async fn media_subtitles_tv_shape_behaves_like_the_legacy_episode_route() {
     add_key(&app, "key1").await;
 
     let body = json!({
-        "lang": "es", "mediaType": "tv", "tmdbId": 70523, "seasonNumber": 1, "episodeNumber": 3
+        "lang": "es",
+             "mediaType": "tv",
+             "tmdbId": 70523,
+             "seasonNumber": 1,
+         "episodeNumber": 3
     });
     let (status, res) = send(&app, post("/v2/media/subtitles", body)).await;
     assert_eq!(status, StatusCode::OK, "body: {res}");

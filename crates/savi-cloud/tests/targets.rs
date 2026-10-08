@@ -303,8 +303,13 @@ async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped(
         ("grande", "target_dismissed_known"),
     ] {
         let action = serde_json::from_value(serde_json::json!({
-            "id": uuid::Uuid::new_v4().to_string(), "lang": "es", "lemma": lemma,
-            "kind": kind, "source": "episode:1:S1E1", "occurredAtMs": 1000, "createdAtMs": 1000
+            "id": uuid::Uuid::new_v4().to_string(),
+                 "lang": "es",
+                 "lemma": lemma,
+            "kind": kind,
+                 "source": "episode:1:S1E1",
+                 "occurredAtMs": 1000,
+             "createdAtMs": 1000
         }))
         .unwrap();
         store

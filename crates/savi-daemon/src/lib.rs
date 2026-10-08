@@ -4660,8 +4660,13 @@ async fn post_review_card(
             id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
         let args = MineArgs { anki_url: &state.config.anki_url,
              library_dir: &state.config.library_dir,
-            cloud: &cloud, audio_path: &audio_path, episode_id: &body.episode_id, sidecar: sidecar.as_ref(),
-            analyzer: analyzer.as_deref(), line_text: &body.line_text, surface: Some(&body.term),
+            cloud: &cloud,
+                 audio_path: &audio_path,
+                 episode_id: &body.episode_id,
+                 sidecar: sidecar.as_ref(),
+            analyzer: analyzer.as_deref(),
+                 line_text: &body.line_text,
+                 surface: Some(&body.term),
             term: &body.term, reading: None, image_base64: None, deck: "savi" };
         let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
         let prompt_status = if let Some(instructions) = &body.instructions {
@@ -4678,15 +4683,24 @@ async fn post_review_card(
         } else { "prepared" };
         let reading = prepared.entries.first().and_then(|e|e.readings.first()).map(String::as_str);
         let card = crate::card::build_card(&crate::card::CardInput {
-            term: &body.term, surface: Some(&body.term), reading, sentence: &body.line_text,
-            entries: &prepared.entries, kanji: &prepared.kanji, furigana: &prepared.furigana,
-            enrichment: prepared.ai_enrichment.as_ref(), image_filename: None, audio_filename: None,
+            term: &body.term,
+                 surface: Some(&body.term),
+                 reading,
+                 sentence: &body.line_text,
+            entries: &prepared.entries,
+                 kanji: &prepared.kanji,
+                 furigana: &prepared.furigana,
+            enrichment: prepared.ai_enrichment.as_ref(),
+                 image_filename: None,
+                 audio_filename: None,
         });
         let result = serde_json::json!({"html":card.back,
              "source":"savi",
              "enriched":prepared.ai_enrichment.is_some(),
              "media":{},
-            "prompt":prepared.ai_prompt, "promptStatus":prompt_status, "instructions":body.instructions.as_deref().unwrap_or("")});
+            "prompt":prepared.ai_prompt,
+                 "promptStatus":prompt_status,
+             "instructions":body.instructions.as_deref().unwrap_or("")});
         if body.instructions.is_some() && body.enrich {
             let path = saved_path.ok_or("Could not identify the signed-in owner")?;
             review_prompt::save(&path, &result).map_err(|_|"Could not save \
