@@ -46,7 +46,10 @@ on:
   workflow_dispatch:
     inputs:
       include_arm:
-        description: "Also build Windows on Arm (aarch64-pc-windows-msvc). Off by default: that leg has never produced a good build, and each attempt is ~30 billed minutes (SV-51)."
+        description: >-
+          Also build Windows on Arm (aarch64-pc-windows-msvc). Off by
+          default: that leg has never produced a good build, and each attempt
+          is ~30 billed minutes (SV-51).
         type: boolean
         default: false
 
@@ -61,7 +64,9 @@ permissions:
 jobs:
   # Decide whether this merge is a release, and under which tag.
   gate:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.decide.outputs.version }}
@@ -70,7 +75,9 @@ jobs:
       # Windows on Arm is opt-in: only a manual run that asked for it.
       # `inputs.include_arm` is a real boolean on workflow_dispatch and empty
       # on a merge, so this is 'true' or 'false', never blank.
-      arm: ${{ github.event_name == 'workflow_dispatch' && inputs.include_arm == true }}
+      arm: >-
+        ${{ github.event_name == 'workflow_dispatch'
+        && inputs.include_arm == true }}
       matrix: ${{ steps.legs.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
@@ -85,8 +92,10 @@ jobs:
           # This string becomes a git tag, a release name and a shell argument.
           # Anything but a plain semver is a malformed package.json (or a
           # workflow-output injection attempt) and stops the release here.
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::package.json version '$version' is not a plain semver — refusing to tag it."
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if ! printf '%s' "$version" | grep -Eq "$semver"; then
+            echo "::error::package.json version '$version' is not a plain" \
+              "semver — refusing to tag it."
             exit 1
           fi
           tag="v$version"
@@ -94,7 +103,8 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$tag already exists — this merge did not bump the version, so there is nothing to release."
+            echo "::notice::$tag already exists — this merge did not bump" \
+              "the version, so there is nothing to release."
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Releasing $tag."
@@ -113,12 +123,15 @@ jobs:
       - name: Which legs build
         id: legs
         env:
-          ARM: ${{ github.event_name == 'workflow_dispatch' && inputs.include_arm == true }}
+          ARM: >-
+            ${{ github.event_name == 'workflow_dispatch'
+            && inputs.include_arm == true }}
         run: |
           grep -vE '^\s*#' > legs.json <<'EOF'
           [
             {"target": "aarch64-apple-darwin", "os": "macos-latest",
-             "name": "macOS (Apple Silicon)", "bundleArgs": "", "optional": false},
+             "name": "macOS (Apple Silicon)", "bundleArgs": "",
+             "optional": false},
 
             {"target": "x86_64-pc-windows-msvc", "os": "windows-latest",
              "name": "Windows (x64)", "bundleArgs": "", "optional": false},
@@ -151,11 +164,12 @@ jobs:
             # to false — and stop filtering it out below — once it has produced
             # a good build.
             {"target": "aarch64-pc-windows-msvc", "os": "windows-11-arm",
-             "name": "Windows (arm64)", "bundleArgs": "--bundles nsis", "optional": true}
+             "name": "Windows (arm64)", "bundleArgs": "--bundles nsis",
+             "optional": true}
           ]
           EOF
-          matrix="$(jq -c --argjson arm "$ARM" \
-            '{include: map(select(.target != "aarch64-pc-windows-msvc" or $arm))}' legs.json)"
+          keep='map(select(.target != "aarch64-pc-windows-msvc" or $arm))'
+          matrix="$(jq -c --argjson arm "$ARM" "{include: $keep}" legs.json)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "Legs: $(jq -r '[.include[].name] | join(", ")' <<<"$matrix")"
 
@@ -212,7 +226,8 @@ jobs:
       # from the `cc` crate (which does read CC/CXX), but it only forwards it
       # as -DCMAKE_C_COMPILER when the generator is Ninja:
       #
-      #   (env::consts::FAMILY != "windows" || (msvc && is_ninja))   cmake-0.1.58 src/lib.rs
+      #   (env::consts::FAMILY != "windows" || (msvc && is_ninja))
+      #   cmake-0.1.58 src/lib.rs
       #
       # With the default Visual Studio generator that condition is false, the
       # flag is never passed, and CMake auto-detects MSVC regardless of CC —
@@ -234,40 +249,52 @@ jobs:
             "$env:ProgramFiles\LLVM\bin\clang-cl.exe",
             "${env:ProgramFiles(x86)}\LLVM\bin\clang-cl.exe"
           )
-          $clang = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $clang = $candidates |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
           if (-not $clang) {
             $clang = (Get-Command clang-cl -ErrorAction SilentlyContinue).Source
           }
           if (-not $clang) {
-            throw "clang-cl not found on this runner. ggml cannot be built for ARM with MSVC, so the bundle cannot be produced. Install LLVM in this job before building."
+            throw ("clang-cl not found on this runner. ggml cannot be " +
+              "built for ARM with MSVC, so the bundle cannot be produced. " +
+              "Install LLVM in this job before building.")
           }
           # Forward slashes: this reaches CMake, which treats a backslash in a
           # cached path as an escape.
           $clang = $clang -replace '\\', '/'
           Write-Host "Using $clang for whisper.cpp"
-          "CC=$clang"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "CXX=$clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $envFile = $env:GITHUB_ENV
+          "CC=$clang"  | Out-File -FilePath $envFile -Append -Encoding utf8
+          "CXX=$clang" | Out-File -FilePath $envFile -Append -Encoding utf8
 
           # Ninja: on PATH if the image put it there, otherwise the copy that
           # ships inside the VS C++ workload, located via vswhere.
           $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
           if (-not $ninja) {
-            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vsRoot = "${env:ProgramFiles(x86)}\Microsoft Visual Studio"
+            $vswhere = "$vsRoot\Installer\vswhere.exe"
             if (Test-Path $vswhere) {
               $vs = & $vswhere -latest -products '*' -property installationPath
               if ($vs) {
-                $candidate = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+                $rel = 'Common7\IDE\CommonExtensions\Microsoft\CMake'
+                $candidate = Join-Path $vs "$rel\Ninja\ninja.exe"
                 if (Test-Path $candidate) { $ninja = $candidate }
               }
             }
           }
           if (-not $ninja) {
-            throw "ninja not found on this runner. Without the Ninja generator cmake-rs never passes CMAKE_C_COMPILER, CMake falls back to MSVC, and ggml refuses to build for ARM. Install Ninja in this job before building."
+            throw ("ninja not found on this runner. Without the Ninja " +
+              "generator cmake-rs never passes CMAKE_C_COMPILER, CMake " +
+              "falls back to MSVC, and ggml refuses to build for ARM. " +
+              "Install Ninja in this job before building.")
           }
           Write-Host "Using $ninja as the CMake generator backend"
           # Prepended so CMake's own generator lookup finds the same binary.
-          Split-Path $ninja | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Split-Path $ninja |
+            Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CMAKE_GENERATOR=Ninja" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # ffmpeg/ffprobe ship INSIDE the bundle on both platforms (the
       # externalBin in tauri.windows.conf.json / tauri.macos.conf.json).
@@ -293,18 +320,28 @@ jobs:
         uses: actions/cache@v4
         with:
           path: apps/desktop/src-tauri/binaries
-          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}
+          key: >-
+            ffmpeg-${{ matrix.target }}-${{
+            hashFiles('scripts/build-ffmpeg-macos.sh') }}
 
       - name: Fetch the bundled ffmpeg/ffprobe
         run: node scripts/fetch-ffmpeg.mjs --target ${{ matrix.target }}
 
       - uses: tauri-apps/tauri-action@v0
         env:
+          # The release notes below are a LITERAL block scalar, so a line
+          # break inside this URL would land in the markdown and break the
+          # link. Folding is safe out here, where YAML joins with a space
+          # that falls inside a `${{ … }}`.
+          WINDOWS_DOC: >-
+            https://github.com/${{ github.repository }}/blob/${{
+            needs.gate.outputs.tag }}/docs/windows.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Both platforms stamp the SAME sha into `GET /v2/info`. Left to the
           # build script's own `git rev-parse` they would agree anyway, but
           # only by coincidence of both checking out the same ref.
-          SAVI_GIT_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          SAVI_GIT_SHA: >-
+            ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           # Public client config — the same repo VARIABLES deploy-web.yml uses.
           # They are not secrets (the publishable key ships in every bundle),
           # but .env files are gitignored, so CI must inject them or the app
@@ -315,7 +352,9 @@ jobs:
           # webview, so the cloud base URL has to be baked in. Our domain, not
           # the raw Cloud Run host — the capability allowlist in
           # src-tauri/capabilities/default.json is written against it.
-          VITE_SAVI_API_URL: ${{ vars.VITE_SAVI_API_URL || 'https://savi.tianxiaocao.com' }}
+          VITE_SAVI_API_URL: >-
+            ${{ vars.VITE_SAVI_API_URL
+            || 'https://savi.tianxiaocao.com' }}
           # Optional: unset → analytics are simply off (see analyticsEnabled).
           VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
@@ -342,13 +381,13 @@ jobs:
             **These builds are unsigned**, so both systems will object the
             first time:
 
-            - **macOS** — right-click the app → **Open** → **Open** (double-clicking
-              only offers "Move to Trash").
+            - **macOS** — right-click the app → **Open** → **Open**
+              (double-clicking only offers "Move to Trash").
             - **Windows** — SmartScreen → **More info** → **Run anyway**.
 
             Ambient capture needs the Screen & System Audio Recording permission
             on macOS 14.4+, and nothing at all on Windows 10 build 20348+
-            (see [docs/windows.md](https://github.com/${{ github.repository }}/blob/${{ needs.gate.outputs.tag }}/docs/windows.md)).
+            (see [docs/windows.md](${{ env.WINDOWS_DOC }})).
 
             Speech decoding uses the GPU on macOS (Metal) and the CPU on
             Windows; `GET /v2/info` on the running daemon reports the exact
@@ -375,7 +414,8 @@ jobs:
           TAG: ${{ needs.gate.outputs.tag }}
           ARM: ${{ needs.gate.outputs.arm }}
         run: |
-          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name')"
           echo "Assets in $TAG:"
           echo "$assets" | sed 's/^/  /'
           missing=""
@@ -390,10 +430,14 @@ jobs:
             esac
           done
           if [ -n "$missing" ]; then
-            echo "::warning title=Incomplete release::$TAG is missing:$missing — the matrix leg that builds it failed. It is marked optional, so the release still went out."
+            echo "::warning title=Incomplete release::$TAG is" \
+              "missing:$missing — the matrix leg that builds it failed." \
+              "It is marked optional, so the release still went out."
           fi
           if [ "$ARM" != "true" ]; then
-            echo "::notice title=No Windows-on-Arm bundle::$TAG was built without the Arm leg (opt-in via Run workflow → include_arm, SV-51)."
+            echo "::notice title=No Windows-on-Arm bundle::$TAG was built" \
+              "without the Arm leg (opt-in via Run workflow →" \
+              "include_arm, SV-51)."
           fi
 
       # No checkout: `gh --repo` needs the token and the name, nothing on disk.
@@ -403,4 +447,6 @@ jobs:
           # Through the environment rather than interpolated into the script —
           # the standard shape for anything derived from repository content.
           TAG: ${{ needs.gate.outputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --latest
