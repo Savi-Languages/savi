@@ -124,6 +124,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // is not relistening — even with the tab focused and the mouse moving.
     everPlayed: () => (audioRef.current?.played.length ?? 0) > 0,
     ended: () => audioRef.current?.ended ?? false,
+    // The witness for a screen-off phone, whose timers and timeupdate can sit
+    // tens of seconds apart while the audio plays on (SV-59).
+    mediaTimeMs: () => {
+      const a = audioRef.current;
+      return a ? a.currentTime * 1000 : undefined;
+    },
+    playbackRate: () => audioRef.current?.playbackRate ?? 1,
   });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
