@@ -9,11 +9,12 @@ import test from "node:test";
 
 import {
   literalSpans,
+  piecesFor,
   rustStateAfter,
   splitInsideRustString,
-  piecesFor,
   splitLine,
   splitText,
+  tsStateAfter,
   verifySplit,
 } from "./split-strings.mjs";
 
@@ -302,4 +303,65 @@ test("a real import is still declined", () => {
   const line =
     `import { aVeryLongName } from ` + `"../../../${"a/".repeat(30)}mod";`;
   assert.equal(splitLine(line, "ts", 80), null);
+});
+
+// ── Template literals: the bug this tool shipped ────────────────────────
+
+test("tsStateAfter: tracks a template across lines", () => {
+  assert.equal(tsStateAfter("const s = `start"), "template");
+  assert.equal(tsStateAfter("middle", "template"), "template");
+  assert.equal(tsStateAfter("end`;", "template"), "code");
+  assert.equal(tsStateAfter("const s = `one line`;"), "code");
+});
+
+test("tsStateAfter: a backtick in a quote or comment opens nothing", () => {
+  assert.equal(tsStateAfter('const s = "a ` tick";'), "code");
+  assert.equal(tsStateAfter("// a ` tick"), "code");
+  assert.equal(tsStateAfter("const s = 'a ` tick';"), "code");
+});
+
+test("tsStateAfter: a nested template inside ${…} does not close it", () => {
+  // `planner.ts` builds its task block from a ternary whose branches are
+  // both templates. Counting the inner backticks as the outer one's close
+  // would make every following line read as code.
+  assert.equal(
+    tsStateAfter("const s = `a ${x ? `inner` : `other`} b"),
+    "template",
+  );
+});
+
+test("refuses a line inside a multi-line template", () => {
+  // THE REGRESSION. Splitting here produced `" + "` — which is text
+  // inside backticks — and turned the planner's example JSON into
+  // something that was not JSON. Content, silently changed, for several
+  // commits. Now it is refused and left to wrap-template-lines.mjs.
+  const src = [
+    "const shape = `{",
+    `  "goal": "<what YOU are trying to achieve, ${"x".repeat(60)}>",`,
+    "}`;",
+  ].join("\n");
+  const res = splitText(src, "ts");
+  assert.equal(res.split, 0);
+  assert.equal(res.text, src);
+  assert.equal(res.refused.length, 1);
+  assert.equal(res.refused[0].line, 2);
+});
+
+test("refuses the line that OPENS a multi-line template too", () => {
+  const src = [
+    `const s = \`opening line ${"x".repeat(70)}`,
+    "more content`;",
+  ].join("\n");
+  const res = splitText(src, "ts");
+  assert.equal(res.split, 0);
+  assert.equal(res.refused.length, 1);
+});
+
+test("still splits an ordinary over-long quoted string", () => {
+  // The tool's actual job, unaffected: this is byte-identical.
+  const src = `const s = "${"word ".repeat(20)}end";`;
+  const res = splitText(src, "ts");
+  assert.equal(res.split, 1);
+  assert.ok(res.text.includes('" +'));
+  assert.ok(res.text.split("\n").every((l) => l.length <= 80));
 });

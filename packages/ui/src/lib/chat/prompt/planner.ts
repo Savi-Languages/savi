@@ -148,14 +148,14 @@ export function buildPlannerPrompt(
   const shape = `{
   "title": "<short name for the scene, in ${input.narrationLangName}>",
   "setting": "<one sentence, ${input.narrationLangName}>",
-  "goal": "<what YOU — addressing the learner — are trying to achieve, " +
-    "${input.narrationLangName}. ONE sentence, at most " +
-    "${GOAL_BUDGET.maxWords} words — it sits above every line of the scene. " +
-    "Concrete enough to say plainly whether it happened>",
-  "opening": "<the situation you find yourself in, addressed to the learner " +
-    "as \"you\", ${input.narrationLangName}, 2 sentences max>",
-  "present": ["<ids of the cast members who are WITH the learner as the " +
-    "scene opens — not the ones who arrive later>"],
+  "goal": "<what YOU — addressing the learner — are trying to achieve, \
+${input.narrationLangName}. ONE sentence, at most ${GOAL_BUDGET.maxWords} \
+words — it sits above every line of the scene. Concrete enough to say plainly \
+whether it happened>",
+  "opening": "<the situation you find yourself in, addressed to the learner as \
+\"you\", ${input.narrationLangName}, 2 sentences max>",
+  "present": ["<ids of the cast members who are WITH the learner as the scene \
+opens — not the ones who arrive later>"],
   "cast": [
     {
       "id": "<lowercase-slug>",
@@ -167,14 +167,14 @@ export function buildPlannerPrompt(
     }
   ],
   "beats": [
-    { "intent": "<what happens in this beat, one line, written from the " +
-      "SCENE\'s side — what a character does or what the world does, never " +
-      "the player\'s line>", "pull": ["<lemma>", "..."] }
+    { "intent": "<what happens in this beat, one line, written from the \
+SCENE\'s side — what a character does or what the world does, never the \
+player\'s line>", "pull": ["<lemma>", "..."] }
   ],
   "targets": ["<every lemma you actually committed to across the beats>"],
-  "lexicon": ["<every lemma from the list above that could plausibly come up " +
-    "in THIS situation — as many as genuinely belong, typically 15–30. " +
-    "Include the targets>"]
+  "lexicon": ["<every lemma from the list above that could plausibly come up \
+in THIS situation — as many as genuinely belong, typically 15–30. Include the \
+targets>"]
 }`;
 
   const vocab =

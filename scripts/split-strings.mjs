@@ -447,16 +447,80 @@ export function splitInsideRustString(line, limit = LIMIT, bodyStart = 0) {
   return out;
 }
 
+/**
+ * Is a TS line left inside a multi-line template literal?
+ *
+ * The missing half of `rustStateAfter`. Cross-line literal state was
+ * tracked for Rust and not for TS, so a line inside a multi-line template
+ * reached the one-line scanner, which saw the `"` of a JSON key as a
+ * delimiter and split it into `" + "`. Inside backticks that is TEXT: the
+ * planner's prompt showed the model an example of the JSON to reply with,
+ * and the example stopped being JSON. `scripts/template-integrity.mjs`
+ * now guards the repo against the result; this stops producing it.
+ *
+ * `${…}` depth is tracked because a template can nest inside an
+ * interpolation, which `planner.ts` does.
+ */
+export function tsStateAfter(line, state = "code") {
+  let inTemplate = state === "template";
+  let depth = state === "template" ? 0 : 0;
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    const c = line[i];
+    if (!inTemplate) {
+      if (c === "/" && line[i + 1] === "/") return "code";
+      if (c === '"' || c === "'") {
+        i++;
+        while (i < n && line[i] !== c) i += line[i] === "\\" ? 2 : 1;
+        i++;
+        continue;
+      }
+      if (c === "`") {
+        inTemplate = true;
+        i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c === "$" && line[i + 1] === "{") {
+      depth++;
+      i += 2;
+      continue;
+    }
+    if (depth > 0) {
+      if (c === "}") depth--;
+      i++;
+      continue;
+    }
+    if (c === "`") {
+      inTemplate = false;
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return inTemplate ? "template" : "code";
+}
+
 export function splitText(text, lang, limit = LIMIT) {
   const lines = text.split("\n");
   const out = [];
   let split = 0;
   const refused = [];
-  // Rust only: which literal, if any, the previous line left open.
+  // Which literal, if any, the previous line left open. Rust tracks its
+  // string kinds; TS tracks whether we are inside a template literal,
+  // where a newline is content and `+` is not concatenation.
   let state = "code";
   lines.forEach((line, i) => {
     const entering = state;
     if (lang === "rs") state = rustStateAfter(line, state);
+    else state = tsStateAfter(line, state);
     const width = line.replace(/\r$/, "").length;
     if (width <= limit) {
       out.push(line);
@@ -477,6 +541,15 @@ export function splitText(text, lang, limit = LIMIT) {
       const open = unterminatedPlainOpen(line);
       replacement =
         open === -1 ? null : splitInsideRustString(line, limit, open + 1);
+    } else if (
+      lang !== "rs" &&
+      (entering === "template" || state === "template")
+    ) {
+      // Inside, or opening, a multi-line template literal. Adjacent-literal
+      // concatenation is the one thing that must NOT happen here, and the
+      // content's own quotes make the one-line scanner unreliable besides.
+      // `wrap-template-lines.mjs` handles these with a `\` continuation.
+      replacement = null;
     } else {
       replacement = splitLine(line, lang, limit);
     }

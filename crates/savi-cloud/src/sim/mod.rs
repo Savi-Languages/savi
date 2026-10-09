@@ -15,5 +15,6 @@
 //! cross it inside `messages`.
 pub mod brevity;
 pub mod person;
+pub mod planner;
 pub mod rules;
 pub mod types;

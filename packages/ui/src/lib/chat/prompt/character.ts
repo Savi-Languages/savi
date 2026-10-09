@@ -168,21 +168,18 @@ Reply with ONE JSON object and nothing else:
  */
 const EXAMPLES = `<examples>
 <example note="ordinary reply, with a small action after it">
-{"say": "<one short line, in the language you speak>",
-   "gesture": "<verb phrase, no subject>",
-   "when": "after"}
+{"say": "<one short line, in the language you speak>", "gesture": "<verb \
+phrase, no subject>", "when": "after"}
 </example>
 
 <example note="you check something first, then answer">
-{"say": "<your answer, in the language you speak>",
-   "gesture": "<verb phrase, no subject>",
-   "when": "before"}
+{"say": "<your answer, in the language you speak>", "gesture": "<verb phrase, \
+no subject>", "when": "before"}
 </example>
 
 <example note="you only speak — no action at all">
-{"say": "<one short line, in the language you speak>",
-   "gesture": "",
-   "when": "after"}
+{"say": "<one short line, in the language you speak>", "gesture": "", "when": \
+"after"}
 </example>
 
 <example note="WRONG — a sentence, with a subject, narrating instead of acting">
@@ -194,15 +191,15 @@ alone, if there is a body beat at all.
 </example>
 
 <example note="WRONG — you said the player's line">
-{"say": "<a request only the player would make, e.g. asking for the help YOU " +
-  "are there to give>", "gesture": ""}
+{"say": "<a request only the player would make, e.g. asking for the help YOU \
+are there to give>", "gesture": ""}
 Why this is wrong: you are the person they came to. Their half of the
 exchange is theirs to speak, even when the designer's note describes it.
 </example>
 
 <example note="WRONG — the gesture written in the language you speak">
-{"say": "<one short line>", "gesture": "<a verb phrase, in the language you " +
-  "speak>"}
+{"say": "<one short line>", "gesture": "<a verb phrase, in the language you \
+speak>"}
 Why this is wrong: the gesture is scaffolding for the learner and is always in
 the narration language. Speaking is the exercise; scaffolding is not.
 </example>
