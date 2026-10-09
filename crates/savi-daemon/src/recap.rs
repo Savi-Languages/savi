@@ -794,9 +794,12 @@ mod tests {
     #[test]
     fn batched_reel_assembly_stitches_chunks_with_the_concat_demuxer() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
+            // The test's own name, so the printed reason identifies which
+            // test skipped. The 80-column sweep shortened this string and
+            // left it naming a test that does not exist.
             eprintln!(
-                "skipping batched_reel_assembly_stitches_chunks: \
-                 ffmpeg not on PATH"
+                "skipping {}: ffmpeg not on PATH",
+                "batched_reel_assembly_stitches_chunks_with_the_concat_demuxer"
             );
             return;
         }

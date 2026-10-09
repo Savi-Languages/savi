@@ -65,9 +65,9 @@ ${recent || "(it has just started)"}
 
 They want to say: ${input.intent}
 
-Reply as JSON: {"say": "<the line, in ${input.targetLangName}>",
-   "why": "<one sentence in ${input.narrationLangName}>",
-   "alternatives": ["<optional other phrasings>"]}`;
+Reply as JSON: {"say": "<the line, in ${input.targetLangName}>", "why": "<one \
+sentence in ${input.narrationLangName}>", "alternatives": ["<optional other \
+phrasings>"]}`;
 
   return {
     label: "correction",

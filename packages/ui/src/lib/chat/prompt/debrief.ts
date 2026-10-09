@@ -131,10 +131,10 @@ before you judge a line, because the same sentence is right or wrong depending
 on what it replied to.
 </instructions>
 
-Reply as JSON: {"summary": "<how it went, in ${input.narrationLangName}>",
-   "notes": [{"said": "<their words, verbatim>",
-   "better": "<a natural alternative in ${input.targetLangName}>",
-   "why": "<why, in ${input.narrationLangName}>"}]}`;
+Reply as JSON: {"summary": "<how it went, in ${input.narrationLangName}>", \
+"notes": [{"said": "<their words, verbatim>", "better": "<a natural \
+alternative in ${input.targetLangName}>", "why": "<why, in \
+${input.narrationLangName}>"}]}`;
 
   return {
     label: "debrief",
