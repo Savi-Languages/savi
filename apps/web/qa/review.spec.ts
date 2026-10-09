@@ -425,6 +425,7 @@ test("the review menu renders every option in one card style", async ({
     /Review by episode/,
     /Flashcards/,
     /Keep the language close/,
+    /Situation practice/,
   ]);
   // One class list across the three cards, an inline SVG icon in each, and no
   // emoji — emoji render with a different font on each webview we ship on.

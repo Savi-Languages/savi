@@ -10,9 +10,13 @@
 //
 // ## What it runs, and what it deliberately does not
 //
-// Everything cheap and hermetic. NOT `test:mobile`, which drives Playwright
-// against real Chromium and WebKit and wants a browser download — it stays
-// its own command, and `--mobile` opts in.
+// Everything, including `test:mobile` — the Playwright run over real
+// Chromium and WebKit. It was opt-in at first, on the theory that a real
+// browser is too heavy for the default; it is 45 seconds, and while it sat
+// behind a flag it went red unnoticed on a stale assertion (SV-10 added a
+// fourth review-menu card and nothing told the spec). A check nobody runs
+// is not a check. `--no-mobile` opts out, and a machine without the
+// browser binaries reports "skip" rather than failing.
 //
 // `cargo test -p savi-daemon` is included even though it is the slowest
 // thing here, because it is the crate with the most surface. `--quick` skips
@@ -35,10 +39,10 @@
 // you actually have after the first red line; the exit code is non-zero if
 // any step failed.
 //
-//   pnpm test             everything
-//   pnpm test --quick     skip the cargo suites
-//   pnpm test --mobile    add the Playwright run
-//   pnpm test --list      print the steps and exit
+//   pnpm test               everything
+//   pnpm test --quick       skip the cargo suites
+//   pnpm test --no-mobile   skip the Playwright run
+//   pnpm test --list        print the steps and exit
 
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
@@ -73,6 +77,18 @@ export const COUNTERS = {
     const fail = /^[#ℹ]\s*fail\s+(\d+)/m.exec(out);
     if (!pass) return null;
     return { passed: Number(pass[1]), failed: Number(fail?.[1] ?? 0) };
+  },
+
+  // playwright's list reporter ends with "  48 passed (43.3s)" and, above
+  // it, "  6 failed" followed by the failing test names.
+  playwright(out) {
+    const passed = /^\s*(\d+) passed/m.exec(out);
+    const failed = /^\s*(\d+) failed/m.exec(out);
+    if (!passed && !failed) return null;
+    return {
+      passed: Number(passed?.[1] ?? 0),
+      failed: Number(failed?.[1] ?? 0),
+    };
   },
 
   // cargo prints one "test result: ok. N passed; M failed; …" per target.
@@ -127,12 +143,22 @@ const STEPS = [
     count: "cargo",
     cargo: true,
   },
-  { name: "mobile", cmd: ["pnpm", "test:mobile"], optIn: "mobile" },
+  {
+    name: "mobile",
+    cmd: ["pnpm", "test:mobile"],
+    count: "playwright",
+    // Playwright needs its browser binaries, which are a separate ~400MB
+    // download and not part of `pnpm install`. A machine without them
+    // reports "skip", the way the ffmpeg-dependent Rust tests do — being
+    // unable to run a check is not the same as failing it.
+    skipWhen: (out) => /Executable doesn't exist|playwright install/.test(out),
+    skipNote: "no browsers (playwright install)",
+  },
 ];
 
-export function stepsFor({ quick = false, mobile = false } = {}) {
+export function stepsFor({ quick = false, mobile = true } = {}) {
   return STEPS.filter((s) => {
-    if (s.optIn === "mobile") return mobile;
+    if (s.name === "mobile") return mobile;
     if (quick && s.cargo) return false;
     return true;
   });
@@ -167,11 +193,15 @@ function run(step) {
     });
     child.on("close", (code) => {
       const counter = step.count ? COUNTERS[step.count] : null;
+      const skipped = code !== 0 && Boolean(step.skipWhen?.(out));
       resolve({
         ...step,
-        ok: code === 0,
+        // A skipped step is not a passing one, but it must not fail the
+        // run either, or `pnpm test` is red on every fresh checkout.
+        ok: code === 0 || skipped,
+        skipped,
         seconds: (Date.now() - started) / 1000,
-        counts: counter ? counter(out) : null,
+        counts: skipped ? null : counter ? counter(out) : null,
       });
     });
   });
@@ -181,7 +211,8 @@ const RULE = "─".repeat(72);
 
 async function main(argv) {
   const quick = argv.includes("--quick");
-  const mobile = argv.includes("--mobile");
+  // `--mobile` is still accepted, and now redundant.
+  const mobile = !argv.includes("--no-mobile");
   const steps = stepsFor({ quick, mobile });
 
   if (argv.includes("--list")) {
@@ -200,21 +231,25 @@ async function main(argv) {
   const width = Math.max(...steps.map((s) => s.name.length));
   console.log(`\n${RULE}`);
   for (const r of results) {
-    const count = r.counts
-      ? `${r.counts.passed} passed` +
-        (r.counts.failed > 0 ? `, ${r.counts.failed} FAILED` : "")
-      : r.ok
-        ? "ok"
-        : "FAILED";
+    const count = r.skipped
+      ? (r.skipNote ?? "skipped")
+      : r.counts
+        ? `${r.counts.passed} passed` +
+          (r.counts.failed > 0 ? `, ${r.counts.failed} FAILED` : "")
+        : r.ok
+          ? "ok"
+          : "FAILED";
+    const mark = r.skipped ? "skip" : r.ok ? "ok  " : "FAIL";
     console.log(
-      `${pad(r.name, width)}  ${r.ok ? "ok  " : "FAIL"}  ` +
-        `${pad(count, 22)}(${r.seconds.toFixed(1)}s)`,
+      `${pad(r.name, width)}  ${mark}  ` +
+        `${pad(count, 34)}(${r.seconds.toFixed(1)}s)`,
     );
   }
 
   const passed = results.reduce((n, r) => n + (r.counts?.passed ?? 0), 0);
   const failed = results.reduce((n, r) => n + (r.counts?.failed ?? 0), 0);
-  const checks = results.filter((r) => !r.counts);
+  const checks = results.filter((r) => !r.counts && !r.skipped);
+  const skipped = results.filter((r) => r.skipped);
   const seconds = results.reduce((n, r) => n + r.seconds, 0);
   const broken = results.filter((r) => !r.ok);
 
@@ -226,7 +261,10 @@ async function main(argv) {
       ` · ${seconds.toFixed(0)}s`,
   );
   if (quick) console.log("(--quick: the cargo suites were skipped)");
-  if (!mobile) console.log("(--mobile to add the Playwright run)");
+  if (!mobile) console.log("(--no-mobile: the Playwright run was skipped)");
+  for (const r of skipped) {
+    console.log(`(${r.name} could not run: ${r.skipNote ?? "skipped"})`);
+  }
   if (broken.length > 0) {
     console.log(`FAILED: ${broken.map((r) => r.name).join(", ")}`);
     console.log("Scroll up to each ▶ heading for that step's own output.");

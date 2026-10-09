@@ -54,10 +54,29 @@ test("cargo: a build failure has no result line and counts as a check", () => {
   assert.equal(COUNTERS.cargo("error: could not compile `savi-daemon`"), null);
 });
 
-test("the slow and the browser-driven steps are opt-in", () => {
+test("playwright: the list reporter's tail", () => {
+  assert.deepEqual(COUNTERS.playwright("  48 passed (43.3s)\n"), {
+    passed: 48,
+    failed: 0,
+  });
+  // The failed count sits above the passed one, with the failing test
+  // names indented under it — the anchored match must not read one of
+  // those names as a count.
+  const red = [
+    "  6 failed",
+    "    [small-phone] › qa/review.spec.ts:403:1 › the review menu …",
+    "    [desktop] › qa/review.spec.ts:403:1 › the review menu …",
+    "  48 passed (43.3s)",
+  ].join("\n");
+  assert.deepEqual(COUNTERS.playwright(red), { passed: 48, failed: 6 });
+  assert.equal(COUNTERS.playwright("no summary here"), null);
+});
+
+test("mobile runs by default, and only --no-mobile drops it", () => {
   const names = (o) => stepsFor(o).map((s) => s.name);
-  assert.ok(!names({}).includes("mobile"));
-  assert.ok(names({ mobile: true }).includes("mobile"));
+  assert.ok(names({}).includes("mobile"));
+  assert.ok(names({ quick: true }).includes("mobile"));
+  assert.ok(!names({ mobile: false }).includes("mobile"));
   // --quick drops the three cargo suites and nothing else.
   const full = names({});
   const quick = names({ quick: true });
@@ -65,6 +84,23 @@ test("the slow and the browser-driven steps are opt-in", () => {
     full.filter((n) => !quick.includes(n)),
     ["savi-core", "savi-cloud", "savi-daemon"],
   );
+});
+
+test("a missing browser is a skip, a real failure is not", () => {
+  const mobile = stepsFor({}).find((s) => s.name === "mobile");
+  assert.ok(
+    mobile.skipWhen(
+      "Executable doesn't exist at /Users/x/Library/Caches/ms-playwright",
+    ),
+  );
+  assert.ok(
+    mobile.skipWhen(
+      "Please run the following command to download\n" +
+        "npx playwright install",
+    ),
+  );
+  // The shape of an actual red run must NOT be read as "cannot run".
+  assert.equal(mobile.skipWhen("  6 failed\n  48 passed (43.3s)\n"), false);
 });
 
 test("every step names a command", () => {
