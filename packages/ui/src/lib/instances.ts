@@ -28,9 +28,15 @@ export const drive = new DriveClient({
   fetchFn: (input, init) => fetch(input, init),
 });
 
-/** Per-episode resume points (localStorage), so a reload picks up where the
- *  listener left off instead of restarting at 0. */
-export const positions = new PlaybackPositions();
+/** Per-episode resume points, so a reload picks up where the listener left off
+ *  instead of restarting at 0. Local storage first; the cloud copy (LWW) lets
+ *  another device pick up from here too. */
+export const positions = new PlaybackPositions(undefined, {
+  remote: {
+    get: (key) => api.getPlaybackPosition(key),
+    put: (key, row, opts) => api.putPlaybackPosition(key, row, opts),
+  },
+});
 
 /**
  * Offline episode downloads (Cache API). Audio lives on the daemon, so

@@ -451,6 +451,14 @@ export interface SettingsResponse {
   settings: Record<string, SettingRow>;
 }
 
+/** One re-listen episode's resume point (cloud, LWW). `positionMs: 0` is the
+ *  "finished — start fresh" tombstone. Mirrors savi-cloud `PlaybackPositionRow`. */
+export interface PlaybackPositionRow {
+  positionMs: number;
+  durationMs: number | null;
+  updatedAtMs: number;
+}
+
 /** The `audioSync` setting value — roams the Drive-sync config across devices. */
 export interface AudioSyncSettings {
   enabled: boolean;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.4 — Survive a discarded tab; resume every episode
+
+- Every screen has its own URL (`/relisten/show/<show>/episode/<id>`, `/stats/words`, …). When Chrome on Android discards a backgrounded tab and reloads it, the app reopens on the same screen instead of the home screen, and the phone's back gesture walks the app's own screens.
+- Each re-listen episode remembers where you left it — locally first, then in the cloud (`playback_positions`, `GET`/`PUT /v2/playback-positions/{episodeKey}`, last-write-wins) — so opening it seeks there without auto-playing, on this device or another. Saved every 5 s while playing, on pause, and when the page is hidden, frozen or closed; finishing an episode resets it to the start.
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.

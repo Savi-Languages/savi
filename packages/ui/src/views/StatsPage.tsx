@@ -2,7 +2,7 @@ import CoverageBands from "./CoverageBands";
 import EngagementStats from "./EngagementStats";
 import PageHeader from "./PageHeader";
 import WordList from "./WordList";
-import { navigate, type StatsTab } from "../lib/navigation";
+import { goBack, navigate, type StatsTab } from "../lib/navigation";
 
 interface Props {
   tab: StatsTab;
@@ -55,7 +55,7 @@ export default function StatsPage({ tab, browse }: Props) {
           </button>
         </>
       )}
-      {showList && <WordList onBack={() => navigate({ page: "stats", tab: "words" })} />}
+      {showList && <WordList onBack={goBack} />}
     </div>
   );
 }

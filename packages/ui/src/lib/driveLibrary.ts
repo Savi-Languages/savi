@@ -203,6 +203,12 @@ function localIdentity(id: string, captureId?: string | null): string {
   return captureId ?? `ingest:${id}`;
 }
 
+/** An episode's durable identity — what its resume point is keyed on, so a
+ *  daemon episode and its Drive copy (and the phone and the desktop) share one. */
+export function episodeKey(episode: { id: string; captureId?: string | null }): string {
+  return localIdentity(episode.id, episode.captureId);
+}
+
 /**
  * Merge local (daemon) episodes with Drive episodes into one list. A Drive
  * episode is hidden only when the SAME episode is present locally — matched on

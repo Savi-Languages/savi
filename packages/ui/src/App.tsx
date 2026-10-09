@@ -9,6 +9,7 @@ import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
+import EpisodeResolver from "./views/EpisodeResolver";
 import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
@@ -59,6 +60,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       resetRoute();
     };
   }, []);
+
+  // An episode URL whose episode isn't loaded yet (a reload / restored tab).
+  if (route.page === "relisten" && "pendingEpisode" in route) {
+    return <EpisodeResolver pending={route.pendingEpisode} />;
+  }
 
   // Episode drill-downs are full-bleed: they own the viewport, their own back
   // affordance, and (for the player) a media session. Rendering them outside
