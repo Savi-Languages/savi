@@ -10,6 +10,7 @@ vi.mock("./instances", () => ({
   drive: {
     getMedia: (...a: unknown[]) => getMedia(...a),
     accessToken: async () => "tok",
+    clearToken: () => {},
   },
 }));
 vi.mock("./driveAudioPath", () => ({ driveAudioUrl: (id: string) => `/drive-audio/${id}` }));
@@ -120,7 +121,8 @@ describe("episodeRangeFetcher", () => {
     // too, and it GUARANTEES a Content-Range on every 206.
     getMedia.mockClear();
     const postMessage = vi.fn();
-    vi.stubGlobal("navigator", { serviceWorker: { controller: { postMessage } } });
+    const addEventListener = vi.fn();
+    vi.stubGlobal("navigator", { serviceWorker: { controller: { postMessage }, addEventListener } });
     const pageFetch = vi.fn(async () => response(new Uint8Array([7, 8]), 206, "bytes 0-1/900"));
     vi.stubGlobal("fetch", pageFetch);
     try {
@@ -135,6 +137,8 @@ describe("episodeRangeFetcher", () => {
       // arrive BEFORE the request it is meant to authenticate.
       expect(postMessage).toHaveBeenCalledWith({ type: "DRIVE_TOKEN", token: "tok" });
       expect(postMessage.mock.invocationCallOrder[0]).toBeLessThan(pageFetch.mock.invocationCallOrder[0]);
+      // …and the page stands ready to answer a RESTARTED worker that lost it.
+      expect(addEventListener).toHaveBeenCalledWith("message", expect.any(Function));
     } finally {
       vi.unstubAllGlobals();
     }

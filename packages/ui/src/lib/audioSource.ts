@@ -10,6 +10,7 @@
 
 import { daemonApi, drive } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
+import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 import type { RangeFetcher } from "./clipPlayback";
@@ -24,13 +25,27 @@ function hasServiceWorker(): boolean {
   return typeof navigator !== "undefined" && Boolean(navigator.serviceWorker?.controller);
 }
 
+let answering = false;
+
 /** Mint a Drive access token and hand it to the service worker, so its
  *  /drive-audio proxy can authenticate. Must complete before the <audio>
- *  element issues the request. No-op when there's no controlling SW. */
+ *  element issues the request. No-op when there's no controlling SW.
+ *
+ *  Also (once per page) starts answering the worker's token REQUESTS: the
+ *  pushed token dies with the worker, which mobile browsers kill freely, and
+ *  a restarted worker pulls a fresh one instead of failing the media request
+ *  (see swDriveToken.ts). */
 export async function primeServiceWorkerToken(): Promise<void> {
   if (!hasServiceWorker()) return;
+  if (!answering) {
+    answering = true;
+    answerDriveTokenRequests(navigator.serviceWorker, async (force) => {
+      if (force) drive.clearToken();
+      return (await daemonApiDriveToken()).accessToken;
+    });
+  }
   const { accessToken } = await daemonApiDriveToken();
-  navigator.serviceWorker.controller?.postMessage({ type: "DRIVE_TOKEN", token: accessToken });
+  navigator.serviceWorker.controller?.postMessage({ type: DRIVE_TOKEN, token: accessToken });
 }
 
 // The Drive token is minted by the CLOUD client (`api`), not the daemon — but

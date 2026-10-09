@@ -1,6 +1,7 @@
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { primeServiceWorkerToken, resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { recoveryPositionMs, shouldAutoRecover } from "../lib/audioRecovery";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
@@ -63,11 +64,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from `error` (transcript/source resolution) so recovering the
+  // <audio> element can clear ITS failure without hiding a sidecar failure.
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
+  const currentMsRef = useRef(0);
+  currentMsRef.current = currentMs;
   const [durationMs, setDurationMs] = useState(episode.durationMs);
   const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
@@ -149,6 +155,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+  // Whether the user wants sound: set by play, cleared by a real pause. An
+  // erroring element fires no pause, so this survives into the recovery.
+  const wantPlayRef = useRef(false);
+  const autoRecoverAtRef = useRef<number | null>(null);
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
@@ -407,19 +417,57 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (t !== null) seekToMs(t);
   }, [seekToMs]);
 
+  // Reload a failed <audio> element in place: re-hand the service worker its
+  // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
+  // again, and resume where it was. Without this an errored element stays
+  // errored and every play() rejects with NotSupportedError until remount.
+  const recoverAudio = useCallback(
+    async (andPlay: boolean) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const at = recoveryPositionMs(audio.currentTime * 1000, currentMsRef.current);
+      setAudioError(null);
+      try {
+        await primeServiceWorkerToken();
+      } catch {
+        // The worker can still pull a token itself; let the load decide.
+      }
+      if (at !== null) pendingSeekRef.current = at;
+      audio.load();
+      if (andPlay) {
+        await audio.play().catch((e: unknown) => {
+          if (audio.error) return; // onError reports it
+          const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+          setAudioError(`Playback failed — ${detail}`);
+        });
+      }
+    },
+    [],
+  );
+
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (audio.paused)
+    if (audio.error) {
+      // An errored element can never play; reload it (a user gesture, so no
+      // rate limit) instead of surfacing "no supported sources".
+      wantPlayRef.current = true;
+      void recoverAudio(true);
+      return;
+    }
+    if (audio.paused) {
+      wantPlayRef.current = true;
       void audio.play().catch((e: unknown) => {
+        // A load failure surfaces through onError (which may recover it);
+        // don't overwrite that with play()'s generic echo of it.
+        if (audio.error) return;
         // Surface the REAL failure — a DOMException name like
-        // NotSupportedError (source failed to load / codec) or
         // NotAllowedError (autoplay policy) points straight at the cause.
         const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-        setError(`Playback failed — ${detail}`);
+        setAudioError(`Playback failed — ${detail}`);
       });
-    else audio.pause();
-  }, []);
+    } else audio.pause();
+  }, [recoverAudio]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -465,6 +513,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       artist: "savi",
     });
     navigator.mediaSession.setActionHandler("play", () => {
+      // Resuming from the lock screen after a long pause is exactly when the
+      // element is likeliest to have errored (worker killed, token expired).
+      if (audioRef.current?.error) {
+        wantPlayRef.current = true;
+        void recoverAudio(true);
+        return;
+      }
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
@@ -493,7 +548,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       navigator.mediaSession.setActionHandler("seekforward", null);
       navigator.mediaSession.setActionHandler("seekto", null);
     };
-  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState]);
+  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState, recoverAudio]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
@@ -560,6 +615,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     });
   };
 
+  const shownError = error ?? audioError;
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <div className="screen">
@@ -582,21 +639,28 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         )}
       </header>
 
-      {error !== null && (
+      {shownError !== null && (
         <div className="center-state">
           <div>
             <p>Couldn't load the episode.</p>
-            <p className="state-detail">{error}</p>
-            <button className="primary-btn" onClick={() => setReloadNonce((n) => n + 1)}>
+            <p className="state-detail">{shownError}</p>
+            <button
+              className="primary-btn"
+              onClick={() => {
+                if (error !== null) setReloadNonce((n) => n + 1);
+                // The transcript retry alone left a failed <audio> failed.
+                if (audioError !== null) void recoverAudio(false);
+              }}
+            >
               Retry
             </button>
           </div>
         </div>
       )}
 
-      {error === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
+      {shownError === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
 
-      {error === null && sidecar !== null && (
+      {shownError === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
           <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
           {annotated.size > 0 && (
@@ -725,8 +789,17 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // 3 decode, 4 src-not-supported (load refused). Name the code so a
           // playback bug report is diagnosable.
           const me = audioRef.current?.error;
+          // Chrome reports a non-2xx media response — e.g. the 401 a restarted
+          // service worker gave before it could pull a token — as code 4
+          // "Format error". Reload once, quietly, before believing it.
+          const now = Date.now();
+          if (shouldAutoRecover(autoRecoverAtRef.current, now, me?.code)) {
+            autoRecoverAtRef.current = now;
+            void recoverAudio(wantPlayRef.current);
+            return;
+          }
           const names = ["", "aborted", "network error", "decode error", "source not supported"];
-          setError(
+          setAudioError(
             `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
               me?.message ? ` (${me.message})` : ""
             }`,
@@ -734,12 +807,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         }}
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => {
+          wantPlayRef.current = true;
           setPlaying(true);
           startClock();
           holdAudible();
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
         }}
         onPause={() => {
+          wantPlayRef.current = false;
           setPlaying(false);
           stopClock();
           releaseAudible();
@@ -760,6 +835,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
+          setAudioError(null);
           const durMs = audio.duration * 1000;
           setDurationMs(durMs);
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).

@@ -29,6 +29,7 @@ import { driveAudioFileId } from "./lib/driveAudioPath";
 import { driveAudioHeaders, planDriveRange, upstreamRangeHeader } from "./lib/driveRange";
 import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
+import { DRIVE_TOKEN, requestDriveToken, type TokenClients } from "./lib/swDriveToken";
 
 // Injected by vite.sw.config.ts `define`.
 declare const __PRECACHE_MANIFEST__: string[];
@@ -41,6 +42,7 @@ interface ExtendableEventLike extends Event {
 }
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
+  readonly clientId: string;
   respondWith(response: Response | Promise<Response>): void;
 }
 interface SwGlobal {
@@ -48,7 +50,7 @@ interface SwGlobal {
   addEventListener(type: "fetch", listener: (e: FetchEventLike) => void): void;
   addEventListener(type: "message", listener: (e: MessageEvent) => void): void;
   skipWaiting(): Promise<void>;
-  clients: { claim(): Promise<void> };
+  clients: TokenClients & { claim(): Promise<void> };
   caches: CacheStorage;
   location: { origin: string };
 }
@@ -61,9 +63,12 @@ const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
 const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
 const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
 
-// The Drive access token, delivered by the page (DRIVE_TOKEN message) and held
-// in memory only — never cached, dies with the worker. The /drive-audio proxy
-// injects it as the Authorization header the <audio> element cannot set.
+// The Drive access token, pushed by the page (DRIVE_TOKEN message) or pulled
+// from it on demand (lib/swDriveToken.ts), and held in memory only — never
+// cached, dies with the worker. Dying is routine (Android kills idle workers
+// within ~30 s), which is why a missing token is re-requested rather than
+// answered with a 401. The /drive-audio proxy injects it as the Authorization
+// header the <audio> element cannot set.
 let driveToken: string | null = null;
 
 // ── Lifecycle ────────────────────────────────────────────────────────────
@@ -100,7 +105,7 @@ sw.addEventListener("message", (event) => {
   const msg = data as { type?: unknown; token?: unknown };
   if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
-  } else if (msg.type === "DRIVE_TOKEN" && typeof msg.token === "string") {
+  } else if (msg.type === DRIVE_TOKEN && typeof msg.token === "string") {
     driveToken = msg.token;
   }
 });
@@ -117,7 +122,7 @@ sw.addEventListener("fetch", (event) => {
   // forwarding the Range header so <audio> scrubbing streams (206 passthrough).
   const driveFileId = driveAudioFileId(url.pathname);
   if (driveFileId) {
-    event.respondWith(serveDriveAudio(request, driveFileId));
+    event.respondWith(serveDriveAudio(request, driveFileId, event.clientId));
     return;
   }
 
@@ -149,18 +154,16 @@ sw.addEventListener("fetch", (event) => {
  *  the file to "unknown size" for the life of the worker. */
 const driveSizes = new Map<string, number>();
 
-async function driveFileSize(
-  fileId: string,
-  auth: Record<string, string>,
-): Promise<number | null> {
+async function driveFileSize(fileId: string, clientId: string): Promise<number | null> {
   const memo = driveSizes.get(fileId);
   if (memo !== undefined) return memo;
   try {
-    const res = await fetch(
+    const res = await driveFetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=size`,
-      { headers: auth },
+      {},
+      clientId,
     );
-    if (!res.ok) return null;
+    if (res === null || !res.ok) return null;
     const body = (await res.json()) as { size?: unknown };
     const size = Number(body.size);
     if (!Number.isFinite(size) || size <= 0) return null;
@@ -171,33 +174,70 @@ async function driveFileSize(
   }
 }
 
+/** The pull in flight, shared: a restarted worker typically sees several
+ *  range requests at once, and each must not make the page mint its own. */
+let tokenPull: Promise<string | null> | null = null;
+
+/** A token to use: the held one, else one pulled from a page. `force` discards
+ *  the held one first (Drive just rejected it). */
+async function driveTokenFor(clientId: string, force: boolean): Promise<string | null> {
+  if (driveToken && !force) return driveToken;
+  tokenPull ??= requestDriveToken(sw.clients, clientId, force).finally(() => {
+    tokenPull = null;
+  });
+  const fresh = await tokenPull;
+  if (fresh) driveToken = fresh;
+  return fresh;
+}
+
+/** GET a Drive URL with the bearer, re-pulling the token and retrying ONCE on a
+ *  401 (an expired token, or one minted before a worker restart). `null` when
+ *  no page could supply a token at all. */
+async function driveFetch(
+  url: string,
+  headers: Record<string, string>,
+  clientId: string,
+): Promise<Response | null> {
+  let token = await driveTokenFor(clientId, false);
+  if (!token) return null;
+  let res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` } });
+  if (res.status === 401) {
+    token = await driveTokenFor(clientId, true);
+    if (!token) return res;
+    res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` } });
+  }
+  return res;
+}
+
 /**
  * Drive media proxy. The token rides ONLY as an Authorization header here (never
  * a query string — a token in a URL leaks into logs/history); the <audio>
- * element requests the token-free /drive-audio/<id> URL. 401 when the page
- * hasn't primed a token yet (it re-primes + retries).
+ * element requests the token-free /drive-audio/<id> URL. 401 only when no open
+ * page can supply a token (see driveTokenFor).
  *
  * The response is built from scratch, NOT cloned from Drive's: `Content-Range`
  * is invisible on a cross-origin response, so cloning shipped a 206 that had
  * lost it and <audio> refused the source. See lib/driveRange.ts.
  */
-async function serveDriveAudio(request: Request, fileId: string): Promise<Response> {
-  if (!driveToken) {
-    return new Response("drive token not primed", { status: 401 });
+async function serveDriveAudio(request: Request, fileId: string, clientId: string): Promise<Response> {
+  // Resolve the token BEFORE sizing: a tokenless size lookup would fail, and a
+  // failed lookup silently degrades the answer to a whole-file 200.
+  if (!(await driveTokenFor(clientId, false))) {
+    return new Response("drive token unavailable", { status: 401 });
   }
-  const auth: Record<string, string> = { authorization: `Bearer ${driveToken}` };
-  const total = await driveFileSize(fileId, auth);
+  const total = await driveFileSize(fileId, clientId);
   const plan = planDriveRange(request.headers.get("range"), total);
 
   if (plan.kind === "unsatisfiable") {
     return new Response(null, { status: 416, headers: { "content-range": `bytes */${plan.total}` } });
   }
 
-  const headers = { ...auth };
+  const headers: Record<string, string> = {};
   const range = upstreamRangeHeader(plan);
   if (range) headers.range = range;
   const upstream = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
-  const res = await fetch(upstream, { headers });
+  const res = await driveFetch(upstream, headers, clientId);
+  if (res === null) return new Response("drive token unavailable", { status: 401 });
   if (res.status !== 200 && res.status !== 206) {
     return new Response(`drive audio ${res.status}`, { status: res.status });
   }
