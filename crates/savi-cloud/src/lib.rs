@@ -28,6 +28,7 @@ pub mod read_cache;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
+pub mod sim;
 pub mod store;
 pub mod stt;
 pub mod supersense;

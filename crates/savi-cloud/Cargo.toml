@@ -40,6 +40,13 @@ jmdict = { version = "2", default-features = false, features = [
   "translations-eng",
   "scope-uncommon",
 ] }
+# Scene prompts (SV-10) moved here from the web bundle. The port needs
+# lookaround — `(?<!\p{L})Name(?!\p{L})` for a name not inside a word,
+# `(?=...)` in the reported-speech detector — which the `regex` crate
+# deliberately does not support. fancy-regex is the same ecosystem and
+# backtracks only where asked. Hand-rolling 9 lookaround sites against
+# prose was the alternative, and prose is where it would go wrong.
+fancy-regex = "0.14"
 rand = "0.8"
 base64 = "0.22"
 url = "2"
