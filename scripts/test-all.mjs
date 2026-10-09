@@ -15,8 +15,9 @@
 // browser is too heavy for the default; it is 45 seconds, and while it sat
 // behind a flag it went red unnoticed on a stale assertion (SV-10 added a
 // fourth review-menu card and nothing told the spec). A check nobody runs
-// is not a check. `--no-mobile` opts out, and a machine without the
-// browser binaries reports "skip" rather than failing.
+// is not a check. `--no-mobile` opts out — explicitly, which is the point:
+// a missing browser install FAILS the run and names both ways out, rather
+// than skipping itself quietly.
 //
 // `cargo test -p savi-daemon` is included even though it is the slowest
 // thing here, because it is the crate with the most surface. `--quick` skips
@@ -147,12 +148,18 @@ const STEPS = [
     name: "mobile",
     cmd: ["pnpm", "test:mobile"],
     count: "playwright",
-    // Playwright needs its browser binaries, which are a separate ~400MB
-    // download and not part of `pnpm install`. A machine without them
-    // reports "skip", the way the ffmpeg-dependent Rust tests do — being
-    // unable to run a check is not the same as failing it.
-    skipWhen: (out) => /Executable doesn't exist|playwright install/.test(out),
-    skipNote: "no browsers (playwright install)",
+    // Playwright needs its browser binaries, a separate ~400MB download
+    // that `pnpm install` does not fetch. Missing them FAILS the run: the
+    // alternative was a quiet "skip", and a check that excuses itself is
+    // the thing this script exists to stop. The detector is only here to
+    // say what to do about it, since playwright's own advice covers
+    // installing and not the other way out.
+    hintWhen: (out) => /Executable doesn't exist|playwright install/.test(out),
+    hint: [
+      "mobile could not start: Playwright's browsers are not installed.",
+      "  install them:  pnpm exec playwright install",
+      "  or skip them:  pnpm test --no-mobile",
+    ].join("\n"),
   },
 ];
 
@@ -193,15 +200,15 @@ function run(step) {
     });
     child.on("close", (code) => {
       const counter = step.count ? COUNTERS[step.count] : null;
-      const skipped = code !== 0 && Boolean(step.skipWhen?.(out));
+      const ok = code === 0;
       resolve({
         ...step,
-        // A skipped step is not a passing one, but it must not fail the
-        // run either, or `pnpm test` is red on every fresh checkout.
-        ok: code === 0 || skipped,
-        skipped,
+        ok,
+        // Only shown on a failure this detector recognises, so a red run
+        // for any other reason does not get told to install a browser.
+        hint: !ok && step.hintWhen?.(out) ? step.hint : null,
         seconds: (Date.now() - started) / 1000,
-        counts: skipped ? null : counter ? counter(out) : null,
+        counts: counter ? counter(out) : null,
       });
     });
   });
@@ -231,25 +238,21 @@ async function main(argv) {
   const width = Math.max(...steps.map((s) => s.name.length));
   console.log(`\n${RULE}`);
   for (const r of results) {
-    const count = r.skipped
-      ? (r.skipNote ?? "skipped")
-      : r.counts
-        ? `${r.counts.passed} passed` +
-          (r.counts.failed > 0 ? `, ${r.counts.failed} FAILED` : "")
-        : r.ok
-          ? "ok"
-          : "FAILED";
-    const mark = r.skipped ? "skip" : r.ok ? "ok  " : "FAIL";
+    const count = r.counts
+      ? `${r.counts.passed} passed` +
+        (r.counts.failed > 0 ? `, ${r.counts.failed} FAILED` : "")
+      : r.ok
+        ? "ok"
+        : "FAILED";
     console.log(
-      `${pad(r.name, width)}  ${mark}  ` +
-        `${pad(count, 34)}(${r.seconds.toFixed(1)}s)`,
+      `${pad(r.name, width)}  ${r.ok ? "ok  " : "FAIL"}  ` +
+        `${pad(count, 22)}(${r.seconds.toFixed(1)}s)`,
     );
   }
 
   const passed = results.reduce((n, r) => n + (r.counts?.passed ?? 0), 0);
   const failed = results.reduce((n, r) => n + (r.counts?.failed ?? 0), 0);
-  const checks = results.filter((r) => !r.counts && !r.skipped);
-  const skipped = results.filter((r) => r.skipped);
+  const checks = results.filter((r) => !r.counts);
   const seconds = results.reduce((n, r) => n + r.seconds, 0);
   const broken = results.filter((r) => !r.ok);
 
@@ -262,11 +265,10 @@ async function main(argv) {
   );
   if (quick) console.log("(--quick: the cargo suites were skipped)");
   if (!mobile) console.log("(--no-mobile: the Playwright run was skipped)");
-  for (const r of skipped) {
-    console.log(`(${r.name} could not run: ${r.skipNote ?? "skipped"})`);
-  }
   if (broken.length > 0) {
     console.log(`FAILED: ${broken.map((r) => r.name).join(", ")}`);
+    // Last, under the verdict, where a failing run actually looks.
+    for (const r of broken.filter((b) => b.hint)) console.log(r.hint);
     console.log("Scroll up to each ▶ heading for that step's own output.");
     return 1;
   }

@@ -86,21 +86,26 @@ test("mobile runs by default, and only --no-mobile drops it", () => {
   );
 });
 
-test("a missing browser is a skip, a real failure is not", () => {
+test("a missing browser fails, and says how to get past it", () => {
   const mobile = stepsFor({}).find((s) => s.name === "mobile");
   assert.ok(
-    mobile.skipWhen(
+    mobile.hintWhen(
       "Executable doesn't exist at /Users/x/Library/Caches/ms-playwright",
     ),
   );
   assert.ok(
-    mobile.skipWhen(
+    mobile.hintWhen(
       "Please run the following command to download\n" +
         "npx playwright install",
     ),
   );
-  // The shape of an actual red run must NOT be read as "cannot run".
-  assert.equal(mobile.skipWhen("  6 failed\n  48 passed (43.3s)\n"), false);
+  // Both ways out are named: install the browsers, or opt the step out.
+  assert.match(mobile.hint, /playwright install/);
+  assert.match(mobile.hint, /--no-mobile/);
+  // An ordinary red run must not be told to install a browser, and must
+  // not be excused either — there is no skip outcome at all now.
+  assert.equal(mobile.hintWhen("  6 failed\n  48 passed (43.3s)\n"), false);
+  assert.equal("skipWhen" in mobile, false);
 });
 
 test("every step names a command", () => {
