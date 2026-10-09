@@ -16,7 +16,7 @@ due words ──► planner ──► scene brief ──► orchestrator ──�
 
 ### Three words that mean three different things
 
-- **Planner** — one call, once per scene. It invents the situation: setting, goal, cast, who is in the room at the curtain, the beats, the vocabulary. It is its own entity, not a phase of anything else: it runs at a different cadence, on a different profile (`quality`, 4096 tokens), with different knowledge (it is the only component that sees the 300-word pool), and its failure is fatal where the orchestrator's degrades.
+- **Planner** — one call, once per scene. It invents the situation: setting, goal, cast, who is in the room at the curtain, the beats, the vocabulary. It is its own entity, not a phase of anything else: it runs at a different cadence, on a different profile (`quality`, 6000 tokens), with different knowledge (it is the only component that sees the 300-word pool), and its failure is fatal where the orchestrator's degrades.
 - **Orchestrator** — one call per turn. The scene's referee: who speaks, who is present, who arrives, which word this moment calls for, whether the goal has resolved. Five of the seven fields it returns are routing.
 - **Narrator** — a *voice*, not a component. The orchestrator writes in it, and a line written in it is attributed to the `NARRATOR` speaker in the transcript: *"You push through the stairwell door and climb to the third floor."* That string is in every stored scene, which is the other reason it keeps the name.
 
@@ -61,6 +61,30 @@ The debrief lost its *"Didn't come up"* row: the lexicon is thirty candidates th
 **A target that is not a pool lemma is dropped at parse time.** Coverage matches by lemma, against what `/v2/gloss` resolves a surface to, so a planner that writes `"la maleta"` or `"facturar el equipaje"` has named something nothing can ever match. Each pull and lexicon entry is resolved back to the pool (exact, then article-stripped, then by token) and anything left over is discarded — a word that cannot count is not a word to offer.
 
 The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
+
+### The prompts are moving to the cloud (in progress)
+
+Every prompt below is built in `packages/ui/src/lib/chat/prompt/` today, which
+means a prompt edit ships as a tagged desktop release and a user download — for
+the most-churned text in the product, while the cloud redeploys on merge. So
+all seven of them (planner, character, the inline simplify re-ask, orchestrator,
+debrief, correction, and `shape.ts`'s repair ask) are being ported to
+`crates/savi-cloud/src/sim/`, behind four stateless endpoints: `POST
+/v2/chat/{plan,turn,debrief,correction}`. The client keeps the cast, the
+transcript, the coverage ledger and the settings and sends the facts each prompt
+needs; the cloud owns the prompt text, the provider chain, the parse, and the
+repair/retry loops that re-prompt.
+
+**The prompts never cross back.** Responses carry the parsed result plus
+`provider`/`model`/`usage`, never the assembled `messages`; `ApiError` has no
+`detail` field, so a fragment has nowhere to ride out; and a saved scene stores
+the brief and the transcript, which is model output and the learner's own words.
+The move reduces exposure rather than adding any: the prompts are in the web
+bundle today, readable in devtools.
+
+Until the endpoints land, the file paths cited in the sections below are still
+where the prompts run. `sim/mod.rs` carries the invariants; the per-endpoint
+pages under `docs/cloud-api/` arrive with the handlers.
 
 ### Stable first, volatile last — the prompts are shaped for caching 
 
@@ -196,7 +220,7 @@ Every rule is deliberately conservative — each matches a pattern that is *neve
 
 There used to be a defence above these — a tight `maxTokens` that made a monologue "physically impossible" — and it is gone, because that was never true of a **reasoning** model. `max_tokens` bounds thinking *and* answer, so a tight ceiling does not shorten a reply; it deletes it outright whenever the model happens to think for longer than usual. Measured on Groq's `gpt-oss-120b`: reasoning for one identical orchestrator prompt ranged 372–1318 characters, and at a 300-token ceiling it returned nothing about **one turn in five**. The budgets are now cost bounds with headroom, `reasoning_effort: "low"` is sent where the provider supports it (which also made the call ~4× cheaper), and brevity is enforced only by the layers that MEASURE the reply — the model-independent ones.
 
-The planner was the one budget that never got that treatment, and it is the one that could least afford not to: the brief is the largest answer in the feature (~900 tokens of JSON — a title, a setting, a goal, an opening, up to five persona sheets, the beats and a 15–30 word lexicon) and the hardest think. At 2500 tokens a real session came back cut off mid-beat after 1622 characters, which is ~480 tokens of answer: the reasoning had taken ~2000 and the ceiling deleted the rest of the scene. It is 4096 now — the cloud's `MAX_TOKENS_CAP`, so as much headroom as `POST /v2/ai/chat` can currently give.
+The planner was the one budget that never got that treatment, and it is the one that could least afford not to: the brief is the largest answer in the feature (~900 tokens of JSON — a title, a setting, a goal, an opening, up to five persona sheets, the beats and a 15–30 word lexicon) and the hardest think. At 2500 tokens a real session came back cut off mid-beat after 1622 characters, which is ~480 tokens of answer: the reasoning had taken ~2000 and the ceiling deleted the rest of the scene. It is **6000** now, and the cloud's `MAX_TOKENS_CAP` was raised to 8192 to allow it: 6000 gives the reasoning ~5× the answer's size before it can starve it, which is the margin the beat and orchestrator budgets already carried for far smaller answers. Headroom is not the whole fix, though, because a ceiling that cut the first reply cuts the second one in the same place — so a truncated brief now retries with `withSmallerBrief`, which sends the cut-off text back as the assistant turn (the model can see exactly where it stopped) and asks for the same brief in less space: fewer people, fewer beats, the lexicon kept. The two failures are also no longer one code: `brief_truncated` ran out of room and `brief_unparsable` wrote prose where JSON belonged, and only the first is about a token ceiling.
 
 The same incident exposed a second bug behind the first. The planner's one retry sent the **identical** request, so a ceiling that cut the first reply cut the second one in the same place: two expensive calls, one answer, and `attempts=2 truncated=true` to show for it. A retry that changes nothing is not a retry. `withSmallerBrief` now goes out when — and only when — the previous attempt was *truncated*, handing the cut-off text back as the assistant turn (the model can see exactly where it stopped, which beats any number of words about length) and asking for fewer people and fewer beats. A reply that would not **parse** still gets the same request again, which is what a transient garbling deserves. The two outcomes are now different faults with different fixes: `brief_truncated` carries `outputTokens` next to the ceiling, because a small answer under a large ceiling is the only readable signature of reasoning eating the budget.
 
