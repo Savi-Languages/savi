@@ -155,6 +155,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        // Per-episode re-listen resume points (LWW, like settings) — so the
+        // phone picks up where the desktop stopped, and vice versa.
+        .route(
+            "/v2/playback-positions/{episode_key}",
+            get(routes::get_playback_position).put(routes::put_playback_position),
+        )
         // The user's own third-party API keys (SV-30): OpenSubtitles today.
         // Their credentials, roamed to their own clients — see keys.rs for
         // why GET returns the raw key and why this is not constraint #4.

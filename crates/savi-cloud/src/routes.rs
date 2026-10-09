@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::posters::PosterRow;
-use crate::store::SettingRow;
+use crate::store::{PlaybackPositionRow, SettingRow};
 use crate::AppState;
 use crate::{savi_info, savi_notice, savi_warn};
 
@@ -1040,6 +1040,61 @@ pub async fn put_setting(
         return Err(ApiError::bad_request("setting value too large (16 KiB max)"));
     }
     let row = state.store.put_setting(&user, &key, body.value, body.updated_at_ms).await?;
+    Ok(Json(row))
+}
+
+/// Episode keys are durable episode identities (a capture id, or
+/// `ingest:<library path>`), so they may hold `/` and spaces — but never
+/// control characters, and they are bounded so junk can't pile up.
+fn valid_episode_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 512 && !key.chars().any(char::is_control)
+}
+
+/// `GET /v2/playback-positions/{episodeKey}` — where this user left the
+/// episode, or 404 when nothing is stored.
+pub async fn get_playback_position(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(episode_key): Path<String>,
+) -> ApiResult<Json<PlaybackPositionRow>> {
+    if !valid_episode_key(&episode_key) {
+        return Err(ApiError::bad_request("invalid episode key"));
+    }
+    match state.store.playback_position(&user, &episode_key).await? {
+        Some(row) => Ok(Json(row)),
+        None => Err(ApiError::not_found("no playback position for this episode")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutPlaybackPositionBody {
+    position_ms: i64,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+    updated_at_ms: i64,
+}
+
+/// `PUT /v2/playback-positions/{episodeKey}` — last-write-wins upsert of a
+/// resume point. Always answers with the winning row.
+pub async fn put_playback_position(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(episode_key): Path<String>,
+    Json(body): Json<PutPlaybackPositionBody>,
+) -> ApiResult<Json<PlaybackPositionRow>> {
+    if !valid_episode_key(&episode_key) {
+        return Err(ApiError::bad_request("invalid episode key"));
+    }
+    if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) {
+        return Err(ApiError::bad_request("positions must be non-negative"));
+    }
+    let row = PlaybackPositionRow {
+        position_ms: body.position_ms,
+        duration_ms: body.duration_ms,
+        updated_at_ms: body.updated_at_ms,
+    };
+    let row = state.store.put_playback_position(&user, &episode_key, row).await?;
     Ok(Json(row))
 }
 

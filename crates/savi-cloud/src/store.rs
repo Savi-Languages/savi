@@ -152,6 +152,23 @@ pub struct SettingRow {
     pub updated_at_ms: i64,
 }
 
+/// Where the user left one re-listen episode (SV-59 follow-up). Mutable,
+/// last-write-wins like settings — a resume point is a "where am I" fact, not
+/// learning history, so it is deliberately NOT an event. Keyed by the episode's
+/// durable identity (capture id, or `ingest:<path>`), never by title or text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackPositionRow {
+    /// Playback offset in ms. `0` = finished / start fresh (a tombstone, so a
+    /// finish on one device beats an older mid-episode position on another).
+    pub position_ms: i64,
+    /// The episode length the client saw when it saved — lets a reader ignore
+    /// a position past the end of a since-re-condensed (shorter) episode.
+    pub duration_ms: Option<i64>,
+    /// Client clock; the LWW tiebreaker (ties accept, as settings do).
+    pub updated_at_ms: i64,
+}
+
 // ── Settings decomposition (SV-16: no raw JSON persisted) ────────────────────
 //
 // A setting value is stored NOT as one JSON blob but as one row per scalar leaf:
@@ -607,6 +624,23 @@ pub trait Store: Send + Sync {
         updated_at_ms: i64,
     ) -> anyhow::Result<SettingRow>;
 
+    /// The stored resume point for one episode, if any.
+    async fn playback_position(
+        &self,
+        user_id: &str,
+        episode_key: &str,
+    ) -> anyhow::Result<Option<PlaybackPositionRow>>;
+
+    /// Last-write-wins upsert of a resume point: applied iff
+    /// `row.updated_at_ms >=` the stored one. Returns the WINNING row either
+    /// way, so a client that lost the race converges without a re-fetch.
+    async fn put_playback_position(
+        &self,
+        user_id: &str,
+        episode_key: &str,
+        row: PlaybackPositionRow,
+    ) -> anyhow::Result<PlaybackPositionRow>;
+
     /// The user's sealed Drive refresh token, if connected.
     async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
 
@@ -740,6 +774,8 @@ struct Inner {
     /// (user_id, leaf_key) → leaf. Settings are stored decomposed into typed
     /// scalar leaves (SV-16), same as the Postgres table; reads reassemble them.
     settings: HashMap<(String, String), Leaf>,
+    /// (user_id, episode_key) → resume point.
+    playback_positions: HashMap<(String, String), PlaybackPositionRow>,
     drive_tokens: HashMap<String, DriveTokenRow>,
     oauth_states: HashMap<String, OauthStateRow>,
     posters: HashMap<String, PosterRow>,
@@ -1255,6 +1291,32 @@ impl Store for InMemoryStore {
         Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
     }
 
+    async fn playback_position(
+        &self,
+        user_id: &str,
+        episode_key: &str,
+    ) -> anyhow::Result<Option<PlaybackPositionRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner.playback_positions.get(&(user_id.to_string(), episode_key.to_string())).cloned())
+    }
+
+    async fn put_playback_position(
+        &self,
+        user_id: &str,
+        episode_key: &str,
+        row: PlaybackPositionRow,
+    ) -> anyhow::Result<PlaybackPositionRow> {
+        let mut inner = self.inner.lock().unwrap();
+        let k = (user_id.to_string(), episode_key.to_string());
+        match inner.playback_positions.get(&k) {
+            Some(cur) if row.updated_at_ms < cur.updated_at_ms => Ok(cur.clone()),
+            _ => {
+                inner.playback_positions.insert(k, row.clone());
+                Ok(row)
+            }
+        }
+    }
+
     async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
         Ok(self.inner.lock().unwrap().drive_tokens.get(user_id).cloned())
     }
@@ -1561,6 +1623,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
     ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
     ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
+    // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
+    ("0026_playback_positions.sql", include_str!("../migrations/0026_playback_positions.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3153,6 +3217,60 @@ mod pg {
             Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
         }
 
+        async fn playback_position(
+            &self,
+            user_id: &str,
+            episode_key: &str,
+        ) -> anyhow::Result<Option<PlaybackPositionRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT position_ms, duration_ms, updated_at_ms
+                 FROM playback_positions WHERE user_id = $1 AND episode_key = $2",
+            )
+            .bind(user_id)
+            .bind(episode_key)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(playback_position_row))
+        }
+
+        async fn put_playback_position(
+            &self,
+            user_id: &str,
+            episode_key: &str,
+            row: PlaybackPositionRow,
+        ) -> anyhow::Result<PlaybackPositionRow> {
+            self.deallocate_all().await?;
+            // One statement: the WHERE on the conflict branch IS the LWW rule,
+            // so two devices racing can't interleave a read and a write.
+            sqlx::query(
+                "INSERT INTO playback_positions
+                     (user_id, episode_key, position_ms, duration_ms, updated_at_ms)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (user_id, episode_key) DO UPDATE SET
+                     position_ms = EXCLUDED.position_ms,
+                     duration_ms = EXCLUDED.duration_ms,
+                     updated_at_ms = EXCLUDED.updated_at_ms
+                 WHERE playback_positions.updated_at_ms <= EXCLUDED.updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(episode_key)
+            .bind(row.position_ms)
+            .bind(row.duration_ms)
+            .bind(row.updated_at_ms)
+            .execute(&self.pool)
+            .await?;
+            let winner = sqlx::query(
+                "SELECT position_ms, duration_ms, updated_at_ms
+                 FROM playback_positions WHERE user_id = $1 AND episode_key = $2",
+            )
+            .bind(user_id)
+            .bind(episode_key)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(playback_position_row(&winner))
+        }
+
         async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
@@ -3684,6 +3802,14 @@ mod pg {
             value: row.get("value"),
             value_type: row.get("value_type"),
             version: row.get("version"),
+            updated_at_ms: row.get("updated_at_ms"),
+        }
+    }
+
+    fn playback_position_row(row: &PgRow) -> PlaybackPositionRow {
+        PlaybackPositionRow {
+            position_ms: row.get("position_ms"),
+            duration_ms: row.get("duration_ms"),
             updated_at_ms: row.get("updated_at_ms"),
         }
     }
