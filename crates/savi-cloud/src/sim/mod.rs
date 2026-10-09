@@ -13,6 +13,7 @@
 //! prompt text, the provider chain, the parse, and the repair/retry loops
 //! that re-prompt. Nothing new crosses the network that did not already
 //! cross it inside `messages`.
+pub mod brevity;
 pub mod person;
 pub mod rules;
 pub mod types;
