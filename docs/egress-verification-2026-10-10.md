@@ -1,7 +1,5 @@
 # Egress fix verification — October 10, 2026
 
-**Superseded where noted by [October 11 physical testing and review follow-up](egress-verification-2026-10-11.md).** The final phone check below was pending on October 10 and is now completed; new review gates remain.
-
 ## Result and scope
 
 The repeated full episode-analysis download is fixed in source. Settings/database controls are in Savi #85 after #86. Player/Reading changes are in #72, which remains draft for existing unrelated blockers and final Pixel verification. No merge or production deployment was performed.
