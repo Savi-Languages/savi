@@ -2272,13 +2272,12 @@ mod pg {
         }
 
         async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar(
+            let started = std::time::Instant::now();
+            let value: Option<String> = sqlx::query_scalar(
                 "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
-            )
-            .bind(user)
-            .bind(key)
-            .fetch_optional(&self.pool)
-            .await?)
+            ).bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?;
+            crate::savi_info!("db_read family=watch_context rows={} payload_bytes={} elapsed_ms={}", usize::from(value.is_some()), value.as_ref().map_or(0, |v| v.len()), started.elapsed().as_millis());
+            Ok(value)
         }
         async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;

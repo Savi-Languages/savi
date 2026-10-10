@@ -1071,6 +1071,7 @@ pub async fn put_setting(
         return Err(ApiError::bad_request("setting value too large (16 KiB max)"));
     }
     let row = state.store.put_setting(&user, &key, body.value, body.updated_at_ms).await?;
+    if key == "saviRecordedHistoryComplete" { state.reading_evidence_cache.invalidate(); }
     Ok(Json(row))
 }
 

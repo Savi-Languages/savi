@@ -23,7 +23,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   const input = useMemo(() => JSON.parse(key) as {episode: StudyEpisodeIdentity; sidecar: StudyTranscript} | null, [key]);
   const scope = JSON.stringify([studyAccountScope(), daemonApi.baseUrl, accountScope(daemonApi.token)]);
   const cacheKey = useMemo(() => JSON.stringify([key, scope]), [key, scope]);
-  const failed = useRef<string | null>(null);
+  const failed = useRef<{attempt: string; retryAt: number} | null>(null);
   const cache = useRef<{key: string; annotated: AnnotatedResponse; revision: number; retry: number} | null>(null);
   const [state, setState] = useState({key: '', annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
   useEffect(() => {
@@ -49,7 +49,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
     if (cache.current?.key !== cacheKey) cache.current = null;
     if (!enabled || !active || !visible || !input) return;
     const attempt = JSON.stringify([cacheKey, revision, retry]);
-    if (failed.current === attempt || busy.current?.attempt === attempt) return;
+    if ((failed.current?.attempt === attempt && Date.now() < failed.current.retryAt) || busy.current?.attempt === attempt) return;
     const current = lifetime.current;
     const previous = cache.current;
     const explicit = !!previous && (previous.revision !== revision || previous.retry !== retry);
@@ -63,7 +63,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
       cache.current = {key: cacheKey, annotated, revision, retry};
       setState({key: cacheKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
-      if (!current.cancelled) failed.current = attempt;
+      if (!current.cancelled) failed.current = {attempt, retryAt: !previous || explicit ? Infinity : Date.now() + 300_000};
       if (!current.cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
         studyError: 'Word tools could not refresh. You can still listen to the recording.'});
     }).finally(() => { if (busy.current === work) busy.current = null; });
