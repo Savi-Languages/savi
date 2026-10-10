@@ -16,6 +16,7 @@
 | `text` | string | Yes | The subtitle line text to tokenize. |
 | `source` | string \| null | No | Provenance, e.g. `"episode:<id>:line:<n>"`. |
 | `occurredAtMs` | integer (i64) \| null | No | Playback time; defaults to the server clock. |
+| `eventId` | string \| null | No | Immutable ID for one listen; 1–128 ASCII letters, digits, `-_.:`. Persist before sending and reuse on retries; generate a new ID for each genuine listen. UUID and existing queue `q-...` IDs are accepted. |
 
 ```json
 { "lang": "ja", "text": "黙秘", "source": "episode:Show/Ep1:line:3", "occurredAtMs": 1718000000000 }
@@ -26,13 +27,20 @@
 | Status | Meaning |
 | --- | --- |
 | `200 OK` | `{ "lemmas": <n> }` — count of reportable tokens ingested (0 for a language with no analyzer; not an error). |
+| `200 OK` with `eventId` | `{ "lemmas": <original-n>, "eventId": "<id>" }`. A retry returns the original count, not the number of newly inserted rows or a fresh analysis. |
+| `400 Bad Request` | Empty, oversized, or invalid-character event ID. Invalid JSON/types are rejected by the JSON extractor. |
 | `401 Unauthorized` | Missing/invalid JWT. |
+| `409 Conflict` | This account already used the event ID with different request content. Nothing is changed. |
 | `500 Internal Server Error` | Store failure. |
 
 ## Behaviour
 
 - Mirrors the daemon's `POST /v2/events/heard`, but tokenizes from **text** instead of resolving a sidecar line. Encounters carry the surface form (Level 1); lemmatization stays a Level-2 derivation.
-- **Server-generated UUIDs** (like `POST /v2/words/mark-known`), so this is *not* idempotent the way `POST /v2/events` is — the exposure stream is high-volume and approximate, matching the daemon's heard path. Clients route it through the offline queue (kind `heardText`), which drains oldest-first and removes each event only after it posts.
+- Without `eventId` (including explicit null), legacy behavior is unchanged: fresh server-generated token UUIDs on each call. These calls are not retry-idempotent.
+- With `eventId`, a [per-account receipt](../database/heard_event_receipts.md) and the entire token batch commit in one transaction. Only the transaction that inserts the unique receipt may insert tokens. Concurrent losers return the winner's result. A crash before commit leaves neither; a lost response after commit safely retries.
+- Receipt lookup precedes analysis. An analyzer upgrade does not re-tokenize a completed event, even if it originally yielded zero tokens. Explicit reprocessing is not a retry.
+- Request identity is SHA-256 of a versioned, ordered JSON tuple: `heard-request-v1`, authenticated user ID, normalized base language, exact text, nullable source, nullable playback timestamp, defaulted encounter context, lowercased nullable focus surface, nullable focus context. JSON key order and omitted/null optional fields do not matter. Never change this fingerprint contract without preserving old receipts. Including the user avoids cross-account hash equality, but the fingerprint remains sensitive metadata, not anonymization.
+- Client requirement: reuse a durable ID and unchanged payload on retry. On 409, retain the conflicting event for diagnosis; do not mint a replacement ID or silently discard it. The companion offline-queue implementation remains in PR #72, not in this backend-only extraction. Existing clients without IDs retain legacy behavior.
 - Local (daemon-backed) episodes never use this — the client enqueues `heard` to the daemon, which tokenizes from its own sidecar.
 
 ## Related
@@ -58,24 +66,23 @@ co-occurred are recorded as the shallow exposure they were, while the word the
 learner was actually attending to is recorded as heard. Playing just the word
 posts it as a one-word `text` with `review_audio`.
 
-## Crediting a line in parts: `onlySurfaces` (SV-10)
-
-| Field | Meaning |
-| --- | --- |
-| `onlySurfaces` | Optional string array. Record ONLY the tokens whose surface matches one of these (case-insensitive). Absent = every reportable token, as always. An empty array records nothing. |
-
-Scene practice credits the learner's own sentence in two parts: words they
-recalled (`chat:spoken:<scene>`) and words they copied off the screen
-(`chat:echo:<scene>`). Each part used to be posted as its own `text`, the
-fragments joined with spaces, so the analyzer read a sentence nobody said. In a
-language without spaces that changes the analysis: `昨日、学校へ行った。` reads
-`行っ` as 行く, while the rejoined `昨日 、 学校 へ 行っ た 。` reads it as 行う. Now
-the client posts the WHOLE sentence once per part and names the part's words
-here. The surfaces come from the gloss pass, which runs the same analyzer over
-the same sentence, so they match the tokens found here.
-
-**Every play is one encounter, deliberately not deduplicated.** Hearing a word
+**Every genuine play is a separate event; network retries are not plays.** Hearing a word
 twice is hearing it twice; massed repetition is discounted where it can be
 weighed (retrievability is ~1 immediately after a play, so the stability gain
 collapses), rather than thrown away at capture time where the log could never
 recover it.
+
+## Rollout and compatibility (backend extraction from PR #72)
+
+Deploy the migration and server through a user-merged PR and the repository
+workflow before relying on receipt support. Older servers ignore `eventId` and
+do not echo it; sending the field alone is not proof of deduplication. Existing
+clients still work with the new server. A future durable native word journal
+must verify server support before treating an upload as retry-safe; this change
+does not enable that producer. Retries already accepted by an older server
+cannot be retroactively deduplicated.
+
+The additive table can remain if application code is rolled back. Such a
+rollback loses receipt-aware handling, so disable any producer that depends on
+it first. Do not delete receipts during rollback or enable a shared-database PR
+preview as a substitute for local migration testing.

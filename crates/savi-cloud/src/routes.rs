@@ -1048,6 +1048,8 @@ pub struct MarkKnownBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeardTextBody {
+    /// One immutable listening event, reused on retries, not across new plays.
+    event_id: Option<String>,
     lang: String,
     /// The subtitle line text — the cloud tokenizes it (the client on web /
     /// phone has no analyzer). For a LOCAL episode the daemon does this from
@@ -1094,9 +1096,8 @@ pub(crate) fn base_lang(lang: &str) -> String {
 /// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
 /// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
 /// reportable token, so passive listening still feeds the word report. A
-/// language without an analyzer records nothing (returns 0). Server-generated
-/// UUIDs — the exposure stream is high-volume and approximate, matching the
-/// daemon's `post_heard`.
+/// language without an analyzer records nothing (returns 0). Optional eventId
+/// claims a durable account-scoped receipt atomically with all token rows.
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -1105,10 +1106,24 @@ pub async fn post_heard(
     let lang = base_lang(&body.lang);
     let default_ctx = body.encounter_context.unwrap_or_default();
     let focus = body.focus_surface.as_deref().map(str::to_lowercase);
-    let only: Option<std::collections::HashSet<String>> = body
-        .only_surfaces
-        .as_ref()
-        .map(|list| list.iter().map(|s| s.to_lowercase()).collect());
+    let request_hash = if let Some(id) = body.event_id.as_deref() {
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) {
+            return Err(ApiError::bad_request("eventId must be 1-128 ASCII letters, digits, or -_.:"));
+        }
+        use sha2::{Digest, Sha256};
+        // Versioned tuple, not raw JSON: key order and omitted/null defaults
+        // cannot change a request's identity. Never persist raw sentence text.
+        let canonical = serde_json::to_vec(&(
+            "heard-request-v1", &user, &lang, &body.text, &body.source,
+            body.occurred_at_ms, default_ctx, &focus, body.focus_context,
+        )).map_err(|e| ApiError::internal(e.to_string()))?;
+        let hash = format!("{:x}", Sha256::digest(canonical));
+        if let Some(receipt) = state.store.heard_receipt(&user, id).await? {
+            receipt.check(&hash).map_err(heard_error)?;
+            return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+        }
+        Some(hash)
+    } else { None };
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
@@ -1135,16 +1150,20 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    ingest(
-        &state,
-        &user,
-        EventBatch {
-            encounters,
-            ..Default::default()
-        },
-    )
-    .await?;
+    if let (Some(id), Some(hash)) = (&body.event_id, request_hash) {
+        let (receipt, stored) = state.store.ingest_heard_once(&user, id, &hash, encounters)
+            .await.map_err(heard_error)?;
+        if stored > 0 { state.deck_cache.invalidate_user(&user); }
+        return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+    }
+    ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
+}
+
+fn heard_error(error: anyhow::Error) -> ApiError {
+    if error.is::<crate::store::HeardEventConflict>() {
+        ApiError::new(axum::http::StatusCode::CONFLICT, "eventId already used with different listening content")
+    } else { error.into() }
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.

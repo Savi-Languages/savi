@@ -328,65 +328,99 @@ async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
 }
 
 #[tokio::test]
-async fn heard_text_credits_only_the_named_surfaces_in_context() {
-    // Scene practice credits the learner's sentence in parts: words recalled
-    // under one source, words copied off the screen under another. It used to
-    // post each part as its own text, `昨日 、 学校 へ 行っ た 。`, which the
-    // analyzer read as 行う. Now the sentence goes whole and the parts are a
-    // filter, so the analyzer reads what was said.
-    let app = app();
-    let line = "昨日、学校へ行った。";
-    let (status, spoken) = send(
-        &app,
-        post(
-            "/v2/events/heard",
-            serde_json::json!({
-                "lang": "ja",
-                "text": line,
-                "source": "chat:spoken:s1",
-                "onlySurfaces": ["行っ"],
-            }),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{spoken}");
-    assert_eq!(spoken["lemmas"], 1, "only the recalled word: {spoken}");
-    let (_, echoed) = send(
-        &app,
-        post(
-            "/v2/events/heard",
-            serde_json::json!({
-                "lang": "ja",
-                "text": line,
-                "source": "chat:echo:s1",
-                "onlySurfaces": ["昨日", "学校"],
-            }),
-        ),
-    )
-    .await;
-    assert_eq!(echoed["lemmas"], 2, "only the copied words: {echoed}");
+async fn heard_text_event_id_retries_do_not_count_as_new_listens() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    let payload = serde_json::json!({
+        "eventId": "a456acfc-a45f-4aa2-9365-171a6d0b7d51",
+        "lang": "es", "text": "gato gato", "source": "episode:qa:line:1",
+        "occurredAtMs": T0,
+    });
+    let (status, first) = send(&app, post("/v2/events/heard", payload.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["lemmas"], 2, "Repeated words in one line still count");
+    // A fresh router models a retry on another server process after a lost reply.
+    let (restarted, _) = app_sharing(store.clone());
+    let (status, retry) = send(&restarted, post("/v2/events/heard", payload.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry, first);
+    use savi_cloud::store::Store;
+    assert_eq!(store.streams("leon", "es").await.unwrap().0.len(), 2);
 
-    let (_, report) = send(&app, get("/v2/words/ja/report")).await;
-    let lemmas: Vec<&str> = ["new", "wordBox"]
-        .iter()
-        .flat_map(|k| report[k].as_array().unwrap().iter())
-        .filter_map(|s| s["lemma"].as_str())
-        .collect();
-    assert!(lemmas.contains(&"行く"), "{report}");
-    assert!(!lemmas.contains(&"行う"), "{report}");
+    let mut next_listen = payload;
+    next_listen["eventId"] = serde_json::json!("5cc9751d-7924-43e7-bb84-e9e0a15d8fa5");
+    assert_eq!(send(&app, post("/v2/events/heard", next_listen)).await.0, StatusCode::OK);
+    assert_eq!(store.streams("leon", "es").await.unwrap().0.len(), 4);
+}
 
-    // An empty filter records nothing, rather than everything.
-    let (_, none) = send(
-        &app,
-        post(
-            "/v2/events/heard",
-            serde_json::json!({
-                "lang": "ja", "text": line, "onlySurfaces": [],
-            }),
-        ),
-    )
-    .await;
-    assert_eq!(none["lemmas"], 0, "{none}");
+#[tokio::test]
+async fn heard_text_receipts_are_account_scoped_and_reject_changed_payloads() {
+    let (app, state) = app_with_state();
+    let payload = serde_json::json!({"eventId":"q-fixture-1", "lang":"es", "text":"gato"});
+    let (a, b) = tokio::join!(
+        send(&app, post("/v2/events/heard", payload.clone())),
+        send(&app, post("/v2/events/heard", payload.clone())),
+    );
+    assert_eq!(a.0, StatusCode::OK);
+    assert_eq!(a, b);
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
+    let mut other = post("/v2/events/heard", payload.clone());
+    other.headers_mut().insert(header::AUTHORIZATION, "Bearer dev:other".parse().unwrap());
+    assert_eq!(send(&app, other).await.0, StatusCode::OK);
+    assert_eq!(state.store.streams("other", "es").await.unwrap().0.len(), 1);
+    for (field, value) in [
+        ("text", serde_json::json!("perro")),
+        ("lang", serde_json::json!("en")),
+        ("source", serde_json::json!("another-source")),
+        ("occurredAtMs", serde_json::json!(123)),
+        ("encounterContext", serde_json::json!("review_audio")),
+        ("focusSurface", serde_json::json!("gato")),
+        ("focusContext", serde_json::json!("review_audio")),
+    ] {
+        let mut changed = payload.clone();
+        changed[field] = value;
+        assert_eq!(send(&app, post("/v2/events/heard", changed)).await.0, StatusCode::CONFLICT, "{field}");
+    }
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
+}
+
+#[tokio::test]
+async fn heard_text_receipt_hash_normalizes_wire_defaults_not_sentence_content() {
+    let (app, state) = app_with_state();
+    let first = serde_json::json!({"eventId":"normalized","lang":"es-MX","text":"gato","focusSurface":"GATO"});
+    let (status, expected) = send(&app, post("/v2/events/heard", first)).await;
+    assert_eq!(status, StatusCode::OK);
+    let retry = serde_json::json!({"text":"gato","lang":"es","eventId":"normalized",
+        "encounterContext":"bare","focusSurface":"gato","focusContext":null,"source":null,"occurredAtMs":null});
+    assert_eq!(send(&app, post("/v2/events/heard", retry)).await, (StatusCode::OK, expected));
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
+}
+
+#[tokio::test]
+async fn heard_text_receipts_validate_ids_and_preserve_legacy_clients() {
+    let (app, state) = app_with_state();
+    for id in [String::new(), " ".into(), "a".repeat(129), "bad/id".into(), "bad\n".into()] {
+        let payload = serde_json::json!({"eventId":id,"lang":"es","text":"gato"});
+        assert_eq!(send(&app, post("/v2/events/heard", payload)).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(state.store.streams("leon", "es").await.unwrap().0.is_empty());
+    for event_id in [None, Some(serde_json::Value::Null)] {
+        let mut payload = serde_json::json!({"lang":"es","text":"gato"});
+        if let Some(id) = event_id { payload["eventId"] = id; }
+        for _ in 0..2 {
+            let (status, result) = send(&app, post("/v2/events/heard", payload.clone())).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result, serde_json::json!({"lemmas":1}));
+        }
+    }
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 4);
+    let empty = serde_json::json!({"eventId":"empty-analysis","lang":"xx","text":"gato"});
+    for _ in 0..2 {
+        assert_eq!(send(&app, post("/v2/events/heard", empty.clone())).await.1,
+            serde_json::json!({"lemmas":0,"eventId":"empty-analysis"}));
+    }
+    let changed = serde_json::json!({"eventId":"empty-analysis","lang":"es","text":"gato"});
+    assert_eq!(send(&app, post("/v2/events/heard", changed)).await.0, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

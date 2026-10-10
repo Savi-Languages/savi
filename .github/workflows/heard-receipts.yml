@@ -1,0 +1,67 @@
+name: Heard receipt backend
+
+# No deployment, cloud auth, repository secrets, or shared database. Run even
+# for drafts so a skipped deploy job cannot be mistaken for backend validation.
+on:
+  pull_request:
+    paths:
+      - "crates/savi-cloud/**"
+      - "crates/savi-core/**"
+      - "crates/savi-study/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/heard-receipts.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/savi-cloud/**"
+      - "crates/savi-core/**"
+      - "crates/savi-study/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/heard-receipts.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heard-receipts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: savi_receipts
+          POSTGRES_DB: savi_heard_qa
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55483:5432
+        options: >-
+          --health-cmd "pg_isready -U savi_receipts -d savi_heard_qa"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: heard-receipts
+      - name: Default feature compilation
+        run: cargo check -p savi-cloud --all-targets --locked
+      - name: Cloud library and API regressions
+        run: cargo test -p savi-cloud --features postgres --locked --lib --test api --test live_route_compat --test mobile_study --test reading --test watch_review --test settings
+      - name: Real PostgreSQL receipt acceptance
+        env:
+          SAVI_HEARD_TEST_DATABASE_URL: postgres://savi_receipts@127.0.0.1:55483/savi_heard_qa
+        run: cargo test -p savi-cloud --features postgres --locked --test heard_receipts_postgres -- --ignored --test-threads=1
+      - name: Existing PostgreSQL ingestion and storage
+        env:
+          DATABASE_URL: postgres://savi_receipts@127.0.0.1:55483/savi_heard_qa
+        run: cargo test -p savi-cloud --features postgres --locked --test postgres -- --test-threads=1
