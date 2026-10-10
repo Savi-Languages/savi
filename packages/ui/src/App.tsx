@@ -93,6 +93,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     <PlayerView
       key={playing.episode.id}
       episode={playing.episode}
+      showKey={playing.showKey}
       minimized={!playerIsFullBleed}
       reviewActive={route.page === "review"}
       onBack={goBack}

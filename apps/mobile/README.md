@@ -49,11 +49,15 @@ audio streams from Drive → **keeps playing with the screen locked**.
 
 ## Known follow-ups
 
-1. Safe-area insets: the header collides with the iOS status bar
-   (`viewport-fit=cover` + `env(safe-area-inset-top)` padding in the web app).
-2. Now Playing metadata shows placeholder title — wire real MediaSession
-   metadata (episode title, show, artwork) so lock-screen controls read right.
-3. App icon + splash are Capacitor defaults.
-4. Run on a physical iPhone (needs an Apple dev cert; free cert re-signs
+1. App icon + splash are Capacitor defaults.
+2. Run on a physical iPhone (needs an Apple dev cert; free cert re-signs
    weekly, the paid account makes TestFlight possible).
-5. Android: `cap add android` when someone wants it — same webDir.
+3. Android: `cap add android` when someone wants it — same webDir.
+
+Done (SV-51): safe-area top inset (one padding on AppShell — in-shell pages
+sat under the status bar; full-bleed views already carried their own in
+`.topbar`) and real Now Playing metadata (title from the sidecar, show on the
+artist line, artwork from the YouTube thumbnail or the grid's TMDB poster
+cache — verified in the sim's MediaRemote log: title/artist/artwork all
+registered). Build gotcha: run `cap sync ios` with `LANG=en_US.UTF-8` or
+CocoaPods dies on a Unicode-normalize error in non-UTF-8 shells.

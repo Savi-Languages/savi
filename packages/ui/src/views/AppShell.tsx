@@ -65,7 +65,12 @@ export default function AppShell({ route, badges, children, playerMinimized = fa
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col bg-bg text-text md:flex-row">
+    /* The top safe-area inset lives HERE, not per page: full-bleed episode
+       views bring their own (.topbar), but every in-shell page otherwise
+       starts at the viewport edge — under the iOS status bar in the Capacitor
+       shell, where viewport-fit=cover extends the webview beneath the clock.
+       Zero on desktop and web, so nothing moves there. */
+    <div className="flex h-[100dvh] flex-col bg-bg pt-[env(safe-area-inset-top)] text-text md:flex-row">
       {/* Sidebar — wide viewports only. */}
       <nav
         aria-label="Main"

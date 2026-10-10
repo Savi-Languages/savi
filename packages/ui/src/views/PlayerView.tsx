@@ -15,6 +15,10 @@ import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
+import { showOf } from "../lib/episodeDisplay";
+import { nowPlayingMeta } from "../lib/nowPlayingMeta";
+import { youtubeThumbnail } from "../lib/showTile";
+import { usePoster } from "../lib/usePoster";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type {
   AnnotatedToken,
@@ -85,6 +89,9 @@ interface Props {
   minimized?: boolean;
   /** Review owns foreground audio and engagement while its page is visible. */
   reviewActive?: boolean;
+  /** The show-grid key this episode was opened under (`nowPlaying.showKey`) —
+   *  lets the lock screen reuse the SAME poster cache the grid populated. */
+  showKey?: string;
   onBack(): void;
   /** Mini bar tap → reopen the full player view. */
   onExpand?(): void;
@@ -98,6 +105,7 @@ export default function PlayerView({
   episode,
   minimized = false,
   reviewActive = false,
+  showKey,
   onBack,
   onExpand,
   onDismiss,
@@ -505,13 +513,33 @@ export default function PlayerView({
     return () => window.removeEventListener("keydown", onKey);
   }, [goPrev, goNext, togglePlay, minimized]);
 
+  // Artwork for the lock screen: the episode's own YouTube thumbnail where
+  // the capture id carries one, else the show's TMDB art through the grid's
+  // poster cache — a network request only when that cache is cold AND we know
+  // both what to ask for (the label) and where to file it (the key).
+  const artThumb = youtubeThumbnail(episode.captureId);
+  // Use the same canonical fallback as the library: older/Drive episodes may
+  // have no explicit `show` but still carry the show in their library path.
+  const showLabel = showOf(episode);
+  const showArt = usePoster(
+    showKey ?? "",
+    showLabel ?? "",
+    artThumb === null && !!showKey && !!showLabel,
+  );
+
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: sidecar?.title ?? episode.title,
-      artist: "savi",
-    });
+    navigator.mediaSession.metadata = new MediaMetadata(
+      nowPlayingMeta({
+        episodeTitle: episode.title,
+        sidecarTitle: sidecar?.title,
+        show: showLabel,
+        thumbUrl: artThumb,
+        posterUrl: showArt?.posterUrl,
+        backdropUrl: showArt?.backdropUrl,
+      }),
+    );
     navigator.mediaSession.setActionHandler("play", () => {
       void audioRef.current?.play().catch(() => {});
     });
@@ -541,7 +569,17 @@ export default function PlayerView({
       navigator.mediaSession.setActionHandler("seekforward", null);
       navigator.mediaSession.setActionHandler("seekto", null);
     };
-  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState]);
+  }, [
+    sidecar,
+    episode.title,
+    showLabel,
+    artThumb,
+    showArt,
+    goPrev,
+    goNext,
+    seekToMs,
+    updatePositionState,
+  ]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
