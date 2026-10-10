@@ -25,6 +25,17 @@ const cast: PersonaSheet[] = [
 /** A fixed instant so the clock column is stable across machines. */
 const at = (h: number, m: number) => new Date(2026, 0, 1, h, m).getTime();
 
+/**
+ * The clock column as THIS machine's locale prints it. The log uses the
+ * reader's own locale, so a literal `02:02 PM` passes on a 12-hour Mac and
+ * fails on a 24-hour Windows box (`14:02`).
+ */
+const clockAt = (h: number, m: number) =>
+  new Date(at(h, m)).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 const line = (over: Partial<TranscriptLine>): TranscriptLine => ({
   id: "x",
   speaker: "maria",
@@ -54,9 +65,9 @@ describe("sceneLog", () => {
       "carlos",
     );
     expect(out.split("\n")).toEqual([
-      '02:02 PM — María: "¿Necesita ayuda?"',
-      "02:02 PM — María holds out a mop",
-      '02:03 PM — the player: "Sí, gracias"',
+      `${clockAt(14, 2)} — María: "¿Necesita ayuda?"`,
+      `${clockAt(14, 2)} — María holds out a mop`,
+      `${clockAt(14, 3)} — the player: "Sí, gracias"`,
     ]);
   });
 
@@ -101,7 +112,7 @@ describe("sceneLog", () => {
       cast,
       "maria",
     );
-    expect(out).toBe("02:02 PM — the water spreads across the floor");
+    expect(out).toBe(`${clockAt(14, 2)} — the water spreads across the floor`);
   });
 
   it("excludes the turn reported separately as what just happened", () => {
