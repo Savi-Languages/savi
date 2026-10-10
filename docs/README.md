@@ -412,3 +412,4 @@ Re-capturing or rebuilding an affected episode regenerates it correctly.
 - [Reading routes](cloud-api/reading.md) and [reading_documents](database/reading_documents.md).
 - [Live backend compatibility](live-backend-compat.md): source reconciliation required before a main-based production rollout.
 - [Request and database egress controls](egress-controls.md) — settings deduplication, vocabulary snapshot consistency, connection budgets, and verification.
+- [Heard-event receipts](database/heard_event_receipts.md), [endpoint contract](cloud-api/post-events-heard.md), and [backend rollout](heard-receipt-rollout.md) — retry-safe listening ingestion, local acceptance and release dependencies.

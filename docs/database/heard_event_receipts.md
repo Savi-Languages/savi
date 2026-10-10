@@ -34,6 +34,10 @@ Do not split the receipt and token writes across transactions/connections.
   privileges are revoked. Only the server's migration/table-owner or authorized
   bypass-RLS database role should access it; ordinary client roles cannot read
   or insert receipts even if hosted defaults grant table privileges.
+  `main.rs::build_store` runs migrations and serves requests through the same
+  `PgStore`/`DATABASE_URL`, so newly created tables have the runtime role as
+  owner. A future separate migrator must deliberately provision the server's
+  access; do not grant receipts to ordinary client roles to resolve a 500.
 - No automatic TTL: a long-offline client can retry after an arbitrary delay.
   Expiring a receipt would allow that old listen to count again. Storage grows
   by one compact row per ID-bearing listen; define an enforceable replay window
