@@ -1,9 +1,9 @@
 // The navigation shell (SV-22): a sidebar on wide viewports, a bottom bar on
 // narrow ones.
 //
-// Full-bleed episode drill-downs (player / synthesis / takes) render OUTSIDE
-// this — they own the whole viewport and their own back affordance. Keeping
-// them out is what lets the five pre-SV-22 views carry on unchanged.
+// The persistent player keeps the same dock parent on full-bleed routes.
+// Navigation and page content are hidden/unmounted there; the player itself
+// stays mounted while taking over the viewport.
 
 import type { ReactNode } from "react";
 import ErrorBoundary from "./ErrorBoundary";
@@ -82,7 +82,7 @@ export default function AppShell({ route, badges, nowPlaying, children, fullBlee
         <main key={route.page} className={fullBleed ? "hidden" : "min-h-0 min-w-0 flex-1 overflow-y-auto"}>
           {/* Keyed on the route so navigating away from a broken page clears the
               error rather than stranding the user on it. */}
-          <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
+          <ErrorBoundary resetKey={route.page}>{!fullBleed && children}</ErrorBoundary>
         </main>
 
         {nowPlaying && (
