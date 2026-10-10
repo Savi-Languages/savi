@@ -27,6 +27,8 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+pub mod study;
+mod study_coverage;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -128,6 +130,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/health", get(routes::health))
         .route("/v2/tokenize", post(study::tokenize))
         .route("/v2/study/episode", post(study::episode))
+        .route("/v2/study/coverage", post(study_coverage::coverage))
         .route("/v2/dict/{lang}/{term}", get(study::dictionary))
         .route("/v2/review/card", post(study::review_card))
         .route(
@@ -344,6 +347,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/token", get(drive::get_token))
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
+        .layer(tower_http::compression::CompressionLayer::new())
         .layer(cors_layer())
         // Outermost: EVERY response — success, error, CORS preflight — leaves
         // with `Cache-Control: no-store` (see `stamp_no_store`).

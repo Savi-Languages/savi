@@ -2,13 +2,13 @@
 
 ## Scope
 
-This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. No schema migration, public endpoint change, or projection-version change.
+This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds the read-only `/v2/study/coverage` endpoint and gzip negotiation. No schema migration or projection-version change.
 
-The episode-analysis invalidation/refresh changes on `codex/review-local-app` depend on unreleased Review code. They are deliberately excluded from this egress PR; they remain available and tested in the local integration build. This PR does not claim the full Review implementation is released.
+The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress-fix.md) and [coverage contract](cloud-api/post-study-coverage.md).
 
 ## Settings
 
-Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Account token, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Same-account writes cause pending consumers to rejoin a fresh settings read instead of receiving an internal supersession failure; consent loads are generation-fenced so an older token or signed-out load cannot overwrite current consent. JSON values are copied without requiring structuredClone in older WebViews. Session-object replacement alone no longer repeats startup preference loads.
+Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Credential, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Reads wait for every in-flight same-account settings write to finish before rejoining a fresh read; JWT rotation within the same account does not fail a successful write. Same-account writes cause pending consumers to rejoin a fresh settings read instead of receiving an internal supersession failure; consent loads are generation-fenced so an older token or signed-out load cannot overwrite current consent. JSON values are copied without requiring structuredClone in older WebViews. Session-object replacement alone no longer repeats startup preference loads.
 
 Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-After may extend them. Unauthorized requests have a bounded 30-second cooldown and recover immediately when credentials change. Errors are never converted into default consent/settings. `getSettingsDiagnostics()` exposes counts and bounded static caller names, never settings values or credentials.
 
@@ -26,11 +26,11 @@ A rollback across projection versions needs a deliberate cache reset after the r
 
 ## Connection and deployment limits
 
-SAVI_DB_MAX_CONNECTIONS defaults to 2, accepts 1–5 and bounds acquisition at ten seconds. SAVI_DB_APPLICATION_NAME labels connections using a restricted character set. The main-only deployment workflow sets two connections per instance and service/revision maxima of two; preview revisions get one connection and a maximum of one instance, with zero live traffic. Existing scale-to-zero behavior is preserved. Manual dispatch on a feature branch cannot deploy production.
+SAVI_DB_MAX_CONNECTIONS defaults to 3, accepts 1–5 and bounds acquisition at thirty seconds. SAVI_DB_APPLICATION_NAME labels connections using a restricted character set. The main-only deployment workflow sets three connections per instance and service/revision maxima of two; preview revisions get one connection and a maximum of one instance, with zero live traffic. Existing scale-to-zero behavior is preserved. Manual dispatch on a feature branch cannot deploy production.
 
-Cloud Run maxima are soft bounds and old revisions may have larger pools. The October 9 live service had service/revision maxima of 20 and no explicit pool override (old default: five connections per instance). The new nominal production budget is four connections across two instances; account for old-revision overlap and tagged previews during rollout. These limits are not a distributed global semaphore. Backend previews share production data; all mutation and load tests for this PR use loopback PostgreSQL.
+Cloud Run maxima are soft bounds and old revisions may have larger pools. The October 9 live service had service/revision maxima of 20 and no explicit pool override (old default: five connections per instance). The new nominal production budget is six connections across two instances; account for old-revision overlap and tagged previews during rollout. These limits are not a distributed global semaphore. Backend previews share production data; all mutation and load tests for this PR use loopback PostgreSQL.
 
-## Verification
+## Historical verification (October 9)
 
 Commands:
 
@@ -54,6 +54,14 @@ October 9 results:
 - Independent Claude CLI review was unavailable because its OAuth session expired; the desktop Opus 5.5 review is tracked in the PR handoff.
 
 Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordings and credentials were preserved. Only local app bundles were replaced; the old desktop bundle is backed up. No production backend deployment or database migration has occurred.
+
+## Current verification (October 10)
+
+The repeated full-study polling is replaced by small conditional coverage replies. Gzip/identity round trips, bounds, account isolation and known-word invalidation are covered by backend tests. Three additional regressions reproduced settings-read-during-save, false failure on same-account JWT renewal, and redundant analysis after minimizing during initial load; all now pass. Closing a definition without a learning action no longer forces a full legacy reanalysis.
+
+The connection budget is six nominal production connections, with a thirty-second acquisition limit to allow sequential snapshot restores more headroom. This is not a measured production latency guarantee. The deployment workflow requires gcloud >=552.0.0; local help verified that version supports the service-level `--max` flag. Keep regional restore latency and overlapping revisions in the release checks.
+
+Snapshot guards assume append-only events and atomic coordinated purges. An administrator deleting events or corrupting snapshot counts outside those paths requires deliberate cache repair; weakening monotonic publication would permit stale publishers to regress good state. Server Retry-After is honored rather than silently retried early.
 
 ## Release follow-up
 

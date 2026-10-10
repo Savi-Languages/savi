@@ -2650,10 +2650,10 @@ mod pg {
         ///
         /// which surfaces as unrelated 500s on whichever request loses the
         /// race. Budget ALL replicas and rollout/preview headroom together.
-        /// Two connections per instance is the conservative default; explicit
+        /// Three connections per instance is the conservative default; explicit
         /// overrides must be validated against the deployment budget.
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-            let max = std::env::var("SAVI_DB_MAX_CONNECTIONS").unwrap_or_else(|_| "2".into())
+            let max = std::env::var("SAVI_DB_MAX_CONNECTIONS").unwrap_or_else(|_| "3".into())
                 .parse::<u32>().map_err(|_| anyhow::anyhow!("SAVI_DB_MAX_CONNECTIONS must be an integer from 1 to 5"))?;
             anyhow::ensure!((1..=5).contains(&max), "SAVI_DB_MAX_CONNECTIONS must be from 1 to 5");
             Self::connect_with_pool_size(database_url, max).await
@@ -2673,10 +2673,10 @@ mod pg {
             let role = std::env::var("SAVI_DB_APPLICATION_NAME").unwrap_or_else(|_| "savi-cloud".into());
             let name: String = role.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(60).collect();
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0).application_name(&name);
-            crate::savi_info!("db_pool max_connections={} acquire_timeout_ms=10000 application={}", max_connections, name);
+            crate::savi_info!("db_pool max_connections={} acquire_timeout_ms=30000 application={}", max_connections, name);
             let pool = PgPoolOptions::new()
                 .max_connections(max_connections)
-                .acquire_timeout(std::time::Duration::from_secs(10))
+                .acquire_timeout(std::time::Duration::from_secs(30))
                 .connect_with(opts)
                 .await?;
             Ok(Self { pool })

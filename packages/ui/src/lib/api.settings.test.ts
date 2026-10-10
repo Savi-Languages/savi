@@ -39,3 +39,18 @@ it("bounds unauthorized retries and lets fresh credentials recover immediately",
 it("copies JSON settings without requiring structuredClone in older WebViews",async()=>{
  vi.stubGlobal("structuredClone",undefined);const {api}=setup();const first=await api.getSettings();first.settings.answer.value=99;expect((await api.getSettings()).settings.answer.value).toBe(1);
 });
+
+it("settings reads wait for a pending write to commit",async()=>{
+ const {api,fetch}=setup();let finish!:(r:Response)=>void;
+ fetch.mockImplementationOnce(()=>new Promise(r=>finish=r));const saving=api.putSetting("answer",2,2);
+ fetch.mockResolvedValue(response(200));let delivered=false;const reading=api.getSettings().then(r=>{delivered=true;return r});
+ await Promise.resolve();await Promise.resolve();expect(fetch).toHaveBeenCalledTimes(1);expect(delivered).toBe(false);
+ fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));finish(response(200,{value:2,version:2,updatedAtMs:2}));
+ await saving;expect((await reading).settings.answer.value).toBe(2);
+});
+it("a same-account JWT rotation does not turn a successful settings write into failure",async()=>{
+ const jwt=(n:number)=>'header.'+btoa(JSON.stringify({sub:'same-user',iat:n}))+'.signature';
+ const {api,fetch}=setup();api.setToken(jwt(1));let finish!:(r:Response)=>void;
+ fetch.mockImplementationOnce(()=>new Promise(r=>finish=r));const saving=api.putSetting('answer',2,2);api.setToken(jwt(2));
+ finish(response(200,{value:2,version:2,updatedAtMs:2}));await expect(saving).resolves.toMatchObject({value:2});
+});
