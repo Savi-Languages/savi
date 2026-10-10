@@ -49,12 +49,12 @@ import { ReadingRepository } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
-  AnnotatedToken,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
 
-import { studyEpisode } from "../lib/episodeStudy";
+import { useEpisodeStudy } from "../lib/useEpisodeStudy";
+import { useEpisodeAudio, episodeAssetKey } from "../lib/useEpisodeAudio";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -154,7 +154,9 @@ export default function PlayerView({
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
-  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
+  const sidecarKey = JSON.stringify([accountId, episodeAssetKey(episode, 'sidecar')]);
+  const [loadedSidecar, setSidecar] = useState<{key: string; value: Sidecar} | null>(null);
+  const sidecar = loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -191,9 +193,8 @@ export default function PlayerView({
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
-  const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
-  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
   const [showTranslations, setShowTranslations] = useState(() =>
@@ -313,27 +314,7 @@ export default function PlayerView({
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
-  const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let revoke: (() => void) | undefined;
-    let cancelled = false;
-    resolveAudioUrl(episode)
-      .then((resolved) => {
-        if (cancelled) {
-          resolved.revoke?.();
-          return;
-        }
-        revoke = resolved.revoke;
-        setAudioSrc(resolved.url);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
-      });
-    return () => {
-      cancelled = true;
-      revoke?.();
-    };
-  }, [episode]);
+  const audioSrc = useEpisodeAudio(episode, accountId, reloadNonce, setError);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -371,7 +352,7 @@ export default function PlayerView({
                 });
           void enqueued.then(drainSoon);
         });
-        setSidecar(s);
+        setSidecar({key: sidecarKey, value: s});
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(describeError(e));
@@ -382,7 +363,7 @@ export default function PlayerView({
       trackerRef.current?.flush();
       trackerRef.current = null;
     };
-  }, [episode.id, reloadNonce]);
+  }, [sidecarKey, reloadNonce]);
 
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
@@ -510,26 +491,7 @@ export default function PlayerView({
 
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
-  useEffect(() => {
-    if (!sidecar || !wordTools.enabled) {
-      setAnnotated(new Map());
-      setStudyError(null);
-      return;
-    }
-    let cancelled = false;
-    setStudyError(null);
-    studyEpisode(episode, sidecar)
-      .then(({annotated:r}) => {
-        if (!cancelled) {
-          setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
-        }
-      })
-      .catch(() => { if (!cancelled) {
-        setAnnotated(new Map());
-        setStudyError("Word tools could not load. You can still listen to the recording.");
-      }});
-    return ()=>{cancelled=true;};
-  }, [episode, sidecar, studyRevision, wordTools.enabled]);
+
 
   useEffect(() => {
     try {
@@ -1516,7 +1478,7 @@ export default function PlayerView({
             if (!response.ok) throw Error("Original episode audio is unavailable.");
             return response.blob();
           }}
-          onClose={() => { closeDefinition(); setStudyRevision(n => n + 1); }}
+          onClose={closeDefinition}
           onSaved={setStudyNotice}
           onMarkedKnown={(lemma) => setKnownLemmas(current => new Set(current).add(lemma))}
         />

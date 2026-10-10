@@ -287,3 +287,25 @@ async fn episode_analysis_restores_synced_annotations_and_synthesis_without_expo
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+#[tokio::test]
+async fn coverage_updates_reading_status_without_transcript_download() {
+    use savi_cloud::store::Store;
+    let store = Arc::new(InMemoryStore::default());
+    let router = app_with(store.clone(), None);
+    let mut body = serde_json::json!({"lang":"ja","terms":[{"lemma":"来る","surface":"来","reportable":true},{"lemma":"ます","surface":"ました","reportable":false}]});
+    let (status, before) = request(router.clone(), "/v2/study/coverage", body.clone()).await;
+    assert_eq!(status, 200); assert_eq!(before["labels"][0]["status"], "no_evidence");
+    body["previous"] = before["revision"].clone();
+    let snapshot = serde_json::json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[
+        {"text":"来る","method":"explicit expression","intervalDays":60,"reviewed":true,"suspended":false}
+    ]});
+    store.watch_context_put("learner-a", "anki:ja", &snapshot.to_string()).await.unwrap();
+    let (_, after) = request(router.clone(), "/v2/study/coverage", body.clone()).await;
+    assert_ne!(after["revision"], before["revision"]);
+    assert_eq!(after["labels"][0]["status"], "known"); assert!(after["labels"][1]["status"].is_null());
+    assert!(after.get("annotated").is_none());
+    body["previous"] = after["revision"].clone();
+    let (_, same) = request(router, "/v2/study/coverage", body).await;
+    assert!(same.get("labels").is_none()); assert!(same.to_string().len() < 100);
+}

@@ -1,3 +1,5 @@
+import { accountScope } from "./accountSubject";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
 // - Audio elements cannot send headers, so audioUrl() appends ?token= as the
@@ -193,8 +195,10 @@ export class ApiClient {
 
   setToken(token: string): void {
     const v = token.trim();
+    const accountChanged = accountScope(this.token) !== accountScope(v);
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Token for media (`?token=`) URLs when it must differ from the bearer.
@@ -285,7 +289,10 @@ export class ApiClient {
       }
       throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url);
     }
-    return (await res.json()) as T;
+    const result = (await res.json()) as T;
+    if (method !== "GET" && (path === "/v2/words/mark-known" || /\/v2\/review\/[^/]+\/rate$/.test(path)
+      || path === "/v2/events/flag" || (path === "/v2/events" && Boolean(((body as EventBatchPayload)?.actions?.length || (body as {reviews?: unknown[]})?.reviews?.length))))) notifyKnowledgeChanged();
+    return result;
   }
 
   async getJson<T>(path: string): Promise<T> {

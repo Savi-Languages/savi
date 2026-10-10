@@ -39,6 +39,7 @@ pub mod watch_selection;
 pub mod watch_discovery;
 mod target_dictionary;
 pub mod study;
+mod study_coverage;
 
 use std::sync::Arc;
 
@@ -108,6 +109,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/health", get(routes::health))
         .route("/v2/tokenize", post(study::tokenize))
         .route("/v2/study/episode", post(study::episode))
+        .route("/v2/study/coverage", post(study_coverage::coverage))
         .route("/v2/dict/{lang}/{term}", get(study::dictionary))
         .route("/v2/review/card", post(study::review_card))
         .route("/v2/reading", get(reading::list).post(reading::create).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
