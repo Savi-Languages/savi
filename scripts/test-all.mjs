@@ -176,9 +176,17 @@ const STEPS = [
     // say what to do about it, since playwright's own advice covers
     // installing and not the other way out.
     hintWhen: (out) => /Executable doesn't exist|playwright install/.test(out),
+    // `pnpm exec playwright` does NOT resolve from the repo root —
+    // `@playwright/test` is a devDependency of apps/web alone, so a bare
+    // exec fails with ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL and reads as
+    // "Playwright isn't installed", which sent one person to
+    // `pnpm create playwright` and a second, competing config. The filter
+    // is what CI uses; the two browser names are all this suite drives,
+    // and naming them skips the Firefox download.
     hint: [
       "mobile could not start: Playwright's browsers are not installed.",
-      "  install them:  pnpm exec playwright install",
+      "  install them:  pnpm --filter @savi/web exec playwright install \\",
+      "                   chromium webkit",
       "  or skip them:  pnpm test --no-mobile",
     ].join("\n"),
   },

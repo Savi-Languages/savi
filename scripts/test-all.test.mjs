@@ -102,6 +102,12 @@ test("a missing browser fails, and says how to get past it", () => {
   // Both ways out are named: install the browsers, or opt the step out.
   assert.match(mobile.hint, /playwright install/);
   assert.match(mobile.hint, /--no-mobile/);
+  // And the install command must be the one that actually RESOLVES.
+  // `pnpm exec playwright` fails at the repo root, because
+  // `@playwright/test` belongs to apps/web alone — the first version of
+  // this hint printed exactly that, and it read as "Playwright is not
+  // installed" rather than "you are in the wrong package".
+  assert.match(mobile.hint, /--filter @savi\/web exec playwright install/);
   // An ordinary red run must not be told to install a browser, and must
   // not be excused either — there is no skip outcome at all now.
   assert.equal(mobile.hintWhen("  6 failed\n  48 passed (43.3s)\n"), false);
