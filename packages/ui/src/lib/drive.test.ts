@@ -146,6 +146,7 @@ describe("listSaviFiles", () => {
     expect(decodeURIComponent(calls[0].url).replace(/\+/g, " ")).toContain(
       "key='saviV' and value='1'",
     );
+    expect(decodeURIComponent(calls[0].url)).toContain("description");
   });
 });
 
@@ -216,5 +217,43 @@ describe("folderExists", () => {
       fetchFn: scriptedFetch([() => jsonRes({ trashed: false })]).fetchFn,
     });
     expect(await live.folderExists("f")).toBe(true);
+  });
+});
+
+describe("DriveError classification", () => {
+  const googleBody = (reason: string): Response =>
+    ({
+      status: 403,
+      ok: false,
+      json: async () => ({
+        error: { message: `msg for ${reason}`, errors: [{ reason }] },
+      }),
+    }) as unknown as Response;
+
+  it("a 403 with a throttling reason backs off", async () => {
+    const { DriveError } = await import("./drive");
+    const e = await DriveError.fromResponse(googleBody("userRateLimitExceeded"), "Drive upload");
+    expect(e.rateLimited).toBe(true);
+  });
+
+  it("a 403 with a PERMANENT reason does not back off — retrying it forever is how sync uploaded nothing for three weeks", async () => {
+    const { DriveError } = await import("./drive");
+    const e = await DriveError.fromResponse(googleBody("propertyLengthLimitExceeded"), "Drive upload");
+    expect(e.rateLimited).toBe(false);
+    // The reason travels in the message, so the terminal names the bug.
+    expect(e.message).toContain("propertyLengthLimitExceeded");
+  });
+
+  it("a 403 with an unreadable body stays conservative (backs off)", async () => {
+    const { DriveError } = await import("./drive");
+    const res = { status: 403, ok: false, json: async () => { throw new Error("html"); } } as unknown as Response;
+    const e = await DriveError.fromResponse(res, "Drive upload");
+    expect(e.rateLimited).toBe(true);
+  });
+
+  it("429 is always a rate limit; 500 never is", async () => {
+    const { DriveError } = await import("./drive");
+    expect(new DriveError(429, "x").rateLimited).toBe(true);
+    expect(new DriveError(500, "x").rateLimited).toBe(false);
   });
 });

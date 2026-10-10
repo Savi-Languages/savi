@@ -1,3 +1,5 @@
+mod cloud_sync;
+
 use std::path::PathBuf;
 
 use tauri::{
@@ -304,6 +306,60 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
 }
 
+// ── Cloud sync session hand-over (savi#40) ─────────────────────────────────
+//
+// The outbox drain runs on a SHELL-side tokio loop (cloud_sync.rs) because the
+// webview's timers suspend whenever the window hides — which, for a tray app,
+// is most of its life. The webview still owns the Supabase session; these two
+// commands are how each fresh token reaches the loop (on sign-in and on every
+// ~hourly refresh), and how sign-out stops it. Memory only — the shell never
+// writes the token anywhere.
+
+#[tauri::command]
+fn sync_set_session(
+    state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
+    access_token: String,
+    expires_at: Option<i64>,
+    cloud_base: String,
+) {
+    state.set(cloud_sync::CloudSession {
+        access_token,
+        expires_at_epoch_s: expires_at,
+        cloud_base,
+    });
+}
+
+#[tauri::command]
+fn sync_clear_session(state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>) {
+    state.clear();
+}
+
+/// Drive-cycle outcomes from the webview's upload loop, surfaced on stderr.
+/// The loop's failures were completely invisible (a cycle that fails 33
+/// uploads reports nothing anywhere — the status drawer shows only notes and
+/// waiting/kept counts), which is how "Drive sync has never uploaded a single
+/// file" went unnoticed since Aug 8. The webview only calls this for cycles
+/// where something happened or failed, so this stays quiet in the steady state.
+#[tauri::command]
+fn log_drive_cycle(line: String) {
+    // Sanitized by the caller (counts + error class, no episode names), but
+    // cap it anyway — this goes to a shared terminal.
+    let line = truncate_for_log(line, 500);
+    eprintln!("[savi] drive sync: {line}");
+}
+
+fn truncate_for_log(mut line: String, max_bytes: usize) -> String {
+    if line.len() <= max_bytes {
+        return line;
+    }
+    let mut boundary = max_bytes;
+    while !line.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    line.truncate(boundary);
+    line
+}
+
 /// Loopback destinations appended to any user-set `NO_PROXY` list.
 const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
 
@@ -425,7 +481,10 @@ pub fn run() {
             get_today_stats,
             record_system_audio,
             get_server_info,
-            take_previous_unclean_exit
+            take_previous_unclean_exit,
+            sync_set_session,
+            sync_clear_session,
+            log_drive_cycle
         ])
         .setup(|app| {
             // ── Bundled tools: ffmpeg/ffprobe ship WITH the app ──────────
@@ -484,6 +543,10 @@ pub fn run() {
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
+            // The sync loop talks to the daemon over the same URL + LAN token
+            // the webview gets — keep the copies before `info` is managed.
+            let daemon_base = info.url.clone();
+            let daemon_token = info.token.clone();
             app.manage(info);
 
             // SAVI_CLOUD_URL overrides the stored setting (e.g. dev:local:desktop
@@ -533,9 +596,16 @@ pub fn run() {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });
+            // The cloud-sync status line (savi#40's "surface the queue"): a
+            // disabled, read-only row the sync loop rewrites, so "N events
+            // waiting" is one tray click away instead of invisible. The wedge
+            // this answers sat unnoticed for three weeks precisely because an
+            // idle courier and a healthy one looked identical.
+            let sync_status_i =
+                MenuItem::with_id(app, "sync-status", "Cloud sync: starting…", false, None::<&str>)?;
             let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
             TrayIconBuilder::with_id("savi-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -552,6 +622,20 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // ── Cloud sync: the shell's loop, not the webview's (savi#40) ──
+            // Runs for the life of the process; drains once the webview hands
+            // a session over (`sync_set_session`), and keeps draining with the
+            // window hidden — which is when a tray app actually lives.
+            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::default());
+            app.manage(sync_state.clone());
+            cloud_sync::spawn_loop(
+                app.handle().clone(),
+                daemon_base,
+                daemon_token,
+                sync_state,
+                sync_status_i,
+            );
 
             // Menu-bar-app posture: removes the dock icon and Cmd-Tab presence.
             // Deliberately off during development — enable for release builds.
@@ -570,13 +654,29 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // The clean-exit half of the marker. Anything that skips this — a
-            // crash, a kill, a power cut — leaves the marker behind, and the
-            // next start reports it once.
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Ok(dir) = app.path().app_config_dir() {
-                    clear_run_marker(&dir);
+            match event {
+                // The clean-exit half of the marker. Anything that skips this —
+                // a crash, a kill, a power cut — leaves the marker behind, and
+                // the next start reports it once.
+                tauri::RunEvent::Exit => {
+                    if let Ok(dir) = app.path().app_config_dir() {
+                        clear_run_marker(&dir);
+                    }
                 }
+                // macOS Dock click while no window is visible. Closing the
+                // window HIDES it (see CloseRequested above), and a hidden
+                // NSWindow does not come back on app activation by itself —
+                // without this, the Dock icon is a dead button and the tray
+                // menu is the only way back in.
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+                _ => {}
             }
         });
 }
@@ -647,5 +747,18 @@ mod no_proxy_tests {
             merged_no_proxy("internal.corp,10.0.0.0/8"),
             "internal.corp,10.0.0.0/8,localhost,127.0.0.1,::1"
         );
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::truncate_for_log;
+
+    #[test]
+    fn truncates_utf8_only_at_a_character_boundary() {
+        let line = format!("{}界tail", "a".repeat(499));
+        let truncated = truncate_for_log(line, 500);
+        assert_eq!(truncated, "a".repeat(499));
+        assert!(truncated.len() <= 500);
     }
 }
