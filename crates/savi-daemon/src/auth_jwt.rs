@@ -190,6 +190,12 @@ impl TrustState {
         Ok(n)
     }
 
+    /// Local account binding for LAN-authenticated requests. Provisioning is
+    /// optional for LAN-only setups; once pinned, data must belong to that owner.
+    pub fn permits_account(&self, account: &str) -> bool {
+        self.inner.read().unwrap().as_ref().is_none_or(|trust| trust.owner_sub == account)
+    }
+
     /// Verify a bearer as the pinned owner's Supabase JWT: known `kid`, valid
     /// signature under that key's pinned algorithm, `aud=authenticated`,
     /// unexpired, and `sub` equal to the owner. Fails closed when nothing has

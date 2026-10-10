@@ -1165,3 +1165,33 @@ async fn legacy_hover_is_reused_but_does_not_swallow_a_bookmark() {
     assert_eq!(hover["dismissed"], true);
     assert_eq!(store.watch_review_list("a").await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn hover_reuses_existing_learning_evidence_without_another_ai_call() {
+    let a = app();
+    let (_, saved) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
+    req(&a, "Bearer dev:a", "PUT", "/v2/settings/saviSavePausedHovers", serde_json::json!({"value":true,"updatedAtMs":1})).await;
+    let mut hover = item(); hover["kind"]="hover".into(); hover["dwellMs"]=1600.into(); hover["focus"]="".into();
+    let (status, again) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", hover).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["id"], saved["id"]);
+}
+
+#[tokio::test]
+async fn hover_pending_decisions_keep_the_legacy_key_and_retry_deadline() {
+    use savi_cloud::store::Store;
+    use sha2::{Digest, Sha256};
+    let store=Arc::new(InMemoryStore::default());
+    let a=app_with_store(None,store.clone());
+    req(&a,"Bearer dev:a","PUT","/v2/settings/saviSavePausedHovers",serde_json::json!({"value":true,"updatedAtMs":1})).await;
+    let mut hover=item();hover["kind"]="hover".into();hover["dwellMs"]=1600.into();hover["focus"]="".into();
+    assert_eq!(req(&a,"Bearer dev:a","POST","/v2/watch-review",hover.clone()).await.0,StatusCode::SERVICE_UNAVAILABLE);
+    let id=format!("{:x}",Sha256::digest(serde_json::to_vec(&("ja","netflix:1",2000,"")).unwrap()));
+    let key=format!("decision:{id}");
+    let raw=store.watch_context_get("a",&key).await.unwrap().expect("legacy cache identity");
+    let mut decision:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    decision["retryAtMs"]=(savi_core::event::now_ms()+400000).into();
+    let raw=decision.to_string();store.watch_context_put("a",&key,&raw).await.unwrap();
+    assert_eq!(req(&a,"Bearer dev:a","POST","/v2/watch-review",hover).await.0,StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(store.watch_context_get("a",&key).await.unwrap().unwrap(),raw);
+}

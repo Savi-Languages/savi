@@ -4223,6 +4223,7 @@ async fn the_fault_sink_is_installed_once() {
 #[tokio::test]
 async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
     let env = test_env();
+    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
     let at = savi_core::event::now_ms();
     let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","gloss":"house","eligible":true,"autoMineToAnki":false});
     let (status,_) = send(&env, post_json("/v2/targets/mine", body.clone())).await;
@@ -4304,4 +4305,14 @@ async fn target_analysis_preserves_raw_compounds_for_hover_and_player() {
     assert_eq!(status,StatusCode::OK);
     assert_eq!(body["lines"][0]["tokens"][0]["lemma"],"理事長");
     assert_eq!(body["lines"][0]["tokens"][0]["parts"][0]["lemma"],"理事");
+}
+
+#[tokio::test]
+async fn target_mining_rejects_a_different_pinned_account_with_lan_auth() {
+    let env = test_env();
+    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
+    let body = serde_json::json!({"account":"different-account","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":1,"lang":"xx","lineText":"casa","surface":"casa","lemma":"casa","eligible":true,"autoMineToAnki":false});
+    let (status, _) = send(&env, post_json("/v2/targets/mine", body)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
 }

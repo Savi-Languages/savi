@@ -83,6 +83,12 @@ pub async fn mine_target(
     {
         return Err(ApiError::bad_request("Invalid target line"));
     }
+    if !state.trust.permits_account(&body.account) {
+        return Err(ApiError {
+            status: axum::http::StatusCode::FORBIDDEN,
+            message: "Sign in with this daemon's pinned account".into(),
+        });
+    }
     body.lang = crate::normalize_lang(&body.lang);
     let analyzer = state.analyzer(&body.lang)?;
     let matched = analyzer
