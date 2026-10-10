@@ -2234,7 +2234,8 @@ mod pg {
         async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
             let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
                 .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
-                .persistent(false).fetch_all(&self.pool).await?;
+                .persistent(false)
+                .fetch_all(&self.pool).await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
@@ -2514,6 +2515,7 @@ mod pg {
             let started = std::time::Instant::now();
             let mut tx = self.pool.begin().await?;
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .persistent(false)
                 .execute(&mut *tx).await?;
             // One MVCC snapshot: concurrent ingest cannot make the count and
             // the event streams describe different committed states.
@@ -2746,6 +2748,7 @@ mod pg {
             let started = std::time::Instant::now();
             let mut tx = self.pool.begin().await?;
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .persistent(false)
                 .execute(&mut *tx).await?;
             // The cursor gates the read: no cursor means nothing was ever
             // folded, and a version mismatch means a fold INPUT changed
@@ -2758,11 +2761,14 @@ mod pg {
             .bind(user_id)
             .bind(lang)
             .bind(projection_version)
+            .persistent(false)
             .fetch_optional(&mut *tx)
             .await?;
             let Some(cursor) = cursor else { return Ok(None) };
 
             // Cursor and every component must come from the same snapshot.
+            // Unnamed statements are required even with SQLx's cache disabled;
+            // a pooled backend may retain another client's named statements.
             // Release the transaction before stitching/CPU work below.
             let state_rows =
                 sqlx::query(
@@ -2933,14 +2939,14 @@ mod pg {
             projection_version: i32,
         ) -> anyhow::Result<SnapshotSave> {
             let mut tx = self.pool.begin().await?;
-            sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
+            sqlx::query("SET LOCAL lock_timeout = '5s'").persistent(false).execute(&mut *tx).await?;
             // A process-local build lock cannot serialize writers in other
             // replicas, or a detached persist from a previous build.
             let key = serde_json::to_string(&(user_id, lang))?;
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 736284))")
-                .bind(key).execute(&mut *tx).await?;
+                .bind(key).persistent(false).execute(&mut *tx).await?;
             let previous = sqlx::query("SELECT folded_through_seq, folded_rows, max_occurred_at_ms, projection_version FROM lemma_state_cursor WHERE user_id=$1 AND lang=$2")
-                .bind(user_id).bind(lang).fetch_optional(&mut *tx).await?;
+                .bind(user_id).bind(lang).persistent(false).fetch_optional(&mut *tx).await?;
             if let Some(previous) = previous {
                 // seq is NOT commit order. A late lower-seq commit can increase
                 // count while max(seq) stays fixed. Incomparable cursors cannot
@@ -2969,6 +2975,7 @@ mod pg {
                 sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
                     .bind(user_id)
                     .bind(lang)
+                    .persistent(false)
                     .execute(&mut *tx)
                     .await?;
             }
@@ -3020,6 +3027,7 @@ mod pg {
                 .bind(&bucket_since)
                 .bind(&mature_since)
                 .bind(&de_matured)
+                .persistent(false)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -3062,6 +3070,7 @@ mod pg {
                 .bind(&revs)
                 .bind(&expo)
                 .bind(&labels)
+                .persistent(false)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -3090,6 +3099,7 @@ mod pg {
                 .bind(&fp)
                 .bind(&fsrc)
                 .bind(&fat)
+                .persistent(false)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -3119,6 +3129,7 @@ mod pg {
                     .bind(lang)
                     .bind(&dl)
                     .bind(&dd)
+                    .persistent(false)
                     .execute(&mut *tx)
                     .await?;
                 }
@@ -3143,6 +3154,7 @@ mod pg {
             .bind(projection.max_occurred_at_ms)
             .bind(projection_version)
             .bind(savi_core::event::now_ms())
+            .persistent(false)
             .execute(&mut *tx)
             .await?;
 
@@ -3773,6 +3785,34 @@ mod pg {
             version: row.get("version"),
             updated_at_ms: row.get("updated_at_ms"),
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated PostgreSQL"]
+    async fn snapshot_transactions_tolerate_existing_pooler_statement_names() {
+        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").expect("isolated database required");
+        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        let store = PgStore::connect_for_tests(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        // Reproduce a pooled backend carrying statements from another client.
+        // raw_sql uses the simple protocol and does not advance SQLx's IDs.
+        let mut conn = store.pool.acquire().await.unwrap();
+        sqlx::raw_sql("DEALLOCATE ALL").execute(&mut *conn).await.unwrap();
+        let names = (1..=4096).map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;")).collect::<String>();
+        sqlx::raw_sql(&names).execute(&mut *conn).await.unwrap();
+        drop(conn);
+        let user = uuid::Uuid::new_v4().to_string();
+        let version = crate::lemma_state::PROJECTION_VERSION;
+        assert!(store.lemma_state_load(&user, "ja", version).await.unwrap().is_none());
+        let snapshot = PersistedProjection { rows: vec![], folded_rows: 0,
+            folded_through_seq: i64::MIN, max_occurred_at_ms: i64::MIN };
+        assert_eq!(store.lemma_state_save(&user, "ja", &snapshot, version).await.unwrap(), SnapshotSave::Saved);
+        assert!(store.lemma_state_load(&user, "ja", version).await.unwrap().is_some());
+        assert_eq!(store.streams_since(&user, "ja", i64::MIN).await.unwrap().total_rows, 0);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+            .persistent(false)
+            .fetch_one(&store.pool).await.unwrap();
+        assert_eq!(count, 4096, "snapshot operations must not create or clear named statements");
     }
 
     fn drive_token_row(row: &PgRow) -> DriveTokenRow {
