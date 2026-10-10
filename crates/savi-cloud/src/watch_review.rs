@@ -149,18 +149,25 @@ async fn save_inner(
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
-    let key = serde_json::to_vec(&(
-        b.lang.as_str(),
-        b.episode_id.as_str(),
-        b.line_start_ms,
-        if b.kind == "hover" {
-            ""
-        } else {
-            b.focus.trim()
-        },
-    ))
-    .unwrap();
-    let id = format!("{:x}", Sha256::digest(key));
+    // Keep legacy learning and hover/cache identities. Bookmarks use a
+    // separate namespace unless an old bookmark already owns its legacy ID.
+    let focus = if b.kind == "hover" { "" } else { b.focus.trim() };
+    let legacy_key = serde_json::to_vec(&(
+        b.lang.as_str(), b.episode_id.as_str(), b.line_start_ms, focus,
+    )).unwrap();
+    let legacy_id = format!("{:x}", Sha256::digest(legacy_key));
+    let existing_items = if matches!(b.kind.as_str(), "hover" | "bookmark") {
+        s.store.watch_review_list(&user).await?
+    } else { Vec::new() };
+    let legacy_bookmark = existing_items.iter().any(|v| v.id == legacy_id && v.kind == "bookmark");
+    let separate = (b.kind == "bookmark" && !legacy_bookmark)
+        || (b.kind == "hover" && legacy_bookmark);
+    let id = if separate {
+        let key = serde_json::to_vec(&(
+            b.lang.as_str(), b.episode_id.as_str(), b.line_start_ms, b.kind.as_str(), focus,
+        )).unwrap();
+        format!("{:x}", Sha256::digest(key))
+    } else { legacy_id };
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -175,7 +182,8 @@ async fn save_inner(
             .await?
             .into_iter()
             .find(|v| {
-                v.lang == b.lang
+                v.kind != "bookmark"
+                    && v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
             })

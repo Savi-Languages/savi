@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.78.0 — Credential-safe target mining
+
+- Keep target eligibility checks in the authenticated extension while the local daemon receives only the eligibility decision.
+- Preserve distinct review evidence when a bookmark and hover originate from the same subtitle line.
+- Document LAN-token and owner-JWT authentication for retryable local target mining.
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.

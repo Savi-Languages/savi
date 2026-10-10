@@ -4222,21 +4222,16 @@ async fn the_fault_sink_is_installed_once() {
 
 #[tokio::test]
 async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
-    let mut env = test_env();
-    let jwt = auth_jwt::test_keys::token("owner-sub");
+    let env = test_env();
     env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
     let at = savi_core::event::now_ms();
-    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","gloss":"house"});
-    let (status,_) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
+    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","gloss":"house","eligible":true,"autoMineToAnki":false});
+    let (status,_) = send(&env, post_json("/v2/targets/mine", body.clone())).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let mut e=TokenEncounter::new("xx","casa",Some("watch:netflix:1:1000".into())); e.occurred_at_ms=at;
     env.state.store.lock().unwrap().insert_encounter(&e).unwrap();
     for _ in 0..2 {
-        Arc::get_mut(&mut env.state).unwrap().config.cloud_url = crate::test_http::one_shot_json_cloud(|request| {
-            assert!(request.contains("/v2/targets/check"));
-            r#"{"account":"owner-sub","eligible":["casa"],"autoMineToAnki":false}"#.into()
-        });
-        let (status,result) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
+        let (status,result) = send(&env, post_json("/v2/targets/mine", body.clone())).await;
         assert_eq!(status, StatusCode::OK,"{result}");
         assert_eq!(result["ok"],true);
         assert_eq!(result["noteId"],serde_json::Value::Null);
@@ -4250,20 +4245,17 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
 }
 
 #[tokio::test]
-async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply() {
+async fn target_mining_uses_client_eligibility_and_reconciles_lost_anki_reply() {
     let mut env = test_env();
-    let jwt = auth_jwt::test_keys::token("owner-sub");
-    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
     let at = savi_core::event::now_ms();
-    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","exportToAnki":true});
+    let mut body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","exportToAnki":true,"eligible":false,"autoMineToAnki":true});
     let mut e=TokenEncounter::new("xx","casa",Some("watch:netflix:1:1000".into())); e.occurred_at_ms=at;
     env.state.store.lock().unwrap().insert_encounter(&e).unwrap();
-    for (account, expected) in [("other",StatusCode::FORBIDDEN),("owner-sub",StatusCode::OK)] {
-        Arc::get_mut(&mut env.state).unwrap().config.cloud_url = crate::test_http::one_shot_json_cloud(move |_| serde_json::json!({"account":account,"eligible":[],"autoMineToAnki":true}).to_string());
-        let (status,_) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
-        assert_eq!(status,expected);
-        assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
-    }
+    let (status, result) = send(&env, post_json("/v2/targets/mine", body.clone())).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(result["skipped"], "known-or-suppressed");
+    assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
+    body["eligible"] = serde_json::json!(true);
     let mut added = false;
     let (anki, server) = crate::test_http::json_exchanges(6, move |request| {
         let json: serde_json::Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
@@ -4283,16 +4275,14 @@ async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply
         Some(serde_json::json!({"result":result,"error":null}).to_string())
     });
     Arc::get_mut(&mut env.state).unwrap().config.anki_url=anki;
-    let (cloud, cloud_server)=crate::test_http::json_exchanges(2, |_| Some(serde_json::json!({"account":"owner-sub","eligible":["casa"],"autoMineToAnki":true}).to_string()));
-    Arc::get_mut(&mut env.state).unwrap().config.cloud_url=cloud;
     // Concurrent replays exercise both the durable artifact and export serialization.
-    let (a,b)=tokio::join!(send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())), send(&env, post_json_split("/v2/targets/mine", &jwt, body)));
+    let (a,b)=tokio::join!(send(&env, post_json("/v2/targets/mine", body.clone())), send(&env, post_json("/v2/targets/mine", body)));
     for (status,result) in [a,b] {
         assert_eq!(status,StatusCode::OK,"{result}");
         assert_eq!(result["noteId"],42); assert_eq!(result["ankiPending"],false);
     }
     assert_eq!(env.state.store.lock().unwrap().pending_actions(100).unwrap().len(),1);
-    server.join().unwrap(); cloud_server.join().unwrap();
+    server.join().unwrap();
 }
 
 #[tokio::test]
@@ -4315,4 +4305,14 @@ async fn target_analysis_preserves_raw_compounds_for_hover_and_player() {
     assert_eq!(status,StatusCode::OK);
     assert_eq!(body["lines"][0]["tokens"][0]["lemma"],"理事長");
     assert_eq!(body["lines"][0]["tokens"][0]["parts"][0]["lemma"],"理事");
+}
+
+#[tokio::test]
+async fn target_mining_rejects_a_different_pinned_account_with_lan_auth() {
+    let env = test_env();
+    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
+    let body = serde_json::json!({"account":"different-account","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":1,"lang":"xx","lineText":"casa","surface":"casa","lemma":"casa","eligible":true,"autoMineToAnki":false});
+    let (status, _) = send(&env, post_json("/v2/targets/mine", body)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
 }
