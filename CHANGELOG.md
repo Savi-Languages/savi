@@ -1,13 +1,12 @@
 # Changelog
 
-## 0.77.1
+## 0.77.1 — Immersive reading and sentence study
 
 - Add an account-owned Reading library with text, PDF, subtitle/JSON, and original-audio imports; synced progress, bookmarks, archive, chapter navigation, and independent reading and listening positions.
 - Add an immersive Japanese reader with hiragana furigana, offline JMdict definitions, RTK kanji stories, sentence translation, known-word tracking, and direct vocabulary/review actions without implicit learning events.
 - Add sentence and passage playback, speed and loop controls, intensive listening, alignment recovery, local Whisper transcription, optional stable-ts alignment, Drive audio, and clear unavailable-audio states.
 - Add durable Reading exports for Anki and JSON, including original sentence audio where available, plus retryable sync and export queues.
 - Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
-
 
 ## 0.77.0 — Re-listen sleep timer
 
