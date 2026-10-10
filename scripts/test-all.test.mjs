@@ -27,6 +27,23 @@ test("vitest: sees a failure in the middle of a green run", () => {
   assert.deepEqual(COUNTERS.vitest(out), { passed: 1274, failed: 1 });
 });
 
+test("vitest: a crash is not an empty suite", () => {
+  // The Windows failure: rollup's native module was missing, vitest never
+  // started, and the summary read "typescript  FAIL  0 passed" — which
+  // looks like a suite with no tests in it. null makes it a failed check.
+  const crash = [
+    "packages/ui test: Error: Cannot find module",
+    "@rollup/rollup-win32-arm64-msvc",
+    " ELIFECYCLE  Command failed with exit code 1.",
+  ].join("\n");
+  assert.equal(COUNTERS.vitest(crash), null);
+  // And a genuinely empty-but-working run still reports as a count.
+  assert.deepEqual(COUNTERS.vitest("      Tests  0 passed (0)"), {
+    passed: 0,
+    failed: 0,
+  });
+});
+
 test("node:test: both reporter styles", () => {
   assert.deepEqual(COUNTERS.nodeTest("# pass 243\n# fail 0\n"), {
     passed: 243,

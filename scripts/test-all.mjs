@@ -49,27 +49,25 @@ import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
+import { needsShell, quoteForCmd, resolveTool } from "./spawn-tool.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * Windows needs a shell to start `pnpm`, because what is on PATH there is
- * `pnpm.cmd` and `spawn` cannot execute a batch file directly — without
- * this every step fails ENOENT.
+ * `pnpm.cmd` and `spawn` refuses a batch file without one — without this
+ * every step failed ENOENT.
  *
- * A shell means cmd.exe parses the command line, so an argument carrying
- * `& | < > ^` would be read as syntax rather than text. cmd does NOT expand
- * globs, so prettier's own pattern reaches prettier untouched — the only
- * argument here that looks like it might not. A test asserts no step's
- * arguments contain a metacharacter, so adding one fails loudly rather
- * than on someone else's machine.
- *
- * (Written without a star-slash in the glob, because putting one in this
- * comment is how the first draft ended the comment early.)
+ * The first version passed `shell: true` and relied on a test that no
+ * argument contained `& | < > ^`. Node disagrees with that bargain and says
+ * so on every step: "[DEP0190] Passing args to a child process with shell
+ * option true can lead to security vulnerabilities, as the arguments are
+ * not escaped, only concatenated." It is right — the quoting has to happen
+ * on the way in. `spawn-tool.mjs` already does exactly that (it exists
+ * because Node 24 turned the same mistake into `spawn EINVAL` out of
+ * `dev:remote:*`), so this borrows its three pieces rather than keeping a
+ * second, worse answer to the same question.
  */
-export const WINDOWS = process.platform === "win32";
-
-/** Characters cmd.exe would treat as syntax. */
 export const SHELL_METACHARACTERS = /[&|<>^]/;
 
 /**
@@ -84,12 +82,20 @@ export const COUNTERS = {
   vitest(out) {
     let passed = 0;
     let failed = 0;
+    let seen = false;
     for (const m of out.matchAll(/Tests\s+(.+?)\(\d+\)/g)) {
+      seen = true;
       const line = m[1];
       passed += Number(/(\d+) passed/.exec(line)?.[1] ?? 0);
       failed += Number(/(\d+) failed/.exec(line)?.[1] ?? 0);
     }
-    return { passed, failed };
+    // No summary line at all means vitest never got to run — a missing
+    // native module, a config error. `{passed: 0}` renders as "0 passed",
+    // which reads like an empty suite rather than a crash; null makes the
+    // step report as one failed check instead. Seen for real on Windows,
+    // where a missing @rollup/rollup-win32-arm64-msvc printed
+    // "typescript  FAIL  0 passed".
+    return seen ? { passed, failed } : null;
   },
 
   // node:test's TAP-ish summary: "# pass 243" / "# fail 0", or the
@@ -214,7 +220,17 @@ function run(step) {
   return new Promise((resolve) => {
     const started = Date.now();
     const [cmd, ...args] = step.cmd;
-    const child = spawn(cmd, args, { cwd: ROOT, shell: WINDOWS });
+    // Resolve the real program (`pnpm` -> `pnpm.cmd` on Windows), and when
+    // that turns out to need a shell, quote the arguments ourselves rather
+    // than letting cmd.exe re-split a concatenated line.
+    const program = resolveTool(cmd);
+    const useShell = needsShell(program);
+    const child = spawn(program, useShell ? args.map(quoteForCmd) : args, {
+      cwd: ROOT,
+      shell: useShell,
+      // We did the quoting; stop the shell layer from doing it again.
+      windowsVerbatimArguments: useShell,
+    });
     let out = "";
     const tee = (chunk) => {
       const text = chunk.toString();
