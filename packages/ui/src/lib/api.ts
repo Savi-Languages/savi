@@ -688,9 +688,15 @@ export class ApiClient {
     const current = () => generation === this.settingsGeneration && scope === this.settingsIdentity();
     const copy = (value: SettingsResponse) => {
       if (!current()) throw new Error("Settings request superseded or account changed");
-      return structuredClone(value);
+      return JSON.parse(JSON.stringify(value)) as SettingsResponse;
     };
-    if (this.settingsPending) { this.settingsCounters.shared++; return this.settingsPending.then(copy); }
+    // Writes invalidate cached reads, but are not a load failure for consumers.
+    // Rejoin the current request only within the same account/backend scope.
+    const recoverSuperseded = (error: unknown): Promise<SettingsResponse> => {
+      if (scope === this.settingsIdentity() && generation !== this.settingsGeneration) return this.getSettings(reason);
+      throw error;
+    };
+    if (this.settingsPending) { this.settingsCounters.shared++; return this.settingsPending.then(copy).catch(recoverSuperseded); }
     if (this.settingsCached && this.settingsCached.until > Date.now()) {
       this.settingsCounters.cached++; return Promise.resolve(copy(this.settingsCached.value));
     }
@@ -714,7 +720,7 @@ export class ApiClient {
       throw error;
     }).finally(() => { if (this.settingsPending === pending) this.settingsPending = null; });
     this.settingsPending = pending;
-    return pending.then(copy);
+    return pending.then(copy).catch(recoverSuperseded);
   }
 
   /** Last-write-wins upsert; returns the WINNING row (a lost race converges
