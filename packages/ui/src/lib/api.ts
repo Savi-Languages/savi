@@ -160,6 +160,7 @@ export class ApiClient {
   // the already-trusted owner.
   private accountToken: string | null = null;
   private settingsGeneration = 0;
+  private settingsWrites = new Map<string, Set<Promise<void>>>();
   private settingsScope = "";
   private settingsPending: Promise<SettingsResponse> | null = null;
   private settingsCached: { value: SettingsResponse; until: number } | null = null;
@@ -177,7 +178,7 @@ export class ApiClient {
     this.settingsFailure = null;
     this.settingsFailures = 0;
   }
-  private settingsIdentity() { return JSON.stringify([this.baseUrl, this.token, this.accountToken]); }
+  private settingsIdentity() { return JSON.stringify([this.baseUrl, accountScope(this.token), accountScope(this.accountToken)]); }
 
 
   constructor(options: ApiClientOptions = {}) {
@@ -686,6 +687,11 @@ export class ApiClient {
     this.settingsCallers.set(caller, (this.settingsCallers.get(caller) ?? 0) + 1);
     const scope = this.settingsIdentity();
     if (scope !== this.settingsScope) { this.invalidateSettings(); this.settingsScope = scope; }
+    const writes = this.settingsWrites.get(scope);
+    if (writes?.size) return Promise.allSettled([...writes]).then(() => {
+      if (scope !== this.settingsIdentity()) throw new Error("Account changed while loading settings");
+      return this.getSettings(reason);
+    });
     const generation = this.settingsGeneration;
     const current = () => generation === this.settingsGeneration && scope === this.settingsIdentity();
     const copy = (value: SettingsResponse) => {
@@ -730,12 +736,19 @@ export class ApiClient {
   async putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
     this.invalidateSettings();
     const scope = this.settingsIdentity();
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const writes = this.settingsWrites.get(scope) ?? new Set<Promise<void>>();
+    writes.add(barrier); this.settingsWrites.set(scope, writes);
     try {
       const row = await this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, { value, updatedAtMs });
       if (scope !== this.settingsIdentity()) throw new Error("Account changed while saving settings");
       return row;
     } finally {
       if (scope === this.settingsIdentity()) this.invalidateSettings();
+      writes.delete(barrier);
+      if (!writes.size) this.settingsWrites.delete(scope);
+      release();
     }
   }
 

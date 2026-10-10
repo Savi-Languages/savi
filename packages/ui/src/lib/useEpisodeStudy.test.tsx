@@ -69,3 +69,12 @@ it('a failed explicit correction cannot be replayed by automatic timer ticks or 
  rerender({active:false,retry:0});rerender({active:true,retry:0});await act(async()=>{});expect(coverage).toHaveBeenCalledTimes(1);
  rerender({active:true,retry:1});await act(async()=>{});expect(coverage).toHaveBeenCalledTimes(2);
 });
+
+it('retains initial analysis across minimize and restore without restarting it',async()=>{
+ let finish!:(x:unknown)=>void;study.mockImplementation(()=>new Promise(r=>finish=r));coverage.mockImplementation(async a=>a);
+ const {rerender,result}=renderHook(({active})=>useEpisodeStudy(episode,sidecar,true,0,active),{initialProps:{active:true}});
+ rerender({active:false});rerender({active:true});expect(study).toHaveBeenCalledTimes(1);
+ rerender({active:false});await act(async()=>finish({annotated:{lang:'ja',lines:[{index:1,tokens:[{text:'retained'}]}]}}));
+ rerender({active:true});await act(async()=>{});
+ expect(study).toHaveBeenCalledTimes(1);expect(result.current.annotated.get(1)?.[0].text).toBe('retained');
+});

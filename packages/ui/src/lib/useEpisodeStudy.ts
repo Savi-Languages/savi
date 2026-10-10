@@ -10,7 +10,7 @@ import type {AnnotatedResponse, AnnotatedToken, Sidecar} from './types';
  * Minimized/hidden consumers do no work. No transcript survives account changes. */
 export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null, enabled: boolean, retry: number, active = true) {
   const revision = useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
-  const busy = useRef<object | null>(null);
+  const busy = useRef<{attempt: string} | null>(null);
   const [wake, setWake] = useState(0);
   const [visible, setVisible] = useState(() => !document.hidden);
   const transcript = useMemo(() => JSON.stringify(sidecar ? {
@@ -38,29 +38,35 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [enabled, active, visible, input, scope]);
+  // Visibility controls starting work, not the lifetime of an already paid-for
+  // result. Content, account, knowledge and explicit retry still fence it.
+  const lifetime = useRef({cancelled: false});
+  useEffect(() => {
+    const current = {cancelled: false}; lifetime.current = current;
+    return () => { current.cancelled = true; };
+  }, [cacheKey, revision, retry, enabled]);
   useEffect(() => {
     if (cache.current?.key !== cacheKey) cache.current = null;
     if (!enabled || !active || !visible || !input) return;
     const attempt = JSON.stringify([cacheKey, revision, retry]);
-    if (failed.current === attempt) return;
-    let cancelled = false;
+    if (failed.current === attempt || busy.current?.attempt === attempt) return;
+    const current = lifetime.current;
     const previous = cache.current;
     const explicit = !!previous && (previous.revision !== revision || previous.retry !== retry);
-    const work = {}; busy.current = work;
+    const work = {attempt}; busy.current = work;
     const task = previous
       ? refreshEpisodeCoverage(previous.annotated, input.episode, input.sidecar, explicit)
       : studyEpisode(input.episode, input.sidecar).then(r => r.annotated);
     task.then(annotated => {
-      if (cancelled) return;
+      if (current.cancelled) return;
       failed.current = null;
       cache.current = {key: cacheKey, annotated, revision, retry};
       setState({key: cacheKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
-      if (!cancelled) failed.current = attempt;
-      if (!cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
+      if (!current.cancelled) failed.current = attempt;
+      if (!current.cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
         studyError: 'Word tools could not refresh. You can still listen to the recording.'});
     }).finally(() => { if (busy.current === work) busy.current = null; });
-    return () => { cancelled = true; };
   }, [input, enabled, active, visible, cacheKey, revision, retry, wake]);
   return enabled && state.key === cacheKey ? state : {annotated: new Map<number, AnnotatedToken[]>(), studyError: null};
 }

@@ -1463,7 +1463,7 @@ export default function PlayerView({
             if (!response.ok) throw Error("Original episode audio is unavailable.");
             return response.blob();
           }}
-          onClose={() => { closeDefinition(); setStudyRevision(n => n + 1); }}
+          onClose={closeDefinition}
           onSaved={setStudyNotice}
           onMarkedKnown={(lemma) => setKnownLemmas(current => new Set(current).add(lemma))}
         />

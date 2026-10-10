@@ -134,7 +134,7 @@ it('a coverage read neither overwrites nor invalidates the offline study snapsho
   const token='header.'+btoa(JSON.stringify({sub:'coverage-reader'}))+'.sig';
   const headers={authorization:'Bearer '+token,'content-type':'application/json'};
   const study={method:'POST',headers,body:JSON.stringify({episodeId:'e',lang:'ja',lines:[]})};
-  transport.mockResolvedValueOnce(new Response(JSON.stringify({annotated:{lines:[]}}),{status:200}));
+  transport.mockResolvedValueOnce(new Response(JSON.stringify({annotated:{lines:[]}}),{status:200,headers:{'content-type':'application/json'}}));
   await f('https://savi.example/v2/study/episode',study);
   const before=[...data.entries()];
   transport.mockResolvedValueOnce(new Response(JSON.stringify({revision:'same'}),{status:200}));

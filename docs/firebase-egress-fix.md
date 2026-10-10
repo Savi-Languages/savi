@@ -21,8 +21,12 @@ cross-device labels on old servers require reopening/retrying until coverage dep
 This is a deliberate compatibility limit, not a claim that unmerged APIs are live.
 
 Release: backend in #85 after #86; client changes in #72 after its existing bases.
-The local 0.79.0 integration build preserves newer features for regular desktop and
+The local 0.79.1 integration build preserves newer features for regular desktop and
 Pixel delivery. Do not merge/deploy the whole integration branch. Production remains
 controlled by user merge and repository workflows. No migrations are added.
 
-Verification records will be added after final device checks and independent review.
+Desktop and physical Pixel tests use the regular 0.79.1 integration app, not a downgraded standalone PR build. Existing accounts, recordings and progress are preserved. The first installed test passed four minutes of desktop playback and native Android playback across backgrounding, without library-refresh resets. Final artifact and review evidence is recorded in the PR handoff.
+
+The reader branch includes the Reading-aware coverage implementation; keep its optional `status` field when reconciling #85 into #72. A regression confirms status changes update the revision and grammar remains neutral. No ongoing Anki sync is added by this change; the existing Reading knowledge bridge remains as before.
+
+Known boundaries: Reading's separate page-level analysis is unchanged. Terms in coverage requests contain lexical surfaces, so request payloads still cost bandwidth; unchanged response bodies are under 100 bytes. Old servers lack cross-device coverage until the backend release. A failed explicit refresh remains retryable from Player settings without an automatic full-download retry storm. Actual billing reduction needs measurement after merge and deployment.

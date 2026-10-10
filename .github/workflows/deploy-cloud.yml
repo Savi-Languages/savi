@@ -57,9 +57,9 @@ env:
   REGION: asia-northeast2
   SERVICE: savi-cloud
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
-  # 2 replicas x 2 connections; reserve for revision overlap and operations.
+  # 2 replicas x 3 connections; reserve for revision overlap and operations.
   # This is a soft scaling bound, not a global DB connection semaphore.
-  DB_POOL_MAX: 2
+  DB_POOL_MAX: 3
   CLOUD_MAX_INSTANCES: 2
 
 jobs:
@@ -122,6 +122,8 @@ jobs:
       - name: Set up gcloud
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
         uses: google-github-actions/setup-gcloud@v2
+        with:
+          version: ">= 552.0.0"
 
       - name: Deploy production
         if: env.IS_PROD == 'true'
