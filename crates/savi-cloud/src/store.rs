@@ -131,6 +131,20 @@ pub struct PersistedProjection {
     pub max_occurred_at_ms: i64,
 }
 
+/// A concurrent or older publisher may safely lose without a storage failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotSave {
+    Saved,
+    Superseded,
+}
+
+fn snapshot_can_replace(p: &PersistedProjection, version: i32, old_version: i32, count: i64, seq: i64, max_at: i64) -> bool {
+    // A new projection version can change the meaning of its metadata.
+    version > old_version || (version == old_version
+        && p.folded_rows >= count && p.folded_through_seq >= seq
+        && p.max_occurred_at_ms >= max_at)
+}
+
 /// The tail of a user+language's event log, for the SV-26 delta fold.
 pub struct StreamDelta {
     /// Only the events above the caller's watermark.
@@ -760,7 +774,7 @@ pub trait Store: Send + Sync {
         lang: &str,
         projection: &PersistedProjection,
         projection_version: i32,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<SnapshotSave>;
 
     /// Engagement sessions for the stats read, **pre-aggregated to
     /// `(bucket, kind, source)`** — one synthetic session per group, carrying
@@ -1677,8 +1691,14 @@ impl Store for InMemoryStore {
         lang: &str,
         projection: &PersistedProjection,
         projection_version: i32,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<SnapshotSave> {
         let mut inner = self.inner.lock().unwrap();
+        if let Some(old) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) {
+            if !snapshot_can_replace(projection, projection_version, old.version,
+                old.folded_rows, old.folded_through_seq, old.max_occurred_at_ms) {
+                return Ok(SnapshotSave::Superseded);
+            }
+        }
         inner.lemma_state.insert(
             (user_id.to_string(), lang.to_string()),
             SavedProjection {
@@ -1689,7 +1709,7 @@ impl Store for InMemoryStore {
                 version: projection_version,
             },
         );
-        Ok(())
+        Ok(SnapshotSave::Saved)
     }
 
     async fn streams(
@@ -2629,11 +2649,14 @@ mod pg {
         ///   `(EMAXCONNSESSION) max clients reached in session mode`
         ///
         /// which surfaces as unrelated 500s on whichever request loses the
-        /// race. Five leaves room for a dev server, a test run, and a psql
-        /// session at the same time. Background persists queue behind it rather
-        /// than opening more.
+        /// race. Budget ALL replicas and rollout/preview headroom together.
+        /// Two connections per instance is the conservative default; explicit
+        /// overrides must be validated against the deployment budget.
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-            Self::connect_with_pool_size(database_url, 5).await
+            let max = std::env::var("SAVI_DB_MAX_CONNECTIONS").unwrap_or_else(|_| "2".into())
+                .parse::<u32>().map_err(|_| anyhow::anyhow!("SAVI_DB_MAX_CONNECTIONS must be an integer from 1 to 5"))?;
+            anyhow::ensure!((1..=5).contains(&max), "SAVI_DB_MAX_CONNECTIONS must be from 1 to 5");
+            Self::connect_with_pool_size(database_url, max).await
         }
 
         async fn connect_with_pool_size(
@@ -2647,17 +2670,13 @@ mod pg {
             // existing server-side — which is what makes the per-operation
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
-            let opts = PgConnectOptions::from_str(database_url)?
-                .statement_cache_capacity(0);
-            // The pooler counts a connection sitting idle in our pool exactly
-            // like a busy one, and sqlx keeps idle ones for ten minutes. A
-            // burst — a full fold takes four at once — left every instance
-            // holding its five long after it went quiet, so a few instances
-            // and a dev server reached fifteen with almost nothing running.
-            // Thirty seconds outlasts a burst and then hands them back.
+            let role = std::env::var("SAVI_DB_APPLICATION_NAME").unwrap_or_else(|_| "savi-cloud".into());
+            let name: String = role.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(60).collect();
+            let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0).application_name(&name);
+            crate::savi_info!("db_pool max_connections={} acquire_timeout_ms=10000 application={}", max_connections, name);
             let pool = PgPoolOptions::new()
                 .max_connections(max_connections)
-                .idle_timeout(std::time::Duration::from_secs(30))
+                .acquire_timeout(std::time::Duration::from_secs(10))
                 .connect_with(opts)
                 .await?;
             Ok(Self { pool })
@@ -2852,6 +2871,14 @@ mod pg {
                 })
                 .collect())
         }
+    }
+
+    /// PostgreSQL DataRow frame estimate, excluding other protocol messages,
+    /// TLS and pooler overhead. This is NOT a Supabase billed-byte counter.
+    fn data_row_bytes(rows: &[sqlx::postgres::PgRow]) -> usize {
+        rows.iter().map(|row| 7 + row.len() * 4 + (0..row.len())
+            .map(|i| row.try_get_raw(i).ok().and_then(|v| v.as_bytes().ok().map(|b| b.len())).unwrap_or(0))
+            .sum::<usize>()).sum()
     }
 
     fn row_to_encounter(row: &PgRow) -> TokenEncounter {
@@ -3961,27 +3988,13 @@ mod pg {
             lang: &str,
             after_seq: i64,
         ) -> anyhow::Result<StreamDelta> {
-            // CONCURRENT, not sequential, and with no `deallocate_all` first.
-            //
-            // `EXPLAIN (ANALYZE, BUFFERS)` on the founder's real deck
-            // (`tests/query_plans.rs`) settles what this costs: every one of
-            // these four uses an index, and the server executes them in
-            // 0.0-11.7 ms. The round trips measured 402ms, 402ms, 793ms and
-            // 1000ms. There is no query to optimise — it is ALL wire, and five
-            // sequential trips is simply five times one.
-            //
-            // They are independent, so they go together: four connections for
-            // the length of one round trip. `.persistent(false)` uses the
-            // unnamed prepared statement, which cannot collide across the
-            // pooler's multiplexed backends — so each is self-contained and
-            // needs no shared slate-clearing trip, which is what made
-            // sequencing them necessary before.
-            //
-            // Four of the pool's five connections, briefly. Safe because
-            // `projections()` single-flights per `(user, lang)`, so a deck is
-            // never folded twice at once — but it IS the reason this stays
-            // four queries rather than growing.
-            let (enc_rows, act_rows, rev_rows, total_rows) = tokio::try_join!(
+            let started = std::time::Instant::now();
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .execute(&mut *tx).await?;
+            // One MVCC snapshot: concurrent ingest cannot make the count and
+            // the event streams describe different committed states.
+            let enc_rows =
                 sqlx::query(
                     "SELECT id, lang, surface, reading, pos, source, \
                      encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
@@ -3993,7 +4006,8 @@ mod pg {
                 .bind(lang)
                 .bind(after_seq)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let act_rows =
                 sqlx::query(
                     "SELECT id, kind, lang, lemma, pos, source, interval_days, \
                      occurred_at_ms, created_at_ms, seq
@@ -4004,7 +4018,8 @@ mod pg {
                 .bind(lang)
                 .bind(after_seq)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let rev_rows =
                 sqlx::query(
                     "SELECT id, lang, lemma, sense_key, gloss, direction, \
                      rating, selection, occurred_at_ms, created_at_ms, seq
@@ -4015,7 +4030,8 @@ mod pg {
                 .bind(lang)
                 .bind(after_seq)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let total_rows =
                 // One aggregate over all three tables, so a skipped row is
                 // caught however it was skipped. Each predicate rides the
                 // existing (user_id, lang, occurred_at_ms) index.
@@ -4030,8 +4046,10 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_one(&self.pool),
-            )?;
+                .fetch_one(&mut *tx).await?;
+            tx.commit().await?;
+            crate::savi_info!("db_read family=event_streams rows={} data_row_bytes_estimate={} full={} elapsed_ms={}",
+                enc_rows.len() + act_rows.len() + rev_rows.len(), data_row_bytes(&enc_rows) + data_row_bytes(&act_rows) + data_row_bytes(&rev_rows), after_seq == i64::MIN, started.elapsed().as_millis());
 
             let max_seq = enc_rows
                 .iter()
@@ -4260,7 +4278,10 @@ mod pg {
             lang: &str,
             projection_version: i32,
         ) -> anyhow::Result<Option<PersistedProjection>> {
-            self.deallocate_all().await?;
+            let started = std::time::Instant::now();
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .execute(&mut *tx).await?;
             // The cursor gates the read: no cursor means nothing was ever
             // folded, and a version mismatch means a fold INPUT changed
             // meaning, so the stored rows are stale by definition.
@@ -4272,33 +4293,15 @@ mod pg {
             .bind(user_id)
             .bind(lang)
             .bind(projection_version)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await?;
             let Some(cursor) = cursor else {
                 return Ok(None);
             };
 
-            // One query per table, issued TOGETHER, then stitched by lemma.
-            //
-            // They were sequential, which cost five round trips end to end AND
-            // held the transfer to one TCP stream: on a high-latency path a
-            // single stream is window-limited, which is how a 3,225-lemma
-            // restore measured 13s on a good link and 131s on a bad one. Five
-            // concurrent streams pay one round trip between them and give the
-            // link five windows to fill.
-            //
-            // They are independent — every one is keyed `(user_id, lang)` and
-            // none reads another's output; the stitching below is what joins
-            // them, in memory. `.persistent(false)` keeps each self-contained
-            // across the pooler's multiplexed backends.
-            let (
-                state_rows,
-                sense_rows,
-                form_rows,
-                exposures,
-                review_rows,
-                lapse_rows,
-            ) = tokio::try_join!(
+            // Cursor and every component must come from the same snapshot.
+            // Release the transaction before stitching/CPU work below.
+            let state_rows =
                 sqlx::query(
                     "SELECT lemma, surface_upper, surface_total, exposures,
                             first_seen_ms, last_seen_ms, latest_known_at, \
@@ -4309,7 +4312,8 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let sense_rows =
                 sqlx::query(
                     "SELECT lemma, direction, sense_key, stability, difficulty,
                             anchor_ms, reviews, exposure, label
@@ -4318,7 +4322,8 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let form_rows =
                 sqlx::query(
                     "SELECT lemma, surface, source, at_ms FROM lemma_form
                      WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position \
@@ -4327,7 +4332,8 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let exposure_rows =
                 sqlx::query(
                     "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = \
                          $1 AND lang = $2",
@@ -4335,7 +4341,8 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_all(&self.pool),
+                .fetch_all(&mut *tx).await?;
+            let review_rows =
                 sqlx::query(
                     "SELECT lemma, day FROM lemma_review_day WHERE user_id = \
                      $1 \
@@ -4352,8 +4359,11 @@ mod pg {
                 .bind(user_id)
                 .bind(lang)
                 .persistent(false)
-                .fetch_all(&self.pool),
-            )?;
+                .fetch_all(&mut *tx).await?;
+            tx.commit().await?;
+            crate::savi_info!("db_read family=projection_snapshot rows={} data_row_bytes_estimate={} elapsed_ms={}",
+                state_rows.len() + sense_rows.len() + form_rows.len() + exposure_rows.len() + review_rows.len(),
+                data_row_bytes(&state_rows) + data_row_bytes(&sense_rows) + data_row_bytes(&form_rows) + data_row_bytes(&exposure_rows) + data_row_bytes(&review_rows), started.elapsed().as_millis());
 
             let mut rows: std::collections::BTreeMap<
                 String,
@@ -4492,9 +4502,28 @@ mod pg {
             lang: &str,
             projection: &PersistedProjection,
             projection_version: i32,
-        ) -> anyhow::Result<()> {
-            self.deallocate_all().await?;
+        ) -> anyhow::Result<SnapshotSave> {
             let mut tx = self.pool.begin().await?;
+            sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
+            // A process-local build lock cannot serialize writers in other
+            // replicas, or a detached persist from a previous build.
+            let key = serde_json::to_string(&(user_id, lang))?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 736284))")
+                .bind(key).execute(&mut *tx).await?;
+            let previous = sqlx::query("SELECT folded_through_seq, folded_rows, max_occurred_at_ms, projection_version FROM lemma_state_cursor WHERE user_id=$1 AND lang=$2")
+                .bind(user_id).bind(lang).fetch_optional(&mut *tx).await?;
+            if let Some(previous) = previous {
+                // seq is NOT commit order. A late lower-seq commit can increase
+                // count while max(seq) stays fixed. Incomparable cursors cannot
+                // safely replace one another; leave the cache and rebuild later.
+                if !snapshot_can_replace(projection, projection_version,
+                    previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
+                    previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
+                    tx.rollback().await?;
+                    return Ok(SnapshotSave::Superseded);
+                }
+            }
+
 
             // Replace wholesale, in ONE transaction: the rows are a snapshot of
             // a single fold, and a partial write would leave one fold's lemma
@@ -4729,7 +4758,7 @@ mod pg {
             .await?;
 
             tx.commit().await?;
-            Ok(())
+            Ok(SnapshotSave::Saved)
         }
 
         async fn settings(

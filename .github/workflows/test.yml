@@ -85,6 +85,19 @@ jobs:
     name: rust (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres-egress:
+        image: postgres:17
+        env:
+          POSTGRES_USER: savi_egress
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55441:5432
+        options: >-
+          --health-cmd "pg_isready -U savi_egress -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
 
@@ -139,6 +152,11 @@ jobs:
       # schema changes land. The tests needing a live database skip themselves.
       - name: savi-cloud
         run: cargo test -p savi-cloud --features postgres
+
+      - name: PostgreSQL egress consistency regressions (isolated service)
+        env:
+          SAVI_EGRESS_TEST_DATABASE_URL: postgres://savi_egress@127.0.0.1:55441/postgres
+        run: cargo test -p savi-cloud --features postgres --test egress_consistency -- --ignored --test-threads=1 --skip bounded_pool_workload
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
