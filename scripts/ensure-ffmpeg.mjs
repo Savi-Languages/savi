@@ -21,6 +21,7 @@
 // silent multi-minute pause that reads like a hang.
 
 import { ensureSidecars, hostTarget } from "./fetch-ffmpeg.mjs";
+import { isMain } from "./is-main.mjs";
 
 /**
  * @returns {Promise<{ok: true} | {ok: false, message: string}>}
@@ -69,7 +70,7 @@ export async function ensureBundledFfmpeg({
   return { ok: true };
 }
 
-if (import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (isMain(import.meta.url)) {
   const result = await ensureBundledFfmpeg();
   if (!result.ok) {
     console.error(result.message);

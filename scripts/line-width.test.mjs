@@ -77,11 +77,18 @@ test("THE REPO: nothing is over 80 columns", () => {
   // the prompts, so there is nothing left to excuse. `concat!` in Rust and a
   // template-literal line continuation in TS both wrap a string without
   // changing it, which is what removed the last reason to keep a baseline.
-  const run = () =>
-    execFileSync("node", [join(ROOT, "scripts/line-width.mjs")], {
-      cwd: ROOT,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  assert.doesNotThrow(run);
+  //
+  // Asserting the SUCCESS LINE, not merely that nothing threw.
+  // `doesNotThrow` also passes when the script does nothing at all, and
+  // that is not hypothetical: on Windows the old main guard compared
+  // `import.meta.url` against a hand-built `file://` + argv[1], which is
+  // never equal when the path has backslashes. main() never ran, the CLI
+  // printed nothing and exited 0, and this test went green while checking
+  // no files whatsoever (0.77.48; see scripts/is-main.mjs).
+  const out = execFileSync("node", [join(ROOT, "scripts/line-width.mjs")], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  assert.match(out, /line width ok: nothing over 80 columns/);
 });

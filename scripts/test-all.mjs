@@ -48,8 +48,29 @@
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Windows needs a shell to start `pnpm`, because what is on PATH there is
+ * `pnpm.cmd` and `spawn` cannot execute a batch file directly — without
+ * this every step fails ENOENT.
+ *
+ * A shell means cmd.exe parses the command line, so an argument carrying
+ * `& | < > ^` would be read as syntax rather than text. cmd does NOT expand
+ * globs, so prettier's own pattern reaches prettier untouched — the only
+ * argument here that looks like it might not. A test asserts no step's
+ * arguments contain a metacharacter, so adding one fails loudly rather
+ * than on someone else's machine.
+ *
+ * (Written without a star-slash in the glob, because putting one in this
+ * comment is how the first draft ended the comment early.)
+ */
+export const WINDOWS = process.platform === "win32";
+
+/** Characters cmd.exe would treat as syntax. */
+export const SHELL_METACHARACTERS = /[&|<>^]/;
 
 /**
  * How to read a pass/fail count out of a step's output.
@@ -185,7 +206,7 @@ function run(step) {
   return new Promise((resolve) => {
     const started = Date.now();
     const [cmd, ...args] = step.cmd;
-    const child = spawn(cmd, args, { cwd: ROOT });
+    const child = spawn(cmd, args, { cwd: ROOT, shell: WINDOWS });
     let out = "";
     const tee = (chunk) => {
       const text = chunk.toString();
@@ -276,6 +297,6 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   process.exit(await main(process.argv.slice(2)));
 }

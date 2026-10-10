@@ -1,6 +1,6 @@
 {
   "name": "savi",
-  "version": "0.77.47",
+  "version": "0.77.48",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
@@ -27,14 +27,6 @@
     "pr-review": "node scripts/pr-review.mjs setup",
     "pr-review:setup": "node scripts/pr-review.mjs setup",
     "pr-review:clean": "node scripts/pr-review.mjs clean"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ],
-    "ignoredBuiltDependencies": [
-      "core-js"
-    ]
   },
   "devDependencies": {
     "prettier": "^3.9.9"

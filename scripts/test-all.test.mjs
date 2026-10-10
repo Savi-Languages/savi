@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { COUNTERS, stepsFor } from "./test-all.mjs";
+import { COUNTERS, SHELL_METACHARACTERS, stepsFor } from "./test-all.mjs";
 
 test("vitest: sums the packages, green", () => {
   const out = [
@@ -111,5 +111,20 @@ test("a missing browser fails, and says how to get past it", () => {
 test("every step names a command", () => {
   for (const s of stepsFor({ mobile: true })) {
     assert.ok(Array.isArray(s.cmd) && s.cmd.length > 0, s.name);
+  }
+});
+
+test("no step's arguments would be parsed by cmd.exe", () => {
+  // Windows starts these through a shell, because `pnpm` is `pnpm.cmd`
+  // there and spawn cannot run a batch file directly. That makes `& | < > ^`
+  // syntax rather than text. Globs are fine — cmd does not expand them, so
+  // prettier receives its own pattern.
+  for (const step of stepsFor({ mobile: true })) {
+    for (const arg of step.cmd) {
+      assert.ok(
+        !SHELL_METACHARACTERS.test(arg),
+        `${step.name}: ${arg} would be parsed by cmd.exe`,
+      );
+    }
   }
 });

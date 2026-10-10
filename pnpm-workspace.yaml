@@ -1,5 +1,13 @@
 packages:
   - "apps/*"
   - "packages/*"
+# `allowBuilds` (pnpm 10.26+) is the single source of truth for which
+# packages may run install scripts. It replaced `onlyBuiltDependencies`
+# and `ignoredBuiltDependencies`, and the `pnpm` field in package.json
+# that used to hold them is no longer read at all — pnpm warns about it
+# and ignores it, which is a fail-open shape for a build-script
+# allowlist, so the field is gone rather than left to rot.
 allowBuilds:
   esbuild: true
+  # Blocked deliberately: core-js's postinstall is an ad banner.
+  core-js: false
