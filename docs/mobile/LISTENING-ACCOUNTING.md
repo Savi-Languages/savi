@@ -58,8 +58,10 @@ The native event/state distinctions follow the Android
   for cold notification playback. JS suppresses its own word events only after
   per-player native ownership confirmation. Copy-before-ack keeps IDs through
   IndexedDB and the 0.77.10 receipt endpoint. No new cloud contract is added.
-  Receipt support is not deployed, and normal-package/physical verification is
-  still required before release. See `../database/native_heard_journal.md` and
+  The staged QA producer passed physical Pixel 8 checks on 2026-10-09, including
+  locked sleep, background auto-next, and separate-process recovery. Receipt
+  deployment and normal-package verification remain release gates. See
+  `../database/native_heard_journal.md` and
   `../cloud-api/post-events-heard.md`. Unfinished cue coverage can be lost on
   process death; the journal never guesses exposure from a saved position.
 - Native time blocks currently omit speaking-time/token-count fields; measured

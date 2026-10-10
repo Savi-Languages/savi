@@ -444,3 +444,60 @@ was verified still draft without a backend-preview label. No merge, shared
 database migration, deployment, or traffic change occurred. Physical acceptance,
 normal-source reconciliation, receipt deployment, iOS/WPM and human review
 remain unfinished release work.
+
+### Physical Pixel acceptance (0.77.11, 2026-10-09)
+
+Tested the staged native background-word feature on the user's connected,
+unlocked Pixel 8, Android 17 / API 37, build `CP3A.260905.009`. Installed only
+`com.savilanguages.mobile.qa` and its instrumentation package. The regular
+`com.savilanguages.mobile` app remained **0.79.0 / 79000**, with its data intact.
+The QA app was updated from 0.77.9 to **0.77.11 / 77011**, using the exact
+previously emulator-tested APK from source commit
+`f009178a231d7f12473982fe1dca317310cd6907`:
+
+- App SHA-256: `80b7dee29731b09d3f511095e757b707b988124a5c5e767519c78c169a3ace15`.
+- Instrumentation SHA-256: `86d07275ee92de5fa9ec8c4dfda4bf58ef353af55c760b3fa0ec2cecba3caa3d`.
+
+Fresh device results (real native Media3 playback, synthetic/local fixtures):
+
+- **17 unlocked native scenarios passed** in 52.463 s, with no skipped tests.
+  Coverage includes background auto-next and correct episode attribution,
+  listening-time persistence, sleep across an episode transition, journal
+  reopen and account isolation, silent restoration, subtitle pause/resume
+  without rewinding, and definition-preview completion without auto-next.
+- **Heard-event process restart passed** in separate seed (4.671 s) and
+  restore (4.409 s) invocations, with an explicit QA-package force-stop between
+  them. Previously sealed events remained byte-identical, and resumed native
+  playback generated new events using disk-cached cues without resending them.
+- **Playback-position process restart passed** in separate seed (2.587 s)
+  and restore (2.533 s) invocations, again force-stopping only QA between them.
+  The restored paused media session matched the durable checkpoint and resumed.
+- **Locked-screen sleep/word accounting passed** in 9.453 s, with a real
+  7.5-second deadline. Independent Android state captured during playback
+  showed `mWakefulness=Dozing`, keyguard `showing=true`, `inputRestricted=true`,
+  and the QA media session PLAYING at 2,837 ms. The deadline paused playback;
+  exactly three expected cue events survived disk reopen, and wrong-account
+  access/acknowledgement could not consume them.
+- Manual bundled-player smoke check showed the rendered shared player,
+  unobstructed bottom playback controls above the gesture bar, 0:06 / 0:30,
+  and Pause. Android independently reported QA PLAYING at 6,271 ms. A Telegram
+  bubble overlaid the left subtitle area; it was left alone. Screenshot and
+  raw test logs are local evidence under
+  `/tmp/savi-pixel-heard-20261009.PwZCFV/` (`player.png`, `native-unlocked.log`,
+  `heard-{seed,restore}.log`, `position-{seed,restore}.log`, `locked-sleep.log`,
+  `locked-state.log`, `final-state.log`).
+
+In total, **18 native scenarios plus both two-phase process-restart checks
+passed** (22 successful test executions; zero failures or assumption skips).
+No new product fix was needed. The QA app was stopped after testing; regular
+Savi remained paused and was neither replaced nor cleared. The lock-screen
+test leaves the phone locked. These short fixture tests do not establish
+overnight/Doze endurance or production receipt ingestion.
+
+This closes physical acceptance for the staged QA producer, not regular-app
+delivery. PR #72 was freshly verified open/draft at the tested source revision,
+with no backend-preview label. The QA-only gate remains unchanged. Regular
+source reconciliation, reviewed normal-package enablement, receipt deployment
+through a user-merged PR and the repository workflow, iOS/WPM, and human review
+remain separate release work. No production writes, migration, merge,
+deployment, or traffic change was performed.
