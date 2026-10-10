@@ -14,7 +14,7 @@ Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-
 
 ## PostgreSQL
 
-Events and their count share one short read-only REPEATABLE READ transaction. The snapshot cursor and its five component tables likewise share one transaction. Transactions end before folding or assembly. This prevents concurrent ingestion/publication from producing an inconsistent restore and unnecessary full replay. It uses one connection per read rather than four or five; sequential round trips can increase restore latency on distant links.
+Events and their count share one short read-only REPEATABLE READ transaction. The snapshot cursor and its five component tables likewise share one transaction. Transactions end before folding or assembly. These transaction queries explicitly use unnamed statements: disabling SQLx's statement cache alone still emits names that can collide on a reused pooler backend. This prevents concurrent ingestion/publication from producing an inconsistent restore and unnecessary full replay. It uses one connection per read rather than four or five; sequential round trips can increase restore latency on distant links.
 
 Snapshot saves retain their atomic transaction and acquire an advisory transaction lock keyed by user/language, with a five-second lock timeout. Within a projection version, saved row count, sequence watermark and maximum event time cannot move backward. Older or incomparable snapshots return Superseded. A higher projection version may replace the previous version; an old version cannot overwrite it during rollout overlap.
 
@@ -47,6 +47,8 @@ October 9 results:
 - Physical Pixel 8: normal integration APK updated successfully; Settings, library and Review navigation exercised without rating learner items. APK SHA256: 6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48.
 - The installed desktop rendered GATE24 episode 3 with Japanese text, readings and word-status colors. Subsequent same-episode analysis calls were approximately 60 seconds apart in Cloud Run logs; those are app response observations, not Supabase byte measurements.
 - Seven observed production settings requests during the first 90 seconds of the desktop/phone smoke window returned 200. This is a smoke observation, not a controlled before/after billing benchmark.
+- Reused-backend regression: seeded 4,096 existing SQLx statement names on the loopback connection. The unpatched cursor lookup fails with `prepared statement "sqlx_s_4" already exists`; unnamed transaction queries pass without clearing or adding named statements.
+- Final combined source: 132 API/PostgreSQL/settings/study/Reading/Review integration tests, four egress consistency/workload cases, one PostgreSQL Reading race test, 34 study-library tests and PostgreSQL all-target compilation pass.
 - Independent Claude CLI review was unavailable because its OAuth session expired; the desktop Opus 5.5 review is tracked in the PR handoff.
 
 Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordings and credentials were preserved. Only local app bundles were replaced; the old desktop bundle is backed up. No production backend deployment or database migration has occurred.
