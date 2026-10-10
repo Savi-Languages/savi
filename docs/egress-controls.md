@@ -1,0 +1,56 @@
+# Request and database egress controls (SV-61)
+
+## Scope
+
+This standalone change targets current main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. No schema migration, public endpoint change, or projection-version change.
+
+The episode-analysis invalidation/refresh changes on `codex/review-local-app` depend on unreleased Review code. They are deliberately excluded from this main-based PR; they remain available and tested in the local integration build. This PR does not claim the full Review implementation is released.
+
+## Settings
+
+Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Account token, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Session-object replacement alone no longer repeats startup preference loads.
+
+Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-After may extend them. Unauthorized requests have a bounded 30-second cooldown and recover immediately when credentials change. Errors are never converted into default consent/settings. `getSettingsDiagnostics()` exposes counts and bounded static caller names, never settings values or credentials.
+
+## PostgreSQL
+
+Events and their count share one short read-only REPEATABLE READ transaction. The snapshot cursor and its five component tables likewise share one transaction. Transactions end before folding or assembly. This prevents concurrent ingestion/publication from producing an inconsistent restore and unnecessary full replay. It uses one connection per read rather than four or five; sequential round trips can increase restore latency on distant links.
+
+Snapshot saves retain their atomic transaction and acquire an advisory transaction lock keyed by user/language, with a five-second lock timeout. Within a projection version, saved row count, sequence watermark and maximum event time cannot move backward. Older or incomparable snapshots return Superseded. A higher projection version may replace the previous version; an old version cannot overwrite it during rollout overlap.
+
+A rollback across projection versions needs a deliberate cache reset after the rollback, or restoring the newer version; never silently disable the publication guard. Raw events remain authoritative. This PR does not change the projection version.
+
+`db_read` logs include query family, row count, elapsed milliseconds and `data_row_bytes_estimate` (DataRow framing plus raw field bytes). They exclude TLS, other protocol messages and pooler overhead, so they are NOT billed Supabase bytes. Full-fold logs distinguish no_valid_snapshot, restore_failed, event_count_mismatch and out_of_order_event. No learner text or account identifiers are logged by these additions.
+
+## Connection and deployment limits
+
+SAVI_DB_MAX_CONNECTIONS defaults to 2, accepts 1–5 and bounds acquisition at ten seconds. SAVI_DB_APPLICATION_NAME labels connections using a restricted character set. The main-only deployment workflow sets two connections per instance and service/revision maxima of two; preview revisions get one connection and a maximum of one instance, with zero live traffic. Existing scale-to-zero behavior is preserved. Manual dispatch on a feature branch cannot deploy production.
+
+Cloud Run maxima are soft bounds and old revisions may have larger pools. The October 9 live service had service/revision maxima of 20 and no explicit pool override (old default: five connections per instance). The new nominal production budget is four connections across two instances; account for old-revision overlap and tagged previews during rollout. These limits are not a distributed global semaphore. Backend previews share production data; all mutation and load tests for this PR use loopback PostgreSQL.
+
+## Verification
+
+Commands:
+
+```sh
+NODE_OPTIONS=--no-experimental-webstorage pnpm --filter @savi/ui test --maxWorkers=1
+pnpm --filter @savi/ui typecheck
+SAVI_EGRESS_TEST_DATABASE_URL=postgres://savi_egress@127.0.0.1:55441/postgres cargo test -p savi-cloud --features postgres --test egress_consistency -- --ignored --test-threads=1
+```
+
+October 9 results:
+- Six settings regression tests fail against main's old ApiClient and pass with this patch.
+- Shared UI: 722 tests pass. One pre-existing WatchingReview timing failure occurred on the first run; the isolated test file (18 tests) and complete rerun pass without code changes to Review.
+- Four isolated PostgreSQL tests pass: concurrent ingest/count consistency, concurrent snapshot publish/read consistency, stale-save protection/late commits, and a bounded eight-client workload.
+- Existing backend checks: 82 API, 11 real-PostgreSQL, and 7 settings tests pass (100 total). Shared UI, web and desktop TypeScript checks pass; production web/service-worker build and version consistency pass.
+- Installed desktop integration build: 0.79.0, source 0918e2ae09cd, preserving the newer existing app feature line. Its settings/cache implementation predates this transplant but contains the same behavior plus Review-dependent changes. It is not the standalone PR binary.
+- Physical Pixel 8: normal integration APK updated successfully; Settings, library and Review navigation exercised without rating learner items. APK SHA256: 6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48.
+- The installed desktop rendered GATE24 episode 3 with Japanese text, readings and word-status colors. Subsequent same-episode analysis calls were approximately 60 seconds apart in Cloud Run logs; those are app response observations, not Supabase byte measurements.
+- Seven observed production settings requests during the first 90 seconds of the desktop/phone smoke window returned 200. This is a smoke observation, not a controlled before/after billing benchmark.
+- Independent Claude review was attempted but unavailable: expired OAuth session. Manual diff review and executable checks remain required.
+
+Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordings and credentials were preserved. Only local app bundles were replaced; the old desktop bundle is backed up. No production backend deployment or database migration has occurred.
+
+## Release follow-up
+
+After user merge and the repository deployment workflow: verify active revision, capture normal-use query-family row/byte estimates and rebuild reasons, compare with interval pooler metrics, and assess restore latency and pool waits. Exact historical per-query attribution remains a separate investigation. Passing tests does not prove a billing reduction or eliminate every legitimate full-history rebuild.

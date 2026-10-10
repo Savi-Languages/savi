@@ -88,7 +88,7 @@ function normalize(value: unknown): CondensedPlaybackSettings {
  *  code path as offline / opted-out. */
 export async function loadCondensedPlayback(api: ApiClient): Promise<void> {
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("condensedPlayback");
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
   } catch {

@@ -87,7 +87,7 @@ function parse(value: unknown): CaptureConsent | null {
  */
 export async function loadCaptureConsent(api: ApiClient): Promise<void> {
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("captureConsent");
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
   } catch {

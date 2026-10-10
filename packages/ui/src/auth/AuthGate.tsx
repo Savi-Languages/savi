@@ -48,7 +48,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Whether this account has been told what Savi listens to (SV-37).
       void loadCaptureConsent(api);
     }
-  }, [session]);
+  }, [session?.access_token, session?.user.id]);
 
   if (!ready) {
     return (

@@ -56,6 +56,8 @@ env:
   REGION: asia-northeast2
   SERVICE: savi-cloud
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+  DB_POOL_MAX: 2
+  CLOUD_MAX_INSTANCES: 2
 
 jobs:
   # Compile-only, and deliberately not a dependency of `deploy`: a broken build
@@ -92,7 +94,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
-      IS_PROD: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      IS_PROD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
       # `draft == false` (SV-51): a draft PR does not get a backend preview
       # even if already labeled — building one is the same 1× compute either
       # way, but the point of a draft is "not ready for anyone to look at yet."
@@ -129,7 +131,8 @@ jobs:
           # (two users) — the trade is an occasional cold start after idle,
           # not a latency budget worth paying an always-warm instance for.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=0 \
+            --min-instances=0 --max="$CLOUD_MAX_INSTANCES" --max-instances="$CLOUD_MAX_INSTANCES" \
+            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX,SAVI_DB_APPLICATION_NAME=savi-production" \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
@@ -145,7 +148,8 @@ jobs:
           # production deploy step above for why this is pinned rather than
           # inherited.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
+            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --max-instances=1 \
+            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=1,SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM" \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is stable).

@@ -61,7 +61,7 @@ function normalize(value: unknown): AudioSyncSettings {
  *  default in place — same code path as offline / opted-out. */
 export async function loadAudioSync(api: ApiClient): Promise<void> {
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("audioSyncSettings");
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
     loadFailed = false;
