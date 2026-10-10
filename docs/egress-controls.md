@@ -2,9 +2,9 @@
 
 ## Scope
 
-This standalone change targets current main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. No schema migration, public endpoint change, or projection-version change.
+This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. No schema migration, public endpoint change, or projection-version change.
 
-The episode-analysis invalidation/refresh changes on `codex/review-local-app` depend on unreleased Review code. They are deliberately excluded from this main-based PR; they remain available and tested in the local integration build. This PR does not claim the full Review implementation is released.
+The episode-analysis invalidation/refresh changes on `codex/review-local-app` depend on unreleased Review code. They are deliberately excluded from this egress PR; they remain available and tested in the local integration build. This PR does not claim the full Review implementation is released.
 
 ## Settings
 
@@ -47,7 +47,7 @@ October 9 results:
 - Physical Pixel 8: normal integration APK updated successfully; Settings, library and Review navigation exercised without rating learner items. APK SHA256: 6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48.
 - The installed desktop rendered GATE24 episode 3 with Japanese text, readings and word-status colors. Subsequent same-episode analysis calls were approximately 60 seconds apart in Cloud Run logs; those are app response observations, not Supabase byte measurements.
 - Seven observed production settings requests during the first 90 seconds of the desktop/phone smoke window returned 200. This is a smoke observation, not a controlled before/after billing benchmark.
-- Independent Claude review was attempted but unavailable: expired OAuth session. Manual diff review and executable checks remain required.
+- Independent Claude CLI review was unavailable because its OAuth session expired; the desktop Opus 5.5 review is tracked in the PR handoff.
 
 Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordings and credentials were preserved. Only local app bundles were replaced; the old desktop bundle is backed up. No production backend deployment or database migration has occurred.
 
