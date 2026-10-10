@@ -111,11 +111,14 @@ function AppContent({
       );
   // Keep the player identity stable while taking current metadata from the
   // library. This updates stale saved durations without remounting playback.
+  const candidateEpisode = refreshedEpisode ?? ownerSnapshot?.episode;
+  const episodeContent = JSON.stringify(candidateEpisode);
+  const stableEpisode = useMemo(() => candidateEpisode, [episodeContent]);
   const owner = ownerSnapshot === null
     ? null
     : refreshedEpisode === undefined
       ? ownerSnapshot
-      : { ...ownerSnapshot, episode: refreshedEpisode };
+      : { ...ownerSnapshot, episode: stableEpisode! };
   useEffect(() => {
     if (!routeOwner) return;
     setNowPlaying(accountId, routeOwner.episode, {

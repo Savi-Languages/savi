@@ -50,6 +50,7 @@ import type {
   SidecarLine,
 } from "../lib/types";
 
+import { useEpisodeAudio, episodeAssetKey } from "../lib/useEpisodeAudio";
 import { useEpisodeStudy } from "../lib/useEpisodeStudy";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
@@ -150,7 +151,9 @@ export default function PlayerView({
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
-  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
+  const sidecarKey = JSON.stringify([accountId, episodeAssetKey(episode, 'sidecar')]);
+  const [loadedSidecar, setSidecar] = useState<{key: string; value: Sidecar} | null>(null);
+  const sidecar = loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -188,7 +191,7 @@ export default function PlayerView({
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
   const [studyRevision, setStudyRevision] = useState(0);
-  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision);
+  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
   const [showTranslations, setShowTranslations] = useState(() =>
@@ -307,27 +310,7 @@ export default function PlayerView({
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
-  const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let revoke: (() => void) | undefined;
-    let cancelled = false;
-    resolveAudioUrl(episode)
-      .then((resolved) => {
-        if (cancelled) {
-          resolved.revoke?.();
-          return;
-        }
-        revoke = resolved.revoke;
-        setAudioSrc(resolved.url);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
-      });
-    return () => {
-      cancelled = true;
-      revoke?.();
-    };
-  }, [episode]);
+  const audioSrc = useEpisodeAudio(episode, accountId, reloadNonce, setError);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -365,7 +348,7 @@ export default function PlayerView({
                 });
           void enqueued.then(drainSoon);
         });
-        setSidecar(s);
+        setSidecar({key: sidecarKey, value: s});
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(describeError(e));
@@ -376,7 +359,7 @@ export default function PlayerView({
       trackerRef.current?.flush();
       trackerRef.current = null;
     };
-  }, [episode.id, reloadNonce]);
+  }, [sidecarKey, reloadNonce]);
 
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {

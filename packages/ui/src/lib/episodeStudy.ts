@@ -1,8 +1,9 @@
+import { ApiError } from "./api";
 import { knowledgeRevision } from "./knowledgeChanges";
 import { api, daemonApi } from "./instances";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
-import type { AnnotatedResponse, Sidecar, SynthesisReport } from "./types";
+import type { AnnotatedResponse, AnnotatedToken, Sidecar, SynthesisReport } from "./types";
 
 export interface EpisodeStudy {
   annotated: AnnotatedResponse;
@@ -49,6 +50,56 @@ export async function studyEpisode(
     .finally(() => pending.delete(key));
   pending.set(key, task);
   return task;
+}
+
+// Weak references keep coverage revisions tied to the mounted annotation, never
+// a process-wide transcript archive. Unsupported deployments are retried after
+// five minutes, without falling back to a large automatic analysis request.
+const coverageRevisions = new WeakMap<AnnotatedResponse, string>();
+let unsupported: {scope: string; until: number} | null = null;
+export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episode: StudyEpisodeIdentity, sidecar: StudyTranscript, explicit = false): Promise<AnnotatedResponse> {
+  if (episode.source === 'daemon') {
+    // The local daemon has no bandwidth charge. Refresh only explicit edits;
+    // passive playback should not recompute a whole local transcript either.
+    return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
+  }
+  const scope = JSON.stringify([api.baseUrl, api.token]);
+  const revision = knowledgeRevision();
+  if (unsupported?.scope === scope && Date.now() < unsupported.until)
+    return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
+  const terms: {lemma: string; surface: string; reportable: boolean}[] = [];
+  const indexes = new Map<string, number>();
+  const tokenKey = (t: AnnotatedToken) => JSON.stringify([t.lemma, t.text, t.reportable ?? true]);
+  for (const line of annotated.lines) for (const token of line.tokens) {
+    if (!token.lemma) continue;
+    const key = tokenKey(token);
+    if (!indexes.has(key)) { indexes.set(key, terms.length); terms.push({lemma: token.lemma, surface: token.text, reportable: token.reportable ?? true}); }
+  }
+  if (!terms.length) return annotated;
+  try {
+    const response = await api.postJson<{revision: string; labels?: {bucket: AnnotatedToken['bucket'] | null; status?: AnnotatedToken['status'] | null}[]}>(
+      '/v2/study/coverage', {lang: episode.lang ?? sidecar.lang, terms, previous: coverageRevisions.get(annotated)});
+    if (scope !== JSON.stringify([api.baseUrl, api.token]) || knowledgeRevision() !== revision) throw Error('Knowledge scope changed');
+    if (typeof response.revision !== 'string' || (response.labels && response.labels.length !== terms.length)) throw Error('Invalid coverage response');
+    if (!response.labels) {
+      if (coverageRevisions.get(annotated) !== response.revision) throw Error('Missing coverage labels');
+      return annotated;
+    }
+    const labels = response.labels;
+    const next = {...annotated, lines: annotated.lines.map(line => ({...line, tokens: line.tokens.map(token => {
+      if (!token.lemma) return token;
+      const label = labels[indexes.get(tokenKey(token))!];
+      return {...token, bucket: label.bucket ?? undefined, status: label.status ?? undefined};
+    })}))};
+    coverageRevisions.set(next, response.revision);
+    return next;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+      unsupported = {scope, until: Date.now() + 300_000};
+      return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
+    }
+    throw error;
+  }
 }
 
 /** A flag is explicit learner intent. Analyze first; never invent encounters. */

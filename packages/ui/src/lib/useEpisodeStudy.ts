@@ -1,16 +1,17 @@
-import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {api, daemonApi} from './instances';
-import {studyEpisode, type StudyEpisodeIdentity, type StudyTranscript} from './episodeStudy';
+import {studyEpisode, refreshEpisodeCoverage, type StudyEpisodeIdentity, type StudyTranscript} from './episodeStudy';
 import {knowledgeRevision, subscribeKnowledge} from './knowledgeChanges';
 import type {LibraryEpisode} from './driveLibrary';
-import type {AnnotatedToken, Sidecar} from './types';
+import type {AnnotatedResponse, AnnotatedToken, Sidecar} from './types';
 
-/** Semantic inputs prevent metadata polling from repeating full analysis.
- * Keep explicit corrections immediate and bound external knowledge staleness
- * without relying on incidental library polls. No long-lived result cache. */
-export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null, enabled: boolean, retry: number) {
+/** One transcript per mounted consumer; only small knowledge labels refresh.
+ * Minimized/hidden consumers do no work. No transcript survives account changes. */
+export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null, enabled: boolean, retry: number, active = true) {
   const revision = useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
-  const [tick, setTick] = useState(0);
+  const busy = useRef<object | null>(null);
+  const [wake, setWake] = useState(0);
+  const [visible, setVisible] = useState(() => !document.hidden);
   const transcript = useMemo(() => JSON.stringify(sidecar ? {
     lang: sidecar.lang, lines: sidecar.lines.map(({index, text}) => ({index, text})),
   } : null), [sidecar]);
@@ -18,35 +19,42 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
     episode: {source: episode.source, id: episode.id, lang: episode.lang},
     sidecar: JSON.parse(transcript),
   } : null), [transcript, episode.source, episode.id, episode.lang]);
-  // Only the fields used by studyEpisode are supplied; timestamps and display
-  // metadata do not alter the vocabulary analysis.
   const input = useMemo(() => JSON.parse(key) as {episode: StudyEpisodeIdentity; sidecar: StudyTranscript} | null, [key]);
   const scope = JSON.stringify([api.baseUrl, api.token, daemonApi.baseUrl, daemonApi.token]);
+  const cacheKey = JSON.stringify([key, scope]);
+  const cache = useRef<{key: string; annotated: AnnotatedResponse; revision: number; retry: number} | null>(null);
   const [state, setState] = useState({key: '', annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
-  const stateKey = useMemo(() => JSON.stringify([key, scope, enabled, revision, retry]), [key, scope, enabled, revision, retry]);
   useEffect(() => {
-    if (!enabled || !input) return;
-    let last = Date.now();
-    const refresh = () => {
-      if (!document.hidden && Date.now() - last >= 60_000) {
-        last = Date.now(); setTick(n => n + 1);
-      }
-    };
-    const timer = setInterval(refresh, 60_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
-  }, [enabled, input, revision, retry, scope]);
+    const onVisibility = () => { setVisible(!document.hidden); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
   useEffect(() => {
-    if (!enabled || !input) return;
+    if (!enabled || !active || !visible || !input) return;
+    const timer = window.setInterval(() => {
+      if (cache.current && !busy.current) setWake(n => n + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [enabled, active, visible, input, scope]);
+  useEffect(() => {
+    if (cache.current?.key !== cacheKey) cache.current = null;
+    if (!enabled || !active || !visible || !input) return;
     let cancelled = false;
-    studyEpisode(input.episode, input.sidecar).then(({annotated}) => {
-      if (!cancelled) setState({key: stateKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
+    const previous = cache.current;
+    const explicit = !!previous && (previous.revision !== revision || previous.retry !== retry);
+    const work = {}; busy.current = work;
+    const task = previous
+      ? refreshEpisodeCoverage(previous.annotated, input.episode, input.sidecar, explicit)
+      : studyEpisode(input.episode, input.sidecar).then(r => r.annotated);
+    task.then(annotated => {
+      if (cancelled) return;
+      cache.current = {key: cacheKey, annotated, revision, retry};
+      setState({key: cacheKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
-      if (!cancelled) setState({key: stateKey, annotated: new Map(), studyError: 'Word tools could not load. You can still listen to the recording.'});
-    });
+      if (!cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
+        studyError: 'Word tools could not refresh. You can still listen to the recording.'});
+    }).finally(() => { if (busy.current === work) busy.current = null; });
     return () => { cancelled = true; };
-  }, [input, enabled, stateKey, tick]);
-  // Do not display a prior episode/account's labels while its replacement loads.
-  return state.key === stateKey ? state : {annotated: new Map<number, AnnotatedToken[]>(), studyError: null};
+  }, [input, enabled, active, visible, cacheKey, revision, retry, wake]);
+  return enabled && state.key === cacheKey ? state : {annotated: new Map<number, AnnotatedToken[]>(), studyError: null};
 }
