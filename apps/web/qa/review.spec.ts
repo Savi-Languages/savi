@@ -76,10 +76,6 @@ test(
   "episode review works with touch, expanded details and saved " +
     "preferences",
   async ({ page }, info) => {
-    // ~20 interactions, most followed by a full-page screenshot: 23s on
-    // Chromium already, and Playwright's WebKit on Windows blows through
-    // the default 30s budget mid-walk.
-    test.slow();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/qa/");

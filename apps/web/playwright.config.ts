@@ -1,5 +1,10 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
+  // Twice Playwright's default. Which tests hit 30s on a loaded Windows VM
+  // changed from run to run, Chromium included, and one timed out in
+  // page.goto while Vite was still compiling: the machine was slow, not a
+  // test. A passing test is no slower for the headroom.
+  timeout: 60_000,
   workers: 3,
   testDir: "./qa",
   testMatch: "*.spec.ts",
