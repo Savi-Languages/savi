@@ -22,6 +22,8 @@ interface Props {
   badges?: Partial<Record<PageId, number>>;
   /** Persistent audio controls that reserve their own row instead of covering page content. */
   nowPlaying?: ReactNode;
+  /** Hide navigation without moving the persistent player to another parent. */
+  fullBleed?: boolean;
   children: ReactNode;
 }
 
@@ -49,7 +51,7 @@ function Badge({ count }: { count: number }): ReactNode {
   );
 }
 
-export default function AppShell({ route, badges, nowPlaying, children }: Props) {
+export default function AppShell({ route, badges, nowPlaying, children, fullBleed = false }: Props) {
   const active = route.page;
 
   const item = (page: PageId, layout: "side" | "bottom"): ReactNode => {
@@ -84,14 +86,11 @@ export default function AppShell({ route, badges, nowPlaying, children }: Props)
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col bg-bg text-text md:flex-row">
+    <div className={fullBleed ? "contents" : "flex h-[100dvh] flex-col bg-bg text-text md:flex-row"}>
       {/* Sidebar — wide viewports only. */}
       <nav
         aria-label="Main"
-        className={
-          "hidden w-56 shrink-0 flex-col gap-1 border-r border-border " +
-          "bg-surface p-3 md:flex"
-        }
+        className={fullBleed ? "hidden" : "hidden w-56 shrink-0 flex-col gap-1 border-r border-border bg-surface p-3 md:flex"}
       >
         <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">
           savi
@@ -99,15 +98,15 @@ export default function AppShell({ route, badges, nowPlaying, children }: Props)
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <main key={route.page} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className={fullBleed ? "contents" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+        <main key={route.page} className={fullBleed ? "hidden" : "min-h-0 min-w-0 flex-1 overflow-y-auto"}>
           {/* Keyed on the route so navigating away from a broken page clears the
               error rather than stranding the user on it. */}
           <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
         </main>
 
         {nowPlaying && (
-          <div data-testid="now-playing-dock" className="shrink-0">
+          <div data-testid="now-playing-dock" className={fullBleed ? "contents" : "shrink-0"}>
             {nowPlaying}
           </div>
         )}
@@ -116,7 +115,7 @@ export default function AppShell({ route, badges, nowPlaying, children }: Props)
             where the home indicator would otherwise sit on top of the labels. */}
         <nav
           aria-label="Main"
-          className="flex shrink-0 items-stretch gap-1 border-t border-border bg-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+          className={fullBleed ? "hidden" : "flex shrink-0 items-stretch gap-1 border-t border-border bg-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"}
         >
           {PAGES.map((p) => item(p, "bottom"))}
         </nav>

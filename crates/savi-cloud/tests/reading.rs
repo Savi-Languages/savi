@@ -16,7 +16,6 @@ fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
         store,
         deck_cache: Default::default(),
         reading_evidence_cache: Default::default(),
-        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: savi_core::analyzer::AnalyzerRegistry::new(),

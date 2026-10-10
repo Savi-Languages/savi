@@ -1173,11 +1173,8 @@ export function ReaderSession({
           repository={repository}
           preferences={prefs}
           onPreferences={preferences}
-          onClose={() => {
-            setSelection(null);
-            setEvidenceRevision((n) => n + 1);
-          }}
-          onSaved={setNotice}
+          onClose={() => setSelection(null)}
+          onSaved={(notice) => { setNotice(notice); setEvidenceRevision(n => n + 1); }}
           onMarkedKnown={(lemma) =>
             setKnownLemmas((current) => new Set(current).add(lemma))
           }
