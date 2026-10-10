@@ -43,7 +43,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   const lifetime = useRef({cancelled: false});
   useEffect(() => {
     const current = {cancelled: false}; lifetime.current = current;
-    return () => { current.cancelled = true; };
+    return () => { current.cancelled = true; busy.current = null; };
   }, [cacheKey, revision, retry, enabled]);
   useEffect(() => {
     if (cache.current?.key !== cacheKey) cache.current = null;

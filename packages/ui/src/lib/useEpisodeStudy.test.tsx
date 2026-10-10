@@ -78,3 +78,11 @@ it('retains initial analysis across minimize and restore without restarting it',
  rerender({active:true});await act(async()=>{});
  expect(study).toHaveBeenCalledTimes(1);expect(result.current.annotated.get(1)?.[0].text).toBe('retained');
 });
+
+it('re-enabling word tools starts fresh work after cancelling an in-flight result',async()=>{
+ let finish!:(x:unknown)=>void;study.mockImplementationOnce(()=>new Promise(r=>finish=r));
+ const {rerender,result}=renderHook(({enabled})=>useEpisodeStudy(episode,sidecar,enabled,0),{initialProps:{enabled:true}});
+ rerender({enabled:false});study.mockResolvedValue({annotated:{lang:'ja',lines:[{index:1,tokens:[{text:'fresh'}]}]}});
+ rerender({enabled:true});await act(async()=>{});expect(study).toHaveBeenCalledTimes(2);
+ await act(async()=>finish({annotated:{lang:'ja',lines:[]}}));expect(result.current.annotated.get(1)?.[0].text).toBe('fresh');
+});
