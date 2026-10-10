@@ -899,7 +899,7 @@ async fn nonlexical_captions_need_no_provider_and_permanent_failures_stop() {
     use savi_cloud::{AppState,auth::Auth};
     use std::sync::Arc;
     let store=Arc::new(InMemoryStore::default());
-    let state=Arc::new(AppState {store:store.clone(),auth:Auth::Dev,analyzers:Default::default(),deck_cache:Default::default(),distribution_cache:Default::default(),target_locks:Default::default(),drive:None,ai:None,posters:None,media:None,subs:Arc::new(savi_cloud::opensubs::UreqOpenSubtitles)});
+    let state=Arc::new(AppState {store:store.clone(),auth:Auth::Dev,analyzers:Default::default(),deck_cache:Default::default(),reading_evidence_cache:Default::default(),distribution_cache:Default::default(),target_locks:Default::default(),drive:None,ai:None,posters:None,media:None,subs:Arc::new(savi_cloud::opensubs::UreqOpenSubtitles)});
     let result=analyze(state.clone(), &Job::new("no-ai",line("♪"),false)).await.unwrap();
     assert!(result.targets.is_empty()); assert!(!result.defer);
     assert_eq!(analyze(state,&Job::new("no-ai",line("フニャポコサビ"),false)).await.err().as_deref(),Some("needs_context"),"unknown lexical material is deferred, not silently discarded");
