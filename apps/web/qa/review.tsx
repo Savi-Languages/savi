@@ -16,11 +16,13 @@ import TargetWordsPanel from '../../../packages/ui/src/views/TargetWordsPanel';
 import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
 import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
 
+const spotifyQa = new URLSearchParams(location.search).get('surface') === 'spotify';
 const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
 const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
 let discoveriesEnabled=false;
 let discoveryUsed=0;
 let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
+if (spotifyQa) items = [{...base, id:'spotify-untimed', episodeId:'spotify:track:1234567890123456789012',show:'Synthetic artist',episodeTitle:'Synthetic song',textTiming:'untimed',lineStartMs:0,lineEndMs:0}, {...base,id:'spotify-podcast',episodeId:'spotify:episode:abcdefghijklmnopqrstuv',show:'Synthetic podcast',episodeTitle:'Synthetic episode',textTiming:'timed'}];
 const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
 const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
 const shot=canvas.toDataURL('image/jpeg');
