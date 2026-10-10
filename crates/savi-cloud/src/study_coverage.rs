@@ -25,7 +25,7 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
     if s.analyzers.get(&body.lang).is_none() { return Err(ApiError::bad_request("Unsupported language")); }
     let projection = crate::routes::projections(&s, &user, &body.lang).await?;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
-    let knowledge = crate::reading_knowledge::ReadingKnowledge::load(&s, &user, &body.lang).await?;
+    let knowledge = crate::reading_knowledge::ReadingKnowledge::with_projection(&s, &user, &body.lang, projection.clone()).await?;
     let labels: Vec<Value> = body.terms.iter().map(|t| {
         let bucket = if t.reportable { prior.get(&t.lemma) } else { None };
         let status = knowledge.status(&t.lemma, &t.surface, t.reportable);

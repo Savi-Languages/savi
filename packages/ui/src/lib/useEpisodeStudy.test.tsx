@@ -86,3 +86,11 @@ it('re-enabling word tools starts fresh work after cancelling an in-flight resul
  rerender({enabled:true});await act(async()=>{});expect(study).toHaveBeenCalledTimes(2);
  await act(async()=>finish({annotated:{lang:'ja',lines:[]}}));expect(result.current.annotated.get(1)?.[0].text).toBe('fresh');
 });
+
+it('recovers a transient automatic overlay failure after a five-minute backoff',async()=>{
+ vi.useFakeTimers();study.mockResolvedValue({annotated:{lang:'ja',lines:[]}});coverage.mockRejectedValueOnce(Error('offline')).mockImplementation(async a=>a);
+ renderHook(()=>useEpisodeStudy(episode,sidecar,true,0));await act(async()=>{});
+ await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(1);
+ for(let n=0;n<4;n++)await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(1);
+ await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(2);expect(study).toHaveBeenCalledTimes(1);
+});

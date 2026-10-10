@@ -356,6 +356,7 @@ pub async fn put_knowledge(
         }
     }
     s.store.watch_context_put(&user, &key, &text).await?;
+    s.reading_evidence_cache.invalidate();
     Ok(Json(json!({"saved":true,"entries":b.entries.len()})))
 }
 

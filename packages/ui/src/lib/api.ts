@@ -248,8 +248,9 @@ export class ApiClient {
     const v = token.trim();
     const changed = (v || null) !== this.accountToken;
     if (changed) this.invalidateSettings();
+    const accountChanged = accountScope(v) !== accountScope(this.accountToken);
     this.accountToken = v || null;
-    if (changed) notifyKnowledgeChanged();
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Swap the underlying fetch after construction. The desktop host injects a

@@ -54,3 +54,9 @@ it("a same-account JWT rotation does not turn a successful settings write into f
  fetch.mockImplementationOnce(()=>new Promise(r=>finish=r));const saving=api.putSetting('answer',2,2);api.setToken(jwt(2));
  finish(response(200,{value:2,version:2,updatedAtMs:2}));await expect(saving).resolves.toMatchObject({value:2});
 });
+
+it("desktop account-token renewal does not trigger another study refresh",async()=>{
+ const {knowledgeRevision}=await import('./knowledgeChanges');const {api}=setup();
+ const jwt=(iat:number)=>'header.'+btoa(JSON.stringify({sub:'same-user',iat}))+'.signature';
+ api.setAccountToken(jwt(1));const before=knowledgeRevision();api.setAccountToken(jwt(2));expect(knowledgeRevision()).toBe(before);
+});

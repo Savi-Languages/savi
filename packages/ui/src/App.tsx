@@ -268,22 +268,10 @@ function AppContent({
       className={fullBleed ? "app" : "app-shell-host"}
       style={fullBleed ? undefined : { display: "contents" }}
     >
-      {(!shellVisible || ownerOnScreen) && player}
-
-      {routeEpisode?.view === "synthesis" && (
-        <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
-      )}
-      {routeEpisode?.view === "takes" && (
-        <TakesView episode={routeEpisode.episode} onBack={goBack} />
-      )}
-      {route.page === "reading" && route.bookId && (
-        <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
-      )}
-
-      {shellVisible && (
         <AppShell
           route={route}
-          nowPlaying={!ownerOnScreen ? player : undefined}
+          fullBleed={!shellVisible}
+          nowPlaying={player}
         >
           {route.page === "relisten" &&
             ("showKey" in route ? (
@@ -321,7 +309,18 @@ function AppContent({
             />
           )}
         </AppShell>
+
+      {routeEpisode?.view === "synthesis" && (
+        <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
+      {routeEpisode?.view === "takes" && (
+        <TakesView episode={routeEpisode.episode} onBack={goBack} />
+      )}
+      {route.page === "reading" && route.bookId && (
+        <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
+      )}
+
+
     </div>
   );
 }

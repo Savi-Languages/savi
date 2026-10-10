@@ -25,6 +25,10 @@ pub(crate) struct ReadingKnowledge {
 impl ReadingKnowledge {
     pub async fn load(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Self> {
         let projection = crate::routes::projections(s, user, lang).await?;
+        Self::with_projection(s, user, lang, projection).await
+    }
+    pub async fn with_projection(s: &Arc<AppState>, user: &str, lang: &str, projection: Arc<Projections>) -> ApiResult<Self> {
+        let evidence = s.reading_evidence_cache.load(user, lang, || async {
         let snapshot = if lang == "ja" && s.store.review_imported(user).await? {
             None
         } else { s
@@ -34,6 +38,9 @@ impl ReadingKnowledge {
             .map(|raw| serde_json::from_str::<KnowledgeSnapshot>(&raw))
             .transpose()
             .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))? };
+        Ok(crate::reading_evidence_cache::Evidence { snapshot, baseline: watch_selection::knowledge_baseline(s, user).await? })
+        }).await?;
+        let snapshot = evidence.snapshot.as_ref();
         let now = savi_core::event::now_ms();
         let mut anki = HashMap::new();
         if let Some(snapshot) = snapshot.as_ref().filter(|v| {
@@ -52,7 +59,7 @@ impl ReadingKnowledge {
             mature: review::known_lemmas(&projection.deck, Direction::Comprehension),
             projection,
             anki,
-            baseline: watch_selection::knowledge_baseline(s, user).await?,
+            baseline: evidence.baseline,
             observed_at_ms: snapshot.map(|v| v.observed_at_ms),
         })
     }

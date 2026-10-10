@@ -29,4 +29,21 @@ Desktop and physical Pixel tests use the regular 0.79.1 integration app, not a d
 
 The reader branch includes the Reading-aware coverage implementation; keep its optional `status` field when reconciling #85 into #72. A regression confirms status changes update the revision and grammar remains neutral. No ongoing Anki sync is added by this change; the existing Reading knowledge bridge remains as before.
 
-Known boundaries: Reading's separate page-level analysis is unchanged. Terms in coverage requests contain lexical surfaces, so request payloads still cost bandwidth; unchanged response bodies are under 100 bytes. Old servers lack cross-device coverage until the backend release. A failed explicit refresh remains retryable from Player settings without an automatic full-download retry storm. Actual billing reduction needs measurement after merge and deployment.
+Known boundaries: Reading still analyzes individual pages when opened, but merely closing a word dialog no longer reanalyzes the page. Terms in coverage requests contain lexical surfaces, so request payloads still cost bandwidth; unchanged response bodies are under 100 bytes. Old servers lack cross-device coverage until the backend release. A failed explicit refresh remains retryable from Player settings without an automatic full-download retry storm. Actual billing reduction needs measurement after merge and deployment.
+
+
+Adversarial follow-up: parsed historical evidence and its baseline are cached per
+instance/account/language, with 64 entries, 16 fixed single-flight shards, a
+five-minute TTL, and invalidation after local knowledge/baseline writes. Coverage
+reuses its existing projection. Every cache hit still checks the snapshot's age;
+expired evidence cannot be prolonged by caching. Cross-instance auxiliary evidence
+may lag by up to five minutes. `watch_context` diagnostics report payload bytes
+and elapsed time without logging keys or learner text. They are not billed bytes.
+
+The installed-app navigation test found a separate remount: App moved PlayerView
+between its root and AppShell. The player now stays in the same shell slot while
+CSS hides navigation on full-screen routes. A regression asserts the same audio
+node across full player, compact player, Settings and Reading. A failed automatic
+overlay refresh retries after five minutes; initial/explicit full-analysis failures
+still require a user retry. Desktop JWT renewal only refreshes knowledge when the
+account actually changes.

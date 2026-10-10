@@ -581,6 +581,7 @@ pub async fn bootstrap(
         ));
     }
     let imported = s.store.review_import(&user, b.records).await?;
+    s.reading_evidence_cache.invalidate();
     Ok(Json(
         json!({"imported":imported,"source":"savi","oneTime":true}),
     ))
