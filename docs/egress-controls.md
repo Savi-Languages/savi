@@ -8,7 +8,7 @@ The episode-analysis invalidation/refresh changes on `codex/review-local-app` de
 
 ## Settings
 
-Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Account token, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Session-object replacement alone no longer repeats startup preference loads.
+Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Account token, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Same-account writes cause pending consumers to rejoin a fresh settings read instead of receiving an internal supersession failure; consent loads are generation-fenced so an older token or signed-out load cannot overwrite current consent. JSON values are copied without requiring structuredClone in older WebViews. Session-object replacement alone no longer repeats startup preference loads.
 
 Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-After may extend them. Unauthorized requests have a bounded 30-second cooldown and recover immediately when credentials change. Errors are never converted into default consent/settings. `getSettingsDiagnostics()` exposes counts and bounded static caller names, never settings values or credentials.
 
@@ -17,6 +17,8 @@ Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-
 Events and their count share one short read-only REPEATABLE READ transaction. The snapshot cursor and its five component tables likewise share one transaction. Transactions end before folding or assembly. These transaction queries explicitly use unnamed statements: disabling SQLx's statement cache alone still emits names that can collide on a reused pooler backend. This prevents concurrent ingestion/publication from producing an inconsistent restore and unnecessary full replay. It uses one connection per read rather than four or five; sequential round trips can increase restore latency on distant links.
 
 Snapshot saves retain their atomic transaction and acquire an advisory transaction lock keyed by user/language, with a five-second lock timeout. Within a projection version, saved row count, sequence watermark and maximum event time cannot move backward. Older or incomparable snapshots return Superseded. A higher projection version may replace the previous version; an old version cannot overwrite it during rollout overlap.
+
+A backend preview that increases the projection version must not read/write real learner projection caches in the shared production database: it could publish a version that current production cannot restore or replace, causing repeated full rebuilds. Use an isolated database for that preview or coordinate a production-compatible version strategy.
 
 A rollback across projection versions needs a deliberate cache reset after the rollback, or restoring the newer version; never silently disable the publication guard. Raw events remain authoritative. This PR does not change the projection version.
 
