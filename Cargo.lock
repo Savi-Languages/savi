@@ -4366,6 +4366,7 @@ dependencies = [
  "jsonwebtoken",
  "rand 0.8.6",
  "savi-core",
+ "savi-study",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4418,6 +4419,16 @@ dependencies = [
  "whisper-rs",
  "windows",
  "windows-core 0.61.2",
+]
+
+[[package]]
+name = "savi-study"
+version = "0.76.2"
+dependencies = [
+ "jmdict",
+ "savi-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

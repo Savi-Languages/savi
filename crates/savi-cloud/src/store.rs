@@ -558,36 +558,16 @@ pub fn is_scene_production(source: &str) -> bool {
 
 #[async_trait]
 pub trait Store: Send + Sync {
-    async fn watch_context_get(
-        &self,
-        user: &str,
-        key: &str,
-    ) -> anyhow::Result<Option<String>>;
-    async fn watch_context_put(
-        &self,
-        user: &str,
-        key: &str,
-        payload: &str,
-    ) -> anyhow::Result<()>;
-    async fn watch_context_recent(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<String>>;
-    async fn watch_review_list(
-        &self,
-        user: &str,
-    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
-    async fn watch_review_save(
-        &self,
-        user: &str,
-        item: crate::watch_review::WatchItem,
-    ) -> anyhow::Result<crate::watch_review::WatchItem>;
-    async fn watch_review_action(
-        &self,
-        user: &str,
-        action: crate::watch_review::WatchAction,
-        daily_limit: usize,
-    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+    async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>>;
+    async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>>;
+    async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)>;
+    async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>>;
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
+    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_action(&self, user: &str, action: crate::watch_review::WatchAction, daily_limit: usize) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
 
     /// Rebuildable public-provider profile and per-account target snapshot
     /// caches. Show-scoped attention decisions, ordered by event time then
@@ -1101,7 +1081,8 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
-    watch_context: HashMap<(String, String), (String, i64)>,
+    reading: HashMap<(String,String),crate::reading::Record>,
+    watch_context: HashMap<(String,String),(String,i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
     watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
     target_profiles: HashMap<String, String>,
@@ -1226,11 +1207,22 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
-    async fn watch_context_get(
-        &self,
-        user: &str,
-        key: &str,
-    ) -> anyhow::Result<Option<String>> {
+    async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
+        let inner=self.inner.lock().unwrap(); let mut rows:Vec<_>=inner.reading.iter().filter(|((u,_),_)|u==user).map(|(_,r)|r.summary()).collect();
+        rows.sort_by(|a,b|b.updated_at_ms.cmp(&a.updated_at_ms).then_with(||a.id.cmp(&b.id))); Ok(rows)
+    }
+    async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>> {Ok(self.inner.lock().unwrap().reading.get(&(user.into(),id.into())).cloned())}
+    async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)> {
+        let mut inner=self.inner.lock().unwrap(); let key=(user.into(),record.document.id.clone());
+        if let Some(old)=inner.reading.get(&key){return Ok((old.clone(),false));} inner.reading.insert(key,record.clone()); Ok((record,true))
+    }
+    async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>> {
+        let mut inner=self.inner.lock().unwrap(); let Some(row)=inner.reading.get_mut(&(user.into(),id.into())) else{return Ok(None)};
+        if row.version!=version{return Ok(None)} row.progress=progress;row.version+=1;row.updated_at_ms=savi_core::event::now_ms();Ok(Some(row.clone()))
+    }
+
+
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .inner
             .lock()
@@ -2416,74 +2408,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_media_simulations.sql",
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
-    (
-        "0021_targets.sql",
-        include_str!("../migrations/0021_targets.sql"),
-    ),
-    (
-        "0022_watch_review.sql",
-        include_str!("../migrations/0022_watch_review.sql"),
-    ),
-    (
-        "0023_watch_review_context.sql",
-        include_str!("../migrations/0023_watch_review_context.sql"),
-    ),
-    (
-        "0024_watch_review_actions.sql",
-        include_str!("../migrations/0024_watch_review_actions.sql"),
-    ),
-    (
-        "0025_watch_review_known.sql",
-        include_str!("../migrations/0025_watch_review_known.sql"),
-    ),
-    // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
-    (
-        "0026_playback_positions.sql",
-        include_str!("../migrations/0026_playback_positions.sql"),
-    ),
-    // SV-10's four were authored as 0021–0024 and collided with SV-49's
-    // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
-    // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
-    // recorded the old name in `schema_migrations` just applies it once more,
-    // harmlessly, under the new one. Shifted by one again when main's SV-59
-    // took 0026 for playback positions: 0026–0032 became 0027–0033.
-    //
-    // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
-    // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
-    // database unchanged.
-    (
-        "0027_api_keys_sealed.sql",
-        include_str!("../migrations/0027_api_keys_sealed.sql"),
-    ),
-    // Which model a user's own provider key is spent on (SV-10). Nullable, so
-    // "my billing, savi's model choice" is the default posture.
-    (
-        "0028_api_keys_model.sql",
-        include_str!("../migrations/0028_api_keys_model.sql"),
-    ),
-    // Saved situation-practice scenes (SV-10). Metadata only — the transcript
-    // lives in object storage; see the file for why this is not an event table.
-    (
-        "0029_chat_sessions.sql",
-        include_str!("../migrations/0029_chat_sessions.sql"),
-    ),
-    // Per-turn transcript objects (SV-10).
-    (
-        "0030_chat_session_parts.sql",
-        include_str!("../migrations/0030_chat_session_parts.sql"),
-    ),
-    (
-        "0031_rls_chat_sessions_api_keys.sql",
-        include_str!("../migrations/0031_rls_chat_sessions_api_keys.sql"),
-    ),
-    (
-        "0032_chat_session_tombstones.sql",
-        include_str!("../migrations/0032_chat_session_tombstones.sql"),
-    ),
-    (
-        "0033_lemma_scene_lapse.sql",
-        include_str!("../migrations/0033_lemma_scene_lapse.sql"),
-    ),
+    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
+    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
+    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
+    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
+    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
+    ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3083,11 +3013,27 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
-        async fn watch_context_get(
-            &self,
-            user: &str,
-            key: &str,
-        ) -> anyhow::Result<Option<String>> {
+        async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
+            let rows:Vec<String>=sqlx::query_scalar("SELECT summary FROM reading_documents WHERE user_id=$1 ORDER BY updated_at_ms DESC,id").bind(user).fetch_all(&self.pool).await?;
+            Ok(rows.iter().map(|s|serde_json::from_str(s)).collect::<Result<_,_>>()?)
+        }
+        async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>> {
+            let row=sqlx::query("SELECT document,progress,version,updated_at_ms FROM reading_documents WHERE user_id=$1 AND id=$2").bind(user).bind(id).fetch_optional(&self.pool).await?;
+            row.map(|r|Ok(crate::reading::Record{document:serde_json::from_str(r.get("document"))?,progress:serde_json::from_str(r.get("progress"))?,version:r.get("version"),updated_at_ms:r.get("updated_at_ms")})).transpose()
+        }
+        async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)> {
+            let n=sqlx::query("INSERT INTO reading_documents(user_id,id,document,summary,progress,version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&record.document.id).bind(serde_json::to_string(&record.document)?).bind(serde_json::to_string(&record.summary())?).bind(serde_json::to_string(&record.progress)?).bind(record.updated_at_ms).execute(&self.pool).await?.rows_affected();
+            let saved=self.reading_get(user,&record.document.id).await?.ok_or_else(||anyhow::anyhow!("Reading unavailable"))?;Ok((saved,n==1))
+        }
+        async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>> {
+            let Some(mut row)=self.reading_get(user,id).await? else{return Ok(None)};
+            if row.version!=version{return Ok(None)} row.progress=progress;row.version+=1;row.updated_at_ms=savi_core::event::now_ms();
+            let n=sqlx::query("UPDATE reading_documents SET progress=$1,summary=$2,version=version+1,updated_at_ms=$3 WHERE user_id=$4 AND id=$5 AND version=$6").bind(serde_json::to_string(&row.progress)?).bind(serde_json::to_string(&row.summary())?).bind(row.updated_at_ms).bind(user).bind(id).bind(version).execute(&self.pool).await?.rows_affected();
+            Ok(if n==1{Some(row)}else{None})
+        }
+
+
+        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar(
                 "SELECT payload FROM watch_review_context WHERE user_id=$1 AND \
                      key=$2",

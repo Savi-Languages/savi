@@ -25,6 +25,8 @@ pub struct WatchItem {
     pub line_start_ms: i64,
     pub line_end_ms: i64,
     pub line_text: String,
+    #[serde(default = "timed")]
+    pub text_timing: String,
     pub focus: String,
     pub meaning: String,
     pub reason: String,
@@ -45,6 +47,7 @@ pub struct WatchItem {
     #[serde(default)]
     pub feedback: Option<String>,
 }
+fn timed() -> String { "timed".into() }
 fn scheduled() -> String {
     "scheduled".into()
 }
@@ -64,6 +67,8 @@ pub struct SaveItem {
     pub(crate) line_start_ms: i64,
     pub(crate) line_end_ms: i64,
     pub(crate) line_text: String,
+    #[serde(default = "timed")]
+    pub(crate) text_timing: String,
     #[serde(default)]
     pub(crate) focus: String,
     #[serde(default)]
@@ -131,12 +136,8 @@ async fn save_inner(
         || b.show.len() > 512
         || b.episode_title.len() > 512
         || b.line_start_ms < 0
-        || b.line_end_ms <= b.line_start_ms
-        || b.line_end_ms - b.line_start_ms > 120000
-        || !matches!(
-            b.kind.as_str(),
-            "learn" | "refresh" | "hover" | "bookmark"
-        )
+        || !valid_text_timing(&b.text_timing, b.line_start_ms, b.line_end_ms)
+        || !matches!(b.kind.as_str(), "learn" | "refresh" | "hover" | "bookmark")
         || (b.kind == "hover" && b.dwell_ms < 1500)
     {
         return Err(ApiError::bad_request(
@@ -156,6 +157,7 @@ async fn save_inner(
             "Paused-hover saving is disabled",
         ));
     }
+    if b.text_timing == "untimed" && b.screenshot_data_url.is_some() { return Err(ApiError::bad_request("Untimed text cannot attach a timed scene screenshot")); }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {
             return Err(ApiError::bad_request(
@@ -176,6 +178,9 @@ async fn save_inner(
         },
     ))
     .unwrap();
+    let key = if b.text_timing == "untimed" {
+        serde_json::to_vec(&("untimed", &b.lang, &b.episode_id, b.line_text.trim(), b.focus.trim())).unwrap()
+    } else { key };
     let id = format!("{:x}", Sha256::digest(key));
     let now = savi_core::event::now_ms();
     let mut assessment = None;
@@ -194,6 +199,8 @@ async fn save_inner(
                 v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
+                    && v.text_timing == b.text_timing
+                    && (b.text_timing != "untimed" || v.line_text.trim() == b.line_text.trim())
             })
         {
             if let Some(image) = &screenshot {
@@ -308,6 +315,7 @@ async fn save_inner(
         line_start_ms: b.line_start_ms,
         line_end_ms: b.line_end_ms,
         line_text: b.line_text,
+        text_timing: b.text_timing,
         focus: b.focus,
         meaning: b.meaning,
         reason: b.reason,
@@ -678,8 +686,26 @@ fn screenshot_key(lang: &str, episode: &str, at: i64) -> String {
 }
 fn valid_screenshot(image: &str) -> bool {
     use base64::Engine;
-    if image.len() > 240_000 {
-        return false;
+    if image.len() > 240_000 { return false; }
+    image.strip_prefix("data:image/jpeg;base64,")
+        .and_then(|b|base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .is_some_and(|b|b.starts_with(&[0xff,0xd8,0xff]) && b.ends_with(&[0xff,0xd9]))
+}
+pub async fn screenshot(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    let item=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
+        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
+    let image=if item.text_timing == "untimed" { None } else { s.store.watch_context_get(&user,&screenshot_key(&item.lang,&item.episode_id,item.line_start_ms)).await? };
+    Ok(Json(serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))})))
+}
+#[derive(Deserialize)]
+pub struct TargetSelection { targets: Vec<SelectedTarget> }
+#[derive(Deserialize)]
+struct SelectedTarget { quote: String, focus: String }
+pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>, Json(body): Json<TargetSelection>) -> ApiResult<Json<serde_json::Value>> {
+    let parent=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
+        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
+    if body.targets.is_empty() || body.targets.len()>8 || body.targets.iter().any(|t|t.quote.trim().is_empty() || t.focus.trim().is_empty() || t.focus.len()>512 || !parent.line_text.contains(t.quote.trim())) {
+        return Err(ApiError::bad_request("Select up to eight words or phrases from this subtitle"));
     }
     image
         .strip_prefix("data:image/jpeg;base64,")
@@ -752,35 +778,16 @@ pub async fn add_targets(
     }
     let mut items = Vec::new();
     for target in body.targets {
-        let focus = target.focus.trim();
-        if focus == parent.focus.trim() {
-            items.push(parent.clone());
-            continue;
-        }
-        let key = serde_json::to_vec(&(
-            &parent.lang,
-            &parent.episode_id,
-            parent.line_start_ms,
-            focus,
-        ))
-        .unwrap();
-        let mut child = parent.clone();
-        child.id = format!("{:x}", Sha256::digest(key));
-        child.focus = focus.into();
-        child.meaning = String::new();
-        child.reason = "You selected this as another unfamiliar word or \
-             expression in the sentence."
-            .into();
-        child.kind = "learn".into();
-        child.state = "scheduled".into();
-        child.feedback = None;
-        child.schedule = None;
-        child.dismissed = false;
-        child.learning_kind = vocabulary();
-        child.created_at_ms = savi_core::event::now_ms();
-        child.due_at_ms = child.created_at_ms;
-        child.admitted_at_ms = Some(child.created_at_ms);
-        let saved = s.store.watch_review_save(&user, child).await?;
+        let focus=target.focus.trim();
+        if focus==parent.focus.trim() { items.push(parent.clone()); continue; }
+        let key=if parent.text_timing == "untimed" { serde_json::to_vec(&("untimed",&parent.id,focus)).unwrap() } else { serde_json::to_vec(&(&parent.lang,&parent.episode_id,parent.line_start_ms,focus)).unwrap() };
+        let mut child=parent.clone();
+        child.id=format!("{:x}",Sha256::digest(key));child.focus=focus.into();
+        child.meaning=String::new();child.reason="You selected this as another unfamiliar word or expression in the sentence.".into();
+        child.kind="learn".into();child.state="scheduled".into();child.feedback=None;child.schedule=None;
+        child.dismissed=false;child.learning_kind=vocabulary();child.created_at_ms=savi_core::event::now_ms();
+        child.due_at_ms=child.created_at_ms;child.admitted_at_ms=Some(child.created_at_ms);
+        let saved=s.store.watch_review_save(&user,child).await?;
         // Explicit unfamiliarity is learning evidence; it is not an incorrect
         // recall grade. Stable ID makes partially completed batch retries safe.
         let mut action = savi_core::encounter::LearningAction::flagged(
@@ -806,4 +813,24 @@ pub async fn add_targets(
         }
     }
     Ok(Json(serde_json::json!({"items":items})))
+}
+
+fn valid_text_timing(timing: &str, start: i64, end: i64) -> bool {
+    match timing {
+        "timed" => start >= 0 && end > start && end.saturating_sub(start) <= 120000,
+        "untimed" => start == 0 && end == 0,
+        _ => false,
+    }
+}
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    #[test]
+    fn untimed_text_has_no_fabricated_span() {
+        assert!(valid_text_timing("untimed", 0, 0));
+        assert!(!valid_text_timing("untimed", 0, 1000));
+        assert!(!valid_text_timing("timed", 0, 0));
+        assert!(valid_text_timing("timed", 1000, 2500));
+        assert!(!valid_text_timing("estimated", 0, 2000));
+    }
 }

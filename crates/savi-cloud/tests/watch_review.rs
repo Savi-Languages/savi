@@ -229,6 +229,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     let store = PgStore::connect_for_tests(&url).await.unwrap();
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
+        text_timing: "timed".into(),
         id: "test-line".into(),
         lang: "ja".into(),
         episode_id: "test:1".into(),
@@ -1416,4 +1417,26 @@ async fn discoveries_exclude_saved_targets_and_allow_zero_results() {
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(r["added"], 0);
+}
+
+#[tokio::test]
+async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
+    let a = app();
+    let mut b = item();
+    b["episodeId"] = serde_json::json!("spotify:track:1234567890123456789012");
+    b["kind"] = serde_json::json!("bookmark");
+    b["textTiming"] = serde_json::json!("untimed");
+    b["lineStartMs"] = serde_json::json!(0);
+    b["lineEndMs"] = serde_json::json!(0);
+    let (status, first) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["textTiming"], "untimed");
+    assert_eq!(first["state"], "bookmark");
+    let (_, retry) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(first["id"], retry["id"]);
+    b["lineText"] = serde_json::json!("Another real line of supplied text");
+    let (_, other) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_ne!(first["id"], other["id"]);
+    b["lineEndMs"] = serde_json::json!(3000);
+    assert_eq!(req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b).await.0, StatusCode::BAD_REQUEST);
 }
