@@ -2,7 +2,7 @@
 import {useEffect} from 'react';
 import {render,cleanup} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
-const state=vi.hoisted(()=>({route:{} as any, mounts:0, unmounts:0, ep:{id:'ep',source:'drive',lang:'ja',title:'Episode',show:'Show'}}));
+const state=vi.hoisted(()=>({route:{} as any, mounts:0, unmounts:0, pages:0, ep:{id:'ep',source:'drive',lang:'ja',title:'Episode',show:'Show'}}));
 vi.mock('./lib/navigation',async original=>({...await original<any>(),useRoute:()=>state.route,navigate:vi.fn(),resetRoute:vi.fn()}));
 vi.mock('./lib/nowPlaying',()=>({useNowPlaying:()=>({episode:state.ep,episodeQueue:[state.ep]}),setNowPlaying:vi.fn(),clearNowPlaying:vi.fn()}));
 vi.mock('./lib/showLibrary',()=>({ShowLibraryProvider:({children}:any)=>children,useShowLibrary:()=>({episodes:[]})}));
@@ -12,9 +12,9 @@ vi.mock('./lib/audioSyncSettings',()=>({resetAudioSync:vi.fn()}));
 vi.mock('./lib/transcriptSyncSettings',()=>({resetTranscriptSync:vi.fn()}));
 vi.mock('./lib/appLang',()=>({useAppLang:()=> 'ja'}));
 vi.mock('./views/PlayerView',()=>({default:({minimized}:any)=>{useEffect(()=>{state.mounts++;return()=>{state.unmounts++}},[]);return <audio data-testid="persistent-audio" data-minimized={String(minimized)}/>}}));
-vi.mock('./views/EpisodeList',()=>({default:()=>null}));
+vi.mock('./views/EpisodeList',()=>({default:()=>{state.pages++;return null}}));
 vi.mock('./views/MediaPage',()=>({default:()=>null}));
-vi.mock('./views/RelistenPage',()=>({default:()=>null}));
+vi.mock('./views/RelistenPage',()=>({default:()=>{state.pages++;return null}}));
 vi.mock('./views/ReviewPage',()=>({default:()=>null}));
 vi.mock('./views/ReadingShowsPage',()=>({default:()=>null}));
 vi.mock('./views/ReadingPage',()=>({default:()=>null}));
@@ -32,4 +32,9 @@ it('preserves the player and its audio node across full, compact, Reading and se
   state.route=route;view.rerender(<App accountId="a"/>);expect(view.getByTestId('persistent-audio')).toBe(audio);
  }
  expect(state.mounts).toBe(1);expect(state.unmounts).toBe(0);
+});
+
+it('does not mount an episode page behind a full player with an undefined showKey',()=>{
+ state.pages=0;state.route={page:'relisten',episode:state.ep,view:'player',showKey:undefined};
+ render(<App accountId="a"/>);expect(state.pages).toBe(0);
 });
