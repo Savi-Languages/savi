@@ -173,8 +173,12 @@ test("a repo-wide prettier failure is diagnosed as line endings", () => {
     "--write to fix.";
   assert.equal(prettier.hintWhen(ordinary), false);
   assert.equal(prettier.hintWhen("Checking formatting...\n"), false);
-  // The hint has to tell them how to tell the two apart themselves.
-  assert.match(prettier.hint, /git ls-files --eol/);
-  assert.match(prettier.hint, /git checkout-index -a -f/);
+  // The hint points at the check that actually knows.
+  assert.match(prettier.hint, /pnpm lint:eol/);
   assert.ok(CRLF_SUSPECT_FILES > 1);
+});
+
+test("the eol check runs before prettier: cause before symptom", () => {
+  const names = stepsFor({}).map((s) => s.name);
+  assert.ok(names.indexOf("lint:eol") < names.indexOf("prettier --check"));
 });

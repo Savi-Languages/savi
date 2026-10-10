@@ -148,6 +148,7 @@ export const COUNTERS = {
 const STEPS = [
   { name: "version:check", cmd: ["pnpm", "version:check"] },
   { name: "lint:width", cmd: ["pnpm", "lint:width"] },
+  { name: "lint:eol", cmd: ["pnpm", "lint:eol"] },
   {
     name: "prettier --check",
     cmd: [
@@ -169,14 +170,10 @@ const STEPS = [
     },
     hint: [
       "that many files at once is usually line endings, not formatting.",
-      "  check one:   git ls-files --eol packages/ui/src/lib/format.ts",
-      "    w/crlf     the working tree is CRLF. Commit or stash first,",
-      "               then:  git checkout-index -a -f",
-      "               (it overwrites every file from the index)",
-      "    attr/      empty means .gitattributes is not in effect yet;",
-      "               pull first, then run the above",
-      "    w/lf       line endings are fine and this is real formatting:",
-      "               prettier --write one file and `git diff` it to see",
+      "  run:  pnpm lint:eol",
+      "        it names the files and the remedy, and if it passes then",
+      "        this really is formatting — prettier --write one file and",
+      "        `git diff` it to see what it objects to.",
     ].join("\n"),
   },
   { name: "cargo fmt --check", cmd: ["cargo", "fmt", "--all", "--check"] },
