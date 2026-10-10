@@ -25,6 +25,23 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeardReceipt {
+    pub request_hash: String,
+    pub lemmas: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("eventId already used with different listening content")]
+pub struct HeardEventConflict;
+
+impl HeardReceipt {
+    pub fn check(&self, request_hash: &str) -> anyhow::Result<()> {
+        if self.request_hash != request_hash { return Err(HeardEventConflict.into()); }
+        Ok(())
+    }
+}
+
 /// Collapse sessions to one synthetic row per `(bucket, kind, source)`, summing
 /// the additive fields. The reference implementation of the grouping the
 /// Postgres store pushes into SQL — and what the in-memory store uses directly,
@@ -426,6 +443,12 @@ pub trait Store: Send + Sync {
     /// monotonic server `seq` to each newly stored row.
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
 
+    async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>>;
+    /// Atomically claim the request and store its encounters. A concurrent
+    /// replay returns the ORIGINAL result; `stored` is zero on replay.
+    async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
+        encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)>;
+
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
 
@@ -742,6 +765,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    heard_receipts: HashMap<(String, String), HeardReceipt>,
     reading: HashMap<(String,String),crate::reading::Record>,
     watch_context: HashMap<(String,String),(String,i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
@@ -858,6 +882,31 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
+        Ok(self.inner.lock().unwrap().heard_receipts.get(&(user.into(), event_id.into())).cloned())
+    }
+
+    async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
+        encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)> {
+        let mut inner = self.inner.lock().unwrap();
+        let key = (user.into(), event_id.into());
+        if let Some(receipt) = inner.heard_receipts.get(&key) {
+            receipt.check(request_hash)?;
+            return Ok((receipt.clone(), 0));
+        }
+        let receipt = HeardReceipt { request_hash: request_hash.into(), lemmas: encounters.len() };
+        let mut stored = 0;
+        for e in encounters {
+            if inner.seen.insert(e.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.encounters.push((user.into(), seq, e));
+                stored += 1;
+            }
+        }
+        inner.heard_receipts.insert(key, receipt.clone());
+        Ok((receipt, stored))
+    }
     async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
         let inner=self.inner.lock().unwrap(); let mut rows:Vec<_>=inner.reading.iter().filter(|((u,_),_)|u==user).map(|(_,r)|r.summary()).collect();
         rows.sort_by(|a,b|b.updated_at_ms.cmp(&a.updated_at_ms).then_with(||a.id.cmp(&b.id))); Ok(rows)
@@ -1602,6 +1651,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
     ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
     ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
+    // 0027-0031 are reserved by the newer review integration branch.
+    ("0032_heard_event_receipts.sql", include_str!("../migrations/0032_heard_event_receipts.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2117,7 +2168,7 @@ mod pg {
     /// a delete belongs to operations, not to the projection path.
     ///
     /// **Scope is exactly what the e2e tests create** — the three event
-    /// streams, engagement sessions, and the lemma_state family. This is
+    /// streams, engagement sessions, heard receipts, and the lemma_state family. This is
     /// NOT account deletion: settings, drive tokens, API keys and show
     /// simulations are untouched, and calling it that would be a lie a
     /// future reader might rely on.
@@ -2129,6 +2180,7 @@ mod pg {
         self.deallocate_all().await?;
         let mut tx = self.pool.begin().await?;
         for table in [
+            "heard_event_receipts",
             "token_encounters",
             "learning_actions",
             "review_events",
@@ -2150,8 +2202,94 @@ mod pg {
     }
     }
 
+    async fn insert_encounters(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: &str,
+        encounters: &[TokenEncounter]) -> anyhow::Result<usize> {
+        if encounters.is_empty() { return Ok(0); }
+        let n = encounters.len();
+        let (mut id, mut lang, mut surface, mut reading, mut pos, mut source, mut ctx, mut gloss, mut dwell, mut occurred, mut created) = (
+            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
+        );
+        for e in encounters {
+            id.push(e.id.clone());
+            lang.push(e.lang.clone());
+            surface.push(e.surface.clone());
+            reading.push(e.reading.clone());
+            pos.push(e.pos.clone());
+            source.push(e.source.clone());
+            ctx.push(e.encounter_context.as_str().to_string());
+            gloss.push(e.gloss.clone());
+            dwell.push(e.hover_dwell_ms);
+            occurred.push(e.occurred_at_ms);
+            created.push(e.created_at_ms);
+        }
+        let res = sqlx::query(
+            // The SELECT list is explicit and mirrors the INSERT column
+            // list one-for-one — INSERT maps positionally, so a `u.*`
+            // with `$2` appended would shift every column by one.
+            "INSERT INTO token_encounters
+               (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+             SELECT u.id, $2, u.lang, u.surface, u.reading, u.pos, u.source, u.encounter_context, u.gloss, u.hover_dwell_ms, u.occurred_at_ms, u.created_at_ms
+             FROM UNNEST
+               ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::bigint[], $11::bigint[], $12::bigint[])
+               AS u(id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(user_id)
+        .bind(&lang)
+        .bind(&surface)
+        .bind(&reading)
+        .bind(&pos)
+        .bind(&source)
+        .bind(&ctx)
+        .bind(&gloss)
+        .bind(&dwell)
+        .bind(&occurred)
+        .bind(&created)
+        .persistent(false)
+        .execute(&mut **tx)
+        .await?;
+        Ok(res.rows_affected() as usize)
+    }
+
     #[async_trait]
     impl Store for PgStore {
+        async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
+            let row = sqlx::query("SELECT request_hash, lemmas FROM heard_event_receipts WHERE user_id=$1 AND event_id=$2")
+                .bind(user).bind(event_id).persistent(false).fetch_optional(&self.pool).await?;
+            row.map(|r| Ok(HeardReceipt {
+                request_hash: r.try_get("request_hash")?,
+                lemmas: usize::try_from(r.try_get::<i64, _>("lemmas")?)?,
+            })).transpose()
+        }
+
+        async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
+            encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)> {
+            let mut tx = self.pool.begin().await?;
+            // The follow-up SELECT must see a concurrent winner's commit even
+            // if the INSERT's own snapshot did not contain it.
+            sqlx::Executor::execute(&mut *tx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            let lemmas = i64::try_from(encounters.len())?;
+            let inserted = sqlx::query("INSERT INTO heard_event_receipts(user_id,event_id,request_hash,lemmas,created_at_ms) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,event_id) DO NOTHING")
+                .bind(user).bind(event_id).bind(request_hash).bind(lemmas).bind(now_ms())
+                .persistent(false).execute(&mut *tx).await?.rows_affected();
+            if inserted == 0 {
+                let row = sqlx::query("SELECT request_hash, lemmas FROM heard_event_receipts WHERE user_id=$1 AND event_id=$2")
+                    .bind(user).bind(event_id).persistent(false).fetch_one(&mut *tx).await?;
+                let receipt = HeardReceipt {
+                    request_hash: row.try_get("request_hash")?,
+                    lemmas: usize::try_from(row.try_get::<i64, _>("lemmas")?)?,
+                };
+                receipt.check(request_hash)?;
+                tx.commit().await?;
+                return Ok((receipt, 0));
+            }
+            let stored = insert_encounters(&mut tx, user, &encounters).await?;
+            tx.commit().await?;
+            Ok((HeardReceipt { request_hash: request_hash.into(), lemmas: encounters.len() }, stored))
+        }
         async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
             let rows:Vec<String>=sqlx::query_scalar("SELECT summary FROM reading_documents WHERE user_id=$1 ORDER BY updated_at_ms DESC,id").bind(user).fetch_all(&self.pool).await?;
             Ok(rows.iter().map(|s|serde_json::from_str(s)).collect::<Result<_,_>>()?)
@@ -2266,54 +2404,7 @@ mod pg {
             let mut tx = self.pool.begin().await?;
             let mut stored = 0usize;
 
-            if !batch.encounters.is_empty() {
-                let n = batch.encounters.len();
-                let (mut id, mut lang, mut surface, mut reading, mut pos, mut source, mut ctx, mut gloss, mut dwell, mut occurred, mut created) = (
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                    Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-                );
-                for e in &batch.encounters {
-                    id.push(e.id.clone());
-                    lang.push(e.lang.clone());
-                    surface.push(e.surface.clone());
-                    reading.push(e.reading.clone());
-                    pos.push(e.pos.clone());
-                    source.push(e.source.clone());
-                    ctx.push(e.encounter_context.as_str().to_string());
-                    gloss.push(e.gloss.clone());
-                    dwell.push(e.hover_dwell_ms);
-                    occurred.push(e.occurred_at_ms);
-                    created.push(e.created_at_ms);
-                }
-                let res = sqlx::query(
-                    // The SELECT list is explicit and mirrors the INSERT column
-                    // list one-for-one — INSERT maps positionally, so a `u.*`
-                    // with `$2` appended would shift every column by one.
-                    "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-                     SELECT u.id, $2, u.lang, u.surface, u.reading, u.pos, u.source, u.encounter_context, u.gloss, u.hover_dwell_ms, u.occurred_at_ms, u.created_at_ms
-                     FROM UNNEST
-                       ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::bigint[], $11::bigint[], $12::bigint[])
-                       AS u(id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-                     ON CONFLICT (id) DO NOTHING",
-                )
-                .bind(&id)
-                .bind(user_id)
-                .bind(&lang)
-                .bind(&surface)
-                .bind(&reading)
-                .bind(&pos)
-                .bind(&source)
-                .bind(&ctx)
-                .bind(&gloss)
-                .bind(&dwell)
-                .bind(&occurred)
-                .bind(&created)
-                .execute(&mut *tx)
-                .await?;
-                stored += res.rows_affected() as usize;
-            }
+            stored += insert_encounters(&mut tx, user_id, &batch.encounters).await?;
 
             if !batch.actions.is_empty() {
                 let n = batch.actions.len();
