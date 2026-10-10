@@ -5,7 +5,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { COUNTERS, SHELL_METACHARACTERS, stepsFor } from "./test-all.mjs";
+import {
+  COUNTERS,
+  CRLF_SUSPECT_FILES,
+  SHELL_METACHARACTERS,
+  stepsFor,
+} from "./test-all.mjs";
 
 test("vitest: sums the packages, green", () => {
   const out = [
@@ -150,4 +155,26 @@ test("no step's arguments would be parsed by cmd.exe", () => {
       );
     }
   }
+});
+
+test("a repo-wide prettier failure is diagnosed as line endings", () => {
+  const prettier = stepsFor({}).find((s) => s.name === "prettier --check");
+  // The real Windows output: every text file in the repo, none of them
+  // actually misformatted.
+  const windows =
+    "Checking formatting...\n[warn] apps/web/src/App.tsx\n" +
+    "[warn] Code style issues found in 335 files. Run Prettier with " +
+    "--write to fix.";
+  assert.ok(prettier.hintWhen(windows));
+  // An ordinary lapse must NOT be told it is a line-ending problem.
+  const ordinary =
+    "Checking formatting...\n[warn] scripts/test-all.test.mjs\n" +
+    "[warn] Code style issues found in 1 file. Run Prettier with " +
+    "--write to fix.";
+  assert.equal(prettier.hintWhen(ordinary), false);
+  assert.equal(prettier.hintWhen("Checking formatting...\n"), false);
+  // The hint has to tell them how to tell the two apart themselves.
+  assert.match(prettier.hint, /git ls-files --eol/);
+  assert.match(prettier.hint, /git checkout-index -a -f/);
+  assert.ok(CRLF_SUSPECT_FILES > 1);
 });

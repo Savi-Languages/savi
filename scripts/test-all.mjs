@@ -71,6 +71,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SHELL_METACHARACTERS = /[&|<>^]/;
 
 /**
+ * How many prettier complaints mean "line endings" rather than "formatting".
+ *
+ * A real formatting lapse is one file, or a handful from one commit. The
+ * repo-wide number only happens when every file is wrong in the same way,
+ * and there is one way for that to be true.
+ */
+export const CRLF_SUSPECT_FILES = 20;
+
+/**
  * How to read a pass/fail count out of a step's output.
  *
  * Each returns `{ passed, failed }`, or null when the step has no countable
@@ -148,6 +157,27 @@ const STEPS = [
       "--check",
       "**/*.{ts,tsx,mjs,js,css,yml,yaml}",
     ],
+    // Dozens of files flagged at once is not dozens of misformatted files.
+    // Prettier's `endOfLine` default is "lf", so a CRLF working tree fails
+    // every text file in the repo and says nothing about why — reported
+    // from Windows as 335 files when not one was actually misformatted.
+    // `.gitattributes` prevents it; this is for a checkout that predates
+    // the attributes, where the files on disk are still CRLF.
+    hintWhen: (out) => {
+      const m = /Code style issues found in (\d+) files/.exec(out);
+      return m !== null && Number(m[1]) >= CRLF_SUSPECT_FILES;
+    },
+    hint: [
+      "that many files at once is usually line endings, not formatting.",
+      "  check one:   git ls-files --eol packages/ui/src/lib/format.ts",
+      "    w/crlf     the working tree is CRLF. Commit or stash first,",
+      "               then:  git checkout-index -a -f",
+      "               (it overwrites every file from the index)",
+      "    attr/      empty means .gitattributes is not in effect yet;",
+      "               pull first, then run the above",
+      "    w/lf       line endings are fine and this is real formatting:",
+      "               prettier --write one file and `git diff` it to see",
+    ].join("\n"),
   },
   { name: "cargo fmt --check", cmd: ["cargo", "fmt", "--all", "--check"] },
   { name: "typecheck", cmd: ["pnpm", "typecheck"] },
