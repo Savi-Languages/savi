@@ -3,7 +3,7 @@ import {act,renderHook,waitFor,cleanup} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 const study=vi.hoisted(()=>vi.fn());
 const coverage=vi.hoisted(()=>vi.fn());
-vi.mock('./episodeStudy',()=>({studyEpisode:study, refreshEpisodeCoverage:coverage}));
+vi.mock('./episodeStudy',()=>({studyEpisode:study, refreshEpisodeCoverage:coverage,studyAccountScope:()=> 'account'}));
 vi.mock('./instances',()=>({api:{baseUrl:'test',token:'test'},daemonApi:{baseUrl:'local',token:'local'}}));
 import {useEpisodeStudy} from './useEpisodeStudy';
 import {notifyKnowledgeChanged} from './knowledgeChanges';
@@ -59,4 +59,13 @@ it('does not poll while the document is hidden',async()=>{
  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))});
  await act(async()=>{vi.advanceTimersByTime(120000)});expect(coverage).not.toHaveBeenCalled();
  hidden.mockReturnValue(false);await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))});expect(coverage).toHaveBeenCalledTimes(1);hidden.mockRestore();
+});
+
+it('a failed explicit correction cannot be replayed by automatic timer ticks or minimize/restore',async()=>{
+ vi.useFakeTimers();study.mockResolvedValue({annotated:{lang:'ja',lines:[]}});coverage.mockRejectedValue(Error('legacy full fallback failed'));
+ const {rerender}=renderHook(({active,retry})=>useEpisodeStudy(episode,sidecar,true,retry,active),{initialProps:{active:true,retry:0}});
+ await act(async()=>{});await act(async()=>notifyKnowledgeChanged());expect(coverage).toHaveBeenCalledTimes(1);
+ for(let i=0;i<60;i++)await act(async()=>{vi.advanceTimersByTime(60000)});
+ rerender({active:false,retry:0});rerender({active:true,retry:0});await act(async()=>{});expect(coverage).toHaveBeenCalledTimes(1);
+ rerender({active:true,retry:1});await act(async()=>{});expect(coverage).toHaveBeenCalledTimes(2);
 });

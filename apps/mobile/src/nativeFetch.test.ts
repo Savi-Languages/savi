@@ -128,3 +128,20 @@ it("invalidates offline episode analysis after a learning action and isolates tr
   transport.mockRejectedValue(Error("offline"));
   await expect(fetch(analysis())).rejects.toThrow("offline");
 });
+
+it('a coverage read neither overwrites nor invalidates the offline study snapshot',async()=>{
+  const transport=vi.fn();const f=cachedNativeFetch(transport);
+  const token='header.'+btoa(JSON.stringify({sub:'coverage-reader'}))+'.sig';
+  const headers={authorization:'Bearer '+token,'content-type':'application/json'};
+  const study={method:'POST',headers,body:JSON.stringify({episodeId:'e',lang:'ja',lines:[]})};
+  transport.mockResolvedValueOnce(new Response(JSON.stringify({annotated:{lines:[]}}),{status:200}));
+  await f('https://savi.example/v2/study/episode',study);
+  const before=[...data.entries()];
+  transport.mockResolvedValueOnce(new Response(JSON.stringify({revision:'same'}),{status:200}));
+  await f('https://savi.example/v2/study/coverage',{method:'POST',headers,body:JSON.stringify({lang:'ja',terms:[],previous:'same'})});
+  expect([...data.entries()]).toEqual(before);
+  transport.mockRejectedValueOnce(Error('offline'));
+  const offline=await f('https://savi.example/v2/study/episode',study);
+  expect(offline.headers.get('x-savi-offline')).toBe('1');
+  expect(await offline.json()).toEqual({annotated:{lines:[]}});
+});

@@ -12,7 +12,7 @@ export function episodeAssetKey(episode: LibraryEpisode, kind: 'audio' | 'sideca
     episode.source === 'daemon' ? [episode.durationMs, episode.lineCount] : null]);
 }
 export function useEpisodeAudio(episode: LibraryEpisode, accountId: string | undefined, retry: number, onError: (s: string) => void) {
-  const key = JSON.stringify([accountId, episodeAssetKey(episode, 'audio'), daemonApi.baseUrl]);
+  const key = JSON.stringify([accountId, retry, episodeAssetKey(episode, 'audio'), daemonApi.baseUrl]);
   const [state, setState] = useState<{key: string; url: string} | null>(null);
   const latest = useRef(episode); latest.current = episode;
   const errorHandler = useRef(onError); errorHandler.current = onError;

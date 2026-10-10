@@ -13,7 +13,7 @@ pub struct CoverageBody {
     terms: Vec<Term>,
     previous: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Term { lemma: String, surface: String, reportable: bool }
 
 pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Json(body): Json<CoverageBody>) -> ApiResult<Json<Value>> {
@@ -34,7 +34,7 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
     // Hash the relevant output, not an event watermark: unrelated encounters
     // must not force another download. Recompute after each request so cache
     // invalidation, time-sensitive evidence, and multi-instance TTL still apply.
-    let revision = format!("{:x}", Sha256::digest(serde_json::to_vec(&labels).expect("JSON values serialize")));
+    let revision = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&body.lang, &body.terms, &labels)).expect("JSON values serialize")));
     Ok(Json(if body.previous.as_deref() == Some(revision.as_str()) {
         json!({"revision": revision})
     } else { json!({"revision": revision, "labels": labels}) }))

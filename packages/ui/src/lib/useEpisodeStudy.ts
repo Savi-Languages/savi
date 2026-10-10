@@ -1,6 +1,7 @@
+import {accountScope} from "./accountSubject";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
-import {api, daemonApi} from './instances';
-import {studyEpisode, refreshEpisodeCoverage, type StudyEpisodeIdentity, type StudyTranscript} from './episodeStudy';
+import {daemonApi} from './instances';
+import {studyEpisode, refreshEpisodeCoverage, studyAccountScope, type StudyEpisodeIdentity, type StudyTranscript} from './episodeStudy';
 import {knowledgeRevision, subscribeKnowledge} from './knowledgeChanges';
 import type {LibraryEpisode} from './driveLibrary';
 import type {AnnotatedResponse, AnnotatedToken, Sidecar} from './types';
@@ -20,8 +21,9 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
     sidecar: JSON.parse(transcript),
   } : null), [transcript, episode.source, episode.id, episode.lang]);
   const input = useMemo(() => JSON.parse(key) as {episode: StudyEpisodeIdentity; sidecar: StudyTranscript} | null, [key]);
-  const scope = JSON.stringify([api.baseUrl, api.token, daemonApi.baseUrl, daemonApi.token]);
-  const cacheKey = JSON.stringify([key, scope]);
+  const scope = JSON.stringify([studyAccountScope(), daemonApi.baseUrl, accountScope(daemonApi.token)]);
+  const cacheKey = useMemo(() => JSON.stringify([key, scope]), [key, scope]);
+  const failed = useRef<string | null>(null);
   const cache = useRef<{key: string; annotated: AnnotatedResponse; revision: number; retry: number} | null>(null);
   const [state, setState] = useState({key: '', annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
   useEffect(() => {
@@ -39,6 +41,8 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   useEffect(() => {
     if (cache.current?.key !== cacheKey) cache.current = null;
     if (!enabled || !active || !visible || !input) return;
+    const attempt = JSON.stringify([cacheKey, revision, retry]);
+    if (failed.current === attempt) return;
     let cancelled = false;
     const previous = cache.current;
     const explicit = !!previous && (previous.revision !== revision || previous.retry !== retry);
@@ -48,9 +52,11 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
       : studyEpisode(input.episode, input.sidecar).then(r => r.annotated);
     task.then(annotated => {
       if (cancelled) return;
+      failed.current = null;
       cache.current = {key: cacheKey, annotated, revision, retry};
       setState({key: cacheKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
+      if (!cancelled) failed.current = attempt;
       if (!cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
         studyError: 'Word tools could not refresh. You can still listen to the recording.'});
     }).finally(() => { if (busy.current === work) busy.current = null; });

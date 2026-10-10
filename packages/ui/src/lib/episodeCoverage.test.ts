@@ -33,3 +33,15 @@ it('rejects account-switch responses and incomplete overlays',async()=>{
  post.mockResolvedValue({revision:'two',labels:[]});await expect(refreshEpisodeCoverage(annotation(),ep,sidecar)).rejects.toThrow('Invalid');
  post.mockResolvedValue({revision:'three'});await expect(refreshEpisodeCoverage(annotation(),ep,sidecar)).rejects.toThrow('Missing');
 });
+
+it('keeps rich status when a compatible bucket-only server omits the optional field',async()=>{
+ const a=annotation();Object.assign(a.lines[0].tokens[0],{status:'studied'});
+ post.mockResolvedValue({revision:'one',labels:[{bucket:'word_box'}]});
+ const next=await refreshEpisodeCoverage(a,ep,sidecar);expect(next.lines[0].tokens[0].status).toBe('studied');
+});
+it('accepts same-account token rotation without treating it as an account change',async()=>{
+ const token=(n:number)=>'header.'+btoa(JSON.stringify({sub:'same-user',exp:n}))+'.sig';
+ mockApi.token=token(1);let finish!:(x:any)=>void;post.mockImplementationOnce(()=>new Promise(r=>finish=r));
+ const task=refreshEpisodeCoverage(annotation(),ep,sidecar);mockApi.token=token(2);
+ finish({revision:'one',labels:[{bucket:'known'}]});expect((await task).lines[0].tokens[0].bucket).toBe('known');
+});

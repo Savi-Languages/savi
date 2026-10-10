@@ -1,9 +1,12 @@
+import { accountScope } from "./accountSubject";
 import { ApiError } from "./api";
 import { knowledgeRevision } from "./knowledgeChanges";
 import { api, daemonApi } from "./instances";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { AnnotatedResponse, AnnotatedToken, Sidecar, SynthesisReport } from "./types";
+
+export const studyAccountScope = () => JSON.stringify([api.baseUrl, accountScope(api.token)]);
 
 export interface EpisodeStudy {
   annotated: AnnotatedResponse;
@@ -29,7 +32,7 @@ export async function studyEpisode(
     return { annotated, synthesis };
   }
   const transcript = sidecar ?? (await resolveSidecar(episode as LibraryEpisode));
-  const token = api.token;
+  const account = studyAccountScope();
   const base = api.baseUrl;
   const revision = knowledgeRevision();
   const body = {
@@ -37,13 +40,13 @@ export async function studyEpisode(
     lang: episode.lang ?? transcript.lang,
     lines: transcript.lines.map(({ index, text }) => ({ index, text })),
   };
-  const key = JSON.stringify([base, token, revision, body]);
+  const key = JSON.stringify([base, account, revision, body]);
   const existing = pending.get(key);
   if (existing) return existing;
   const task = api
     .postJson<EpisodeStudy>("/v2/study/episode", body)
     .then((result) => {
-      if (api.token !== token || api.baseUrl !== base || knowledgeRevision() !== revision)
+      if (studyAccountScope() !== account || api.baseUrl !== base || knowledgeRevision() !== revision)
         throw Error("Account changed while analyzing the episode");
       return result;
     })
@@ -63,7 +66,7 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
     // passive playback should not recompute a whole local transcript either.
     return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
   }
-  const scope = JSON.stringify([api.baseUrl, api.token]);
+  const scope = studyAccountScope();
   const revision = knowledgeRevision();
   if (unsupported?.scope === scope && Date.now() < unsupported.until)
     return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
@@ -79,7 +82,7 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
   try {
     const response = await api.postJson<{revision: string; labels?: {bucket: AnnotatedToken['bucket'] | null; status?: AnnotatedToken['status'] | null}[]}>(
       '/v2/study/coverage', {lang: episode.lang ?? sidecar.lang, terms, previous: coverageRevisions.get(annotated)});
-    if (scope !== JSON.stringify([api.baseUrl, api.token]) || knowledgeRevision() !== revision) throw Error('Knowledge scope changed');
+    if (scope !== studyAccountScope() || knowledgeRevision() !== revision) throw Error('Knowledge scope changed');
     if (typeof response.revision !== 'string' || (response.labels && response.labels.length !== terms.length)) throw Error('Invalid coverage response');
     if (!response.labels) {
       if (coverageRevisions.get(annotated) !== response.revision) throw Error('Missing coverage labels');
@@ -89,7 +92,7 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
     const next = {...annotated, lines: annotated.lines.map(line => ({...line, tokens: line.tokens.map(token => {
       if (!token.lemma) return token;
       const label = labels[indexes.get(tokenKey(token))!];
-      return {...token, bucket: label.bucket ?? undefined, status: label.status ?? undefined};
+      return {...token, bucket: label.bucket ?? undefined, ...(label.status !== undefined ? {status: label.status ?? undefined} : {})};
     })}))};
     coverageRevisions.set(next, response.revision);
     return next;

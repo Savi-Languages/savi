@@ -1,3 +1,4 @@
+import { accountScope } from "./accountSubject";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
@@ -218,11 +219,12 @@ export class ApiClient {
 
   setToken(token: string): void {
     const v = token.trim();
+    const accountChanged = accountScope(this.token) !== accountScope(v);
     const changed = (v || null) !== this.token;
     if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
-    if (changed) notifyKnowledgeChanged();
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Token for media (`?token=`) URLs when it must differ from the bearer.
