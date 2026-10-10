@@ -28,9 +28,10 @@
 | --- | --- |
 | `200 OK` | `{ "lemmas": <n> }` — count of reportable tokens ingested (0 for a language with no analyzer; not an error). |
 | `200 OK` with `eventId` | `{ "lemmas": <original-n>, "eventId": "<id>" }`. A retry returns the original count, not the number of newly inserted rows or a fresh analysis. |
-| `400 Bad Request` | Empty, oversized, or invalid-character event ID. Invalid JSON/types are rejected by the JSON extractor. |
+| `400 Bad Request` | Empty, oversized, or invalid-character event ID, or malformed JSON syntax. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `409 Conflict` | This account already used the event ID with different request content. Nothing is changed. |
+| `422 Unprocessable Entity` | JSON with missing required fields, wrong field types, or invalid enum values, rejected by the JSON extractor. |
 | `500 Internal Server Error` | Store failure. |
 
 ## Behaviour
