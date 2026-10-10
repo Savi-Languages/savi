@@ -16,7 +16,7 @@
 | `text` | string | Yes | The subtitle line text to tokenize. |
 | `source` | string \| null | No | Provenance, e.g. `"episode:<id>:line:<n>"`. |
 | `occurredAtMs` | integer (i64) \| null | No | Playback time; defaults to the server clock. |
-| `eventId` | string \| null | No | Immutable ID for one listen; 1–128 ASCII letters, digits, `-_.:`. Persist before sending and reuse on retries; generate a new ID for each genuine listen. UUID and existing queue `q-...` IDs are accepted. |
+| `eventId` | string \| null | No | Immutable ID for one listen, unique across every device/install on the account; 1–128 ASCII letters, digits, `-_.:`. Prefer a UUID. Persist before sending and reuse on retries; generate a new ID for each genuine listen. Never use a per-device counter or reset IDs on reinstall. |
 
 ```json
 { "lang": "ja", "text": "黙秘", "source": "episode:Show/Ep1:line:3", "occurredAtMs": 1718000000000 }

@@ -286,6 +286,30 @@ async fn heard_text_receipt_hash_normalizes_wire_defaults_not_sentence_content()
         "encounterContext":"bare","focusSurface":"gato","focusContext":null,"source":null,"occurredAtMs":null});
     assert_eq!(send(&app, post("/v2/events/heard", retry)).await, (StatusCode::OK, expected));
     assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
+    // Persisted request identity must survive refactors of defaults/serde.
+    assert_eq!(state.store.heard_receipt("leon", "normalized").await.unwrap().unwrap().request_hash,
+        "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62");
+}
+
+#[tokio::test]
+async fn heard_receipt_ingest_refreshes_reports_but_replays_do_not_rebuild() {
+    let (app, state) = app_with_state();
+    let uri = format!("/v2/words/es/distribution?gainsFrom={}", T0 - 86_400_000);
+    let (status, before) = send(&app, get(&uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["summary"]["tracked"], 0);
+    let (_, report_before) = send(&app, get("/v2/words/es/report")).await;
+    let payload = serde_json::json!({"eventId":"cache-refresh","lang":"es","text":"nube","occurredAtMs":T0});
+    assert_eq!(send(&app, post("/v2/events/heard", payload.clone())).await.0, StatusCode::OK);
+    let (_, after) = send(&app, get(&uri)).await;
+    assert_eq!(after["summary"]["tracked"], 1);
+    let (_, report_after) = send(&app, get("/v2/words/es/report")).await;
+    assert_ne!(report_before, report_after);
+    assert_eq!(state.distribution_builds("leon", "es"), 2);
+    assert_eq!(send(&app, post("/v2/events/heard", payload)).await.0, StatusCode::OK);
+    assert_eq!(send(&app, get(&uri)).await.1, after);
+    assert_eq!(send(&app, get("/v2/words/es/report")).await.1, report_after);
+    assert_eq!(state.distribution_builds("leon", "es"), 2, "retry does not invalidate unchanged data");
 }
 
 #[tokio::test]
