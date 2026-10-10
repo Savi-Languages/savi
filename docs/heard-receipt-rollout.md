@@ -59,4 +59,43 @@ when explicitly requested. `.github/workflows/heard-receipts.yml` provides a
 PostgreSQL 17 service and runs on draft PRs too. It has read-only repository
 permissions and no deployment, cloud-auth, or production-secret steps.
 
-Validation and final review results are recorded below after execution.
+## Verified results (2026-10-10 UTC)
+
+Implementation/test head: `7e8a9a09133bee82ecac2bb7ba43e3e239927cc5`.
+Later review-record/API-doc edits do not change this tested code.
+
+- [Full focused CI](https://github.com/Savi-Languages/savi/actions/runs/38034338031)
+  passed: default-feature all-target compilation and **317 tests**, zero
+  failures. Breakdown: library 179, API 87, live-route compatibility 1, mobile
+  study 5, Reading 4, settings 7, watch review 22, real PostgreSQL receipt
+  acceptance 1, existing PostgreSQL storage 11. CI used PostgreSQL 17.
+- Two pre-existing isolated-database tests remain ignored in the normal CI
+  command. Both were explicitly run and **passed locally on PostgreSQL 16**:
+  `snapshot_transactions_tolerate_existing_pooler_statement_names` and
+  `postgres_reading_preserves_ownership_and_single_winner_progress`.
+- Local default-feature API suite: **87 passed**. The focused `heard_` filter
+  also passed all 9 selected tests, including the new report-cache regression
+  and golden request hash.
+- Local PostgreSQL 16: receipt acceptance **1 passed**, existing store tests
+  **11 passed**. Receipt acceptance exercises eight concurrent retries,
+  conflicting requests, fresh-connection replay, account isolation, new
+  listens, changed/empty analysis, failed-write rollback, RLS and fixture purge.
+- The local server was stopped after verification. Test roles/data were only
+  in the explicitly named disposable local databases; no production URL was
+  used. No regular apps were replaced.
+- Independent read-only **Claude Code Opus 5.5** review of the full final code
+  diff found no confirmed blockers, high or critical findings. Codex checked
+  its conditional migration/erasure questions against source. See the
+  [review record](heard-receipt-review.md) for resolutions and accepted limits.
+
+Additional explicit inherited-check command (separate disposable database and
+role because the inherited tests enforce this URL prefix):
+
+```sh
+SAVI_EGRESS_TEST_DATABASE_URL=postgres://savi_egress@127.0.0.1:55441/savi_egress_qa cargo test -p savi-cloud --features postgres --locked --lib --test reading -- --ignored --test-threads=1
+```
+
+The extraction reused the original implementation/regressions; this task does
+not claim a fresh red-before-fix reproduction. Review-ready does not mean
+released: dependency reconciliation, release-version/capability coordination,
+human approval, and the user-controlled merge/deployment workflow remain.
