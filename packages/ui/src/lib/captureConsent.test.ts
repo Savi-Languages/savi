@@ -179,3 +179,28 @@ describe("resetCaptureConsent", () => {
     expect(getConsentState().status).toBe("unknown");
   });
 });
+
+function deferredConsentClient() {
+ let finish!:(r:Response)=>void;
+ let first=true;
+ const api=new ApiClient({defaultOrigin:"https://cloud.test",storage:new MemoryStorage(),fetchFn:async(_input,init)=>{
+  if((init?.method??"GET")==="GET" && first){first=false;return new Promise<Response>(r=>{finish=r});}
+  return consentResponse();
+ }});
+ api.setToken("first");return {api,finish:()=>finish(consentResponse())};
+}
+function consentResponse(){return new Response(JSON.stringify({settings:{captureConsent:{value:{acceptedAtMs:1,version:CONSENT_VERSION}}}}),{status:200});}
+it("a same-account settings write during consent loading recovers instead of getting stuck",async()=>{
+ const {api,finish}=deferredConsentClient();const pending=loadCaptureConsent(api);
+ await api.putSetting("targetLanguage","ja",2);finish();await pending;
+ expect(getConsentState().status).toBe("accepted");
+});
+it("an old token's failed consent load cannot overwrite a newer accepted load",async()=>{
+ const {api,finish}=deferredConsentClient();const pending=loadCaptureConsent(api);
+ api.setToken("refreshed");await loadCaptureConsent(api);expect(getConsentState().status).toBe("accepted");
+ finish();await pending;expect(getConsentState().status).toBe("accepted");
+});
+it("reset fences a pending consent load even without a subsequent load",async()=>{
+ const {api,finish}=deferredConsentClient();const pending=loadCaptureConsent(api);
+ resetCaptureConsent();finish();await pending;expect(getConsentState().status).toBe("unknown");
+});

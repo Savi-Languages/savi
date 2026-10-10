@@ -6,7 +6,7 @@ function setup(handler:()=>Promise<Response> = async()=>response(200)) {
  api.setToken("first");return {api,fetch};
 }
 function response(status:number,value:unknown={settings:{answer:{value:1}}},headers={}){return new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json",...headers}});}
-afterEach(()=>vi.useRealTimers());
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 it("shares concurrent reads and briefly reuses successful settings",async()=>{
  const {api,fetch}=setup();await Promise.all(Array.from({length:100},()=>api.getSettings()));await api.getSettings();expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -27,11 +27,15 @@ it("rejects an old account response even without another settings read",async()=
 });
 it("a write fences a stale GET and invalidates the completed cache",async()=>{
  let finish!:(r:Response)=>void;const {api,fetch}=setup(()=>new Promise(r=>{finish=r}));const pending=api.getSettings();
- fetch.mockResolvedValue(response(200,{value:2,version:2,updatedAtMs:2}));await api.putSetting("answer",2,2);finish(response(200));await expect(pending).rejects.toThrow(/changed|superseded/i);
- fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));expect((await api.getSettings()).settings.answer.value).toBe(2);
+ fetch.mockResolvedValue(response(200,{value:2,version:2,updatedAtMs:2}));await api.putSetting("answer",2,2);fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));finish(response(200));expect((await pending).settings.answer.value).toBe(2);
+ expect((await api.getSettings()).settings.answer.value).toBe(2);
 });
 it("bounds unauthorized retries and lets fresh credentials recover immediately",async()=>{
  vi.useFakeTimers();const {api,fetch}=setup(async()=>response(401));await api.getSettings().catch(()=>{});vi.advanceTimersByTime(29000);await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(1);
  vi.advanceTimersByTime(1001);await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(2);
  api.setToken("refreshed");fetch.mockResolvedValue(response(200));await api.getSettings();expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("copies JSON settings without requiring structuredClone in older WebViews",async()=>{
+ vi.stubGlobal("structuredClone",undefined);const {api}=setup();const first=await api.getSettings();first.settings.answer.value=99;expect((await api.getSettings()).settings.answer.value).toBe(1);
 });
