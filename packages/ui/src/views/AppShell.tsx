@@ -15,6 +15,8 @@ interface Props {
   /** Optional count badge per page (e.g. cards due for review). */
   badges?: Partial<Record<PageId, number>>;
   children: ReactNode;
+  /** Reserve scroll space for the fixed mini player. */
+  playerMinimized?: boolean;
 }
 
 /** The nav glyph for each page — see `Icon` for why these are inline SVG. */
@@ -35,7 +37,7 @@ function Badge({ count }: { count: number }): ReactNode {
   );
 }
 
-export default function AppShell({ route, badges, children }: Props) {
+export default function AppShell({ route, badges, children, playerMinimized = false }: Props) {
   const active = route.page;
 
   const item = (page: PageId, layout: "side" | "bottom"): ReactNode => {
@@ -73,7 +75,9 @@ export default function AppShell({ route, badges, children }: Props) {
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main
+        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${playerMinimized ? "pb-20" : ""}`}
+      >
         {/* Keyed on the route so navigating away from a broken page clears the
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>

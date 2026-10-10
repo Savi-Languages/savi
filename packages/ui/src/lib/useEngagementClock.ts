@@ -40,7 +40,7 @@ export interface UseEngagementClockOptions {
   ended?: () => boolean;
   /** Master switch — a paused/idle surface still needs the clock mounted so it
    *  can flush, so this gates accrual rather than the hook itself. */
-  enabled?: boolean;
+  enabled?: boolean | (() => boolean);
   /** Called once per flush to DRAIN the speech played since the last flush
    *  (SV-30 measured WPM). Return `undefined` when nothing accrued — the
    *  session then carries no speech fields rather than zeros. */
@@ -102,7 +102,8 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
 
     const sample = (): void => {
       const o = optsRef.current;
-      if (o.enabled === false || !o.lang) return;
+      const enabled = typeof o.enabled === "function" ? o.enabled() : o.enabled;
+      if (enabled === false || !o.lang) return;
       clock.tick(performance.now(), Date.now(), {
         playing: o.playing?.() ?? false,
         visible: document.visibilityState === "visible",
