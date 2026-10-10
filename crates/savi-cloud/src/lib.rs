@@ -44,8 +44,9 @@ pub mod targets;
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
 pub mod watch_discovery;
-pub mod watch_review;
-pub mod watch_selection;
+mod target_dictionary;
+pub mod study;
+mod study_coverage;
 
 use std::sync::Arc;
 

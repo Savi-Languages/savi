@@ -49,12 +49,12 @@ import { ReadingRepository } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
-  AnnotatedToken,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
 
-import { studyEpisode } from "../lib/episodeStudy";
+import { useEpisodeStudy } from "../lib/useEpisodeStudy";
+import { useEpisodeAudio, episodeAssetKey } from "../lib/useEpisodeAudio";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -158,12 +158,11 @@ export default function PlayerView({
   episodeNavigation,
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
-  const targetLemmas = new Set(targetWords.map((word) => word.lemma));
-  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
-  const [error, setError] = useState<SaviError | null>(null);
-  // Kept apart from `error` (transcript/source resolution) so recovering the
-  // <audio> element can clear ITS failure without hiding a sidecar failure.
-  const [audioError, setAudioError] = useState<SaviError | null>(null);
+  const targetLemmas = new Set(targetWords.map(word => word.lemma));
+  const sidecarKey = JSON.stringify([accountId, episodeAssetKey(episode, 'sidecar')]);
+  const [loadedSidecar, setSidecar] = useState<{key: string; value: Sidecar} | null>(null);
+  const sidecar = loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
+  const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
@@ -201,9 +200,8 @@ export default function PlayerView({
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
-  const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
-  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
   const [showTranslations, setShowTranslations] = useState(() =>
@@ -350,127 +348,7 @@ export default function PlayerView({
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
-  // `<audio src>` — only when the episode can't be streamed (see below).
-  const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  // The streaming player feeding the element, when there is one. It sets the
-  // element's src itself (a MediaSource URL), so `audioSrc` stays null.
-  const streamRef = useRef<StreamingAudio | null>(null);
-  // Resume playback once a fallback `<audio src>` has loaded.
-  const playAfterFallbackRef = useRef(false);
-  // The fallback's own source release: without a service worker (the desktop
-  // included) its URL is a blob of the WHOLE episode. Released when the
-  // source effect starts over or the player unmounts, like the first source.
-  const fallbackRevokeRef = useRef<(() => void) | null>(null);
-  // Bumped by Retry when the audio never got going at all (e.g. the Drive
-  // token mint failed): starting over is the only way out of that state.
-  const [audioUrlNonce, setAudioUrlNonce] = useState(0);
-  // Which run of the source effect is current, so a fallback resolved after
-  // it started over is released instead of installed.
-  const sourceGenRef = useRef(0);
-
-  // The stream gave up mid-play (fetches keep failing): carry on through
-  // `<audio src>` at the same spot, still playing if it was.
-  const fallBackToSrc = (): void => {
-    const stream = streamRef.current;
-    if (!stream) return;
-    const gen = sourceGenRef.current;
-    const el = audioRef.current;
-    const at = el
-      ? recoveryPositionMs(
-          el.currentTime * 1000,
-          lastGoodRef.current?.posMs ?? currentMsRef.current,
-        )
-      : null;
-    stream.destroy();
-    streamRef.current = null;
-    if (at !== null && restoredRef.current) {
-      pendingSeekRef.current = at;
-      heldRestoreRef.current = false;
-      showSeekTarget(at);
-    }
-    playAfterFallbackRef.current = wantPlayRef.current;
-    setAudioError(null);
-    resolveAudioUrl(episode)
-      .then((resolved) => {
-        // The source effect started over (or the player left) meanwhile.
-        if (sourceGenRef.current !== gen) {
-          resolved.revoke?.();
-          return;
-        }
-        fallbackRevokeRef.current?.();
-        fallbackRevokeRef.current = resolved.revoke ?? null;
-        setAudioSrc(resolved.url);
-      })
-      .catch((e: unknown) =>
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "audio_unloadable",
-          }),
-        ),
-      );
-  };
-
-  // How the audio reaches the element. Streamed (streamingAudio.ts) wherever
-  // the browser has Media Source Extensions and the file is a fragmented MP4:
-  // full length known at once, fetching from wherever playback is. Otherwise
-  // — a plain MP4, no MSE, a stream that can't start — `<audio src>` exactly
-  // as before: the daemon URL, the SW-proxied Drive URL, or a blob URL.
-  useEffect(() => {
-    let revoke: (() => void) | undefined;
-    let cancelled = false;
-    const audio = audioRef.current;
-    void (async () => {
-      // A native foreground service owns its own media pipeline: no MSE there.
-      if (audio && !hasNativePlayback() && StreamingAudio.supported()) {
-        const stream = new StreamingAudio(audio, episodeRangeFetcher(episode), {
-          knownDurationMs: episode.durationMs > 0 ? episode.durationMs : 0,
-          onFatal: () => {
-            if (!cancelled && streamRef.current === stream) fallBackToSrc();
-          },
-        });
-        streamRef.current = stream;
-        let ok = false;
-        try {
-          ok = await stream.start();
-        } catch {
-          ok = false; // the head/index fetch failed: let <audio src> try
-        }
-        if (cancelled) return;
-        if (ok) return;
-        stream.destroy();
-        if (streamRef.current === stream) streamRef.current = null;
-      }
-      const resolved = await resolveAudioUrl(episode);
-      if (cancelled) {
-        resolved.revoke?.();
-        return;
-      }
-      revoke = resolved.revoke;
-      setAudioSrc(resolved.url);
-    })().catch((e: unknown) => {
-      // An AUDIO failure, not a transcript one — so Retry knows to start the
-      // audio over rather than reload the sidecar.
-      if (!cancelled)
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "audio_unloadable",
-          }),
-        );
-    });
-    return () => {
-      cancelled = true;
-      sourceGenRef.current += 1;
-      streamRef.current?.destroy();
-      streamRef.current = null;
-      revoke?.();
-      fallbackRevokeRef.current?.();
-      fallbackRevokeRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc
-    // reads refs + episode
-  }, [episode, audioUrlNonce]);
+  const audioSrc = useEpisodeAudio(episode, accountId, reloadNonce, setError);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -508,7 +386,7 @@ export default function PlayerView({
                 });
           void enqueued.then(drainSoon);
         });
-        setSidecar(s);
+        setSidecar({key: sidecarKey, value: s});
       })
       .catch((e: unknown) => {
         if (!cancelled)
@@ -522,7 +400,7 @@ export default function PlayerView({
       trackerRef.current?.flush();
       trackerRef.current = null;
     };
-  }, [episode.id, reloadNonce]);
+  }, [sidecarKey, reloadNonce]);
 
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
@@ -858,48 +736,7 @@ export default function PlayerView({
 
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
-  useEffect(() => {
-    setFlagLemmas(new Map());
-    if (!sidecar || !wordTools.enabled) {
-      setAnnotated(new Map());
-      setStudyError(null);
-      return;
-    }
-    let cancelled = false;
-    let owner: string | null;
-    try {
-      owner = accountSubject(api.token);
-    } catch {
-      owner = null;
-    }
-    setStudyError(null);
-    studyEpisode(episode, sidecar)
-      .then(({ annotated: r }) => {
-        if (!cancelled) {
-          setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
-          const flagLemmas = new Map<
-            number,
-            { owner: string; lemmas: readonly string[] }
-          >();
-          if (owner !== null)
-            for (const line of r.lines)
-              if (line.flagLemmas !== undefined)
-                flagLemmas.set(line.index, { owner, lemmas: line.flagLemmas });
-          setFlagLemmas(flagLemmas);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAnnotated(new Map());
-          setStudyError(
-            "Word tools could not load. You can still listen to the recording.",
-          );
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [episode, sidecar, studyRevision, wordTools.enabled]);
+
 
   useEffect(() => {
     try {
@@ -2100,7 +1937,7 @@ export default function PlayerView({
             if (!response.ok) throw Error("Original episode audio is unavailable.");
             return response.blob();
           }}
-          onClose={() => { closeDefinition(); setStudyRevision(n => n + 1); }}
+          onClose={closeDefinition}
           onSaved={setStudyNotice}
           onMarkedKnown={(lemma) => setKnownLemmas(current => new Set(current).add(lemma))}
         />

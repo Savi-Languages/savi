@@ -31,7 +31,7 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     const group = prefix + resource + ":",
       generation = generations.get(group) ?? 0;
     let cacheIdentity = req.url;
-    let readOnly = req.method === "GET";
+    let readOnly = req.method === "GET" || (req.method === "POST" && url.pathname === "/v2/study/coverage");
     let saveGeneratedCard = false;
     if (
       req.method === "POST" &&
@@ -59,6 +59,7 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     }
     const eligible =
       prefix &&
+      url.pathname !== "/v2/study/coverage" &&
       (readOnly || saveGeneratedCard) &&
       !/\/(token|keys|screenshot)(\/|$)/.test(url.pathname) &&
       url.pathname.startsWith("/v2/");
