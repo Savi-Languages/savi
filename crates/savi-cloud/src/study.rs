@@ -70,7 +70,7 @@ pub async fn episode(
                 }
                 let reportable=components.iter().any(|part| part.lemma.is_some());
                 if components.len()<=1 {components.clear();}
-                let bucket=t.lemma.as_ref().and_then(|l|prior.get(l));
+                let bucket=if reportable {t.lemma.as_ref().and_then(|l|prior.get(l))} else {None};
                 let status=t.lemma.as_ref().and_then(|l|knowledge.status(l,&t.text,reportable));
                 json!({"text":t.text,"reading":t.reading,"lemma":t.lemma,"bucket":bucket,"parts":components,"reportable":reportable,"status":status})
             }).collect::<Vec<_>>();

@@ -2,7 +2,7 @@
 //! is deliberately separate from vocabulary reportability.
 use crate::{
     deck_cache::Projections,
-    error::{ApiError, ApiResult},
+    error::ApiResult,
     watch_selection::{self, KnowledgeSnapshot},
     AppState,
 };
@@ -17,7 +17,7 @@ use std::{
 
 pub(crate) struct ReadingKnowledge {
     projection: Arc<Projections>,
-    anki: HashMap<String, bool>,
+    anki: Arc<HashMap<String, bool>>,
     pub baseline: &'static str,
     pub observed_at_ms: Option<i64>,
 }
@@ -32,33 +32,22 @@ impl ReadingKnowledge {
     }
     pub async fn evidence(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
         let evidence = s.reading_evidence_cache.load(user, lang, || async {
-        let snapshot = s
-            .store
-            .watch_context_get(user, &format!("anki:{lang}"))
-            .await?
-            .map(|raw| serde_json::from_str::<KnowledgeSnapshot>(&raw))
-            .transpose()
-            .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
-        Ok(crate::reading_evidence_cache::Evidence::new(snapshot, watch_selection::knowledge_baseline(s, user).await?))
+        let raw = s.store.watch_context_get(user, &format!("anki:{lang}")).await?;
+        let mut malformed=false;
+        let snapshot=raw.and_then(|raw|match serde_json::from_str::<KnowledgeSnapshot>(&raw) {
+            Ok(value)=>Some(value),
+            Err(_)=>{malformed=true;crate::savi_warn!("reading_evidence unavailable reason=invalid_snapshot");None}
+        });
+        Ok(crate::reading_evidence_cache::Evidence::new(snapshot, if malformed {"open_world"} else {watch_selection::knowledge_baseline(s, user).await?}))
         }).await?;
         Ok(evidence)
     }
     pub fn from_evidence(lang: &str, projection: Arc<Projections>, evidence: &crate::reading_evidence_cache::Evidence) -> Self {
         let snapshot = evidence.snapshot.as_ref();
         let now = savi_core::event::now_ms();
-        let mut anki = HashMap::new();
-        if let Some(snapshot) = snapshot.as_ref().filter(|v| {
-            v.lang == lang && v.observed_at_ms <= now && now - v.observed_at_ms <= 30 * 86400000
-        }) {
-            for entry in &snapshot.entries {
-                let known = entry.reviewed
-                    && !entry.suspended
-                    && entry.interval_days >= savi_core::vocab::MATURE_INTERVAL_DAYS;
-                anki.entry(entry.text.clone())
-                    .and_modify(|v| *v |= known)
-                    .or_insert(known);
-            }
-        }
+        let anki = if snapshot.as_ref().is_some_and(|v|v.lang==lang && v.observed_at_ms<=now && now-v.observed_at_ms<=30*86400000) {
+            evidence.anki.clone()
+        } else {Arc::new(HashMap::new())};
         Self {
             projection,
             anki,
