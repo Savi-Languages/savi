@@ -266,3 +266,30 @@ async fn gzip_negotiation_reduces_large_transcript_responses() {
     std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(compressed.as_ref()), &mut decoded).unwrap();
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(),serde_json::from_slice::<serde_json::Value>(&plain).unwrap());
 }
+
+#[tokio::test]
+async fn coverage_is_bounded_account_scoped_and_omits_unchanged_labels() {
+    let router = app();
+    let body = serde_json::json!({"lang":"ja","terms":[{"lemma":"食べる","surface":"食べない","reportable":true}]});
+    let (status, first) = request(router.clone(), "/v2/study/coverage", body.clone()).await;
+    assert_eq!(status, 200);
+    assert!(first["revision"].as_str().is_some());
+    assert_eq!(first["labels"].as_array().unwrap().len(), 1);
+    let mut conditional = body.clone(); conditional["previous"] = first["revision"].clone();
+    let (_, unchanged) = request(router.clone(), "/v2/study/coverage", conditional.clone()).await;
+    assert!(unchanged.get("labels").is_none());
+    assert!(unchanged.to_string().len() < 100);
+    let (status, _) = request(router.clone(), "/v2/words/mark-known", serde_json::json!({"lang":"ja","lemma":"食べる"})).await;
+    assert_eq!(status, 200);
+    let (_, changed) = request(router.clone(), "/v2/study/coverage", conditional).await;
+    assert_ne!(changed["revision"], first["revision"]);
+    assert_eq!(changed["labels"][0]["bucket"], "known");
+    let other = router.clone().oneshot(Request::builder().method("POST").uri("/v2/study/coverage")
+        .header("authorization", "Bearer dev:learner-b").header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let other: serde_json::Value = serde_json::from_slice(&other.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(other["labels"][0]["bucket"].is_null());
+    let bad = serde_json::json!({"lang":"ja","terms":[{"lemma":"x".repeat(1001),"surface":"x","reportable":true}]});
+    assert_eq!(request(router.clone(), "/v2/study/coverage", bad).await.0, 400);
+    assert_eq!(request(router, "/v2/study/coverage", serde_json::json!({"lang":"xx","terms":[]})).await.0, 400);
+}
