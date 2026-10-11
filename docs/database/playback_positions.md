@@ -14,10 +14,10 @@
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `user_id` | TEXT | no | Part of the PRIMARY KEY `(user_id, episode_key)`. |
-| `episode_key` | TEXT | no | Part of the PRIMARY KEY. The episode's durable identity: capture id, or `ingest:<library path>` for a legacy/ingested episode. Never a title or transcript text. |
+| `episode_key` | TEXT | no | Part of the PRIMARY KEY. SHA-256 (64 lowercase hex chars) of the episode's durable identity — its capture id, or `ingest:<library path>` for a legacy/ingested episode. Hashed by the client, so the cloud never sees a title or path. |
 | `position_ms` | BIGINT | no | Playback offset. `0` = finished / start fresh (a tombstone, so a finish beats an older mid-episode position from another device). |
 | `duration_ms` | BIGINT | yes | Episode length the writer saw; lets a reader ignore a position at/past the end of a since-re-condensed episode. |
-| `updated_at_ms` | BIGINT | no | Writer's clock; the LWW tiebreaker (ties accept). |
+| `updated_at_ms` | BIGINT | no | Writer's clock, clamped server-side to the server's "now" so a future-dated device can't pin the row; the LWW tiebreaker (ties accept). |
 
 ## Indexes
 
@@ -27,7 +27,7 @@ The PRIMARY KEY `(user_id, episode_key)` — every access is a point read/write.
 
 - **LWW in one statement:** `INSERT … ON CONFLICT (user_id, episode_key) DO UPDATE … WHERE playback_positions.updated_at_ms <= EXCLUDED.updated_at_ms`, then the winning row is read back and returned.
 - **Not an event stream:** no UUID, no `seq`, not part of `POST /v2/events`, nothing Level-2 reads it.
-- **Privacy:** an episode identity and three integers. No text, no audio.
+- **Privacy:** a hash and three integers. No text, no audio, no titles — not even in request logs.
 
 ## Related
 

@@ -14,16 +14,15 @@ Path params:
 
 | Param | Notes |
 | --- | --- |
-| `episodeKey` | The episode's **durable identity**: its capture id, or `ingest:<library path>` for a legacy/ingested episode (the same key `mergeLibrary` matches a local episode to its Drive copy on). Percent-encode it as ONE path segment — ingest keys contain `/` and spaces. 1–512 bytes, no control characters; anything else is `400`. |
+| `episodeKey` | SHA-256, as 64 lowercase hex chars, of the episode's **durable identity** — its capture id, or `ingest:<library path>` for a legacy/ingested episode (the key `mergeLibrary` matches a local episode to its Drive copy on). Hashed by the client (`playbackKeyHash`) because the raw identity holds `/` — which Firebase decodes from `%2F` before forwarding, splitting the path — and names the show and episode in request logs. Anything else is `400`. |
 
 ## Response
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | A `PlaybackPositionRow` (below). |
+| `200 OK` | A `PlaybackPositionRow` (below), or `null` when nothing is stored for this episode. Deliberately not a 404, so a client can tell "no position" from "route not deployed". |
 | `400 Bad Request` | Invalid episode key. |
 | `401 Unauthorized` | Missing/invalid JWT. |
-| `404 Not Found` | Nothing stored for this episode — start from the beginning (or from a local position). |
 | `500 Internal Server Error` | Store failure. |
 
 `PlaybackPositionRow`:
@@ -32,7 +31,7 @@ Path params:
 | --- | --- | --- |
 | `positionMs` | integer | Playback offset in ms. **`0` means "finished — start fresh"**: a tombstone written when the episode ends, so finishing on one device beats an older mid-episode position from another. |
 | `durationMs` | integer \| null | The episode length the writing client saw. A reader ignores a position within ~3 s of (or past) the end — the episode may have been re-condensed shorter since. |
-| `updatedAtMs` | integer | The writer's clock; the LWW tiebreaker. |
+| `updatedAtMs` | integer | The writer's clock (clamped to the server's at write time); the LWW tiebreaker. |
 
 ```json
 { "positionMs": 754000, "durationMs": 1620000, "updatedAtMs": 1791600000000 }

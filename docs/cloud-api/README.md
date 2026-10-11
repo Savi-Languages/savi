@@ -28,7 +28,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
-| `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (404 = none). | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
+| `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
 | `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
 | `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |

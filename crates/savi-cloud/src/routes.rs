@@ -1043,27 +1043,27 @@ pub async fn put_setting(
     Ok(Json(row))
 }
 
-/// Episode keys are durable episode identities (a capture id, or
-/// `ingest:<library path>`), so they may hold `/` and spaces — but never
-/// control characters, and they are bounded so junk can't pile up.
+/// The client sends the SHA-256 (lowercase hex) of the episode's durable
+/// identity, never the identity itself: an `ingest:<library path>` key holds
+/// `/` (which Firebase decodes from `%2F` before forwarding, splitting the
+/// segment), can exceed any sane length, and names the show and episode in
+/// every request log. A fixed-shape hash has none of those problems.
 fn valid_episode_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 512 && !key.chars().any(char::is_control)
+    key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `GET /v2/playback-positions/{episodeKey}` — where this user left the
-/// episode, or 404 when nothing is stored.
+/// episode: the row, or `null` when nothing is stored. Deliberately not a 404:
+/// a client must be able to tell "no position" from "no such route".
 pub async fn get_playback_position(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(episode_key): Path<String>,
-) -> ApiResult<Json<PlaybackPositionRow>> {
+) -> ApiResult<Json<Option<PlaybackPositionRow>>> {
     if !valid_episode_key(&episode_key) {
-        return Err(ApiError::bad_request("invalid episode key"));
+        return Err(ApiError::bad_request("invalid episode key (expected sha-256 hex)"));
     }
-    match state.store.playback_position(&user, &episode_key).await? {
-        Some(row) => Ok(Json(row)),
-        None => Err(ApiError::not_found("no playback position for this episode")),
-    }
+    Ok(Json(state.store.playback_position(&user, &episode_key).await?))
 }
 
 #[derive(Deserialize)]
@@ -1077,6 +1077,12 @@ pub struct PutPlaybackPositionBody {
 
 /// `PUT /v2/playback-positions/{episodeKey}` — last-write-wins upsert of a
 /// resume point. Always answers with the winning row.
+///
+/// The LWW clock is the client's, but never trusted past the server's: a
+/// device whose clock reads 2100 would otherwise pin the row forever (there
+/// is no delete). Clamping to "now" keeps a fast clock from winning more than
+/// it has earned; a slow one still loses to writes within its skew, which is
+/// the honest cost of client clocks.
 pub async fn put_playback_position(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -1084,15 +1090,15 @@ pub async fn put_playback_position(
     Json(body): Json<PutPlaybackPositionBody>,
 ) -> ApiResult<Json<PlaybackPositionRow>> {
     if !valid_episode_key(&episode_key) {
-        return Err(ApiError::bad_request("invalid episode key"));
+        return Err(ApiError::bad_request("invalid episode key (expected sha-256 hex)"));
     }
-    if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) {
-        return Err(ApiError::bad_request("positions must be non-negative"));
+    if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) || body.updated_at_ms < 0 {
+        return Err(ApiError::bad_request("positions and timestamps must be non-negative"));
     }
     let row = PlaybackPositionRow {
         position_ms: body.position_ms,
         duration_ms: body.duration_ms,
-        updated_at_ms: body.updated_at_ms,
+        updated_at_ms: body.updated_at_ms.min(now_ms()),
     };
     let row = state.store.put_playback_position(&user, &episode_key, row).await?;
     Ok(Json(row))

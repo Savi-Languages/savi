@@ -110,7 +110,7 @@ async fn playback_position_lww_on_real_postgres() {
         return;
     };
     let user = format!("itest-{}", uuid::Uuid::new_v4());
-    let key = "ingest:Show/Ep 1";
+    let key = "3b0e1a1f6d3cc2c5f4c1bb0e3ea3d1f9d3f9d2a7c3d4e5f60718293a4b5c6d7e";
     assert_eq!(store.playback_position(&user, key).await.unwrap(), None);
 
     let first = PlaybackPositionRow { position_ms: 90_000, duration_ms: Some(600_000), updated_at_ms: 2000 };
