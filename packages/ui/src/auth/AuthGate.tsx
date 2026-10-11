@@ -88,7 +88,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     return () => {
       if (isCurrent()) settingsGeneration.current++;
     };
-  }, [session, ready]);
+  }, [session?.access_token, session?.user.id, ready]);
 
   useEffect(() => {
     if (
