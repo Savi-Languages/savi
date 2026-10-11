@@ -10,7 +10,7 @@ The normal desktop remains 0.79.1 runtime 3f723e01, with the installed desktop n
 
 - Native Android MediaSession, not only the WebView clock, confirmed PLAYING at 1.1× with no error.
 - Full player → compact → Settings → Reading → full preserved the current episode and continued its clock. The final build continued from 5:33 through 7:22 during the repeated navigation sequence, and later paused at 8:26.
-- The initial build continued natively while backgrounded (2:35 → 3:25); a process restart restored paused position at 3:36 and explicit Play resumed it. These checks preceded the additional native Retry guard; final-build recovery and navigation were rechecked afterwards.
+- The initial build continued natively while backgrounded (2:35 → 3:25); a process restart restored paused position at 3:36 and explicit Play resumed it. These checks preceded the additional native Retry guard. Final-build background playback was then rechecked with HOME: the native engine continued from **8:36 to 9:19**, at 1.1× with no error; recovery and navigation were also rechecked.
 - Sustained foreground playback crossed multiple 20-second library-refresh and 60-second overlay opportunities without repeated full-study downloads in the sampled Cloud Run logs.
 - An initial retained-episode load failed. The exact original load failure was not attributed. Investigation did establish a separate recovery defect: Retry resolved the same cached native URI, and the adapter treated it as an already-loaded healthy player.
 - A red/green regression now requires Retry to reload a failed same-URI native player while preserving healthy same-URI playback.
@@ -18,7 +18,7 @@ The normal desktop remains 0.79.1 runtime 3f723e01, with the installed desktop n
 
 ## Network evidence and limits
 
-Latest captured final-build window starting `2026-10-11T21:24:00Z` contains one `/v2/study/episode` 200 response, **178,906 bytes**, at 21:24:22, and one `/v2/study/coverage` 404, **152 bytes**, at 21:25:22. Requests identify the Pixel Android 17 user agent. The window includes controlled failure/recovery, playback and navigation; it is not a billing benchmark. Earlier study calls corresponded to deliberate episode changes or process restarts. No automatic full-download fallback followed the legacy coverage error.
+Latest captured final-build window starting `2026-10-11T21:24:00Z` contains one `/v2/study/episode` 200 response, **178,906 bytes**, at 21:24:22, and two `/v2/study/coverage` 404s, **152 bytes each**, at 21:25:22 and 21:30:38. The second probe follows the five-minute legacy cooldown; neither caused a full-analysis fallback. The sampled window ends after 21:32 UTC. Requests identify the Pixel Android 17 user agent. The window includes controlled failure/recovery, playback and navigation; it is not a billing benchmark. Earlier study calls corresponded to deliberate episode changes or process restarts. No automatic full-download fallback followed the legacy coverage error.
 
 Production still serves `savi-cloud-mobile-d5a601c0` at **100%** traffic. New backend coverage is not live. Physical client tests do not establish the behavior or latency of unmerged backend code in production.
 
