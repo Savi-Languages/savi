@@ -53,6 +53,22 @@ describe("retained native playback", () => {
     expect(audio.load).toHaveBeenCalledOnce();
   });
 
+  it("retries a failed native load when explicit Retry resolves the same cached URI", () => {
+    const audio = retainedAudio("file:///episode-a.m4a", true);
+    configurePlaybackElement(() => audio);
+    const view = render(<PlaybackElement keepAlive src={audio.src} />);
+    Object.defineProperty(audio, "error", {configurable: true, value: {code: 3, message: "Recording could not load"}});
+    audio.refresh.mockClear();
+    // Player Retry temporarily clears the resolved URL, then returns the same
+    // native cached path. URI equality must not preserve the failed engine.
+    view.rerender(<PlaybackElement keepAlive />);
+    view.rerender(<PlaybackElement keepAlive src="file:///episode-a.m4a" />);
+    expect(audio.refresh).not.toHaveBeenCalled();
+    expect(audio.load).toHaveBeenCalledOnce();
+    view.rerender(<PlaybackElement keepAlive src="file:///episode-a.m4a" />);
+    expect(audio.load).toHaveBeenCalledOnce();
+  });
+
   it("adopts the retained state when reopening the same recording", () => {
     const audio = retainedAudio("file:///episode-a.m4a", false);
     configurePlaybackElement(() => audio);
