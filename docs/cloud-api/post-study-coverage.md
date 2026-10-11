@@ -28,3 +28,7 @@ update token labels only and are not reused as a refreshed synthesis report.
 
 Cloud responses negotiate gzip through tower-http. Clients without Accept-Encoding
 gzip receive the original representation. Private results must not be CDN-shared.
+
+## Release and validation boundaries
+
+Every term must have a non-empty lemma; a malformed term rejects the batch with 400. Client callers must omit empty-lemma tokens. Client polling/backoff behavior described above belongs to #72; gzip is supplied by prerequisite #85. This route is draft/unreleased. The endpoint was authorized in the implementation discussion; the split changes its review boundary, not that authorization. Version alignment and Reading-aware status reconciliation remain release gates.
