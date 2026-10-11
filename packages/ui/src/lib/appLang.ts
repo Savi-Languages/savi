@@ -102,17 +102,20 @@ export function resetAppLang(): void {
 /** Load the roaming target language from the cloud (call on sign-in). A missing
  *  row or unreachable cloud leaves the local value in place — same path as
  *  offline. Does not write back, so it can't loop with the write-through. */
-export async function loadAppLang(api: ApiClient): Promise<void> {
+export async function loadAppLang(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
     const res = await api.getSettings();
-    if (request !== generation) return;
+    if (request !== generation) return "stale";
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {
       setLocal(value.trim());
     }
+    return "loaded";
   } catch {
-    // Unreachable cloud → keep the cached value; retried on the next load.
+    if (request !== generation) return "stale";
+    // Keep the cached value and tell the gate to retry.
+    return "failed";
   }
 }
 
