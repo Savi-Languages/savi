@@ -198,3 +198,26 @@ describe("updateAudioSync", () => {
     });
   });
 });
+
+it("a refresh cannot turn a successful save into a failure or overwrite it late", async () => {
+  let save!: (value: unknown) => void;
+  let read!: (value: unknown) => void;
+  const api = { putSetting: () => new Promise(r => { save = r; }), getSettings: () => new Promise(r => { read = r; }) } as unknown as ApiClient;
+  const write = updateAudioSync(api, { enabled: true });
+  const load = loadAudioSync(api);
+  save({ value: { enabled: true, vaultFolderId: "saved" } });
+  await expect(write).resolves.toMatchObject({ enabled: true, vaultFolderId: "saved" });
+  read({ settings: {} });
+  await expect(load).resolves.toBe("stale");
+  expect(getAudioSync().vaultFolderId).toBe("saved");
+});
+
+it("a save from a signed-out account cannot repopulate settings", async () => {
+  let save!: (value: unknown) => void;
+  const api = { putSetting: () => new Promise(r => { save = r; }) } as unknown as ApiClient;
+  const write = updateAudioSync(api, { enabled: true });
+  resetAudioSync();
+  save({ value: { enabled: true, vaultFolderId: "old" } });
+  await expect(write).rejects.toThrow("account");
+  expect(getAudioSync().enabled).toBe(false);
+});

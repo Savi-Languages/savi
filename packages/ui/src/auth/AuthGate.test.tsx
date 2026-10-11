@@ -23,8 +23,8 @@ vi.mock("../lib/captureConsent", () => ({
   resetCaptureConsent: vi.fn(),
 }));
 vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: vi.fn().mockResolvedValue("loaded"), resetAudioSync:vi.fn() }));
-vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn(), resetCondensedPlayback:vi.fn() }));
-vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn(), resetAppLang:vi.fn() }));
+vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn().mockResolvedValue("loaded"), resetCondensedPlayback:vi.fn() }));
+vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn().mockResolvedValue("loaded"), resetAppLang:vi.fn() }));
 vi.mock("./ConsentScreen", () => ({ default: () => null }));
 vi.mock("./LoginForm", () => ({ default: () => null }));
 import AuthGate from "./AuthGate";

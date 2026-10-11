@@ -17,6 +17,8 @@ let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
 let loaded = false;
 let loadFailed = false;
 let generation = 0;
+let accountGeneration = 0;
+let writeGeneration = 0;
 const listeners = new Set<() => void>();
 
 export type AudioSyncLoadResult = "loaded" | "failed" | "stale";
@@ -98,11 +100,18 @@ export async function updateAudioSync(
   api: ApiClient,
   patch: Partial<AudioSyncSettings>,
 ): Promise<AudioSyncSettings> {
-  const request = ++generation;
+  generation++;
+  const account = accountGeneration;
+  const write = ++writeGeneration;
   const next = normalize({ ...current, ...patch });
   const winner = await api.putSetting(SETTING_KEY, next, Date.now());
-  if (request !== generation)
-    throw new Error("Audio sync settings changed while saving. Try again.");
+  if (account !== accountGeneration)
+    throw new Error("The account changed while saving audio sync settings.");
+  if (write !== writeGeneration) return normalize(winner.value);
+  // A successful save fences reads that began while the write was pending.
+  generation++;
+  loaded = true;
+  loadFailed = false;
   current = normalize(winner.value);
   emit();
   return current;
@@ -112,6 +121,8 @@ export async function updateAudioSync(
  *  cloud row, so signing back in restores the saved config). */
 export function resetAudioSync(): void {
   generation++;
+  accountGeneration++;
+  writeGeneration++;
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
   loadFailed = false;
