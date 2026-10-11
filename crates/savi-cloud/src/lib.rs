@@ -244,6 +244,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/token", get(drive::get_token))
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
+        .layer(tower_http::compression::CompressionLayer::new())
         .layer(cors_layer())
         // Outermost: EVERY response — success, error, CORS preflight — leaves
         // with `Cache-Control: no-store` (see `stamp_no_store`).

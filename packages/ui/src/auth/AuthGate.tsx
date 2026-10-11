@@ -57,7 +57,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Whether this account has been told what Savi listens to (SV-37).
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
     }
-  }, [session]);
+  }, [session?.access_token, session?.user.id]);
 
   if(error) return <div className="auth"><p role="alert">{error}</p><button onClick={retry}>Retry sign-in</button></div>;
   if (!ready || (session && configuredAccount !== session.user.id)) {

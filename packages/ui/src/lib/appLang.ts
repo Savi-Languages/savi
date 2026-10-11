@@ -87,7 +87,7 @@ export function setAppLang(lang: string, api?: ApiClient): void {
  *  offline. Does not write back, so it can't loop with the write-through. */
 export async function loadAppLang(api: ApiClient): Promise<void> {
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("appLang");
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {
       setLocal(value.trim());

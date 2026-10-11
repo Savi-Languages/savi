@@ -20,7 +20,6 @@ fn app(store: Arc<PgStore>) -> axum::Router {
     build_router(Arc::new(AppState {
         store,
         deck_cache: Default::default(),
-        reading_evidence_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -57,11 +56,10 @@ async fn post(
 }
 
 #[tokio::test]
+#[ignore = "requires explicit disposable loopback PostgreSQL"]
 async fn receipts_are_atomic_durable_account_scoped_and_server_only() {
-    let Ok(raw) = std::env::var("SAVI_HEARD_TEST_DATABASE_URL") else {
-        eprintln!("SAVI_HEARD_TEST_DATABASE_URL unset — local Postgres receipt acceptance not run");
-        return;
-    };
+    let raw = std::env::var("SAVI_HEARD_TEST_DATABASE_URL")
+        .expect("SAVI_HEARD_TEST_DATABASE_URL must name the disposable local receipt database");
     let url = url::Url::parse(&raw).unwrap();
     assert!(matches!(url.scheme(), "postgres" | "postgresql"));
     assert_eq!(url.host_str(), Some("127.0.0.1"));
@@ -76,7 +74,8 @@ async fn receipts_are_atomic_durable_account_scoped_and_server_only() {
     store.migrate().await.unwrap(); // Migration is repeat-safe.
     let user = format!("qa-{}", uuid::Uuid::new_v4());
     let router = app(store.clone());
-    let payload = serde_json::json!({"eventId":"same-listen","lang":"es","text":"gato gato","occurredAtMs":123});
+    let at = savi_core::event::now_ms();
+    let payload = serde_json::json!({"eventId":"same-listen","lang":"es","text":"gato gato","occurredAtMs":at});
     let mut tasks = tokio::task::JoinSet::new();
     for _ in 0..8 {
         let (r, u, p) = (router.clone(), user.clone(), payload.clone());
@@ -117,8 +116,8 @@ async fn receipts_are_atomic_durable_account_scoped_and_server_only() {
     assert_eq!(post(&router, &user, changed).await.0, StatusCode::CONFLICT);
 
     // Concurrent differing payloads: exactly one wins, the other conflicts.
-    let a = serde_json::json!({"eventId":"collision","lang":"es","text":"gato"});
-    let b = serde_json::json!({"eventId":"collision","lang":"es","text":"perro"});
+    let a = serde_json::json!({"eventId":"collision","lang":"es","text":"gato","occurredAtMs":at});
+    let b = serde_json::json!({"eventId":"collision","lang":"es","text":"perro","occurredAtMs":at});
     let (a, b) = tokio::join!(post(&router, &user, a), post(&router, &user, b));
     assert!(
         (a.0 == StatusCode::OK && b.0 == StatusCode::CONFLICT)
@@ -216,6 +215,28 @@ async fn receipts_are_atomic_durable_account_scoped_and_server_only() {
         .is_none());
     assert!(store.streams(&user, "es").await.unwrap().0.is_empty());
     assert_eq!(store.streams(&other_user, "es").await.unwrap().0.len(), 2);
-    assert_eq!(post(&router, &user, serde_json::json!({"eventId":"same-listen","lang":"es","text":"gato gato","occurredAtMs":123})).await.0, StatusCode::OK);
+    assert_eq!(post(&router, &user, serde_json::json!({"eventId":"same-listen","lang":"es","text":"gato gato","occurredAtMs":at})).await.0, StatusCode::OK);
     assert_eq!(store.streams(&user, "es").await.unwrap().0.len(), 2);
+    // Expiry removes bookkeeping only. The HTTP age gate still prevents an
+    // original request being replayed after its receipt has been collected.
+    let before_tokens = store.streams(&user, "es").await.unwrap().0;
+    let expired_at = savi_core::event::now_ms() - 91 * 86_400_000;
+    sqlx::query("INSERT INTO heard_event_receipts(user_id,event_id,request_hash,lemmas,created_at_ms)
+        SELECT $1, 'expired-' || n::text, $2, 0, $3 FROM generate_series(1,1001) n")
+        .bind(&user).bind(&hash).bind(expired_at).execute(&pool).await.unwrap();
+    assert_eq!(store.prune_heard_receipts(savi_core::event::now_ms()).await.unwrap(), 1000);
+    assert_eq!(store.prune_heard_receipts(savi_core::event::now_ms()).await.unwrap(), 1);
+    assert_eq!(store.prune_heard_receipts(savi_core::event::now_ms()).await.unwrap(), 0);
+    assert!(store.heard_receipt(&user,"same-listen").await.unwrap().is_some());
+    assert_eq!(store.streams(&user,"es").await.unwrap().0,before_tokens);
+    let (expired_status, expired_body) = post(&router,&user,serde_json::json!({"eventId":"expired-1","lang":"es","text":"gato","occurredAtMs":expired_at})).await;
+    assert_eq!(expired_status, StatusCode::OK);
+    assert_eq!(expired_body["expired"], true);
+    assert_eq!(expired_body["lemmas"], 0);
+    assert_eq!(store.streams(&user,"es").await.unwrap().0,before_tokens);
+    drop(connection);
+    sqlx::query(&format!("DROP OWNED BY {role}"))
+        .execute(&pool).await.unwrap();
+    sqlx::query(&format!("DROP ROLE {role}"))
+        .execute(&pool).await.unwrap();
 }
