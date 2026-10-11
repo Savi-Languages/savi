@@ -119,7 +119,8 @@ export default function ReviewPromptEditor({
         setStatus(result.promptStatus);
         setDirty(false);
         setMessage(
-          "Explanation generated. Open teaching preferences to customize and save a revision.",
+          "Explanation generated. Open teaching preferences to customize " +
+            "and save a revision.",
         );
       }
     } catch (e) {
@@ -159,7 +160,10 @@ export default function ReviewPromptEditor({
               ? regenerate(card.instructions ?? "")
               : generateDefault())
           }
-          className="mt-3 w-full rounded-lg bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto"
+          className={
+            "mt-3 w-full rounded-lg bg-accent px-4 py-3 font-medium " +
+            "text-accent-ink disabled:opacity-50 sm:w-auto"
+          }
         >
           {busy
             ? "Working…"
