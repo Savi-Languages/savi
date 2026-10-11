@@ -6,9 +6,9 @@ import { listeningSync, type ListeningBridge } from "./listeningSync";
 import { heardSync, type HeardBridge } from "./heardSync";
 
 configureNativeListeningTime(Capacitor.getPlatform()==="android");
-// Release gate: enable normal builds only after the receipt backend is deployed
-// and verified. QA uses synthetic data and never sends it to production.
-const nativeHeard=Capacitor.getPlatform()==="android"&&import.meta.env.VITE_SAVI_MOBILE_QA==="1";
+// Capture remains local/offline-capable. Upload is gated separately below so
+// older servers cannot turn lost responses into duplicate native encounters.
+const nativeHeard=Capacitor.getPlatform()==="android";
 configureNativeHeard(nativeHeard);
 
 /** Mounted only behind AuthGate and account-cache readiness, outside the player
@@ -30,7 +30,21 @@ export function installNativeListening(owner: string): () => void {
     if(typeof indexedDB === "undefined") throw Error("Activity storage unavailable");
     await queue.enqueue("heardText",payload,{id:payload.eventId,ts:payload.occurredAtMs});
   });
-  const reconcile=()=>void Promise.all([sync(),nativeHeard?syncHeard():Promise.resolve()]).then(()=>{if(currentOwner()) drainSoon();}).catch(()=>{
+  let checkedAt = -Infinity;
+  let supported = import.meta.env.VITE_SAVI_MOBILE_QA === "1";
+  let checking: Promise<boolean> | null = null;
+  const receiptSupport = (): Promise<boolean> => {
+    if (!currentOwner()) return Promise.resolve(false);
+    if (import.meta.env.VITE_SAVI_MOBILE_QA === "1") return Promise.resolve(true);
+    if (checking) return checking;
+    if (Date.now() - checkedAt < 300_000) return Promise.resolve(supported);
+    checking = api.getJson<{capabilities?: {heardReceiptsV1?: boolean}}>("/v2/info")
+      .then(info => supported = !!currentOwner() && info.capabilities?.heardReceiptsV1 === true)
+      .catch(() => supported = false)
+      .finally(() => {checkedAt = Date.now(); checking = null;});
+    return checking;
+  };
+  const reconcile=()=>void Promise.all([sync(),nativeHeard?receiptSupport().then(ok=>ok&&currentOwner()?syncHeard():undefined):Promise.resolve()]).then(()=>{if(currentOwner()) drainSoon();}).catch(()=>{
     // Offline/account changes/storage errors retain the native journal.
   });
   const foreground=()=>{if(!document.hidden) reconcile();};

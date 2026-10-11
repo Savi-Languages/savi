@@ -58,7 +58,8 @@ export async function studyEpisode(
 // Weak references keep coverage revisions tied to the mounted annotation, never
 // a process-wide transcript archive. Unsupported deployments are retried after
 // five minutes, without falling back to a large automatic analysis request.
-const coverageRevisions = new WeakMap<AnnotatedResponse, string>();
+type CoverageIdentity = {scope: string; lang: string; revision: string; termsKey?: string};
+const coverageRevisions = new WeakMap<AnnotatedResponse, CoverageIdentity>();
 let unsupported: {scope: string; until: number} | null = null;
 export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episode: StudyEpisodeIdentity, sidecar: StudyTranscript, explicit = false): Promise<AnnotatedResponse> {
   if (episode.source === 'daemon') {
@@ -79,13 +80,32 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
     if (!indexes.has(key)) { indexes.set(key, terms.length); terms.push({lemma: token.lemma, surface: token.text, reportable: token.reportable ?? true}); }
   }
   if (!terms.length) return annotated;
+  if (terms.length > 10_000 || terms.reduce((n,t)=>n+new TextEncoder().encode(t.lemma+t.surface).length,0)>500_000)
+    return explicit ? (await studyEpisode(episode,sidecar)).annotated : annotated;
   try {
-    const response = await api.postJson<{revision: string; labels?: {bucket: AnnotatedToken['bucket'] | null; status?: AnnotatedToken['status'] | null}[]}>(
-      '/v2/study/coverage', {lang: episode.lang ?? sidecar.lang, terms, previous: coverageRevisions.get(annotated)});
+    type Response = {revision?: string; termsKey?: string; termsRequired?: boolean; labels?: {bucket: AnnotatedToken['bucket'] | null; status?: AnnotatedToken['status'] | null}[]};
+    const lang = episode.lang ?? sidecar.lang;
+    const saved = coverageRevisions.get(annotated);
+    const identity = saved?.scope === scope && saved.lang === lang ? saved : undefined;
+    let response: Response;
+    try {
+      response = await api.postJson<Response>('/v2/study/coverage', {
+        lang, ...(identity?.termsKey ? {termsKey:identity.termsKey} : {terms}), previous:identity?.revision, fresh:explicit,
+      });
+    } catch (error) {
+      if (!identity?.termsKey || !(error instanceof ApiError) || ![400,422].includes(error.status)) throw error;
+      response = {termsRequired:true}; // Older coverage revision requires terms.
+    }
+    if (response.termsRequired) {
+      if (scope !== studyAccountScope() || knowledgeRevision() !== revision) throw Error('Knowledge scope changed');
+      // Instance replacement/eviction is expected. Resend once, never loop.
+      response = await api.postJson<Response>('/v2/study/coverage', {lang, terms, previous:identity?.revision, fresh:explicit});
+    }
     if (scope !== studyAccountScope() || knowledgeRevision() !== revision) throw Error('Knowledge scope changed');
     if (typeof response.revision !== 'string' || (response.labels && response.labels.length !== terms.length)) throw Error('Invalid coverage response');
     if (!response.labels) {
-      if (coverageRevisions.get(annotated) !== response.revision) throw Error('Missing coverage labels');
+      if (identity?.revision !== response.revision) throw Error('Missing coverage labels');
+      coverageRevisions.set(annotated, {scope,lang,revision:response.revision,termsKey:response.termsKey});
       return annotated;
     }
     const labels = response.labels;
@@ -94,7 +114,7 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
       const label = labels[indexes.get(tokenKey(token))!];
       return {...token, bucket: label.bucket ?? undefined, ...(label.status !== undefined ? {status: label.status ?? undefined} : {})};
     })}))};
-    coverageRevisions.set(next, response.revision);
+    coverageRevisions.set(next, {scope,lang,revision:response.revision,termsKey:response.termsKey});
     return next;
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {

@@ -42,7 +42,7 @@ public class PlaybackService extends MediaBrowserService {
     return heardJournal;
   }
   private void sampleHeard() {
-    if(!getPackageName().endsWith(".qa")||heardUnavailable)return; // Receipt deployment release gate.
+    if(heardUnavailable)return; // Local journal; JS gates uploads on receipt support.
     try {
       HeardJournal journal=heard(this);journal.bind(owner,episodeId,lang);
       if(player!=null&&ready)journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),player.getCurrentPosition(),player.isPlaying(),speed);
@@ -670,7 +670,7 @@ public class PlaybackService extends MediaBrowserService {
             if(Double.isFinite(value)&&value>=0)clean.add((long)value);
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
-          if(getPackageName().endsWith(".qa")&&call.getData().has("heardCues")) {
+          if(call.getData().has("heardCues")) {
             heard(this).stage(owner,episodeId,lang,call.getArray("heardCues",new JSArray()));
             heard(this).bind(owner,episodeId,lang);
             heardUnavailable=false;
@@ -696,7 +696,7 @@ public class PlaybackService extends MediaBrowserService {
               queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
               queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
               call.getString("lang",""));
-          if(getPackageName().endsWith(".qa"))
+          if(call.getData().has("heardCues"))
             heard(this).stage(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
@@ -755,7 +755,7 @@ public class PlaybackService extends MediaBrowserService {
     data.put("ended", ended);
     data.put("ready", ready);
     data.put("episodeId", episodeId);
-    data.put("heardTracking", getPackageName().endsWith(".qa")&&heardJournal!=null&&heardJournal.tracking(owner,episodeId,lang));
+    data.put("heardTracking", heardJournal!=null&&heardJournal.tracking(owner,episodeId,lang));
     if (adoptedResumePositionMs != null) data.put("resumePositionMs", adoptedResumePositionMs);
     if (error != null) data.put("error", error);
     return data;

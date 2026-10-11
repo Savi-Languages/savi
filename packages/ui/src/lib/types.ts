@@ -346,7 +346,7 @@ export interface RecapResponse {
 
 export interface AnnotatedToken {
   /** Account evidence, when supplied by a current cloud analyzer. */
-  status?: "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence";
+  status?: "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence" | null;
   reportable?: boolean;
   /** Raw analyzer components before dictionary compound merging. */
   parts?: { text: string; lemma?: string | null; reading?: string | null }[];
@@ -554,6 +554,8 @@ export interface HeardTextPayload {
 
 export interface HeardTextResponse {
   lemmas: number;
+  /** Terminal success: the retry window passed and no exposure was recorded. */
+  expired?: boolean;
   /** Echoed only by receipt-aware servers when eventId was supplied. */
   eventId?: string;
 }

@@ -20,13 +20,14 @@ it('library object refreshes do not reanalyze, content and knowledge changes do'
  rerender({ep:episode,sc:{...sidecar,lines:[{index:1,text:'食べた'}]}});
  await waitFor(()=>expect(study).toHaveBeenCalledTimes(2));
 });
-it('never redownloads the transcript during an hour of visible idle refreshes',async()=>{
+it('does no timed refreshes during an hour idle and coalesces focus wakeups',async()=>{
  vi.useFakeTimers();study.mockResolvedValue({annotated:{lang:'ja',lines:[]}});coverage.mockImplementation(async (a)=>a);
  renderHook(()=>useEpisodeStudy(episode,sidecar,true,0));await act(async()=>{});
  for(let n=0;n<100;n++)act(()=>window.dispatchEvent(new Event('focus')));
+ await act(async()=>{});
  expect(study).toHaveBeenCalledTimes(1);
  for(let n=0;n<60;n++) await act(async()=>{vi.advanceTimersByTime(60000)});
- expect(study).toHaveBeenCalledTimes(1);expect(coverage).toHaveBeenCalledTimes(60);
+ expect(study).toHaveBeenCalledTimes(1);expect(coverage).toHaveBeenCalledTimes(1);
 });
 it('an older request cannot overwrite a knowledge correction',async()=>{
  let finish!:(x:unknown)=>void;study.mockImplementationOnce(()=>new Promise(r=>{finish=r}));
@@ -90,7 +91,7 @@ it('re-enabling word tools starts fresh work after cancelling an in-flight resul
 it('recovers a transient automatic overlay failure after a five-minute backoff',async()=>{
  vi.useFakeTimers();study.mockResolvedValue({annotated:{lang:'ja',lines:[]}});coverage.mockRejectedValueOnce(Error('offline')).mockImplementation(async a=>a);
  renderHook(()=>useEpisodeStudy(episode,sidecar,true,0));await act(async()=>{});
- await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(1);
- for(let n=0;n<4;n++)await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(1);
- await act(async()=>vi.advanceTimersByTime(60000));expect(coverage).toHaveBeenCalledTimes(2);expect(study).toHaveBeenCalledTimes(1);
+ await act(async()=>window.dispatchEvent(new Event('focus')));expect(coverage).toHaveBeenCalledTimes(1);
+ for(let n=0;n<4;n++)await act(async()=>{vi.advanceTimersByTime(60000);window.dispatchEvent(new Event('focus'))});expect(coverage).toHaveBeenCalledTimes(1);
+ await act(async()=>{vi.advanceTimersByTime(60000);window.dispatchEvent(new Event('focus'))});expect(coverage).toHaveBeenCalledTimes(2);expect(study).toHaveBeenCalledTimes(1);
 });

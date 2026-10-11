@@ -12,6 +12,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   const revision = useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
   const busy = useRef<{attempt: string} | null>(null);
   const [wake, setWake] = useState(0);
+  const lastWake = useRef(-Infinity);
   const [visible, setVisible] = useState(() => !document.hidden);
   const transcript = useMemo(() => JSON.stringify(sidecar ? {
     lang: sidecar.lang, lines: sidecar.lines.map(({index, text}) => ({index, text})),
@@ -27,16 +28,20 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   const cache = useRef<{key: string; annotated: AnnotatedResponse; revision: number; retry: number} | null>(null);
   const [state, setState] = useState({key: '', annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
   useEffect(() => {
-    const onVisibility = () => { setVisible(!document.hidden); };
+    const onVisibility = () => { if(!document.hidden) lastWake.current=Date.now(); setVisible(!document.hidden); };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
   useEffect(() => {
     if (!enabled || !active || !visible || !input) return;
-    const timer = window.setInterval(() => {
-      if (cache.current && !busy.current) setWake(n => n + 1);
-    }, 60_000);
-    return () => window.clearInterval(timer);
+    // Refresh on return, never on a repeating clock. Coalesce browser focus
+    // bursts; hidden/minimized consumers and in-flight requests stay quiet.
+    const onFocus = () => {
+      if (document.hidden || !cache.current || busy.current || Date.now() - lastWake.current < 1000) return;
+      lastWake.current = Date.now(); setWake(n => n + 1);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [enabled, active, visible, input, scope]);
   // Visibility controls starting work, not the lifetime of an already paid-for
   // result. Content, account, knowledge and explicit retry still fence it.
