@@ -1,0 +1,21 @@
+name: Study coverage backend
+on:
+  pull_request:
+    paths: ["crates/savi-cloud/**", "crates/savi-core/**", "crates/savi-study/**", "Cargo.toml", "Cargo.lock", ".github/workflows/study-coverage.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: study-coverage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: study-coverage
+      - run: cargo check -p savi-cloud --all-targets --locked
+      - run: cargo test -p savi-cloud --locked --lib --test api --test mobile_study --test reading --test live_route_compat

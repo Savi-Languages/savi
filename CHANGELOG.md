@@ -97,7 +97,7 @@
 - Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
 - Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
 
-## 0.76.1 — Account settings and Drive recovery
+## 0.76.5 — Account settings and Drive recovery
 
 - Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
 - Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.

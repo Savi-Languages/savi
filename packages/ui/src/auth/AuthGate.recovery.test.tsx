@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   session: { access_token: "first", user: { id: "alice" } } as { access_token: string; user: { id: string } } | null,
   settings: vi.fn(), audio: vi.fn(), setToken: vi.fn(), signOut: vi.fn(),
-  resetAudio: vi.fn(), resetLang: vi.fn(), resetCondensed: vi.fn(),
+  lang: vi.fn(), condensed: vi.fn(), resetAudio: vi.fn(), resetLang: vi.fn(), resetCondensed: vi.fn(),
 }));
 vi.mock("./useSession", () => ({ useSession: () => ({ session: mocks.session, ready: true, error: null, retry: vi.fn() }) }));
 vi.mock("../lib/instances", () => ({ api: { getSettings: mocks.settings, setToken: mocks.setToken } }));
 vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: mocks.audio, resetAudioSync: mocks.resetAudio }));
-vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn(), resetCondensedPlayback: mocks.resetCondensed }));
-vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn(), resetAppLang: mocks.resetLang }));
+vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: mocks.condensed, resetCondensedPlayback: mocks.resetCondensed }));
+vi.mock("../lib/appLang", () => ({ loadAppLang: mocks.lang, resetAppLang: mocks.resetLang }));
 vi.mock("../lib/transcriptSyncSettings", () => ({loadTranscriptSync:vi.fn(),resetTranscriptSync:vi.fn()}));
 vi.mock("../lib/wordToolsPreference", () => ({loadWordToolsPreference:vi.fn(),resetWordToolsPreference:vi.fn()}));
 vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
@@ -32,6 +32,8 @@ beforeEach(() => {
   mocks.session = { access_token: "first", user: { id: "alice" } };
   mocks.settings.mockRejectedValue(new Error("offline"));
   mocks.audio.mockResolvedValue("loaded");
+  mocks.lang.mockResolvedValue("loaded");
+  mocks.condensed.mockResolvedValue("loaded");
   resetCaptureConsent();
 });
 afterEach(() => { cleanup(); resetCaptureConsent(); vi.useRealTimers(); });
@@ -168,4 +170,47 @@ it("cannot apply the previous account's in-flight recovery to a new account", as
   await act(async () => { resolve(accepted); });
   expect(screen.getByText("Consent required")).toBeTruthy();
   expect(screen.queryByText("Library and upload loop")).toBeNull();
+});
+
+it("keeps the mounted player on a failed same-account refresh and recovers in background", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  const view = await mount();
+  const player = screen.getByText("Library and upload loop");
+  mocks.audio.mockResolvedValueOnce("failed").mockResolvedValue("loaded");
+  await act(async () => {
+    mocks.session = { access_token: "refresh", user: { id: "alice" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(screen.getByText("Library and upload loop")).toBe(player);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(mocks.audio).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("Library and upload loop")).toBe(player);
+});
+
+it("preserves the cached language at first boot but clears it on account transition", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  const view = await mount();
+  expect(mocks.resetLang).not.toHaveBeenCalled();
+  await act(async () => {
+    mocks.session = { access_token: "bob", user: { id: "bob" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+});
+
+it.each(["lang", "condensed", "audio"] as const)("retries a failed or superseded %s boot load", async (kind) => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks[kind].mockResolvedValueOnce(kind === "audio" ? "stale" : "failed").mockResolvedValue("loaded");
+  await mount();
+  expect(screen.getByRole("alert").textContent).toContain("settings");
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("shows a failed sign-out instead of silently ignoring it", async () => {
+  await mount();
+  mocks.signOut.mockResolvedValue({ error: new Error("offline") });
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(screen.getByText(/Sign out could not finish/)).toBeTruthy();
 });

@@ -21,11 +21,11 @@ async function loadPreferences() {
   void loadTranscriptSync(api);void loadWordToolsPreference(api);
   // A failed boot may have left audio sync at its disabled default as well as
   // failing consent. Restore the preferences too before starting background I/O.
-  const [audioSync] = await Promise.all([
+  const results = await Promise.all([
     loadAudioSync(api), loadAppLang(api),
     loadCondensedPlayback(api),
   ]);
-  return audioSync;
+  return results.every(result => result === "loaded") ? "loaded" : "failed";
 }
 
 /**
@@ -40,11 +40,14 @@ export default function AuthGate({ client, signedIn }: Props) {
   const consent = useConsentState();
   const [configuredAccount,setConfiguredAccount] = useState<string|null>(null);
   const [preferences, setPreferences] = useState<"loading" | "ready" | "error">("loading");
+  const [admitted, setAdmitted] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const retrySettings = useRef<() => void>(() => {});
   const settingsGeneration = useRef(0);
 
   useEffect(() => {
+    if (!ready) return;
     const request = ++settingsGeneration.current;
     const isCurrent = () => request === settingsGeneration.current;
     const token = session?.access_token ?? "";
@@ -57,9 +60,11 @@ export default function AuthGate({ client, signedIn }: Props) {
       resetCaptureConsent();
       resetTranscriptSync();resetWordToolsPreference();
       resetAudioSync();
-      resetAppLang();
+      if (configuredAccount !== null) resetAppLang();
       resetCondensedPlayback();
       setPreferences("loading");
+      setAdmitted(false);
+      setSignOutError(false);
     }
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects
@@ -68,8 +73,9 @@ export default function AuthGate({ client, signedIn }: Props) {
     // Re-runs on token refresh, so a change made on another device propagates.
     if (token) {
       void loadPreferences().then((result) => {
-        if (!isCurrent() || result === "stale") return;
+        if (!isCurrent()) return;
         setPreferences(result === "loaded" ? "ready" : "error");
+        if (result === "loaded") setAdmitted(true);
       });
       // Whether this account has been told what Savi listens to (SV-37).
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
@@ -82,7 +88,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     return () => {
       if (isCurrent()) settingsGeneration.current++;
     };
-  }, [session]);
+  }, [session, ready]);
 
   useEffect(() => {
     if (
@@ -108,8 +114,9 @@ export default function AuthGate({ client, signedIn }: Props) {
       setRetrying(true);
       try {
         const result = await loadPreferences();
-        if (!stopped && result !== "stale") {
+        if (!stopped) {
           setPreferences(result === "loaded" ? "ready" : "error");
+          if (result === "loaded") setAdmitted(true);
         }
         if (!stopped && consent.status === "error") {
           await loadCaptureConsent(api, { retry: true });
@@ -122,9 +129,14 @@ export default function AuthGate({ client, signedIn }: Props) {
         }
       }
     };
-    const onWake = () => { if (!document.hidden) void retry(); };
-    const onOnline = () => void retry();
-    retrySettings.current = onOnline;
+    let lastWake = -Infinity;
+    const onOnline = () => {
+      if (Date.now() - lastWake < 5_000) return;
+      lastWake = Date.now();
+      void retry();
+    };
+    const onWake = () => { if (!document.hidden) onOnline(); };
+    retrySettings.current = () => void retry();
     window.addEventListener("online", onOnline);
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
@@ -139,52 +151,12 @@ export default function AuthGate({ client, signedIn }: Props) {
     };
   }, [configuredAccount, session?.user.id, consent.status, preferences]);
 
-  useEffect(() => {
-    if (!session || configuredAccount !== session.user.id || consent.status !== "error") return;
-    let stopped = false;
-    let busy = false;
-    let delay = 5_000;
-    let timer: ReturnType<typeof setTimeout>;
-    setRetrying(false);
-    const schedule = () => {
-      if (stopped) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => void retry(), delay);
-      delay = Math.min(delay * 2, 30_000);
-    };
-    const retry = async () => {
-      if (stopped || busy) return;
-      clearTimeout(timer);
-      if (navigator.onLine === false) { schedule(); return; }
-      busy = true;
-      setRetrying(true);
-      try {
-        await loadPreferences();
-        if (!stopped) await loadCaptureConsent(api, { retry: true });
-      } finally {
-        if (!stopped) {
-          busy = false;
-          setRetrying(false);
-          schedule();
-        }
-      }
-    };
-    const onWake = () => { if (!document.hidden) void retry(); };
-    const onOnline = () => void retry();
-    retrySettings.current = onOnline;
-    window.addEventListener("online", onOnline);
-    window.addEventListener("focus", onWake);
-    document.addEventListener("visibilitychange", onWake);
-    schedule();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      retrySettings.current = () => {};
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("focus", onWake);
-      document.removeEventListener("visibilitychange", onWake);
-    };
-  }, [configuredAccount, session?.user.id, consent.status]);
+  const signOut = async () => {
+    try {
+      const result = await client.auth.signOut();
+      setSignOutError(Boolean(result?.error));
+    } catch { setSignOutError(true); }
+  };
 
   if(error) return <div className="auth"><p role="alert">{error}</p><button onClick={retry}>Retry sign-in</button></div>;
   if (
@@ -198,7 +170,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (!session) return <LoginForm client={client} />;
-  if (consent.status === "error" || preferences === "error") {
+  if (consent.status === "error" || (preferences === "error" && !admitted)) {
     return <div className="auth">
       <section className="auth-card" aria-labelledby="settings-recovery-title" aria-busy={retrying}>
         <h1 className="auth-title" id="settings-recovery-title">Let’s reconnect</h1>
@@ -206,7 +178,8 @@ export default function AuthGate({ client, signedIn }: Props) {
         <p className="auth-notice">Your local recordings are still on this device. Sync is paused until we can verify your settings.</p>
         <p className="auth-notice" role="status">{retrying ? "Checking your connection…" : "We’ll retry automatically. You can also try again now."}</p>
         <button className="auth-button" disabled={retrying} onClick={() => retrySettings.current()}>{retrying ? "Retrying…" : "Retry now"}</button>
-        <button className="auth-switch auth-recovery-signout" onClick={() => void client.auth.signOut()}>Sign out</button>
+        <button className="auth-switch auth-recovery-signout" onClick={() => void signOut()}>Sign out</button>
+        {signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}
       </section>
     </div>;
   }

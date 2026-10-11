@@ -125,18 +125,6 @@ export class DriveError extends Error {
   }
 }
 
-async function responseError(res: Response, operation: string): Promise<DriveError> {
-  let reason: string | undefined;
-  try {
-    const body = await res.json();
-    const code: unknown = body?.error?.errors?.[0]?.reason;
-    // Preserve the diagnostic code, not Google's message (which may contain
-    // private filenames). Unknown/non-JSON errors still retain their status.
-    if (typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code)) reason = code;
-  } catch { /* non-JSON error */ }
-  return new DriveError(res.status, `Drive ${operation} ${res.status}`, reason);
-}
-
 export interface DriveClientOptions {
   /** Mint a fresh access token from the cloud broker (`api.getDriveToken`). */
   mintToken: () => Promise<MintedToken>;
