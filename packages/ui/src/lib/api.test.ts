@@ -446,3 +446,11 @@ describe("describeError", () => {
     expect(describeError("nope")).toBe("nope");
   });
 });
+
+ it("never downgrades a receipt-required upload after server rollback", async () => {
+   const {client,calls}=makeClient(()=>({status:404}));
+   await expect(client.postHeardText({lang:"ja",text:"猫",eventId:"native-original",occurredAtMs:Date.now(),requireReceipt:true})).rejects.toMatchObject({status:404});
+   expect(calls).toHaveLength(1);
+   expect(calls[0].url).toBe("http://default.local/v2/events/heard-once");
+   expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty("requireReceipt");
+ });

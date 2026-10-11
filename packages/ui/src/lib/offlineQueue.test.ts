@@ -442,3 +442,19 @@ it("overlays only this account's known and show-scoped queued dismissals", async
     new Set(),
   );
 });
+
+ it("retains strict-route uploads on old servers without blocking unrelated work", async () => {
+   const store=new MemoryQueueStore(),queue=new OfflineQueue(store);
+   const original={lang:"ja",text:"猫",eventId:"native-original",occurredAtMs:Date.now(),requireReceipt:true};
+   await queue.enqueue("heardText",original);
+   await queue.enqueue("heard",heard(1));
+   const {poster}=stubPoster();
+   const receiptPoster={...poster,postHeardText:async()=>{throw {status:404};}};
+   const result=await queue.drain(receiptPoster,poster);
+   expect(result).toMatchObject({posted:1,remaining:1,waitingForServer:1});
+   expect(describeQueueDrain(result)).toContain("compatible server");
+   const accepted: unknown[]=[];
+   const restored={...poster,postHeardText:async(p:HeardTextPayload)=>{accepted.push(p);return {lemmas:1,eventId:p.eventId};}};
+   expect(await queue.drain(restored,poster)).toMatchObject({posted:1,remaining:0});
+   expect(accepted).toEqual([original]);
+ });

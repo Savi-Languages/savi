@@ -28,7 +28,7 @@ export function installNativeListening(owner: string): () => void {
   });
   const syncHeard=heardSync(bridge,currentOwner,async payload=>{
     if(typeof indexedDB === "undefined") throw Error("Activity storage unavailable");
-    await queue.enqueue("heardText",payload,{id:payload.eventId,ts:payload.occurredAtMs});
+    await queue.enqueue("heardText",{...payload,requireReceipt:true},{id:payload.eventId,ts:payload.occurredAtMs});
   });
   let checkedAt = -Infinity;
   let supported = import.meta.env.VITE_SAVI_MOBILE_QA === "1";
@@ -38,13 +38,13 @@ export function installNativeListening(owner: string): () => void {
     if (import.meta.env.VITE_SAVI_MOBILE_QA === "1") return Promise.resolve(true);
     if (checking) return checking;
     if (Date.now() - checkedAt < 300_000) return Promise.resolve(supported);
-    checking = api.getJson<{capabilities?: {heardReceiptsV1?: boolean}}>("/v2/info")
-      .then(info => supported = !!currentOwner() && info.capabilities?.heardReceiptsV1 === true)
+    checking = api.getJson<{capabilities?: {heardOnceV1?: boolean}}>("/v2/info")
+      .then(info => supported = !!currentOwner() && info.capabilities?.heardOnceV1 === true)
       .catch(() => supported = false)
       .finally(() => {checkedAt = Date.now(); checking = null;});
     return checking;
   };
-  const reconcile=()=>void Promise.all([sync(),nativeHeard?receiptSupport().then(ok=>ok&&currentOwner()?syncHeard():undefined):Promise.resolve()]).then(()=>{if(currentOwner()) drainSoon();}).catch(()=>{
+  const reconcile=()=>void Promise.allSettled([sync(),nativeHeard?receiptSupport().then(ok=>ok&&currentOwner()?syncHeard():undefined):Promise.resolve()]).then(()=>{if(currentOwner()) drainSoon();}).catch(()=>{
     // Offline/account changes/storage errors retain the native journal.
   });
   const foreground=()=>{if(!document.hidden) reconcile();};
