@@ -867,12 +867,15 @@ pub fn finish_session_and_reclaim(
     library_dir: &Path,
     manager: &CaptureManager,
 ) -> Result<FinishOutput, CaptureError> {
+    finish_session_and_reclaim_with_origin(session,library_dir,manager,"direct_finish")
+}
+pub(crate) fn finish_session_and_reclaim_with_origin(session:CaptureSession,library_dir:&Path,manager:&CaptureManager,origin:&'static str)->Result<FinishOutput,CaptureError> {
     let capture_id = session.capture_id.clone();
     let dir = session.dir.clone();
     let lock = crate::episode_store::store_lock(&capture_id);
     let result = {
         let _serialized = lock.lock();
-        let result = finish_session(session, library_dir);
+        let result = finish_session_with_origin(session, library_dir, origin);
         if result.is_ok() {
             reclaim_working_dir(manager, &capture_id, &dir);
         }
@@ -1384,9 +1387,6 @@ pub(crate) fn finish_session_with_origin(
         store.write_subtitles(&content, &format)?;
         trace.stage("persist_take", serde_json::json!({"coveredMs":covered_ms}));
         store.add_take(&take_audio, covered, now_ms())?;
-        if let (Some(show_id),Some(show))=(session.show_id.as_deref(),session.show.as_deref()) {
-            EpisodeStore::refresh_show_name(library_dir,show_id,show);
-        }
         trace.stage("rebuild_deliverable",serde_json::json!({"libraryId":store.library_id()}));
         let output = rebuild_deliverable_with_origin(&store, library_dir, origin)?;
         (output, store.library_id().to_string(), steps, covered_ms)

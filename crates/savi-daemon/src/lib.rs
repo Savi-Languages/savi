@@ -3303,7 +3303,7 @@ async fn finish_capture_session(
         let manager = capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
         let result = tokio::task::spawn_blocking(move || {
-            capture::finish_session_with_origin(session, &library, origin)
+            capture::finish_session_and_reclaim_with_origin(session, &library, manager, origin)
         })
             .await
             .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;

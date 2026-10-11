@@ -1083,6 +1083,519 @@ impl Store for InMemoryStore {
     }
 
 
+    async fn review_content(&self, user: &str, source: &str) -> anyhow::Result<Option<crate::review_pipeline::content::Manifest>> {
+        Ok(self.inner.lock().unwrap().review_content.get(&(user.into(),source.into())).cloned())
+    }
+    async fn review_commit_content(&self, user: &str, commit: &crate::review_pipeline::content::ContentCommit) -> anyhow::Result<Option<crate::review_pipeline::content::Manifest>> {
+        let mut i = self.inner.lock().unwrap();
+        let key = (user.into(), commit.source_id.clone());
+        let old = i.review_content.get(&key).cloned();
+        let next = commit.manifest(old.as_ref().map_or(1, |m| m.revision + 1));
+        if old.as_ref().is_some_and(|m| m.fingerprint == next.fingerprint) { return Ok(old); }
+        if old.as_ref().map_or(0, |m| m.revision) != commit.expected_revision { return Ok(None); }
+        for id in &next.analysis_ids {
+            anyhow::ensure!(i.review_jobs.get(&(user.into(),id.clone())).is_some_and(|j| j.line.episode_id.replace(':',"_") == next.episode_id), "Snapshot contains an unavailable or different episode cue");
+        }
+        i.review_content.insert(key, next.clone());
+        let interested:HashSet<_>=i.review_jobs.values().filter(|j|j.user==user && j.interested).map(crate::review_pipeline::content::cue_key).collect();
+        let referenced:HashSet<_>=i.review_content.iter().filter(|((u,_),m)|u==user && !m.deleted).flat_map(|(_,m)|m.analysis_ids.iter().cloned()).collect();
+        for j in i.review_jobs.values_mut().filter(|j|j.user==user) {
+            let episode=j.line.episode_id.replace(':',"_");
+            if (episode==next.episode_id || old.as_ref().is_some_and(|m|m.episode_id==episode)) && !referenced.contains(&j.id) {
+                j.status="superseded".into();j.lease.clear();j.analysis=None;j.error=Some("source_changed".into());
+            }
+        }
+        for id in &next.analysis_ids {
+            if let Some(j) = i.review_jobs.get_mut(&(user.into(),id.clone())) {
+                j.interested |= interested.contains(&crate::review_pipeline::content::cue_key(j));
+                if matches!(j.status.as_str(),"staged"|"superseded") { j.status="queued".into(); j.lease.clear(); j.attempts=0; j.available_at=0; j.error=None; }
+            }
+        }
+        Ok(Some(next))
+    }
+    async fn review_worker_heartbeat(&self, now: i64) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        i.review_worker_seen = Some(i.review_worker_seen.unwrap_or(0).max(now));
+        Ok(())
+    }
+    async fn review_worker_seen(&self) -> anyhow::Result<Option<i64>> {
+        Ok(self.inner.lock().unwrap().review_worker_seen)
+    }
+    async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_bootstrapped
+            .contains(user))
+    }
+    async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        let Some(current) = i.review_jobs.get(&(job.user.clone(), job.id.clone())) else {
+            return Ok(());
+        };
+        if current.lease != job.lease || current.status != "ready" {
+            return Ok(());
+        }
+        let Some(a) = current.analysis.clone() else {
+            return Ok(());
+        };
+        let mut changed = false;
+        for t in &a.targets {
+            if let Some(k) = t
+                .covered_by
+                .as_ref()
+                .and_then(|id| i.review_knowledge.get_mut(&(job.user.clone(), id.clone())))
+            {
+                if matches!(k.source.as_str(), "confirmed" | "established_prior_study")
+                    && !k.points.contains(&t.point.id)
+                {
+                    k.points.push(t.point.id.clone());
+                    changed = true;
+                }
+            }
+        }
+        for ((u, _), item) in i
+            .watch_review
+            .iter_mut()
+            .filter(|((u, _), _)| u == &job.user)
+        {
+            let _ = u;
+            if let Some(point) = crate::review_pipeline::legacy_point(item, job, &a) {
+                item.learning_point = Some(point);
+                changed = true;
+            }
+        }
+        if changed {
+            *i.review_revisions.entry(job.user.clone()).or_default() += 1;
+        }
+        Ok(())
+    }
+    async fn review_provider_run(
+        &self,
+        job: &crate::review_pipeline::Job,
+        run: crate::review_pipeline::brainbase::Run,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        let spent = i
+            .review_jobs
+            .values()
+            .filter(|j| {
+                j.user == job.user
+                    && j.provider_run
+                        .as_ref()
+                        .is_some_and(|r| r.started_at_ms >= run.started_at_ms - 3600000)
+            })
+            .count();
+        let Some(j) = i.review_jobs.get_mut(&(job.user.clone(), job.id.clone())) else {
+            return Ok(false);
+        };
+        if j.lease != job.lease
+            || j.status != "running"
+            || (run.thread_id.is_none() && j.provider_run.is_some())
+            || (j.provider_run.is_none() && spent >= 10)
+        {
+            return Ok(false);
+        }
+        j.provider_run = Some(run);
+        Ok(true)
+    }
+    async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64> {
+        let mut i = self.inner.lock().unwrap();
+        let mut count = 0;
+        for j in i
+            .review_jobs
+            .values_mut()
+            .filter(|j| j.user == user && matches!(j.status.as_str(), "failed" | "deferred"))
+        {
+            j.status = "queued".into();
+            j.error = None;
+            j.attempts = 0;
+            j.available_at = 0;
+            j.lease.clear();
+            count += 1;
+        }
+        Ok(count)
+    }
+    async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(j) = inner.review_jobs.get_mut(&(user.into(), id.into())) else {
+            return Ok(false);
+        };
+        if !matches!(j.status.as_str(), "failed" | "retry") {
+            return Ok(false);
+        };
+        j.status = "queued".into();
+        j.attempts = 0;
+        j.available_at = 0;
+        j.lease.clear();
+        j.error = None;
+        Ok(true)
+    }
+    async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
+        Ok(*self
+            .inner
+            .lock()
+            .unwrap()
+            .review_revisions
+            .get(user)
+            .unwrap_or(&0))
+    }
+    async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+        let i = self.inner.lock().unwrap();
+        let mut counts = std::collections::BTreeMap::<(String, String), (i64, i64)>::new();
+        for j in i.review_jobs.values().filter(|j| j.user == user) {
+            let entry = counts
+                .entry((j.line.episode_id.clone(), if j.status=="retry" && j.error.as_deref()==Some("analysis_daily_budget") {"budget_wait".into()} else {j.status.clone()}))
+                .or_default();
+            entry.0 += 1;
+            if entry.1 == 0 || j.available_at < entry.1 {
+                entry.1 = j.available_at;
+            }
+        }
+        Ok(counts.into_iter().map(|((episode,status),(count,next))|serde_json::json!({"episodeId":episode,"status":status,"count":count,"nextAttemptAtMs":next})).collect())
+    }
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+        let i = self.inner.lock().unwrap();
+        let mut rows = i
+            .review_jobs
+            .values()
+            .filter(|j| j.user == user)
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|j| (!j.interested, j.available_at));
+        rows.truncate(100);
+        Ok(rows)
+    }
+    async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        let i = self.inner.lock().unwrap();
+        let key = crate::review_pipeline::content::cue_key(cue);
+        Ok(i.review_jobs.values().filter(|j| j.user == user && j.status != "staged" && crate::review_pipeline::content::cue_key(j) == key)
+            .min_by_key(|j| (j.status == "superseded", !i.review_content.iter().any(|((u,_),m)| u == user && !m.deleted && m.analysis_ids.contains(&j.id)), j.id != cue.id, j.id.clone()))
+            .cloned())
+    }
+    async fn review_reserve_analysis(&self, job: &crate::review_pipeline::Job, now: i64, account_limit: i64, global_limit: i64) -> anyhow::Result<bool> {
+        let cap=|n:i64| if job.interested {n} else {(n*3/4).max(1).min(n)};
+        let (account_limit,global_limit)=(cap(account_limit),cap(global_limit));
+        let mut i=self.inner.lock().unwrap();
+        if !i.review_jobs.get(&(job.user.clone(),job.id.clone())).is_some_and(|j|j.status=="running" && j.lease==job.lease && j.available_at>now) { return Ok(false); }
+        if i.review_analysis_starts.iter().any(|(u,l,_)|u==&job.user&&l==&job.lease) {return Ok(true);}
+        let day=now.div_euclid(86400000);
+        i.review_analysis_starts.retain(|(_,_,d)|*d>=day-30);
+        let global=i.review_analysis_starts.iter().filter(|(_,_,d)|*d==day).count() as i64;
+        let account=i.review_analysis_starts.iter().filter(|(u,_,d)|u==&job.user&&*d==day).count() as i64;
+        if account>=account_limit || global>=global_limit {return Ok(false);}
+        i.review_analysis_starts.push((job.user.clone(),job.lease.clone(),day));
+        Ok(true)
+    }
+    async fn review_enqueue(&self, mut job: crate::review_pipeline::Job) -> anyhow::Result<String> {
+        let mut i = self.inner.lock().unwrap();
+        if job.interested && job.status != "staged" {
+            let cue=crate::review_pipeline::content::cue_key(&job);
+            let existing=i.review_jobs.values().filter(|j|j.user==job.user && j.status!="staged" && crate::review_pipeline::content::cue_key(j)==cue)
+                .min_by_key(|j|(j.status=="superseded",!i.review_content.iter().any(|((u,_),m)|u==&job.user && !m.deleted && m.analysis_ids.contains(&j.id)),j.id!=job.id,j.id.clone())).cloned();
+            if let Some(current)=existing {job=current;job.interested=true;}
+            else if i.review_content.iter().any(|((u,_),m)|u==&job.user && m.episode_id==job.line.episode_id.replace(':',"_")) {
+                job.status="superseded".into();job.error=Some("source_changed".into());
+            }
+        }
+        let accepted_id=job.id.clone();
+        let key = (job.user.clone(), job.id.clone());
+        if let Some(old) = i.review_jobs.get_mut(&key) {
+            old.interested |= job.interested;
+            if old.status == "paused" || (job.interested && (old.status == "staged" || (old.status == "retry" && old.error.as_deref()==Some("analysis_daily_budget")))) {
+                old.status = "queued".into();
+                old.available_at = 0;
+                old.attempts = 0;
+            }
+            return Ok(accepted_id);
+        }
+        if i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() >= 10000 {
+            // A full speculative cache must never block a deliberate hover.
+            // Completed analyses may be rebuilt; published items/knowledge stay intact.
+            let evict = job
+                .interested
+                .then(|| {
+                    i.review_jobs
+                        .iter()
+                        .filter(|((u, _), j)| {
+                            u == &job.user
+                                && !matches!(j.status.as_str(), "running" | "superseded" | "staged")
+                                && !i.review_content.iter().any(|((u,_),m)|u==&job.user && m.analysis_ids.contains(&j.id))
+                                && j.provider_run.is_none()
+                                && (!j.interested || j.status == "complete")
+                        })
+                        .min_by_key(|(_, j)| (j.status != "complete", j.available_at))
+                        .map(|(key, _)| key.clone())
+                })
+                .flatten();
+            if let Some(key) = evict {
+                i.review_jobs.remove(&key);
+            } else {
+                anyhow::bail!("Analysis queue limit reached");
+            }
+        }
+        i.review_jobs.insert(key, job);
+        Ok(accepted_id)
+    }
+    async fn review_job(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .review_jobs
+            .get(&(user.into(), id.into()))
+            .cloned())
+    }
+    async fn review_claim(
+        &self,
+        now: i64,
+        lease_ms: i64,
+        interested_only: bool,
+    ) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+        let mut i = self.inner.lock().unwrap();
+        let running = i
+            .review_jobs
+            .values()
+            .filter(|j| j.status == "running" && j.available_at > now)
+            .count();
+        if running >= if interested_only { 4 } else { 3 } {
+            return Ok(None);
+        }
+        for j in i.review_jobs.values_mut() {
+            if j.status == "running" && j.attempts >= 5 && j.available_at <= now {
+                j.status = "failed".into();
+                j.error = Some("lease_exhausted".into());
+            }
+        }
+        let Some(j) = i
+            .review_jobs
+            .values_mut()
+            .filter(|j| {
+                j.available_at <= now
+                    && (!interested_only || j.interested)
+                    && j.attempts < 5
+                    && (matches!(j.status.as_str(), "queued" | "retry" | "running")
+                        || (j.status == "ready" && j.interested))
+            })
+            .min_by_key(|j| (!j.interested, j.available_at))
+        else {
+            return Ok(None);
+        };
+        j.status = "running".into();
+        j.attempts += 1;
+        j.lease = uuid::Uuid::new_v4().to_string();
+        j.available_at = now + lease_ms;
+        Ok(Some(j.clone()))
+    }
+    async fn review_finish(
+        &self,
+        job: &crate::review_pipeline::Job,
+        analysis: Option<crate::review_pipeline::Analysis>,
+        error: Option<String>,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        let Some(j) = i.review_jobs.get_mut(&(job.user.clone(), job.id.clone())) else {
+            return Ok(false);
+        };
+        if j.lease != job.lease || j.status != "running" {
+            return Ok(false);
+        }
+        let pending = error.as_deref() == Some("provider_pending");
+        let daily_wait = error.as_deref() == Some("analysis_daily_budget");
+        let budget_wait = daily_wait || error.as_deref() == Some("provider_budget_or_stale_lease");
+        if pending || budget_wait {
+            j.attempts = 0;
+        }
+        j.status = if error
+            .as_deref()
+            .is_some_and(crate::review_pipeline::brainbase::permanent)
+        {
+            "failed"
+        } else if error.as_deref() == Some("disabled") {
+            "paused"
+        } else if error.as_deref() == Some("needs_context") {
+            "deferred"
+        } else if analysis.is_some() {
+            "ready"
+        } else if j.attempts >= 5 {
+            "failed"
+        } else {
+            "retry"
+        }
+        .into();
+        j.analysis = analysis;
+        j.error = error;
+        j.available_at = if daily_wait && j.interested && !job.interested {
+            now
+        } else if daily_wait {
+            (now.div_euclid(86400000)+1)*86400000
+        } else if budget_wait {
+            now + 60_000
+        } else if pending {
+            now + 10_000
+        } else if j.analysis.is_some() {
+            now
+        } else {
+            now + 30_000 * (1_i64 << j.attempts.min(5))
+        };
+        Ok(true)
+    }
+    async fn review_knowledge(&self, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        Ok(memory_knowledge(&self.inner.lock().unwrap(), user, forms))
+    }
+    async fn review_import(
+        &self,
+        user: &str,
+        records: Vec<crate::review_pipeline::Knowledge>,
+    ) -> anyhow::Result<bool> {
+        let mut i = self.inner.lock().unwrap();
+        if !i.review_bootstrapped.insert(user.into()) {
+            return Ok(false);
+        }
+        i.settings.insert(
+            (user.into(), "saviVocabularyBootstrapped".into()),
+            Leaf {
+                key: "saviVocabularyBootstrapped".into(),
+                value: "true".into(),
+                value_type: "bool".into(),
+                version: 1,
+                updated_at_ms: savi_core::event::now_ms(),
+            },
+        );
+        for k in records {
+            i.review_knowledge
+                .entry((user.into(), k.id.clone()))
+                .or_insert(k);
+        }
+        *i.review_revisions.entry(user.into()).or_default() += 1;
+        for j in i.review_jobs.values_mut().filter(|j| j.user == user && !matches!(j.status.as_str(), "staged" | "superseded")) {
+            j.analysis = None;
+            j.status = "queued".into();
+            j.lease.clear();
+            j.attempts = 0;
+            j.available_at = 0;
+        }
+        Ok(true)
+    }
+    async fn review_publish(
+        &self,
+        user: &str,
+        id: &str,
+        now: i64,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let settings = self.settings(user).await?;
+        if !settings
+            .get("saviBackgroundReview")
+            .is_some_and(|v| v.value == true)
+            || !settings
+                .get("saviSavePausedHovers")
+                .is_some_and(|v| v.value == true)
+        {
+            return Ok(vec![]);
+        }
+        let mut i = self.inner.lock().unwrap();
+        let key = (user.into(), id.into());
+        let Some(j) = i.review_jobs.get(&key).cloned() else {
+            return Ok(vec![]);
+        };
+        if !j.interested || matches!(j.status.as_str(), "staged" | "superseded" | "paused") {
+            return Ok(vec![]);
+        }
+        let Some(a) = &j.analysis else {
+            return Ok(vec![]);
+        };
+        let known = memory_knowledge(&i, user, &[]);
+        let retired = memory_retired(&i, user);
+        let mut out = vec![];
+        for t in &a.targets {
+            if crate::review_pipeline::covered_target(t, &known)
+                || (t.familiarity == crate::review_pipeline::Familiarity::LikelyFamiliar
+                    && !crate::review_pipeline::is_learning(&t.point, &known))
+            {
+                continue;
+            }
+            let mut item = i
+                .watch_review
+                .iter()
+                .filter(|((u, _), item)| {
+                    u == user
+                        && item.learning_kind == "vocabulary"
+                        && item
+                            .learning_point
+                            .as_ref()
+                            .is_some_and(|p| p.id == t.point.id)
+                })
+                .map(|(_, item)| item)
+                .min_by_key(|item| item.created_at_ms)
+                .cloned()
+                .unwrap_or_else(|| crate::review_pipeline::item_for(&j, t, now));
+            if retired.contains(&crate::review_pipeline::content::item_source_key(&item)) {
+                crate::review_pipeline::content::refresh_source(&mut item, &j);
+                i.watch_review.insert((user.into(),item.id.clone()),item.clone());
+            }
+            let mut saved = i
+                .watch_review
+                .entry((user.into(), item.id.clone()))
+                .or_insert(item)
+                .clone();
+            let actions = i.watch_actions.get(user).cloned().unwrap_or_default();
+            crate::watch_review::fold_actions(std::slice::from_mut(&mut saved), &actions);
+            if t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar
+                && settings
+                    .get("saviAutoAdmit")
+                    .is_some_and(|v| v.value == true)
+            {
+                let mut rows = i
+                    .watch_review
+                    .iter()
+                    .filter(|((u, _), _)| u == user)
+                    .map(|(_, v)| v.clone())
+                    .collect::<Vec<_>>();
+                crate::watch_review::fold_actions(&mut rows, &actions);
+                let limit = settings
+                    .get("saviDailyAdmissions")
+                    .and_then(|v| v.value.as_u64())
+                    .unwrap_or(3)
+                    .min(20) as usize;
+                if let Some(action) =
+                    crate::review_pipeline::admission(&saved, &rows, &actions, limit, now)
+                {
+                    crate::watch_review::apply_action(&mut saved, &action)
+                        .map_err(anyhow::Error::msg)?;
+                    i.watch_actions.entry(user.into()).or_default().push(action);
+                }
+            }
+            out.push(saved);
+        }
+        let waiting = settings
+            .get("saviAutoAdmit")
+            .is_some_and(|v| v.value == true)
+            && out.iter().any(|i| {
+                i.state == "candidate"
+                    && !i.dismissed
+                    && i.feedback.is_none()
+                    && a.targets.iter().any(|t| {
+                        t.familiarity == crate::review_pipeline::Familiarity::LikelyUnfamiliar
+                            && crate::review_pipeline::item_for(&j, t, now).id == i.id
+                    })
+            });
+        let job = i.review_jobs.get_mut(&key).unwrap();
+        job.status = if waiting { "ready" } else { "complete" }.into();
+        job.available_at = if waiting {
+            (now.div_euclid(86400000) + 1) * 86400000
+        } else {
+            now
+        };
+        job.attempts = 0;
+        job.error = waiting.then(|| "daily_limit".into());
+        Ok(out)
+    }
     async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .inner
@@ -2620,6 +3133,7 @@ mod pg {
             self.deallocate_all().await?;
             let mut tx = self.pool.begin().await?;
             for table in [
+                "heard_event_receipts",
                 "token_encounters",
                 "learning_actions",
                 "review_events",
@@ -2641,45 +3155,10 @@ mod pg {
         }
     }
 
-    /// Delete one user's event log and materialised projection.
-    ///
-    /// Exists for the live e2e suite, which writes to a REAL database and
-    /// must not accumulate rows across runs. Deliberately NOT on the
-    /// `Store` trait: the event log is append-only by product design, and
-    /// a delete belongs to operations, not to the projection path.
-    ///
-    /// **Scope is exactly what the e2e tests create** — the three event
-    /// streams, engagement sessions, heard receipts, and the lemma_state family. This is
-    /// NOT account deletion: settings, drive tokens, API keys and show
-    /// simulations are untouched, and calling it that would be a lie a
-    /// future reader might rely on.
-    ///
-    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
-    /// a wildcard here could reach a real account whose id merely starts
-    /// the same way. The caller passes the exact id it generated.
-    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
-        self.deallocate_all().await?;
-        let mut tx = self.pool.begin().await?;
-        for table in [
-            "heard_event_receipts",
-            "token_encounters",
-            "learning_actions",
-            "review_events",
-            "engagement_sessions",
-            "lemma_state",
-            "lemma_sense_state",
-            "lemma_form",
-            "lemma_exposure_day",
-            "lemma_review_day",
-            "lemma_state_cursor",
-        ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(())
+    async fn cue_job(conn: &mut sqlx::PgConnection, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
+            sqlx::query("SELECT j.* FROM review_analysis_jobs j WHERE user_id=$1 AND replace(payload::jsonb->'line'->>'episodeId',':','_')=$2 AND payload::jsonb->'line'->>'lineStartMs'=$3 AND md5(payload::jsonb->'line'->>'lineText')=md5($4) AND payload::jsonb->'line'->>'lineText'=$4 AND payload::jsonb->'line'->>'lang'=$5 AND status<>'staged' ORDER BY (status='superseded'), NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id), (id<>$6), id LIMIT 1")
+                .bind(user).bind(cue.line.episode_id.replace(':',"_")).bind(cue.line.line_start_ms.to_string()).bind(&cue.line.line_text).bind(&cue.line.lang).bind(&cue.id)
+                .fetch_optional(conn).await?.as_ref().map(review_job_row).transpose()
     }
 
     fn review_job_row(row: &PgRow) -> anyhow::Result<crate::review_pipeline::Job> {
@@ -2814,13 +3293,43 @@ mod pg {
         }
 
 
-        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
-            let started = std::time::Instant::now();
-            let value: Option<String> = sqlx::query_scalar(
-                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
-            ).bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?;
-            crate::savi_info!("db_read family=watch_context rows={} payload_bytes={} elapsed_ms={}", usize::from(value.is_some()), value.as_ref().map_or(0, |v| v.len()), started.elapsed().as_millis());
-            Ok(value)
+        async fn review_content(&self, user: &str, source: &str) -> anyhow::Result<Option<crate::review_pipeline::content::Manifest>> {
+            let raw: Option<String> = sqlx::query_scalar("SELECT payload FROM review_content_manifests WHERE user_id=$1 AND source_id=$2").bind(user).bind(source).fetch_optional(&self.pool).await?;
+            Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
+        }
+        async fn review_commit_content(&self, user: &str, commit: &crate::review_pipeline::content::ContentCommit) -> anyhow::Result<Option<crate::review_pipeline::content::Manifest>> {
+            use crate::review_pipeline::content::Manifest;
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))").bind(user).execute(&mut *tx).await?;
+            let raw: Option<String> = sqlx::query_scalar("SELECT payload FROM review_content_manifests WHERE user_id=$1 AND source_id=$2").bind(user).bind(&commit.source_id).fetch_optional(&mut *tx).await?;
+            let old: Option<Manifest> = raw.as_deref().map(serde_json::from_str).transpose()?;
+            let next = commit.manifest(old.as_ref().map_or(1, |m| m.revision + 1));
+            if old.as_ref().is_some_and(|m| m.fingerprint==next.fingerprint) { return Ok(old); }
+            if old.as_ref().map_or(0, |m| m.revision)!=commit.expected_revision { return Ok(None); }
+            let valid: i64 = sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1 AND id=ANY($2) AND replace(payload::jsonb->'line'->>'episodeId',':','_')=$3").bind(user).bind(&next.analysis_ids).bind(&next.episode_id).fetch_one(&mut *tx).await?;
+            anyhow::ensure!(valid as usize==next.analysis_ids.len(), "Snapshot contains an unavailable or different episode cue");
+            sqlx::query("INSERT INTO review_content_manifests(user_id,source_id,payload) VALUES($1,$2,$3) ON CONFLICT(user_id,source_id) DO UPDATE SET payload=EXCLUDED.payload").bind(user).bind(&next.source_id).bind(serde_json::to_string(&next)?).execute(&mut *tx).await?;
+            sqlx::query("UPDATE review_analysis_jobs j SET interested=true WHERE j.user_id=$1 AND j.id=ANY($2) AND EXISTS(SELECT 1 FROM review_analysis_jobs h WHERE h.user_id=j.user_id AND h.interested AND replace(h.payload::jsonb->'line'->>'episodeId',':','_')=replace(j.payload::jsonb->'line'->>'episodeId',':','_') AND h.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND h.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText' AND h.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang')").bind(user).bind(&next.analysis_ids).execute(&mut *tx).await?;
+            let episodes=vec![next.episode_id.clone(),old.as_ref().map_or_else(||next.episode_id.clone(),|m|m.episode_id.clone())];
+            sqlx::query("UPDATE review_analysis_jobs j SET status='superseded',lease='',payload=jsonb_set((payload::jsonb-'analysis'),'{error}','\"source_changed\"'::jsonb)::text WHERE user_id=$1 AND replace(payload::jsonb->'line'->>'episodeId',':','_')=ANY($2) AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id)").bind(user).bind(&episodes).execute(&mut *tx).await?;
+            sqlx::query("UPDATE review_analysis_jobs SET status='queued',lease='',attempts=0,available_at=0,payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND id=ANY($2) AND status IN ('staged','superseded')").bind(user).bind(&next.analysis_ids).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(Some(next))
+        }
+        async fn review_worker_heartbeat(&self, now: i64) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO review_worker_health(singleton,seen_at_ms) VALUES(1,$1) ON CONFLICT(singleton) DO UPDATE SET seen_at_ms=GREATEST(review_worker_health.seen_at_ms,EXCLUDED.seen_at_ms)").bind(now).execute(&self.pool).await?;
+            Ok(())
+        }
+        async fn review_worker_seen(&self) -> anyhow::Result<Option<i64>> {
+            Ok(sqlx::query_scalar("SELECT seen_at_ms FROM review_worker_health WHERE singleton=1").fetch_optional(&self.pool).await?)
+        }
+        async fn review_imported(&self, user: &str) -> anyhow::Result<bool> {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM review_baseline_imports WHERE user_id=$1)",
+            )
+            .bind(user)
+            .fetch_one(&self.pool)
+            .await?)
         }
         async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()> {
             let mut tx = self.pool.begin().await?;
@@ -4027,6 +4536,7 @@ mod pg {
                     surface_total: s_surface_total[i] as u64,
                     encountered_as: Vec::new(), review_days: Vec::new(),
                     agg: savi_core::vocab::LemmaAgg {
+                        knowledge_bucket: None,
                         exposures: s_exposures[i] as u64, exposure_days: Default::default(),
                         first_seen_ms: s_first_seen_ms[i], last_seen_ms: s_last_seen_ms[i],
                         latest_known_at: s_latest_known_at[i], latest_box_at: s_latest_box_at[i],

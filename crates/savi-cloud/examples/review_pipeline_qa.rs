@@ -15,7 +15,7 @@ async fn main() -> anyhow::Result<()> {
         auth: Auth::Dev,
         analyzers: Default::default(),
         deck_cache: Default::default(),
-        reading_evidence_cache: Default::default(),
+        reading_evidence_cache: Default::default(),coverage_cache:Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         drive: None,
