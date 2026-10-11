@@ -23,8 +23,7 @@ the per-endpoint and per-table pages are the detail.)
 
 | Path | What it is |
 |---|---|
-| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Has no UI/HTTP of its own — both backends below link it (the cloud also links the pure study crate below). All Level-1 / serving / dictionary code was moved out to `savi-daemon`. |
-| `crates/savi-study` | Pure dictionary, annotation, kanji, card and synthesis presentation shared by cloud study/Reading APIs. Temporary daemon code/data duplication is tracked in [SV-62](https://linear.app/tianxiao-cao/issue/SV-62). |
+| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Has no UI/HTTP of its own — both backends below link it (the cloud links *only* this shared slice). All Level-1 / serving / dictionary code was moved out to `savi-daemon`. |
 | `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
 | `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |

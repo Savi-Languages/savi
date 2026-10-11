@@ -4425,7 +4425,6 @@ dependencies = [
  "mime",
  "rusqlite",
  "savi-core",
- "savi-study",
  "serde",
  "serde_json",
  "tempfile",
