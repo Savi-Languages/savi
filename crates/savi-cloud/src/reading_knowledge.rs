@@ -45,14 +45,14 @@ impl ReadingKnowledge {
     pub fn from_evidence(lang: &str, projection: Arc<Projections>, evidence: &crate::reading_evidence_cache::Evidence) -> Self {
         let snapshot = evidence.snapshot.as_ref();
         let now = savi_core::event::now_ms();
-        let anki = if snapshot.as_ref().is_some_and(|v|v.lang==lang && v.observed_at_ms<=now && now-v.observed_at_ms<=30*86400000) {
+        let anki = if snapshot.as_ref().is_some_and(|v|v.0==lang && v.1<=now && now-v.1<=30*86400000) {
             evidence.anki.clone()
         } else {Arc::new(HashMap::new())};
         Self {
             projection,
             anki,
             baseline: evidence.baseline,
-            observed_at_ms: snapshot.map(|v| v.observed_at_ms),
+            observed_at_ms: snapshot.map(|v| v.1),
         }
     }
     pub fn status(&self, lemma: &str, surface: &str, reportable: bool) -> Option<&'static str> {

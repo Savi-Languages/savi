@@ -56,3 +56,10 @@ synthesis report. Existing response gzip/no-store behavior comes from #85.
 
 Release through user-merged #86 → #85 → #90 and the repository workflow.
 Client behavior remains in #72, whose separate dependencies still apply.
+
+Evidence cache retention is capped at 64 entries and 16 MiB, retaining only
+snapshot metadata and one parsed vocabulary map. Writes and explicit `fresh`
+checks invalidate the affected account only. Concurrent writes fence in-flight
+loads. `fresh` also applies when a compact request needs terms resent. Projection
+invalidation marks the existing deck dirty for incremental catch-up; it does not
+discard it and replay the user's history. Clients preserve `fresh` on resend.

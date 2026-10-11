@@ -449,12 +449,23 @@ it("overlays only this account's known and show-scoped queued dismissals", async
    await queue.enqueue("heardText",original);
    await queue.enqueue("heard",heard(1));
    const {poster}=stubPoster();
-   const receiptPoster={...poster,postHeardText:async()=>{throw {status:404};}};
+   let attempts=0;
+   const receiptPoster={...poster,postHeardText:async()=>{attempts++;throw {status:404};}};
    const result=await queue.drain(receiptPoster,poster);
    expect(result).toMatchObject({posted:1,remaining:1,waitingForServer:1});
    expect(describeQueueDrain(result)).toContain("compatible server");
+   await queue.drain(receiptPoster,poster);expect(attempts).toBe(1);
    const accepted: unknown[]=[];
    const restored={...poster,postHeardText:async(p:HeardTextPayload)=>{accepted.push(p);return {lemmas:1,eventId:p.eventId};}};
    expect(await queue.drain(restored,poster)).toMatchObject({posted:1,remaining:0});
    expect(accepted).toEqual([original]);
  });
+
+it("retains native events when a 200 reply has no matching receipt",async()=>{
+ const queue=new OfflineQueue(new MemoryQueueStore());
+ await queue.enqueue("heardText",{lang:"ja",text:"猫",eventId:"native-a",occurredAtMs:Date.now(),requireReceipt:true});
+ const {poster}=stubPoster();
+ expect(await queue.drain(poster,poster)).toMatchObject({posted:0,remaining:1});
+ const wrong={...poster,postHeardText:async()=>({lemmas:0,eventId:"someone-else",expired:true})};
+ expect(await queue.drain(wrong,poster)).toMatchObject({posted:0,remaining:1});
+});

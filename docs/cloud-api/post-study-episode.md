@@ -41,3 +41,8 @@ identity. Unchanged library polling no longer triggers analysis. Explicit local
 knowledge corrections invalidate immediately; a visible player refreshes at most
 once per minute for external changes. No long-lived cache freezes known-word
 labels. See [egress controls](../egress-controls.md).
+`reportable` distinguishes vocabulary from grammar-only tokens. `status` shares
+Reading and coverage evidence rules (`known`, `studied`, `encountered`,
+`new_to_baseline`, `no_evidence`). Non-reportable tokens have null status/bucket;
+lookup identity remains available. Malformed optional imported evidence falls
+back to open-world labels with a reason-only server warning, never invented mastery.
