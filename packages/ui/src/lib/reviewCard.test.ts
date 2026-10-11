@@ -36,3 +36,8 @@ it('does not restore stale details after a newer regeneration clears the cache',
   expect(await loadReviewCard(item)).toEqual(revised);
   expect(daemon.fetchRaw).toHaveBeenCalledTimes(3);
 });
+
+it('does not send non-Japanese cards to the Japanese generator', async () => {
+  const { loadReviewCard } = await import('./reviewCard');
+  await expect(loadReviewCard({ lang: 'es', episodeId: 'es', lineText: 'hola', focus: 'hola' } as never, true)).rejects.toThrow('Japanese');
+});
