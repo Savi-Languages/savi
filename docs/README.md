@@ -408,7 +408,7 @@ Re-capturing or rebuilding an affected episode regenerates it correctly.
 
 ### Existing production study and Reading routes
 
-- [Episode analysis](cloud-api/post-study-episode.md), [lightweight knowledge coverage](cloud-api/post-study-coverage.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [rich review cards](cloud-api/post-review-card.md).
+- [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [rich review cards](cloud-api/post-review-card.md).
 - [Reading routes](cloud-api/reading.md) and [reading_documents](database/reading_documents.md).
 - [Live backend compatibility](live-backend-compat.md): source reconciliation required before a main-based production rollout.
 - [Request and database egress controls](egress-controls.md) — settings deduplication, vocabulary snapshot consistency, connection budgets, and verification.

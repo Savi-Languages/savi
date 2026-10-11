@@ -28,7 +28,6 @@ pub mod posters;
 pub mod read_cache;
 pub mod reading;
 pub mod study;
-mod study_coverage;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -130,7 +129,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/health", get(routes::health))
         .route("/v2/tokenize", post(study::tokenize))
         .route("/v2/study/episode", post(study::episode))
-        .route("/v2/study/coverage", post(study_coverage::coverage))
         .route("/v2/dict/{lang}/{term}", get(study::dictionary))
         .route("/v2/review/card", post(study::review_card))
         .route(
