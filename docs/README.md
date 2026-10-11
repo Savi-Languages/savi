@@ -357,3 +357,7 @@ Re-capturing or rebuilding an affected episode regenerates it correctly.
 - [Live backend compatibility](live-backend-compat.md): source reconciliation required before a main-based production rollout.
 - [Request and database egress controls](egress-controls.md) — settings deduplication, vocabulary snapshot consistency, connection budgets, and verification.
 - [Heard-event receipts](database/heard_event_receipts.md), [endpoint contract](cloud-api/post-events-heard.md), [backend rollout](heard-receipt-rollout.md), and [review record](heard-receipt-review.md) — retry-safe listening ingestion, local acceptance and release dependencies.
+
+## Pending study API (SV-63)
+
+[Conditional knowledge coverage](cloud-api/post-study-coverage.md) is an unmerged route paired with the #72 client. It is not part of the existing production contract.

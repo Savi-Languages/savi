@@ -55,7 +55,7 @@ pub async fn episode(
         .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
     let projection = crate::routes::projections(&s, &user, &b.lang).await?;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
-    let knowledge = crate::reading_knowledge::ReadingKnowledge::load(&s, &user, &b.lang).await?;
+    let knowledge=crate::reading_knowledge::ReadingKnowledge::with_projection(&s,&user,&b.lang,projection.clone()).await?;
     let result=tokio::task::spawn_blocking(move || {
         let lines=b.lines.iter().map(|l| {
             let raw=annotate::annotate_line(analyzer.as_ref(),&l.text);

@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
         auth: Auth::SupabaseJwks(verifier),
         deck_cache: Default::default(),
         reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),

@@ -2249,7 +2249,7 @@ fn standing(
 /// memory model that moves only when an event arrives, unlike retrievability,
 /// which decays continuously. That is what makes maturity a step function with
 /// edges at events — and therefore something the fold can timestamp at all.
-fn is_mature(cards: &LemmaCards) -> bool {
+pub fn is_mature(cards: &LemmaCards) -> bool {
     let senses = cards.presentable_senses(SENSE_CAP);
     !senses.is_empty() && senses.iter().all(|(_, s)| s.stability >= MATURE_STABILITY_DAYS)
 }

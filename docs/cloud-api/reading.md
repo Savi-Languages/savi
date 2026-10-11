@@ -20,3 +20,9 @@ Progress is presentation state. Saving/importing/opening a reading never emits l
 The client derives a content-addressed UUID from all immutable fields, groups snapshots by capture/language, and only attaches timing when source index, source time and text agree with the sidecar. A changed transcript or audio revision creates a new snapshot and remaps the current passage only when its text and source time still agree. Original audio is resolved through the account's existing daemon/Drive library; it is not uploaded again as an audiobook. An explicit offline download is cached under the immutable snapshot ID.
 
 Reading start/last-read times are optional nonnegative epoch milliseconds. An old client omitting them on PUT preserves existing values. Clients must check the list capability before POST/PUT of episode readings: old servers may silently discard unknown provenance. Without the capability, keep documents/progress local and indicate pending cloud sync. New fields live in the existing JSON payloads; this feature requires no additional migration beyond the Reading foundation's `0026_reading.sql`.
+Coverage alignment: evidence labels use the same ReadingKnowledge calculation as
+initial episode annotation and `/v2/study/coverage`. Non-reportable grammar
+(particles/auxiliaries) has null status and remains neutral in the client; it is
+not unknown vocabulary. The snapshot language is required by the existing
+knowledge upload contract, and matching language plus a valid 30-day observation
+window is necessary for Anki evidence. No missing-history inference is added.

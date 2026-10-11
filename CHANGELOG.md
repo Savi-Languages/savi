@@ -54,6 +54,14 @@
 - Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
 - Native mobile playback adapters receive the same deadline, including cancellation and cleanup, so their native audio engines can stop while the WebView is suspended.
 - Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
+## 0.80.0
+
+- Add account-scoped vocabulary coverage refreshes with reusable term keys,
+  bounded label caching, explicit cross-instance revalidation, and Reading
+  status parity. No periodic transcript refresh is required by this contract.
+- Preserve source snapshot and egress controls from #85. This backend release
+  does not enable normal mobile native uploads; receipt support remains #87.
+
 
 ## 0.76.0 — Japanese frequency bands
 
