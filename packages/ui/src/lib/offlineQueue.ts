@@ -250,9 +250,11 @@ export interface DrainResult {
   remaining: number;
   conflicts?: number;
   expired?: number;
+  waitingForServer?: number;
 }
 
 export function describeQueueDrain(result: DrainResult): string {
+  if(result.waitingForServer) return `${describeQueueDrain({...result,waitingForServer:undefined})} ${result.waitingForServer} listening uploads are waiting for a compatible server.`;
   if (result.expired) return `${describeQueueDrain({...result, expired: undefined})} Discarded ${result.expired} listening retr${result.expired === 1 ? "y" : "ies"} older than 30 days; no new exposure was counted.`;
   if (result.conflicts) return `Sent ${result.posted}. ${result.conflicts} listening event${result.conflicts === 1 ? "" : "s"} need${result.conflicts === 1 ? "s" : ""} sync repair and remain${result.conflicts === 1 ? "s" : ""} safely stored; ${result.remaining} total still queued.`;
   return result.remaining === 0
@@ -364,6 +366,7 @@ export class OfflineQueue {
       let posted = 0;
       let conflicts = 0;
       let expired = 0;
+      let waitingForServer = 0;
       for (const event of events) {
         // Legacy unowned events are retained but never attributed to a new user.
         if (this.account && (!event.account || event.account !== this.account())) continue;
@@ -391,6 +394,10 @@ export class OfflineQueue {
             await this.store.delete(event.id); expired += 1; continue;
           }
         } catch (error) {
+          if (event.kind === "heardText" && event.payload.requireReceipt && error && typeof error === "object"
+            && "status" in error && (error.status === 404 || error.status === 501)) {
+            waitingForServer += 1; continue; // Retain immutable upload; no legacy fallback.
+          }
           if (event.kind === "heardText" && error && typeof error === "object"
             && "status" in error && error.status === 410) {
             await this.store.delete(event.id); expired += 1; continue;
@@ -405,7 +412,7 @@ export class OfflineQueue {
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.count(), ...(conflicts ? { conflicts } : {}), ...(expired ? { expired } : {}) };
+      return { posted, remaining: await this.count(), ...(conflicts ? { conflicts } : {}), ...(expired ? { expired } : {}), ...(waitingForServer ? {waitingForServer} : {}) };
     } finally {
       this.draining = false;
     }

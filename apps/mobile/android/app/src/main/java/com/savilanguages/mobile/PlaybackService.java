@@ -51,7 +51,15 @@ public class PlaybackService extends MediaBrowserService {
       android.util.Log.w("SaviHeard","storage_unavailable"); // Code only, no transcript/identity.
     }
   }
-  private void finishHeard() {if(heardJournal!=null)try{heardJournal.finish();}catch(RuntimeException unavailable){}}
+  private void heardFailed() {
+    heardUnavailable=true;if(heardJournal!=null)heardJournal.suspend();
+    android.util.Log.w("SaviHeard","storage_or_cues_unavailable");
+  }
+  private boolean stageHeard(String owner,String episode,String lang,org.json.JSONArray cues) {
+    try {heard(this).stage(owner,episode,lang,cues);heardUnavailable=false;return true;}
+    catch(Exception unavailable){heardFailed();return false;}
+  }
+  private void finishHeard() {if(heardJournal!=null)try{heardJournal.finish();}catch(RuntimeException unavailable){heardFailed();}}
   static ListeningJournal listening(Context context) {
     if(listeningJournal==null) listeningJournal=new ListeningJournal(context);
     return listeningJournal;
@@ -671,9 +679,9 @@ public class PlaybackService extends MediaBrowserService {
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
           if(call.getData().has("heardCues")) {
-            heard(this).stage(owner,episodeId,lang,call.getArray("heardCues",new JSArray()));
-            heard(this).bind(owner,episodeId,lang);
-            heardUnavailable=false;
+            if(stageHeard(owner,episodeId,lang,call.getArray("heardCues",new JSArray()))) {
+              try {heard(this).bind(owner,episodeId,lang);}catch(RuntimeException unavailable){heardFailed();}
+            }
           }
           metadata();updateNotification();publish(null);saveResume();
           break;
@@ -697,7 +705,7 @@ public class PlaybackService extends MediaBrowserService {
               queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
               call.getString("lang",""));
           if(call.getData().has("heardCues"))
-            heard(this).stage(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
+            stageHeard(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
           scheduleAdvance(player);

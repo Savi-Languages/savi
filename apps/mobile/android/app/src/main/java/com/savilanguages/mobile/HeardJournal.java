@@ -85,9 +85,23 @@ final class HeardJournal extends SQLiteOpenHelper {
     } catch(JSONException invalid){throw new IllegalStateException(invalid);}
     ContentValues values=new ContentValues();values.put("id",id);values.put("owner",owner);
     values.put("payload",row.toString());values.put("created",wall);
-    getWritableDatabase().insertOrThrow("events",null,values);
+    SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+    try {db.insertOrThrow("events",null,values);prune(db,owner);db.setTransactionSuccessful();}
+    finally {db.endTransaction();}
+  }
+  private void prune(SQLiteDatabase db,String owner) {
+    long cutoff=System.currentTimeMillis()-30L*86400000L;
+    int expired=db.delete("events","created<?",new String[]{Long.toString(cutoff)});
+    db.delete("cues","updated<?",new String[]{Long.toString(cutoff)});
+    // Device-wide bound, including signed-out accounts. Keep newest originals;
+    // never retimestamp or re-ID overflow. Actual UTF-8 payload bytes are used.
+    db.execSQL("DELETE FROM events WHERE owner=? AND rowid NOT IN (SELECT rowid FROM events WHERE owner=? ORDER BY created DESC,rowid DESC LIMIT 2500)",new Object[]{owner,owner});
+    db.execSQL("DELETE FROM events WHERE rowid NOT IN (SELECT rowid FROM events ORDER BY created DESC,rowid DESC LIMIT 5000)");
+    db.execSQL("DELETE FROM events WHERE rowid IN (SELECT rowid FROM (SELECT rowid,SUM(length(CAST(payload AS BLOB))) OVER(ORDER BY created DESC,rowid DESC) AS bytes FROM events) WHERE bytes>16777216)");
+    if(expired>0)android.util.Log.i("SaviHeard","expired_events_pruned count="+expired);
   }
   JSONArray read(String owner) {
+    prune(getWritableDatabase(),owner);
     JSONArray rows=new JSONArray();
     try(Cursor c=getReadableDatabase().query("events",new String[]{"payload"},"owner=?",new String[]{owner},null,null,"created,rowid","100")) {
       while(c.moveToNext())rows.put(new JSONObject(c.getString(0)));

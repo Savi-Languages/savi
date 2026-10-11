@@ -529,6 +529,8 @@ export interface SynthesisReport {
 // ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
 
 export interface HeardTextPayload {
+  /** Native durable events must never use the legacy non-idempotent route. */
+  requireReceipt?: boolean;
   /** Immutable listening-event ID; reuse on retries, never on another play. */
   eventId?: string;
   lang: string;

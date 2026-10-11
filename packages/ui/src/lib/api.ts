@@ -459,7 +459,8 @@ export class ApiClient {
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
    *  where there's no daemon to tokenize from a sidecar). */
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
-    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
+    const {requireReceipt,...body}=payload;
+    return this.postJson<HeardTextResponse>(requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard", body);
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {

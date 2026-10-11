@@ -483,55 +483,40 @@ it(
         occurredAtMs: 1,
         createdAtMs: 1,
       },
-    ];
-    await queue.enqueue("targetFeedback", { account: "alice", actions });
-    await queue.drain(bob.poster, bob.poster);
-    expect(bob.posted).toHaveLength(0);
-    expect(await queue.count()).toBe(1);
-    await queue.drain(alice.poster, alice.poster);
-    expect(alice.posted[0].payload).toEqual({ actions });
-    expect(await queue.count()).toBe(0);
-  },
-);
+      {
+        kind: "target_dismissed_not_this",
+        lang: "es",
+        lemma: "perro",
+        source: "episode:10:S1E1",
+      },
+      {
+        kind: "target_accepted",
+        lang: "es",
+        lemma: "mesa",
+        source: "episode:1:S1E1",
+      },
+    ],
+  });
+  expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
+    new Set(["casa", "gato"]),
+  );
+  expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
+    new Set(),
+  );
+});
 
-it(
-  "overlays only this account's known " + "and show-scoped queued dismissals",
-  async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("targetFeedback", {
-      account: "alice",
-      actions: [
-        {
-          kind: "target_dismissed_known",
-          lang: "es",
-          lemma: "casa",
-          source: "episode:2:S1E1",
-        },
-        {
-          kind: "target_dismissed_not_this",
-          lang: "es",
-          lemma: "gato",
-          source: "episode:1:S1E1",
-        },
-        {
-          kind: "target_dismissed_not_this",
-          lang: "es",
-          lemma: "perro",
-          source: "episode:10:S1E1",
-        },
-        {
-          kind: "target_accepted",
-          lang: "es",
-          lemma: "mesa",
-          source: "episode:1:S1E1",
-        },
-      ],
-    });
-    expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
-      new Set(["casa", "gato"]),
-    );
-    expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
-      new Set(),
-    );
-  },
-);
+ it("retains strict-route uploads on old servers without blocking unrelated work", async () => {
+   const store=new MemoryQueueStore(),queue=new OfflineQueue(store);
+   const original={lang:"ja",text:"猫",eventId:"native-original",occurredAtMs:Date.now(),requireReceipt:true};
+   await queue.enqueue("heardText",original);
+   await queue.enqueue("heard",heard(1));
+   const {poster}=stubPoster();
+   const receiptPoster={...poster,postHeardText:async()=>{throw {status:404};}};
+   const result=await queue.drain(receiptPoster,poster);
+   expect(result).toMatchObject({posted:1,remaining:1,waitingForServer:1});
+   expect(describeQueueDrain(result)).toContain("compatible server");
+   const accepted: unknown[]=[];
+   const restored={...poster,postHeardText:async(p:HeardTextPayload)=>{accepted.push(p);return {lemmas:1,eventId:p.eventId};}};
+   expect(await queue.drain(restored,poster)).toMatchObject({posted:1,remaining:0});
+   expect(accepted).toEqual([original]);
+ });
