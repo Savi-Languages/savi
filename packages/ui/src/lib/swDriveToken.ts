@@ -24,6 +24,10 @@ export const TOKEN_REQUEST_TIMEOUT_MS = 8_000;
 
 /** The slice of a window client the worker needs. */
 export interface TokenClient {
+  /** The browser's stable client id. `clients.get()` and `matchAll()` hand
+   *  back a NEW wrapper object for the same page on every call, so identity
+   *  is this id, never the object. */
+  readonly id?: string;
   postMessage(message: unknown, transfer: Transferable[]): void;
 }
 
@@ -53,7 +57,11 @@ export async function requestDriveToken(
     if (own) candidates.push(own);
   }
   for (const c of await clients.matchAll({ type: "window" }).catch(() => [])) {
-    if (!candidates.includes(c)) candidates.push(c);
+    // Dedupe by id: object identity would list the requesting page twice
+    // (two wrappers), halving its share of the timeout and, with `force`,
+    // minting twice.
+    const dup = candidates.some((k) => k === c || (k.id !== undefined && k.id === c.id));
+    if (!dup) candidates.push(c);
   }
   // Ask one at a time: a frozen background tab must not starve the visible
   // one, but asking every tab at once would mint a token per tab.

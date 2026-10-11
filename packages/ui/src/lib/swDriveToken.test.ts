@@ -78,4 +78,26 @@ describe("drive token pull (a restarted service worker recovers its token)", () 
     listeners[0](new MessageEvent("message", { data: { type: "SOMETHING_ELSE" } }));
     expect(mint).not.toHaveBeenCalled();
   });
+
+  it("asks a page once even when the browser hands back a fresh wrapper per lookup", async () => {
+    // Real WindowClients: get() and matchAll() return different objects for
+    // the same page. Deduping by identity listed it twice, halving its share
+    // of the budget — so a mint slower than half the budget timed out and the
+    // page was asked (and minted) again.
+    const mint = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+      return "once";
+    });
+    const listeners: ((e: MessageEvent) => void)[] = [];
+    answerDriveTokenRequests({ addEventListener: (_t, l) => listeners.push(l) }, mint);
+    const wrapper = (): TokenClient => ({
+      id: "page-1",
+      postMessage(message, transfer) {
+        for (const l of listeners) l(new MessageEvent("message", { data: message, ports: transfer as MessagePort[] }));
+      },
+    });
+    const clients: TokenClients = { get: async () => wrapper(), matchAll: async () => [wrapper()] };
+    expect(await requestDriveToken(clients, "page-1", true, 200)).toBe("once");
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
 });

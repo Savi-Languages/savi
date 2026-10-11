@@ -13,7 +13,7 @@ import {
   subscribeRoute,
   type Route,
 } from "./navigation";
-import { resolvePendingEpisode } from "./episodeRoute";
+import { pendingOutcome, resolvePendingEpisode } from "./episodeRoute";
 import type { LibraryEpisode } from "./driveLibrary";
 
 const episode = {
@@ -158,7 +158,7 @@ describe("URLs (routeToPath / parsePath)", () => {
       [{ page: "media" }, "/media"],
       [{ page: "media", tab: "movies" }, "/media/movies"],
       [{ page: "stats" }, "/stats"],
-      [{ page: "stats", tab: "time" }, "/stats/time"],
+      [{ page: "stats", tab: "words" }, "/stats/words"],
       [{ page: "stats", tab: "words", browse: true }, "/stats/words/browse"],
       [{ page: "settings" }, "/settings"],
     ];
@@ -189,6 +189,15 @@ describe("URLs (routeToPath / parsePath)", () => {
     // A pending route renders back to the same path (reload is idempotent).
     const pending: Route = { page: "relisten", pendingEpisode: { id: "a/b", view: "synthesis", showKey: "k" } };
     expect(parsePath(routeToPath(pending))).toEqual(pending);
+  });
+
+  it("gives a default tab no URL of its own — one screen, one history entry", () => {
+    expect(routeToPath({ page: "stats", tab: "time" })).toBe("/stats");
+    expect(routeToPath({ page: "media", tab: "shows" })).toBe("/media");
+    expect(parsePath("/stats/time")).toEqual({ page: "stats" });
+    expect(parsePath("/media/shows")).toEqual({ page: "media" });
+    // Browse only exists under words.
+    expect(parsePath("/stats/time/browse")).toEqual({ page: "stats" });
   });
 
   it("falls back to the landing page for anything unrecognised", () => {
@@ -226,6 +235,27 @@ describe("resolvePendingEpisode", () => {
 
   it("is null when the episode is gone", () => {
     expect(resolvePendingEpisode([episode], { id: "deleted", view: "player" })).toBeNull();
+  });
+});
+
+describe("pendingOutcome", () => {
+  const pending = { id: "deleted", view: "player" as const, showKey: "s" };
+
+  it("declares an episode gone only when every library source answered", () => {
+    expect(pendingOutcome({ episodes: [episode], complete: true }, pending)).toEqual({ kind: "gone" });
+  });
+
+  it("treats absence from an INCOMPLETE listing as unavailable — the URL must survive", () => {
+    // A restored tab on a flaky network: Drive failed to list. Bouncing to
+    // the show would throw away the very place the URL exists to keep.
+    expect(pendingOutcome({ episodes: [], complete: false }, pending)).toEqual({ kind: "unavailable" });
+  });
+
+  it("still opens a found episode from a partial listing", () => {
+    expect(pendingOutcome({ episodes: [episode], complete: false }, { id: episode.id, view: "player" })).toEqual({
+      kind: "found",
+      route: { page: "relisten", episode, view: "player" },
+    });
   });
 });
 
@@ -267,7 +297,15 @@ function fakeBrowser(initialPath: string) {
   const window = {
     location: {
       get pathname() {
-        return entries[index].path;
+        return entries[index].path.split(/[?#]/)[0];
+      },
+      get search() {
+        const m = /\?[^#]*/.exec(entries[index].path);
+        return m ? m[0] : "";
+      },
+      get hash() {
+        const m = /#.*/.exec(entries[index].path);
+        return m ? m[0] : "";
       },
     },
     addEventListener(type: string, l: () => void) {
@@ -295,6 +333,25 @@ describe("the route store in a browser", () => {
   it("starts on the screen the URL names — a restored tab keeps its place", async () => {
     const { nav } = await loadWithBrowser("/stats/words");
     expect(nav.getRoute()).toEqual({ page: "stats", tab: "words" });
+  });
+
+  it("canonicalises the boot URL in place, keeping query and fragment", async () => {
+    const root = await loadWithBrowser("/");
+    expect(root.b.entries()).toEqual(["/relisten"]);
+    const time = await loadWithBrowser("/stats/time?x=1#y");
+    expect(time.b.entries()).toEqual(["/stats?x=1#y"]);
+    expect(time.nav.getRoute()).toEqual({ page: "stats" });
+  });
+
+  it("leaves an address that isn't the app's alone (e.g. the /qa/ harness)", async () => {
+    const { b } = await loadWithBrowser("/qa/");
+    expect(b.entries()).toEqual(["/qa/"]);
+  });
+
+  it("a default tab adds no history entry: /stats and its time tab are one screen", async () => {
+    const { nav, b } = await loadWithBrowser("/stats");
+    nav.navigate({ page: "stats", tab: "time" });
+    expect(b.entries()).toEqual(["/stats"]);
   });
 
   it("restores an episode URL as a pending episode", async () => {

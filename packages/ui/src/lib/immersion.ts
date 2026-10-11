@@ -1,5 +1,5 @@
 import { daemonApi, drive } from "./instances";
-import { getAudioSync } from "./audioSyncSettings";
+import { getAudioSync, isAudioSyncLoadFailed } from "./audioSyncSettings";
 import {
   loadDriveLibrary,
   mergeLibrary,
@@ -27,6 +27,32 @@ export async function immersionLibrary(): Promise<{
       })
     : [];
   return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+}
+/** The merged library plus whether every source answered — for callers that
+ *  must not mistake "a source failed" for "not in the library"
+ *  (EpisodeResolver). A host with no daemon configured (web) has one source
+ *  fewer, not a failed one. */
+export async function libraryListing(): Promise<{ episodes: LibraryEpisode[]; complete: boolean }> {
+  let complete = true;
+  const local = daemonApi.hasBaseUrl
+    ? await daemonApi
+        .getEpisodes()
+        .then((r) => r.episodes)
+        .catch(() => {
+          complete = false;
+          return [];
+        })
+    : [];
+  // The audio-sync setting itself failed to load: whether Drive should be
+  // listed is unknown, so the listing can't be complete.
+  if (isAudioSyncLoadFailed()) complete = false;
+  const remote = getAudioSync().enabled
+    ? await loadDriveLibrary(drive).catch(() => {
+        complete = false;
+        return [];
+      })
+    : [];
+  return { episodes: mergeLibrary(local, remote), complete };
 }
 /** Keep actual dialogue on either side, never cross a large source-time gap. */
 export function coherentScene(

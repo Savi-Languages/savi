@@ -18,6 +18,13 @@
 //   re-fire on any momentary scrub back into it, on leftover credit.
 // - Scrub-spam is already impossible: seek deltas are never credited, so
 //   skipping across a line accumulates nothing and fires nothing.
+// - Screen-off gaps (SV-59): a phone with the screen off spaces timeupdate tens
+//   of seconds apart while the audio plays on. A delta over maxTickDeltaMs is
+//   still credited when the caller passes the WALL clock and it covers the
+//   media advance (÷ playbackRate) — a seek is instant, real playback is not.
+//   Every line the gap crossed is credited and fired, not just the one it
+//   started in. The caller re-anchors with a tick right before and right
+//   after each seek, so a seek followed by a stall can't pass as playback.
 // - flush() evaluates the in-progress line — call it on 'ended' / unmount so
 //   the last line of an episode is not lost.
 
@@ -42,6 +49,7 @@ export class PlaybackTracker {
   private readonly maxTickDeltaMs: number;
 
   private lastTickMs: number | null = null;
+  private lastWallMs: number | null = null;
   private currentIndex = -1;
   private playedMs = new Map<number, number>();
 
@@ -54,31 +62,65 @@ export class PlaybackTracker {
     this.maxTickDeltaMs = options.maxTickDeltaMs ?? 2000;
   }
 
-  tick(tMs: number): void {
+  /**
+   * @param tMs   media position
+   * @param clock the wall clock and playback rate at this tick. Optional:
+   *              without it, gaps over `maxTickDeltaMs` are never credited
+   *              (the pre-SV-59 behaviour).
+   */
+  tick(tMs: number, clock?: { wallMs: number; rate?: number }): void {
     const prevTick = this.lastTickMs;
+    const prevWall = this.lastWallMs;
     const prevIndex = this.currentIndex;
+    const index = this.containingLineIndex(tMs);
+    let firedPrev = false;
 
     // 1. Credit the span since the previous tick to the line we were in.
-    if (prevTick !== null && prevIndex >= 0) {
+    if (prevTick !== null) {
       const delta = tMs - prevTick;
       if (delta > 0 && delta <= this.maxTickDeltaMs) {
-        const line = this.lines[prevIndex];
-        const overlap = Math.min(tMs, line.endMs) - Math.max(prevTick, line.startMs);
-        if (overlap > 0) {
-          this.playedMs.set(prevIndex, (this.playedMs.get(prevIndex) ?? 0) + overlap);
+        if (prevIndex >= 0) this.credit(prevIndex, prevTick, tMs);
+      } else if (delta > 0 && clock && prevWall !== null && this.wallCovers(delta, clock.wallMs - prevWall, clock.rate)) {
+        // A long but REAL stretch of playback (screen off): credit every line
+        // it crossed, and fire the ones it played through — the transition
+        // below only ever looks at the line the gap started in.
+        // Fire in listening order: the line the gap started in first.
+        if (prevIndex >= 0) this.credit(prevIndex, prevTick, tMs);
+        if (prevIndex >= 0 && index !== prevIndex) {
+          this.maybeFire(prevIndex, Math.min(this.lines[prevIndex].endMs, tMs));
+          firedPrev = true;
+        }
+        for (let i = 0; i < this.lines.length; i++) {
+          const line = this.lines[i];
+          if (i === prevIndex || line.endMs <= prevTick || line.startMs >= tMs) continue;
+          this.credit(i, prevTick, tMs);
+          if (i !== index) this.maybeFire(i, Math.min(line.endMs, tMs));
         }
       }
     }
 
     // 2. Line-transition check (strict containment — lingering would delay
     //    the emission past the gap for no benefit).
-    const index = this.containingLineIndex(tMs);
     if (index !== prevIndex) {
-      this.maybeFire(prevIndex, tMs);
+      if (!firedPrev) this.maybeFire(prevIndex, tMs);
       this.currentIndex = index;
     }
 
     this.lastTickMs = tMs;
+    this.lastWallMs = clock ? clock.wallMs : null;
+  }
+
+  /** Did enough wall time pass to have PLAYED `mediaDeltaMs` at `rate`? A
+   *  small allowance absorbs timer jitter; a seek has (almost) none. */
+  private wallCovers(mediaDeltaMs: number, wallDeltaMs: number, rate = 1): boolean {
+    const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
+    return wallDeltaMs > 0 && mediaDeltaMs <= wallDeltaMs * r * 1.1 + 250;
+  }
+
+  private credit(index: number, fromMs: number, toMs: number): void {
+    const line = this.lines[index];
+    const overlap = Math.min(toMs, line.endMs) - Math.max(fromMs, line.startMs);
+    if (overlap > 0) this.playedMs.set(index, (this.playedMs.get(index) ?? 0) + overlap);
   }
 
   /** Evaluate the in-progress line; call on 'ended' or when leaving the player. */
@@ -91,6 +133,7 @@ export class PlaybackTracker {
   /** Forget everything (new episode / new listening session). */
   reset(): void {
     this.lastTickMs = null;
+    this.lastWallMs = null;
     this.currentIndex = -1;
     this.playedMs.clear();
   }

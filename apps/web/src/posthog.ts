@@ -3,7 +3,7 @@
 // of any vendor SDK and only publishes events through its analytics seam.
 
 import posthog from "posthog-js";
-import { analyticsEnabled } from "@savi/ui";
+import { analyticsEnabled, POSTHOG_PRIVACY_CONFIG } from "@savi/ui";
 
 /**
  * Whether this build talks to PostHog at all.
@@ -18,6 +18,9 @@ export const analyticsOn = analyticsEnabled(import.meta.env);
 
 if (analyticsOn) {
   posthog.init(import.meta.env.VITE_POSTHOG_KEY!, {
+    // URLs carry show/episode titles since every screen has one; autocapture
+    // would send clicked text. Redact both — see lib/analyticsPrivacy.ts.
+    ...POSTHOG_PRIVACY_CONFIG,
     api_host: import.meta.env.VITE_POSTHOG_HOST,
     capture_exceptions: {
       capture_unhandled_errors: true,

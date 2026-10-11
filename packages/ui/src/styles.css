@@ -165,6 +165,19 @@ button {
   filter: brightness(1.15);
 }
 
+/* The quieter sibling of .primary-btn — e.g. "Back" beside "Retry". */
+.secondary-btn {
+  min-height: 50px;
+  padding: 0 22px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 16px;
+  margin-top: 12px;
+}
+
 /* ── Episode list ──────────────────────────────────────────────────── */
 
 .episode-list {

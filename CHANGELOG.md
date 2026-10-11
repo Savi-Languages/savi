@@ -2,8 +2,15 @@
 
 ## 0.76.4 — Survive a discarded tab; resume every episode
 
-- Every screen has its own URL (`/relisten/show/<show>/episode/<id>`, `/stats/words`, …). When Chrome on Android discards a backgrounded tab and reloads it, the app reopens on the same screen instead of the home screen, and the phone's back gesture walks the app's own screens.
-- Each re-listen episode remembers where you left it — locally first, then in the cloud (`playback_positions`, `GET`/`PUT /v2/playback-positions/{episodeKey}`, last-write-wins) — so opening it seeks there without auto-playing, on this device or another. Saved every 5 s while playing, on pause, and when the page is hidden, frozen or closed; finishing an episode resets it to the start.
+- Every screen has its own URL (`/relisten/show/<show>/episode/<id>`, `/stats/words`, …). When Chrome on Android discards a backgrounded tab and reloads it, the app reopens on the same screen instead of the home screen, and the phone's back gesture walks the app's own screens. A default tab has no URL of its own, so it never adds a dead history entry. An episode URL whose library can't be listed right now keeps its place and offers Retry, rather than bouncing to the show.
+- Each re-listen episode remembers where you left it — locally first, then in the cloud (`playback_positions`, `GET`/`PUT /v2/playback-positions/{sha256(episodeKey)}`, last-write-wins on a server-clamped clock) — so opening it seeks there without auto-playing, on this device or another. Saved every 5 s while playing, on pause, and when the page is hidden, frozen or closed — only when the position changed, and only once it is really the listener's (never before metadata, never a reload's 0). Coming back to a paused player follows a newer spot from the other device; finishing an episode resets it to the start.
+- Screen-off listening now also counts heard lines (and speech stats), not only engaged time: a long timeupdate gap is credited across every line it crossed when wall time covers it. Seeks re-anchor both clocks.
+- PostHog never sees the new URLs' titles: URL properties are rewritten to route templates, clicked text and attributes are masked, and session replay is off in code.
+
+## 0.76.3 — Screen-off listening is logged; audio recovers after the worker restarts (SV-59)
+
+- Engaged time from a phone with its screen off is credited by how far the audio actually advanced, so ~10 minutes of locked-phone re-listening no longer logs as ~2 (asbplayer twin: the same media-anchored credit).
+- When Android restarts the idle service worker, it asks the page for a fresh Drive token instead of answering the audio request with a 401 ("MEDIA_ELEMENT_ERROR: Format error"); a failed `<audio>` reloads in place at the same position — automatically once per 15 s, and on Play, lock-screen play and Retry.
 
 ## 0.76.0 — Japanese frequency bands
 

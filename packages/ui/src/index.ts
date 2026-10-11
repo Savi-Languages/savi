@@ -30,6 +30,7 @@ export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
 export { markEpisodeOpen, openEpisodeIds } from "./lib/openEpisodes";
 export { analyticsEnabled, subscribeToAnalyticsEvents } from "./lib/analytics";
 export type { AnalyticsEnv, SaviAnalyticsEvent } from "./lib/analytics";
+export { POSTHOG_PRIVACY_CONFIG, redactCapturedEvent } from "./lib/analyticsPrivacy";
 export type * from "./lib/types";
 
 // Auth (cloud clients only — web + future mobile + the desktop's sync setup).

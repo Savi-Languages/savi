@@ -7,6 +7,7 @@ import {
   PlaybackPositions,
   type PositionStore,
   REMOTE_INTERVAL_MS,
+  playbackKeyHash,
   type RemotePositions,
   resumePositionMs,
   type StoredPosition,
@@ -149,116 +150,139 @@ describe("PlaybackPositions store (local)", () => {
   });
 });
 
+/** Deterministic stand-in for SHA-256, so fakes can be keyed readably. */
+const fakeHash = async (k: string) => `h(${k})`;
+const flushPromises = () => new Promise((r) => setTimeout(r, 0));
+
+function cloudStore(remote: FakeRemote, c = clock()) {
+  return new PlaybackPositions(new MemoryStorage(), { remote, now: c.now, hash: fakeHash });
+}
+
 describe("PlaybackPositions store (cloud)", () => {
-  it("throttles cloud writes while playing, but always writes locally", () => {
+  it("never sends the episode identity — only its hash", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ingest:Show/Ep 1", 10_000);
+    await flushPromises();
+    expect(remote.puts.map((p) => p.key)).toEqual(["h(ingest:Show/Ep 1)"]);
+  });
+
+  it("playbackKeyHash is SHA-256 hex", async () => {
+    expect(await playbackKeyHash("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+
+  it("throttles cloud writes while playing, but always writes locally", async () => {
     const remote = new FakeRemote();
     const c = clock();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: c.now });
+    const positions = cloudStore(remote, c);
     positions.save("ep", 10_000);
     c.advance(5000);
     positions.save("ep", 15_000);
+    await flushPromises();
     expect(remote.puts.map((p) => p.row.positionMs)).toEqual([10_000]);
     expect(positions.loadLocal("ep")?.positionMs).toBe(15_000);
     c.advance(REMOTE_INTERVAL_MS);
     positions.save("ep", 45_000);
+    await flushPromises();
     expect(remote.puts.map((p) => p.row.positionMs)).toEqual([10_000, 45_000]);
   });
 
-  it("flush bypasses the throttle and forwards keepalive", () => {
+  it("flush bypasses the throttle and forwards keepalive", async () => {
     const remote = new FakeRemote();
     const c = clock();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: c.now });
+    const positions = cloudStore(remote, c);
     positions.save("ep", 10_000);
     c.advance(1000);
     positions.save("ep", 11_000, null, { flush: true, keepalive: true });
+    await flushPromises();
     expect(remote.puts.at(-1)).toMatchObject({ row: { positionMs: 11_000 }, keepalive: true });
   });
 
-  it("throttles per episode", () => {
+  it("once the key is hashed, a flush goes out SYNCHRONOUSLY (a frozen page runs no more tasks)", async () => {
     const remote = new FakeRemote();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: clock().now });
-    positions.save("a", 10_000);
-    positions.save("b", 10_000);
-    expect(remote.puts.map((p) => p.key)).toEqual(["a", "b"]);
+    const positions = cloudStore(remote);
+    await positions.readRemote("ep"); // hashes and caches the key
+    positions.save("ep", 20_000, null, { flush: true, keepalive: true });
+    expect(remote.puts).toHaveLength(1); // no await in between
   });
 
-  it("finish always reaches the cloud", () => {
+  it("throttles per episode", async () => {
     const remote = new FakeRemote();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: clock().now });
+    const positions = cloudStore(remote);
+    positions.save("a", 10_000);
+    positions.save("b", 10_000);
+    await flushPromises();
+    expect(remote.puts.map((p) => p.key)).toEqual(["h(a)", "h(b)"]);
+  });
+
+  it("finish always reaches the cloud", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
     positions.save("ep", 10_000);
     positions.finish("ep");
+    await flushPromises();
     expect(remote.puts.at(-1)?.row.positionMs).toBe(0);
   });
 
   it("a failed cloud write is swallowed — the local copy stands", async () => {
     const remote = new FakeRemote();
     remote.failPut = true;
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: clock().now });
+    const positions = cloudStore(remote);
     expect(() => positions.save("ep", 10_000)).not.toThrow();
-    await Promise.resolve();
+    await flushPromises();
     expect(positions.loadLocal("ep")?.positionMs).toBe(10_000);
   });
 
-  it("resolve picks the cloud's position when it is newer (left off on another device)", async () => {
+  it("readRemote answers the row, null for nothing stored, undefined when the cloud can't say", async () => {
     const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    expect(await positions.readRemote("ep")).toBeNull();
+    remote.rows.set("h(ep)", { positionMs: 300_000, durationMs: 600_000, updatedAtMs: 5 });
+    expect(await positions.readRemote("ep")).toEqual({ positionMs: 300_000, durationMs: 600_000, updatedAtMs: 5 });
+    remote.failGet = true;
+    expect(await positions.readRemote("ep")).toBeUndefined();
+    expect(await new PlaybackPositions(new MemoryStorage()).readRemote("ep")).toBeUndefined();
+    const noCrypto = new PlaybackPositions(new MemoryStorage(), { remote: new FakeRemote(), hash: async () => null });
+    expect(await noCrypto.readRemote("ep")).toBeUndefined();
+  });
+
+  it("holds cloud writes until the read settles, then sends only the newest", async () => {
+    // A cold-start-slow GET must not be raced by our own stale write: the
+    // read would come back with it and the other device's newer position
+    // would never be seen.
+    const remote = new FakeRemote();
+    remote.getDelayMs = 50;
+    remote.rows.set("h(ep)", { positionMs: 900_000, durationMs: null, updatedAtMs: 1 });
     const c = clock();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: c.now });
-    positions.save("ep", 10_000);
-    remote.rows.set("ep", { positionMs: 300_000, durationMs: 600_000, updatedAtMs: c.now() + 60_000 });
-    expect((await positions.resolve("ep"))?.positionMs).toBe(300_000);
+    const positions = cloudStore(remote, c);
+    const read = positions.readRemote("ep");
+    positions.save("ep", 10_000, null, { flush: true });
+    c.advance(1000);
+    positions.save("ep", 12_000, null, { flush: true });
+    await flushPromises();
+    expect(remote.puts).toEqual([]);
+    expect((await read)?.positionMs).toBe(900_000); // the read saw the cloud, not us
+    await flushPromises();
+    expect(remote.puts.map((p) => p.row.positionMs)).toEqual([12_000]);
   });
 
-  it("resolve keeps the local position when it is newer (cloud write never landed)", async () => {
+  it("a slow cloud answer is delivered, not dropped", async () => {
     const remote = new FakeRemote();
-    const c = clock();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: c.now });
-    remote.rows.set("ep", { positionMs: 300_000, durationMs: null, updatedAtMs: c.now() - 60_000 });
-    remote.failPut = true;
-    positions.save("ep", 420_000);
-    expect((await positions.resolve("ep"))?.positionMs).toBe(420_000);
+    remote.getDelayMs = 80;
+    remote.rows.set("h(ep)", { positionMs: 99_000, durationMs: null, updatedAtMs: 7 });
+    const positions = cloudStore(remote);
+    expect((await positions.readRemote("ep"))?.positionMs).toBe(99_000);
   });
 
-  it("a cloud finish tombstone beats an older local position", async () => {
-    const remote = new FakeRemote();
-    const c = clock();
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: c.now });
-    positions.save("ep", 420_000);
-    remote.rows.set("ep", { positionMs: 0, durationMs: null, updatedAtMs: c.now() + 1 });
-    expect((await positions.resolve("ep"))?.positionMs).toBe(0);
-  });
-
-  it("any timestamped cloud position supersedes a legacy local one", async () => {
-    const store = new MemoryStorage();
-    store.setItem("savi.pos:Show/Ep", "500000");
-    const remote = new FakeRemote();
-    remote.rows.set("cap", { positionMs: 20_000, durationMs: null, updatedAtMs: 1 });
-    const positions = new PlaybackPositions(store, { remote });
-    expect((await positions.resolve("cap", "Show/Ep"))?.positionMs).toBe(20_000);
-  });
-
-  it("resolve falls back to local when the cloud fails", async () => {
+  it("a read that fails still releases held writes", async () => {
     const remote = new FakeRemote();
     remote.failGet = true;
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: clock().now });
-    positions.save("ep", 33_000);
-    expect((await positions.resolve("ep"))?.positionMs).toBe(33_000);
-  });
-
-  it("resolve does not wait on a slow cloud past the timeout", async () => {
-    const remote = new FakeRemote();
-    remote.getDelayMs = 200;
-    remote.rows.set("ep", { positionMs: 99_000, durationMs: null, updatedAtMs: Number.MAX_SAFE_INTEGER });
-    const positions = new PlaybackPositions(new MemoryStorage(), { remote, now: clock().now });
-    positions.save("ep", 33_000);
-    const t0 = Date.now();
-    expect((await positions.resolve("ep", undefined, 20))?.positionMs).toBe(33_000);
-    expect(Date.now() - t0).toBeLessThan(150);
-  });
-
-  it("resolve without a remote is the local copy", async () => {
-    const positions = new PlaybackPositions(new MemoryStorage());
-    positions.save("ep", 33_000);
-    expect((await positions.resolve("ep"))?.positionMs).toBe(33_000);
+    const positions = cloudStore(remote);
+    const read = positions.readRemote("ep");
+    positions.save("ep", 10_000, null, { flush: true });
+    await read;
+    await flushPromises();
+    expect(remote.puts.map((p) => p.row.positionMs)).toEqual([10_000]);
   });
 });
 

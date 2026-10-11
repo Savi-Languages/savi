@@ -650,30 +650,24 @@ export class ApiClient {
 
   // ── Playback positions (cloud, LWW) ──────────────────────────────────────
 
-  /** Where the user left an episode, or `null` when nothing is stored (the
-   *  cloud answers 404). `episodeKey` is the durable identity (`episodeKey()`
-   *  in driveLibrary) — encoded as ONE segment, since ingest keys hold `/`. */
-  async getPlaybackPosition(episodeKey: string): Promise<PlaybackPositionRow | null> {
-    try {
-      return await this.getJson<PlaybackPositionRow>(
-        `/v2/playback-positions/${encodeURIComponent(episodeKey)}`,
-      );
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) return null;
-      throw e;
-    }
+  /** Where the user left an episode, or `null` when nothing is stored. Takes
+   *  the SHA-256 hex of the episode's durable identity (`playbackKeyHash`) —
+   *  never the identity itself. A 404 means the route isn't deployed and is
+   *  thrown like any other failure, never mistaken for "nothing saved". */
+  getPlaybackPosition(keyHash: string): Promise<PlaybackPositionRow | null> {
+    return this.getJson<PlaybackPositionRow | null>(`/v2/playback-positions/${keyHash}`);
   }
 
   /** Last-write-wins upsert; returns the WINNING row. `keepalive` lets the
    *  write outlive the page (the pagehide/freeze flush). */
   putPlaybackPosition(
-    episodeKey: string,
+    keyHash: string,
     row: PlaybackPositionRow,
     opts: { keepalive?: boolean } = {},
   ): Promise<PlaybackPositionRow> {
     return this.request<PlaybackPositionRow>(
       "PUT",
-      `/v2/playback-positions/${encodeURIComponent(episodeKey)}`,
+      `/v2/playback-positions/${keyHash}`,
       row,
       opts,
     );

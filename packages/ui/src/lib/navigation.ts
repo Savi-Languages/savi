@@ -141,11 +141,14 @@ export function routeToPath(route: Route): string {
       return "/relisten";
     case "review":
       return "/review";
+    // A default tab is the bare page: `/media` and `/media/shows` are one
+    // screen and must be one URL, or switching to it adds a history entry
+    // that "back" walks through without anything changing.
     case "media":
-      return route.tab ? `/media/${route.tab}` : "/media";
+      return route.tab && route.tab !== "shows" ? `/media/${route.tab}` : "/media";
     case "stats":
-      if (route.browse) return `/stats/${route.tab ?? "words"}/browse`;
-      return route.tab ? `/stats/${route.tab}` : "/stats";
+      if (route.browse) return "/stats/words/browse";
+      return route.tab && route.tab !== "time" ? `/stats/${route.tab}` : "/stats";
     case "settings":
       return "/settings";
   }
@@ -172,12 +175,13 @@ export function parsePath(pathname: string): Route {
       return { page: "settings" };
     case "media": {
       const tab = rest[0] as MediaTab | undefined;
-      return tab && MEDIA_TABS.includes(tab) ? { page: "media", tab } : { page: "media" };
+      return tab && tab !== "shows" && MEDIA_TABS.includes(tab) ? { page: "media", tab } : { page: "media" };
     }
     case "stats": {
       const tab = rest[0] as StatsTab | undefined;
       if (!tab || !STATS_TABS.includes(tab)) return { page: "stats" };
-      return rest[1] === "browse" ? { page: "stats", tab, browse: true } : { page: "stats", tab };
+      if (tab === "words" && rest[1] === "browse") return { page: "stats", tab, browse: true };
+      return tab === "time" ? { page: "stats" } : { page: "stats", tab };
     }
     case "relisten": {
       let i = 0;
@@ -197,6 +201,28 @@ export function parsePath(pathname: string): Route {
     default:
       return { page: "relisten" };
   }
+}
+
+/**
+ * The path with every user-specific segment replaced by a placeholder —
+ * `/relisten/show/:show/episode/:episode` — for anything that leaves the
+ * device. Show keys and episode ids carry show and episode TITLES, and
+ * analytics may only carry codes (hard constraint #2). Anything not an app
+ * route collapses to `/:other`, since an unknown path is unknown content. Pure.
+ */
+export function redactRoutePath(pathname: string): string {
+  const head = pathname.split("/").filter((p) => p !== "")[0];
+  if (head === undefined) return "/";
+  if (head !== "relisten" && head !== "review" && head !== "media" && head !== "stats" && head !== "settings") {
+    return "/:other";
+  }
+  const route = parsePath(pathname);
+  if (route.page !== "relisten") return routeToPath(route);
+  if ("pendingEpisode" in route) {
+    const { view, showKey } = route.pendingEpisode;
+    return `${showKey !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
+  }
+  return "showKey" in route ? "/relisten/show/:show" : "/relisten";
 }
 
 // ── The store ────────────────────────────────────────────────────────────
@@ -230,7 +256,23 @@ interface EntryState {
 
 let current: Route = (() => {
   const b = browser();
-  return b ? parsePath(b.location.pathname) : { page: "relisten" };
+  if (!b) return { page: "relisten" };
+  const route = parsePath(b.location.pathname);
+  // Canonicalise the address the app booted on (`/` → `/relisten`,
+  // `/stats/time` → `/stats`), in place: a second entry for the same screen
+  // would be a back press that does nothing.
+  // Only the app's own paths (and `/`): an unknown path — the /qa/ harness, a
+  // future static page — renders as the landing route but keeps its address.
+  const canonical = routeToPath(route);
+  const ownPath = b.location.pathname === "/" || redactRoutePath(b.location.pathname) !== "/:other";
+  if (ownPath && canonical !== b.location.pathname) {
+    try {
+      b.history.replaceState(b.history.state, "", canonical + b.location.search + b.location.hash);
+    } catch {
+      // a host that refuses history writes still works in memory
+    }
+  }
+  return route;
 })();
 const listeners = new Set<() => void>();
 

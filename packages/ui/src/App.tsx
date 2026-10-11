@@ -6,7 +6,7 @@ import {
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
-import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import { goBack, isEpisodeView, navigate, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import EpisodeResolver from "./views/EpisodeResolver";
@@ -48,22 +48,25 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
 
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
-  // unmount (sign-out) drop the in-memory Drive token, reset the cached
-  // setting, and return to the landing route so the next user doesn't open
-  // inside the previous one's episode. The cloud row survives, so signing back
-  // in restores the setting.
+  // unmount (sign-out) drop the in-memory Drive token and reset the cached
+  // setting. The cloud row survives, so signing back in restores the setting.
+  // The ROUTE is reset by AuthGate on an actual sign-out, not here: App also
+  // unmounts for a consent re-check or a StrictMode remount, and resetting on
+  // those threw away the URL the listener was on.
   useEffect(() => {
     return () => {
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
-      resetRoute();
     };
   }, []);
 
   // An episode URL whose episode isn't loaded yet (a reload / restored tab).
   if (route.page === "relisten" && "pendingEpisode" in route) {
-    return <EpisodeResolver pending={route.pendingEpisode} />;
+    // Keyed by the episode URL, so a pending "missing" fallback timer from
+    // episode A can never fire against episode B after a quick popstate.
+    const { id, view, showKey } = route.pendingEpisode;
+    return <EpisodeResolver key={`${showKey ?? ""}\u0000${id}\u0000${view}`} pending={route.pendingEpisode} />;
   }
 
   // Episode drill-downs are full-bleed: they own the viewport, their own back

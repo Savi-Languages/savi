@@ -3,15 +3,22 @@
 // A reload, a restored tab (Chrome on Android discards backgrounded tabs and
 // reloads them on return), or history forward lands on an episode URL with
 // only the episode's id. Load the library, find it, and swap in the real
-// route — replacing, not pushing, so history doesn't grow. An episode that is
-// gone (deleted, another account's, a different device's local capture)
-// falls back to its show, or the shows grid.
+// route — replacing, not pushing, so history doesn't grow.
+//
+// Leaving the URL is reserved for an episode that is provably gone: every
+// library source answered and none has it. If any source failed (offline,
+// Drive listing down, settings unreachable) absence proves nothing, so the
+// URL stays and the listener gets Retry — the restored tab's place is the
+// whole point of this feature.
 
 import { useEffect, useState } from "react";
-import { immersionLibrary } from "../lib/immersion";
+import { libraryListing } from "../lib/immersion";
 import { useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
 import { backTarget, navigate, type PendingEpisode } from "../lib/navigation";
-import { resolvePendingEpisode } from "../lib/episodeRoute";
+import { pendingOutcome } from "../lib/episodeRoute";
+
+/** After this long without an answer, say so (and keep offering Back). */
+const SLOW_MS = 12_000;
 
 interface Props {
   pending: PendingEpisode;
@@ -24,46 +31,76 @@ export default function EpisodeResolver({ pending }: Props) {
   const syncLoaded = useAudioSyncLoaded();
   const syncFailed = useAudioSyncLoadFailed();
   const ready = syncLoaded || syncFailed;
-  // Why the episode can't be opened: gone from the library, or the library
-  // itself couldn't be listed (offline, daemon down) — not the same message.
-  const [missing, setMissing] = useState<null | "gone" | "unavailable">(null);
+  const [state, setState] = useState<"loading" | "gone" | "unavailable">("loading");
+  const [slow, setSlow] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const leave = () => {
+    const target = backTarget({ page: "relisten", pendingEpisode: pending });
+    navigate(target ?? { page: "relisten" }, { replace: true });
+  };
 
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    void immersionLibrary()
-      .then(({ episodes }) => {
+    setState("loading");
+    void libraryListing()
+      .then((listing) => {
         if (!alive) return;
-        const route = resolvePendingEpisode(episodes, pending);
-        if (route) navigate(route, { replace: true });
-        else setMissing("gone");
+        const outcome = pendingOutcome(listing, pending);
+        if (outcome.kind === "found") navigate(outcome.route, { replace: true });
+        else setState(outcome.kind);
       })
       .catch(() => {
-        if (alive) setMissing("unavailable");
+        if (alive) setState("unavailable");
       });
     return () => {
       alive = false;
     };
-  }, [ready, pending]);
+  }, [ready, pending, attempt]);
 
   useEffect(() => {
-    if (!missing) return;
-    // Give the notice a beat to register, then go somewhere useful.
-    const t = setTimeout(() => {
-      const target = backTarget({ page: "relisten", pendingEpisode: pending });
-      navigate(target ?? { page: "relisten" }, { replace: true });
-    }, 1200);
+    if (state !== "loading") return;
+    setSlow(false);
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
     return () => clearTimeout(t);
-  }, [missing, pending]);
+  }, [state, attempt]);
+
+  // Provably gone: give the notice a beat to register, then go somewhere
+  // useful. (The component is keyed by URL, so this can't fire for another.)
+  useEffect(() => {
+    if (state !== "gone") return;
+    const t = setTimeout(leave, 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` reads only `pending`
+  }, [state, pending]);
 
   return (
     <div className="app">
       <div className="center-state">
-        {missing === "gone"
-          ? "That episode isn't in your library."
-          : missing === "unavailable"
-            ? "Couldn't load your library."
-            : "Opening episode…"}
+        <div>
+          <p>
+            {state === "gone"
+              ? "That episode isn't in your library."
+              : state === "unavailable"
+                ? "Couldn't load your library."
+                : slow
+                  ? "Still opening the episode…"
+                  : "Opening episode…"}
+          </p>
+          {state !== "gone" && (
+            <div className="flex justify-center gap-2" style={{ marginTop: 12 }}>
+              {(state === "unavailable" || slow) && (
+                <button className="primary-btn" onClick={() => setAttempt((n) => n + 1)}>
+                  Retry
+                </button>
+              )}
+              <button className="secondary-btn" onClick={leave}>
+                Back
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

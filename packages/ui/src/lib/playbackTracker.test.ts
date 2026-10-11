@@ -143,3 +143,65 @@ describe("options", () => {
     expect(fired).toEqual([]);
   });
 });
+
+describe("screen-off gaps (SV-59)", () => {
+  // A phone with the screen off: timeupdate arrives tens of seconds apart
+  // while the audio plays on. Wall clock passed alongside media time.
+  const LONG: SidecarLine[] = [
+    line(0, 0, 4000),
+    line(1, 10_000, 14_000),
+    line(2, 20_000, 24_000),
+    line(3, 30_000, 34_000),
+  ];
+
+  function longTracker() {
+    const out: Array<{ lineIndex: number; atMs: number }> = [];
+    const t = new PlaybackTracker(LONG, (lineIndex, atMs) => out.push({ lineIndex, atMs }));
+    return { t, out };
+  }
+
+  it("credits and fires every line a long, real stretch of playback crossed", () => {
+    const { t, out } = longTracker();
+    t.tick(0, { wallMs: 1_000_000 });
+    // 31 s of media in 31 s of wall time — no ticks in between.
+    t.tick(31_000, { wallMs: 1_031_000 });
+    expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2]);
+    t.tick(34_000, { wallMs: 1_034_000 });
+    t.tick(35_000, { wallMs: 1_035_000 });
+    expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("scales by playback rate", () => {
+    const { t, out } = longTracker();
+    t.tick(0, { wallMs: 0 });
+    // 1.5× speed: 31 s of media in ~20.7 s of wall time is still real playback.
+    t.tick(31_000, { wallMs: 20_700, rate: 1.5 });
+    expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2]);
+  });
+
+  it("still treats a seek as a seek: big media jump, little wall time", () => {
+    const { t, out } = longTracker();
+    t.tick(0, { wallMs: 0 });
+    t.tick(500, { wallMs: 500 });
+    t.tick(31_000, { wallMs: 600 }); // jumped 30 s in 100 ms
+    expect(out).toEqual([]);
+  });
+
+  it("does not credit a long gap when the caller gives no wall clock", () => {
+    const { t, out } = longTracker();
+    t.tick(0);
+    t.tick(31_000);
+    expect(out).toEqual([]);
+  });
+
+  it("re-anchoring around a seek stops a seek-then-stall from counting as listening", () => {
+    const { t, out } = longTracker();
+    t.tick(1000, { wallMs: 0 });
+    // The player ticks at the old spot just before the seek and at the new
+    // spot right after it, so the stall that follows measures from 31 s.
+    t.tick(1000, { wallMs: 10 });
+    t.tick(31_000, { wallMs: 11 });
+    t.tick(31_000, { wallMs: 9 * 60_000 }); // a 9-minute stall at the new spot
+    expect(out).toEqual([]);
+  });
+});

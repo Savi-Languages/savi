@@ -1,0 +1,90 @@
+// What PostHog may see of the page itself (hard constraint #2).
+//
+// `trackAnalyticsEvent` only ever carries codes and numbers, but posthog-js
+// adds properties of its own to EVERY event — `$current_url`, `$pathname`,
+// `$referrer`, the `$initial_*` person properties — and since every screen has
+// a URL (0.76.4), those URLs carry show and episode titles
+// (`/relisten/show/<show>/episode/<show>/<episode title>`). Its defaults also
+// autocapture a clicked element's TEXT (an episode row, a show name) and can
+// record sessions.
+//
+// Both hosts spread `POSTHOG_PRIVACY_CONFIG` into `posthog.init`, so the rule
+// lives — and is tested — once. Vendor-free on purpose: `packages/ui` must not
+// import posthog-js; the config is plain data plus a plain function.
+
+import { redactRoutePath } from "./navigation";
+
+/** Rewrite a URL (or bare path) to its route template, dropping the query and
+ *  fragment. A same-app URL keeps its origin, so dashboards still group by
+ *  host; anything unparseable becomes `/:other`. */
+export function redactUrl(value: string): string {
+  if (value.startsWith("/")) return redactRoutePath(value.split(/[?#]/)[0]);
+  try {
+    const url = new URL(value);
+    return url.origin + redactRoutePath(url.pathname);
+  } catch {
+    return "/:other";
+  }
+}
+
+/** Is this property one that holds a URL or path? Matches posthog-js's own
+ *  names (`$current_url`, `$pathname`, `$referrer`, `$initial_current_url`,
+ *  `$initial_pathname`, `$initial_referrer`, `$prev_pageview_pathname`, …). */
+function isUrlProperty(key: string): boolean {
+  return /url|pathname|referrer/i.test(key) && !/referring_domain/i.test(key);
+}
+
+/** Properties that would otherwise carry page text. */
+const TEXT_PROPERTIES = new Set(["title", "$title", "$el_text"]);
+
+/** A copy of `props` with every URL/path value redacted and page text dropped. */
+export function redactProperties(props: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!props) return props;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (TEXT_PROPERTIES.has(key)) continue;
+    if (typeof value === "string" && isUrlProperty(key)) out[key] = redactUrl(value);
+    else if ((key === "$set" || key === "$set_once") && value && typeof value === "object") {
+      out[key] = redactProperties(value as Record<string, unknown>);
+    } else out[key] = value;
+  }
+  return out;
+}
+
+/** The slice of a posthog-js `CaptureResult` this touches. */
+export interface CapturedEvent {
+  event?: string;
+  properties?: Record<string, unknown>;
+  $set?: Record<string, unknown>;
+  $set_once?: Record<string, unknown>;
+}
+
+/** posthog-js `before_send`: runs on every event, autocaptured ones included,
+ *  right before it leaves the device. */
+export function redactCapturedEvent<T extends CapturedEvent | null>(event: T): T {
+  if (!event) return event;
+  return {
+    ...event,
+    properties: redactProperties(event.properties),
+    ...(event.$set ? { $set: redactProperties(event.$set) } : {}),
+    ...(event.$set_once ? { $set_once: redactProperties(event.$set_once) } : {}),
+  };
+}
+
+/** Spread into `posthog.init(key, { ...POSTHOG_PRIVACY_CONFIG, … })`. */
+export const POSTHOG_PRIVACY_CONFIG = {
+  before_send: redactCapturedEvent,
+  // Autocapture stays (clicks are useful as counts), but never with the
+  // element's text or attribute values — those are titles and ids here.
+  mask_all_text: true,
+  mask_all_element_attributes: true,
+  // Session replay is OFF in code, not just in the project settings: its
+  // page-meta `href`s and recorded network URLs carry route paths that
+  // `before_send` never sees. Turning it on needs a decision about that,
+  // not a dashboard toggle. Masking stays as a second line if it ever is.
+  disable_session_recording: true,
+  session_recording: {
+    maskAllInputs: true,
+    maskTextSelector: "*",
+  },
+} as const;

@@ -14,7 +14,7 @@ import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import { resumePositionMs, type StoredPosition } from "../lib/playbackPosition";
+import { newerPosition, resumePositionMs, type StoredPosition } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type {
@@ -150,23 +150,39 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Resume-at-position bookkeeping. The resume point is keyed on the episode's
   // durable identity, so its Drive copy and the other device share it.
   const posKey = episodeKey(episode);
-  // Whether this mount has applied a resume point to the element yet.
+  // Whether this mount has applied a resume point to the element yet. Until
+  // it has (and metadata is in), the element's position is not the
+  // listener's — nothing may be saved from it.
   const restoredRef = useRef(false);
-  // The cross-device answer (newer of local + cloud): `undefined` while the
-  // cloud read is in flight, then the row (or null = nothing stored).
-  const resolvedRef = useRef<StoredPosition | null | undefined>(undefined);
-  // Where the local restore put the playhead, so a late cloud answer can tell
-  // whether the listener has since moved on (then the cloud must not yank it).
-  const restoreAnchorRef = useRef(0);
-  // The listener seeked themselves — their choice beats any late cloud answer.
-  const userSeekedRef = useRef(false);
-  // Saving is armed only once the listener PLAYS or SEEKS. Merely opening an
-  // episode (or backing out before metadata loads, at 0:00) must never write:
-  // that would stamp a stale or zero position with a fresh clock and clobber
-  // the newer one another device left in the cloud.
+  // The cloud's answer: settled yet, and what it said (row / null = nothing
+  // stored / undefined = couldn't say).
+  const cloudSettledRef = useRef(false);
+  const cloudRef = useRef<StoredPosition | null | undefined>(undefined);
+  // A cloud answer moves the playhead at most once per mount…
+  const cloudAppliedRef = useRef(false);
+  // …and never once the listener has played or seeked here: their choice
+  // beats any late answer. Never cleared within a mount.
+  const interactedRef = useRef(false);
+  // Has the position changed since the last flush? Set while playing and on
+  // seeks, CLEARED by every flush — otherwise each hide/pagehide/freeze would
+  // re-save a paused position with a fresh clock and beat a newer one from
+  // the other device.
   const dirtyRef = useRef(false);
+  // The last position known to be the listener's (metadata in, resume
+  // applied, no reload pending), for flushes that can't read the element —
+  // React has already detached `audioRef` when effect cleanups run.
+  const lastGoodRef = useRef<{ posMs: number; durMs: number } | null>(null);
   // Wall-clock of the last throttled local save.
   const lastSaveRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // A recovery (`recoverAudio`) in flight — one at a time.
+  const recoveringRef = useRef(false);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
@@ -179,6 +195,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  // Bumped by Retry when the URL itself never resolved (e.g. the Drive token
+  // mint failed): re-running resolution is the only way out of that state.
+  const [audioUrlNonce, setAudioUrlNonce] = useState(0);
   useEffect(() => {
     let revoke: (() => void) | undefined;
     let cancelled = false;
@@ -192,13 +211,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setAudioSrc(resolved.url);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
+        // An AUDIO failure, not a transcript one — so Retry knows to resolve
+        // the URL again rather than reload the sidecar.
+        if (!cancelled) setAudioError(describeError(e));
       });
     return () => {
       cancelled = true;
       revoke?.();
     };
-  }, [episode]);
+  }, [episode, audioUrlNonce]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -266,6 +287,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, []);
 
+  // Is the element's position the LISTENER's? Not before metadata (it reads
+  // 0), not before this mount's resume point is applied, and not while a
+  // reload is pending — `load()` snaps currentTime to 0 and fires timeupdate.
+  // Saving any of those would stamp 0 ("finished") with a fresh clock over
+  // the real position, on every device.
+  const positionIsListeners = (audio: HTMLAudioElement): boolean =>
+    restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
+
   // One clock sample: drive the tracker + active line every call, but throttle
   // the seek-bar/time re-render (and resume save) to ~10 Hz since re-rendering
   // the large transcript every frame is wasteful. Called by both the rAF loop
@@ -285,14 +314,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // also works in a backgrounded tab (timeupdate keeps firing while audio
     // plays). Guarded on `playing` so scrubbing a paused episode never
     // fights the user's finger.
+    const clock = { wallMs: Date.now(), rate: audio.playbackRate || 1 };
     if (condensedRef.current && !audio.paused && !audio.ended) {
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
+        trackerRef.current?.tick(tMs, clock);
         audio.currentTime = target / 1000;
+        // Re-anchor at the landing point, so the skip is never measured as
+        // listening by either clock.
+        engagement.sample();
+        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate: clock.rate });
         return; // next timeupdate re-samples from the landing point
       }
     }
-    trackerRef.current?.tick(tMs);
+    trackerRef.current?.tick(tMs, clock);
     setActiveIndex((prev) => {
       const idx = findActiveLineIndex(linesRef.current, tMs);
       return prev === idx ? prev : idx;
@@ -302,9 +337,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (dirtyRef.current && now - lastSaveRef.current > 5000) {
-        lastSaveRef.current = now;
-        positions.save(posKey, tMs, audio.duration * 1000);
+      if (!audio.paused && !audio.ended) dirtyRef.current = true;
+      if (positionIsListeners(audio)) {
+        lastGoodRef.current = { posMs: tMs, durMs: audio.duration * 1000 };
+        if (dirtyRef.current && now - lastSaveRef.current > 5000) {
+          lastSaveRef.current = now;
+          positions.save(posKey, tMs, audio.duration * 1000);
+        }
       }
     }
   }, [posKey, updatePositionState]);
@@ -392,13 +431,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // while audio plays, so an abrupt kill loses at most one tick.
   useEffect(() => {
     const persist = (keepalive: boolean) => {
+      if (!dirtyRef.current) return; // nothing changed since the last flush
       const audio = audioRef.current;
-      if (!dirtyRef.current || !audio || audio.ended) return;
-      positions.save(posKey, audio.currentTime * 1000, audio.duration * 1000, { flush: true, keepalive });
+      // During unmount the ref is already null — fall back to the last
+      // position known to be the listener's.
+      const at =
+        audio && !audio.ended && positionIsListeners(audio)
+          ? { posMs: audio.currentTime * 1000, durMs: audio.duration * 1000 }
+          : lastGoodRef.current;
+      if (!at) return;
+      positions.save(posKey, at.posMs, at.durMs, { flush: true, keepalive });
+      dirtyRef.current = false;
     };
     const onLeave = () => persist(true);
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist(true);
+      else refreshFromCloud();
     };
     window.addEventListener("pagehide", onLeave);
     document.addEventListener("freeze", onLeave);
@@ -409,48 +457,85 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       document.removeEventListener("freeze", onLeave);
       document.removeEventListener("visibilitychange", onVisibility);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable store
   }, [posKey]);
 
   // ── Cross-device resume ────────────────────────────────────────────────
-  // Apply the resolved (newer of local + cloud) resume point if it arrives
-  // after metadata. The local copy was already applied at metadata time, so
-  // this only moves the playhead when another device left it elsewhere — and
-  // never once the listener has seeked or played on past the restore point.
-  const applyResolved = useCallback(() => {
+  // Move the playhead to a cloud position. Only while the listener isn't
+  // using this player: not after they played or seeked here, not mid-reload.
+  const seekToStored = useCallback(
+    (saved: StoredPosition | null) => {
+      const audio = audioRef.current;
+      if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return;
+      const target = resumePositionMs(saved?.positionMs ?? null, audio.duration * 1000);
+      if (Math.abs(target - audio.currentTime * 1000) < 1000) return;
+      audio.currentTime = target / 1000;
+      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000 };
+      setCurrentMs(target);
+      setActiveIndex(findActiveLineIndex(linesRef.current, target));
+      updatePositionState();
+    },
+    [updatePositionState],
+  );
+
+  // The first cloud answer, applied once per mount — however late it is.
+  // The local copy was already applied at metadata; this only moves the
+  // playhead when the cloud knows a NEWER spot and the listener hasn't
+  // started using the player yet.
+  const applyCloudOnce = useCallback(() => {
+    if (!cloudSettledRef.current || cloudAppliedRef.current || !restoredRef.current) return;
+    if (interactedRef.current) {
+      cloudAppliedRef.current = true; // their choice stands
+      return;
+    }
+    const cloud = cloudRef.current;
+    if (cloud === undefined) {
+      cloudAppliedRef.current = true;
+      return;
+    }
     const audio = audioRef.current;
-    const resolved = resolvedRef.current;
-    if (!audio || resolved === undefined || !restoredRef.current) return;
-    if (userSeekedRef.current || pendingSeekRef.current !== null) return;
-    const nowMs = audio.currentTime * 1000;
-    if (Math.abs(nowMs - restoreAnchorRef.current) > 10_000) return;
-    const target = resumePositionMs(resolved?.positionMs ?? null, audio.duration * 1000);
-    if (Math.abs(target - nowMs) < 1000) return;
-    audio.currentTime = target / 1000;
-    restoreAnchorRef.current = target;
-    setCurrentMs(target);
-    setActiveIndex(findActiveLineIndex(linesRef.current, target));
-    updatePositionState();
-  }, [updatePositionState]);
+    if (!audio || audio.readyState < 1) return; // metadata will call again
+    cloudAppliedRef.current = true;
+    const local = positions.loadLocal(posKey, episode.id);
+    if (newerPosition(local, cloud) === cloud && cloud !== local) seekToStored(cloud);
+  }, [posKey, episode.id, seekToStored]);
+
+  // Back on a PAUSED player (phone in the pocket, desktop tab left open): the
+  // other device may have moved on since. Ask again, and follow it if its
+  // write is newer than anything this device saved — otherwise pressing Play
+  // here would resume the old spot and overwrite the newer one.
+  const refreshFromCloud = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !audio.paused || dirtyRef.current || !restoredRef.current) return;
+    void positions.readRemote(posKey).then((cloud) => {
+      const a = audioRef.current;
+      if (!mountedRef.current || !a || !a.paused || dirtyRef.current || cloud === undefined) return;
+      const local = positions.loadLocal(posKey, episode.id);
+      if (cloud && (!local || cloud.updatedAtMs > local.updatedAtMs)) seekToStored(cloud);
+    });
+  }, [posKey, episode.id, seekToStored]);
 
   useEffect(() => {
     let cancelled = false;
-    resolvedRef.current = undefined;
-    void positions.resolve(posKey, episode.id).then((p) => {
+    cloudSettledRef.current = false;
+    cloudRef.current = undefined;
+    void positions.readRemote(posKey).then((cloud) => {
       if (cancelled) return;
-      resolvedRef.current = p;
-      applyResolved();
+      cloudRef.current = cloud;
+      cloudSettledRef.current = true;
+      applyCloudOnce();
     });
     return () => {
       cancelled = true;
     };
-  }, [posKey, episode.id, applyResolved]);
+  }, [posKey, applyCloudOnce]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
-      userSeekedRef.current = true;
+      interactedRef.current = true;
       dirtyRef.current = true;
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
@@ -458,7 +543,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
+        // Anchor both clocks right before AND right after the jump, so it is
+        // never measured as listening — in either direction, and even when
+        // a stall follows (the seek's own timeupdate waits for data).
+        const rate = audio.playbackRate || 1;
+        engagement.sample();
+        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
         audio.currentTime = ms / 1000;
+        engagement.sample();
+        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
         updatePositionState();
       } else {
         pendingSeekRef.current = ms;
@@ -485,21 +578,39 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     async (andPlay: boolean) => {
       const audio = audioRef.current;
       if (!audio) return;
-      const at = recoveryPositionMs(audio.currentTime * 1000, currentMsRef.current);
-      setAudioError(null);
+      // One at a time: a second tap / lock-screen play / auto-retry during the
+      // await would `load()` again and abort the first `play()`.
+      if (recoveringRef.current) return;
+      recoveringRef.current = true;
       try {
-        await primeServiceWorkerToken();
-      } catch {
-        // The worker can still pull a token itself; let the load decide.
-      }
-      if (at !== null) pendingSeekRef.current = at;
-      audio.load();
-      if (andPlay) {
-        await audio.play().catch((e: unknown) => {
-          if (audio.error) return; // onError reports it
-          const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-          setAudioError(`Playback failed — ${detail}`);
-        });
+        // Where the listener was. The element reads 0 after an early failure;
+        // fall back to the last position known to be theirs, then the UI's.
+        const at = recoveryPositionMs(
+          audio.currentTime * 1000,
+          lastGoodRef.current?.posMs ?? currentMsRef.current,
+        );
+        setAudioError(null);
+        try {
+          await primeServiceWorkerToken();
+        } catch {
+          // The worker can still pull a token itself; let the load decide.
+        }
+        // Left the player during the wait: a detached <audio> with a src
+        // still plays, and nothing on screen could stop it.
+        if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
+        if (at !== null) pendingSeekRef.current = at;
+        audio.load();
+        if (andPlay) {
+          await audio.play().catch((e: unknown) => {
+            if (audio.error) return; // onError reports it
+            // A newer load() superseding this one is not a failure to show.
+            if (e instanceof DOMException && e.name === "AbortError") return;
+            const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+            setAudioError(`Playback failed — ${detail}`);
+          });
+        }
+      } finally {
+        recoveringRef.current = false;
       }
     },
     [],
@@ -708,8 +819,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               className="primary-btn"
               onClick={() => {
                 if (error !== null) setReloadNonce((n) => n + 1);
-                // The transcript retry alone left a failed <audio> failed.
-                if (audioError !== null) void recoverAudio(false);
+                // The transcript retry alone left a failed <audio> failed. If
+                // the URL itself never resolved there is nothing to reload —
+                // resolve it again.
+                if (audioError !== null) {
+                  if (audioSrc === null) {
+                    setAudioError(null);
+                    setAudioUrlNonce((n) => n + 1);
+                  } else void recoverAudio(false);
+                }
               }}
             >
               Retry
@@ -845,6 +963,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         src={audioSrc ?? undefined}
         preload="metadata"
         onError={() => {
+          // An errored element fires no pause, so the rAF loop would keep
+          // sampling a dead element — stop it here.
+          stopClock();
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
           // 3 decode, 4 src-not-supported (load refused). Name the code so a
           // playback bug report is diagnosable.
@@ -868,6 +989,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => {
           wantPlayRef.current = true;
+          interactedRef.current = true;
           dirtyRef.current = true;
           setPlaying(true);
           startClock();
@@ -882,8 +1004,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           sample(); // capture the exact stop position
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
-          if (dirtyRef.current && audio && !audio.ended) {
+          if (dirtyRef.current && audio && !audio.ended && positionIsListeners(audio)) {
             positions.save(posKey, audio.currentTime * 1000, audio.duration * 1000, { flush: true });
+            dirtyRef.current = false;
           }
         }}
         onEnded={() => {
@@ -896,6 +1019,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // Finished — the next open, on any device, starts fresh rather than
           // resuming at the credits.
           positions.finish(posKey, (audioRef.current?.duration ?? NaN) * 1000);
+          dirtyRef.current = false;
+          lastGoodRef.current = null;
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
@@ -905,28 +1030,32 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).
           audio.playbackRate = speed;
           if (pendingSeekRef.current !== null) {
-            // A user seek that arrived before metadata was ready — apply it now.
+            // A user seek that arrived before metadata was ready, or the
+            // position a recovery reload is restoring — apply it now. It IS
+            // the listener's position, so it also counts as the restore.
             audio.currentTime = pendingSeekRef.current / 1000;
             pendingSeekRef.current = null;
+            restoredRef.current = true;
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per
-            // mount): the cross-device answer if it is already in, else the
-            // local copy now — `applyResolved` corrects it if the cloud then
-            // knows a newer spot.
+            // mount): the newer of local and cloud if the cloud has already
+            // answered, else the local copy now — `applyCloudOnce` follows a
+            // later answer that knows a newer spot.
             restoredRef.current = true;
-            const saved =
-              resolvedRef.current !== undefined
-                ? resolvedRef.current
-                : positions.loadLocal(posKey, episode.id);
+            const local = positions.loadLocal(posKey, episode.id);
+            const saved = cloudSettledRef.current && cloudRef.current !== undefined
+              ? newerPosition(local, cloudRef.current)
+              : local;
+            if (cloudSettledRef.current) cloudAppliedRef.current = true;
             const target = resumePositionMs(saved?.positionMs ?? null, durMs);
-            restoreAnchorRef.current = target;
             if (target > 0) {
               audio.currentTime = target / 1000;
               setCurrentMs(target);
             }
           }
+          lastGoodRef.current = { posMs: audio.currentTime * 1000, durMs };
           updatePositionState();
-          applyResolved();
+          applyCloudOnce();
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {

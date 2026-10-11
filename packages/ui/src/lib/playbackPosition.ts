@@ -11,7 +11,16 @@
 //      written on a throttle and on every "flush" moment (pause, hide, freeze,
 //      close). A failed write is dropped: the local copy still resumes this
 //      device and the next write supersedes it.
-// On open, `resolve` takes whichever of the two is NEWER.
+// On open the player applies the local copy at once and the cloud's answer
+// when it arrives (`readRemote`), keeping whichever is NEWER — unless the
+// listener has already played or seeked by then. Cloud writes for an episode
+// are HELD until its read settles: otherwise a cold-start-slow GET could read
+// back our own stale write and the newer position from the other device would
+// never be seen.
+//
+// The cloud never sees the episode identity, only its SHA-256: a raw
+// `ingest:<show/episode>` key holds `/` (Firebase decodes `%2F` before it
+// forwards, splitting the path) and names the show in every request log.
 //
 // Keyed by the episode's durable identity (`episodeKey` in driveLibrary), so a
 // daemon episode and its Drive copy share one resume point. The store and the
@@ -31,9 +40,9 @@ export const END_GUARD_MS = 3000;
  *  moments (pause, hide, freeze, close, finish) bypass it. */
 export const REMOTE_INTERVAL_MS = 30_000;
 
-/** How long `resolve` waits for the cloud before settling for the local copy.
- *  Opening an episode must not hang on a slow network. */
-export const REMOTE_READ_TIMEOUT_MS = 2500;
+/** The longest cloud writes for an episode wait on its read. A read that
+ *  hangs (no answer, no error) must not stop this device ever syncing. */
+export const REMOTE_HOLD_MAX_MS = 20_000;
 
 export interface PositionStore {
   getItem(key: string): string | null;
@@ -50,13 +59,23 @@ export interface StoredPosition {
   updatedAtMs: number;
 }
 
-/** The cloud half. `ApiClient` satisfies it via a thin adapter (instances.ts);
- *  tests pass a fake. */
+/** The cloud half, addressed by the HASHED key. `ApiClient` satisfies it via
+ *  a thin adapter (instances.ts); tests pass a fake. */
 export interface RemotePositions {
-  get(episodeKey: string): Promise<StoredPosition | null>;
+  /** The stored row, or null when there is none. Rejects on failure. */
+  get(keyHash: string): Promise<StoredPosition | null>;
   /** `keepalive` asks the transport to let the request outlive the page —
    *  the pagehide/freeze flush is exactly when the page is going away. */
-  put(episodeKey: string, row: StoredPosition, opts: { keepalive: boolean }): Promise<unknown>;
+  put(keyHash: string, row: StoredPosition, opts: { keepalive: boolean }): Promise<unknown>;
+}
+
+/** SHA-256 hex of an episode identity, or null where WebCrypto is missing
+ *  (a plain-http LAN dev host) — the cloud half then simply stays off. */
+export async function playbackKeyHash(identity: string): Promise<string | null> {
+  const subtle = typeof crypto !== "undefined" ? crypto.subtle : undefined;
+  if (!subtle) return null;
+  const digest = await subtle.digest("SHA-256", new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export interface SaveOptions {
@@ -122,22 +141,47 @@ export class PlaybackPositions {
   private readonly storage: PositionStore | null;
   private remote: RemotePositions | null;
   private readonly now: () => number;
+  private readonly hash: (identity: string) => Promise<string | null>;
   private readonly lastRemoteAt = new Map<string, number>();
+  /** Resolved key hashes, so a write from a `freeze` handler can go out
+   *  SYNCHRONOUSLY — a frozen page runs no further tasks to await a digest. */
+  private readonly hashes = new Map<string, string | null>();
+  /** Episodes whose cloud read hasn't settled: their writes wait here
+   *  (latest only) and go out when it does. */
+  private readonly held = new Map<string, { row: StoredPosition | null; keepalive: boolean }>();
 
   // Pass `null` storage to disable persistence; omit to use localStorage.
   constructor(
     storage?: PositionStore | null,
-    opts: { remote?: RemotePositions | null; now?: () => number } = {},
+    opts: {
+      remote?: RemotePositions | null;
+      now?: () => number;
+      hash?: (identity: string) => Promise<string | null>;
+    } = {},
   ) {
     this.storage = storage === undefined ? defaultStorage() : storage;
     this.remote = opts.remote ?? null;
     this.now = opts.now ?? Date.now;
+    this.hash = opts.hash ?? playbackKeyHash;
   }
 
   /** Attach (or detach) the cloud half after construction. */
   setRemote(remote: RemotePositions | null): void {
     this.remote = remote;
     this.lastRemoteAt.clear();
+    this.held.clear();
+  }
+
+  private async hashOf(episodeKey: string): Promise<string | null> {
+    if (this.hashes.has(episodeKey)) return this.hashes.get(episodeKey) ?? null;
+    let h: string | null = null;
+    try {
+      h = await this.hash(episodeKey);
+    } catch {
+      h = null;
+    }
+    this.hashes.set(episodeKey, h);
+    return h;
   }
 
   private key(episodeKey: string): string {
@@ -180,15 +224,37 @@ export class PlaybackPositions {
         // storage full / private mode — losing a resume point is non-fatal
       }
     }
-    const remote = this.remote;
-    if (!remote) return;
+    if (!this.remote) return;
     const last = this.lastRemoteAt.get(episodeKey);
     if (!opts.flush && last !== undefined && row.updatedAtMs - last < REMOTE_INTERVAL_MS) return;
     this.lastRemoteAt.set(episodeKey, row.updatedAtMs);
-    void remote.put(episodeKey, row, { keepalive: opts.keepalive ?? false }).catch(() => {
+    const keepalive = opts.keepalive ?? false;
+    const hold = this.held.get(episodeKey);
+    if (hold) {
+      // The read hasn't answered yet: keep only the newest write.
+      hold.row = row;
+      hold.keepalive ||= keepalive;
+      return;
+    }
+    this.sendRemote(episodeKey, row, keepalive);
+  }
+
+  private sendRemote(episodeKey: string, row: StoredPosition, keepalive: boolean): void {
+    const remote = this.remote;
+    if (!remote) return;
+    const swallow = () => {
       // offline / signed out / cloud down — the local copy still resumes this
       // device, and the next save supersedes this one anyway
-    });
+    };
+    const cached = this.hashes.get(episodeKey);
+    if (cached !== undefined) {
+      // Synchronous on purpose: see `hashes`.
+      if (cached !== null) void remote.put(cached, row, { keepalive }).catch(swallow);
+      return;
+    }
+    void this.hashOf(episodeKey)
+      .then((h) => (h === null ? undefined : remote.put(h, row, { keepalive })))
+      .catch(swallow);
   }
 
   /** The local copy, or null. `legacyId` is the episode's pre-0.76.4 key
@@ -204,28 +270,36 @@ export class PlaybackPositions {
     }
   }
 
-  /** Where this episode was left, across devices: the newer of the local copy
-   *  and the cloud's. Never rejects, and never waits on the cloud longer than
-   *  `timeoutMs` — a slow or absent network resolves to the local copy. */
-  async resolve(
-    episodeKey: string,
-    legacyId?: string,
-    timeoutMs: number = REMOTE_READ_TIMEOUT_MS,
-  ): Promise<StoredPosition | null> {
-    const local = this.loadLocal(episodeKey, legacyId);
+  /**
+   * Ask the cloud where this episode was left. Resolves the row, `null` when
+   * the cloud has none, or `undefined` when it couldn't say (offline, signed
+   * out, not deployed, no WebCrypto). Never rejects and never times out —
+   * the caller applies a late answer itself. Until it settles (or
+   * {@link REMOTE_HOLD_MAX_MS} passes), cloud writes for this episode are held.
+   */
+  readRemote(episodeKey: string): Promise<StoredPosition | null | undefined> {
     const remote = this.remote;
-    if (!remote) return local;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
-    });
-    const fetched = remote.get(episodeKey).catch(() => null);
-    try {
-      const cloud = await Promise.race([fetched, timeout]);
-      return newerPosition(local, cloud);
-    } finally {
-      clearTimeout(timer);
-    }
+    if (!remote) return Promise.resolve(undefined);
+    if (!this.held.has(episodeKey)) this.held.set(episodeKey, { row: null, keepalive: false });
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const hold = this.held.get(episodeKey);
+      this.held.delete(episodeKey);
+      if (hold?.row) this.sendRemote(episodeKey, hold.row, hold.keepalive);
+    };
+    const cap = setTimeout(release, REMOTE_HOLD_MAX_MS);
+    return this.hashOf(episodeKey)
+      .then((h) => (h === null ? undefined : remote.get(h)))
+      .then(
+        (row) => (row === undefined ? undefined : row === null ? null : (parseStored(JSON.stringify(row)) ?? undefined)),
+        () => undefined,
+      )
+      .finally(() => {
+        clearTimeout(cap);
+        release();
+      });
   }
 }
 
