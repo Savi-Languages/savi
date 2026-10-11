@@ -37,6 +37,9 @@ final class HeardJournal extends SQLiteOpenHelper {
     } finally {db.endTransaction();}
     if(this.owner.equals(owner)&&this.episode.equals(episode)) install(owner,episode,lang,rows);
   }
+  void forgetCues(String owner,String episode) {
+    getWritableDatabase().delete("cues","owner=? AND episode=?",new String[]{owner,episode});
+  }
   private static void validate(JSONArray rows) throws JSONException {
     if(rows.length()>10000||rows.toString().length()>2_000_000)throw new JSONException("Cue limit");
     long previousEnd=-1;
@@ -97,7 +100,16 @@ final class HeardJournal extends SQLiteOpenHelper {
     // never retimestamp or re-ID overflow. Actual UTF-8 payload bytes are used.
     db.execSQL("DELETE FROM events WHERE owner=? AND rowid NOT IN (SELECT rowid FROM events WHERE owner=? ORDER BY created DESC,rowid DESC LIMIT 2500)",new Object[]{owner,owner});
     db.execSQL("DELETE FROM events WHERE rowid NOT IN (SELECT rowid FROM events ORDER BY created DESC,rowid DESC LIMIT 5000)");
-    db.execSQL("DELETE FROM events WHERE rowid IN (SELECT rowid FROM (SELECT rowid,SUM(length(CAST(payload AS BLOB))) OVER(ORDER BY created DESC,rowid DESC) AS bytes FROM events) WHERE bytes>16777216)");
+    // Android's framework SQLite predates window functions on API 24-29.
+    long bytes=0,cutRow=-1,cutTime=0;
+    try(Cursor c=db.rawQuery("SELECT rowid,created,length(CAST(payload AS BLOB)) FROM events ORDER BY created DESC,rowid DESC",null)) {
+      while(c.moveToNext()) {
+        bytes+=c.getLong(2);
+        if(bytes>16777216){cutRow=c.getLong(0);cutTime=c.getLong(1);break;}
+      }
+    }
+    if(cutRow!=-1)db.delete("events","created<? OR (created=? AND rowid<=?)",
+        new String[]{Long.toString(cutTime),Long.toString(cutTime),Long.toString(cutRow)});
     if(expired>0)android.util.Log.i("SaviHeard","expired_events_pruned count="+expired);
   }
   JSONArray read(String owner) {
