@@ -60,6 +60,7 @@ public class PlaybackService extends MediaBrowserService {
     catch(Exception unavailable){heardFailed();return false;}
   }
   private void stageSuccessorHeard(String nextEpisode,String nextLang,org.json.JSONArray cues) {
+    if(nextEpisode.equals(episodeId))return;
     try {heard(this).stage(owner,nextEpisode,nextLang,cues);}
     catch(Exception unavailable) {
       // Failure of B must not suspend A's current clock.
