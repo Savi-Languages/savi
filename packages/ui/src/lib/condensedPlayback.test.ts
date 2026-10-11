@@ -79,6 +79,7 @@ describe("loadCondensedPlayback", () => {
 
   it("uses the safe default when the next account has no setting", async () => {
     setCondensedPlayback(writer, true);
+    await Promise.resolve(); // prior write has completed before the new cloud read
     const empty = { getSettings: vi.fn().mockResolvedValue({ settings: {} }) } as unknown as ApiClient;
     await loadCondensedPlayback(empty);
     expect(getCondensedPlayback().enabled).toBe(false);
@@ -93,4 +94,15 @@ describe("loadCondensedPlayback", () => {
     await load;
     expect(getCondensedPlayback().enabled).toBe(false);
   });
+});
+
+it("a successful explicit toggle fences a read begun during the save", async () => {
+  let save!: () => void; let read!: (value: unknown) => void;
+  const api = { putSetting: () => new Promise<void>(r => { save = r; }), getSettings: () => new Promise(r => { read = r; }) } as unknown as ApiClient;
+  setCondensedPlayback(api, true);
+  const load = loadCondensedPlayback(api);
+  save(); await Promise.resolve();
+  read({ settings: {} });
+  expect(await load).toBe("stale");
+  expect(getCondensedPlayback().enabled).toBe(true);
 });
