@@ -2,12 +2,19 @@
 //! local knowledge/settings writes invalidate them. No learner data is logged.
 use std::{collections::HashMap, hash::{Hash, Hasher}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use crate::{error::ApiResult, watch_selection::KnowledgeSnapshot};
-pub struct Evidence { pub snapshot: Option<KnowledgeSnapshot>, pub baseline: &'static str, pub revision: String }
+pub struct Evidence { pub snapshot: Option<KnowledgeSnapshot>, pub baseline: &'static str, pub revision: String, pub anki: Arc<HashMap<String,bool>> }
 impl Evidence {
     pub fn new(snapshot:Option<KnowledgeSnapshot>,baseline:&'static str)->Self {
         use sha2::{Digest,Sha256};
         let revision=format!("{:x}",Sha256::digest(serde_json::to_vec(&(&snapshot,baseline)).expect("evidence serializes")));
-        Self{snapshot,baseline,revision}
+        let mut anki=HashMap::new();
+        if let Some(snapshot)=&snapshot {
+            for e in &snapshot.entries {
+                let known=e.reviewed&&!e.suspended&&e.interval_days>=savi_core::vocab::MATURE_INTERVAL_DAYS;
+                anki.entry(e.text.clone()).and_modify(|v|*v|=known).or_insert(known);
+            }
+        }
+        Self{snapshot,baseline,revision,anki:Arc::new(anki)}
     }
 }
 struct Entry { value: Arc<Evidence>, loaded: Instant, generation: u64 }
