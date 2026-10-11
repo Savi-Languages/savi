@@ -5,14 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   session: { access_token: "first", user: { id: "alice" } } as { access_token: string; user: { id: string } } | null,
   settings: vi.fn(), audio: vi.fn(), setToken: vi.fn(), signOut: vi.fn(),
+  resetAudio: vi.fn(), resetLang: vi.fn(), resetCondensed: vi.fn(),
 }));
 vi.mock("./useSession", () => ({ useSession: () => ({ session: mocks.session, ready: true, error: null, retry: vi.fn() }) }));
 vi.mock("../lib/instances", () => ({ api: { getSettings: mocks.settings, setToken: mocks.setToken } }));
-vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: mocks.audio }));
-vi.mock("../lib/transcriptSyncSettings", () => ({ loadTranscriptSync: vi.fn(), resetTranscriptSync: vi.fn() }));
-vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn() }));
-vi.mock("../lib/wordToolsPreference", () => ({ loadWordToolsPreference: vi.fn(), resetWordToolsPreference: vi.fn() }));
-vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn() }));
+vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: mocks.audio, resetAudioSync: mocks.resetAudio }));
+vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn(), resetCondensedPlayback: mocks.resetCondensed }));
+vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn(), resetAppLang: mocks.resetLang }));
+vi.mock("../lib/transcriptSyncSettings", () => ({loadTranscriptSync:vi.fn(),resetTranscriptSync:vi.fn()}));
+vi.mock("../lib/wordToolsPreference", () => ({loadWordToolsPreference:vi.fn(),resetWordToolsPreference:vi.fn()}));
 vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
 vi.mock("./LoginForm", () => ({ default: () => <p>Sign in</p> }));
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.session = { access_token: "first", user: { id: "alice" } };
   mocks.settings.mockRejectedValue(new Error("offline"));
+  mocks.audio.mockResolvedValue("loaded");
   resetCaptureConsent();
 });
 afterEach(() => { cleanup(); resetCaptureConsent(); vi.useRealTimers(); });
@@ -44,6 +46,17 @@ it("recovers a failed boot automatically and reloads sync preferences", async ()
   expect(mocks.audio).toHaveBeenCalledTimes(2);
   await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(mocks.settings).toHaveBeenCalledTimes(2);
+});
+
+it("blocks background I/O and retries when audio-sync settings alone fail", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks.audio.mockResolvedValueOnce("failed").mockResolvedValue("loaded");
+  await mount();
+  expect(screen.getByRole("alert").textContent).toContain("settings");
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(mocks.audio).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
 });
 
 it("backs off repeated failures rather than hammering settings", async () => {
@@ -101,6 +114,9 @@ it("never bypasses missing consent after recovery", async () => {
 
 it("cancels retries and ignores in-flight results on sign-out", async () => {
   const view = await mount();
+  mocks.resetAudio.mockClear();
+  mocks.resetLang.mockClear();
+  mocks.resetCondensed.mockClear();
   let resolve!: (value: typeof accepted) => void;
   mocks.settings.mockImplementation(() => new Promise(r => { resolve = r; }));
   await act(async () => { window.dispatchEvent(new Event("online")); });
@@ -111,6 +127,9 @@ it("cancels retries and ignores in-flight results on sign-out", async () => {
   await act(async () => { resolve(accepted); await vi.advanceTimersByTimeAsync(120_000); });
   expect(screen.getByText("Sign in")).toBeTruthy();
   expect(mocks.settings).toHaveBeenCalledTimes(2);
+  expect(mocks.resetAudio).toHaveBeenCalledTimes(1);
+  expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+  expect(mocks.resetCondensed).toHaveBeenCalledTimes(1);
 });
 
 it("cleans up timers and listeners on unmount", async () => {

@@ -111,13 +111,15 @@ export class DriveError extends Error {
         error?: { message?: string; errors?: Array<{ reason?: string }> };
       };
       const code = body.error?.errors?.find((e) => e.reason)?.reason;
+      // Keep a bounded machine code, never Google's free-text message, which
+      // may contain private recording titles or filenames.
       reason = typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code) ? code : null;
     } catch {
       // Non-JSON body (HTML error page) — the status alone will have to do.
     }
     return new DriveError(
       res.status,
-      `${label} ${res.status}`,
+      `${label} ${res.status}${reason ? ` (${reason})` : ""}`,
       reason,
     );
   }
@@ -378,7 +380,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw await responseError(res, "metadata update");
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
@@ -387,7 +389,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ trashed: true }),
     });
-    if (!res.ok) throw await responseError(res, "trash");
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive trash");
   }
 
   /** Is the vault folder still present (not trashed)? A trashed vault hides the
@@ -398,7 +400,7 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw await responseError(res, "folder check");
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive folder check");
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

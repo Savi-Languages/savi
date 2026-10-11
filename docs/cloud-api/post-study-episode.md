@@ -38,8 +38,8 @@ or successful analysis. No audio is sent to this endpoint.
 
 The episode player keys analysis on transcript content and episode source
 identity. Unchanged library polling no longer triggers analysis. Explicit local
-knowledge corrections invalidate immediately; a visible player refreshes at most
-once per minute for external changes. No long-lived cache freezes known-word
+knowledge corrections invalidate immediately; a visible player refreshes on focus/visibility restoration and explicit knowledge
+changes; it has no minute poll. No long-lived cache freezes known-word
 labels. See [egress controls](../egress-controls.md).
 `reportable` distinguishes vocabulary from grammar-only tokens. `status` shares
 Reading and coverage evidence rules (`known`, `studied`, `encountered`,

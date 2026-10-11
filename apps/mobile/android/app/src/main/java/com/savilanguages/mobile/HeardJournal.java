@@ -101,6 +101,8 @@ final class HeardJournal extends SQLiteOpenHelper {
     db.execSQL("DELETE FROM events WHERE owner=? AND rowid NOT IN (SELECT rowid FROM events WHERE owner=? ORDER BY created DESC,rowid DESC LIMIT 2500)",new Object[]{owner,owner});
     db.execSQL("DELETE FROM events WHERE rowid NOT IN (SELECT rowid FROM events ORDER BY created DESC,rowid DESC LIMIT 5000)");
     // Android's framework SQLite predates window functions on API 24-29.
+    long total=android.database.DatabaseUtils.longForQuery(db,"SELECT COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM events",null);
+    if(total>16777216) {
     long bytes=0,cutRow=-1,cutTime=0;
     try(Cursor c=db.rawQuery("SELECT rowid,created,length(CAST(payload AS BLOB)) FROM events ORDER BY created DESC,rowid DESC",null)) {
       while(c.moveToNext()) {
@@ -110,6 +112,7 @@ final class HeardJournal extends SQLiteOpenHelper {
     }
     if(cutRow!=-1)db.delete("events","created<? OR (created=? AND rowid<=?)",
         new String[]{Long.toString(cutTime),Long.toString(cutTime),Long.toString(cutRow)});
+    }
     if(expired>0)android.util.Log.i("SaviHeard","expired_events_pruned count="+expired);
   }
   JSONArray read(String owner) {

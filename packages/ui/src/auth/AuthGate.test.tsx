@@ -22,9 +22,9 @@ vi.mock("../lib/captureConsent", () => ({
   loadCaptureConsent: mocks.consent,
   resetCaptureConsent: vi.fn(),
 }));
-vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: vi.fn() }));
-vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn() }));
-vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn() }));
+vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: vi.fn().mockResolvedValue("loaded"), resetAudioSync:vi.fn() }));
+vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn(), resetCondensedPlayback:vi.fn() }));
+vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn(), resetAppLang:vi.fn() }));
 vi.mock("./ConsentScreen", () => ({ default: () => null }));
 vi.mock("./LoginForm", () => ({ default: () => null }));
 import AuthGate from "./AuthGate";
@@ -43,6 +43,7 @@ it("installs the token before child effects, and preserves the player during tok
   const client = {} as never;
   const signedIn = () => <Player />;
   const view = render(<AuthGate client={client} signedIn={signedIn} />);
+  await view.findByText("Playing");
   await act(async () => {
     mocks.session = { access_token: "refreshed", user: { id: "alice" } };
     view.rerender(<AuthGate client={client} signedIn={signedIn} />);
