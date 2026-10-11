@@ -2954,14 +2954,16 @@ mod pg {
                 if !snapshot_can_replace(projection, projection_version,
                     previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
                     previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
-                    if projection_version == previous.try_get::<i32, _>("projection_version")?
-                        && projection.folded_rows < previous.try_get::<i64, _>("folded_rows")? {
-                        // Could be an ordinary late writer OR a repaired/deleted event log.
-                        // Never guess which and overwrite newer knowledge. Make repeated
-                        // rejected full folds visible to operators without logging identity.
-                        savi_warn!("snapshot_publication_rejected reason=event_count_regressed incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} repair_required_if_repeated=true",
-                            projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
-                            projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?);
+                    if projection_version == previous.try_get::<i32, _>("projection_version")? {
+                        // A rejected same-version cursor can be a late publisher or
+                        // an intentional event repair. Keep the fence, but surface
+                        // every regressing dimension with an actionable server-log key.
+                        // Server logs permit account IDs (docs/observability.md);
+                        // this is never sent to product analytics.
+                        savi_warn!("snapshot_publication_rejected reason=cursor_regressed user_id={} lang={} incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} incoming_max_at={} stored_max_at={} repair_required_if_repeated=true",
+                            user_id, lang, projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
+                            projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?,
+                            projection.max_occurred_at_ms, previous.try_get::<i64, _>("max_occurred_at_ms")?);
                     }
                     tx.rollback().await?;
                     return Ok(SnapshotSave::Superseded);
