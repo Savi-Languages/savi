@@ -1,36 +1,21 @@
 # Changelog
 
-## 0.77.11 — Stage native background word accounting
+## 0.80.1 — Persistent playback and bounded study refresh
 
-- Add an Android timed-cue counter, private SQLite heard-event outbox, account-scoped copy-before-ack sync, and successor cue preloading in the isolated QA app.
-- Suppress foreground word events only after the native player confirms cue ownership. Preserve genuine replays while excluding seeks and stalled playback.
-- Regular-app enablement remains gated on deployed receipt support and installed-source reconciliation; this is not a production rollout.
+- Keep playback alive across navigation, account-settings recovery, and library metadata refreshes. Native Retry reloads a failed engine even when its URL is unchanged.
+- Replace recurring full transcript analysis with conditional coverage refresh, bounded caches, and retry cooldowns.
+- Preserve Android listening and word encounters while the WebView is suspended, using account-scoped local journals and strict receipt-gated uploads. Before backend receipt support arrives, encounters stay local for up to 30 days.
+- Retain deterministic sentence replay, translation error recovery, native successor playback, and sleep deadlines. iOS background learning parity is not claimed.
+- See docs/egress-final-readiness-2026-10-11.md for tests, source identities, consent approval and release order.
 
-## 0.77.10 — Retry-safe listening encounters
+## 0.80.0
 
-- Add optional stable heard-event IDs and account-scoped receipts committed atomically with token encounters, including empty results. Preserve distinct listens and legacy clients; reject conflicting ID reuse.
-- Reuse durable offline queue IDs after lost responses. Keep receipts private and test concurrency, rollback, analyzer changes and account isolation against disposable local Postgres.
-- This does not enable native background word encounters, repair historical duplicates, or deploy the backend. Regular 0.79.0 app reconciliation and ASB version coordination remain release gates.
+- Add account-scoped vocabulary coverage refreshes with reusable term keys,
+  bounded label caching, explicit cross-instance revalidation, and Reading
+  status parity. No periodic transcript refresh is required by this contract.
+- Preserve source snapshot and egress controls from #85. This backend release
+  does not enable normal mobile native uploads; receipt support remains #87.
 
-## 0.77.9 — Recover translation errors and Android listening time
-
-- Show sentence-translation loading, a recoverable error, and an explicit Retry action in the shared word dialog. Ignore late results after preference/account changes and preserve offline cache behavior.
-- Record Android Re-listen playing-time sessions in an account-scoped native journal, then reconcile immutable IDs through the existing offline queue after the WebView returns.
-- Keep background word encounters, native measured-WPM fields, iOS accounting, and regular-app delivery explicitly pending; this is not full learning-stat parity.
-
-## 0.77.8 — Persistent playback and Reader polish
-
-- Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.
-- Reject stale sentence-end events, keep transient replay teardown from stopping the native service, and restrict saved-position reads to the selected account.
-- Review limitation: playback and saved positions continue natively, but encounter/engagement accounting during a frozen WebView remains a landing blocker.
-- Keep the current episode, queue, progress, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
-- Make current-, previous-, half-speed, and dictionary sentence replay deterministic without allowing a sentence boundary to end or switch the episode.
-- Preserve Reader audio in account-scoped native storage, suspend the episode while Reader audio owns the player, and restore the same episode and exact position when Reading closes.
-- Keep the full-screen player, mini-player, Reader toolbar, and bottom navigation above native gesture areas without overlapping each other.
-- Use compact passage and word-study controls with full touch targets, inline furigana, visible English translations, active-line feedback, and neighboring episode navigation.
-- Add evidence-aware Reader word colors, a color key, and a mark-known action that updates every matching occurrence immediately.
-- Share one account-isolated Anki and Savi evidence classifier between books and captured-show reading while keeping grammar-only compounds neutral.
-- Announce learning status to assistive technology, use accessible contrast, and distinguish statuses without relying on color alone.
 
 ## 0.77.2 — Native mobile and offline study
 
@@ -54,20 +39,17 @@
 - Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
 - Native mobile playback adapters receive the same deadline, including cancellation and cleanup, so their native audio engines can stop while the WebView is suspended.
 - Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
-## 0.80.0
+## 0.76.5 — Account settings and Drive recovery
 
-- Add account-scoped vocabulary coverage refreshes with reusable term keys,
-  bounded label caching, explicit cross-instance revalidation, and Reading
-  status parity. No periodic transcript refresh is required by this contract.
-- Preserve source snapshot and egress controls from #85. This backend release
-  does not enable normal mobile native uploads; receipt support remains #87.
-
+- Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
+- Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
+- Show bounded Drive failure details without Google's free-text response, preserve failed recordings locally, and continue trying other recordings.
+- Retain the full Drive episode identities and UTF-8 metadata limits already on main.
 
 ## 0.76.4 — Bounded retry-safe listening
 
 - Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
 - Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
-
 
 ## 0.76.0 — Japanese frequency bands
 
