@@ -1,6 +1,5 @@
-//! Local QA worker: stdin/stdout only, no listening socket, database or
-//! providers. Reuses actual dictionary, tokenizer and card handlers; never
-//! serves account writes.
+//! Local QA worker: stdin/stdout only, no listening socket, database or providers.
+//! Reuses actual dictionary, tokenizer and card handlers; never serves account writes.
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
 use savi_cloud::{auth::Auth, build_router, store::InMemoryStore, AppState};
@@ -25,21 +24,17 @@ async fn main() -> anyhow::Result<()> {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
-        objects: None,
-        stt: None,
-        seal_key: None,
     }));
     for line in io::stdin().lock().lines() {
         let line = line?;
         let input: Value = serde_json::from_str(&line)?;
         let path = input["path"].as_str().unwrap_or("");
-        let allowed = path.starts_with("/v2/dict/ja/")
-            || matches!(path, "/v2/tokenize" | "/v2/review/card");
+        let allowed =
+            path.starts_with("/v2/dict/ja/") || matches!(path, "/v2/tokenize" | "/v2/review/card");
         let (status, body) = if !allowed || line.len() > 64 * 1024 {
             (
                 400,
-                json!({"error":"Only bounded dictionary, tokenizer and card \
-                     previews are allowed"}),
+                json!({"error":"Only bounded dictionary, tokenizer and card previews are allowed"}),
             )
         } else {
             let response = app
@@ -52,10 +47,7 @@ async fn main() -> anyhow::Result<()> {
                         } else {
                             "POST"
                         })
-                        .header(
-                            "authorization",
-                            "Bearer dev:isolated-reading-preview",
-                        )
+                        .header("authorization", "Bearer dev:isolated-reading-preview")
                         .header("content-type", "application/json")
                         .body(Body::from(input["body"].to_string()))?,
                 )

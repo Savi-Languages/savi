@@ -117,3 +117,11 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 | POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
 
 > Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.
+
+| GET | `/v2/reading/tools` | Report optional local alignment and Anki capabilities. | [reading-tools.md](reading-tools.md) |
+
+| POST | `/v2/reading/align` | Start or resume a private local audio-alignment job. | [reading-tools.md](reading-tools.md) |
+
+| GET | `/v2/reading/align/{id}` | Read an owner-scoped alignment job's status and result. | [reading-tools.md](reading-tools.md) |
+
+| POST | `/v2/reading/anki` | Export a bounded Reading word or sentence card through AnkiConnect. | [reading-tools.md](reading-tools.md) |

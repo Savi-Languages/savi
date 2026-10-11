@@ -3,10 +3,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 
-/**
- * Explicit local preview only. The worker has no socket, database or AI
- * credentials.
- */
+/** Explicit local preview only. The worker has no socket, database or AI credentials. */
 export function readingDictionaryPlugin(): Plugin {
   let worker: ChildProcessWithoutNullStreams | undefined;
   let sequence = 0;
@@ -109,8 +106,7 @@ export function readingDictionaryPlugin(): Plugin {
           res.end(
             JSON.stringify({
               error:
-                "Local dictionary is unavailable. Restart the reading " +
-                "preview and retry.",
+                "Local dictionary is unavailable. Restart the reading preview and retry.",
             }),
           );
         }

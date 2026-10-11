@@ -29,7 +29,6 @@ public class CaptureService extends Service {
     if("stop".equals(intent.getAction())){stopCapture();if(!started)stopSelf();return START_NOT_STICKY;}
     if(started)return START_NOT_STICKY;
     started=true;owner=intent.getStringExtra("owner");
-    if(!owner.equals(desiredOwner)){stopSelf();return START_NOT_STICKY;}
     failureOwner=owner;lastFailure="";
     try {
       NotificationManager nm=getSystemService(NotificationManager.class);
@@ -41,6 +40,12 @@ public class CaptureService extends Service {
         .setContentText("Audio stays on this device · 10-minute parts · up to 4 hours")
         .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop recording",stop).build()).build();
       startForeground(4032,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+      // A foreground-service launch must acknowledge its notification even if
+      // sign-out raced the already-granted projection result. Stop before any
+      // store/projection/audio work when that account is no longer selected.
+      if(owner==null || owner.isEmpty() || !owner.equals(desiredOwner)){
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;
+      }
       store=new CaptureStore(getFilesDir(),owner);
       int partBytes=CaptureStore.MAX_BYTES;
       // Accelerated rollover is available only in the isolated fixture bundle.
