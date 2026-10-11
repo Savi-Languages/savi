@@ -1,3 +1,30 @@
 {
   "name": "@savi/web",
   "private": true,
+  "version": "0.80.1",
+  "type": "module",
+  "scripts": {
+    "test": "node --test e2e/native-playback-wait.test.mjs",
+    "test:mobile": "playwright test",
+    "dev": "vite",
+    "build": "vite build && vite build --config vite.sw.config.ts",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@savi/ui": "workspace:*",
+    "posthog-js": "^1.409.5",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@tailwindcss/vite": "^4.3.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "tailwindcss": "^4.3.0",
+    "typescript": "~5.8.3",
+    "vite": "^7.0.4"
+  }
+}

@@ -1,2 +1,9 @@
 {
   "name": "@savi/shared",
+  "version": "0.80.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
