@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The GLOBAL semver, fanned out from the root package.json to every component
-// (except the asbplayer fork, which versions independently):
+// (except the asbplayer fork, whose matching version is set in its own repo):
 //
 //   node scripts/set-version.mjs 0.2.0   # set everywhere
 //   node scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
