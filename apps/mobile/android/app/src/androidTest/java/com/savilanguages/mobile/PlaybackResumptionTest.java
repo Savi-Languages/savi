@@ -166,8 +166,12 @@ public class PlaybackResumptionTest {
     main(()->{
       PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
           .put("title","Valid metadata despite cues").put("lang","es").put("heardCues",invalid)));
+      PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
+          .put("title","Valid metadata despite cues").put("lang","es").put("heardCues",heardCues())));
+      assertTrue(PlaybackService.heard(context).tracking("qa-resume-owner","qa-episode-8","es"));
       PlaybackService.instance.action("queue",call("queue",new JSObject().put("url","asset:///public/qa-audio.m4a")
           .put("episodeId","qa-invalid-cues-next").put("title","Successor despite cues").put("lang","es").put("heardCues",invalid)));
+      assertTrue("Bad successor must not suspend current tracking",PlaybackService.heard(context).tracking("qa-resume-owner","qa-episode-8","es"));
     });
     assertEquals("Valid metadata despite cues",controller.getMetadata().getString(android.media.MediaMetadata.METADATA_KEY_TITLE));
     controller.getTransportControls().seekTo(29500);

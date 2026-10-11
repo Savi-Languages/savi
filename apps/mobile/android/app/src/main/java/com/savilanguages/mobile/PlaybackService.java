@@ -59,6 +59,14 @@ public class PlaybackService extends MediaBrowserService {
     try {heard(this).stage(owner,episode,lang,cues);heardUnavailable=false;return true;}
     catch(Exception unavailable){heardFailed();return false;}
   }
+  private void stageSuccessorHeard(String nextEpisode,String nextLang,org.json.JSONArray cues) {
+    try {heard(this).stage(owner,nextEpisode,nextLang,cues);}
+    catch(Exception unavailable) {
+      // Failure of B must not suspend A's current clock.
+      try {heard(this).forgetCues(owner,nextEpisode);}catch(RuntimeException ignored) {}
+      android.util.Log.w("SaviHeard","successor_cues_unavailable");
+    }
+  }
   private void finishHeard() {if(heardJournal!=null)try{heardJournal.finish();}catch(RuntimeException unavailable){heardFailed();}}
   static ListeningJournal listening(Context context) {
     if(listeningJournal==null) listeningJournal=new ListeningJournal(context);
@@ -705,7 +713,7 @@ public class PlaybackService extends MediaBrowserService {
               queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
               call.getString("lang",""));
           if(call.getData().has("heardCues"))
-            stageHeard(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
+            stageSuccessorHeard(queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
           scheduleAdvance(player);
