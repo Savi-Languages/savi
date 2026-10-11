@@ -54,6 +54,7 @@ function readStored(): string {
 let current = readStored();
 const listeners = new Set<() => void>();
 let generation = 0;
+let choiceGeneration = 0;
 
 export function getAppLang(): string {
   return current;
@@ -77,11 +78,15 @@ function setLocal(lang: string): void {
 export function setAppLang(lang: string, api?: ApiClient): void {
   // An explicit choice wins over any cloud read that was already in flight.
   generation++;
+  const choice = ++choiceGeneration;
   setLocal(lang);
   if (api) {
-    void api.putSetting(CLOUD_KEY, lang, Date.now()).catch(() => {
-      // Offline / lost race — the local cache still has it; reconciled next
-      // load.
+    void api.putSetting(CLOUD_KEY, lang, Date.now()).then(() => {
+      if (choice !== choiceGeneration) return;
+      generation++;
+      setLocal(lang);
+    }).catch(() => {
+      // Offline / lost race — the local cache still has it; reconciled next load.
     });
   }
 }
@@ -89,6 +94,7 @@ export function setAppLang(lang: string, api?: ApiClient): void {
 /** Clear account-scoped state and invalidate a cloud read already in flight. */
 export function resetAppLang(): void {
   generation++;
+  choiceGeneration++;
   const changed = current !== "ja";
   current = "ja";
   try {

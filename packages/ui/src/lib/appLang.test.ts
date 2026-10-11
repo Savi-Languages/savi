@@ -211,3 +211,14 @@ describe("subscribeToAppLang", () => {
     expect(seen).toEqual(["fr"]);
   });
 });
+
+it("a successful language choice fences a read begun during the save", async () => {
+  let save!: () => void; let read!: (value: unknown) => void;
+  const api = { putSetting: () => new Promise<void>(r => { save = r; }), getSettings: () => new Promise(r => { read = r; }) } as unknown as ApiClient;
+  setAppLang("es", api);
+  const load = loadAppLang(api);
+  save(); await Promise.resolve();
+  read({ settings: { targetLanguage: { value: "ja" } } });
+  expect(await load).toBe("stale");
+  expect(getAppLang()).toBe("es");
+});
