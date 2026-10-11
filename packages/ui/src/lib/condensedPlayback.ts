@@ -87,18 +87,20 @@ function normalize(value: unknown): CondensedPlaybackSettings {
 
 /** Load from the cloud (call on sign-in). Failures keep the default — same
  *  code path as offline / opted-out. */
-export async function loadCondensedPlayback(api: ApiClient): Promise<void> {
+export async function loadCondensedPlayback(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
     const res = await api.getSettings();
-    if (request !== generation) return;
+    if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_CONDENSED_PLAYBACK };
+    emit();
+    return "loaded";
   } catch {
     // Unreachable cloud → keep the default; retried on next load.
-    if (request !== generation) return;
+    if (request !== generation) return "stale";
+    return "failed";
   }
-  emit();
 }
 
 /** Optimistic write-through (LWW). */

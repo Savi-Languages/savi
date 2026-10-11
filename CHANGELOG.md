@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.76.1 — Account settings and Drive recovery
+## 0.76.5 — Account settings and Drive recovery
 
 - Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
 - Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
