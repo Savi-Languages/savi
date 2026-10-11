@@ -134,7 +134,7 @@ jobs:
           # not a latency budget worth paying an always-warm instance for.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
             --min-instances=0 --max="$CLOUD_MAX_INSTANCES" --max-instances="$CLOUD_MAX_INSTANCES" \
-            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX,SAVI_DB_APPLICATION_NAME=savi-production" \
+            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX,SAVI_DB_APPLICATION_NAME=savi-production,SAVI_HEARD_RECEIPT_GC=1" \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
@@ -151,7 +151,7 @@ jobs:
           # inherited.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
             --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --max-instances=1 \
-            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=1,SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM" \
+            --update-env-vars="SAVI_DB_MAX_CONNECTIONS=1,SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM,SAVI_HEARD_RECEIPT_GC=0" \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is stable).
