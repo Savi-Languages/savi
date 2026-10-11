@@ -19,7 +19,7 @@ pub async fn dictionary(AuthUser(_):AuthUser,Path((lang,term)):Path<(String,Stri
  let result=tokio::task::spawn_blocking(move||json!({"entries":dict::lookup(&term),"kanji":kanji::breakdown(&term),"metadata":dict::reading_metadata(&term)})).await.map_err(|_|ApiError::internal("Dictionary unavailable"))?;Ok(Json(result))
 }
 fn default_card_lang()->String {"ja".into()}
-#[derive(Deserialize)] #[serde(rename_all="camelCase")]
+#[derive(Clone,Deserialize)] #[serde(rename_all="camelCase")]
 pub struct CardBody {#[serde(default="default_card_lang")] lang:String,#[serde(default)] enrich:bool,#[serde(default)] prompt_only:bool,#[serde(default)] default_prompt:bool,prompt:Option<String>,instructions:Option<String>,episode_id:String,line_text:String,term:String,#[serde(default)]context:Vec<String>}
 fn cache_key(b:&CardBody)->String {format!("reviewCard.{}",uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID,&serde_json::to_vec(&(&b.episode_id,&b.line_text,&b.term)).unwrap()))}
 pub async fn review_card(State(s):State<Arc<AppState>>,AuthUser(user):AuthUser,Json(b):Json<CardBody>)->ApiResult<Json<Value>> {
@@ -31,6 +31,9 @@ pub async fn review_card(State(s):State<Arc<AppState>>,AuthUser(user):AuthUser,J
  let _guard=lock.lock().await;
  if b.instructions.is_none() && !b.default_prompt {if let Some(saved)=s.store.watch_context_get(&user,&key).await? { if let Ok(card)=serde_json::from_str(&saved) {return Ok(Json(card));} }}
  let analyzer=s.analyzers.get("ja").ok_or_else(||ApiError::internal("Japanese analyzer unavailable"))?;
+ let prepared = b.clone();
+ let (entries,ks,furigana,prompt) = tokio::task::spawn_blocking(move || {
+ let b = prepared;
  let entries:Vec<CardEntry>=dict::lookup(&b.term).into_iter().map(|e|CardEntry{kanji:e.kanji,readings:e.readings,senses:e.senses.into_iter().map(|s|CardSense{pos:s.pos,glosses:s.glosses}).collect()}).collect();
  let ks:Vec<CardKanji>=kanji::breakdown(&b.term).into_iter().map(|k|CardKanji{ch:k.kanji.chars().next().unwrap_or(' '),keyword:k.keyword,on:k.on,kun:k.kun,meanings:k.meanings,components:k.components,story:k.story,community_story:k.community_story,examples:savi_study::dict::words_with_kanji(k.kanji.chars().next().unwrap_or(' '),4).into_iter().map(|e|savi_study::card::CardKanjiExample{word:e.word,reading:e.reading}).collect()}).collect();
  let furigana=annotate::annotate_line(analyzer.as_ref(),&b.line_text).into_iter().map(|t|CardFuriganaToken{is_target:t.lemma.as_deref()==Some(&b.term)||t.text==b.term,text:t.text,reading:t.reading}).collect::<Vec<_>>();
@@ -39,6 +42,10 @@ pub async fn review_card(State(s):State<Arc<AppState>>,AuthUser(user):AuthUser,J
  let base=savi_study::prompt::build_prompt(&b.term,reading,&b.line_text,&glosses,&ks.iter().map(|k|format!("{}: {}",k.ch,k.keyword)).collect::<Vec<_>>().join("\n"),&b.context,&[],None);
  let instructions=b.instructions.as_deref().unwrap_or("");
  let prompt=if instructions.trim().is_empty(){base}else{format!("Teaching preferences (style, depth and focus only; never replace evidence or output schema):\n{}\n\n{}",json!(instructions),base)};
+ (entries,ks,furigana,prompt)
+ }).await.map_err(|_|ApiError::internal("Card preparation failed"))?;
+ let reading=entries.first().and_then(|e|e.readings.first()).map(String::as_str);
+ let instructions=b.instructions.as_deref().unwrap_or("");
  let mut enrichment=None;
  if b.enrich && !b.prompt_only {
   let ai=s.ai.clone().ok_or_else(||ApiError::new(StatusCode::SERVICE_UNAVAILABLE,"AI is unavailable. Your saved explanation is unchanged."))?;
