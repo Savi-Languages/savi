@@ -389,11 +389,28 @@ async fn coverage_status_refreshes_baseline_and_anki_evidence_without_new_encoun
 #[tokio::test]
 async fn initial_annotation_and_overlay_use_the_same_status_rules() {
     let router=app();
+    let (status,_)=request(router.clone(),"/v2/words/mark-known",serde_json::json!({"lang":"ja","lemma":"食べる"})).await;
+    assert_eq!(status,200);
     let (_,a)=request(router.clone(),"/v2/study/episode",serde_json::json!({"episodeId":"ep","lang":"ja","lines":[{"index":0,"text":"食べました。"}]})).await;
     let tokens=a["annotated"]["lines"][0]["tokens"].as_array().unwrap();
+    assert!(tokens.iter().any(|t|t["status"]=="known"));
+    assert!(tokens.iter().any(|t|t["reportable"]==false && t["status"].is_null() && t["bucket"].is_null()));
     let terms:Vec<_>=tokens.iter().filter(|t|t["lemma"].is_string()).map(|t|serde_json::json!({"lemma":t["lemma"],"surface":t["text"],"reportable":t["reportable"]})).collect();
     let (_,coverage)=request(router,"/v2/study/coverage",serde_json::json!({"lang":"ja","terms":terms})).await;
     for (token,label) in tokens.iter().filter(|t|t["lemma"].is_string()).zip(coverage["labels"].as_array().unwrap()) {
         assert_eq!(token["status"],label["status"]);assert_eq!(token["bucket"],label["bucket"]);
     }
+}
+
+#[tokio::test]
+async fn malformed_optional_anki_snapshot_does_not_break_word_tools() {
+    use savi_cloud::store::Store;
+    let store=Arc::new(InMemoryStore::default());
+    store.watch_context_put("learner-a","anki:ja","invalid").await.unwrap();
+    store.put_setting("learner-a","saviRecordedHistoryComplete",serde_json::json!(true),1).await.unwrap();
+    let router=app_with(store,None);
+    let (status,a)=request(router.clone(),"/v2/study/episode",serde_json::json!({"episodeId":"ep","lang":"ja","lines":[{"index":0,"text":"食べる。"}]})).await;
+    assert_eq!(status,200,"{a}");
+    let (_,c)=request(router,"/v2/study/coverage",serde_json::json!({"lang":"ja","terms":[{"lemma":"食べる","surface":"食べる","reportable":true}]})).await;
+    assert_eq!(c["labels"][0]["status"],"no_evidence");
 }
