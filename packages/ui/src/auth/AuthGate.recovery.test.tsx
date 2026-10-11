@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  session: { access_token: "first", user: { id: "alice" } } as { access_token: string; user: { id: string } } | null,
+  settings: vi.fn(), audio: vi.fn(), setToken: vi.fn(), signOut: vi.fn(),
+  lang: vi.fn(), condensed: vi.fn(), resetAudio: vi.fn(), resetLang: vi.fn(), resetCondensed: vi.fn(),
+}));
+vi.mock("./useSession", () => ({ useSession: () => ({ session: mocks.session, ready: true, error: null, retry: vi.fn() }) }));
+vi.mock("../lib/instances", () => ({ api: { getSettings: mocks.settings, setToken: mocks.setToken } }));
+vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: mocks.audio, resetAudioSync: mocks.resetAudio }));
+vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: mocks.condensed, resetCondensedPlayback: mocks.resetCondensed }));
+vi.mock("../lib/appLang", () => ({ loadAppLang: mocks.lang, resetAppLang: mocks.resetLang }));
+vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
+vi.mock("./LoginForm", () => ({ default: () => <p>Sign in</p> }));
+
+import AuthGate from "./AuthGate";
+import { resetCaptureConsent } from "../lib/captureConsent";
+const accepted = { settings: { captureConsent: { value: { acceptedAtMs: 1, version: 1 } } } };
+const props = { client: { auth: { signOut: mocks.signOut } } as never, signedIn: () => <p>Library and upload loop</p> };
+async function mount() {
+  const view = render(<AuthGate {...props} />);
+  await act(async () => {});
+  return view;
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetAllMocks();
+  mocks.session = { access_token: "first", user: { id: "alice" } };
+  mocks.settings.mockRejectedValue(new Error("offline"));
+  mocks.audio.mockResolvedValue("loaded");
+  mocks.lang.mockResolvedValue("loaded");
+  mocks.condensed.mockResolvedValue("loaded");
+  resetCaptureConsent();
+});
+afterEach(() => { cleanup(); resetCaptureConsent(); vi.useRealTimers(); });
+
+it("recovers a failed boot automatically and reloads sync preferences", async () => {
+  await mount();
+  expect(screen.getByRole("alert").textContent).toContain("settings");
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  mocks.settings.mockResolvedValue(accepted);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  expect(mocks.audio).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+});
+
+it("blocks background I/O and retries when audio-sync settings alone fail", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks.audio.mockResolvedValueOnce("failed").mockResolvedValue("loaded");
+  await mount();
+  expect(screen.getByRole("alert").textContent).toContain("settings");
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(mocks.audio).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("backs off repeated failures rather than hammering settings", async () => {
+  await mount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(mocks.settings).toHaveBeenCalledTimes(3);
+});
+
+it("retries immediately on reconnect and coalesces wake events", async () => {
+  await mount();
+  let resolve!: (value: typeof accepted) => void;
+  mocks.settings.mockImplementation(() => new Promise(r => { resolve = r; }));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: /retrying/i }).hasAttribute("disabled")).toBe(true);
+  await act(async () => { resolve(accepted); });
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("offers a distinct manual retry without requiring sign-out", async () => {
+  await mount();
+  mocks.settings.mockResolvedValue(accepted);
+  fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
+it("a refreshed token recovers an error without waiting for the timer", async () => {
+  const view = await mount();
+  mocks.settings.mockResolvedValue(accepted);
+  await act(async () => {
+    mocks.session = { access_token: "fresh", user: { id: "alice" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(mocks.setToken).toHaveBeenLastCalledWith("fresh");
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("never bypasses missing consent after recovery", async () => {
+  await mount();
+  mocks.settings.mockResolvedValue({ settings: {} });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(screen.getByText("Consent required")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+});
+
+it("cancels retries and ignores in-flight results on sign-out", async () => {
+  const view = await mount();
+  mocks.resetAudio.mockClear();
+  mocks.resetLang.mockClear();
+  mocks.resetCondensed.mockClear();
+  let resolve!: (value: typeof accepted) => void;
+  mocks.settings.mockImplementation(() => new Promise(r => { resolve = r; }));
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await act(async () => {
+    mocks.session = null;
+    view.rerender(<AuthGate {...props} />);
+  });
+  await act(async () => { resolve(accepted); await vi.advanceTimersByTimeAsync(120_000); });
+  expect(screen.getByText("Sign in")).toBeTruthy();
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  expect(mocks.resetAudio).toHaveBeenCalledTimes(1);
+  expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+  expect(mocks.resetCondensed).toHaveBeenCalledTimes(1);
+});
+
+it("cleans up timers and listeners on unmount", async () => {
+  const view = await mount();
+  view.unmount();
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(120_000);
+  });
+  expect(mocks.settings).toHaveBeenCalledTimes(1);
+});
+
+it("does not retry offline, then resumes on a real reconnect", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    await mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(mocks.settings).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    mocks.settings.mockResolvedValue(accepted);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  } finally { online.mockRestore(); }
+});
+
+it("cannot apply the previous account's in-flight recovery to a new account", async () => {
+  const view = await mount();
+  let resolve!: (value: typeof accepted) => void;
+  mocks.settings.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  mocks.settings.mockResolvedValue({ settings: {} });
+  await act(async () => {
+    mocks.session = { access_token: "bob", user: { id: "bob" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  await act(async () => { resolve(accepted); });
+  expect(screen.getByText("Consent required")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+});
+
+it("keeps the mounted player on a failed same-account refresh and recovers in background", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  const view = await mount();
+  const player = screen.getByText("Library and upload loop");
+  mocks.audio.mockResolvedValueOnce("failed").mockResolvedValue("loaded");
+  await act(async () => {
+    mocks.session = { access_token: "refresh", user: { id: "alice" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(screen.getByText("Library and upload loop")).toBe(player);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(mocks.audio).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("Library and upload loop")).toBe(player);
+});
+
+it("preserves the cached language at first boot but clears it on account transition", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  const view = await mount();
+  expect(mocks.resetLang).not.toHaveBeenCalled();
+  await act(async () => {
+    mocks.session = { access_token: "bob", user: { id: "bob" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+});
+
+it.each(["lang", "condensed", "audio"] as const)("retries a failed or superseded %s boot load", async (kind) => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks[kind].mockResolvedValueOnce(kind === "audio" ? "stale" : "failed").mockResolvedValue("loaded");
+  await mount();
+  expect(screen.getByRole("alert").textContent).toContain("settings");
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("shows a failed sign-out instead of silently ignoring it", async () => {
+  await mount();
+  mocks.signOut.mockResolvedValue({ error: new Error("offline") });
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(screen.getByText(/Sign out could not finish/)).toBeTruthy();
+});

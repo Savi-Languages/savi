@@ -1,0 +1,56 @@
+import {afterEach,expect,it,vi} from "vitest";
+import {ApiClient} from "./api";
+function setup(handler:()=>Promise<Response> = async()=>response(200)) {
+ const data=new Map<string,string>(); const fetch=vi.fn(handler);
+ const api=new ApiClient({defaultOrigin:"https://test.invalid",storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v)},removeItem:k=>{data.delete(k)}},fetchFn:fetch});
+ api.setToken("first");return {api,fetch};
+}
+function response(status:number,value:unknown={settings:{answer:{value:1}}},headers={}){return new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json",...headers}});}
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
+it("shares concurrent reads and briefly reuses successful settings",async()=>{
+ const {api,fetch}=setup();await Promise.all(Array.from({length:100},()=>api.getSettings()));await api.getSettings();expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("bounds sequential failures, honors Retry-After, then recovers",async()=>{
+ vi.useFakeTimers();const {api,fetch}=setup(async()=>response(503,{}, {"Retry-After":"20"}));
+ for(let n=0;n<100;n++)await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(1);
+ vi.advanceTimersByTime(19000);await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(1);
+ fetch.mockResolvedValue(response(200));vi.advanceTimersByTime(1001);await api.getSettings();expect(fetch).toHaveBeenCalledTimes(2);
+});
+it("expires successful settings and does not leak them between accounts/backends",async()=>{
+ vi.useFakeTimers();const {api,fetch}=setup();await api.getSettings();vi.advanceTimersByTime(5001);await api.getSettings();expect(fetch).toHaveBeenCalledTimes(2);
+ api.setToken("second");fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));expect((await api.getSettings()).settings.answer.value).toBe(2);
+ api.setBaseUrl("https://other.invalid");fetch.mockResolvedValue(response(200,{settings:{answer:{value:3}}}));expect((await api.getSettings()).settings.answer.value).toBe(3);expect(fetch).toHaveBeenCalledTimes(4);
+ api.setBaseUrl("https://other.invalid/");await api.getSettings();expect(fetch).toHaveBeenCalledTimes(4);
+});
+it("rejects an old account response even without another settings read",async()=>{
+ let finish!:(r:Response)=>void;const {api}=setup(()=>new Promise(r=>{finish=r}));const pending=api.getSettings();api.setToken("second");finish(response(200));await expect(pending).rejects.toThrow(/changed|superseded/i);
+});
+it("a write fences a stale GET and invalidates the completed cache",async()=>{
+ let finish!:(r:Response)=>void;const {api,fetch}=setup(()=>new Promise(r=>{finish=r}));const pending=api.getSettings();
+ fetch.mockResolvedValue(response(200,{value:2,version:2,updatedAtMs:2}));await api.putSetting("answer",2,2);fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));finish(response(200));expect((await pending).settings.answer.value).toBe(2);
+ expect((await api.getSettings()).settings.answer.value).toBe(2);
+});
+it("bounds unauthorized retries and lets fresh credentials recover immediately",async()=>{
+ vi.useFakeTimers();const {api,fetch}=setup(async()=>response(401));await api.getSettings().catch(()=>{});vi.advanceTimersByTime(29000);await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(1);
+ vi.advanceTimersByTime(1001);await api.getSettings().catch(()=>{});expect(fetch).toHaveBeenCalledTimes(2);
+ api.setToken("refreshed");fetch.mockResolvedValue(response(200));await api.getSettings();expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("copies JSON settings without requiring structuredClone in older WebViews",async()=>{
+ vi.stubGlobal("structuredClone",undefined);const {api}=setup();const first=await api.getSettings();first.settings.answer.value=99;expect((await api.getSettings()).settings.answer.value).toBe(1);
+});
+
+it("settings reads wait for a pending write to commit",async()=>{
+ const {api,fetch}=setup();let finish!:(r:Response)=>void;
+ fetch.mockImplementationOnce(()=>new Promise(r=>finish=r));const saving=api.putSetting("answer",2,2);
+ fetch.mockResolvedValue(response(200));let delivered=false;const reading=api.getSettings().then(r=>{delivered=true;return r});
+ await Promise.resolve();await Promise.resolve();expect(fetch).toHaveBeenCalledTimes(1);expect(delivered).toBe(false);
+ fetch.mockResolvedValue(response(200,{settings:{answer:{value:2}}}));finish(response(200,{value:2,version:2,updatedAtMs:2}));
+ await saving;expect((await reading).settings.answer.value).toBe(2);
+});
+it("a same-account JWT rotation does not turn a successful settings write into failure",async()=>{
+ const jwt=(n:number)=>'header.'+btoa(JSON.stringify({sub:'same-user',iat:n}))+'.signature';
+ const {api,fetch}=setup();api.setToken(jwt(1));let finish!:(r:Response)=>void;
+ fetch.mockImplementationOnce(()=>new Promise(r=>finish=r));const saving=api.putSetting('answer',2,2);api.setToken(jwt(2));
+ finish(response(200,{value:2,version:2,updatedAtMs:2}));await expect(saving).resolves.toMatchObject({value:2});
+});

@@ -51,17 +51,38 @@ export interface SaviAppProperties {
 export interface DriveFile {
   id: string;
   name: string;
+  /** Larger Drive metadata field used for lossless Savi identity. */
+  description?: string;
   size?: number;
   md5Checksum?: string;
   appProperties?: Partial<SaviAppProperties>;
   createdTime?: string;
   modifiedTime?: string;
+  /** Direct Drive parent ids. Included so fitted legacy episode ids can be
+   * repaired from the folder/file layout that originally created them. */
+  parents?: string[];
+  /** Resolved direct-parent display name for legacy identity recovery. */
+  parentName?: string;
 }
+
+/** 403 reasons that genuinely mean "slow down and retry". Everything else a
+ *  403 can carry (propertyLengthLimitExceeded, insufficient scopes, …) is a
+ *  PERMANENT rejection — backing off on those loops the same failure forever
+ *  in silence, which is how Drive sync spent Aug 8 → 27 uploading nothing. */
+const RATE_LIMIT_REASONS = new Set([
+  "userRateLimitExceeded",
+  "rateLimitExceeded",
+  "dailyLimitExceeded",
+  "sharingRateLimitExceeded",
+]);
 
 export class DriveError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Google's machine reason (`error.errors[0].reason`), when the response
+     *  body was readable; null when only the status is known. */
+    public readonly reason: string | null = null,
   ) {
     super(message);
     this.name = "DriveError";
@@ -70,9 +91,37 @@ export class DriveError extends Error {
   get unauthorized(): boolean {
     return this.status === 401;
   }
-  /** Google rate limit — back off (403 userRateLimitExceeded / 429). */
+  /** Google rate limit — back off. 429 always; a 403 only when Google's
+   *  reason SAYS throttling. A 403 with an unreadable body stays classified
+   *  as throttling (the conservative old behavior) — but a 403 with a known
+   *  non-throttling reason must fail fast and visibly instead. */
   get rateLimited(): boolean {
-    return this.status === 429 || this.status === 403;
+    if (this.status === 429) return true;
+    if (this.status !== 403) return false;
+    return this.reason === null || RATE_LIMIT_REASONS.has(this.reason);
+  }
+
+  /** Build an error that carries Google's `reason` string — a bare status is
+   *  ambiguous in the worst way (403 covers both "slow down" and "never"),
+   *  and the loop treats those very differently. Body read is best-effort. */
+  static async fromResponse(res: Response, label: string): Promise<DriveError> {
+    let reason: string | null = null;
+    try {
+      const body = (await res.json()) as {
+        error?: { message?: string; errors?: Array<{ reason?: string }> };
+      };
+      const code = body.error?.errors?.find((e) => e.reason)?.reason;
+      // Keep a bounded machine code, never Google's free-text message, which
+      // may contain private recording titles or filenames.
+      reason = typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code) ? code : null;
+    } catch {
+      // Non-JSON body (HTML error page) — the status alone will have to do.
+    }
+    return new DriveError(
+      res.status,
+      `${label} ${res.status}${reason ? ` (${reason})` : ""}`,
+      reason,
+    );
   }
 }
 
@@ -143,7 +192,7 @@ export class DriveClient {
 
   private async json<T>(url: string, init: RequestInit): Promise<T> {
     const res = await this.driveFetch(url, init);
-    if (!res.ok) throw new DriveError(res.status, `Drive ${init.method ?? "GET"} ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
     return (await res.json()) as T;
   }
 
@@ -186,7 +235,7 @@ export class DriveClient {
   async listSaviFiles(): Promise<DriveFile[]> {
     const q =
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`;
-    const fields = "nextPageToken,files(id,name,size,md5Checksum,appProperties,createdTime,modifiedTime)";
+    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -201,7 +250,30 @@ export class DriveClient {
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
-    return files;
+    const legacyParentIds = new Set(
+      files
+        .filter(
+          (file) =>
+            !file.description &&
+            file.appProperties?.saviEpisodeId?.includes("~") &&
+            file.appProperties.saviEpisodeId.includes("/"),
+        )
+        .flatMap((file) => file.parents?.slice(0, 1) ?? []),
+    );
+    const parentNames = new Map<string, string>();
+    await Promise.all(
+      [...legacyParentIds].map(async (id) => {
+        const folder = await this.json<{ name?: string }>(
+          `${DRIVE_API}/files/${encodeURIComponent(id)}?fields=name`,
+          { method: "GET" },
+        );
+        if (folder.name) parentNames.set(id, folder.name);
+      }),
+    );
+    return files.map((file) => ({
+      ...file,
+      parentName: file.parents?.[0] ? parentNames.get(file.parents[0]) : undefined,
+    }));
   }
 
   // ── Upload (resumable) ─────────────────────────────────────────────────────
@@ -211,7 +283,7 @@ export class DriveClient {
   async resumableCreate(
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties },
+    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -226,7 +298,7 @@ export class DriveClient {
     fileId: string,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { appProperties: SaviAppProperties },
+    metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -242,7 +314,7 @@ export class DriveClient {
       headers: { "content-type": "application/json; charset=UTF-8" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive resumable init ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive resumable init");
     const location = res.headers.get("location");
     if (!location) throw new DriveError(res.status, "Drive resumable init returned no session URL");
     return location;
@@ -259,7 +331,7 @@ export class DriveClient {
       headers: { "content-type": mimeType },
       body: body as BodyInit,
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive upload ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive upload");
     const meta = (await res.json()) as DriveFile;
     return { ...meta, size: meta.size !== undefined ? Number(meta.size) : undefined };
   }
@@ -278,13 +350,16 @@ export class DriveClient {
   /** PATCH a file's metadata in place (no content upload) — used to backfill
    *  appProperties (e.g. show identity) onto files uploaded before those
    *  properties existed, and to refresh them after a show rename. */
-  async updateMetadata(fileId: string, metadata: { appProperties?: SaviAppProperties }): Promise<void> {
+  async updateMetadata(
+    fileId: string,
+    metadata: { appProperties?: SaviAppProperties; description?: string },
+  ): Promise<void> {
     const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
@@ -293,7 +368,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ trashed: true }),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive trash");
   }
 
   /** Is the vault folder still present (not trashed)? A trashed vault hides the
@@ -304,7 +379,7 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive folder check");
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

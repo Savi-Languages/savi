@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DriveClient,
+  DriveError,
   escapeQueryValue,
   vaultSegments,
   type MintedToken,
@@ -146,6 +147,7 @@ describe("listSaviFiles", () => {
     expect(decodeURIComponent(calls[0].url).replace(/\+/g, " ")).toContain(
       "key='saviV' and value='1'",
     );
+    expect(decodeURIComponent(calls[0].url)).toContain("description");
   });
 });
 
@@ -216,5 +218,63 @@ describe("folderExists", () => {
       fetchFn: scriptedFetch([() => jsonRes({ trashed: false })]).fetchFn,
     });
     expect(await live.folderExists("f")).toBe(true);
+  });
+});
+
+describe("DriveError classification", () => {
+  it("keeps diagnostic codes but never exposes private Google messages", async () => {
+    for (const reason of ["userRateLimitExceeded", "storageQuotaExceeded", "insufficientFilePermissions"]) {
+      const error = await DriveError.fromResponse(jsonRes({ error: {
+        message: "Private recording filename must not leak", errors: [{ reason }],
+      } }, 403), "Drive upload");
+      expect(error.reason).toBe(reason);
+      expect(error.message).toContain(reason);
+      expect(error.message).not.toContain("Private recording");
+    }
+  });
+
+  it("rejects private text disguised as a diagnostic reason", async () => {
+    const error = await DriveError.fromResponse(jsonRes({ error: {
+      message: "private filename", errors: [{ reason: "private filename.mp4" }],
+    } }, 403), "Drive upload");
+    expect(error.reason).toBeNull();
+    expect(error.message).toBe("Drive upload 403");
+    expect(error.rateLimited).toBe(true);
+  });
+
+  const googleBody = (reason: string): Response =>
+    ({
+      status: 403,
+      ok: false,
+      json: async () => ({
+        error: { message: `msg for ${reason}`, errors: [{ reason }] },
+      }),
+    }) as unknown as Response;
+
+  it("a 403 with a throttling reason backs off", async () => {
+    const { DriveError } = await import("./drive");
+    const e = await DriveError.fromResponse(googleBody("userRateLimitExceeded"), "Drive upload");
+    expect(e.rateLimited).toBe(true);
+  });
+
+  it("a 403 with a PERMANENT reason does not back off — retrying it forever is how sync uploaded nothing for three weeks", async () => {
+    const { DriveError } = await import("./drive");
+    const e = await DriveError.fromResponse(googleBody("propertyLengthLimitExceeded"), "Drive upload");
+    expect(e.rateLimited).toBe(false);
+    // The reason travels in the message, so the terminal names the bug.
+    expect(e.message).toContain("propertyLengthLimitExceeded");
+  });
+
+  it("a 403 with an unreadable body stays conservative (backs off)", async () => {
+    const { DriveError } = await import("./drive");
+    const res = { status: 403, ok: false, json: async () => { throw new Error("html"); } } as unknown as Response;
+    const e = await DriveError.fromResponse(res, "Drive upload");
+    expect(e.rateLimited).toBe(true);
+  });
+
+  it("429 is always a rate limit; 500 never is", async () => {
+    const { DriveError } = await import("./drive");
+    expect(new DriveError(429, "x").rateLimited).toBe(true);
+    expect(new DriveError(500, "x").rateLimited).toBe(false);
   });
 });
