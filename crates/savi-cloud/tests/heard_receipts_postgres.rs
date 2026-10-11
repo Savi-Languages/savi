@@ -42,7 +42,7 @@ async fn post(
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/v2/events/heard")
+                .uri("/v2/events/heard-once")
                 .header("authorization", format!("Bearer dev:{user}"))
                 .header("content-type", "application/json")
                 .body(Body::from(payload.to_string()))

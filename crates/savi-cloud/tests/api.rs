@@ -504,6 +504,7 @@ async fn info_reports_version_and_build_stamp_without_auth() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["service"], "savi-cloud");
     assert_eq!(json["capabilities"]["heardReceiptsV1"], true);
+    assert_eq!(json["capabilities"]["heardOnceV1"], true);
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     // Build stamps always present (fall back to "unknown", never empty).
     assert!(!json["gitSha"].as_str().unwrap().is_empty());
@@ -3164,6 +3165,17 @@ async fn strict_heard_route_never_falls_back_to_legacy_ingestion() {
     let body=serde_json::json!({"eventId":"strict-listen","lang":"es","text":"gato","occurredAtMs":savi_core::event::now_ms()});
     let first=send(&app,post("/v2/events/heard-once",body.clone())).await;
     assert_eq!(first.0,StatusCode::OK);assert_eq!(first.1["eventId"],"strict-listen");
-    assert_eq!(send(&app,post("/v2/events/heard-once",body)).await,first);
+    assert_eq!(send(&app,post("/v2/events/heard-once",body.clone())).await,first);
+    for id in [serde_json::Value::Null,serde_json::json!("")] {
+        let mut invalid=body.clone();invalid["eventId"]=id;
+        assert_eq!(send(&app,post("/v2/events/heard-once",invalid)).await.0,StatusCode::BAD_REQUEST);
+    }
+    let mut changed=body.clone();changed["text"]=serde_json::json!("perro");
+    assert_eq!(send(&app,post("/v2/events/heard-once",changed)).await.0,StatusCode::CONFLICT);
+    let mut missing=body.clone();missing.as_object_mut().unwrap().remove("occurredAtMs");
+    assert_eq!(send(&app,post("/v2/events/heard-once",missing)).await.0,StatusCode::BAD_REQUEST);
+    let mut expired=body;expired["eventId"]=serde_json::json!("expired-strict");expired["occurredAtMs"]=serde_json::json!(savi_core::event::now_ms()-31*86400000i64);
+    let expired=send(&app,post("/v2/events/heard-once",expired)).await;
+    assert_eq!(expired.0,StatusCode::OK);assert_eq!(expired.1["expired"],true);
     assert_eq!(state.store.streams("leon","es").await.unwrap().0.len(),1);
 }

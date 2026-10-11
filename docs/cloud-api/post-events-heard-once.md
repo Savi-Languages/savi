@@ -13,3 +13,10 @@ version that admitted it. The original 30-day expiry still applies.
 
 Deploy through a user-merged PR and repository workflow. No migration or preview
 against the shared production database is authorized by local verification.
+
+Delete a queued upload only after a 200 JSON reply whose `eventId` matches the
+sent ID, including terminal `expired: true` replies. Missing/mismatched echoes,
+non-JSON success pages and errors retain the item. Unsupported routes must back
+off while unrelated upload kinds continue. Legacy-route ID clients remain
+best-effort across rollback; disable both their producers and queued upload
+processing before rolling below receipt-aware handling.
