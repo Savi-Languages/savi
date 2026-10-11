@@ -111,7 +111,7 @@ export function resetAppLang(): void {
 export async function loadAppLang(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("appLang");
     if (request !== generation) return "stale";
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {

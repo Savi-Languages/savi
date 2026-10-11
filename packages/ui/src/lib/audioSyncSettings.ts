@@ -67,7 +67,7 @@ function normalize(value: unknown): AudioSyncSettings {
 export async function loadAudioSync(api: ApiClient): Promise<AudioSyncLoadResult> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("audioSyncSettings");
     if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_AUDIO_SYNC };

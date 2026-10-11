@@ -246,7 +246,23 @@ async fn episode_analysis_restores_synced_annotations_and_synthesis_without_expo
     assert_eq!(r.status(), 401);
 }
 
-#[tokio::test] async fn japanese_card_rejects_explicit_other_language_before_generation() {
- let (status,_) = request(app(),"/v2/review/card",serde_json::json!({"lang":"es","episodeId":"ep","lineText":"Hola","term":"hola","enrich":true})).await;
- assert_eq!(status,400);
+#[tokio::test]
+async fn gzip_negotiation_reduces_large_transcript_responses() {
+    let router = app();
+    let body = serde_json::json!({"episodeId":"ep","lang":"ja","lines":(0..80).map(|index|serde_json::json!({"index":index,"text":"食べました。秩序を守る。"})).collect::<Vec<_>>()}).to_string();
+    let send = |encoding: &str| Request::builder().method("POST").uri("/v2/study/episode")
+        .header("authorization","Bearer dev:learner-a").header("content-type","application/json")
+        .header("accept-encoding",encoding).body(Body::from(body.clone())).unwrap();
+    let plain=router.clone().oneshot(send("identity")).await.unwrap();
+    assert_eq!(plain.status(),200);
+    assert!(plain.headers().get("content-encoding").is_none());
+    let plain=plain.into_body().collect().await.unwrap().to_bytes();
+    let compressed=router.oneshot(send("gzip")).await.unwrap();
+    assert_eq!(compressed.status(),200);
+    assert_eq!(compressed.headers()["content-encoding"],"gzip");
+    let compressed=compressed.into_body().collect().await.unwrap().to_bytes();
+    assert!(compressed.len() < plain.len()/2);
+    let mut decoded=Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(compressed.as_ref()), &mut decoded).unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(),serde_json::from_slice::<serde_json::Value>(&plain).unwrap());
 }

@@ -13,3 +13,9 @@ export function accountSubject(token: string | null | undefined): string {
   }
   throw new Error("Sign in to save target words.");
 }
+
+/** Cache namespace only; opaque daemon credentials remain isolated too. */
+export function accountScope(token: string | null | undefined): string {
+  try { return 'user:' + accountSubject(token); }
+  catch { return 'credential:' + (token ?? ''); }
+}
