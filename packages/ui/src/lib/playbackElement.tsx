@@ -111,7 +111,7 @@ const NativeElement = forwardRef<
     // recording: refreshing a previous episode before the source-change
     // effect runs would leak its position and playing state into the new one.
     const nativeAudio = audio as HTMLAudioElement & { refresh?: () => Promise<void> };
-    if (!requestedSrc || audio.src !== requestedSrc) return;
+    if (!requestedSrc || audio.src !== requestedSrc || audio.error) return;
     // Metadata may have arrived before this keyed view mounted. Tell it to
     // adopt the clock without replaying an autoplay/restore seek from zero.
     if (audio.readyState > 0) callbacks.current.onNativeAdopt?.(audio);
@@ -126,8 +126,9 @@ const NativeElement = forwardRef<
   }, [audio, requestedSrc]);
   useEffect(() => {
     // A retained native player already owns this recording after the learner
-    // leaves the transcript. Reload only when opening a different recording.
-    if (requestedSrc && audio.src !== requestedSrc) {
+    // leaves the transcript. Retry may resolve the same cached file URI;
+    // a failed engine must be reloaded even when that URI is unchanged.
+    if (requestedSrc && (audio.src !== requestedSrc || audio.error)) {
       audio.src = requestedSrc;
       audio.load();
     }
