@@ -414,3 +414,8 @@ async fn malformed_optional_anki_snapshot_does_not_break_word_tools() {
     let (_,c)=request(router,"/v2/study/coverage",serde_json::json!({"lang":"ja","terms":[{"lemma":"食べる","surface":"食べる","reportable":true}]})).await;
     assert_eq!(c["labels"][0]["status"],"no_evidence");
 }
+
+#[tokio::test] async fn japanese_card_rejects_explicit_other_language_before_generation() {
+ let (status,_) = request(app(),"/v2/review/card",serde_json::json!({"lang":"es","episodeId":"ep","lineText":"Hola","term":"hola","enrich":true})).await;
+ assert_eq!(status,400);
+}
