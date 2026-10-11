@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { skipTarget, SKIP_JOIN_GAP_MS } from "./condensedPlayback";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "./api";
+import {
+  getCondensedPlayback,
+  loadCondensedPlayback,
+  resetCondensedPlayback,
+  setCondensedPlayback,
+  skipTarget,
+  SKIP_JOIN_GAP_MS,
+} from "./condensedPlayback";
+
+const writer = { putSetting: vi.fn().mockResolvedValue({}) } as unknown as ApiClient;
+afterEach(() => resetCondensedPlayback());
 
 // Sidecar line windows (already padded by the daemon's PAD_MS).
 const line = (startMs: number, endMs: number) => ({ startMs, endMs });
@@ -51,5 +62,35 @@ describe("skipTarget", () => {
     expect(skipTarget([], 1_000)).toBeNull();
     const unsorted = [line(20_000, 23_000), line(2_000, 5_000)];
     expect(skipTarget(unsorted, 9_000)).toBe(20_000);
+  });
+});
+
+describe("loadCondensedPlayback", () => {
+  it("ignores an older account response that resolves after the next load", async () => {
+    let finish!: (value: { settings: Record<string, unknown> }) => void;
+    const first = { getSettings: vi.fn(() => new Promise((resolve) => { finish = resolve; })) } as unknown as ApiClient;
+    const second = { getSettings: vi.fn().mockResolvedValue({ settings: { condensedPlayback: { value: { enabled: false } } } }) } as unknown as ApiClient;
+    const stale = loadCondensedPlayback(first);
+    await loadCondensedPlayback(second);
+    finish({ settings: { condensedPlayback: { value: { enabled: true } } } });
+    await stale;
+    expect(getCondensedPlayback().enabled).toBe(false);
+  });
+
+  it("uses the safe default when the next account has no setting", async () => {
+    setCondensedPlayback(writer, true);
+    const empty = { getSettings: vi.fn().mockResolvedValue({ settings: {} }) } as unknown as ApiClient;
+    await loadCondensedPlayback(empty);
+    expect(getCondensedPlayback().enabled).toBe(false);
+  });
+
+  it("a sign-out reset invalidates an in-flight account load", async () => {
+    let finish!: (value: { settings: Record<string, unknown> }) => void;
+    const pending = { getSettings: vi.fn(() => new Promise((resolve) => { finish = resolve; })) } as unknown as ApiClient;
+    const load = loadCondensedPlayback(pending);
+    resetCondensedPlayback();
+    finish({ settings: { condensedPlayback: { value: { enabled: true } } } });
+    await load;
+    expect(getCondensedPlayback().enabled).toBe(false);
   });
 });

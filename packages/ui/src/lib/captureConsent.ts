@@ -87,9 +87,11 @@ function parse(value: unknown): CaptureConsent | null {
  * network blip must not re-ask somebody who already agreed, and it must not
  * silently let capture proceed either.
  */
-export async function loadCaptureConsent(api: ApiClient): Promise<void> {
+export async function loadCaptureConsent(api: ApiClient, options: { retry?: boolean } = {}): Promise<void> {
   const request = ++generation;
-  current = { status: "unknown" };
+  // Keep the recovery card mounted during retries instead of flashing a blank
+  // loading screen. This preserves an ERROR, never an accepted consent record.
+  if (!options.retry || current.status !== "error") current = { status: "unknown" };
   emit();
   try {
     const res = await api.getSettings("captureConsent");

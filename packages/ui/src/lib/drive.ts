@@ -106,20 +106,20 @@ export class DriveError extends Error {
    *  and the loop treats those very differently. Body read is best-effort. */
   static async fromResponse(res: Response, label: string): Promise<DriveError> {
     let reason: string | null = null;
-    let detail = "";
     try {
       const body = (await res.json()) as {
         error?: { message?: string; errors?: Array<{ reason?: string }> };
       };
-      reason = body.error?.errors?.find((e) => e.reason)?.reason ?? null;
-      const message = body.error?.message;
-      detail = [reason, message].filter(Boolean).join(": ").slice(0, 200);
+      const code = body.error?.errors?.find((e) => e.reason)?.reason;
+      // Keep a bounded machine code, never Google's free-text message, which
+      // may contain private recording titles or filenames.
+      reason = typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code) ? code : null;
     } catch {
       // Non-JSON body (HTML error page) — the status alone will have to do.
     }
     return new DriveError(
       res.status,
-      `${label} ${res.status}${detail ? ` (${detail})` : ""}`,
+      `${label} ${res.status}${reason ? ` (${reason})` : ""}`,
       reason,
     );
   }
@@ -368,7 +368,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(metadata),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
@@ -377,7 +377,7 @@ export class DriveClient {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ trashed: true }),
     });
-    if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive trash");
   }
 
   /** Is the vault folder still present (not trashed)? A trashed vault hides the
@@ -388,7 +388,7 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive folder check");
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }
