@@ -311,7 +311,7 @@ async fn coverage_updates_reading_status_without_transcript_download() {
     assert!(after.get("annotated").is_none());
     body["previous"] = after["revision"].clone();
     let (_, same) = request(router, "/v2/study/coverage", body).await;
-    assert!(same.get("labels").is_none()); assert!(same.to_string().len() < 100);
+    assert!(same.get("labels").is_none()); assert_eq!(same["termsKey"], before["termsKey"]); assert_eq!(same.as_object().unwrap().len(), 2); assert!(same.to_string().len() < 192);
 }
 
 #[tokio::test]
