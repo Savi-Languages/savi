@@ -34,3 +34,5 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 ## Sync protocol (recap)
 
 `POST /v2/events` ingests a batch idempotently on UUID; `GET /v2/events?since=<seq>` returns events with `seq > since` ordered by `seq`. See [`../cloud-api/`](../cloud-api/) for endpoint docs.
+
+| [`reading_documents`](./reading_documents.md) | cloud Postgres only | active | Account-owned immutable Reading content with versioned mutable progress, bookmarks, archive state, and optional Drive audio reference. |

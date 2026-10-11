@@ -29,6 +29,101 @@ pub struct EpisodeLine {
     index: u32,
     text: String,
 }
+
+/// Read-only analysis of a synced transcript. Never records exposure or calls AI.
+pub async fn episode(
+    State(s): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(b): Json<EpisodeBody>,
+) -> ApiResult<Json<Value>> {
+    let mut indexes = std::collections::HashSet::new();
+    if b.episode_id.is_empty()
+        || b.episode_id.len() > 1000
+        || b.lines.len() > 10000
+        || b.lines.iter().map(|l| l.text.len()).sum::<usize>() > 500_000
+        || b.lines
+            .iter()
+            .any(|l| l.text.len() > 16000 || !indexes.insert(l.index))
+    {
+        return Err(ApiError::bad_request(
+            "Transcript is too large or has duplicate line indexes",
+        ));
+    }
+    let analyzer = s
+        .analyzers
+        .get(&b.lang)
+        .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
+    let projection = crate::routes::projections(&s, &user, &b.lang).await?;
+    let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
+    let result=tokio::task::spawn_blocking(move || {
+        let lines=b.lines.iter().map(|l| {
+            let raw=annotate::annotate_line(analyzer.as_ref(),&l.text);
+            let merged=dict::merge_compounds(&b.lang,raw.clone());
+            let mut parts=raw.into_iter();
+            let tokens=merged.into_iter().map(|t| {
+                let mut consumed=0; let mut components=Vec::new();
+                while consumed<t.text.len() {
+                    let Some(part)=parts.next() else {break};
+                    consumed+=part.text.len(); components.push(part);
+                }
+                if components.len()<=1 {components.clear();}
+                let bucket=t.lemma.as_ref().and_then(|l|prior.get(l));
+                json!({"text":t.text,"reading":t.reading,"lemma":t.lemma,"bucket":bucket,"parts":components})
+            }).collect::<Vec<_>>();
+            // Match desktop flagging exactly: analyzer lemmas, not dictionary
+            // compounds which can have a different vocabulary identity.
+            let flag_lemmas=analyzer.reportable_lemmas(&l.text).into_iter()
+                .filter(|t|prior.get(&t.lemma)!=Some(&savi_core::vocab::Bucket::Known))
+                .map(|t|t.lemma).collect::<Vec<_>>();
+            json!({"index":l.index,"tokens":tokens,"flagLemmas":flag_lemmas})
+        }).collect::<Vec<_>>();
+        let input=b.lines.into_iter().map(|l|(l.index,l.text)).collect::<Vec<_>>();
+        let synthesis=savi_study::synthesis::synthesize_from_buckets(&prior,analyzer.as_ref(),&b.episode_id,&input);
+        json!({"annotated":{"lang":b.lang,"lines":lines},"synthesis":synthesis})
+    }).await.map_err(|_|ApiError::internal("Episode analysis failed"))?;
+    Ok(Json(result))
+}
+#[derive(Deserialize)]
+pub struct Tokenize {
+    lang: String,
+    text: String,
+}
+pub async fn tokenize(
+    State(s): State<Arc<AppState>>,
+    AuthUser(_): AuthUser,
+    Json(b): Json<Tokenize>,
+) -> ApiResult<Json<Value>> {
+    if b.text.len() > 16000 {
+        return Err(ApiError::bad_request("Text is too long"));
+    }
+    let analyzer = s
+        .analyzers
+        .get(&b.lang)
+        .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
+    let result = tokio::task::spawn_blocking(move || {
+        let raw = annotate::annotate_line(analyzer.as_ref(), &b.text);
+        json!({"lang":b.lang,"tokens":dict::merge_compounds(&b.lang,raw.clone()),"rawTokens":raw})
+    })
+    .await
+    .map_err(|_| ApiError::internal("Tokenization failed"))?;
+    Ok(Json(result))
+}
+pub async fn dictionary(
+    AuthUser(_): AuthUser,
+    Path((lang, term)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    if lang != "ja" || term.len() > 500 {
+        return Err(ApiError::bad_request(
+            "Japanese dictionary lookup requires a short term",
+        ));
+    }
+    let result = tokio::task::spawn_blocking(
+        move || json!({"entries":dict::lookup(&term),"kanji":kanji::breakdown(&term),"metadata":dict::reading_metadata(&term)}),
+    )
+    .await
+    .map_err(|_| ApiError::internal("Dictionary unavailable"))?;
+    Ok(Json(result))
+}
 fn default_card_lang()->String {"ja".into()}
 #[derive(Clone,Deserialize)] #[serde(rename_all="camelCase")]
 pub struct CardBody {#[serde(default="default_card_lang")] lang:String,#[serde(default)] enrich:bool,#[serde(default)] prompt_only:bool,#[serde(default)] default_prompt:bool,prompt:Option<String>,instructions:Option<String>,episode_id:String,line_text:String,term:String,#[serde(default)]context:Vec<String>}

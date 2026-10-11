@@ -26,3 +26,22 @@ it("enables only from an explicit cloud setting and adopts the winning write", a
   expect(getTranscriptSync().enabled).toBe(true);
   expect((await updateTranscriptSync(api as never, false)).enabled).toBe(false);
 });
+
+it("does not apply an old account opt-in after reset", async () => {
+  let finish!: (value: unknown) => void;
+  const api = { getSettings: () => new Promise(r => { finish = r; }) };
+  const pending = loadTranscriptSync(api as never);
+  resetTranscriptSync();
+  finish({ settings: { transcriptSync: { value: { enabled: true } } } });
+  await pending;
+  expect(getTranscriptSync().enabled).toBe(false);
+});
+it("does not apply an old account opt-in save after reset", async () => {
+  let finish!: (value: unknown) => void;
+  const api = { putSetting: () => new Promise(r => { finish = r; }) };
+  const pending = updateTranscriptSync(api as never, true);
+  resetTranscriptSync();
+  finish({ value: { enabled: true } });
+  await expect(pending).rejects.toThrow("Account changed");
+  expect(getTranscriptSync().enabled).toBe(false);
+});

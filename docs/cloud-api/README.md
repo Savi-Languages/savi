@@ -97,3 +97,15 @@ Every response carries `Cache-Control: no-store` (stamped by an outermost router
 
 - `../database/` — table docs for `token_encounters` and `learning_actions` (schema: `crates/savi-cloud/migrations/0001_init.sql`)
 - `../immersion-loop-design.md` — bucket semantics (New / WordBox / Known) behind the words report
+
+Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; general handlers live in `crates/savi-cloud/src/routes.rs`, with feature modules such as `reading.rs` owning their route logic.
+
+| `GET` | `/v2/reading` | List the current account's Reading library summaries. | [reading.md](./reading.md) |
+
+| `POST` | `/v2/reading` | Create an immutable account-owned Reading document. | [reading.md](./reading.md) |
+
+| `GET` | `/v2/reading/{id}` | Read one owned document and its progress. | [reading.md](./reading.md) |
+
+| `PUT` | `/v2/reading/{id}` | Save Reading progress with optimistic version checks. | [reading.md](./reading.md) |
+
+| `GET` | `/v2/reading/{id}/evidence` | Analyze a bounded passage page against current learning evidence. | [reading.md](./reading.md) |
