@@ -2291,21 +2291,21 @@ mod pg {
             Ok((HeardReceipt { request_hash: request_hash.into(), lemmas: encounters.len() }, stored))
         }
         async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
-            let rows:Vec<String>=sqlx::query_scalar("SELECT summary FROM reading_documents WHERE user_id=$1 ORDER BY updated_at_ms DESC,id").bind(user).fetch_all(&self.pool).await?;
+            let rows:Vec<String>=sqlx::query_scalar("SELECT summary FROM reading_documents WHERE user_id=$1 ORDER BY updated_at_ms DESC,id").bind(user).persistent(false).fetch_all(&self.pool).await?;
             Ok(rows.iter().map(|s|serde_json::from_str(s)).collect::<Result<_,_>>()?)
         }
         async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>> {
-            let row=sqlx::query("SELECT document,progress,version,updated_at_ms FROM reading_documents WHERE user_id=$1 AND id=$2").bind(user).bind(id).fetch_optional(&self.pool).await?;
+            let row=sqlx::query("SELECT document,progress,version,updated_at_ms FROM reading_documents WHERE user_id=$1 AND id=$2").bind(user).bind(id).persistent(false).fetch_optional(&self.pool).await?;
             row.map(|r|Ok(crate::reading::Record{document:serde_json::from_str(r.get("document"))?,progress:serde_json::from_str(r.get("progress"))?,version:r.get("version"),updated_at_ms:r.get("updated_at_ms")})).transpose()
         }
         async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)> {
-            let n=sqlx::query("INSERT INTO reading_documents(user_id,id,document,summary,progress,version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&record.document.id).bind(serde_json::to_string(&record.document)?).bind(serde_json::to_string(&record.summary())?).bind(serde_json::to_string(&record.progress)?).bind(record.updated_at_ms).execute(&self.pool).await?.rows_affected();
+            let n=sqlx::query("INSERT INTO reading_documents(user_id,id,document,summary,progress,version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&record.document.id).bind(serde_json::to_string(&record.document)?).bind(serde_json::to_string(&record.summary())?).bind(serde_json::to_string(&record.progress)?).bind(record.updated_at_ms).persistent(false).execute(&self.pool).await?.rows_affected();
             let saved=self.reading_get(user,&record.document.id).await?.ok_or_else(||anyhow::anyhow!("Reading unavailable"))?;Ok((saved,n==1))
         }
         async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>> {
             let Some(mut row)=self.reading_get(user,id).await? else{return Ok(None)};
             if row.version!=version{return Ok(None)} row.progress=progress;row.version+=1;row.updated_at_ms=savi_core::event::now_ms();
-            let n=sqlx::query("UPDATE reading_documents SET progress=$1,summary=$2,version=version+1,updated_at_ms=$3 WHERE user_id=$4 AND id=$5 AND version=$6").bind(serde_json::to_string(&row.progress)?).bind(serde_json::to_string(&row.summary())?).bind(row.updated_at_ms).bind(user).bind(id).bind(version).execute(&self.pool).await?.rows_affected();
+            let n=sqlx::query("UPDATE reading_documents SET progress=$1,summary=$2,version=version+1,updated_at_ms=$3 WHERE user_id=$4 AND id=$5 AND version=$6").bind(serde_json::to_string(&row.progress)?).bind(serde_json::to_string(&row.summary())?).bind(row.updated_at_ms).bind(user).bind(id).bind(version).persistent(false).execute(&self.pool).await?.rows_affected();
             Ok(if n==1{Some(row)}else{None})
         }
 
@@ -3045,6 +3045,17 @@ mod pg {
                 if !snapshot_can_replace(projection, projection_version,
                     previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
                     previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
+                    if projection_version == previous.try_get::<i32, _>("projection_version")? {
+                        // A rejected same-version cursor can be a late publisher or
+                        // an intentional event repair. Keep the fence, but surface
+                        // every regressing dimension with an actionable server-log key.
+                        // Server logs permit account IDs (docs/observability.md);
+                        // this is never sent to product analytics.
+                        savi_warn!("snapshot_publication_rejected reason=cursor_regressed user_id={:?} lang={:?} incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} incoming_max_at={} stored_max_at={} repair_required_if_repeated=true",
+                            user_id, lang, projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
+                            projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?,
+                            projection.max_occurred_at_ms, previous.try_get::<i64, _>("max_occurred_at_ms")?);
+                    }
                     tx.rollback().await?;
                     return Ok(SnapshotSave::Superseded);
                 }
@@ -3904,6 +3915,37 @@ mod pg {
             .persistent(false)
             .fetch_one(&store.pool).await.unwrap();
         assert_eq!(count, 4096, "snapshot operations must not create or clear named statements");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated PostgreSQL"]
+    async fn reading_tolerates_existing_pooler_statement_names() {
+        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").expect("isolated database required");
+        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        let store = PgStore::connect_for_tests(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        let mut conn = store.pool.acquire().await.unwrap();
+        sqlx::raw_sql("DEALLOCATE ALL").execute(&mut *conn).await.unwrap();
+        let names = (1..=4096).map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;")).collect::<String>();
+        sqlx::raw_sql(&names).execute(&mut *conn).await.unwrap();
+        drop(conn);
+        let user = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let record: crate::reading::Record = serde_json::from_value(serde_json::json!({
+            "document": {"id": id, "title":"Fixture", "author":"Test", "lang":"ja",
+                "sentences":[{"text":"猫。","startMs":0,"endMs":1500}]},
+            "progress":{}, "version":1, "updatedAtMs":1
+        })).unwrap();
+        assert!(store.reading_list(&user).await.unwrap().is_empty());
+        assert!(store.reading_get(&user, &id).await.unwrap().is_none());
+        assert!(store.reading_create(&user, record.clone()).await.unwrap().1);
+        assert!(!store.reading_create(&user, record).await.unwrap().1);
+        let progress = crate::reading::Progress { audio_ms: 500, ..Default::default() };
+        assert_eq!(store.reading_update(&user, &id, 1, progress).await.unwrap().unwrap().version, 2);
+        assert_eq!(store.reading_list(&user).await.unwrap().len(), 1);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+            .persistent(false).fetch_one(&store.pool).await.unwrap();
+        assert_eq!(count, 4096, "Reading must not create or clear pooler statements");
     }
 
     fn drive_token_row(row: &PgRow) -> DriveTokenRow {

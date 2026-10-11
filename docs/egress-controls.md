@@ -2,9 +2,9 @@
 
 ## Scope
 
-This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds the read-only `/v2/study/coverage` endpoint and gzip negotiation. No schema migration or projection-version change.
+This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds gzip negotiation for existing responses. The new study coverage endpoint is extracted into a separate PR paired with #72. No schema migration or projection-version change.
 
-The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress-fix.md) and [coverage contract](cloud-api/post-study-coverage.md).
+The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress-fix.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
 
 ## Settings
 
@@ -57,7 +57,7 @@ Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordi
 
 ## Current verification (October 10)
 
-The repeated full-study polling is replaced by small conditional coverage replies. Gzip/identity round trips, bounds, account isolation and known-word invalidation are covered by backend tests. Three additional regressions reproduced settings-read-during-save, false failure on same-account JWT renewal, and redundant analysis after minimizing during initial load; all now pass. Closing a definition without a learning action no longer forces a full legacy reanalysis.
+In the separately tracked client/coverage work, repeated full-study polling is replaced by small conditional coverage replies. Those coverage contract tests are extracted with the endpoint. Gzip/identity round-trip tests remain in this backend PR. Three additional regressions reproduced settings-read-during-save, false failure on same-account JWT renewal, and redundant analysis after minimizing during initial load; all now pass. Closing a definition without a learning action no longer forces a full legacy reanalysis.
 
 The connection budget is six nominal production connections, with a thirty-second acquisition limit to allow sequential snapshot restores more headroom. This is not a measured production latency guarantee. The deployment workflow requires gcloud >=552.0.0; local help verified that version supports the service-level `--max` flag. Keep regional restore latency and overlapping revisions in the release checks.
 
@@ -66,3 +66,13 @@ Snapshot guards assume append-only events and atomic coordinated purges. An admi
 ## Release follow-up
 
 After user merge and the repository deployment workflow: verify active revision, capture normal-use query-family row/byte estimates and rebuild reasons, compare with interval pooler metrics, and assess restore latency and pool waits. Exact historical per-query attribution remains a separate investigation. Passing tests does not prove a billing reduction or eliminate every legitimate full-history rebuild.
+
+## October 11 review follow-up
+
+The public coverage endpoint and its contract test/documentation are removed from this PR, preserving SV-61's no-public-endpoint-change scope. They remain separately tracked with the client release. The Reading unnamed-query fix from #86 is reconciled here.
+
+Rejected same-version snapshots emit **WARNING** with `reason=cursor_regressed`, incoming/stored counts, sequence and event-time bounds, plus account ID/language for repair correlation. These are restricted server logs, permitted by docs/observability.md; no vocabulary or credentials are logged, and this never reaches product analytics. One warning may mean a safely rejected late writer; repeated warnings together with `event_count_mismatch` full folds indicate repair is needed. Cloud Logging filter: `resource.type="cloud_run_revision" severity>=WARNING jsonPayload.message:"reason=cursor_regressed"`. Use repeated occurrences grouped by account/language, not a page on every safely rejected late writer. logging.rs emits structured severity/message JSON when K_SERVICE is set. This makes a log-based alert possible; no production alert policy is claimed installed.
+
+Do not automatically accept a smaller snapshot: it can be a stale in-flight publisher. An operator should first verify an intentional event repair, stop concurrent publishers, and invalidate that account/language's derived snapshot cursor/components transactionally before rebuilding from the append-only log. Such live repair requires explicit scope approval; no event deletion or derived-state reset was run here.
+
+The reviewer-requested **Cloud Run asia-northeast2 → Supabase before/after cold-restore latency comparison remains a merge gate**. Local protocol tests establish consistency and collision safety, not regional latency. Running new unmerged code against production traffic to obtain that number would violate the release boundary. A reviewed, zero-traffic PR preview or isolated regional benchmark must collect it before this PR is called merge-ready.
