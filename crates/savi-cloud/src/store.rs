@@ -2631,10 +2631,7 @@ mod pg {
             after_seq: i64,
         ) -> anyhow::Result<StreamDelta> {
             let started = std::time::Instant::now();
-            let mut tx = self.pool.begin().await?;
-            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .persistent(false)
-                .execute(&mut *tx).await?;
+            let mut tx = self.pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await?;
             // One MVCC snapshot: concurrent ingest cannot make the count and
             // the event streams describe different committed states.
             let enc_rows =
@@ -2864,161 +2861,76 @@ mod pg {
             projection_version: i32,
         ) -> anyhow::Result<Option<PersistedProjection>> {
             let started = std::time::Instant::now();
-            let mut tx = self.pool.begin().await?;
-            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .persistent(false)
-                .execute(&mut *tx).await?;
-            // The cursor gates the read: no cursor means nothing was ever
-            // folded, and a version mismatch means a fold INPUT changed
-            // meaning, so the stored rows are stale by definition.
-            let cursor = sqlx::query(
-                "SELECT folded_through_seq, folded_rows, max_occurred_at_ms
-                 FROM lemma_state_cursor
-                 WHERE user_id = $1 AND lang = $2 AND projection_version = $3",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .bind(projection_version)
-            .persistent(false)
-            .fetch_optional(&mut *tx)
-            .await?;
+            // A single SELECT supplies one statement-level MVCC snapshot. No
+            // serialized transaction round trips or unbounded JSON payload.
+            let cursor = sqlx::query(include_str!("snapshot_load.sql"))
+                .bind(user_id).bind(lang).bind(projection_version)
+                .persistent(false).fetch_optional(&self.pool).await?;
             let Some(cursor) = cursor else { return Ok(None) };
-
-            // Cursor and every component must come from the same snapshot.
-            // Unnamed statements are required even with SQLx's cache disabled;
-            // a pooled backend may retain another client's named statements.
-            // Release the transaction before stitching/CPU work below.
-            let state_rows =
-                sqlx::query(
-                    "SELECT lemma, surface_upper, surface_total, exposures,
-                            first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
-                            bucket_since_ms, mature_since_ms, de_matured_at_ms
-                     FROM lemma_state WHERE user_id = $1 AND lang = $2",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let sense_rows =
-                sqlx::query(
-                    "SELECT lemma, direction, sense_key, stability, difficulty,
-                            anchor_ms, reviews, exposure, label
-                     FROM lemma_sense_state WHERE user_id = $1 AND lang = $2",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let form_rows =
-                sqlx::query(
-                    "SELECT lemma, surface, source, at_ms FROM lemma_form
-                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let exposure_rows =
-                sqlx::query(
-                    "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let review_rows =
-                sqlx::query(
-                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            tx.commit().await?;
+            macro_rules! columns {
+                ($($name:ident: $ty:ty),+ $(,)?) => { $(
+                    let $name = cursor.try_get::<Option<Vec<$ty>>, _>(stringify!($name))?.unwrap_or_default();
+                )+ };
+            }
+            columns!(s_lemma: String, s_surface_upper: i64, s_surface_total: i64, s_exposures: i64, s_first_seen_ms: Option<i64>, s_last_seen_ms: i64, s_latest_known_at: Option<i64>, s_latest_box_at: Option<i64>, s_bucket_since_ms: Option<i64>, s_mature_since_ms: Option<i64>, s_de_matured_at_ms: Option<i64>);
+            anyhow::ensure!(s_surface_upper.len() == s_lemma.len() && s_surface_total.len() == s_lemma.len() && s_exposures.len() == s_lemma.len() && s_first_seen_ms.len() == s_lemma.len() && s_last_seen_ms.len() == s_lemma.len() && s_latest_known_at.len() == s_lemma.len() && s_latest_box_at.len() == s_lemma.len() && s_bucket_since_ms.len() == s_lemma.len() && s_mature_since_ms.len() == s_lemma.len() && s_de_matured_at_ms.len() == s_lemma.len(), "Snapshot columns misaligned");
+            columns!(n_lemma: String, n_direction: String, n_sense_key: String, n_stability: f64, n_difficulty: f64, n_anchor_ms: i64, n_reviews: i32, n_exposure: i64, n_label: Option<String>);
+            anyhow::ensure!(n_direction.len() == n_lemma.len() && n_sense_key.len() == n_lemma.len() && n_stability.len() == n_lemma.len() && n_difficulty.len() == n_lemma.len() && n_anchor_ms.len() == n_lemma.len() && n_reviews.len() == n_lemma.len() && n_exposure.len() == n_lemma.len() && n_label.len() == n_lemma.len(), "Snapshot columns misaligned");
+            columns!(f_lemma: String, f_surface: String, f_source: Option<String>, f_at_ms: i64);
+            anyhow::ensure!(f_surface.len() == f_lemma.len() && f_source.len() == f_lemma.len() && f_at_ms.len() == f_lemma.len(), "Snapshot columns misaligned");
+            columns!(e_lemma: String, e_day: i64);
+            anyhow::ensure!(e_day.len() == e_lemma.len(), "Snapshot columns misaligned");
+            columns!(r_lemma: String, r_day: i64);
+            anyhow::ensure!(r_day.len() == r_lemma.len(), "Snapshot columns misaligned");
             crate::savi_info!("db_read family=projection_snapshot rows={} data_row_bytes_estimate={} elapsed_ms={}",
-                state_rows.len() + sense_rows.len() + form_rows.len() + exposure_rows.len() + review_rows.len(),
-                data_row_bytes(&state_rows) + data_row_bytes(&sense_rows) + data_row_bytes(&form_rows) + data_row_bytes(&exposure_rows) + data_row_bytes(&review_rows), started.elapsed().as_millis());
+                s_lemma.len()+n_lemma.len()+f_lemma.len()+e_lemma.len()+r_lemma.len(),
+                data_row_bytes(std::slice::from_ref(&cursor)), started.elapsed().as_millis());
 
             let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
                 Default::default();
-            for r in &state_rows {
-                let lemma: String = r.get("lemma");
-                // At most one is non-NULL — the two states are exclusive. If
-                // both somehow are, "still mature" wins: it is the state the
-                // maturity edge was last written INTO.
-                let maturity = match (
-                    r.get::<Option<i64>, _>("mature_since_ms"),
-                    r.get::<Option<i64>, _>("de_matured_at_ms"),
-                ) {
+            for (i, lemma) in s_lemma.iter().enumerate() {
+                let maturity = match (s_mature_since_ms[i], s_de_matured_at_ms[i]) {
                     (Some(at), _) => Some((true, at)),
                     (None, Some(at)) => Some((false, at)),
                     (None, None) => None,
                 };
-                rows.insert(
-                    lemma.clone(),
-                    crate::lemma_state::LemmaRow {
-                        lemma,
-                        cards: Default::default(),
-                        surface_upper: r.get::<i64, _>("surface_upper") as u64,
-                        surface_total: r.get::<i64, _>("surface_total") as u64,
-                        encountered_as: Vec::new(),
-                        review_days: Vec::new(),
-                        agg: savi_core::vocab::LemmaAgg {
-                            exposures: r.get::<i64, _>("exposures") as u64,
-                            exposure_days: Default::default(),
-                            first_seen_ms: r.get("first_seen_ms"),
-                            last_seen_ms: r.get("last_seen_ms"),
-                            latest_known_at: r.get("latest_known_at"),
-                            latest_box_at: r.get("latest_box_at"),
-                            bucket_since_ms: r.get("bucket_since_ms"),
-                        },
-                        maturity,
-                    },
-                );
-            }
-
-            for r in &sense_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
-                let dir_raw: String = r.get("direction");
-                let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
-                    continue;
-                };
-                let cards = row.cards.entry(direction).or_default();
-                let sense_key: String = r.get("sense_key");
-                cards.senses.insert(
-                    sense_key.clone(),
-                    savi_core::review::PairState {
-                        stability: r.get("stability"),
-                        difficulty: r.get("difficulty"),
-                        anchor_ms: r.get("anchor_ms"),
-                        reviews: r.get::<i32, _>("reviews") as u32,
-                    },
-                );
-                cards.exposure.insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
-                if let Some(label) = r.get::<Option<String>, _>("label") {
-                    cards.labels.insert(sense_key, label);
-                }
-            }
-
-            for r in &form_rows {
-                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
-                row.encountered_as.push(savi_core::review::EncounterRef {
-                    surface: r.get("surface"),
-                    source: r.get("source"),
-                    at_ms: r.get("at_ms"),
+                rows.insert(lemma.clone(), crate::lemma_state::LemmaRow {
+                    lemma: lemma.clone(), cards: Default::default(),
+                    surface_upper: s_surface_upper[i] as u64,
+                    surface_total: s_surface_total[i] as u64,
+                    encountered_as: Vec::new(), review_days: Vec::new(),
+                    agg: savi_core::vocab::LemmaAgg {
+                        exposures: s_exposures[i] as u64, exposure_days: Default::default(),
+                        first_seen_ms: s_first_seen_ms[i], last_seen_ms: s_last_seen_ms[i],
+                        latest_known_at: s_latest_known_at[i], latest_box_at: s_latest_box_at[i],
+                        bucket_since_ms: s_bucket_since_ms[i],
+                    }, maturity,
                 });
             }
-
-            for r in &exposure_rows {
-                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
-                    row.agg.exposure_days.insert(r.get("day"));
+            for (i, lemma) in n_lemma.iter().enumerate() {
+                let Some(row) = rows.get_mut(lemma) else { continue };
+                let Some(direction) = savi_core::review::Direction::parse(&n_direction[i]) else { continue };
+                let cards = row.cards.entry(direction).or_default();
+                let key = &n_sense_key[i];
+                cards.senses.insert(key.clone(), savi_core::review::PairState {
+                    stability: n_stability[i], difficulty: n_difficulty[i],
+                    anchor_ms: n_anchor_ms[i], reviews: n_reviews[i] as u32,
+                });
+                cards.exposure.insert(key.clone(), n_exposure[i] as u64);
+                if let Some(label) = &n_label[i] { cards.labels.insert(key.clone(), label.clone()); }
+            }
+            for (i, lemma) in f_lemma.iter().enumerate() {
+                if let Some(row) = rows.get_mut(lemma) {
+                    row.encountered_as.push(savi_core::review::EncounterRef {
+                        surface: f_surface[i].clone(), source: f_source[i].clone(), at_ms: f_at_ms[i],
+                    });
                 }
             }
-
-            for r in &review_rows {
-                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
-                    row.review_days.push(r.get("day"));
-                }
+            for (i, lemma) in e_lemma.iter().enumerate() {
+                if let Some(row) = rows.get_mut(lemma) { row.agg.exposure_days.insert(e_day[i]); }
+            }
+            for (i, lemma) in r_lemma.iter().enumerate() {
+                if let Some(row) = rows.get_mut(lemma) { row.review_days.push(r_day[i]); }
             }
 
             // A cursor claiming folded events while NO lemma rows exist is
