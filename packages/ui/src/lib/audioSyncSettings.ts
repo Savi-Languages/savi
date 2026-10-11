@@ -93,8 +93,7 @@ export async function loadAudioSync(api: ApiClient): Promise<AudioSyncLoadResult
 }
 
 /** Merge a partial change, write through to the cloud (LWW), and notify. The
- *  in-memory value updates immediately (optimistic); a lost LWW race is
- *  reconciled on the next load. Throws if the cloud write fails so the caller
+ *  in-memory value adopts the server winner after confirmation. Throws if the cloud write fails so the caller
  *  can surface it (and the toggle can revert). */
 export async function updateAudioSync(
   api: ApiClient,
