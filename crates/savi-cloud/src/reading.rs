@@ -421,113 +421,26 @@ pub async fn evidence(
         ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
     })?;
     let lang = &record.document.lang;
-    let analyzer = s.analyzers.get(lang).ok_or_else(|| {
-        ApiError::not_implemented("No analyzer for this language")
-    })?;
-    let projections = crate::routes::projections(&s, &user, lang).await?;
-    let mature = savi_core::review::known_lemmas(
-        &projections.deck,
-        savi_core::review::Direction::Comprehension,
-    );
-    let snapshot = s
-        .store
-        .watch_context_get(&user, &format!("anki:{lang}"))
-        .await?
-        .map(|raw| {
-            serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(
-                &raw,
-            )
-        })
-        .transpose()
-        .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
-    let now = savi_core::event::now_ms();
-    let baseline =
-        crate::watch_selection::knowledge_baseline(&s, &user).await?;
-    let result = tokio::task::spawn_blocking(move || {
-        let entries = snapshot
-            .as_ref()
-            .filter(|v| {
-                v.observed_at_ms <= now
-                    && now - v.observed_at_ms <= 30 * 86400000
-            })
-            .map(|v| v.entries.as_slice())
-            .unwrap_or(&[]);
-        let mut anki = std::collections::HashMap::<&str, bool>::new();
-        for entry in entries {
-            let known =
-                entry.reviewed && !entry.suspended && entry.interval_days >= 21;
-            anki.entry(&entry.text)
-                .and_modify(|v| *v |= known)
-                .or_insert(known);
+    let analyzer = s
+        .analyzers
+        .get(lang)
+        .ok_or_else(|| ApiError::not_implemented("No analyzer for this language"))?;
+    let knowledge = crate::reading_knowledge::ReadingKnowledge::load(&s, &user, lang).await?;
+    let result=tokio::task::spawn_blocking(move || {
+    let mut rows=vec![];
+    for (i,sentence) in record.document.sentences.iter().enumerate().skip(q.offset).take(q.count) {
+        let mut tokens=vec![];let mut cursor=0;
+        for t in analyzer.analyze(&sentence.text) {
+            let Some(offset)=sentence.text[cursor..].find(&t.surface) else {continue};
+            if offset>0{tokens.push(serde_json::json!({"text":&sentence.text[cursor..cursor+offset]}));}
+            cursor+=offset+t.surface.len();
+            let status=knowledge.status(&t.lemma,&t.surface,t.is_reportable());
+            tokens.push(serde_json::json!({"text":t.surface,"lemma":t.lemma,"reading":t.reading,"status":status,"reportable":t.is_reportable()}));
         }
-        let mut rows = vec![];
-        for (i, sentence) in record
-            .document
-            .sentences
-            .iter()
-            .enumerate()
-            .skip(q.offset)
-            .take(q.count)
-        {
-            let mut tokens = vec![];
-            let mut cursor = 0;
-            for t in analyzer.analyze(&sentence.text) {
-                let Some(offset) = sentence.text[cursor..].find(&t.surface)
-                else {
-                    continue;
-                };
-                if offset > 0 {
-                    let text = &sentence.text[cursor..cursor + offset];
-                    tokens.push(serde_json::json!({ "text": text }));
-                }
-                cursor += offset + t.surface.len();
-                let agg = projections.aggs.get(&t.lemma);
-                let reviewed = projections
-                    .deck
-                    .cards
-                    .get(&(
-                        t.lemma.clone(),
-                        savi_core::review::Direction::Comprehension,
-                    ))
-                    .is_some_and(|c| c.senses.values().any(|v| v.reviews > 0));
-                let matching =
-                    [anki.get(t.lemma.as_str()), anki.get(t.surface.as_str())];
-                let known = matching.iter().any(|e| e.is_some_and(|v| *v))
-                    || agg.and_then(|a| a.bucket())
-                        == Some(savi_core::vocab::Bucket::Known)
-                    || (mature.contains(&t.lemma) && reviewed);
-                let status = if known {
-                    "known"
-                } else if reviewed || matching.iter().any(|e| e.is_some()) {
-                    "studied"
-                } else if agg.is_some() {
-                    "encountered"
-                } else if baseline == "recorded_history_complete" {
-                    "new_to_baseline"
-                } else {
-                    "no_evidence"
-                };
-                tokens.push(serde_json::json!({
-                    "text":t.surface,
-                    "lemma":t.lemma,
-                    "reading":t.reading,
-                    "status":status,
-                    "reportable":t.is_reportable()
-                }));
-            }
-            if cursor < sentence.text.len() {
-                let text = &sentence.text[cursor..];
-                tokens.push(serde_json::json!({ "text": text }));
-            }
-            rows.push(serde_json::json!({"index":i,"tokens":tokens}));
-        }
-        serde_json::json!({
-            "sentences":rows,
-            "baseline":baseline,
-            "ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)
-        })
-    })
-    .await
-    .map_err(|_| ApiError::internal("Reading analysis failed"))?;
+        if cursor<sentence.text.len(){tokens.push(serde_json::json!({"text":&sentence.text[cursor..]}));}
+        rows.push(serde_json::json!({"index":i,"tokens":tokens}));
+    }
+    serde_json::json!({"sentences":rows,"baseline":knowledge.baseline,"ankiObservedAtMs":knowledge.observed_at_ms})
+    }).await.map_err(|_|ApiError::internal("Reading analysis failed"))?;
     Ok(Json(result))
 }
