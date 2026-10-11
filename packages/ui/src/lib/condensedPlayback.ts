@@ -64,6 +64,7 @@ export interface CondensedPlaybackSettings {
 export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = { enabled: false };
 
 let current: CondensedPlaybackSettings = { ...DEFAULT_CONDENSED_PLAYBACK };
+let generation = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -86,25 +87,38 @@ function normalize(value: unknown): CondensedPlaybackSettings {
 
 /** Load from the cloud (call on sign-in). Failures keep the default — same
  *  code path as offline / opted-out. */
-export async function loadCondensedPlayback(api: ApiClient): Promise<void> {
+export async function loadCondensedPlayback(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
+  const request = ++generation;
   try {
     const res = await api.getSettings();
+    if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
-    if (row) current = normalize(row.value);
+    current = row ? normalize(row.value) : { ...DEFAULT_CONDENSED_PLAYBACK };
+    emit();
+    return "loaded";
   } catch {
     // Unreachable cloud → keep the default; retried on next load.
-  } finally {
-    emit();
+    if (request !== generation) return "stale";
+    return "failed";
   }
 }
 
 /** Optimistic write-through (LWW). */
 export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
+  // A local choice wins over any cloud read that was already in flight.
+  generation++;
   current = { enabled };
   emit();
   void api.putSetting(SETTING_KEY, current, Date.now()).catch(() => {
     // A lost write keeps working on this device; the next load reconciles.
   });
+}
+
+/** Clear account-scoped state and invalidate a cloud read already in flight. */
+export function resetCondensedPlayback(): void {
+  generation++;
+  current = { ...DEFAULT_CONDENSED_PLAYBACK };
+  emit();
 }
 
 export function useCondensedPlayback(): CondensedPlaybackSettings {

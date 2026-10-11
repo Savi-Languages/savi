@@ -1557,6 +1557,17 @@ button {
   color: var(--accent);
 }
 
+.auth-recovery-signout {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.auth-card button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 /* Web shell: a small fixed sign-out, clear of WordsView's topbar. */
 .web-signout {
   position: fixed;

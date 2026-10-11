@@ -20,6 +20,7 @@ import {
   api,
   bytesToBase64,
   drive as driveSingleton,
+  DriveError,
   getAudioSync,
   isAudioSyncLoaded,
   isAudioSyncLoadFailed,
@@ -566,15 +567,16 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         result.failed += 1;
       }
     } catch (e) {
-      // Record the REAL error before the rate-limit mapping eats it: any 403
-      // maps to `rateLimited`, so a permanent 403 looks like backoff-worthy
-      // throttling and the cycle aborts in silence forever.
+      // Keep diagnostics while distinguishing permanent failures from backoff.
       if (!result.firstError) result.firstError = String(e);
       if (isRateLimit(e)) {
         result.rateLimited = true;
         break; // abort the cycle; resume next tick after backoff
       }
       result.failed += 1;
+      result.note ??= e instanceof DriveError
+        ? `A recording could not sync (Drive ${e.status}${e.reason ? `: ${e.reason}` : ""}). Its local files were kept.`
+        : "A recording could not sync. Its local files were kept; other recordings will still be tried.";
     }
   }
 

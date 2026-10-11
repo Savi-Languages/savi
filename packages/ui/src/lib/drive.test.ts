@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DriveClient,
+  DriveError,
   escapeQueryValue,
   vaultSegments,
   type MintedToken,
@@ -227,6 +228,26 @@ it('does not restore a token whose mint finished after sign-out',async()=>{
  await expect(pending).rejects.toThrow('Account changed');
 });
 describe("DriveError classification", () => {
+  it("keeps diagnostic codes but never exposes private Google messages", async () => {
+    for (const reason of ["userRateLimitExceeded", "storageQuotaExceeded", "insufficientFilePermissions"]) {
+      const error = await DriveError.fromResponse(jsonRes({ error: {
+        message: "Private recording filename must not leak", errors: [{ reason }],
+      } }, 403), "Drive upload");
+      expect(error.reason).toBe(reason);
+      expect(error.message).toContain(reason);
+      expect(error.message).not.toContain("Private recording");
+    }
+  });
+
+  it("rejects private text disguised as a diagnostic reason", async () => {
+    const error = await DriveError.fromResponse(jsonRes({ error: {
+      message: "private filename", errors: [{ reason: "private filename.mp4" }],
+    } }, 403), "Drive upload");
+    expect(error.reason).toBeNull();
+    expect(error.message).toBe("Drive upload 403");
+    expect(error.rateLimited).toBe(true);
+  });
+
   const googleBody = (reason: string): Response =>
     ({
       status: 403,
