@@ -1,9 +1,9 @@
-// The episode a URL names, before the library is loaded (0.76.4).
+// The show or episode a URL names, before the library is loaded (0.76.4).
 //
 // A reload, a restored tab (Chrome on Android discards backgrounded tabs and
-// reloads them on return), or history forward lands on an episode URL with
-// only the episode's id. Load the library, find it, and swap in the real
-// route — replacing, not pushing, so history doesn't grow.
+// reloads them on return), or history forward lands on a show/episode URL
+// carrying only opaque tokens. Load the library, find what they name, and
+// swap in the real route — replacing, not pushing, so history doesn't grow.
 //
 // Leaving the URL is reserved for an episode that is provably gone: every
 // library source answered and none has it. If any source failed (offline,
@@ -14,14 +14,14 @@
 import { useEffect, useState } from "react";
 import { libraryListing } from "../lib/immersion";
 import { useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
-import { backTarget, navigate, type PendingEpisode } from "../lib/navigation";
-import { pendingOutcome } from "../lib/episodeRoute";
+import { backTarget, navigate } from "../lib/navigation";
+import { pendingOutcome, type PendingRoute } from "../lib/episodeRoute";
 
 /** After this long without an answer, say so (and keep offering Back). */
 const SLOW_MS = 12_000;
 
 interface Props {
-  pending: PendingEpisode;
+  pending: PendingRoute;
 }
 
 export default function EpisodeResolver({ pending }: Props) {
@@ -35,8 +35,10 @@ export default function EpisodeResolver({ pending }: Props) {
   const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  const isShow = "pendingShow" in pending;
+
   const leave = () => {
-    const target = backTarget({ page: "relisten", pendingEpisode: pending });
+    const target = backTarget(pending);
     navigate(target ?? { page: "relisten" }, { replace: true });
   };
 
@@ -81,12 +83,14 @@ export default function EpisodeResolver({ pending }: Props) {
         <div>
           <p>
             {state === "gone"
-              ? "That episode isn't in your library."
+              ? isShow
+                ? "That show isn't in your library."
+                : "That episode isn't in your library."
               : state === "unavailable"
                 ? "Couldn't load your library."
                 : slow
-                  ? "Still opening the episode…"
-                  : "Opening episode…"}
+                  ? `Still opening the ${isShow ? "show" : "episode"}…`
+                  : `Opening ${isShow ? "show" : "episode"}…`}
           </p>
           {state !== "gone" && (
             <div className="flex justify-center gap-2" style={{ marginTop: 12 }}>

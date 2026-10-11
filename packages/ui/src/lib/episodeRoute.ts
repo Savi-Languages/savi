@@ -1,30 +1,20 @@
-// Pure half of EpisodeResolver: which library episode a URL names, and when
-// it is safe to say the episode is gone.
+// Pure half of the route resolver: which show / episode a URL's opaque
+// tokens name, and when it is safe to say one is gone.
 
 import type { LibraryEpisode } from "./driveLibrary";
-import type { PendingEpisode, Route } from "./navigation";
-
-/** The concrete route for a pending episode, or null when the library has no
- *  episode with that id. Matched on the display id the URL carries. */
-export function resolvePendingEpisode(
-  episodes: readonly LibraryEpisode[],
-  pending: PendingEpisode,
-): Route | null {
-  const episode = episodes.find((ep) => ep.id === pending.id);
-  if (!episode) return null;
-  return {
-    page: "relisten",
-    episode,
-    view: pending.view,
-    ...(pending.showKey !== undefined ? { showKey: pending.showKey } : {}),
-  };
-}
+import { showGroups } from "./episodeDisplay";
+import { episodeToken, showToken, type PendingEpisode, type Route } from "./navigation";
 
 /** A library listing, and whether EVERY source actually answered. */
 export interface LibraryListing {
   episodes: readonly LibraryEpisode[];
   complete: boolean;
 }
+
+/** A route that still needs the library: a show or an episode by token. */
+export type PendingRoute =
+  | { page: "relisten"; pendingShow: string }
+  | { page: "relisten"; pendingEpisode: PendingEpisode };
 
 export type PendingOutcome =
   | { kind: "found"; route: Route }
@@ -34,13 +24,48 @@ export type PendingOutcome =
   | { kind: "unavailable" };
 
 /**
- * What to do with a pending episode URL. Only a COMPLETE listing may declare
- * an episode gone: on a restored tab with a flaky network (Drive listing
- * failed, settings unreachable so Drive looks off), "not found" is a lie, and
- * acting on it would replace the very URL this feature exists to keep. Pure.
+ * Every key the shows grid could have used for these episodes. EpisodeList
+ * groups the CURRENT LANGUAGE's episodes, and folder→showId aliasing depends
+ * on which episodes are in the set, so collect keys for the whole library and
+ * for each language's slice (an episode with no language is in every slice).
+ * A single-episode card's key is `episode:<id>` (see showLibrary).
  */
-export function pendingOutcome(listing: LibraryListing, pending: PendingEpisode): PendingOutcome {
-  const route = resolvePendingEpisode(listing.episodes, pending);
-  if (route) return { kind: "found", route };
-  return listing.complete ? { kind: "gone" } : { kind: "unavailable" };
+export function candidateShowKeys(episodes: readonly LibraryEpisode[]): Set<string> {
+  const keys = new Set<string>();
+  const langs = new Set(episodes.map((ep) => ep.lang).filter((l): l is string => l != null));
+  const slices = [episodes, ...[...langs].map((l) => episodes.filter((ep) => ep.lang == null || ep.lang === l))];
+  for (const slice of slices) {
+    const groups = showGroups([...slice]);
+    for (const ep of slice) keys.add(groups.keyFor(ep) ?? `episode:${ep.id}`);
+  }
+  return keys;
+}
+
+function findShowKey(episodes: readonly LibraryEpisode[], token: string): string | undefined {
+  for (const key of candidateShowKeys(episodes)) if (showToken(key) === token) return key;
+  return undefined;
+}
+
+/**
+ * What to do with a pending route. Only a COMPLETE listing may declare a show
+ * or episode gone: on a restored tab with a flaky network (Drive listing
+ * failed, settings unreachable so Drive looks off), "not found" is a lie, and
+ * acting on it would replace the very URL this feature exists to keep. An
+ * episode whose show token no longer matches still opens — backing out of it
+ * then goes to the grid. Pure.
+ */
+export function pendingOutcome(listing: LibraryListing, pending: PendingRoute): PendingOutcome {
+  const missing: PendingOutcome = listing.complete ? { kind: "gone" } : { kind: "unavailable" };
+  if ("pendingShow" in pending) {
+    const showKey = findShowKey(listing.episodes, pending.pendingShow);
+    return showKey !== undefined ? { kind: "found", route: { page: "relisten", showKey } } : missing;
+  }
+  const { token, view, showToken: showTok } = pending.pendingEpisode;
+  const episode = listing.episodes.find((ep) => episodeToken(ep) === token);
+  if (!episode) return missing;
+  const showKey = showTok !== undefined ? findShowKey(listing.episodes, showTok) : undefined;
+  return {
+    kind: "found",
+    route: { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) },
+  };
 }

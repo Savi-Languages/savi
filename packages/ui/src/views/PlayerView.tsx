@@ -137,6 +137,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       return a ? a.currentTime * 1000 : undefined;
     },
     playbackRate: () => audioRef.current?.playbackRate ?? 1,
+    // A buffering stall is still "meant to be playing": keep the gap anchor.
+    mediaActive: () => {
+      const a = audioRef.current;
+      return a !== null && !a.paused && !a.ended;
+    },
   });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
@@ -992,6 +997,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           interactedRef.current = true;
           dirtyRef.current = true;
           setPlaying(true);
+          // Anchor the clock where playback (re)started. A lock-screen resume
+          // never runs the rAF loop, so without this the next screen-off tick
+          // would find no anchor and credit nothing for the whole gap.
+          engagement.sample();
           startClock();
           holdAudible();
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";

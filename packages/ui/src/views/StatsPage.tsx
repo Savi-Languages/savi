@@ -27,7 +27,7 @@ export default function StatsPage({ tab, browse }: Props) {
           <button
             key={id}
             type="button"
-            onClick={() => navigate({ page: "stats", tab: id })}
+            onClick={() => navigate({ page: "stats", tab: id }, { replace: true })}
             aria-current={tab === id ? "true" : undefined}
             className={
               "-mb-px min-h-11 border-b-2 px-4 text-[15px] capitalize transition-colors " +

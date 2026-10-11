@@ -6,7 +6,7 @@ import {
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
-import { goBack, isEpisodeView, navigate, useRoute } from "./lib/navigation";
+import { goBack, isEpisodeView, navigate, routeToPath, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import EpisodeResolver from "./views/EpisodeResolver";
@@ -61,12 +61,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     };
   }, []);
 
-  // An episode URL whose episode isn't loaded yet (a reload / restored tab).
-  if (route.page === "relisten" && "pendingEpisode" in route) {
-    // Keyed by the episode URL, so a pending "missing" fallback timer from
-    // episode A can never fire against episode B after a quick popstate.
-    const { id, view, showKey } = route.pendingEpisode;
-    return <EpisodeResolver key={`${showKey ?? ""}\u0000${id}\u0000${view}`} pending={route.pendingEpisode} />;
+  // A show or episode URL whose data isn't loaded yet (a reload / restored
+  // tab). Keyed by the URL, so a pending "missing" fallback timer for one can
+  // never fire against another after a quick popstate.
+  if (route.page === "relisten" && ("pendingEpisode" in route || "pendingShow" in route)) {
+    return <EpisodeResolver key={routeToPath(route)} pending={route} />;
   }
 
   // Episode drill-downs are full-bleed: they own the viewport, their own back

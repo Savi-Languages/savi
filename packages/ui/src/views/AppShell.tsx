@@ -47,7 +47,9 @@ export default function AppShell({ route, badges, children }: Props) {
       <button
         key={page}
         type="button"
-        onClick={() => navigate({ page } as Route)}
+        // Tabs REPLACE: Android's Back never moves between bottom-tab
+        // screens — only drill-downs (show → episode → synthesis) push.
+        onClick={() => navigate({ page } as Route, { replace: true })}
         aria-current={isActive ? "page" : undefined}
         className={
           layout === "side"

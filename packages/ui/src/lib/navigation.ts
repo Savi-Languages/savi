@@ -22,7 +22,8 @@
 // with `/v2/`, `/assets/`, `/drive-audio`, or name a real file (`/sw.js`).
 
 import { useSyncExternalStore } from "react";
-import type { LibraryEpisode } from "./driveLibrary";
+import { episodeKey, type LibraryEpisode } from "./driveLibrary";
+import { sha256Hex } from "./sha256";
 
 /** The five sidebar destinations. */
 export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
@@ -38,9 +39,11 @@ export type Route =
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
-  /** An episode drill-down reached by URL alone (a reload, a restored tab,
-   *  history forward) whose episode object isn't loaded yet. App resolves it
-   *  against the library and replaces it with the real route. */
+  /** A show reached by URL alone (a reload, a restored tab, history forward):
+   *  the URL carries only an opaque token, resolved against the library. */
+  | { page: "relisten"; pendingShow: string }
+  /** An episode drill-down reached by URL alone, likewise unresolved. App
+   *  resolves it against the library and replaces it with the real route. */
   | { page: "relisten"; pendingEpisode: PendingEpisode }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
@@ -52,11 +55,12 @@ export type Route =
 
 export type StatsTab = "time" | "words";
 
-/** What a URL says about an episode before the library is loaded. */
+/** What a URL says about an episode before the library is loaded: opaque
+ *  tokens (see `episodeToken` / `showToken`), never ids or titles. */
 export interface PendingEpisode {
-  id: string;
+  token: string;
   view: EpisodeView;
-  showKey?: string;
+  showToken?: string;
 }
 
 /** The Media page's two sub-tabs (SV-48). */
@@ -94,9 +98,10 @@ export function backTarget(route: Route): Route | null {
   if (route.page !== "relisten") return null;
 
   if ("pendingEpisode" in route) {
-    const { showKey } = route.pendingEpisode;
-    return showKey !== undefined ? { page: "relisten", showKey } : { page: "relisten" };
+    const { showToken } = route.pendingEpisode;
+    return showToken !== undefined ? { page: "relisten", pendingShow: showToken } : { page: "relisten" };
   }
+  if ("pendingShow" in route) return { page: "relisten" };
 
   if (isEpisodeView(route)) {
     // Synthesis sits ON TOP of a still-playing player; leaving it must not
@@ -114,30 +119,59 @@ export function backTarget(route: Route): Route | null {
 }
 
 // ── URLs ─────────────────────────────────────────────────────────────────
+//
+// A URL never carries a show key or an episode id: those hold show and
+// episode TITLES (`Go Live Your Way/S01E15 Episode 15 - es - …`, folder
+// names, `legacy-show:<name>`), and an address lands in browser history,
+// address-bar suggestions, Chrome Sync (the user's Google account) and the
+// back stack the next person on a shared device sees. Each segment is an
+// opaque token instead — a truncated SHA-256 of the value — resolved back
+// against the library (or this session's memory of what it opened).
 
 const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
 const STATS_TABS: readonly StatsTab[] = ["time", "words"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
+const TOKEN_RE = /^[0-9a-f]{16}$/;
 
-/** One path segment. Episode ids and show keys hold `/`, `:` and spaces, so
- *  each is encoded whole — `/` becomes `%2F` and stays inside its segment. */
-const seg = (v: string): string => encodeURIComponent(v);
-
-function episodePath(id: string, view: EpisodeView, showKey?: string): string {
-  const base = showKey !== undefined ? `/relisten/show/${seg(showKey)}` : "/relisten";
-  return `${base}/episode/${seg(id)}${view === "player" ? "" : `/${view}`}`;
+/** 64 bits of SHA-256: opaque, URL-safe, and collision-free at library size. */
+function routeToken(value: string): string {
+  return sha256Hex(value).slice(0, 16);
 }
 
-/** The path for a route. Pure; `parsePath` is its inverse. */
+/** The URL token for a show-grid key (`showGroups` key or `episode:<id>`). */
+export function showToken(showKey: string): string {
+  return routeToken(`show:${showKey}`);
+}
+
+/** The URL token for an episode — of its DURABLE identity (capture id), so
+ *  a daemon row and its Drive copy are the same URL. */
+export function episodeToken(episode: { id: string; captureId?: string | null }): string {
+  return routeToken(`episode:${episodeKey(episode)}`);
+}
+
+function episodePath(token: string, view: EpisodeView, showTok?: string): string {
+  const base = showTok !== undefined ? `/relisten/show/${showTok}` : "/relisten";
+  return `${base}/episode/${token}${view === "player" ? "" : `/${view}`}`;
+}
+
+/** The path for a route. Pure; `parsePath` is its inverse up to resolution
+ *  (it gives back tokens, which `hydrate` or the resolver turn into data). */
 export function routeToPath(route: Route): string {
   switch (route.page) {
     case "relisten":
       if ("pendingEpisode" in route) {
         const p = route.pendingEpisode;
-        return episodePath(p.id, p.view, p.showKey);
+        return episodePath(p.token, p.view, p.showToken);
       }
-      if ("episode" in route) return episodePath(route.episode.id, route.view, route.showKey);
-      if ("showKey" in route) return `/relisten/show/${seg(route.showKey)}`;
+      if ("pendingShow" in route) return `/relisten/show/${route.pendingShow}`;
+      if ("episode" in route) {
+        return episodePath(
+          episodeToken(route.episode),
+          route.view,
+          route.showKey !== undefined ? showToken(route.showKey) : undefined,
+        );
+      }
+      if ("showKey" in route) return `/relisten/show/${showToken(route.showKey)}`;
       return "/relisten";
     case "review":
       return "/review";
@@ -154,19 +188,12 @@ export function routeToPath(route: Route): string {
   }
 }
 
-/** The route a path names. Anything unrecognised — including `/` — is the
- *  landing page, so a stale or mistyped URL never strands the app. An episode
- *  comes back as `pendingEpisode`: a URL carries only its id. Pure. */
+/** The route a path names. Anything unrecognised — including `/` and a
+ *  malformed token — is the landing page, so a stale or mistyped URL never
+ *  strands the app. Shows and episodes come back PENDING: a URL carries only
+ *  their tokens. Pure. */
 export function parsePath(pathname: string): Route {
-  let parts: string[];
-  try {
-    parts = pathname
-      .split("/")
-      .filter((p) => p !== "")
-      .map((p) => decodeURIComponent(p));
-  } catch {
-    return { page: "relisten" }; // malformed %-escape
-  }
+  const parts = pathname.split("/").filter((p) => p !== "");
   const [head, ...rest] = parts;
   switch (head) {
     case "review":
@@ -185,18 +212,24 @@ export function parsePath(pathname: string): Route {
     }
     case "relisten": {
       let i = 0;
-      let showKey: string | undefined;
-      if (rest[i] === "show" && rest[i + 1] !== undefined) {
-        showKey = rest[i + 1];
+      let showTok: string | undefined;
+      if (rest[i] === "show") {
+        if (!TOKEN_RE.test(rest[i + 1] ?? "")) return { page: "relisten" };
+        showTok = rest[i + 1];
         i += 2;
       }
-      if (rest[i] === "episode" && rest[i + 1] !== undefined) {
-        const id = rest[i + 1];
+      if (rest[i] === "episode") {
+        if (!TOKEN_RE.test(rest[i + 1] ?? "")) {
+          return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
+        }
         const v = rest[i + 2] as EpisodeView | undefined;
         const view = v && VIEWS.includes(v) ? v : "player";
-        return { page: "relisten", pendingEpisode: { id, view, ...(showKey !== undefined ? { showKey } : {}) } };
+        return {
+          page: "relisten",
+          pendingEpisode: { token: rest[i + 1], view, ...(showTok !== undefined ? { showToken: showTok } : {}) },
+        };
       }
-      return showKey !== undefined ? { page: "relisten", showKey } : { page: "relisten" };
+      return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
     }
     default:
       return { page: "relisten" };
@@ -204,9 +237,9 @@ export function parsePath(pathname: string): Route {
 }
 
 /**
- * The path with every user-specific segment replaced by a placeholder —
+ * The path with every per-user segment replaced by a placeholder —
  * `/relisten/show/:show/episode/:episode` — for anything that leaves the
- * device. Show keys and episode ids carry show and episode TITLES, and
+ * device. The tokens are opaque, but they are still stable per-user ids, and
  * analytics may only carry codes (hard constraint #2). Anything not an app
  * route collapses to `/:other`, since an unknown path is unknown content. Pure.
  */
@@ -219,24 +252,40 @@ export function redactRoutePath(pathname: string): string {
   const route = parsePath(pathname);
   if (route.page !== "relisten") return routeToPath(route);
   if ("pendingEpisode" in route) {
-    const { view, showKey } = route.pendingEpisode;
-    return `${showKey !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
+    const { view, showToken: show } = route.pendingEpisode;
+    return `${show !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
   }
-  return "showKey" in route ? "/relisten/show/:show" : "/relisten";
+  return "pendingShow" in route ? "/relisten/show/:show" : "/relisten";
 }
 
 // ── The store ────────────────────────────────────────────────────────────
 
-/** Episodes this session has opened, by id, so history back/forward to an
- *  episode URL lands straight in the player instead of re-resolving. */
+/** Shows and episodes this session has opened, by URL token, so history
+ *  back/forward to their URLs lands straight on them instead of re-resolving. */
+const knownShows = new Map<string, string>();
 const knownEpisodes = new Map<string, LibraryEpisode>();
 
-/** A pending episode this session already holds becomes the real route. */
+function remember(route: Route): void {
+  if (route.page !== "relisten") return;
+  if ("showKey" in route && route.showKey !== undefined) knownShows.set(showToken(route.showKey), route.showKey);
+  if ("episode" in route) knownEpisodes.set(episodeToken(route.episode), route.episode);
+}
+
+/** A pending show/episode this session already holds becomes the real route. */
 function hydrate(route: Route): Route {
-  if (route.page === "relisten" && "pendingEpisode" in route) {
-    const { id, view, showKey } = route.pendingEpisode;
-    const episode = knownEpisodes.get(id);
-    if (episode) return { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) };
+  if (route.page !== "relisten") return route;
+  if ("pendingShow" in route) {
+    const showKey = knownShows.get(route.pendingShow);
+    return showKey !== undefined ? { page: "relisten", showKey } : route;
+  }
+  if ("pendingEpisode" in route) {
+    const { token, view, showToken: showTok } = route.pendingEpisode;
+    const episode = knownEpisodes.get(token);
+    const showKey = showTok !== undefined ? knownShows.get(showTok) : undefined;
+    // Both halves must be known, or the back target would silently change.
+    if (episode && (showTok === undefined || showKey !== undefined)) {
+      return { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) };
+    }
   }
   return route;
 }
@@ -296,7 +345,8 @@ export interface NavigateOptions {
 }
 
 export function navigate(route: Route, opts: NavigateOptions = {}): void {
-  if ("episode" in route) knownEpisodes.set(route.episode.id, route.episode);
+  remember(route);
+  route = hydrate(route);
   current = route;
   const b = browser();
   if (b) {
@@ -346,6 +396,7 @@ export function getRoute(): Route {
  *  land inside the previous one's episode. */
 export function resetRoute(): void {
   knownEpisodes.clear();
+  knownShows.clear();
   navigate({ page: "relisten" }, { replace: true });
 }
 

@@ -43,6 +43,9 @@ export interface UseEngagementClockOptions {
    *  `timeupdate` far apart while the audio keeps playing (SV-59) — be
    *  credited by how far the media actually advanced instead of discarded. */
   mediaTimeMs?: () => number | undefined;
+  /** Not paused and not ended — playing or MEANT to be, through a buffering
+   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`. */
+  mediaActive?: () => boolean;
   playbackRate?: () => number;
   /** Master switch — a paused/idle surface still needs the clock mounted so it
    *  can flush, so this gates accrual rather than the hook itself. */
@@ -117,6 +120,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
         everPlayed: o.everPlayed?.(),
         ended: o.ended?.(),
         mediaTimeMs: o.mediaTimeMs?.(),
+        mediaActive: o.mediaActive?.(),
         playbackRate: o.playbackRate?.(),
       });
     };

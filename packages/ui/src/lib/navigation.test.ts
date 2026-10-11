@@ -7,13 +7,15 @@ import {
   navigate,
   PAGE_LABELS,
   PAGES,
+  episodeToken,
   parsePath,
   resetRoute,
   routeToPath,
+  showToken,
   subscribeRoute,
   type Route,
 } from "./navigation";
-import { pendingOutcome, resolvePendingEpisode } from "./episodeRoute";
+import { candidateShowKeys, pendingOutcome } from "./episodeRoute";
 import type { LibraryEpisode } from "./driveLibrary";
 
 const episode = {
@@ -149,11 +151,14 @@ describe("media navigation", () => {
   });
 });
 
+const SHOW_KEY = "Go Live Your Way";
+const S = showToken(SHOW_KEY);
+const E = episodeToken(episode);
+
 describe("URLs (routeToPath / parsePath)", () => {
-  it("maps every screen to its own path and back", () => {
+  it("maps every fixed screen to its own path and back", () => {
     const cases: [Route, string][] = [
       [{ page: "relisten" }, "/relisten"],
-      [{ page: "relisten", showKey: "netflix:80209013" }, "/relisten/show/netflix%3A80209013"],
       [{ page: "review" }, "/review"],
       [{ page: "media" }, "/media"],
       [{ page: "media", tab: "movies" }, "/media/movies"],
@@ -168,27 +173,36 @@ describe("URLs (routeToPath / parsePath)", () => {
     }
   });
 
-  it("keeps an episode id with slashes and spaces inside ONE segment", () => {
-    const route: Route = { page: "relisten", episode, view: "player", showKey: "netflix:80209013" };
-    const path = routeToPath(route);
-    expect(path).toBe("/relisten/show/netflix%3A80209013/episode/Go%20Live%20Your%20Way%2FS01E15");
-    expect(parsePath(path)).toEqual({
-      page: "relisten",
-      pendingEpisode: { id: episode.id, view: "player", showKey: "netflix:80209013" },
-    });
+  it("never puts a show key or episode id in the URL — only opaque tokens", () => {
+    // Show keys and ids carry TITLES; a URL lands in browser history, Chrome
+    // Sync and the next user's back stack.
+    const path = routeToPath({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
+    expect(path).toBe(`/relisten/show/${S}/episode/${E}`);
+    expect(path).toMatch(/^\/relisten\/show\/[0-9a-f]{16}\/episode\/[0-9a-f]{16}$/);
+    expect(path).not.toMatch(/Go|Live|S01E15/);
+    expect(routeToPath({ page: "relisten", showKey: SHOW_KEY })).toBe(`/relisten/show/${S}`);
   });
 
-  it("encodes the synthesis/takes drill-downs, and episodes opened without a show", () => {
-    expect(routeToPath({ page: "relisten", episode, view: "synthesis" })).toBe(
-      "/relisten/episode/Go%20Live%20Your%20Way%2FS01E15/synthesis",
-    );
-    expect(parsePath("/relisten/episode/x/takes")).toEqual({
+  it("parses tokens back as PENDING routes (resolved against the library)", () => {
+    expect(parsePath(`/relisten/show/${S}`)).toEqual({ page: "relisten", pendingShow: S });
+    expect(parsePath(`/relisten/show/${S}/episode/${E}/synthesis`)).toEqual({
       page: "relisten",
-      pendingEpisode: { id: "x", view: "takes" },
+      pendingEpisode: { token: E, view: "synthesis", showToken: S },
+    });
+    expect(parsePath(`/relisten/episode/${E}/takes`)).toEqual({
+      page: "relisten",
+      pendingEpisode: { token: E, view: "takes" },
     });
     // A pending route renders back to the same path (reload is idempotent).
-    const pending: Route = { page: "relisten", pendingEpisode: { id: "a/b", view: "synthesis", showKey: "k" } };
+    const pending: Route = { page: "relisten", pendingEpisode: { token: E, view: "synthesis", showToken: S } };
     expect(parsePath(routeToPath(pending))).toEqual(pending);
+  });
+
+  it("an episode token is its DURABLE identity: a daemon row and its Drive copy share one URL", () => {
+    const local = { ...episode, captureId: "cap-9" } as LibraryEpisode;
+    const driveCopy = { ...episode, id: "Go Live Your Way/S01E15 (1)", captureId: "cap-9", source: "drive" } as unknown as LibraryEpisode;
+    expect(episodeToken(local)).toBe(episodeToken(driveCopy));
+    expect(episodeToken(local)).not.toBe(episodeToken(episode));
   });
 
   it("gives a default tab no URL of its own — one screen, one history entry", () => {
@@ -196,66 +210,79 @@ describe("URLs (routeToPath / parsePath)", () => {
     expect(routeToPath({ page: "media", tab: "shows" })).toBe("/media");
     expect(parsePath("/stats/time")).toEqual({ page: "stats" });
     expect(parsePath("/media/shows")).toEqual({ page: "media" });
-    // Browse only exists under words.
     expect(parsePath("/stats/time/browse")).toEqual({ page: "stats" });
   });
 
-  it("falls back to the landing page for anything unrecognised", () => {
-    for (const path of ["/", "", "/nope", "/relisten/show", "/relisten/episode", "/%E0%A4%A"]) {
+  it("falls back to the landing page for anything unrecognised, including a malformed token", () => {
+    for (const path of ["/", "", "/nope", "/relisten/show", "/relisten/episode", "/relisten/show/Go%20Live", `/relisten/show/${S}x`]) {
       expect(parsePath(path)).toEqual({ page: "relisten" });
     }
+    // A good show token with a bad episode token: the show.
+    expect(parsePath(`/relisten/show/${S}/episode/nope`)).toEqual({ page: "relisten", pendingShow: S });
     expect(parsePath("/stats/bogus")).toEqual({ page: "stats" });
     expect(parsePath("/media/bogus")).toEqual({ page: "media" });
-    expect(parsePath("/relisten/episode/x/bogus")).toEqual({
+    expect(parsePath(`/relisten/episode/${E}/bogus`)).toEqual({
       page: "relisten",
-      pendingEpisode: { id: "x", view: "player" },
+      pendingEpisode: { token: E, view: "player" },
     });
   });
 
-  it("backs out of a pending episode to its show, or the grid", () => {
-    expect(backTarget({ page: "relisten", pendingEpisode: { id: "x", view: "player", showKey: "s" } })).toEqual({
+  it("backs out of a pending episode to its (pending) show, or the grid", () => {
+    expect(backTarget({ page: "relisten", pendingEpisode: { token: E, view: "player", showToken: S } })).toEqual({
       page: "relisten",
-      showKey: "s",
+      pendingShow: S,
     });
-    expect(backTarget({ page: "relisten", pendingEpisode: { id: "x", view: "player" } })).toEqual({
-      page: "relisten",
-    });
-  });
-});
-
-describe("resolvePendingEpisode", () => {
-  it("finds the episode by id and keeps the view and show", () => {
-    expect(resolvePendingEpisode([episode], { id: episode.id, view: "synthesis", showKey: "s" })).toEqual({
-      page: "relisten",
-      episode,
-      view: "synthesis",
-      showKey: "s",
-    });
-  });
-
-  it("is null when the episode is gone", () => {
-    expect(resolvePendingEpisode([episode], { id: "deleted", view: "player" })).toBeNull();
+    expect(backTarget({ page: "relisten", pendingEpisode: { token: E, view: "player" } })).toEqual({ page: "relisten" });
+    expect(backTarget({ page: "relisten", pendingShow: S })).toEqual({ page: "relisten" });
   });
 });
 
 describe("pendingOutcome", () => {
-  const pending = { id: "deleted", view: "player" as const, showKey: "s" };
+  const withShow = { ...episode, show: SHOW_KEY } as LibraryEpisode;
+  const listing = (complete: boolean, episodes: LibraryEpisode[] = [withShow]) => ({ episodes, complete });
 
-  it("declares an episode gone only when every library source answered", () => {
-    expect(pendingOutcome({ episodes: [episode], complete: true }, pending)).toEqual({ kind: "gone" });
+  it("resolves an episode token, its view, and its show token", () => {
+    const showKey = [...candidateShowKeys([withShow])][0];
+    expect(
+      pendingOutcome(listing(true), {
+        page: "relisten",
+        pendingEpisode: { token: episodeToken(withShow), view: "synthesis", showToken: showToken(showKey) },
+      }),
+    ).toEqual({ kind: "found", route: { page: "relisten", episode: withShow, view: "synthesis", showKey } });
+  });
+
+  it("resolves a show token, including a single-episode card's key", () => {
+    const flat = { ...episode, id: "loose-capture", show: null } as unknown as LibraryEpisode;
+    const keys = candidateShowKeys([withShow, flat]);
+    expect(keys.has("episode:loose-capture")).toBe(true);
+    for (const key of keys) {
+      expect(pendingOutcome(listing(true, [withShow, flat]), { page: "relisten", pendingShow: showToken(key) })).toEqual({
+        kind: "found",
+        route: { page: "relisten", showKey: key },
+      });
+    }
+  });
+
+  it("declares something gone only when every library source answered", () => {
+    const pending = { page: "relisten" as const, pendingEpisode: { token: "0".repeat(16), view: "player" as const } };
+    expect(pendingOutcome(listing(true), pending)).toEqual({ kind: "gone" });
+    expect(pendingOutcome(listing(true), { page: "relisten", pendingShow: "0".repeat(16) })).toEqual({ kind: "gone" });
   });
 
   it("treats absence from an INCOMPLETE listing as unavailable — the URL must survive", () => {
     // A restored tab on a flaky network: Drive failed to list. Bouncing to
     // the show would throw away the very place the URL exists to keep.
-    expect(pendingOutcome({ episodes: [], complete: false }, pending)).toEqual({ kind: "unavailable" });
+    const pending = { page: "relisten" as const, pendingEpisode: { token: "0".repeat(16), view: "player" as const } };
+    expect(pendingOutcome(listing(false, []), pending)).toEqual({ kind: "unavailable" });
   });
 
-  it("still opens a found episode from a partial listing", () => {
-    expect(pendingOutcome({ episodes: [episode], complete: false }, { id: episode.id, view: "player" })).toEqual({
-      kind: "found",
-      route: { page: "relisten", episode, view: "player" },
-    });
+  it("still opens a found episode from a partial listing; an unknown show token just drops the show", () => {
+    expect(
+      pendingOutcome(listing(false), {
+        page: "relisten",
+        pendingEpisode: { token: episodeToken(withShow), view: "player", showToken: "f".repeat(16) },
+      }),
+    ).toEqual({ kind: "found", route: { page: "relisten", episode: withShow, view: "player" } });
   });
 });
 
@@ -354,65 +381,75 @@ describe("the route store in a browser", () => {
     expect(b.entries()).toEqual(["/stats"]);
   });
 
-  it("restores an episode URL as a pending episode", async () => {
-    const { nav } = await loadWithBrowser("/relisten/show/s1/episode/Go%20Live%20Your%20Way%2FS01E15");
-    expect(nav.getRoute()).toEqual({
-      page: "relisten",
-      pendingEpisode: { id: "Go Live Your Way/S01E15", view: "player", showKey: "s1" },
-    });
+  it("restores a show/episode URL as pending tokens", async () => {
+    const { nav } = await loadWithBrowser(`/relisten/show/${S}/episode/${E}`);
+    expect(nav.getRoute()).toEqual({ page: "relisten", pendingEpisode: { token: E, view: "player", showToken: S } });
   });
 
-  it("pushes a history entry per screen, and replace corrects in place", async () => {
+  it("pushes a history entry per drill-down, and replace corrects in place", async () => {
     const { nav, b } = await loadWithBrowser("/relisten");
-    nav.navigate({ page: "relisten", showKey: "s1" });
-    nav.navigate({ page: "relisten", episode, view: "player", showKey: "s1" });
-    expect(b.entries()).toEqual([
-      "/relisten",
-      "/relisten/show/s1",
-      "/relisten/show/s1/episode/Go%20Live%20Your%20Way%2FS01E15",
-    ]);
-    nav.navigate({ page: "relisten", showKey: "s1" }, { replace: true });
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
+    nav.navigate({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
+    expect(b.entries()).toEqual(["/relisten", `/relisten/show/${S}`, `/relisten/show/${S}/episode/${E}`]);
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY }, { replace: true });
     expect(b.entries()).toHaveLength(3);
     // Navigating to where we already are adds nothing.
-    nav.navigate({ page: "relisten", showKey: "s1" });
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
     expect(b.entries()).toHaveLength(3);
   });
 
-  it("browser back (the phone's back gesture) follows the URL", async () => {
+  it("tab switches replace — Back never walks through visited tabs", async () => {
     const { nav, b } = await loadWithBrowser("/relisten");
-    nav.navigate({ page: "relisten", showKey: "s1" });
-    nav.navigate({ page: "relisten", episode, view: "player", showKey: "s1" });
+    nav.navigate({ page: "stats" }, { replace: true });
+    nav.navigate({ page: "stats", tab: "words" }, { replace: true });
+    nav.navigate({ page: "media" }, { replace: true });
+    expect(b.entries()).toEqual(["/media"]);
+  });
+
+  it("browser back (the phone's back gesture) follows the URL, back to known data", async () => {
+    const { nav, b } = await loadWithBrowser("/relisten");
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
+    nav.navigate({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
     b.history.back();
     await Promise.resolve();
-    expect(nav.getRoute()).toEqual({ page: "relisten", showKey: "s1" });
-    // Forward again lands straight in the player: the episode is known.
+    // The token resolves from this session's memory — no library round trip.
+    expect(nav.getRoute()).toEqual({ page: "relisten", showKey: SHOW_KEY });
     b.history.forward();
     await Promise.resolve();
-    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
+    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
   });
 
   it("the app's back button IS browser back when the entry beneath is the target", async () => {
     const { nav, b } = await loadWithBrowser("/relisten");
-    nav.navigate({ page: "relisten", showKey: "s1" });
-    nav.navigate({ page: "relisten", episode, view: "player", showKey: "s1" });
-    nav.navigate({ page: "relisten", episode, view: "synthesis", showKey: "s1" });
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
+    nav.navigate({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
+    nav.navigate({ page: "relisten", episode, view: "synthesis", showKey: SHOW_KEY });
     nav.goBack();
     // In memory at once — the player keeps its episode object…
-    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
+    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
     await Promise.resolve();
     // …and history moved back rather than growing.
     expect(b.index()).toBe(2);
-    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
+    expect(nav.getRoute()).toEqual({ page: "relisten", episode, view: "player", showKey: SHOW_KEY });
   });
 
   it("back from a deep link with nothing beneath replaces, so history doesn't grow", async () => {
-    const { nav, b } = await loadWithBrowser("/relisten/show/s1/episode/x");
-    nav.navigate({ page: "relisten", episode: { ...episode, id: "x" } as LibraryEpisode, view: "player", showKey: "s1" }, {
-      replace: true,
-    });
+    const { nav, b } = await loadWithBrowser(`/relisten/show/${S}/episode/${E}`);
+    nav.navigate({ page: "relisten", episode, view: "player", showKey: SHOW_KEY }, { replace: true });
     nav.goBack();
-    expect(nav.getRoute()).toEqual({ page: "relisten", showKey: "s1" });
-    expect(b.entries()).toEqual(["/relisten/show/s1"]);
+    expect(nav.getRoute()).toEqual({ page: "relisten", showKey: SHOW_KEY });
+    expect(b.entries()).toEqual([`/relisten/show/${S}`]);
+  });
+
+  it("forgets what it opened on sign-out: the next user's back stack resolves nothing", async () => {
+    const { nav, b } = await loadWithBrowser("/relisten");
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
+    nav.resetRoute();
+    b.history.back();
+    await Promise.resolve();
+    b.history.forward();
+    await Promise.resolve();
+    expect(nav.getRoute()).toEqual({ page: "relisten" });
   });
 
   it("resetRoute (sign-out) returns to the landing page without a new entry", async () => {

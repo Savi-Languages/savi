@@ -33,6 +33,9 @@ const h = vi.hoisted(() => {
     /** When set, cloud reads wait on this until the test releases them. */
     gate: null as Promise<void> | null,
     remote: null as unknown,
+    /** engagement.sample() calls, as media positions (s) at the time. */
+    clockSamples: [] as number[],
+    audio: null as HTMLAudioElement | null,
   };
   return { state, MemoryStorage };
 });
@@ -75,7 +78,9 @@ vi.mock("../lib/audioSource", () => ({
   primeServiceWorkerToken: () => Promise.resolve(),
 }));
 
-vi.mock("../lib/useEngagementClock", () => ({ useEngagementClock: () => ({ sample: () => {} }) }));
+vi.mock("../lib/useEngagementClock", () => ({
+  useEngagementClock: () => ({ sample: () => h.state.clockSamples.push(h.state.audio?.currentTime ?? -1) }),
+}));
 vi.mock("./TargetWordsPanel", () => ({ default: () => null }));
 
 import PlayerView from "./PlayerView";
@@ -152,6 +157,7 @@ function setVisibility(v: "visible" | "hidden") {
 async function mount() {
   const view = render(<PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />);
   const media = fakeMedia(view.container.querySelector("audio")!);
+  h.state.audio = view.container.querySelector("audio");
   await flush();
   return { ...view, media };
 }
@@ -170,6 +176,7 @@ beforeEach(() => {
   h.state.cloud.clear();
   h.state.puts.length = 0;
   h.state.gate = null;
+  h.state.clockSamples.length = 0;
   setVisibility("visible");
 });
 
@@ -287,6 +294,27 @@ describe("PlayerView resume points", () => {
     media.m.currentTime = 990;
     media.metadata();
     expect(media.m.currentTime).toBe(990);
+  });
+
+  it("Play anchors the engagement clock where playback (re)starts", async () => {
+    // A lock-screen resume never runs the rAF loop; without this sample the
+    // next screen-off tick finds no anchor and credits nothing for the gap.
+    const { media } = await mount();
+    media.metadata();
+    media.m.currentTime = 42;
+    h.state.clockSamples.length = 0;
+    play();
+    expect(h.state.clockSamples).toContain(42);
+  });
+
+  it("a seek samples the clock right before AND right after the jump", async () => {
+    const { media } = await mount();
+    media.metadata();
+    media.m.currentTime = 10;
+    h.state.clockSamples.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Next line" })); // no line after 10 s → no-op
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "600000" } });
+    expect(h.state.clockSamples).toEqual([10, 600]);
   });
 
   it("Retry re-resolves the audio URL when it never loaded", async () => {

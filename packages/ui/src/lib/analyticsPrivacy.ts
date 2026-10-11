@@ -2,9 +2,9 @@
 //
 // `trackAnalyticsEvent` only ever carries codes and numbers, but posthog-js
 // adds properties of its own to EVERY event — `$current_url`, `$pathname`,
-// `$referrer`, the `$initial_*` person properties — and since every screen has
-// a URL (0.76.4), those URLs carry show and episode titles
-// (`/relisten/show/<show>/episode/<show>/<episode title>`). Its defaults also
+// `$referrer`, the `$initial_*` person properties. Since every screen has a
+// URL (0.76.4) those carry per-user show/episode tokens (opaque, but stable
+// ids — and a URL from an older build may still hold titles). Its defaults also
 // autocapture a clicked element's TEXT (an episode row, a show name) and can
 // record sessions.
 //

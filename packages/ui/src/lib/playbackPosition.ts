@@ -27,6 +27,8 @@
 // "where should I start?" decision are split so the decision is pure and
 // unit-testable (vitest runs in node, no DOM).
 
+import { sha256Hex } from "./sha256";
+
 const KEY_PREFIX = "savi.pos:";
 
 /** Below this, a position isn't worth remembering — you'd barely have started. */
@@ -69,13 +71,11 @@ export interface RemotePositions {
   put(keyHash: string, row: StoredPosition, opts: { keepalive: boolean }): Promise<unknown>;
 }
 
-/** SHA-256 hex of an episode identity, or null where WebCrypto is missing
- *  (a plain-http LAN dev host) — the cloud half then simply stays off. */
+/** SHA-256 hex of an episode identity — the key the cloud sees. Computed
+ *  synchronously (`sha256Hex`), so it works on a plain-http LAN host with no
+ *  WebCrypto; async only to keep the store's injectable `hash` signature. */
 export async function playbackKeyHash(identity: string): Promise<string | null> {
-  const subtle = typeof crypto !== "undefined" ? crypto.subtle : undefined;
-  if (!subtle) return null;
-  const digest = await subtle.digest("SHA-256", new TextEncoder().encode(identity));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(identity);
 }
 
 export interface SaveOptions {
@@ -273,7 +273,7 @@ export class PlaybackPositions {
   /**
    * Ask the cloud where this episode was left. Resolves the row, `null` when
    * the cloud has none, or `undefined` when it couldn't say (offline, signed
-   * out, not deployed, no WebCrypto). Never rejects and never times out —
+   * out, not deployed). Never rejects and never times out —
    * the caller applies a late answer itself. Until it settles (or
    * {@link REMOTE_HOLD_MAX_MS} passes), cloud writes for this episode are held.
    */
