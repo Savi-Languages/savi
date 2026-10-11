@@ -12,6 +12,8 @@ vi.mock("../lib/instances", () => ({ api: { getSettings: mocks.settings, setToke
 vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: mocks.audio, resetAudioSync: mocks.resetAudio }));
 vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: mocks.condensed, resetCondensedPlayback: mocks.resetCondensed }));
 vi.mock("../lib/appLang", () => ({ loadAppLang: mocks.lang, resetAppLang: mocks.resetLang }));
+vi.mock("../lib/transcriptSyncSettings", () => ({loadTranscriptSync:vi.fn(),resetTranscriptSync:vi.fn()}));
+vi.mock("../lib/wordToolsPreference", () => ({loadWordToolsPreference:vi.fn(),resetWordToolsPreference:vi.fn()}));
 vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
 vi.mock("./LoginForm", () => ({ default: () => <p>Sign in</p> }));
 
