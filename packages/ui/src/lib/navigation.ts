@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 import type { LibraryEpisode } from "./driveLibrary";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
+export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -27,7 +27,18 @@ export type Route =
   /** One show's episodes, newest first. */
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
-  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | {
+      page: "relisten";
+      episode: LibraryEpisode;
+      view: EpisodeView;
+      showKey?: string;
+      /** Ordered episodes from the list that opened this player. Kept in the
+       * route so completion can advance without a second library fetch. */
+      episodeQueue?: LibraryEpisode[];
+      /** True only for the episode reached automatically at completion. */
+      autoPlay?: boolean;
+    }
+  | { page: "reading"; bookId?: string; shows?: boolean; showKey?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -41,10 +52,11 @@ export type StatsTab = "time" | "words";
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
 
-export const PAGES: readonly PageId[] = ["relisten", "review", "media", "stats", "settings"];
+export const PAGES: readonly PageId[] = ["relisten", "reading", "review", "media", "stats", "settings"];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
+  reading: "Reading",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -69,6 +81,11 @@ export function backTarget(route: Route): Route | null {
   // to them — the only non-Re-listen route that does.
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
+  }
+  if (route.page === "reading") {
+    if(route.bookId) return route.showKey ? {page:"reading",shows:true,showKey:route.showKey} : {page:"reading"};
+    if(route.showKey) return {page:"reading",shows:true};
+    return route.shows ? {page:"reading"} : null;
   }
   if (route.page !== "relisten") return null;
 

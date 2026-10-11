@@ -396,3 +396,9 @@ describe("driveLibraryEpisode", () => {
     expect(rows.filter((r) => r.captureId !== "a").map((r) => r.captureId)).toEqual(["b"]);
   });
 });
+
+it('uses the current Drive file IDs when a saved native revision is older',()=>{
+  const saved={captureId:'same',episodeId:'old path',audioFileId:'old-a',sidecarFileId:'old-s'} as DriveEpisode;
+  const current={...saved,episodeId:'new path',audioFileId:'new-a',sidecarFileId:'new-s'};
+  expect(driveCopyOf(driveLibraryEpisode(saved),[current])).toBe(current);
+});

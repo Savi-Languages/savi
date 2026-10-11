@@ -1,0 +1,55 @@
+import { expect, it } from "vitest";
+import { flaggedActions } from "./episodeStudy";
+import { recapPlan } from "./recapPlan";
+import type { Sidecar, SynthesisReport } from "./types";
+it("uses server analyzer identities and immutable retry-safe flag IDs, not compound display words", () => {
+  const actions = flaggedActions("ja", "ep", 7, ["秩序", "守る"], 1234);
+  expect(actions.map((a) => a.lemma)).toEqual(["秩序", "守る"]);
+  expect(
+    actions.every((a) => a.kind === "flagged" && a.occurredAtMs === 1234),
+  ).toBe(true);
+  expect(new Set(actions.map((a) => a.id)).size).toBe(2);
+  expect(actions[0].source).toBe("episode:ep:line:7");
+});
+it("builds the desktop recap order and exact silence timing from source line indexes", () => {
+  const report = {
+    wordBox: [
+      { lemma: "A", lineIndexes: [7] },
+      { lemma: "B", lineIndexes: [42] },
+    ],
+    new: [],
+  } as unknown as SynthesisReport;
+  const sidecar = {
+    lines: [
+      { index: 7, startMs: 1000, endMs: 3000 },
+      { index: 42, startMs: 9000, endMs: 10000 },
+    ],
+  } as Sidecar;
+  const plan = recapPlan(
+    report,
+    { new: [], wordBox: [{ lemma: "B", graduationCandidate: true } as never] },
+    sidecar,
+  );
+  expect(plan.words).toEqual(["B", "A"]);
+  expect(plan.segments).toEqual([
+    { startMs: 9000, endMs: 10000 },
+    { silenceMs: 400 },
+    { startMs: 9000, endMs: 10000 },
+    { silenceMs: 900 },
+    { startMs: 1000, endMs: 3000 },
+    { silenceMs: 400 },
+    { startMs: 1000, endMs: 3000 },
+  ]);
+});
+it("does not silently invent audio for missing recap lines", () => {
+  expect(() =>
+    recapPlan(
+      {
+        new: [{ lemma: "missing", lineIndexes: [5] }],
+        wordBox: [],
+      } as unknown as SynthesisReport,
+      { new: [], wordBox: [] },
+      { lines: [] } as unknown as Sidecar,
+    ),
+  ).toThrow("No words");
+});

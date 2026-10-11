@@ -134,6 +134,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Playback exposure for Drive-sourced episodes (web/phone have no
         // daemon to tokenize the line) — the cloud tokenizes + ingests.
         .route("/v2/events/heard", post(routes::post_heard))
+        .route("/v2/events/heard-once", post(routes::post_heard_once))
         // Read/write contract (Level-2): the cloud is the sole source of truth +
         // Level-2 engine; web AND desktop read words from here. More endpoints
         // (synthesis, word detail, stats) follow the same shape.

@@ -79,6 +79,10 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/events/session` | Record a block of actively-engaged learning time. | [post-events-session.md](post-events-session.md) |
 | POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
 | POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
+| GET | `/v2/reading/tools` | Report optional local alignment and Anki capabilities. | [reading-tools.md](reading-tools.md) |
+| POST | `/v2/reading/align` | Start or resume a private local audio-alignment job. | [reading-tools.md](reading-tools.md) |
+| GET | `/v2/reading/align/{id}` | Read an owner-scoped alignment job's status and result. | [reading-tools.md](reading-tools.md) |
+| POST | `/v2/reading/anki` | Export a bounded Reading word or sentence card through AnkiConnect. | [reading-tools.md](reading-tools.md) |
 | GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
 | POST | `/v2/outbox/ack` | Mark outbox rows the cloud accepted as synced. | [post-outbox-ack.md](post-outbox-ack.md) |
 | GET | `/v2/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |

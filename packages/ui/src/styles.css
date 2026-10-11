@@ -436,6 +436,54 @@ button {
   margin: 6px 0;
 }
 
+.def-quote-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.def-quote-card p {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.def-quote-play {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #07141d;
+  background: var(--accent);
+}
+
+.def-source,
+.def-metadata {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.def-metadata {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.def-metadata p {
+  margin: 4px 0;
+}
+
 .def-entry {
   border-top: 1px solid var(--border);
   padding: 10px 0;
@@ -481,7 +529,7 @@ button {
 
 .line {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   width: 100%;
   text-align: left;
@@ -508,7 +556,6 @@ button {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  margin-top: 4px;
   flex-shrink: 0;
   min-width: 34px;
 }
@@ -531,10 +578,44 @@ button {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
-  padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  /* Android WebView can report a zero CSS safe-area inset even while the
+     system gesture handle still overlays the bottom of the app. Keep the
+     transport row comfortably above that handle on every native surface. */
+  padding: 10px 16px max(34px, calc(env(safe-area-inset-bottom) + 10px));
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.playback-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.playback-mode button {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.playback-mode button.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.playback-mode-hint {
+  min-height: 16px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }
 
 .seek-row {
@@ -596,8 +677,86 @@ button {
   background: var(--surface-2);
 }
 
-.speed-btn.spacer {
-  visibility: hidden;
+.sleep-timer {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.sleep-timer-trigger {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sleep-timer-trigger.on {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sleep-timer-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 16px);
+  z-index: 10;
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - 120px);
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 8px 32px #0003;
+}
+
+.sleep-timer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sleep-timer-panel p {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sleep-timer-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.sleep-timer-panel .sleep-timer-hint {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+
+.sleep-timer-cancel {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.sleep-timer-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .buttons-row { gap: 4px; }
+  .buttons-row > .ctl-btn { min-width: 44px; min-height: 48px; }
+  .buttons-row > .play-btn { width: 60px; height: 60px; }
+  .buttons-row > .speed-btn { min-width: 48px; }
 }
 
 /* ── Synthesis overlay ─────────────────────────────────────────────── */
@@ -1169,6 +1328,67 @@ button {
   align-self: center;
 }
 
+/* Player settings use the same native-friendly bottom sheet as settings, but
+   need a bounded scroller because target-word lists can be long. */
+.player-settings {
+  max-height: min(82dvh, 760px);
+}
+
+.player-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.player-settings-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.player-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.player-settings-section h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.player-settings .transcript-tools {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.player-settings-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.player-settings-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.player-settings-actions button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
 /* ── Drive audio sync (settings section) ───────────────────────────────────── */
 .drive-sync {
   border-top: 1px solid var(--border);
@@ -1335,6 +1555,17 @@ button {
 
 .auth-switch:hover {
   color: var(--accent);
+}
+
+.auth-recovery-signout {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.auth-card button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 /* Web shell: a small fixed sign-out, clear of WordsView's topbar. */

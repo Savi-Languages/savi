@@ -1,0 +1,375 @@
+import { describe, expect, it } from "vitest";
+import { ApiError } from "./api";
+import { ReadingRepository, type ReadingCache } from "./readingRepository";
+import {
+  emptyReadingProgress,
+  type ReadingDocument,
+  type ReadingRecord,
+} from "./reading";
+class Cache implements ReadingCache {
+  values = new Map<string, unknown>();
+  fail = false;
+  async get<T>(key: string) {
+    return this.values.get(key) as T | undefined;
+  }
+  async put<T>(key: string, value: T) {
+    if (this.fail) throw Error("disk full");
+    this.values.set(key, structuredClone(value));
+  }
+  async delete(key: string) {
+    this.values.delete(key);
+  }
+  async all<T>(prefix: string) {
+    return [...this.values]
+      .filter(([k]) => k.startsWith(prefix))
+      .map(([, v]) => v as T);
+  }
+}
+const doc: ReadingDocument = {
+  id: "11111111-1111-4111-8111-111111111111",
+  title: "Test",
+  author: "",
+  lang: "ja",
+  sentences: [{ text: "猫。" }, { text: "犬。" }],
+};
+function server() {
+  let remote: ReadingRecord | undefined;
+  let offline = false;
+  const calls: string[] = [];
+  return {
+    set offline(v: boolean) {
+      offline = v;
+    },
+    get remote() {
+      return remote;
+    },
+    calls,
+    request: async <T>(
+      path: string,
+      method: string,
+      body: unknown,
+    ): Promise<T> => {
+      calls.push(method + path);
+      if (offline) throw new ApiError(0, "offline");
+      if (method === "POST")
+        remote ??= {
+          document: body as ReadingDocument,
+          progress: emptyReadingProgress(),
+          version: 1,
+          updatedAtMs: 1,
+        };
+      if (method === "PUT") {
+        const b = body as {
+          expectedVersion: number;
+          progress: ReadingRecord["progress"];
+        };
+        if (b.expectedVersion !== remote?.version)
+          throw new ApiError(409, "conflict");
+        remote = {
+          ...remote!,
+          progress: b.progress,
+          version: remote!.version + 1,
+        };
+      }
+      return structuredClone(remote) as T;
+    },
+  };
+}
+describe("reading persistence", () => {
+  it("recovers an offline import, audio and latest progress after reload, within one account", async () => {
+    const cache = new Cache(),
+      s = server();
+    s.offline = true;
+    const first = new ReadingRepository("alice", cache, s.request);
+    expect((await first.add(doc, new Blob(["audio"]))).pending).toBe(true);
+    await first.save(doc.id, {
+      ...emptyReadingProgress(),
+      sentence: 1,
+      audioMs: 500,
+    });
+    const reloaded = new ReadingRepository("alice", cache, s.request);
+    expect((await reloaded.open(doc.id)).record.progress.sentence).toBe(1);
+    expect((await reloaded.audio(doc.id))?.size).toBe(5);
+    expect(
+      await new ReadingRepository("bob", cache, s.request).audio(doc.id),
+    ).toBeUndefined();
+    s.offline = false;
+    await reloaded.syncAll();
+    expect(s.remote?.progress.sentence).toBe(1);
+    expect((await reloaded.open(doc.id)).pending).toBe(false);
+  });
+  it("serializes rapid progress saves and requires explicit resolution of a newer device", async () => {
+    const cache = new Cache(),
+      s = server(),
+      a = new ReadingRepository("a", cache, s.request);
+    await a.add(doc);
+    await Promise.all([
+      a.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }),
+      a.save(doc.id, { ...emptyReadingProgress(), audioMs: 200 }),
+    ]);
+    expect(s.remote?.progress.audioMs).toBe(200);
+    const b = new ReadingRepository("a", new Cache(), s.request);
+    await b.open(doc.id);
+    await b.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });
+    await expect(a.save(doc.id, emptyReadingProgress())).rejects.toMatchObject({
+      status: 409,
+    });
+    expect((await a.open(doc.id)).pending).toBe(true);
+    expect((await a.useCloudVersion(doc.id)).progress.sentence).toBe(1);
+    expect((await a.open(doc.id)).pending).toBe(false);
+  });
+  it("does not hide disk errors or authentication failures as offline success", async () => {
+    const cache = new Cache(),
+      s = server(),
+      a = new ReadingRepository("a", cache, s.request);
+    await a.add(doc);
+    const broken = new ReadingRepository("a", cache, async <T>() => {
+      throw new ApiError(401, "expired");
+      return undefined as T;
+    });
+    await expect(
+      broken.save(doc.id, emptyReadingProgress()),
+    ).rejects.toMatchObject({ status: 401 });
+    const writeFails = new ReadingRepository(
+      "a",
+      cache,
+      async <T>(...args: Parameters<typeof s.request>) => {
+        const r = await s.request<T>(...args);
+        cache.fail = true;
+        return r;
+      },
+    );
+    await expect(writeFails.sync(doc.id)).rejects.toThrow("disk full");
+  });
+});
+
+it("reopening the bundled story never resets existing progress or overwrites immutable text", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("sample", cache, s.request);
+  await r.add(doc);
+  await r.save(doc.id, {
+    ...emptyReadingProgress(),
+    sentence: 1,
+    audioMs: 800,
+  });
+  const again = await r.add(doc);
+  expect(again.record.progress.sentence).toBe(1);
+  expect(s.remote?.progress.audioMs).toBe(800);
+  const anotherDevice = new ReadingRepository("sample", new Cache(), s.request);
+  expect((await anotherDevice.add(doc)).record.progress.sentence).toBe(1);
+  await expect(r.add({ ...doc, title: "different" })).rejects.toThrow(
+    /different content/i,
+  );
+});
+it("keeps captured-show transcripts local when transcript sync is off", async () => {
+  const cache = new Cache();
+  const request = async <T>() => {
+    throw Error("cloud request must not run");
+    return undefined as T;
+  };
+  const episodeDocument: ReadingDocument = {
+    ...doc,
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const result = await new ReadingRepository("private", cache, request).add(episodeDocument);
+  expect(result.pending).toBe(true);
+  expect((await cache.all("account:private:book:"))).toHaveLength(1);
+});
+it("a conflicting book does not block syncing another import", async () => {
+  const cache = new Cache(),
+    s = server();
+  let offline = true;
+  const r = new ReadingRepository(
+    "batch",
+    cache,
+    async <T>(path: string, method: string, body: unknown) => {
+      if (offline) throw new ApiError(0, "offline");
+      if ((body as ReadingDocument)?.id === doc.id || path.includes(doc.id))
+        throw new ApiError(409, "another device");
+      return s.request<T>(path, method, body);
+    },
+  );
+  await r.add(doc);
+  const other = { ...doc, id: "22222222-2222-4222-8222-222222222222" };
+  await r.add(other);
+  offline = false;
+  await expect(r.syncAll()).rejects.toThrow();
+  expect(s.remote?.document.id).toBe(other.id);
+});
+it("removes a rejected new import instead of leaving it permanently pending", async () => {
+  const cache = new Cache();
+  const r = new ReadingRepository("rejected", cache, async <T>() => {
+    throw new ApiError(400, "invalid reading");
+    return undefined as T;
+  });
+  await expect(r.add(doc, new Blob(["audio"]))).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(await cache.all("account:rejected:book:")).toEqual([]);
+  expect(await cache.get("account:rejected:audio:" + doc.id)).toBeUndefined();
+});
+it.each([401, 409])(
+  "preserves a pending import and its audio after status %s",
+  async (status) => {
+    const cache = new Cache();
+    const r = new ReadingRepository("recoverable", cache, async <T>() => {
+      throw new ApiError(status, "recoverable account state");
+      return undefined as T;
+    });
+    await expect(r.add(doc, new Blob(["audio"]))).rejects.toMatchObject({
+      status,
+    });
+    expect(await cache.all("account:recoverable:book:")).toHaveLength(1);
+    expect(
+      await cache.get("account:recoverable:audio:" + doc.id),
+    ).toBeDefined();
+  },
+);
+it("reconciles a committed write whose response was lost before saving newer progress", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("reconcile", cache, s.request);
+  await r.add(doc);
+  let loseResponse = true;
+  const uncertain = new ReadingRepository(
+    "reconcile",
+    cache,
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (args[1] === "PUT" && loseResponse) {
+        loseResponse = false;
+        throw new ApiError(0, "response lost");
+      }
+      return result;
+    },
+  );
+  expect(
+    (await uncertain.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }))
+      .pending,
+  ).toBe(true);
+  const saved = await uncertain.save(doc.id, {
+    ...emptyReadingProgress(),
+    audioMs: 200,
+  });
+  expect(saved.pending).toBe(false);
+  expect(saved.record.progress.audioMs).toBe(200);
+  expect(s.remote?.progress.audioMs).toBe(200);
+});
+it("uses the local book during a cloud outage but still reports an expired account", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("outage", cache, s.request);
+  await r.add(doc);
+  const unavailable = new ReadingRepository("outage", cache, async () => {
+    throw new ApiError(503, "maintenance");
+  });
+  expect((await unavailable.open(doc.id)).record.document.id).toBe(doc.id);
+  const expired = new ReadingRepository("outage", cache, async () => {
+    throw new ApiError(401, "expired");
+  });
+  await expect(expired.open(doc.id)).rejects.toMatchObject({ status: 401 });
+});
+
+it("checks audio presence using keys without loading audiobook bytes", async () => {
+  const cache = new Cache();
+  const keys: string[] = [];
+  const keyed = Object.assign(cache, {
+    has: async (key: string) => {
+      keys.push(key);
+      return key.endsWith(":audio:present");
+    },
+  });
+  cache.get = async () => {
+    throw Error("Audio bytes must not be read by the library");
+  };
+  const repository = new ReadingRepository("presence-test", keyed);
+  expect(await repository.hasAudio("present")).toBe(true);
+  expect(await repository.hasAudio("missing")).toBe(false);
+  expect(keys).toEqual([
+    "account:presence-test:audio:present",
+    "account:presence-test:audio:missing",
+  ]);
+});
+
+it.each([false, true])(
+  "keeps a local checkpoint written during slow sync (network failure: %s)",
+  async (fail) => {
+    const cache = new Cache(),
+      s = server();
+    let release!: () => void,
+      entered!: () => void,
+      slow = false;
+    const waiting = new Promise<void>((r) => (entered = r));
+    const r = new ReadingRepository(
+      "checkpoint",
+      cache,
+      async <T>(...args: Parameters<typeof s.request>) => {
+        if (slow && args[1] === "PUT") {
+          entered();
+          await new Promise<void>((r) => (release = r));
+          if (fail) throw new ApiError(0, "offline");
+        }
+        return s.request<T>(...args);
+      },
+    );
+    await r.add(doc);
+    await r.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }, true);
+    slow = true;
+    const sync = r.sync(doc.id);
+    await waiting;
+    await r.save(
+      doc.id,
+      { ...emptyReadingProgress(), sentence: 1, audioMs: 200 },
+      true,
+    );
+    release();
+    await sync;
+    const reloaded = new ReadingRepository("checkpoint", cache, s.request);
+    expect((await reloaded.open(doc.id)).record.progress.audioMs).toBe(200);
+    await reloaded.sync(doc.id);
+    expect(s.remote?.progress.audioMs).toBe(200);
+  },
+);
+
+it("does not let a slow open overwrite a newer local checkpoint", async () => {
+  const cache = new Cache(),
+    s = server();
+  let slow = false,
+    entered!: () => void,
+    release!: () => void;
+  const waiting = new Promise<void>((r) => (entered = r));
+  const r = new ReadingRepository(
+    "open-race",
+    cache,
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (slow && args[1] === "GET") {
+        entered();
+        await new Promise<void>((r) => (release = r));
+      }
+      return result;
+    },
+  );
+  await r.add(doc);
+  slow = true;
+  const opening = r.open(doc.id);
+  await waiting;
+  await r.save(doc.id, { ...emptyReadingProgress(), sentence: 1 }, true);
+  release();
+  expect((await opening).record.progress.sentence).toBe(1);
+  expect((await r.open(doc.id)).pending).toBe(true);
+});

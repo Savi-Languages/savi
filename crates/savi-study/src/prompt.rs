@@ -69,3 +69,4 @@ pub fn format_dialogue(sentence: &str, prev_lines: &[String], next_lines: &[Stri
     }
     d.trim_end().to_string()
 }
+

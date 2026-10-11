@@ -357,6 +357,8 @@ export interface AnnotatedToken {
 export interface AnnotatedLine {
   index: number;
   tokens: AnnotatedToken[];
+  /** Desktop analyzer identities with the Known shield, before compound merging. */
+  flagLemmas?: string[];
 }
 
 export interface AnnotatedResponse {
@@ -382,6 +384,7 @@ export interface DictEntry {
 }
 
 export interface DictResponse {
+  metadata?:{common:boolean;frequencyBand:{min:number;max:number;source:string}|null;kanjiLevels:{kanji:string;level:number}[];levelSource:string};
   lang: string;
   term: string;
   entries: DictEntry[];

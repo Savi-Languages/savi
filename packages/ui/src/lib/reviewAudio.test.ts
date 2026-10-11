@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(()=>({episodes:vi.fn(), library:vi.fn(), sidecar:vi.fn(), audio:vi.fn()}));
-vi.mock('./instances',()=>({api:{},daemonApi:{getEpisodes:mocks.episodes}}));
+vi.mock('./instances',()=>({api:{},daemonApi:{hasBaseUrl:true,getEpisodes:mocks.episodes}}));
 vi.mock('./immersion',()=>({immersionLibrary:mocks.library}));
 vi.mock('./audioSource',()=>({resolveSidecar:mocks.sidecar,resolveAudioUrl:mocks.audio}));
 import {reviewAudio, type WatchReviewItem} from './watchReview';
