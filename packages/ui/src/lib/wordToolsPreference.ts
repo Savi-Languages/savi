@@ -10,6 +10,7 @@ export interface WordToolsPreference {
 export const DEFAULT_WORD_TOOLS: WordToolsPreference = { enabled: true };
 
 let current: WordToolsPreference = { ...DEFAULT_WORD_TOOLS };
+let generation = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -27,8 +28,10 @@ function normalize(value: unknown): WordToolsPreference {
 
 /** Load the roaming preference after sign-in. Word help defaults on offline. */
 export async function loadWordToolsPreference(api: ApiClient): Promise<void> {
+  const request = ++generation;
   try {
     const row = (await api.getSettings()).settings[SETTING_KEY];
+    if (request !== generation) return;
     if (row) current = normalize(row.value);
   } catch {
     // Keep the useful default when settings are unavailable.
@@ -38,6 +41,7 @@ export async function loadWordToolsPreference(api: ApiClient): Promise<void> {
 }
 
 export function setWordToolsPreference(api: ApiClient, enabled: boolean): void {
+  generation++;
   current = { enabled };
   emit();
   void api.putSetting(SETTING_KEY, current, Date.now()).catch(() => {
@@ -46,6 +50,7 @@ export function setWordToolsPreference(api: ApiClient, enabled: boolean): void {
 }
 
 export function resetWordToolsPreference(): void {
+  generation++;
   current = { ...DEFAULT_WORD_TOOLS };
   emit();
 }
