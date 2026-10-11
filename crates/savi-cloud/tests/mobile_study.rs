@@ -245,3 +245,8 @@ async fn episode_analysis_restores_synced_annotations_and_synthesis_without_expo
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+#[tokio::test] async fn japanese_card_rejects_explicit_other_language_before_generation() {
+ let (status,_) = request(app(),"/v2/review/card",serde_json::json!({"lang":"es","episodeId":"ep","lineText":"Hola","term":"hola","enrich":true})).await;
+ assert_eq!(status,400);
+}
