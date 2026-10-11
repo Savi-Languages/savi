@@ -118,3 +118,18 @@ GC is disabled for previews. No production migration or cleanup ran. A read-only
 2026-10-11 production existence check showed the receipt table is not deployed.
 Version/capability coordination for normal native producer enablement remains in
 #72. This backend preserves legacy no-ID requests and does not enable that client.
+
+## Receipt-required native rollout follow-up
+
+Implementation `e571db46`, expanded contract tests `4bc9ea16`. Adds the dedicated
+`/v2/events/heard-once` route and `heardOnceV1` capability. Native queue entries
+persist strict routing and require matching receipt echoes; older server revisions
+return 404, retaining the original item with bounded retry backoff. Optional IDs
+on the legacy route cannot provide that rollback guarantee.
+
+Opus 5.5 read-only CLI review found no server correctness blocker. Codex verified
+the label-gated preview workflow (the label remains absent), the existing table
+doc and the global version bump to 0.76.4. Removed obsolete capability-only docs,
+added strict route null/empty-ID, missing-time, changed-content and expiry cases,
+and ran real PostgreSQL acceptance through the strict route. All passed. ASB #55
+is the version-only companion. No production migration or deployment occurred.
