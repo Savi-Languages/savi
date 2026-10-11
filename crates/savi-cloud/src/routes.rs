@@ -36,6 +36,7 @@ pub async fn health() -> &'static str {
 pub async fn info() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "service": "savi-cloud",
+        "capabilities": {"heardReceiptsV1": true},
         "version": env!("CARGO_PKG_VERSION"),
         "gitSha": env!("SAVI_GIT_SHA"),
         "builtAt": env!("SAVI_BUILT_AT"),
