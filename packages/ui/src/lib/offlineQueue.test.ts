@@ -63,10 +63,28 @@ const heard = (lineId: number): HeardPayload => ({
   mediaTimeMs: lineId * 1000,
 });
 
+it("drops expired listening retries without re-keying or blocking new activity", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  await queue.enqueue("heardText", {eventId:"old-listen",lang:"es",text:"gato",occurredAtMs:Date.now()-31*86_400_000});
+  await queue.enqueue("markKnown", {lang:"es",lemma:"perro"});
+  const {poster,posted}=stubPoster();
+  expect(await queue.drain(poster,poster)).toEqual({posted:1,remaining:0,expired:1});
+  expect(posted.map(p=>p.kind)).toEqual(["markKnown"]);
+});
+
+it("accepts authoritative server expiry even when the client clock disagrees", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  await queue.enqueue("heardText", {lang:"es",text:"gato"});
+  const {poster}=stubPoster();
+  poster.postHeardText=async()=>({lemmas:0,expired:true});
+  expect(await queue.drain(poster,poster)).toEqual({posted:0,remaining:0,expired:1});
+  expect(describeQueueDrain({posted:0,remaining:0,expired:1})).toContain("older than 30 days");
+});
+
 it("reuses the durable heard event ID after a lost reply and queue restart", async () => {
   const store = new MemoryQueueStore();
   const queue = new OfflineQueue(store);
-  const payload = { lang: "es", text: "gato", occurredAtMs: 123 };
+  const payload = { lang: "es", text: "gato", occurredAtMs: Date.now() };
   const first = await queue.enqueue("heardText", payload);
   const attempts: HeardTextPayload[] = [];
   const { poster } = stubPoster();
@@ -86,7 +104,7 @@ it("reuses the durable heard event ID after a lost reply and queue restart", asy
 
 it("preserves a producer's event ID when moving a native event into a new queue row", async () => {
   const queue = new OfflineQueue(new MemoryQueueStore());
-  const payload = { lang: "es", text: "gato", eventId: "native-event-1" };
+  const payload = { lang: "es", text: "gato", eventId: "native-event-1", occurredAtMs: Date.now() };
   await queue.enqueue("heardText", payload, { id: "different-queue-row" });
   const { poster, posted } = stubPoster();
   await queue.drain(poster, poster);
@@ -191,7 +209,7 @@ describe("OfflineQueue.drain", () => {
     await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
     await queue.enqueue(
       "heardText",
-      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" },
+      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3", occurredAtMs: Date.now() },
       { id: "b", ts: 2 },
     );
     await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
