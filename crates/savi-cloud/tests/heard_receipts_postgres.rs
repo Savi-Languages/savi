@@ -20,7 +20,8 @@ fn app(store: Arc<PgStore>) -> axum::Router {
     build_router(Arc::new(AppState {
         store,
         deck_cache: Default::default(),
-        reading_evidence_cache:Default::default(),coverage_cache:Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),

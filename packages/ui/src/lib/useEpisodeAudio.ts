@@ -8,8 +8,9 @@ export function episodeAssetKey(episode: LibraryEpisode, kind: 'audio' | 'sideca
   return JSON.stringify([episode.source, episode.id, episode.captureId,
     kind === 'audio' ? episode.drive?.audioFileId : episode.drive?.sidecarFileId,
     kind === 'audio' ? episode.drive?.audioRevision : episode.drive?.sidecarRevision,
-    // A local capture can grow in place; Drive publishes explicit revisions.
-    episode.source === 'daemon' ? [episode.durationMs, episode.lineCount] : null]);
+    // Refresh local subtitle data when capture grows, without reloading the
+    // stable audio URL and resetting an active HTML media element.
+    episode.source === 'daemon' && kind === 'sidecar' ? [episode.durationMs, episode.lineCount] : null]);
 }
 export function useEpisodeAudio(episode: LibraryEpisode, accountId: string | undefined, retry: number, onError: (s: string) => void) {
   const key = JSON.stringify([accountId, retry, episodeAssetKey(episode, 'audio'), daemonApi.baseUrl]);

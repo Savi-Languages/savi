@@ -24,3 +24,13 @@ it('revokes a late prior-account result and never publishes it',async()=>{
  await waitFor(()=>expect(result.current).toBe('blob:new'));
  await act(async()=>finish({url:'blob:old',revoke}));expect(revoke).toHaveBeenCalledOnce();expect(result.current).toBe('blob:new');
 });
+
+it('keeps daemon audio stable when a library poll corrects duration or line count', async () => {
+ const local = {...ep, source:'daemon', drive:undefined, captureId:'capture', durationMs:1000, lineCount:1};
+ resolve.mockResolvedValue({url:'http://local/audio/capture'});
+ const {rerender,result}=renderHook(({episode})=>useEpisodeAudio(episode,'a',0,vi.fn()),{initialProps:{episode:local}});
+ await waitFor(()=>expect(result.current).toBe('http://local/audio/capture'));
+ rerender({episode:{...local,durationMs:2000,lineCount:2}});
+ expect(result.current).toBe('http://local/audio/capture');
+ expect(resolve).toHaveBeenCalledTimes(1);
+});

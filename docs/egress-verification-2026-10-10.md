@@ -11,7 +11,7 @@ The Firebase incident and Supabase incident are distinct: October 3 Cloud Run lo
 ## Changes
 
 - Cache one current transcript annotation per player/account/content identity; library metadata polls do not reload unchanged audio or analysis.
-- Refresh deduplicated knowledge labels through bounded, authenticated `/v2/study/coverage`; unchanged replies are under 100 bytes. Negotiate gzip for larger cloud responses.
+- Refresh deduplicated knowledge labels through bounded, authenticated `/v2/study/coverage`; unchanged replies are under 192 bytes after adding the reusable term key. Negotiate gzip for larger cloud responses.
 - Pause background/minimized work. Retain in-flight results across visibility changes; fence account/content/knowledge changes. Initial and explicit failures require Retry; automatic overlay failures back off five minutes.
 - Keep the player in one AppShell slot across navigation. Hidden library/Reading pages remain unmounted. Closing a word dialog alone no longer repeats study analysis.
 - Fence settings reads behind pending writes and distinguish JWT renewal from account changes.

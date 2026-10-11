@@ -311,7 +311,7 @@ async fn coverage_updates_reading_status_without_transcript_download() {
     assert!(after.get("annotated").is_none());
     body["previous"] = after["revision"].clone();
     let (_, same) = request(router, "/v2/study/coverage", body).await;
-    assert!(same.get("labels").is_none()); assert!(same.to_string().len() < 100);
+    assert!(same.get("labels").is_none()); assert_eq!(same["termsKey"], before["termsKey"]); assert_eq!(same.as_object().unwrap().len(), 2); assert!(same.to_string().len() < 192);
 }
 
 #[tokio::test]
@@ -419,3 +419,25 @@ async fn malformed_optional_anki_snapshot_does_not_break_word_tools() {
  let (status,_) = request(app(),"/v2/review/card",serde_json::json!({"lang":"es","episodeId":"ep","lineText":"Hola","term":"hola","enrich":true})).await;
  assert_eq!(status,400);
 }
+
+#[tokio::test]
+async fn gzip_negotiation_reduces_large_transcript_responses() {
+    let router = app();
+    let body = serde_json::json!({"episodeId":"ep","lang":"ja","lines":(0..80).map(|index|serde_json::json!({"index":index,"text":"食べました。秩序を守る。"})).collect::<Vec<_>>()}).to_string();
+    let send = |encoding: &str| Request::builder().method("POST").uri("/v2/study/episode")
+        .header("authorization","Bearer dev:learner-a").header("content-type","application/json")
+        .header("accept-encoding",encoding).body(Body::from(body.clone())).unwrap();
+    let plain=router.clone().oneshot(send("identity")).await.unwrap();
+    assert_eq!(plain.status(),200);
+    assert!(plain.headers().get("content-encoding").is_none());
+    let plain=plain.into_body().collect().await.unwrap().to_bytes();
+    let compressed=router.oneshot(send("gzip")).await.unwrap();
+    assert_eq!(compressed.status(),200);
+    assert_eq!(compressed.headers()["content-encoding"],"gzip");
+    let compressed=compressed.into_body().collect().await.unwrap().to_bytes();
+    assert!(compressed.len() < plain.len()/2);
+    let mut decoded=Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(compressed.as_ref()), &mut decoded).unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(),serde_json::from_slice::<serde_json::Value>(&plain).unwrap());
+}
+
