@@ -195,7 +195,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (consent.status === "needed") {
-    return <ConsentScreen onDecline={() => void client.auth.signOut()} />;
+    return <><ConsentScreen onDecline={() => void signOut()} />{signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}</>;
   }
-  return <>{signedIn(session, () => void client.auth.signOut())}</>;
+  return <>{signedIn(session, () => void signOut())}{signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}</>;
 }

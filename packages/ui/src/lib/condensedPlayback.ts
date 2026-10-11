@@ -65,6 +65,7 @@ export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = { enabled: 
 
 let current: CondensedPlaybackSettings = { ...DEFAULT_CONDENSED_PLAYBACK };
 let generation = 0;
+let choiceGeneration = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -107,9 +108,15 @@ export async function loadCondensedPlayback(api: ApiClient): Promise<"loaded" | 
 export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
   // A local choice wins over any cloud read that was already in flight.
   generation++;
+  const choice = ++choiceGeneration;
   current = { enabled };
   emit();
-  void api.putSetting(SETTING_KEY, current, Date.now()).catch(() => {
+  void api.putSetting(SETTING_KEY, current, Date.now()).then(() => {
+    if (choice !== choiceGeneration) return;
+    generation++;
+    current = { enabled };
+    emit();
+  }).catch(() => {
     // A lost write keeps working on this device; the next load reconciles.
   });
 }
@@ -117,6 +124,7 @@ export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
 /** Clear account-scoped state and invalidate a cloud read already in flight. */
 export function resetCondensedPlayback(): void {
   generation++;
+  choiceGeneration++;
   current = { ...DEFAULT_CONDENSED_PLAYBACK };
   emit();
 }
