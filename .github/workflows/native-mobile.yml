@@ -37,7 +37,7 @@ jobs:
         env:
           VITE_SAVI_MOBILE_QA: '1'
       - run: node apps/mobile/scripts/ensure-whisper.mjs
-      - run: sdkmanager "ndk;28.2.13676358"
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"'
       - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
         working-directory: apps/mobile/android
   ios:
