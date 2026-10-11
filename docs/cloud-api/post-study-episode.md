@@ -1,11 +1,11 @@
 # POST /v2/study/episode
 
-Authenticated, read-only analysis for a user-selected synced recording. Reuses
+Authenticated, read-only analysis for a user-selected library recording. Reuses
 `savi-study` annotation, compound decomposition and synthesis with the cloud's
 account-scoped vocabulary buckets. No database migration, AI call, recording,
 encounter, learning action or transcript retention occurs. Request bodies must
 not be logged. This is library transcript processing, not ambient transcript
-sync. When the learner enables word tools (on by default), opening a synced recording analyzes its subtitle text. Turning word tools off prevents this analysis. This transient request is distinct from optional transcript retention, which stays off by default.
+sync. When the learner enables word tools (on by default), opening a local or synced recording analyzes its subtitle text. Turning word tools off prevents this analysis. This transient request is distinct from optional transcript retention, which stays off by default.
 
 Body: `{episodeId, lang, lines: [{index, text}]}`. At most 10,000 unique line
 indexes, 16,000 bytes per line, 500,000 bytes total, and a 1,000-byte episode ID.

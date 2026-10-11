@@ -85,9 +85,7 @@ playback/navigation/background checks accompany #72's final build record.
 
 The existing normal desktop and Pixel installations retain user data and the
 current local Review/recorder integration. Desktop bundles are backed up before
-replacement. Local installation does not deploy unmerged backend code. Final
-client artifact hashes, final test counts, and observed UI checks are recorded
-in this document by #72 after its build completes.
+replacement. Local installation does not deploy unmerged backend code. The final installed build is recorded below.
 
 No fresh physical iPhone or Windows machine acceptance was performed. Native
 Android background learning is verified; iOS frozen-WebView accounting parity
@@ -95,3 +93,42 @@ is not claimed. Green skipped/no-op deployment checks are not build evidence.
 Human review and repository checks still apply; dismissing a fixed stale review
 is not an approval. No migration, production preview, live deployment or traffic
 promotion was performed in this verification.
+
+## Final installed source and results
+
+Runtime source `56f872acabb24f6f1a893628ed40838065a45e88` (0.80.1) is the
+local integration of the reviewed release stack and the previously installed
+Review/recording features. Later PR commits only correct prerequisite manifests
+already correct in this runtime, tests, documentation, or ancestry.
+
+- Normal desktop `/Applications/Savi.app` executable SHA256:
+  `c78ebe7b19138481c41579472c9db40e426ce64de0ffdb39bbb7ef6a14c93cb6`.
+  Built artifact and installed executable hashes match. The exercised process
+  path is `/Applications/Savi.app/Contents/MacOS/savi`. Pre-update bundle backup:
+  `~/Library/Application Support/Savi App Backups/Savi-before-metadata-fix-20261011-162614.app`.
+- Desktop actual playback: Violet Evergarden episode 2 resumed at 4:05;
+  full player → library → Reading → full player continued to 4:52 without a
+  reload. Paused deliberately at 4:55. Earlier installed build also passed
+  Settings navigation. Capture was inactive before replacement; no user data
+  was cleared.
+- Normal Pixel 8, Android 17, package `com.savilanguages.mobile`, APK SHA256:
+  `a262e5d17af038bb19e181151d20d51691f937f58faaecc62f3f67b17c6f0ecc`.
+  Installed with `adb install -r`. Actual native playback persisted through
+  Settings and HOME: 741807 → 762653 ms at 1.1x, error=null. Deliberate pause
+  saved 762961 ms. Existing account/library retained. A preceding final build
+  also demonstrated 11 distinct durable native heard IDs and two cue rows;
+  the last change only stabilizes desktop audio metadata identity.
+- Final client: 1,069 UI tests / 132 files; 122 mobile tests / 26 files;
+  15 study API tests and 5 Reading API tests; PostgreSQL all-target check;
+  frozen dependency validation; normal desktop/Android production asset builds.
+- Native prerequisite #61: 936 UI tests / 114 files. Account prerequisite #81:
+  757 UI tests / 72 files and 51 desktop tests. Reading merge: 12 focused
+  shared card/Reading checks, locked backend compilation and frozen importer
+  validation. Final CI status remains authoritative on each PR.
+- The daemon metadata regression failed before the fix (published audio became
+  null after duration/line-count refresh) and passes after it. Explicit Retry,
+  account switches and real Drive audio revisions still reacquire audio.
+  A growing local audio file requires reopen/Retry for its new duration; metadata
+  changes alone never reset active playback.
+- Independent Opus 5.5 final follow-up found no remaining blocking defects in
+  the reviewed client. Human approval is still separate. No PR was merged.
