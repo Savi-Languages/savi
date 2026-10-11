@@ -34,3 +34,15 @@ No parameters.
 
 - [`get-health.md`](get-health.md) — the liveness probe this deliberately does not replace.
 - [`README.md`](README.md) — endpoint index.
+
+## Heard receipt capability
+
+Receipt-aware builds include `capabilities.heardReceiptsV1: true`. A native
+journal client verifies this before moving queued listens into cloud uploads.
+Absent/false or a failed probe means retain locally and retry the capability
+check later; accepting an `eventId` field alone is not proof of support.
+Native capture itself remains local and works offline. This is a rollout gate,
+not a transaction guarantee across a mixed-version deployment: route all traffic
+to the receipt-aware release before enabling uploads. A rollback below this
+capability must first disable receipt-dependent producers, as documented for
+`POST /v2/events/heard`.

@@ -499,6 +499,7 @@ async fn info_reports_version_and_build_stamp_without_auth() {
     let (status, json) = send(&app, req).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["service"], "savi-cloud");
+    assert_eq!(json["capabilities"]["heardReceiptsV1"], true);
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     // Build stamps always present (fall back to "unknown", never empty).
     assert!(!json["gitSha"].as_str().unwrap().is_empty());
