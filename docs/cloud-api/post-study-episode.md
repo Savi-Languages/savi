@@ -25,3 +25,9 @@ Native hosts cache successful analysis within the authenticated account for
 offline viewing, and invalidate knowledge-dependent snapshots after learning
 writes. Live failures are shown with Retry; a missing deployment is not an empty
 or successful analysis. No audio is sent to this endpoint.
+
+`reportable` distinguishes vocabulary from grammar-only tokens. `status` shares
+Reading and coverage evidence rules (`known`, `studied`, `encountered`,
+`new_to_baseline`, `no_evidence`). Non-reportable tokens have null status/bucket;
+lookup identity remains available. Malformed optional imported evidence falls
+back to open-world labels with a reason-only server warning, never invented mastery.

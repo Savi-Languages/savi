@@ -59,7 +59,7 @@ impl CoverageCache {
 }
 fn evidence_current(e: &Evidence, lang:&str) -> bool {
     let now=savi_core::event::now_ms();
-    e.snapshot.as_ref().is_some_and(|v|v.lang==lang && v.observed_at_ms<=now && now-v.observed_at_ms<=30*86400000)
+    e.snapshot.as_ref().is_some_and(|v|v.0==lang && v.1<=now && now-v.1<=30*86400000)
 }
 fn reply(entry:&Entry, terms_key:&str, previous:Option<&str>) -> Json<Value> {
     Json(if previous==Some(entry.revision.as_str()) {json!({"revision":entry.revision,"termsKey":terms_key})}
@@ -81,16 +81,16 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
     } else { (body.terms_key.ok_or_else(||ApiError::bad_request("Supply terms or termsKey"))?,None) };
     let key=(user.clone(),body.lang.clone(),terms_key.clone());
     let cached=s.coverage_cache.get(&key);
-    let terms=match supplied.or_else(||cached.as_ref().map(|e|e.terms.clone())) {
-        Some(terms)=>terms,
-        None=>return Ok(Json(json!({"termsRequired":true,"termsKey":terms_key}))),
-    };
     // Refresh source identities first. Local writes invalidate and sibling
     // writes are bounded by the existing projection/evidence cache TTLs.
     if body.fresh {
         s.deck_cache.invalidate_user(&user);
-        s.reading_evidence_cache.invalidate();
+        s.reading_evidence_cache.invalidate_user(&user);
     }
+    let terms=match supplied.or_else(||cached.as_ref().map(|e|e.terms.clone())) {
+        Some(terms)=>terms,
+        None=>return Ok(Json(json!({"termsRequired":true,"termsKey":terms_key}))),
+    };
     let projection=crate::routes::projections(&s,&user,&body.lang).await?;
     let evidence=ReadingKnowledge::evidence(&s,&user,&body.lang).await?;
     let current=evidence_current(&evidence,&body.lang);
@@ -137,7 +137,7 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
         let first=coverage(State(state.clone()),AuthUser("a".into()),body(json!({"lang":"ja","terms":[{"lemma":"食べる","surface":"食べない","reportable":true}]}))).await.unwrap().0;
         let compact=json!({"lang":"ja","termsKey":first["termsKey"],"previous":first["revision"]});
         // Same content, different source allocations after revalidation.
-        state.deck_cache.invalidate_user("a");state.reading_evidence_cache.invalidate();
+        state.deck_cache.invalidate_user("a");state.reading_evidence_cache.invalidate_user("a");
         let unchanged=coverage(State(state.clone()),AuthUser("a".into()),body(compact.clone())).await.unwrap().0;
         assert!(unchanged.get("labels").is_none());
         assert_eq!(state.coverage_cache.builds.load(std::sync::atomic::Ordering::Relaxed),1);
