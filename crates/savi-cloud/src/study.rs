@@ -55,6 +55,7 @@ pub async fn episode(
         .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
     let projection = crate::routes::projections(&s, &user, &b.lang).await?;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
+    let knowledge=crate::reading_knowledge::ReadingKnowledge::with_projection(&s,&user,&b.lang,projection.clone()).await?;
     let result=tokio::task::spawn_blocking(move || {
         let lines=b.lines.iter().map(|l| {
             let raw=annotate::annotate_line(analyzer.as_ref(),&l.text);
@@ -66,9 +67,11 @@ pub async fn episode(
                     let Some(part)=parts.next() else {break};
                     consumed+=part.text.len(); components.push(part);
                 }
+                let reportable=components.iter().any(|part| part.lemma.is_some());
                 if components.len()<=1 {components.clear();}
                 let bucket=t.lemma.as_ref().and_then(|l|prior.get(l));
-                json!({"text":t.text,"reading":t.reading,"lemma":t.lemma,"bucket":bucket,"parts":components})
+                let status=t.lemma.as_ref().and_then(|l|knowledge.status(l,&t.text,reportable));
+                json!({"text":t.text,"reading":t.reading,"lemma":t.lemma,"bucket":bucket,"parts":components,"reportable":reportable,"status":status})
             }).collect::<Vec<_>>();
             // Match desktop flagging exactly: analyzer lemmas, not dictionary
             // compounds which can have a different vocabulary identity.

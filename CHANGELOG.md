@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.80.0
+
+- Add account-scoped vocabulary coverage refreshes with reusable term keys,
+  bounded label caching, explicit cross-instance revalidation, and Reading
+  status parity. No periodic transcript refresh is required by this contract.
+- Preserve source snapshot and egress controls from #85. This backend release
+  does not enable normal mobile native uploads; receipt support remains #87.
+
+
 ## 0.76.0 — Japanese frequency bands
 
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
