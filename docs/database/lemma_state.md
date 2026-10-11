@@ -86,3 +86,11 @@ This is a real trade, not a formality. Today a projection change re-derives for 
 - [`token_encounters`](./token_encounters.md), [`learning_actions`](./learning_actions.md), [`review_events`](./review_events.md) — the streams this is folded from
 - [`events_seq`](./events_seq.md) — the shared sequence `folded_through_seq` tracks
 - `crates/savi-cloud/src/deck_cache.rs` — the in-memory tier in front of this, and the delta fold's guards
+
+## Concurrent publication and restore
+
+Snapshot restore now reads the cursor and all components in one read-only
+REPEATABLE READ transaction. Publication uses a per-user/language transaction
+advisory lock and rejects stale or incomparable cursor metadata before replacing
+rows. See [egress controls](../egress-controls.md) for the ordering safeguards,
+connection budget and isolated concurrency tests. No schema change is required.

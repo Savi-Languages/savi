@@ -17,11 +17,12 @@ default = []
 postgres = ["dep:sqlx"]
 
 [dependencies]
+savi-study = { path = "../savi-study", features = ["dict"] }
 axum = { workspace = true }
 tokio = { workspace = true, features = ["net", "time", "sync"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v5"] }
 thiserror = { workspace = true }
 savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 async-trait = "0.1"
@@ -41,7 +42,7 @@ url = "2"
 tower = { version = "0.5.3", features = ["util"] }
 # Scoped CORS so our own web frontends (incl. PR preview channels) can call the
 # cloud cross-origin. NOT an access control — every /v2 route still needs a JWT.
-tower-http = { version = "0.6", features = ["cors"] }
+tower-http = { version = "0.6", features = ["cors", "compression-gzip"] }
 # NOTE: no sqlx `json` feature — it pulls sqlx-sqlite, whose libsqlite3-sys
 # conflicts with the daemon's rusqlite (`links = "sqlite3"` may appear once in
 # the workspace). settings.value (JSONB) is bound as TEXT with `::jsonb` casts.
@@ -67,6 +68,7 @@ path = "src/bin/train_encounter_model.rs"
 required-features = ["postgres"]
 
 [dev-dependencies]
+flate2 = "1"
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
 jsonwebtoken = "9"

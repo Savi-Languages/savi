@@ -1,0 +1,17 @@
+[package]
+name = "savi-study"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["dict"]
+dict = ["dep:jmdict"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+savi-core = { path = "../savi-core" }
+jmdict = { version = "2", optional = true, default-features = false, features = ["translations-eng", "scope-uncommon"] }
+
+[dev-dependencies]
+savi-core = { path = "../savi-core", features = ["ja"] }

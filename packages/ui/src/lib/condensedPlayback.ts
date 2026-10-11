@@ -91,7 +91,7 @@ function normalize(value: unknown): CondensedPlaybackSettings {
 export async function loadCondensedPlayback(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("condensedPlayback");
     if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_CONDENSED_PLAYBACK };
