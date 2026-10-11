@@ -34,7 +34,7 @@ Production still serves `savi-cloud-mobile-d5a601c0` at **100%** traffic. New ba
 ## PR readiness
 
 - **#86:** requested Reading pooler fix and architecture documentation are pushed; consolidation tracked by SV-62. Old changes-requested verdict dismissed for re-review, not approval.
-- **#85:** narrowed to SV-61 database/settings/gzip controls. Coverage moved to **#90 / SV-63**. Regressed cursor publication now emits actionable WARNING diagnostics without relaxing stale-writer protection. **Still draft / changes requested:** regional Cloud Run → Supabase before/after restore-latency measurement is outstanding. Local latency must not be substituted for that result.
+- **#85:** narrowed to SV-61 database/settings/gzip controls. Coverage moved to **#90 / SV-63**. Regressed cursor publication now emits actionable WARNING diagnostics without relaxing stale-writer protection. **Regional gate completed later this day:** real saved-deck comparisons exposed a serial-read regression; a single-statement typed-array restore fixes it. See [latency measurements](egress-latency-2026-10-11.md), including the measured delta-query tradeoff and method limits.
 - **#90:** extracted coverage route is draft, blocked on #85 and its documented contract/efficiency/version reconciliation with #72.
 - **#72:** final physical egress/navigation/Retry check is complete, but broader native accounting, translation recovery and dependency-stack gates remain. Keep draft. ASB #53 stays draft with it; #51 is its separate backend-version predecessor.
 
