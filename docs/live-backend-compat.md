@@ -21,3 +21,11 @@ The shared pure `savi-study` crate, study and Reading handlers, existing Reading
 - Only repository workflows may deploy after user-controlled merge. No local checkout or feature branch is deployed to production.
 
 Merge this prerequisite before the egress PR. After the prerequisite merges, retarget/rebase the dependent PR onto main if GitHub has not done so automatically. The currently installed desktop/Pixel integration build is a separate 0.79.0 line and is not downgraded to main's older client feature set.
+
+## October 11 review follow-up
+
+Reading list/get/create/update now use unnamed SQL statements. A loopback PostgreSQL regression preloads 4,096 conflicting pooler statement names, exercises all four methods including duplicate create, and checks that no names were created or cleared. It fails before the fix with `prepared statement already exists` and passes after it. The ownership/concurrent-progress regression remains required.
+
+CLAUDE.md now documents the temporary shared-study duplication. Consolidation is tracked in [SV-62](https://linear.app/tianxiao-cao/issue/SV-62); this compatibility release does not silently refactor daemon behavior.
+
+Independent follow-up review used Claude Code CLI `claude-opus-5-5`: no code-level blockers in the incremental fix. Its conditional fixture concern is already covered by `connect_for_tests` using a one-connection pool. The test is a real PostgreSQL protocol regression, not a full Supavisor simulation. Existing store queries use the same unnamed-statement approach.
