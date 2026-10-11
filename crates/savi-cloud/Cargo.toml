@@ -68,6 +68,7 @@ path = "src/bin/train_encounter_model.rs"
 required-features = ["postgres"]
 
 [dev-dependencies]
+flate2 = "1"
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
 jsonwebtoken = "9"

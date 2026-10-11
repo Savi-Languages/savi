@@ -33,6 +33,45 @@ public class PlaybackService extends MediaBrowserService {
   private long lastCheckpointAt = -1;
   private float speed = 1;
   private String owner="";
+  private String lang="";
+  private static ListeningJournal listeningJournal;
+  private static HeardJournal heardJournal;
+  private boolean heardUnavailable=false;
+  static HeardJournal heard(Context context) {
+    if(heardJournal==null)heardJournal=new HeardJournal(context.getApplicationContext());
+    return heardJournal;
+  }
+  private void sampleHeard() {
+    if(heardUnavailable)return; // Local journal; JS gates uploads on receipt support.
+    try {
+      HeardJournal journal=heard(this);journal.bind(owner,episodeId,lang);
+      if(player!=null&&ready)journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),player.getCurrentPosition(),player.isPlaying(),speed);
+    } catch(RuntimeException unavailable) {
+      heardUnavailable=true;if(heardJournal!=null)heardJournal.suspend();
+      android.util.Log.w("SaviHeard","storage_unavailable"); // Code only, no transcript/identity.
+    }
+  }
+  private void heardFailed() {
+    heardUnavailable=true;if(heardJournal!=null)heardJournal.suspend();
+    android.util.Log.w("SaviHeard","storage_or_cues_unavailable");
+  }
+  private boolean stageHeard(String owner,String episode,String lang,org.json.JSONArray cues) {
+    try {heard(this).stage(owner,episode,lang,cues);heardUnavailable=false;return true;}
+    catch(Exception unavailable){heardFailed();return false;}
+  }
+  private void finishHeard() {if(heardJournal!=null)try{heardJournal.finish();}catch(RuntimeException unavailable){heardFailed();}}
+  static ListeningJournal listening(Context context) {
+    if(listeningJournal==null) listeningJournal=new ListeningJournal(context);
+    return listeningJournal;
+  }
+  private void sampleListening() {
+    sampleHeard();
+    ListeningJournal journal=listening(this);
+    journal.identity(owner,episodeId,lang);
+    if(player!=null && ready)
+      journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),
+          player.getCurrentPosition(),player.isPlaying(),speed);
+  }
   private String title="Savi";
   private String artist="Savi";
   /** The library route to restore when the learner taps Android's Now Playing
@@ -60,13 +99,14 @@ public class PlaybackService extends MediaBrowserService {
   private boolean advancingQueued=false;
   private static final class QueuedTrack {
     final android.net.Uri uri;
-    final String title,artist,episodeId,artworkUri;
+    final String title,artist,episodeId,artworkUri,lang;
     final long durationMs;
     final long[] lineStarts;
     QueuedTrack(android.net.Uri uri,String title,String artist,String episodeId,
-        String artworkUri,long durationMs,long[] lineStarts) {
+        String artworkUri,long durationMs,long[] lineStarts,String lang) {
       this.uri=uri;this.title=title;this.artist=artist;this.episodeId=episodeId;
       this.artworkUri=artworkUri;this.durationMs=durationMs;this.lineStarts=lineStarts;
+      this.lang=lang;
     }
   }
   private boolean notifiedPlaying=false;
@@ -108,6 +148,7 @@ public class PlaybackService extends MediaBrowserService {
     if (currentUri == null || !owner.equals(resumePreferences().getString(PlaybackResume.OWNER, ""))) return;
     PlaybackResume saved=new PlaybackResume(owner, episodeId, id, currentUri.toString(), title,
         artist, artworkUri, catalogDurationMs, speed, lineStarts);
+    saved.lang=lang;
     if (!saved.valid()) return; // Dictionary/preview clips must never replace the episode.
     resumePreferences().edit().putString(PlaybackResume.TRACK, saved.encode()).commit();
     notifyChildrenChanged(PlaybackResume.ROOT);
@@ -117,6 +158,7 @@ public class PlaybackService extends MediaBrowserService {
     owner=saved.owner; episodeId=saved.episodeId; id=saved.id;
     title=saved.title; artist=saved.artist; artworkUri=saved.artwork;
     catalogDurationMs=saved.duration; speed=saved.speed; lineStarts=saved.lineStarts;
+    lang=saved.lang;
   }
 
   private void ensureForeground() {
@@ -188,6 +230,13 @@ public class PlaybackService extends MediaBrowserService {
   JSObject checkpoint(String wantedOwner, String wantedEpisode) {
     wantedOwner = wantedOwner == null ? "" : wantedOwner;
     wantedEpisode = wantedEpisode == null ? "" : wantedEpisode;
+    String selectedOwner=resumePreferences().getString(PlaybackResume.OWNER, "");
+    if (!PlaybackCheckpoint.canRead(selectedOwner, wantedOwner)) {
+      JSObject unavailable = new JSObject();
+      unavailable.put("found", false);
+      unavailable.put("positionMs", 0);
+      return unavailable;
+    }
     if (wantedOwner.equals(owner) && wantedEpisode.equals(episodeId) && player != null && ready)
       saveCheckpoint(true);
     SharedPreferences saved = checkpoints();
@@ -318,6 +367,7 @@ public class PlaybackService extends MediaBrowserService {
   }
   private void seek(long position) {
     if(player==null||!ready)return;
+    sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
     player.seekTo(PlaybackSeek.target(position,player.getDuration()));
   }
@@ -379,6 +429,7 @@ public class PlaybackService extends MediaBrowserService {
       new Runnable() {
         public void run() {
           if (player != null && ready) {
+            sampleListening();
             boolean wasPlaying = player.isPlaying();
             if (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
               sleepDeadline = -1;
@@ -454,11 +505,13 @@ public class PlaybackService extends MediaBrowserService {
         }
       }
       @Override public void onIsPlayingChanged(boolean playing) {
-        if (player == candidate && ready) publish(null);
+        if (player == candidate && ready) {sampleListening();publish(null);}
       }
       @Override public void onPositionDiscontinuity(
           Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
         if (player == candidate && ready) {
+          listening(PlaybackService.this).clock.discontinuity();
+          finishHeard();
           saveCheckpoint(true);
           publish(null);
         }
@@ -506,6 +559,7 @@ public class PlaybackService extends MediaBrowserService {
     releasePlayer();
     sleepDeadline=remainingSleepDeadline;
     title=next.title;artist=next.artist;episodeId=next.episodeId;
+    lang=next.lang;
     artworkUri=next.artworkUri;art=null;artUri="";
     catalogDurationMs=next.durationMs;lineStarts=next.lineStarts;
     ended=false;endMs=-1;advancingQueued=false;
@@ -535,6 +589,7 @@ public class PlaybackService extends MediaBrowserService {
       releasePlayer();
       adoptedResumePositionMs=null;
       id = next;
+      lang="";
       owner=call.getString("owner","");
       episodeId=call.getString("episodeId","");
       if(owner==null)owner="";
@@ -605,6 +660,8 @@ public class PlaybackService extends MediaBrowserService {
     try {
       switch (action) {
         case "info":
+          sampleListening();
+          lang=call.getString("lang","");
           title=call.getString("title","Savi");
           String episode=call.getString("episodeId","");
           episodeId=episode==null?"":episode;
@@ -621,6 +678,11 @@ public class PlaybackService extends MediaBrowserService {
             if(Double.isFinite(value)&&value>=0)clean.add((long)value);
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
+          if(call.getData().has("heardCues")) {
+            if(stageHeard(owner,episodeId,lang,call.getArray("heardCues",new JSArray()))) {
+              try {heard(this).bind(owner,episodeId,lang);}catch(RuntimeException unavailable){heardFailed();}
+            }
+          }
           metadata();updateNotification();publish(null);saveResume();
           break;
         case "queue":
@@ -640,7 +702,10 @@ public class PlaybackService extends MediaBrowserService {
           queued=new QueuedTrack(
               playbackUri(raw),queuedTitle,queuedArtist,queuedEpisode,queuedArtwork,
               queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
-              queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray());
+              queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray(),
+              call.getString("lang",""));
+          if(call.getData().has("heardCues"))
+            stageHeard(owner,queuedEpisode,call.getString("lang",""),call.getArray("heardCues",new JSArray()));
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
           scheduleAdvance(player);
@@ -655,13 +720,14 @@ public class PlaybackService extends MediaBrowserService {
           break;
         case "seek":
           if (player != null && ready) {
-            ended = false;
-            player.seekTo((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
+            seek((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
           }
           break;
         case "rate":
+          sampleListening();
           speed = call.getDouble("value", 1d).floatValue();
           if (player != null) player.setPlaybackSpeed(speed);
+          sampleListening();
           saveResume();
           break;
         case "boundary":
@@ -697,6 +763,7 @@ public class PlaybackService extends MediaBrowserService {
     data.put("ended", ended);
     data.put("ready", ready);
     data.put("episodeId", episodeId);
+    data.put("heardTracking", heardJournal!=null&&heardJournal.tracking(owner,episodeId,lang));
     if (adoptedResumePositionMs != null) data.put("resumePositionMs", adoptedResumePositionMs);
     if (error != null) data.put("error", error);
     return data;
@@ -731,6 +798,7 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private void releasePlayer() {
+    sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     ready = false;
     sleepDeadline = -1;

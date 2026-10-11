@@ -1,9 +1,10 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.79.1",
+  "version": "0.80.1",
   "type": "module",
   "scripts": {
+    "test": "node --test e2e/native-playback-wait.test.mjs",
     "test:mobile": "playwright test",
     "dev": "vite",
     "build": "vite build && vite build --config vite.sw.config.ts",

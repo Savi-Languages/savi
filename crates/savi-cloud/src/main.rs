@@ -82,6 +82,32 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let store = build_store().await?;
+    if std::env::var("SAVI_HEARD_RECEIPT_GC").as_deref() == Ok("1") {
+        let maintenance = store.clone();
+        tokio::spawn(async move {
+            // Scale-to-zero can delay cleanup, never shorten replay protection.
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(3600));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticks.tick().await;
+                for batch in 0..10 {
+                    match maintenance.prune_heard_receipts(savi_core::event::now_ms()).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            savi_notice!("heard_receipt_cleanup deleted={n}");
+                            if batch == 9 && n == 1000 {
+                                savi_warn!("heard_receipt_cleanup batch_limit_reached; remaining rows wait for next tick");
+                            }
+                        }
+                        Err(_) => {
+                            savi_warn!("heard_receipt_cleanup failed; receipts retained; retry on next hourly tick");
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
     let drive = build_drive()?;
     // The AI proxy holds every LLM/DeepL key (SV-16). `None` when no provider
     // key is set → /v2/ai routes answer 501; the rest of the API is unaffected.
@@ -97,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
         store,
         deck_cache: Default::default(),
         reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),

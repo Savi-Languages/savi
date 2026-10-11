@@ -1,143 +1,78 @@
-# Request and database egress controls
+# Request and database egress controls (SV-61)
 
-Implemented on the review integration branch; backend changes require the normal
-merged-main deployment workflow. No schema migration or public route change.
+## Scope
 
-## Client behavior
+This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds gzip negotiation for existing responses. The new study coverage endpoint is extracted into a separate PR paired with #72. No schema migration or projection-version change.
 
-- The SDK shares concurrent settings reads and retains successful results for
-  five seconds. Each consumer gets its own copy. Account, backend, transport and
-  settings-write changes fence old responses and invalidate cached results.
-- Network/server failures have a shared 5–30 second exponential cooldown plus
-  up to 20% jitter. `Retry-After` can extend it. A 401 has a 30-second cooldown; fresh credentials clear it immediately. Errors never become successful default/consent settings.
-  Consumers may schedule retries, but cannot bypass this transport-level gate.
-- `api.getSettingsDiagnostics()` exposes aggregate attempt/shared/cache/suppressed
-  counts without identifiers, credentials or setting contents.
-- Session-object churn alone no longer reloads preferences; auth identity/token
-  changes still do. Episode analysis depends on transcript content and source
-  identity, not library display metadata or replacement object references.
-- Same-device knowledge mutations immediately invalidate episode labels. Older
-  analysis responses cannot overwrite the correction. A visible player checks
-  again at most once per minute for outbox/other-device changes. Hidden players
-  skip that periodic refresh and catch up when visible. There is no persistent
-  cache of annotated learner state. Server-side review admission stays authoritative.
+The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress-fix.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
 
-## PostgreSQL consistency
+## Settings
 
-Event streams and their count are read in one short read-only REPEATABLE READ
-transaction. Snapshot cursor and all five component tables are also read in one
-such transaction. Transactions end before folding/assembly. This uses one
-connection rather than four/five concurrent connections; benchmark network
-latency before further changing the query layout.
+Concurrent settings reads share one request. Successful settings are cached for five seconds and cloned per consumer. Credential, backend, transport and settings-write changes invalidate cached results; stale in-flight responses cannot overwrite a newer scope. Reads wait for every in-flight same-account settings write to finish before rejoining a fresh read; JWT rotation within the same account does not fail a successful write. Same-account writes cause pending consumers to rejoin a fresh settings read instead of receiving an internal supersession failure; consent loads are generation-fenced so an older token or signed-out load cannot overwrite current consent. JSON values are copied without requiring structuredClone in older WebViews. Session-object replacement alone no longer repeats startup preference loads.
 
-Snapshot publication keeps its existing atomic transaction and additionally
-holds a transaction advisory lock per user/language, with a five-second lock
-wait limit so a blocked publisher cannot consume a connection indefinitely. A candidate cannot replace
-a snapshot with a newer projection version. Within the same projection version,
-event count, sequence watermark and maximum event time must all be nondecreasing.
-Incomparable or older candidates return a benign `Superseded` outcome rather than
-guessing or reporting a database failure. A higher projection version can change
-metadata meaning, so its metadata is not compared with the previous version.
-A late lower-sequence commit can advance event count while retaining max(seq).
-Existing completeness and backdated-event replay guards remain in place.
+Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-After may extend them. Unauthorized requests have a bounded 30-second cooldown and recover immediately when credentials change. Errors are never converted into default consent/settings. `getSettingsDiagnostics()` exposes counts and bounded static caller names, never settings values or credentials.
 
-`db_read` logs record query family, returned rows, elapsed milliseconds and
-`data_row_bytes_estimate`: PostgreSQL DataRow framing plus raw field bytes. This
-excludes other protocol messages, TLS and pooler overhead; it is not billed
-Supabase egress. Rebuild logs distinguish `no_valid_snapshot`, `restore_failed`,
-`event_count_mismatch`, and `out_of_order_event`.
+## PostgreSQL
 
-## Connection budget and rollout
+Events and their count share one short read-only REPEATABLE READ transaction; BEGIN selects isolation/read-only mode in one command. The snapshot cursor and five component tables now share one SELECT, returning typed column arrays under one MVCC statement snapshot. Every array uses its table’s unique key ordering, including lemma_form’s position key from migration 0017. This removes serial snapshot round trips without adding JSON/JSONB fields, migrations, or projection-version changes. Unnamed statements preserve session-pooler collision safety. Both reads use one connection; transactions end before folding. See the regional measurements below.
 
-`SAVI_DB_MAX_CONNECTIONS` defaults to two and accepts 1–5. Acquisition waits at
-most ten seconds. `SAVI_DB_APPLICATION_NAME` labels connections for diagnosis.
-The workflow explicitly sets production pool=2, service/revision max instances=2;
-preview pool=1 and revision max=1, with no traffic and no background worker.
+Snapshot saves retain their atomic transaction and acquire an advisory transaction lock keyed by user/language, with a five-second lock timeout. Within a projection version, saved row count, sequence watermark and maximum event time cannot move backward. Older or incomparable snapshots return Superseded. A higher projection version may replace the previous version; an old version cannot overwrite it during rollout overlap.
 
-Four nominal production connections leave capacity for overlap and operations.
-Cloud Run limits are soft during surges/rollouts. Before merging the first release,
-verify the current Supabase allowance and other consumers: the previous live
-revision uses five connections per instance and its rollout overlap is different
-from two new revisions each using two. These settings do not provide a global
-connection semaphore or authorize an unmerged deployment. Previews still share
-production data; mutation/load QA uses the isolated database below.
+A backend preview that increases the projection version must not read/write real learner projection caches in the shared production database: it could publish a version that current production cannot restore or replace, causing repeated full rebuilds. Use an isolated database for that preview or coordinate a production-compatible version strategy.
 
-## Reproducible checks
+A rollback across projection versions needs a deliberate cache reset after the rollback, or restoring the newer version; never silently disable the publication guard. Raw events remain authoritative. This PR does not change the projection version.
 
-Frontend:
+`db_read` logs include query family, row count, elapsed milliseconds and `data_row_bytes_estimate` (DataRow framing plus raw field bytes). They exclude TLS, other protocol messages and pooler overhead, so they are NOT billed Supabase bytes. Full-fold logs distinguish no_valid_snapshot, restore_failed, event_count_mismatch and out_of_order_event. No learner text or account identifiers are logged by these additions.
+
+## Connection and deployment limits
+
+SAVI_DB_MAX_CONNECTIONS defaults to 3, accepts 1–5 and bounds acquisition at thirty seconds. SAVI_DB_APPLICATION_NAME labels connections using a restricted character set. The main-only deployment workflow sets three connections per instance and service/revision maxima of two; preview revisions get one connection and a maximum of one instance, with zero live traffic. Existing scale-to-zero behavior is preserved. Manual dispatch on a feature branch cannot deploy production.
+
+Cloud Run maxima are soft bounds and old revisions may have larger pools. The October 9 live service had service/revision maxima of 20 and no explicit pool override (old default: five connections per instance). The new nominal production budget is six connections across two instances; account for old-revision overlap and tagged previews during rollout. These limits are not a distributed global semaphore. Backend previews share production data; all mutation and load tests for this PR use loopback PostgreSQL.
+
+## Historical verification (October 9)
+
+Commands:
 
 ```sh
-NODE_OPTIONS=--no-experimental-webstorage pnpm --filter @savi/ui test --maxWorkers=2
+NODE_OPTIONS=--no-experimental-webstorage pnpm --filter @savi/ui test --maxWorkers=1
 pnpm --filter @savi/ui typecheck
+SAVI_EGRESS_TEST_DATABASE_URL=postgres://savi_egress@127.0.0.1:55441/postgres cargo test -p savi-cloud --features postgres --test egress_consistency -- --ignored --test-threads=1
 ```
 
-The new PostgreSQL tests intentionally require a dedicated loopback cluster and
-are ignored in general test runs; CI explicitly runs them against an ephemeral
-PostgreSQL service on this port. Never substitute a production DATABASE_URL:
+October 9 results:
+- Six settings regression tests fail against main's old ApiClient and pass with this patch.
+- Shared UI: 722 tests pass. One pre-existing WatchingReview timing failure occurred on the first run; the isolated test file (18 tests) and complete rerun pass without code changes to Review.
+- Four isolated PostgreSQL tests pass: concurrent ingest/count consistency, concurrent snapshot publish/read consistency, stale-save protection/late commits, and a bounded eight-client workload.
+- Existing backend checks: 82 API, 11 real-PostgreSQL, and 7 settings tests pass (100 total). Shared UI, web and desktop TypeScript checks pass; production web/service-worker build and version consistency pass.
+- Installed desktop integration build: 0.79.0, source 0918e2ae09cd, preserving the newer existing app feature line. Its settings/cache implementation predates this transplant but contains the same behavior plus Review-dependent changes. It is not the standalone PR binary.
+- Physical Pixel 8: normal integration APK updated successfully; Settings, library and Review navigation exercised without rating learner items. APK SHA256: 6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48.
+- The installed desktop rendered GATE24 episode 3 with Japanese text, readings and word-status colors. Subsequent same-episode analysis calls were approximately 60 seconds apart in Cloud Run logs; those are app response observations, not Supabase byte measurements.
+- Seven observed production settings requests during the first 90 seconds of the desktop/phone smoke window returned 200. This is a smoke observation, not a controlled before/after billing benchmark.
+- Reused-backend regression: seeded 4,096 existing SQLx statement names on the loopback connection. The unpatched cursor lookup fails with `prepared statement "sqlx_s_4" already exists`; unnamed transaction queries pass without clearing or adding named statements.
+- Final combined source: 132 API/PostgreSQL/settings/study/Reading/Review integration tests, four egress consistency/workload cases, one PostgreSQL Reading race test, 34 study-library tests and PostgreSQL all-target compilation pass.
+- Independent Claude CLI review was unavailable because its OAuth session expired; the desktop Opus 5.5 review is tracked in the PR handoff.
 
-```sh
-SAVI_EGRESS_TEST_DATABASE_URL=postgres://savi_egress@127.0.0.1:55441/postgres \
-  cargo test -p savi-cloud --features postgres --test egress_consistency \
-  -- --ignored --test-threads=1
-```
+Local evidence is in ignored `.test-runtime/egress/`. Existing app data, recordings and credentials were preserved. Only local app bundles were replaced; the old desktop bundle is backed up. No production backend deployment or database migration has occurred.
 
-`bounded_pool_workload` runs eight clients, forty full reads of a fixed 10,000-row
-synthetic log, and reports total/p95 latency. Run separately with
-`SAVI_DB_MAX_CONNECTIONS=2` and `3`. Local results establish correctness/queueing,
-not production-region latency or a claimed billing percentage.
+## Current verification (October 10)
 
-The old code failed the three consistency cases: mismatched stream/count,
-mixed snapshot parts, and stale snapshot overwrite. Preserve these regression
-checks when changing checkpointing, pooling or projection replay.
+In the separately tracked client/coverage work, repeated full-study polling is replaced by small conditional coverage replies. Those coverage contract tests are extracted with the endpoint. Gzip/identity round-trip tests remain in this backend PR. Three additional regressions reproduced settings-read-during-save, false failure on same-account JWT renewal, and redundant analysis after minimizing during initial load; all now pass. Closing a definition without a learning action no longer forces a full legacy reanalysis.
 
-## Verification — October 3, 2026
+The connection budget is six nominal production connections, with a thirty-second acquisition limit to allow sequential snapshot restores more headroom. This is not a measured production latency guarantee. The deployment workflow requires gcloud >=552.0.0; local help verified that version supports the service-level `--max` flag. Keep regional restore latency and overlapping revisions in the release checks.
 
-- Shared UI: 128 files / 1,013 tests passed with one worker; TypeScript passed.
-  Earlier parallel runs on the memory-constrained laptop hit timing failures;
-  the complete constrained run passed, including ImmersionStudio and Review.
-- PostgreSQL: all three new concurrency regressions failed before their fixes
-  and passed afterward. The final four-test run also passed the bounded workload.
-  Existing backend suites passed: API 84, PostgreSQL 11, settings 7.
-- Workload: eight concurrent clients / 40 full reads / 400,000 returned event
-  rows. Pool 2: 6,513 ms total, 2,280 ms p95. Pool 3: 3,242 ms total, 1,163 ms
-  p95. These were sequential runs on a busy laptop, not a controlled production
-  capacity comparison. Two is a conservative connection-budget choice; neither
-  an optimal latency claim nor a substitute for region/rollout measurements.
-- Mobile web assets build successfully. Physical phone and installed desktop
-  verification remain separate delivery gates. No backend changes are live.
+Snapshot guards assume append-only events and atomic coordinated purges. An administrator deleting events or corrupting snapshot counts outside those paths requires deliberate cache repair; weakening monotonic publication would permit stale publishers to regress good state. Server Retry-After is honored rather than silently retried early.
 
-Local evidence is retained in `.test-runtime/egress/` (ignored). No learner
-records or production database rows were changed for these tests.
+## Release follow-up
 
-A rollback across projection versions needs an explicit cache-reset procedure
-once the rollback is complete: old code deliberately cannot overwrite the newer
-version during overlap. Raw events remain authoritative, and the old version can
-still serve in-memory projections; durable restores stay unavailable until the
-cache is reset or the new version is restored. Do not silently remove this guard.
-The current patch does not change the projection version.
+After user merge and the repository deployment workflow: verify active revision, capture normal-use query-family row/byte estimates and rebuild reasons, compare with interval pooler metrics, and assess restore latency and pool waits. Exact historical per-query attribution remains a separate investigation. Passing tests does not prove a billing reduction or eliminate every legitimate full-history rebuild.
 
-## Local delivery status — October 3
+## October 11 review follow-up
 
-Final client source: `df5572d5c` (plus the primary implementation `1eb3302e0`).
-The desktop release bundle and normal Android APK both built successfully.
-The desktop executable contains the expected source stamp. After the last
-refinements, all four PostgreSQL checks and 48 focused client checks passed,
-and shared UI TypeScript passed again.
+The public coverage endpoint and its contract test/documentation are removed from this PR, preserving SV-61's no-public-endpoint-change scope. They remain separately tracked with the client release. The Reading unnamed-query fix from #86 is reconciled here.
 
-- Desktop bundle: `target/release/bundle/macos/Savi.app`.
-- Android APK: `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
-  SHA-256: `6dcc30721e7be2c0acf04335d3ccdb7bea994a18ce04c96f3158912dfa5dea48`.
-- Neither client is installed yet. The desktop replacement guard detected Savi
-  running before any backup/copy/removal. `/v2/info` still reports `0bbb36ae056b`;
-  capture state lists two active captures. Do not replace or restart it until
-  capture is safely finished. Viewing Settings in that old app does not verify
-  the new client. The app was left on its library without preference changes.
-- ADB lists no physical device. Resume physical-phone installation and testing
-  after reconnection. No emulator result is being substituted.
-- The isolated PostgreSQL cluster was stopped. No backend was deployed, no
-  production records were mutated, and no PR was merged or created.
+Rejected same-version snapshots emit **WARNING** with `reason=cursor_regressed`, incoming/stored counts, sequence and event-time bounds, plus account ID/language for repair correlation. These are restricted server logs, permitted by docs/observability.md; no vocabulary or credentials are logged, and this never reaches product analytics. One warning may mean a safely rejected late writer; repeated warnings together with `event_count_mismatch` full folds indicate repair is needed. Cloud Logging filter: `resource.type="cloud_run_revision" severity>=WARNING jsonPayload.message:"reason=cursor_regressed"`. Use repeated occurrences grouped by account/language, not a page on every safely rejected late writer. logging.rs emits structured severity/message JSON when K_SERVICE is set. This makes a log-based alert possible; no production alert policy is claimed installed.
 
-Before release, finish the installed-desktop and physical-phone checks, and
-verify real-region database latency and current connection headroom. The
-sequential consistent reads trade network round trips for correctness; switch to
-one-statement grouped reads only if deployment-region measurements justify it.
+Do not automatically accept a smaller snapshot: it can be a stale in-flight publisher. An operator should first verify an intentional event repair, stop concurrent publishers, and invalidate that account/language's derived snapshot cursor/components transactionally before rebuilding from the append-only log. Such live repair requires explicit scope approval; no event deletion or derived-state reset was run here.
+
+The regional snapshot latency gate is measured and the serial-restore regression is addressed. See [the detailed benchmark](egress-latency-2026-10-11.md). This is read-only regional query evidence and real local SQLx correctness testing, not an unmerged backend deployment or a production billing result.

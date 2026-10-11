@@ -29,47 +29,80 @@
 - Refresh saved episode metadata without restarting playback, keep the displayed total at or beyond the transcript and live clock, and label the cross-show Re-listen queue explicitly.
 - Warm enabled Reader translations in the background, prioritize visible passages, and reuse the account-scoped device cache without repeatedly reopening its full translation index.
 - Paint cached Reading libraries before cloud refresh and share one show-library refresh loop across the app shell, Re-listen, Review, Media, and Stats.
+## 0.77.11 — Stage native background word accounting
 
-## 0.77.7 — Reader word-color controls
+- Add an Android timed-cue counter, private SQLite heard-event outbox, account-scoped copy-before-ack sync, and successor cue preloading in the isolated QA app.
+- Suppress foreground word events only after the native player confirms cue ownership. Preserve genuine replays while excluding seeks and stalled playback.
+- Regular-app enablement remains gated on deployed receipt support and installed-source reconciliation; this is not a production rollout.
 
-- Let readers mark a highlighted word known and immediately return every matching word to neutral white, with an accessible color key in Reader Settings.
+## 0.77.10 — Retry-safe listening encounters
 
-## 0.77.6 — Reader display aids
+- Add optional stable heard-event IDs and account-scoped receipts committed atomically with token encounters, including empty results. Preserve distinct listens and legacy clients; reject conflicting ID reuse.
+- Reuse durable offline queue IDs after lost responses. Keep receipts private and test concurrency, rollback, analyzer changes and account isolation against disposable local Postgres.
+- This does not enable native background word encounters, repair historical duplicates, or deploy the backend. Regular 0.79.0 app reconciliation and ASB version coordination remain release gates.
 
-- Show English translations beneath visible Reading passages, restore furigana and learning-status analysis for local episode readings, and add a persistent word-color control to Reader settings.
+## 0.77.9 — Recover translation errors and Android listening time
 
-## 0.77.5 — Compact Reading word dialog
+- Show sentence-translation loading, a recoverable error, and an explicit Retry action in the shared word dialog. Ignore late results after preference/account changes and preserve offline cache behavior.
+- Record Android Re-listen playing-time sessions in an account-scoped native journal, then reconcile immutable IDs through the existing offline queue after the WebView returns.
+- Keep background word encounters, native measured-WPM fields, iOS accounting, and regular-app delivery explicitly pending; this is not full learning-stat parity.
 
-- Restore the compact Reading word sheet on native mobile so surrounding text remains visible and the backdrop provides a comfortable tap-to-dismiss area.
+## 0.77.8 — Persistent playback and Reader polish
 
-## 0.77.4 — Reading passage controls
+- Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.
+- Reject stale sentence-end events, keep transient replay teardown from stopping the native service, and restrict saved-position reads to the selected account.
+- Review limitation: playback and saved positions continue natively, but encounter/engagement accounting during a frozen WebView remains a landing blocker.
+- Keep the current episode, queue, progress, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
+- Make current-, previous-, half-speed, and dictionary sentence replay deterministic without allowing a sentence boundary to end or switch the episode.
+- Preserve Reader audio in account-scoped native storage, suspend the episode while Reader audio owns the player, and restore the same episode and exact position when Reading closes.
+- Keep the full-screen player, mini-player, Reader toolbar, and bottom navigation above native gesture areas without overlapping each other.
+- Use compact passage and word-study controls with full touch targets, inline furigana, visible English translations, active-line feedback, and neighboring episode navigation.
+- Add evidence-aware Reader word colors, a color key, and a mark-known action that updates every matching occurrence immediately.
+- Share one account-isolated Anki and Savi evidence classifier between books and captured-show reading while keeping grammar-only compounds neutral.
+- Announce learning status to assistive technology, use accessible contrast, and distinguish statuses without relying on color alone.
 
-- Reduce the visible Reading passage play controls while preserving full-size touch targets and clearer active, focus, and pressed feedback.
+## 0.77.2 — Native mobile and offline study
 
-## 0.77.3 — Reading playback layout
+- Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.
+- Add native iOS and Android apps with account-scoped offline study, local transcription, system media playback, and durable recovery across app restarts.
+- Bring captured shows into Reading with resumable transcripts, verified original audio, neighboring-episode continuation, and transcript cloud sync that stays off by default.
+- Add native recording, downloadable speech models, offline dictionary and Anki evidence/import flows without uploading private source collections.
+- Keep sentence pauses and replay boundaries from advancing early, and use known recording duration when a media container omits it.
 
-- Hide and pause the retained episode mini-player while an open Reading document owns the bottom playback toolbar, then restore the episode card after leaving the reader.
+## 0.77.1 — Immersive reading and sentence study
 
-## 0.77.2 — Mobile player viewport fix
+- Add an account-owned Reading library with text, PDF, subtitle/JSON, and original-audio imports; synced progress, bookmarks, archive, chapter navigation, and independent reading and listening positions.
+- Add an immersive Japanese reader with hiragana furigana, offline JMdict definitions, RTK kanji stories, sentence translation, known-word tracking, and direct vocabulary/review actions without implicit learning events.
+- Add sentence and passage playback, speed and loop controls, intensive listening, alignment recovery, local Whisper transcription, optional stable-ts alignment, Drive audio, and clear unavailable-audio states.
+- Add durable Reading exports for Anki and JSON, including original sentence audio where available, plus retryable sync and export queues.
+- Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
 
-- Keep the full-screen episode player inside the native safe-area viewport so the play button and transport row remain fully visible above Android gesture navigation.
-- Constrain the mobile app shell to that same viewport so every bottom-navigation icon and label stays above the gesture handle.
+## 0.77.0 — Re-listen sleep timer
 
-## 0.77.1 — Playback and Reader recovery
+- Choose 5, 15, 30, 45, 60, or 90 minutes from the moon button beside the re-listen playback controls. See the remaining time, restart with a different duration, or cancel without pausing.
+- Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
+- Native mobile playback adapters receive the same deadline, including cancellation and cleanup, so their native audio engines can stop while the WebView is suspended.
+- Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
+## 0.80.0
 
-- Keep imported Reader audio in account-scoped native app storage so an in-place mobile update cannot remove the learner's audiobook.
-- Pause the retained episode while Reader audio owns the native player, then restore the same episode, queue and exact paused position when the Reader closes.
-- Protect a saved episode checkpoint from older native state during cold-start restoration, and keep the native Reader listener alive while its persistent file URI resolves.
-- Preserve local captured-transcript word lookup when its optional cloud evidence record is absent, without uploading transcript text.
-- Distinguish a missing public subtitle track from authentication, quota and malformed-subtitle failures when target-word preparation cannot continue.
+- Add account-scoped vocabulary coverage refreshes with reusable term keys,
+  bounded label caching, explicit cross-instance revalidation, and Reading
+  status parity. No periodic transcript refresh is required by this contract.
+- Preserve source snapshot and egress controls from #85. This backend release
+  does not enable normal mobile native uploads; receipt support remains #87.
 
-## 0.77.0 — Persistent, continuous listening
 
-- Keep the current episode and account-scoped progress across navigation, app restarts, desktop/mobile handoffs, and the homepage player dock without covering content.
-- Continue through the full library when an episode or show ends, including Android background and lock-screen playback, while preserving encounter and engagement tracking.
-- Make current-, previous-, and half-speed sentence replay deterministic; pause at the active subtitle boundary while word details are open, and limit its play button to that subtitle line.
-- Add full-sentence translations to word study, optional inline transcript translations, and direct previous/next episode navigation.
-- Isolate newly opened episodes from stale retained-player state, preserve native playback service ownership across handoffs, and fix desktop loopback connectivity.
+## 0.76.4 — Bounded retry-safe listening
+
+- Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
+- Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
+
+
+## 0.76.0 — Japanese frequency bands
+
+- Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
+- Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
+- Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
 
 ## 0.75.2 — Android reading playback
 
@@ -193,6 +226,9 @@
 - Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
 - Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
 - Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
+- Extend native iOS/Android study with synced-transcript furigana, knowledge colors, dictionary taps, durable flagging, synthesis and local recap audio assembly. Episode analysis uses the shared desktop analyzer through an authenticated, read-only cloud route; that new route needs its own rollout.
+- Add explicit revision-aware offline downloads and removal, native sentence controls and media metadata, installed-voice speech, native SRS audio clips, touch replay, and system document sharing for Reading exports.
+- Integrate the continuous Reading layout, intensive-mode audio boundaries, selectable unanalyzed text and export failure recovery. Surface consent restore errors with retry and preserve account boundaries throughout caches.
 
 ## 0.58.1 — Relevant Anki evidence
 

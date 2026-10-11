@@ -30,6 +30,42 @@ async fn store() -> PgStore {
 }
 #[tokio::test]
 #[ignore = "requires explicit isolated PostgreSQL"]
+async fn snapshot_restores_every_component_nulls_and_form_order() {
+    use savi_core::review::{Direction, EncounterRef, LemmaCards, PairState};
+    let store = store().await;
+    let user = uuid::Uuid::new_v4().to_string();
+    let v = savi_cloud::lemma_state::PROJECTION_VERSION;
+    let mut p = snapshot(20, 100);
+    let row = &mut p.rows[0];
+    row.surface_upper = 3; row.surface_total = 5;
+    row.agg.exposures = 7; row.agg.first_seen_ms = Some(11); row.agg.last_seen_ms = 99;
+    row.agg.latest_known_at = Some(77); row.agg.latest_box_at = Some(33);
+    row.agg.bucket_since_ms = Some(55); row.agg.exposure_days.extend([1,3,9]);
+    row.review_days = vec![2,4]; row.maturity = Some((false,88));
+    row.encountered_as = vec![
+        EncounterRef{surface:"猫".into(),source:Some("line:later".into()),at_ms:99},
+        EncounterRef{surface:"猫".into(),source:None,at_ms:10},
+    ];
+    for direction in [Direction::Comprehension,Direction::Production] {
+        let mut cards = LemmaCards::default();
+        for (key, label) in [("one",Some("cat")),("two",None)] {
+            cards.senses.insert(key.into(),PairState{stability:1.25,difficulty:2.5,anchor_ms:77,reviews:3});
+            cards.exposure.insert(key.into(),4);
+            if let Some(label)=label {cards.labels.insert(key.into(),label.into());}
+        }
+        row.cards.insert(direction,cards);
+    }
+    let mut empty = snapshot(0,0).rows.remove(0);
+    empty.lemma = "null-fields".into();
+    p.rows.insert(0,empty);
+    store.lemma_state_save(&user,"ja",&p,v).await.unwrap();
+    let restored = store.lemma_state_load(&user,"ja",v).await.unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&restored.rows).unwrap(),serde_json::to_value(&p.rows).unwrap());
+    assert!(store.lemma_state_load(&user,"ja",v+1).await.unwrap().is_none());
+    assert!(store.lemma_state_load(&user,"es",v).await.unwrap().is_none());
+}
+#[tokio::test]
+#[ignore = "requires explicit isolated PostgreSQL"]
 async fn stale_snapshot_cannot_replace_newer_and_late_commits_can_advance_count() {
     let store = store().await;
     let user = uuid::Uuid::new_v4().to_string();

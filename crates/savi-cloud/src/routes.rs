@@ -35,6 +35,7 @@ pub async fn health() -> &'static str {
 pub async fn info() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "service": "savi-cloud",
+        "capabilities": {"heardReceiptsV1": true, "heardOnceV1": true},
         "version": env!("CARGO_PKG_VERSION"),
         "gitSha": env!("SAVI_GIT_SHA"),
         "builtAt": env!("SAVI_BUILT_AT"),
@@ -933,6 +934,8 @@ pub struct MarkKnownBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeardTextBody {
+    /// One immutable listening event, reused on retries, not across new plays.
+    event_id: Option<String>,
     lang: String,
     /// The subtitle line text — the cloud tokenizes it (the client on web /
     /// phone has no analyzer). For a LOCAL episode the daemon does this from
@@ -964,9 +967,15 @@ pub(crate) fn base_lang(lang: &str) -> String {
 /// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
 /// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
 /// reportable token, so passive listening still feeds the word report. A
-/// language without an analyzer records nothing (returns 0). Server-generated
-/// UUIDs — the exposure stream is high-volume and approximate, matching the
-/// daemon's `post_heard`.
+/// language without an analyzer records nothing (returns 0). Optional eventId
+/// claims a durable account-scoped receipt atomically with all token rows.
+pub async fn post_heard_once(
+    state: State<Arc<AppState>>, user: AuthUser, Json(body): Json<HeardTextBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.event_id.is_none() { return Err(ApiError::bad_request("eventId is required")); }
+    post_heard(state,user,Json(body)).await
+}
+
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -975,6 +984,20 @@ pub async fn post_heard(
     let lang = base_lang(&body.lang);
     let default_ctx = body.encounter_context.unwrap_or_default();
     let focus = body.focus_surface.as_deref().map(str::to_lowercase);
+    let request_hash = if let Some(id) = body.event_id.as_deref() {
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) {
+            return Err(ApiError::bad_request("eventId must be 1-128 ASCII letters, digits, or -_.:"));
+        }
+        let occurred = body.occurred_at_ms.ok_or_else(|| ApiError::bad_request("occurredAtMs is required with eventId"))?;
+        let now = now_ms();
+        if !heard_within_window(occurred, now)? {
+            // A terminal success lets already-installed queues remove an old
+            // upload instead of blocking everything behind an unfamiliar 410.
+            return Ok(Json(serde_json::json!({"lemmas":0,"eventId":id,"expired":true})));
+        }
+        let hash = heard_request_hash(&user, &body)?;
+        Some(hash)
+    } else { None };
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
@@ -992,8 +1015,59 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
+    if let (Some(id), Some(hash)) = (&body.event_id, request_hash) {
+        let (receipt, stored) = state.store.ingest_heard_once(&user, id, &hash, encounters)
+            .await.map_err(heard_error)?;
+        if stored > 0 { state.deck_cache.invalidate_user(&user); }
+        return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+    }
     ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
+}
+
+fn heard_within_window(occurred: i64, now: i64) -> ApiResult<bool> {
+    if occurred > now.saturating_add(300_000) {
+        return Err(ApiError::bad_request("occurredAtMs is more than five minutes in the future"));
+    }
+    Ok(occurred >= now.saturating_sub(crate::store::HEARD_RETRY_AGE_MS))
+}
+
+fn heard_request_hash(user: &str, body: &HeardTextBody) -> ApiResult<String> {
+    use sha2::{Digest, Sha256};
+    let canonical = serde_json::to_vec(&(
+        "heard-request-v1", user, base_lang(&body.lang), &body.text, &body.source,
+        body.occurred_at_ms, body.encounter_context.unwrap_or_default(),
+        body.focus_surface.as_deref().map(str::to_lowercase), body.focus_context,
+    )).map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(format!("{:x}", Sha256::digest(canonical)))
+}
+
+#[cfg(test)]
+mod heard_identity_tests {
+    #[test]
+    fn retry_window_boundaries() {
+        let now = 2_000_000_000_000;
+        let oldest = now - crate::store::HEARD_RETRY_AGE_MS;
+        assert!(super::heard_within_window(oldest, now).unwrap());
+        assert!(!super::heard_within_window(oldest - 1, now).unwrap());
+        assert!(super::heard_within_window(now + 300_000, now).unwrap());
+        assert!(super::heard_within_window(now + 300_001, now).is_err());
+    }
+
+    #[test]
+    fn canonical_identity_remains_stable_even_for_pre_window_receipts() {
+        let body: super::HeardTextBody = serde_json::from_value(serde_json::json!({
+            "eventId":"normalized", "lang":"es-MX", "text":"gato", "focusSurface":"GATO"
+        })).unwrap();
+        assert_eq!(super::heard_request_hash("leon", &body).unwrap(),
+            "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62");
+    }
+}
+
+fn heard_error(error: anyhow::Error) -> ApiError {
+    if error.is::<crate::store::HeardEventConflict>() {
+        ApiError::new(axum::http::StatusCode::CONFLICT, "eventId already used with different listening content")
+    } else { error.into() }
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.

@@ -16,6 +16,13 @@ final class PlaybackCheckpoint {
     return owner != null && !owner.isEmpty() && episodeId != null && !episodeId.isEmpty();
   }
 
+  /** Checkpoint positions are account-private even though they contain no
+   * transcript text. Never let a caller choose another stored account key. */
+  static boolean canRead(String selectedOwner, String requestedOwner) {
+    return selectedOwner != null && !selectedOwner.isEmpty()
+        && selectedOwner.equals(requestedOwner);
+  }
+
   static long position(long positionMs, long durationMs, boolean ended) {
     long safe = Math.max(0, positionMs);
     if (ended || safe < RESUME_GUARD_MS) return 0;

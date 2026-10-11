@@ -4,6 +4,7 @@ import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
 import { setWordToolsPreference, useWordToolsPreference } from "../lib/wordToolsPreference";
 import { api, daemonApi, queue } from "../lib/instances";
+import { describeQueueDrain } from "../lib/offlineQueue";
 import NetflixImportSection from "./NetflixImportSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
@@ -79,11 +80,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
     try {
       const result = await queue.drain(api, daemonApi);
       setQueued(result.remaining);
-      setStatus(
-        result.remaining === 0
-          ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`,
-      );
+      setStatus(describeQueueDrain(result));
     } catch {
       setStatus("Sync failed — a backend is unreachable.");
     }

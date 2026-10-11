@@ -1,10 +1,16 @@
 // Installed Android QA WebView; never run synthetic checks in the personal app.
 // Usage: node apps/web/e2e/native-sentence-translation.mjs http://127.0.0.1:9227
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
+// Android can be heavily throttled by host memory pressure; keep assertions
+// intact while allowing the installed WebView time to finish rendering.
+const expect = baseExpect.configure({ timeout: 30000 });
 const browser = await chromium.connectOverCDP(process.argv[2]);
 try {
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(30000);
+  await expect(page.getByText('Savi QA', { exact: true })).toBeVisible();
+  // Recover a drawer left open by an interrupted device run.
+  await page.reload();
   await expect(page.getByText('Savi QA', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'player', exact: true }).click();
   const word = page.locator('.line-text button.tok').filter({ hasText: '秩序' });

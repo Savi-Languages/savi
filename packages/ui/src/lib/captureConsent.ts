@@ -115,7 +115,7 @@ export async function loadCaptureConsent(api: ApiClient, options: { retry?: bool
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
-  const request = generation;
+  const request = ++generation;
   const consent: CaptureConsent = { acceptedAtMs: Date.now(), version: CONSENT_VERSION };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
   if (request !== generation) throw new Error("Account changed. Please try again.");

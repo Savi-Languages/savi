@@ -8,7 +8,12 @@ cloud and Supabase account as desktop. No localhost service is required.
 From the repository root, `pnpm install --frozen-lockfile`. Supply the existing
 public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in gitignored `apps/.env`.
 These are public client configuration; never put provider keys or a service-role
-key in the app. Cloud URL is fixed to `https://savi.tianxiaocao.com`.
+key in the app. Set `VITE_SAVI_API_URL=https://savi.tianxiaocao.com` in the build
+environment; the mobile runtime uses that fixed cloud URL.
+
+Ordinary mobile builds stop before packaging if any of those three public values
+is empty, so an unusable app cannot be installed. The explicitly isolated QA
+build may omit them because it never authenticates or writes the personal account.
 
 Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
 Runtime minimums: iOS 16.4 (the bundled native speech engine minimum) and Android 8.0 (API 26).
@@ -75,8 +80,9 @@ certificate, suitable for development installs rather than a store release.
   and [Filesystem](https://github.com/ionic-team/capacitor-filesystem/blob/main/README.md)
   plugin requirements. Store privacy disclosures still require release review.
 
-See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
-for exact tested and remaining boundaries. Cloud study endpoints are additive
+See the [2026-10-02 PR reconciliation](../../docs/mobile/PR-RECONCILIATION-2026-10-02.md)
+for fresh emulator evidence and draft blockers. See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
+for exact tested and remaining boundaries. Additive cloud study endpoints
 include dictionary/card support deployed with Reading on September 14. The
 `POST /v2/study/episode` rollout is verified in [cloud rollout](../../docs/mobile/CLOUD-ROLLOUT.md).
 

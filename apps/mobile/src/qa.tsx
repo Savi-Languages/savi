@@ -32,6 +32,7 @@ import "./style.css";
 import {registerPlugin,Capacitor} from "@capacitor/core";
 import {materializeAudio} from "./materializeAudio";
 import { nativeAudio } from "./nativeAudio";
+import { installNativeListening } from "./nativeListening";
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
@@ -151,7 +152,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
     ]},
     synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
   });
-  if(path==='/v2/ai/translate')return respond({text:'You significantly undermined the trust and order of the legal profession.'});
+  if(path==='/v2/ai/translate') {
+    if((window as Window & {__qaTranslationFailure?:boolean}).__qaTranslationFailure)
+      return new Response(JSON.stringify({error:"Synthetic translation outage"}),{status:503});
+    return respond({text:'You significantly undermined the trust and order of the legal profession.'});
+  }
   if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
   if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
   if(path==='/v2/events/heard')return respond({lemmas:1});
@@ -652,7 +657,7 @@ function NativeChecks() {
     nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
       startMs: 0,
       endMs: 30000,
-      resumeOwner: "dev:mobile-qa",
+      resumeOwner: "mobile-qa",
       resumeEpisodeId: "native-background-sleep",
     }),
   );
@@ -934,7 +939,8 @@ function ImportPreviewSample() {
 const sampleEpisodes=[1,2,3].map(number=>({id:`sample-synced-${number}`,title:`S01E0${number} Episode ${number}`,lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:`qa-only-${number}`,drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode));
 function PlayerSample(){
  const [accountReady,setAccountReady]=useState(false);
- useEffect(()=>{void import('./playbackAccount').then(m=>m.selectPlaybackAccount('dev:mobile-qa')).then(()=>setAccountReady(true));},[]);
+ useEffect(()=>{void import('./playbackAccount').then(m=>m.selectPlaybackAccount('mobile-qa')).then(()=>setAccountReady(true));},[]);
+ useEffect(()=>{if(accountReady)return installNativeListening('mobile-qa');},[accountReady]);
  const [synthesis,setSynthesis]=useState(false);
  const [index,setIndex]=useState(1);
  const [autoPlay,setAutoPlay]=useState(false);
@@ -944,7 +950,7 @@ function PlayerSample(){
  return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
    key={episode.id}
    episode={episode}
-   accountId="dev:mobile-qa"
+   accountId="mobile-qa"
    nextEpisode={nextEpisode}
    autoPlay={autoPlay}
    onEnded={nextEpisode?()=>{setAutoPlay(true);setIndex(index+1);}:undefined}

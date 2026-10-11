@@ -13,17 +13,12 @@ fn app() -> axum::Router {
 }
 fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
     build_router(Arc::new(AppState {
-        store,
-        deck_cache: Default::default(),
+        store, deck_cache: Default::default(),
         reading_evidence_cache: Default::default(),
-        distribution_cache: Default::default(),
-        target_locks: Default::default(),
-        analyzers: savi_core::analyzer::AnalyzerRegistry::new(),
-        auth: Auth::Dev,
-        drive: None,
-        ai: None,
-        posters: None,
-        media: None,
+        coverage_cache: Default::default(),
+        distribution_cache: Default::default(), target_locks: Default::default(),
+        analyzers: savi_core::analyzer::AnalyzerRegistry::new(), auth: Auth::Dev,
+        drive: None, ai: None, posters: None, media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     }))
 }

@@ -90,6 +90,196 @@ public class PlaybackResumptionTest {
         .put("episodeId", "qa-next").put("durationMs", 30260))));
   }
 
+  private org.json.JSONArray heardCues() {
+    org.json.JSONArray cues=new org.json.JSONArray();
+    for(int i=0;i<3;i++)cues.put(new JSObject().put("index",i).put("startMs",i*2000)
+        .put("endMs",(i+1)*2000).put("text","gato "+i));
+    return cues;
+  }
+
+  @Test public void heardWordsSurviveLockedSleepAndJournalReopen() throws Exception {
+    foregroundApp();seed();connect();controller.getTransportControls().play();
+    waitFor("Playing",()->controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    main(()->{
+      HeardJournal journal=PlaybackService.heard(context);
+      org.json.JSONArray rows=journal.read("qa-resume-owner"),ids=new org.json.JSONArray();
+      for(int i=0;i<rows.length();i++)ids.put(rows.optJSONObject(i).optString("eventId"));
+      journal.acknowledge("qa-resume-owner",ids);
+      PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
+          .put("title","Heard QA").put("lang","es").put("heardCues",heardCues())));
+      PlaybackService.instance.action("rate",call("rate",new JSObject().put("value",1)));
+    });
+    controller.getTransportControls().seekTo(0);
+    long deadline=System.currentTimeMillis()+7500;
+    main(()->PlaybackService.instance.action("sleep",call("sleep",new JSObject().put("deadline",deadline))));
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    try(android.os.ParcelFileDescriptor ignored=InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("input keyevent 223")) {}
+    waitFor("Locked sleep stops",()->System.currentTimeMillis()>=deadline&&controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    main(()->{
+      HeardJournal journal=PlaybackService.heard(context);
+      org.json.JSONArray rows=journal.read("qa-resume-owner");assertEquals(3,rows.length());
+      assertEquals(0,journal.read("another-owner").length());
+      try(HeardJournal reopened=new HeardJournal(context)) {
+        assertEquals(rows.toString(),reopened.read("qa-resume-owner").toString());
+        org.json.JSONArray ids=new org.json.JSONArray();
+        for(int i=0;i<rows.length();i++)ids.put(rows.optJSONObject(i).optString("eventId"));
+        reopened.acknowledge("another-owner",ids);assertEquals(3,reopened.read("qa-resume-owner").length());
+        reopened.acknowledge("qa-resume-owner",ids);assertEquals(0,reopened.read("qa-resume-owner").length());
+      }
+    });
+  }
+
+  @Test public void heardAutoNextKeepsEpisodeIdentityWithoutWebView() throws Exception {
+    foregroundApp();seed();connect();controller.getTransportControls().play();
+    waitFor("Playing",()->controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    main(()->{
+      HeardJournal journal=PlaybackService.heard(context);
+      org.json.JSONArray rows=journal.read("qa-resume-owner"),ids=new org.json.JSONArray();
+      for(int i=0;i<rows.length();i++)ids.put(rows.optJSONObject(i).optString("eventId"));
+      journal.acknowledge("qa-resume-owner",ids);
+      org.json.JSONArray tail=new org.json.JSONArray().put(new JSObject().put("index",9).put("startMs",26000).put("endMs",30000).put("text","perro"));
+      PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
+          .put("title","First").put("lang","es").put("heardCues",tail)));
+      PlaybackService.instance.action("rate",call("rate",new JSObject().put("value",2)));
+      PlaybackService.instance.action("queue",call("queue",new JSObject().put("url","asset:///public/qa-audio.m4a")
+          .put("episodeId","qa-heard-next").put("title","Next").put("lang","es").put("heardCues",heardCues())));
+    });
+    controller.getTransportControls().seekTo(25000);
+    long deadline=System.currentTimeMillis()+7000;
+    main(()->PlaybackService.instance.action("sleep",call("sleep",new JSObject().put("deadline",deadline))));
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    waitFor("Next episode",()->"Next".equals(controller.getMetadata().getString(android.media.MediaMetadata.METADATA_KEY_TITLE)));
+    waitFor("Sleep after next",()->System.currentTimeMillis()>=deadline&&controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    main(()->{
+      org.json.JSONArray rows=PlaybackService.heard(context).read("qa-resume-owner");
+      assertEquals(4,rows.length());
+      assertEquals("episode:qa-episode-8:line:9",rows.optJSONObject(0).optString("source"));
+      for(int i=1;i<4;i++)assertEquals("episode:qa-heard-next:line:"+(i-1),rows.optJSONObject(i).optString("source"));
+    });
+  }
+
+  @Test public void invalidCuesDoNotBreakMetadataOrSuccessor() throws Exception {
+    foregroundApp();seed();connect();controller.getTransportControls().play();
+    waitFor("Playing",()->controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    org.json.JSONArray invalid=new org.json.JSONArray().put(new JSObject().put("index",0)
+        .put("startMs",500).put("endMs",100).put("text","invalid"));
+    main(()->{
+      PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
+          .put("title","Valid metadata despite cues").put("lang","es").put("heardCues",invalid)));
+      PlaybackService.instance.action("queue",call("queue",new JSObject().put("url","asset:///public/qa-audio.m4a")
+          .put("episodeId","qa-invalid-cues-next").put("title","Successor despite cues").put("lang","es").put("heardCues",invalid)));
+    });
+    assertEquals("Valid metadata despite cues",controller.getMetadata().getString(android.media.MediaMetadata.METADATA_KEY_TITLE));
+    controller.getTransportControls().seekTo(29500);
+    waitFor("Successor must survive invalid cues",()->"Successor despite cues".equals(controller.getMetadata().getString(android.media.MediaMetadata.METADATA_KEY_TITLE)));
+  }
+
+  @Test public void heardJournalBoundsOldEventsCountsAndUtf8Bytes() throws Exception {
+    // QA-only database. Exercise production pruning with deterministic rows,
+    // avoiding thousands of wall-clock audio plays.
+    try(HeardJournal journal=new HeardJournal(context)) {
+      android.database.sqlite.SQLiteDatabase db=journal.getWritableDatabase();
+      db.delete("events",null,null);long now=System.currentTimeMillis();
+      db.beginTransaction();
+      try {
+        for(int i=0;i<5100;i++) {
+          android.content.ContentValues v=new android.content.ContentValues();
+          v.put("id","bounds-"+i);v.put("owner",i<3000?"bounds-a":"bounds-b");
+          v.put("created",i==0?now-31L*86400000L:now+i);
+          v.put("payload",new JSObject().put("eventId","bounds-"+i).put("text","猫").toString());
+          db.insertOrThrow("events",null,v);
+        }
+        db.setTransactionSuccessful();
+      } finally {db.endTransaction();}
+      journal.read("bounds-a");
+      assertEquals(2500,android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM events WHERE owner='bounds-a'",null));
+      assertEquals(0,android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM events WHERE id='bounds-0'",null));
+      assertTrue(android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM events",null)<=5000);
+      db.delete("events",null,null);
+      db.beginTransaction();
+      try {
+        for(int i=0;i<600;i++) {
+          android.content.ContentValues v=new android.content.ContentValues();
+          v.put("id","bytes-"+i);v.put("owner","bounds-a");v.put("created",now+i);
+          v.put("payload",new JSObject().put("eventId","bytes-"+i).put("text",String.join("",Collections.nCopies(16000,"猫"))).toString());
+          db.insertOrThrow("events",null,v);
+        }
+        db.setTransactionSuccessful();
+      } finally {db.endTransaction();}
+      journal.read("bounds-a");
+      assertTrue(android.database.DatabaseUtils.longForQuery(db,"SELECT sum(length(CAST(payload AS BLOB))) FROM events",null)<=16777216);
+      assertEquals(1,android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM events WHERE id='bytes-599'",null));
+      db.delete("events",null,null);
+    }
+  }
+
+  @Test public void heardJournalColdReopenRetainsIdsAndCachedCues() throws Exception {
+    String owner="heard-cold-"+UUID.randomUUID();String first;
+    try(HeardJournal journal=new HeardJournal(context)) {
+      journal.stage(owner,"episode","es",heardCues());journal.bind(owner,"episode","es");
+      long wall=System.currentTimeMillis();
+      for(int i=0;i<=20;i++)journal.sample(i*100,wall+i*100,i*100,true,1);
+      first=journal.read(owner).toString();assertEquals(1,journal.read(owner).length());
+    }
+    try(HeardJournal reopened=new HeardJournal(context)) {
+      assertEquals(first,reopened.read(owner).toString());
+      reopened.bind(owner,"episode","es");
+      long wall=System.currentTimeMillis();
+      for(int i=0;i<=20;i++)reopened.sample(i*100,wall+i*100,2000+i*100,true,1);
+      assertEquals(2,reopened.read(owner).length());
+      assertNotEquals(reopened.read(owner).optJSONObject(0).optString("eventId"),reopened.read(owner).optJSONObject(1).optString("eventId"));
+    }
+  }
+
+  @Test public void listeningTimeSurvivesBackgroundSleepAndJournalReopen() throws Exception {
+    foregroundApp(); seed(); connect();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    main(() -> {
+      ListeningJournal journal=PlaybackService.listening(context);
+      org.json.JSONArray existing=journal.read("qa-resume-owner"), ids=new org.json.JSONArray();
+      for(int i=0;i<existing.length();i++) ids.put(existing.optJSONObject(i).optString("id"));
+      journal.acknowledge("qa-resume-owner",ids);
+      PlaybackService.instance.action("info",call("info",new JSObject()
+          .put("episodeId","qa-episode-8").put("title","Listening test").put("lang","ja")));
+      PlaybackService.instance.action("sleep",call("sleep",new JSObject().put("deadline",System.currentTimeMillis()+8000)));
+    });
+    InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
+    waitFor("Sleep must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+    main(() -> {
+      org.json.JSONArray rows=PlaybackService.listening(context).read("qa-resume-owner");
+      assertEquals(1,rows.length());
+      long heard=rows.optJSONObject(0).optLong("engagedMs");
+      assertTrue("Must credit actual background listening: "+heard,heard>=6500&&heard<=8500);
+      assertEquals("relisten:qa-episode-8",rows.optJSONObject(0).optString("source"));
+      assertEquals(0,PlaybackService.listening(context).read("another-owner").length());
+      // Finalized sessions remain byte-identical until explicitly acknowledged,
+      // including after constructing a journal from its disk representation.
+      ListeningJournal reopened=new ListeningJournal(context);
+      assertEquals(rows.toString(),reopened.read("qa-resume-owner").toString());
+    });
+  }
+
+  @Test public void listeningCrashCheckpointBecomesOneImmutableSession() {
+    main(() -> {
+      String owner="journal-crash-"+UUID.randomUUID();
+      ListeningJournal before=new ListeningJournal(context);
+      before.identity(owner,"episode","ja");
+      for(int n=0;n<=100;n++) before.sample(n*100,1_000_000+n*100,n*100,true,1);
+      // No finish/onDestroy call: reconstruct only from the saved checkpoint.
+      ListeningJournal after=new ListeningJournal(context);
+      org.json.JSONArray rows=after.read(owner);
+      assertEquals(1,rows.length());
+      assertEquals(10_000,rows.optJSONObject(0).optLong("engagedMs"));
+      assertEquals(rows.toString(),new ListeningJournal(context).read(owner).toString());
+      org.json.JSONArray ids=new org.json.JSONArray().put(rows.optJSONObject(0).optString("id"));
+      after.acknowledge("wrong-owner",ids);
+      assertEquals(rows.toString(),after.read(owner).toString());
+      after.acknowledge(owner,ids);
+      assertEquals(0,new ListeningJournal(context).read(owner).length());
+    });
+  }
+
   @Test public void subtitleBoundaryIsAPauseAndResumesWithoutRewinding() throws Exception {
     foregroundApp(); seed(); connect(); playAndPause();
     long before=controller.getPlaybackState().getPosition();
@@ -196,6 +386,41 @@ public class PlaybackResumptionTest {
     assertNull(PlaybackResume.decode(new PlaybackResume("old", "e", "i", "file:///a", "t", "", "", 10, 1, new long[0]).encode(), "different-account"));
   }
 
+  @Test public void checkpointLookupCannotReadAnotherAccountsPosition() throws Exception {
+    seed(); connect();
+    context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0).edit()
+        .putLong(PlaybackCheckpoint.key("different-account", "qa-episode-8"), 7777).commit();
+    JSObject own=PlaybackService.instance.checkpoint("qa-resume-owner", "qa-episode-8");
+    assertTrue(own.getBool("found"));
+    assertEquals(4000L, own.getLong("positionMs"));
+
+    JSObject other=PlaybackService.instance.checkpoint("different-account", "qa-episode-8");
+    assertFalse(other.getBool("found"));
+    assertEquals(0L, other.getLong("positionMs"));
+  }
+
+  @Test public void rejectedSuccessorLeavesTheCurrentEpisodePlayable() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    long before=controller.getPlaybackState().getPosition();
+    java.util.concurrent.atomic.AtomicReference<String> rejection=
+        new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> PlaybackService.instance.action("queue", new PluginCall(
+        null, "SaviPlayback", "test", "queue", new JSObject()
+            .put("url", "https://invalid.example/audio.m4a")
+            .put("title", "Unavailable successor")
+            .put("episodeId", "missing-next")) {
+      @Override public void resolve() { rejection.set("unexpected resolve"); }
+      @Override public void reject(String message) { rejection.set(message); }
+    }));
+    assertEquals("Playback action failed", rejection.get());
+    assertEquals("qa-episode-8", savedEpisode());
+
+    controller.getTransportControls().play();
+    waitFor("Current episode must remain playable", () ->
+        controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+    assertTrue(controller.getPlaybackState().getPosition()>=before-100);
+  }
+
   @Test public void missingFileIsNotOffered() throws Exception {
     seed();
     PlaybackResume missing=new PlaybackResume("qa-resume-owner", "missing", "id",
@@ -208,14 +433,19 @@ public class PlaybackResumptionTest {
     seed(); connect(); foregroundApp();
     controller.getTransportControls().play();
     waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
-    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", System.currentTimeMillis()+1000))));
+    waitFor("Audio clock must advance", () -> controller.getPlaybackState().getPosition()>4000);
+    long startPosition=controller.getPlaybackState().getPosition();
+    long deadline=System.currentTimeMillis()+1000;
+    main(() -> PlaybackService.instance.action("sleep", call("sleep", new JSObject().put("deadline", deadline))));
     // Actual elapsed deadline while the activity is backgrounded, not a fake clock.
     InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(2);
     waitFor("Sleep deadline must pause", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
     Thread.sleep(300);
     assertTrue(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).contains(PlaybackResume.TRACK));
     long position=controller.getPlaybackState().getPosition();
-    assertTrue(position>=5000 && position<7000);
+    assertTrue("Sleep must not expire early", System.currentTimeMillis()>=deadline);
+    assertTrue("Sleep position "+position+" from "+startPosition,
+        position>=startPosition && position<startPosition+3000);
     Thread.sleep(500);
     assertEquals(position, controller.getPlaybackState().getPosition());
     foregroundApp();
@@ -227,16 +457,57 @@ public class PlaybackResumptionTest {
 
   @Test public void webviewAdoptsResumedEngineWithoutRewind() throws Exception {
     seed(); connect(); foregroundApp(); playAndPause();
-    long before=controller.getPlaybackState().getPosition();
+    java.util.concurrent.atomic.AtomicReference<JSObject> live=new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> PlaybackService.instance.status(new PluginCall(null, "SaviPlayback", "test", "status", new JSObject()) {
+      @Override public void resolve(JSObject value) { live.set(value); }
+    }));
+    long before=Math.round(live.get().getDouble("position")*1000);
     main(() -> PlaybackService.instance.load(call("load", new JSObject()
         .put("url", "https://localhost/qa-audio.m4a").put("id", "new-webview-id")
         .put("owner", "qa-resume-owner").put("episodeId", "qa-episode-8").put("startMs", 0))));
-    assertEquals(before, controller.getPlaybackState().getPosition());
+    long adopted=controller.getPlaybackState().getPosition();
+    // Compare the live engine clock, not a stale MediaSession tick published
+    // before ExoPlayer acknowledged pause. Adoption must not rewind or seek.
+    assertTrue("Adopted position "+adopted+" from "+before,
+        adopted>=before && adopted-before<=100);
     assertEquals("new-webview-id", PlaybackService.instance.id);
   }
 
   /** Invoke separately with -e resumePhase seed, then terminate/reboot the app,
    * then -e resumePhase restore. No in-memory player survives those runs. */
+  @Test public void externalHeardRestart() throws Exception {
+    String phase=InstrumentationRegistry.getArguments().getString("heardPhase", "");
+    Assume.assumeTrue(!phase.isEmpty());
+    if(phase.equals("seed")) {
+      foregroundApp();seed();connect();controller.getTransportControls().play();
+      waitFor("Playing",()->controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
+      main(()->{
+        HeardJournal journal=PlaybackService.heard(context);
+        org.json.JSONArray rows=journal.read("qa-resume-owner"),ids=new org.json.JSONArray();
+        for(int i=0;i<rows.length();i++)ids.put(rows.optJSONObject(i).optString("eventId"));
+        journal.acknowledge("qa-resume-owner",ids);
+        PlaybackService.instance.action("info",call("info",new JSObject().put("episodeId","qa-episode-8")
+          .put("title","Cold heard QA").put("lang","es").put("heardCues",heardCues())));
+        PlaybackService.instance.action("rate",call("rate",new JSObject().put("value",1)));
+      });
+      controller.getTransportControls().seekTo(0);
+      waitFor("First sealed word",()->PlaybackService.heard(context).read("qa-resume-owner").length()>0);
+      controller.getTransportControls().pause();
+      waitFor("Paused",()->controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED);
+      main(()->context.getSharedPreferences("qa-heard-restart",0).edit().putString("rows",PlaybackService.heard(context).read("qa-resume-owner").toString()).commit());
+    } else {
+      assertNull("No surviving service",PlaybackService.instance);
+      String expected=context.getSharedPreferences("qa-heard-restart",0).getString("rows","");
+      assertFalse(expected.isEmpty());
+      assertEquals(expected,PlaybackService.heard(context).read("qa-resume-owner").toString());
+      int count=PlaybackService.heard(context).read("qa-resume-owner").length();
+      connect();foregroundApp();controller.getTransportControls().play();
+      // Do not send metadata/cues again: the cold service must recover them.
+      waitFor("Cold cached cues count new playback",()->PlaybackService.heard(context).read("qa-resume-owner").length()>count);
+      controller.getTransportControls().pause();
+    }
+  }
+
   @Test public void externalProcessRestart() throws Exception {
     String phase=InstrumentationRegistry.getArguments().getString("resumePhase", "");
     Assume.assumeTrue(!phase.isEmpty());

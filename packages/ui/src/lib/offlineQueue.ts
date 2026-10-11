@@ -1,12 +1,14 @@
 import { accountSubject } from "./accountSubject";
+import { heardRetryExpired } from "./heardRetry";
 // Offline event queue, ported from ondoku's miningQueue pattern:
 // put-keyed-by-id into IndexedDB, drain oldest-first against the API,
 // remove each entry only after a successful post.
 //
 // Differences from ondoku (per the savi player spec):
-// - drain() stops on the FIRST failure (events must reach the daemon in
+// - drain() stops on the FIRST transient failure (events must reach the daemon in
 //   order — a heard/flag stream is meaningless shuffled), instead of
-//   skip-and-continue.
+//   skip-and-continue. A permanent cloud heard-ID conflict is retained but
+//   skipped, so it cannot indefinitely block unrelated learning activity.
 // - When IndexedDB is unavailable (node/vitest, exotic webviews) a
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
@@ -199,6 +201,18 @@ function randomId(): string {
 export interface DrainResult {
   posted: number;
   remaining: number;
+  conflicts?: number;
+  expired?: number;
+  waitingForServer?: number;
+}
+
+export function describeQueueDrain(result: DrainResult): string {
+  if(result.waitingForServer) return `${describeQueueDrain({...result,waitingForServer:undefined})} ${result.waitingForServer} listening uploads are waiting for a compatible server.`;
+  if (result.expired) return `${describeQueueDrain({...result, expired: undefined})} Discarded ${result.expired} listening retr${result.expired === 1 ? "y" : "ies"} older than 30 days; no new exposure was counted.`;
+  if (result.conflicts) return `Sent ${result.posted}. ${result.conflicts} listening event${result.conflicts === 1 ? "" : "s"} need${result.conflicts === 1 ? "s" : ""} sync repair and remain${result.conflicts === 1 ? "s" : ""} safely stored; ${result.remaining} total still queued.`;
+  return result.remaining === 0
+    ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
+    : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`;
 }
 
 export class OfflineQueue {
@@ -213,12 +227,13 @@ export class OfflineQueue {
   ): Promise<QueuedEvent> {
     const owner = this.account?.();
     if (this.account && !owner) throw new Error("Sign in before saving activity");
+    const ts = options.ts ?? Date.now();
     const event = {
       ...(owner ? { account:owner } : {}),
       id: options.id ?? randomId(),
-      ts: options.ts ?? Date.now(),
+      ts,
       kind,
-      payload,
+      payload: kind === "heardText" ? { ...payload, occurredAtMs: (payload as HeardTextPayload).occurredAtMs ?? ts } : payload,
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
     return event;
@@ -262,9 +277,10 @@ export class OfflineQueue {
   }
 
   /**
-   * Post queued events oldest-first. Stops on the first failure (network or
-   * server) leaving the failed event and everything after it queued for the
-   * next drain. Single-flight: concurrent calls return without posting.
+   * Post queued events oldest-first. Stops on transient/network failures,
+   * leaving the failed event and everything after it queued for the next drain.
+   * Heard-ID conflicts are retained and reported without blocking later events.
+   * Single-flight: concurrent calls return without posting.
    */
   async drain(
     cloudApi: EventPoster,
@@ -277,9 +293,15 @@ export class OfflineQueue {
     try {
       const events = await this.store.getAll();
       let posted = 0;
+      let conflicts = 0;
+      let expired = 0;
+      let waitingForServer = 0;
       for (const event of events) {
         // Legacy unowned events are retained but never attributed to a new user.
         if (this.account && (!event.account || event.account !== this.account())) continue;
+        if (event.kind === "heardText" && heardRetryExpired(event.payload.occurredAtMs)) {
+          await this.store.delete(event.id); expired += 1; continue;
+        }
         if (event.kind === "netflixImport") {
           try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
           catch { continue; } // Keep another account's batch without blocking this one.
@@ -293,14 +315,29 @@ export class OfflineQueue {
           }
         }
         try {
-          await postEvent(cloudApi, daemonApi, event);
-        } catch {
+          if (await postEvent(cloudApi, daemonApi, event) === "expired") {
+            await this.store.delete(event.id); expired += 1; continue;
+          }
+        } catch (error) {
+          if (event.kind === "heardText" && event.payload.requireReceipt && error && typeof error === "object"
+            && "status" in error && (error.status === 404 || error.status === 501)) {
+            waitingForServer += 1; continue; // Retain immutable upload; no legacy fallback.
+          }
+          if (event.kind === "heardText" && error && typeof error === "object"
+            && "status" in error && error.status === 410) {
+            await this.store.delete(event.id); expired += 1; continue;
+          }
+          if (event.kind === "heardText" && error && typeof error === "object"
+            && "status" in error && (error.status === 409 || error.status === 400)) {
+            conflicts += 1;
+            continue; // Keep original ID/payload; never silently discard or relabel it.
+          }
           break;
         }
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.count() };
+      return { posted, remaining: await this.count(), ...(conflicts ? { conflicts } : {}), ...(expired ? { expired } : {}), ...(waitingForServer ? {waitingForServer} : {}) };
     } finally {
       this.draining = false;
     }
@@ -315,7 +352,7 @@ async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
   event: QueuedEvent,
-): Promise<void> {
+): Promise<void | "expired"> {
   switch (event.kind) {
     case "netflixImport":
       if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
@@ -331,8 +368,10 @@ async function postEvent(
       await daemonApi.postHeard(event.payload);
       return;
     case "heardText":
-      await cloudApi.postHeardText(event.payload);
-      return;
+      // Queue identity is persisted before network I/O, including legacy
+      // q-... IDs. A native producer may already have its own durable ID.
+      // Never mint an ID while draining: a lost response must retry the same one.
+      return (await cloudApi.postHeardText({ ...event.payload, eventId: event.payload.eventId ?? event.id })).expired ? "expired" : undefined;
     case "flag":
       await daemonApi.postFlag(event.payload);
       return;

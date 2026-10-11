@@ -242,7 +242,6 @@ it('does not restore a token whose mint finished after sign-out',async()=>{
  const pending=drive.accessToken();drive.clearToken();finish(freshToken());
  await expect(pending).rejects.toThrow('Account changed');
 });
-
 describe("DriveError classification", () => {
   const googleBody = (reason: string): Response =>
     ({

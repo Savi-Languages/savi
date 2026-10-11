@@ -24,6 +24,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::condense::{self, CondenseOutput, Sidecar};
@@ -34,6 +35,145 @@ use crate::capture::{merge_ranges, sanitize, stitch_to_wav, subtract_interval, C
 /// is somehow before the epoch — only ever used as a display timestamp.
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+// ── Store serialization ──────────────────────────────────────────────────
+
+/// The lock that makes ONE episode store's read-modify-write atomic. Hold it
+/// from the read that opens the store to the last write that persists it —
+/// [`crate::capture::finish_session`] holds it from `open_or_create` through
+/// [`rebuild_deliverable`].
+///
+/// Two finishes of the same episode DO overlap in practice. The extension is
+/// an MV3 service worker: the browser tears it down, the worker comes back,
+/// sees its session gone, resumes the same working directory and finishes
+/// again — while the first finish is still condensing, which for a 45-minute
+/// episode is minutes of ffmpeg. Unserialized they interleave three ways,
+/// all three observed on one real episode (netflix_81766269, three finishes
+/// inside two minutes):
+///
+///   - LOST TAKES. Each finish holds its own [`EpisodeRecord`] and the last
+///     `persist` wins, dropping the other's take from `take_order`. Its audio
+///     is then orphaned on disk AND `next_take_seq` points at a take
+///     directory that already exists — so the NEXT take silently overwrites
+///     it. The store was found in exactly that state: `take-0003` on disk,
+///     absent from `takeOrder`, with `nextTakeSeq: 3`.
+///   - A CLOBBERED MASTER. Both rebuilds stitched to one fixed `master.wav`
+///     and deleted it when done, so the other's ffmpeg read a file that was
+///     no longer there (`status 254 ... No such file or directory`). The
+///     unique name in [`rebuild_deliverable`] now fixes that independently —
+///     this lock stops the work from being duplicated at all.
+///   - A HALF-WRITTEN DELIVERABLE. Both condenses write the same
+///     `<show>/<episode>.m4a`.
+///
+/// Re-entrant: the lock is taken at every entry point that touches a store,
+/// and those entry points nest (`finish_session` → `rebuild_deliverable`) on
+/// one thread. Blocking, and deliberately so — a second finish should WAIT
+/// and then append its take to a freshly-read record, not fail.
+///
+/// The registry is keyed by capture id (one entry per episode ever touched
+/// this process) and never pruned; an entry is a pointer and two words.
+pub fn store_lock(capture_id: &str) -> Arc<StoreLock> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<StoreLock>>>> = OnceLock::new();
+    let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(registry.entry(capture_id.to_string()).or_insert_with(|| Arc::new(StoreLock::new())))
+}
+
+/// A RE-ENTRANT mutex guarding one episode store (see [`store_lock`]).
+///
+/// Re-entrancy is the point: the lock is taken at every entry point that
+/// touches a store, and those entry points nest — `finish_session` holds it
+/// from `open_or_create` through the [`rebuild_deliverable`] that takes it
+/// again on the same thread. A plain `Mutex` deadlocks there, and the
+/// alternative (an undocumentable "the caller already holds this" contract on
+/// a `pub fn`) is exactly the kind of invariant that gets lost.
+///
+/// `std::sync::ReentrantLock` would do this, but it is still unstable.
+pub struct StoreLock {
+    state: Mutex<StoreLockState>,
+    free: Condvar,
+}
+
+struct StoreLockState {
+    holder: Option<std::thread::ThreadId>,
+    depth: usize,
+    pending_finishes: usize,
+}
+
+impl StoreLock {
+    fn new() -> Self {
+        StoreLock {
+            state: Mutex::new(StoreLockState {
+                holder: None,
+                depth: 0,
+                pending_finishes: 0,
+            }),
+            free: Condvar::new(),
+        }
+    }
+
+    /// Register a capture finish before it leaves the manager. Unlike
+    /// `waiters`, this counts only finishes that still need the shared capture
+    /// directory; an edit/delete/import waiting on the store lock must not
+    /// keep that directory alive for the orphan sweeper to replay later.
+    pub(crate) fn register_finish(self: &Arc<Self>) -> PendingFinish {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes += 1;
+        PendingFinish { lock: Arc::clone(self) }
+    }
+
+    pub(crate) fn pending_finishes(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes
+    }
+
+    /// Block until this thread owns the store. A thread that already owns it
+    /// takes a nested guard and returns immediately.
+    pub fn lock(&self) -> StoreGuard<'_> {
+        let me = std::thread::current().id();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while state.depth > 0 && state.holder != Some(me) {
+            state = self.free.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        state.holder = Some(me);
+        state.depth += 1;
+        StoreGuard { lock: self, _not_send: std::marker::PhantomData }
+    }
+
+}
+
+/// Exact lifetime of one finish that may still read the capture working dir.
+/// Dropping the permit on every exit path (success, fallback, join error or
+/// panic unwind) makes cleanup accounting fail-safe without conflating other
+/// store-lock users with queued finishes.
+pub struct PendingFinish {
+    lock: Arc<StoreLock>,
+}
+
+impl Drop for PendingFinish {
+    fn drop(&mut self) {
+        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending_finishes = state.pending_finishes.saturating_sub(1);
+    }
+}
+
+/// Ownership of one episode store, released on drop. Deliberately `!Send`:
+/// the depth count is per-thread, so a guard that moved between threads (by
+/// being held across an `.await`) would hand ownership to a thread that never
+/// took it.
+pub struct StoreGuard<'a> {
+    lock: &'a StoreLock,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for StoreGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.depth -= 1;
+        if state.depth == 0 {
+            state.holder = None;
+            self.lock.free.notify_one();
+        }
+    }
 }
 
 // ── Take-level overlap resolution ────────────────────────────────────────
@@ -261,14 +401,22 @@ impl EpisodeStore {
         };
         let mut updated = 0;
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(raw) = std::fs::read_to_string(path.join(RECORD_FILE)) else { continue };
-            let Ok(mut record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
+            let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) else { continue };
+            let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
             if record.show_id.as_deref() != Some(show_id) || record.show.as_deref() == Some(show) {
                 continue;
             }
-            record.show = Some(show.to_string());
-            if (EpisodeStore { dir: path, record }).persist().is_ok() {
+            let capture_id = record.capture_id;
+            let lock = store_lock(&capture_id);
+            let _serialized = lock.lock();
+            let Ok(Some(mut store)) = EpisodeStore::open(library_dir, &capture_id) else { continue };
+            if store.record.show_id.as_deref() != Some(show_id)
+                || store.record.show.as_deref() == Some(show)
+            {
+                continue;
+            }
+            store.record.show = Some(show.to_string());
+            if store.persist().is_ok() {
                 updated += 1;
             }
         }
@@ -596,6 +744,12 @@ pub(crate) fn rebuild_deliverable_with_origin(
     let mut trace = crate::capture_diagnostics::Attempt::new(library_dir, store.capture_id(), "rebuild", origin);
     trace.stage("load_takes", serde_json::json!({"libraryId": store.library_id()}));
     let result = (|| -> Result<CondenseOutput, CaptureError> {
+    // One rebuild of an episode at a time — see [`store_lock`]. Re-entrant,
+    // so a caller that already holds it (a finish, mid-session) passes
+    // straight through.
+    let lock = store_lock(store.capture_id());
+    let _serialized = lock.lock();
+
     let mut layers = store.enabled_layers()?;
     if layers.is_empty() {
         return Err(CaptureError::NoEnabledTakes);
@@ -619,10 +773,24 @@ pub(crate) fn rebuild_deliverable_with_origin(
     std::fs::create_dir_all(&show_dir)?;
 
     // Stitch the chosen take audio onto the media timeline, then condense.
+    //
+    // The intermediate is UNIQUE per rebuild. It used to be a fixed
+    // `<store>/master.wav`, which two rebuilds of one episode would stitch to
+    // in turn and then delete — and condense makes one ffmpeg pass per BATCH
+    // of spans, so a 45-minute episode spends minutes reading this file.
+    // Whichever rebuild finished first removed the other's input mid-read:
+    // `condense: ffmpeg exited with status 254 — No such file or directory`.
+    // The lock above now keeps the rebuilds apart; the unique name keeps them
+    // from being able to collide even if a future caller slips past it.
     let steps = plan_take_stitch(&layers);
-    let master = store.dir.join("master.wav");
     trace.stage("stitch_master", serde_json::json!({"clips":steps.len()}));
-    stitch_to_wav(&steps, &master)?;
+    let master = store.dir.join(format!(".master-{}.wav", uuid::Uuid::new_v4()));
+    if let Err(e) = stitch_to_wav(&steps, &master) {
+        // A failed stitch can still leave a partial wav behind; it is scratch
+        // either way, and nothing ever looks for it again.
+        let _ = std::fs::remove_file(&master);
+        return Err(e);
+    }
 
     let covered =
         merge_ranges(layers.iter().flat_map(|l| l.covered.iter().copied()).collect::<Vec<_>>());
@@ -670,6 +838,20 @@ pub(crate) fn rebuild_deliverable_with_origin(
 /// left it empty. Returns the library-relative paths actually removed.
 /// Missing pieces are skipped, not errors — the operation is idempotent.
 pub fn delete_episode_artifacts(
+    library_dir: &Path,
+    library_id: &str,
+) -> Result<Vec<String>, CaptureError> {
+    let discovered = EpisodeStore::find_by_library_id(library_dir, library_id)?;
+    let lock_key = discovered
+        .as_ref()
+        .map(|store| store.capture_id().to_string())
+        .unwrap_or_else(|| library_id.to_string());
+    let lock = store_lock(&lock_key);
+    let _serialized = lock.lock();
+    delete_episode_artifacts_unlocked(library_dir, library_id)
+}
+
+pub(crate) fn delete_episode_artifacts_unlocked(
     library_dir: &Path,
     library_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
@@ -1157,4 +1339,138 @@ mod tests {
         assert_eq!(failed["facts"]["error"], err.to_string());
     }
 
+
+    // ── Concurrent finishes (store_lock) ─────────────────────────────────
+
+    #[test]
+    fn store_lock_is_re_entrant_on_one_thread_and_exclusive_across_threads() {
+        // Nesting must not deadlock — `finish_session` holds the lock across
+        // `rebuild_deliverable`, which takes it again.
+        let lock = store_lock("reentrant-ep");
+        let outer = lock.lock();
+        let inner = lock.lock();
+        drop(inner);
+        drop(outer);
+
+        // And two threads must not be inside it at once. Each bumps a counter
+        // under the lock and checks nobody else is in; without exclusion the
+        // sleep makes the overlap near-certain.
+        let inside = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let overlaps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let inside = Arc::clone(&inside);
+                let overlaps = Arc::clone(&overlaps);
+                std::thread::spawn(move || {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let lock = store_lock("exclusive-ep");
+                    let _held = lock.lock();
+                    if inside.fetch_add(1, SeqCst) != 0 {
+                        overlaps.fetch_add(1, SeqCst);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    inside.fetch_sub(1, SeqCst);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(overlaps.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// Two finishes of the SAME episode, overlapping — the shape that cost a
+    /// real 45-minute episode its deliverable (netflix_81766269, 2026-09-15).
+    ///
+    /// Before the store lock this failed two ways at once: the finishes wrote
+    /// `episode.json` from private snapshots, so the last one to persist
+    /// dropped the other's take from `take_order` (orphaning its audio and
+    /// leaving `next_take_seq` aimed at a directory that already existed), and
+    /// both rebuilds stitched to one fixed `master.wav` and deleted it when
+    /// done, so the slower one's ffmpeg read a file that was gone:
+    /// `ffmpeg exited with status 254 ... No such file or directory`.
+    #[test]
+    fn two_overlapping_finishes_keep_both_takes_and_both_rebuilds_succeed() {
+        if !ffmpeg_available() {
+            eprintln!("skipping two_overlapping_finishes: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        let subs = format!("{}{}", line(1, "00", "02", "uno"), line(2, "04", "05", "dos"));
+        // Two takes covering different halves, as two sessions of one episode.
+        let audio: Vec<PathBuf> = vec![
+            tone(tmp.path(), "a.m4a", 440, 6),
+            tone(tmp.path(), "b.m4a", 660, 6),
+        ];
+
+        // Both threads run the finish sequence: open the store, write the
+        // subtitles, append a take, rebuild. Released together so they overlap
+        // inside the store, which is the whole point.
+        let start = Arc::new(std::sync::Barrier::new(audio.len()));
+        let threads: Vec<_> = audio
+            .into_iter()
+            .enumerate()
+            .map(|(i, take)| {
+                let (lib, subs, start) = (lib.clone(), subs.clone(), Arc::clone(&start));
+                std::thread::spawn(move || -> Result<CondenseOutput, CaptureError> {
+                    start.wait();
+                    let lock = store_lock("ep");
+                    let _serialized = lock.lock();
+                    let mut store = EpisodeStore::open_or_create(
+                        &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()),
+                        Some("es".into()), "srt",
+                    )?;
+                    store.write_subtitles(&subs, "srt")?;
+                    store.add_take(&take, vec![(i as i64 * 3000, i as i64 * 3000 + 3000)], i as i64)?;
+                    rebuild_deliverable(&store, &lib)
+                })
+            })
+            .collect();
+        for (i, t) in threads.into_iter().enumerate() {
+            t.join().unwrap().unwrap_or_else(|e| panic!("finish {i} failed: {e}"));
+        }
+
+        // Neither take was lost, and the sequence still points past them.
+        let store = EpisodeStore::open(&lib, "ep").unwrap().unwrap();
+        assert_eq!(store.take_ids(), &["take-0001", "take-0002"]);
+        assert_eq!(store.takes().unwrap().len(), 2);
+        assert!(
+            !store.takes_dir().join("take-0003").exists(),
+            "no take may exist outside take_order"
+        );
+        assert!(store.take_audio_path("take-0001").exists());
+        assert!(store.take_audio_path("take-0002").exists());
+        assert!(lib.join("Show").join("Ep.m4a").exists());
+    }
+
+    #[test]
+    fn a_rebuild_leaves_no_scratch_wav_behind() {
+        if !ffmpeg_available() {
+            eprintln!("skipping a_rebuild_leaves_no_scratch_wav_behind: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("library");
+        let take = tone(tmp.path(), "t.m4a", 440, 6);
+        let mut store = EpisodeStore::open_or_create(
+            &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()), Some("es".into()), "srt",
+        )
+        .unwrap();
+        store.write_subtitles(&line(1, "00", "02", "uno"), "srt").unwrap();
+        store.add_take(&take, vec![(0, 6000)], 1).unwrap();
+        rebuild_deliverable(&store, &lib).unwrap();
+
+        // The stitch intermediate is scratch — a 45-minute episode's is
+        // hundreds of megabytes, and it used to be left behind whenever the
+        // stitch itself failed.
+        let leftovers: Vec<_> = std::fs::read_dir(&store.dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".wav"))
+            .collect();
+        assert!(leftovers.is_empty(), "scratch left in the store: {leftovers:?}");
+    }
 }

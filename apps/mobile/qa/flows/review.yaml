@@ -23,11 +23,14 @@ appId: com.savilanguages.mobile.qa
     visibilityPercentage: 100
 - tapOn: "Show answer"
 - scrollUntilVisible:
-    element: "Generate AI details"
+    element: "Generate explanation with AI"
     direction: DOWN
     centerElement: true
     visibilityPercentage: 100
-- tapOn: "Generate AI details"
+- tapOn: "Generate explanation with AI"
+- extendedWaitUntil:
+    visible: "Explanation generated.*"
+    timeout: 15000
 - extendedWaitUntil:
     visible: "Dictionary readings and kanji.*"
     timeout: 15000
