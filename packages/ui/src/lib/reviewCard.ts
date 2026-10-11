@@ -54,10 +54,11 @@ export function saveCardDisplay(display: CardDisplay): void {
   }
 }
 async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {instructions?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
+  if (item.lang && item.lang !== "ja") throw Error("Rich card details currently support Japanese only.");
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
     method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
-    body:JSON.stringify({...options,enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
+    body:JSON.stringify({...options,enrich,lang:item.lang ?? "ja",episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
   });
   if (!response.ok) { const detail = await response.json().catch(()=>null); throw Error(detail?.error ?? 'Card details are unavailable. Your previous explanation is unchanged.'); }
   return response.json();
@@ -101,7 +102,7 @@ export function splitCardSections(
 const requests = new Map<string, Promise<RichReviewCard>>();
 export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
   const daemonApi = studyApi();
-  const identity = [daemonApi.baseUrl,daemonApi.token,item.episodeId,item.focus,item.lineText,item.context];
+  const identity = [daemonApi.baseUrl,daemonApi.token,item.lang,item.episodeId,item.focus,item.lineText,item.context];
   const key = JSON.stringify([...identity,enrich]);
   const pending = requests.get(key); if (pending) return pending;
   const request = fetchReviewCard(item,enrich).then(result=>{

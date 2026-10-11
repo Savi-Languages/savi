@@ -18,10 +18,12 @@ pub async fn dictionary(AuthUser(_):AuthUser,Path((lang,term)):Path<(String,Stri
  if lang!="ja" || term.len()>500{return Err(ApiError::bad_request("Japanese dictionary lookup requires a short term"));}
  let result=tokio::task::spawn_blocking(move||json!({"entries":dict::lookup(&term),"kanji":kanji::breakdown(&term),"metadata":dict::reading_metadata(&term)})).await.map_err(|_|ApiError::internal("Dictionary unavailable"))?;Ok(Json(result))
 }
+fn default_card_lang()->String {"ja".into()}
 #[derive(Deserialize)] #[serde(rename_all="camelCase")]
-pub struct CardBody {#[serde(default)] enrich:bool,#[serde(default)] prompt_only:bool,#[serde(default)] default_prompt:bool,prompt:Option<String>,instructions:Option<String>,episode_id:String,line_text:String,term:String,#[serde(default)]context:Vec<String>}
+pub struct CardBody {#[serde(default="default_card_lang")] lang:String,#[serde(default)] enrich:bool,#[serde(default)] prompt_only:bool,#[serde(default)] default_prompt:bool,prompt:Option<String>,instructions:Option<String>,episode_id:String,line_text:String,term:String,#[serde(default)]context:Vec<String>}
 fn cache_key(b:&CardBody)->String {format!("reviewCard.{}",uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID,&serde_json::to_vec(&(&b.episode_id,&b.line_text,&b.term)).unwrap()))}
 pub async fn review_card(State(s):State<Arc<AppState>>,AuthUser(user):AuthUser,Json(b):Json<CardBody>)->ApiResult<Json<Value>> {
+ if b.lang!="ja" {return Err(ApiError::bad_request("Rich card details currently support Japanese only"));}
  if b.prompt.is_some(){return Err(ApiError::bad_request("The full prompt is read-only. Edit teaching preferences instead."));}
  if b.episode_id.len()>1000 || b.term.trim().is_empty() || b.term.len()>500 || b.line_text.len()>12000 || b.context.len()>20 || b.context.iter().any(|l|l.len()>4000) || b.instructions.as_ref().is_some_and(|i|i.len()>8000){return Err(ApiError::bad_request("Review card is too large"));}
  let key=cache_key(&b);

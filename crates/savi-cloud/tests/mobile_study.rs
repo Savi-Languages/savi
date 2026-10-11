@@ -38,3 +38,8 @@ async fn request(app:axum::Router,path:&str,body:serde_json::Value)->(u16,serde_
  assert_eq!(preview["enriched"],false);assert!(preview["prompt"].as_str().unwrap().contains("Output ONLY a JSON object"));
  assert_eq!(serde_json::from_str::<serde_json::Value>(&store.watch_context_get("learner-a",&key).await.unwrap().unwrap()).unwrap(),card);
 }
+
+#[tokio::test] async fn japanese_card_rejects_explicit_other_language_before_generation() {
+ let (status,_) = request(app(),"/v2/review/card",serde_json::json!({"lang":"es","episodeId":"ep","lineText":"Hola","term":"hola","enrich":true})).await;
+ assert_eq!(status,400);
+}

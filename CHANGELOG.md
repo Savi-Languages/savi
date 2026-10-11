@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.61.0
+## 0.78.0 — Immersive reading and sentence study
 
 - Add an account-owned Reading library with text, PDF, subtitle/JSON, and original-audio imports; synced progress, bookmarks, archive, chapter navigation, and independent reading and listening positions.
 - Add an immersive Japanese reader with hiragana furigana, offline JMdict definitions, RTK kanji stories, sentence translation, known-word tracking, and direct vocabulary/review actions without implicit learning events.
