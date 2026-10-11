@@ -80,7 +80,7 @@ Deploy the migration and server through a user-merged PR and the repository
 workflow before relying on receipt support. Older servers ignore `eventId` and
 do not echo it; sending the field alone is not proof of deduplication. Existing
 clients still work with the new server. A future durable native word journal
-must verify server support before treating an upload as retry-safe; this change
+must verify `heardOnceV1` and persist `/v2/events/heard-once` routing before treating an upload as retry-safe; this change
 does not enable that producer. Retries already accepted by an older server
 cannot be retroactively deduplicated.
 

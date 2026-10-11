@@ -36,7 +36,7 @@ pub async fn health() -> &'static str {
 pub async fn info() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "service": "savi-cloud",
-        "capabilities": {"heardReceiptsV1": true},
+        "capabilities": {"heardReceiptsV1": true, "heardOnceV1": true},
         "version": env!("CARGO_PKG_VERSION"),
         "gitSha": env!("SAVI_GIT_SHA"),
         "builtAt": env!("SAVI_BUILT_AT"),
@@ -1099,6 +1099,13 @@ pub(crate) fn base_lang(lang: &str) -> String {
 /// reportable token, so passive listening still feeds the word report. A
 /// language without an analyzer records nothing (returns 0). Optional eventId
 /// claims a durable account-scoped receipt atomically with all token rows.
+pub async fn post_heard_once(
+    state: State<Arc<AppState>>, user: AuthUser, Json(body): Json<HeardTextBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.event_id.is_none() { return Err(ApiError::bad_request("eventId is required")); }
+    post_heard(state,user,Json(body)).await
+}
+
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,

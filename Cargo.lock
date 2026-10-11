@@ -4363,7 +4363,7 @@ dependencies = [
 
 [[package]]
 name = "savi"
-version = "0.77.64"
+version = "0.76.4"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4382,7 +4382,7 @@ dependencies = [
 
 [[package]]
 name = "savi-cloud"
-version = "0.77.64"
+version = "0.76.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4412,7 +4412,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.77.64"
+version = "0.76.4"
 dependencies = [
  "lindera",
  "serde",
@@ -4423,7 +4423,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.77.64"
+version = "0.76.4"
 dependencies = [
  "axum",
  "axum-server",
@@ -4453,7 +4453,7 @@ dependencies = [
 
 [[package]]
 name = "savi-study"
-version = "0.77.64"
+version = "0.76.4"
 dependencies = [
  "jmdict",
  "savi-core",
