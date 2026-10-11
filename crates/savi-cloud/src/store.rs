@@ -4516,7 +4516,7 @@ mod pg {
                         // every regressing dimension with an actionable server-log key.
                         // Server logs permit account IDs (docs/observability.md);
                         // this is never sent to product analytics.
-                        savi_warn!("snapshot_publication_rejected reason=cursor_regressed user_id={} lang={} incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} incoming_max_at={} stored_max_at={} repair_required_if_repeated=true",
+                        savi_warn!("snapshot_publication_rejected reason=cursor_regressed user_id={:?} lang={:?} incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} incoming_max_at={} stored_max_at={} repair_required_if_repeated=true",
                             user_id, lang, projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
                             projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?,
                             projection.max_occurred_at_ms, previous.try_get::<i64, _>("max_occurred_at_ms")?);
