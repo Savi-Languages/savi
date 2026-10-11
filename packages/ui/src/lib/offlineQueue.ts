@@ -264,6 +264,7 @@ export function describeQueueDrain(result: DrainResult): string {
 
 export class OfflineQueue {
   private draining = false;
+  private receiptWait = new WeakMap<object, number>();
 
   constructor(
     private readonly store: QueueStore,
@@ -373,6 +374,9 @@ export class OfflineQueue {
         if (event.kind === "heardText" && heardRetryExpired(event.payload.occurredAtMs)) {
           await this.store.delete(event.id); expired += 1; continue;
         }
+        if (event.kind === "heardText" && event.payload.requireReceipt && (this.receiptWait.get(cloudApi) ?? 0) > Date.now()) {
+          waitingForServer += 1; continue;
+        }
         if (event.kind === "netflixImport") {
           try {
             if (importAccount(cloudApi.token ?? "") !== event.payload.account)
@@ -396,6 +400,7 @@ export class OfflineQueue {
         } catch (error) {
           if (event.kind === "heardText" && event.payload.requireReceipt && error && typeof error === "object"
             && "status" in error && (error.status === 404 || error.status === 501)) {
+            this.receiptWait.set(cloudApi, Date.now() + 5 * 60_000);
             waitingForServer += 1; continue; // Retain immutable upload; no legacy fallback.
           }
           if (event.kind === "heardText" && error && typeof error === "object"
@@ -459,7 +464,12 @@ async function postEvent(
       // Queue identity is persisted before network I/O, including legacy
       // q-... IDs. A native producer may already have its own durable ID.
       // Never mint an ID while draining: a lost response must retry the same one.
-      return (await cloudApi.postHeardText({ ...event.payload, eventId: event.payload.eventId ?? event.id })).expired ? "expired" : undefined;
+      const eventId=event.payload.eventId ?? event.id;
+      const result=await cloudApi.postHeardText({ ...event.payload, eventId });
+      if(event.payload.requireReceipt && result.eventId!==eventId) {
+        throw new Error("Listening upload did not return its receipt; retained for retry");
+      }
+      return result.expired ? "expired" : undefined;
     case "flag":
       await daemonApi.postFlag(event.payload);
       return;
