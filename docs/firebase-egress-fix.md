@@ -1,8 +1,8 @@
+# Episode analysis egress fix
+
 ## Scope note (October 11)
 
 This document describes the combined SV-63 client/coverage feature, not the scope of SV-61/#85. The new coverage endpoint is extracted from #85 into its own dependent PR; #85 retains gzip and database/settings controls. #72 contains the client changes.
-
-# Episode analysis egress fix
 
 The persistent player formerly analyzed an unchanged synced transcript after each
 20-second library poll. The interim minute timer still downloaded the full report.
