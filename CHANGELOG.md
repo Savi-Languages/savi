@@ -14,6 +14,17 @@
 - Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
 - Expose an optional native deadline hook for mobile playback adapters, including cancellation and cleanup. The adapter itself is delivered in #61.
 - Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
+## 0.76.5 — Account settings and Drive recovery
+
+- Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
+- Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
+- Show bounded Drive failure details without Google's free-text response, preserve failed recordings locally, and continue trying other recordings.
+- Retain the full Drive episode identities and UTF-8 metadata limits already on main.
+## 0.76.4 — Bounded retry-safe listening
+
+- Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
+- Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
+
 
 ## 0.76.0 — Japanese frequency bands
 

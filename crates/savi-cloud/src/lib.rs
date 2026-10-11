@@ -24,6 +24,7 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+pub mod study;
 pub mod routes;
 pub mod shows;
 pub mod store;
@@ -37,7 +38,6 @@ pub mod scene_coach;
 pub mod watch_selection;
 pub mod watch_discovery;
 mod target_dictionary;
-pub mod study;
 
 use std::sync::Arc;
 
@@ -105,12 +105,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/tokenize", post(study::tokenize))
+        .route("/v2/study/episode", post(study::episode))
+        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
+        .route("/v2/review/card", post(study::review_card))
         .route("/v2/reading", get(reading::list).post(reading::create).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/v2/reading/{id}", get(reading::get).put(reading::update))
         .route("/v2/reading/{id}/evidence", get(reading::evidence))
-        .route("/v2/tokenize", post(study::tokenize))
-        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
-        .route("/v2/review/card", post(study::review_card))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
         .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
@@ -127,6 +128,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Playback exposure for Drive-sourced episodes (web/phone have no
         // daemon to tokenize the line) — the cloud tokenizes + ingests.
         .route("/v2/events/heard", post(routes::post_heard))
+        .route("/v2/events/heard-once", post(routes::post_heard_once))
         // Read/write contract (Level-2): the cloud is the sole source of truth +
         // Level-2 engine; web AND desktop read words from here. More endpoints
         // (synthesis, word detail, stats) follow the same shape.
@@ -238,6 +240,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/token", get(drive::get_token))
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
+        .layer(tower_http::compression::CompressionLayer::new())
         .layer(cors_layer())
         // Outermost: EVERY response — success, error, CORS preflight — leaves
         // with `Cache-Control: no-store` (see `stamp_no_store`).
