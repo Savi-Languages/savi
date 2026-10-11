@@ -25,6 +25,9 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+pub const HEARD_RETRY_AGE_MS: i64 = 30 * 86_400_000;
+pub const HEARD_RECEIPT_RETENTION_MS: i64 = 90 * 86_400_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeardReceipt {
     pub request_hash: String,
@@ -693,6 +696,8 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<PushResponse>;
 
     async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>>;
+    /// Bounded maintenance only; never delete encounters or alter knowledge.
+    async fn prune_heard_receipts(&self, now_ms: i64) -> anyhow::Result<u64>;
     /// Atomically claim the request and store its encounters. A concurrent
     /// replay returns the ORIGINAL result; `stored` is zero on replay.
     async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
@@ -1168,7 +1173,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
-    heard_receipts: HashMap<(String, String), HeardReceipt>,
+    heard_receipts: HashMap<(String, String), (HeardReceipt, i64)>,
     reading: HashMap<(String,String),crate::reading::Record>,
     watch_context: HashMap<(String,String),(String,i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
@@ -1296,14 +1301,22 @@ impl InMemoryStore {
 #[async_trait]
 impl Store for InMemoryStore {
     async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
-        Ok(self.inner.lock().unwrap().heard_receipts.get(&(user.into(), event_id.into())).cloned())
+        Ok(self.inner.lock().unwrap().heard_receipts.get(&(user.into(), event_id.into())).map(|(r,_)|r.clone()))
+    }
+    async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
+        let mut inner = self.inner.lock().unwrap();
+        let expired: Vec<_> = inner.heard_receipts.iter()
+            .filter(|(_,(_,at))| *at < now.saturating_sub(HEARD_RECEIPT_RETENTION_MS))
+            .take(1000).map(|(k,_)|k.clone()).collect();
+        for key in &expired { inner.heard_receipts.remove(key); }
+        Ok(expired.len() as u64)
     }
 
     async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
         encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)> {
         let mut inner = self.inner.lock().unwrap();
         let key = (user.into(), event_id.into());
-        if let Some(receipt) = inner.heard_receipts.get(&key) {
+        if let Some((receipt,_)) = inner.heard_receipts.get(&key) {
             receipt.check(request_hash)?;
             return Ok((receipt.clone(), 0));
         }
@@ -1317,7 +1330,7 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
-        inner.heard_receipts.insert(key, receipt.clone());
+        inner.heard_receipts.insert(key, (receipt.clone(), now_ms()));
         Ok((receipt, stored))
     }
     async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
@@ -2583,6 +2596,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
     // 0027-0031 are reserved by the newer review integration branch.
     ("0032_heard_event_receipts.sql", include_str!("../migrations/0032_heard_event_receipts.sql")),
+    ("0033_heard_receipt_retention.sql", include_str!("../migrations/0033_heard_receipt_retention.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3275,6 +3289,19 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
+            // Index-backed, bounded, and safe across overlapping replicas.
+            // The HTTP boundary rejects original requests after 30 days;
+            // retained receipts outlive that window by another 60 days.
+            Ok(sqlx::query("WITH expired AS (
+                SELECT user_id,event_id FROM heard_event_receipts
+                WHERE created_at_ms < $1 ORDER BY created_at_ms
+                LIMIT 1000 FOR UPDATE SKIP LOCKED
+              ) DELETE FROM heard_event_receipts r USING expired e
+                WHERE r.user_id=e.user_id AND r.event_id=e.event_id")
+                .bind(now.saturating_sub(HEARD_RECEIPT_RETENTION_MS))
+                .persistent(false).execute(&self.pool).await?.rows_affected())
+        }
         async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
             let row = sqlx::query("SELECT request_hash, lemmas FROM heard_event_receipts WHERE user_id=$1 AND event_id=$2")
                 .bind(user).bind(event_id).persistent(false).fetch_optional(&self.pool).await?;

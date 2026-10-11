@@ -1110,18 +1110,14 @@ pub async fn post_heard(
         if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) {
             return Err(ApiError::bad_request("eventId must be 1-128 ASCII letters, digits, or -_.:"));
         }
-        use sha2::{Digest, Sha256};
-        // Versioned tuple, not raw JSON: key order and omitted/null defaults
-        // cannot change a request's identity. Never persist raw sentence text.
-        let canonical = serde_json::to_vec(&(
-            "heard-request-v1", &user, &lang, &body.text, &body.source,
-            body.occurred_at_ms, default_ctx, &focus, body.focus_context,
-        )).map_err(|e| ApiError::internal(e.to_string()))?;
-        let hash = format!("{:x}", Sha256::digest(canonical));
-        if let Some(receipt) = state.store.heard_receipt(&user, id).await? {
-            receipt.check(&hash).map_err(heard_error)?;
-            return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+        let occurred = body.occurred_at_ms.ok_or_else(|| ApiError::bad_request("occurredAtMs is required with eventId"))?;
+        let now = now_ms();
+        if !heard_within_window(occurred, now)? {
+            // A terminal success lets already-installed queues remove an old
+            // upload instead of blocking everything behind an unfamiliar 410.
+            return Ok(Json(serde_json::json!({"lemmas":0,"eventId":id,"expired":true})));
         }
+        let hash = heard_request_hash(&user, &body)?;
         Some(hash)
     } else { None };
     let mut encounters = Vec::new();
@@ -1158,6 +1154,45 @@ pub async fn post_heard(
     }
     ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
+}
+
+fn heard_within_window(occurred: i64, now: i64) -> ApiResult<bool> {
+    if occurred > now.saturating_add(300_000) {
+        return Err(ApiError::bad_request("occurredAtMs is more than five minutes in the future"));
+    }
+    Ok(occurred >= now.saturating_sub(crate::store::HEARD_RETRY_AGE_MS))
+}
+
+fn heard_request_hash(user: &str, body: &HeardTextBody) -> ApiResult<String> {
+    use sha2::{Digest, Sha256};
+    let canonical = serde_json::to_vec(&(
+        "heard-request-v1", user, base_lang(&body.lang), &body.text, &body.source,
+        body.occurred_at_ms, body.encounter_context.unwrap_or_default(),
+        body.focus_surface.as_deref().map(str::to_lowercase), body.focus_context,
+    )).map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(format!("{:x}", Sha256::digest(canonical)))
+}
+
+#[cfg(test)]
+mod heard_identity_tests {
+    #[test]
+    fn retry_window_boundaries() {
+        let now = 2_000_000_000_000;
+        let oldest = now - crate::store::HEARD_RETRY_AGE_MS;
+        assert!(super::heard_within_window(oldest, now).unwrap());
+        assert!(!super::heard_within_window(oldest - 1, now).unwrap());
+        assert!(super::heard_within_window(now + 300_000, now).unwrap());
+        assert!(super::heard_within_window(now + 300_001, now).is_err());
+    }
+
+    #[test]
+    fn canonical_identity_remains_stable_even_for_pre_window_receipts() {
+        let body: super::HeardTextBody = serde_json::from_value(serde_json::json!({
+            "eventId":"normalized", "lang":"es-MX", "text":"gato", "focusSurface":"GATO"
+        })).unwrap();
+        assert_eq!(super::heard_request_hash("leon", &body).unwrap(),
+            "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62");
+    }
 }
 
 fn heard_error(error: anyhow::Error) -> ApiError {

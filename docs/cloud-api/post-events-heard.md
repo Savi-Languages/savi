@@ -15,7 +15,7 @@
 | `lang` | string | Yes | Episode language; normalized to its base subtag (`ja-CC` → `ja`). |
 | `text` | string | Yes | The subtitle line text to tokenize. |
 | `source` | string \| null | No | Provenance, e.g. `"episode:<id>:line:<n>"`. |
-| `occurredAtMs` | integer (i64) \| null | No | Playback time; defaults to the server clock. |
+| `occurredAtMs` | integer (i64) \| null | With `eventId` | Immutable playback time, at most 30 days old and five minutes ahead. Without an ID it defaults to the server clock. |
 | `eventId` | string \| null | No | Immutable ID for one listen, unique across every device/install on the account; 1–128 ASCII letters, digits, `-_.:`. Prefer a UUID. Persist before sending and reuse on retries; generate a new ID for each genuine listen. Never use a per-device counter or reset IDs on reinstall. |
 
 ```json
@@ -27,8 +27,9 @@
 | Status | Meaning |
 | --- | --- |
 | `200 OK` | `{ "lemmas": <n> }` — count of reportable tokens ingested (0 for a language with no analyzer; not an error). |
-| `200 OK` with `eventId` | `{ "lemmas": <original-n>, "eventId": "<id>" }`. A retry returns the original count, not the number of newly inserted rows or a fresh analysis. |
-| `400 Bad Request` | Empty, oversized, or invalid-character event ID, or malformed JSON syntax. |
+| `200 OK` with `eventId` | `{ "lemmas": <original-n>, "eventId": "<id>" }`. An unexpired retry returns the original count, not the number of newly inserted rows or a fresh analysis. |
+| `200 OK` with `expired: true` | Terminal discard: `{ "lemmas": 0, "eventId": "<id>", "expired": true }`; no new exposure or receipt is written. |
+| `400 Bad Request` | Invalid event ID, missing ID-bound timestamp, timestamp over five minutes ahead, or malformed JSON syntax. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `409 Conflict` | This account already used the event ID with different request content. Nothing is changed. |
 | `422 Unprocessable Entity` | JSON with missing required fields, wrong field types, or invalid enum values, rejected by the JSON extractor. |
@@ -39,7 +40,7 @@
 - Mirrors the daemon's `POST /v2/events/heard`, but tokenizes from **text** instead of resolving a sidecar line. Encounters carry the surface form (Level 1); lemmatization stays a Level-2 derivation.
 - Without `eventId` (including explicit null), legacy behavior is unchanged: fresh server-generated token UUIDs on each call. These calls are not retry-idempotent.
 - With `eventId`, a [per-account receipt](../database/heard_event_receipts.md) and the entire token batch commit in one transaction. Only the transaction that inserts the unique receipt may insert tokens. Concurrent losers return the winner's result. A crash before commit leaves neither; a lost response after commit safely retries.
-- Receipt lookup precedes analysis. An analyzer upgrade does not re-tokenize a completed event, even if it originally yielded zero tokens. Explicit reprocessing is not a retry.
+- Analysis precedes the atomic claim, avoiding an extra pre-check query. A retry may be re-analyzed, but the receipt always returns the original count and prevents new writes, even if analysis now differs or originally yielded zero tokens. Explicit reprocessing is not a retry.
 - Request identity is SHA-256 of a versioned, ordered JSON tuple: `heard-request-v1`, authenticated user ID, normalized base language, exact text, nullable source, nullable playback timestamp, defaulted encounter context, lowercased nullable focus surface, nullable focus context. JSON key order and omitted/null optional fields do not matter. Never change this fingerprint contract without preserving old receipts. Including the user avoids cross-account hash equality, but the fingerprint remains sensitive metadata, not anonymization.
 - Client requirement: reuse a durable ID and unchanged payload on retry. On 409, retain the conflicting event for diagnosis; do not mint a replacement ID or silently discard it. The companion offline-queue implementation remains in PR #72, not in this backend-only extraction. Existing clients without IDs retain legacy behavior.
 - Local (daemon-backed) episodes never use this — the client enqueues `heard` to the daemon, which tokenizes from its own sidecar.
@@ -87,3 +88,38 @@ The additive table can remain if application code is rolled back. Such a
 rollback loses receipt-aware handling, so disable any producer that depends on
 it first. Do not delete receipts during rollback or enable a shared-database PR
 preview as a substitute for local migration testing.
+
+## Bounded retries (SV-55 review follow-up)
+
+ID-bearing requests require `occurredAtMs`: missing or more than five minutes
+in the future returns 400; more than 30 days old returns **200 `{lemmas:0,eventId,expired:true}`**. Both
+original uploads and retries obey this window. A producer must drop expired
+activity without creating another ID or advancing its timestamp. The native
+producer hands the same immutable timestamp through the account-scoped offline
+queue; the companion client removes locally expired events and honors the server
+expired response without blocking later activity. Malformed/conflicting events remain for
+repair. No pre-check query runs before the atomic receipt claim.
+
+Receipt cleanup is eligible after 90 days and removes only bookkeeping.
+An old queued payload therefore cannot become a new listen after collection.
+This intentional bounded-offline policy drops listening activity queued beyond
+30 days; deliberate learning actions and engagement-session retries are not
+affected. Older clients already remove successful uploads, so expiration cannot block
+later activity on those clients either.
+
+Retention rollback must preserve the server age gate, or disable **all**
+ID-bearing heard producers before rolling back below it. Once any receipts
+have been collected, an old handler without the age gate cannot safely accept
+old originals again. Retaining whatever receipts remain is not sufficient.
+
+Cleanup defaults off and runs only with `SAVI_HEARD_RECEIPT_GC=1`. The merged-main
+deployment workflow sets it to 1; tagged previews explicitly set 0. Preview
+startup migrations would still touch the shared database, so this PR must not
+receive a backend preview against production without separate migration
+authorization. Tests use loopback Postgres only.
+
+Verified rollout state (October 11): production has no `heard_event_receipts`
+table, so no deployed receipt fingerprints require a missing-timestamp
+compatibility path. Current Player, Review and native journal producers all
+supply the original wall-clock time. Malformed queued payloads must be retained
+for repair, never silently assigned a new time or stripped of their event ID.

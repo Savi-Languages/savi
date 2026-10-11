@@ -328,13 +328,32 @@ async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
 }
 
 #[tokio::test]
+async fn heard_receipt_retry_window_terminally_discards_expired_and_rejects_invalid_timestamps() {
+    let (app, state) = app_with_state();
+    let now = savi_core::event::now_ms();
+    for (at, expected) in [
+        (serde_json::Value::Null, StatusCode::BAD_REQUEST),
+        (serde_json::json!(now - 31 * 86_400_000), StatusCode::OK),
+        (serde_json::json!(now + 600_000), StatusCode::BAD_REQUEST),
+    ] {
+        let body = serde_json::json!({"eventId":"expired-retry","lang":"es","text":"gato","occurredAtMs":at});
+        let (status, result) = send(&app, post("/v2/events/heard", body)).await;
+        assert_eq!(status, expected);
+        if status == StatusCode::OK {
+            assert_eq!(result, serde_json::json!({"lemmas":0,"eventId":"expired-retry","expired":true}));
+        }
+    }
+    assert!(state.store.streams("leon", "es").await.unwrap().0.is_empty());
+}
+
+#[tokio::test]
 async fn heard_text_event_id_retries_do_not_count_as_new_listens() {
     let store = Arc::new(InMemoryStore::default());
     let (app, _) = app_sharing(store.clone());
     let payload = serde_json::json!({
         "eventId": "a456acfc-a45f-4aa2-9365-171a6d0b7d51",
         "lang": "es", "text": "gato gato", "source": "episode:qa:line:1",
-        "occurredAtMs": T0,
+        "occurredAtMs": savi_core::event::now_ms(),
     });
     let (status, first) = send(&app, post("/v2/events/heard", payload.clone())).await;
     assert_eq!(status, StatusCode::OK);
@@ -356,7 +375,7 @@ async fn heard_text_event_id_retries_do_not_count_as_new_listens() {
 #[tokio::test]
 async fn heard_text_receipts_are_account_scoped_and_reject_changed_payloads() {
     let (app, state) = app_with_state();
-    let payload = serde_json::json!({"eventId":"q-fixture-1", "lang":"es", "text":"gato"});
+    let payload = serde_json::json!({"eventId":"q-fixture-1", "lang":"es", "text":"gato","occurredAtMs":savi_core::event::now_ms()});
     let (a, b) = tokio::join!(
         send(&app, post("/v2/events/heard", payload.clone())),
         send(&app, post("/v2/events/heard", payload.clone())),
@@ -372,7 +391,7 @@ async fn heard_text_receipts_are_account_scoped_and_reject_changed_payloads() {
         ("text", serde_json::json!("perro")),
         ("lang", serde_json::json!("en")),
         ("source", serde_json::json!("another-source")),
-        ("occurredAtMs", serde_json::json!(123)),
+        ("occurredAtMs", serde_json::json!(savi_core::event::now_ms() - 1000)),
         ("encounterContext", serde_json::json!("review_audio")),
         ("focusSurface", serde_json::json!("gato")),
         ("focusContext", serde_json::json!("review_audio")),
@@ -387,16 +406,15 @@ async fn heard_text_receipts_are_account_scoped_and_reject_changed_payloads() {
 #[tokio::test]
 async fn heard_text_receipt_hash_normalizes_wire_defaults_not_sentence_content() {
     let (app, state) = app_with_state();
-    let first = serde_json::json!({"eventId":"normalized","lang":"es-MX","text":"gato","focusSurface":"GATO"});
+    let at = savi_core::event::now_ms();
+    let first = serde_json::json!({"eventId":"normalized","lang":"es-MX","text":"gato","focusSurface":"GATO","occurredAtMs":at});
     let (status, expected) = send(&app, post("/v2/events/heard", first)).await;
     assert_eq!(status, StatusCode::OK);
     let retry = serde_json::json!({"text":"gato","lang":"es","eventId":"normalized",
-        "encounterContext":"bare","focusSurface":"gato","focusContext":null,"source":null,"occurredAtMs":null});
+        "encounterContext":"bare","focusSurface":"gato","focusContext":null,"source":null,"occurredAtMs":at});
     assert_eq!(send(&app, post("/v2/events/heard", retry)).await, (StatusCode::OK, expected));
     assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
-    // Persisted request identity must survive refactors of defaults/serde.
-    assert_eq!(state.store.heard_receipt("leon", "normalized").await.unwrap().unwrap().request_hash,
-        "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62");
+
 }
 
 #[tokio::test]
@@ -407,7 +425,7 @@ async fn heard_receipt_ingest_refreshes_reports_but_replays_do_not_rebuild() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(before["summary"]["tracked"], 0);
     let (_, report_before) = send(&app, get("/v2/words/es/report")).await;
-    let payload = serde_json::json!({"eventId":"cache-refresh","lang":"es","text":"nube","occurredAtMs":T0});
+    let payload = serde_json::json!({"eventId":"cache-refresh","lang":"es","text":"nube","occurredAtMs":savi_core::event::now_ms()});
     assert_eq!(send(&app, post("/v2/events/heard", payload.clone())).await.0, StatusCode::OK);
     let (_, after) = send(&app, get(&uri)).await;
     assert_eq!(after["summary"]["tracked"], 1);
@@ -424,12 +442,12 @@ async fn heard_receipt_ingest_refreshes_reports_but_replays_do_not_rebuild() {
 async fn heard_text_receipts_validate_ids_and_preserve_legacy_clients() {
     let (app, state) = app_with_state();
     for id in [String::new(), " ".into(), "a".repeat(129), "bad/id".into(), "bad\n".into()] {
-        let payload = serde_json::json!({"eventId":id,"lang":"es","text":"gato"});
+        let payload = serde_json::json!({"eventId":id,"lang":"es","text":"gato","occurredAtMs":savi_core::event::now_ms()});
         assert_eq!(send(&app, post("/v2/events/heard", payload)).await.0, StatusCode::BAD_REQUEST);
     }
     assert!(state.store.streams("leon", "es").await.unwrap().0.is_empty());
     for event_id in [None, Some(serde_json::Value::Null)] {
-        let mut payload = serde_json::json!({"lang":"es","text":"gato"});
+        let mut payload = serde_json::json!({"lang":"es","text":"gato","occurredAtMs":savi_core::event::now_ms()});
         if let Some(id) = event_id { payload["eventId"] = id; }
         for _ in 0..2 {
             let (status, result) = send(&app, post("/v2/events/heard", payload.clone())).await;
@@ -438,12 +456,12 @@ async fn heard_text_receipts_validate_ids_and_preserve_legacy_clients() {
         }
     }
     assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 4);
-    let empty = serde_json::json!({"eventId":"empty-analysis","lang":"xx","text":"gato"});
+    let empty = serde_json::json!({"eventId":"empty-analysis","lang":"xx","text":"gato","occurredAtMs":savi_core::event::now_ms()});
     for _ in 0..2 {
         assert_eq!(send(&app, post("/v2/events/heard", empty.clone())).await.1,
             serde_json::json!({"lemmas":0,"eventId":"empty-analysis"}));
     }
-    let changed = serde_json::json!({"eventId":"empty-analysis","lang":"es","text":"gato"});
+    let mut changed = empty; changed["lang"] = serde_json::json!("es");
     assert_eq!(send(&app, post("/v2/events/heard", changed)).await.0, StatusCode::CONFLICT);
 }
 
