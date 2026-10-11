@@ -3156,3 +3156,14 @@ async fn import_padding_does_not_change_partial_bucket_measured_totals() {
     let (_, body) = send(&app, get("/v2/stats/engagement?fromMs=1100&toMs=2000&bucketMs=1000")).await;
     assert_eq!(body["totals"]["watchMs"], 100);
 }
+
+#[tokio::test]
+async fn strict_heard_route_never_falls_back_to_legacy_ingestion() {
+    let (app,state)=app_with_state();
+    assert_eq!(send(&app,post("/v2/events/heard-once",serde_json::json!({"lang":"es","text":"gato"}))).await.0,StatusCode::BAD_REQUEST);
+    let body=serde_json::json!({"eventId":"strict-listen","lang":"es","text":"gato","occurredAtMs":savi_core::event::now_ms()});
+    let first=send(&app,post("/v2/events/heard-once",body.clone())).await;
+    assert_eq!(first.0,StatusCode::OK);assert_eq!(first.1["eventId"],"strict-listen");
+    assert_eq!(send(&app,post("/v2/events/heard-once",body)).await,first);
+    assert_eq!(state.store.streams("leon","es").await.unwrap().0.len(),1);
+}

@@ -30,6 +30,13 @@ No parameters.
 - **The stamp is re-baked whenever local code moves** — a new commit, a branch switch, or an edit under `crates/savi-cloud/src` or `crates/savi-core/src` (`build.rs` watches git HEAD, the current ref, and both source trees). Before SV-30 it emitted only `rerun-if-env-changed`, which *disables* cargo's default package-file tracking, so a dev binary could report a SHA from days earlier — and did, wasting diagnosis time on two field reports. If this endpoint and `git rev-parse HEAD` disagree now, the process really is running an old binary: restart it.
 - `/v2/health` stays a bare `ok` — Cloud Run and CI probe it; keep it cheap and stable.
 
+## Listening capabilities
+
+`heardReceiptsV1: true` describes optional receipts on the legacy route;
+`heardOnceV1: true` identifies the receipt-required `/v2/events/heard-once` route.
+Durable native uploads must use the latter path and persist that requirement;
+never downgrade queued uploads to the legacy endpoint after rollback.
+
 ## Related
 
 - [`get-health.md`](get-health.md) — the liveness probe this deliberately does not replace.
