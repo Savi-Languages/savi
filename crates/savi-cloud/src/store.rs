@@ -2954,6 +2954,15 @@ mod pg {
                 if !snapshot_can_replace(projection, projection_version,
                     previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
                     previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
+                    if projection_version == previous.try_get::<i32, _>("projection_version")?
+                        && projection.folded_rows < previous.try_get::<i64, _>("folded_rows")? {
+                        // Could be an ordinary late writer OR a repaired/deleted event log.
+                        // Never guess which and overwrite newer knowledge. Make repeated
+                        // rejected full folds visible to operators without logging identity.
+                        savi_warn!("snapshot_publication_rejected reason=event_count_regressed incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} repair_required_if_repeated=true",
+                            projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
+                            projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?);
+                    }
                     tx.rollback().await?;
                     return Ok(SnapshotSave::Superseded);
                 }
