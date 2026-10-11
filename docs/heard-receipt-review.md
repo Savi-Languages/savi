@@ -87,3 +87,34 @@ replaced the rollout placeholder with actual verification evidence.
   step level: authentication and actual deployment steps were skipped.
 
 See [test commands and results](heard-receipt-rollout.md).
+
+## 2026-10-11 retention and latency follow-up
+
+Runtime head `837a110d519bee3ac0e1cbfc48245838dc7f175a` incorporates base
+`f284bd5e` without reverting its single-statement snapshot restore or combined
+transaction BEGIN. Both original reviewer requests are resolved: no normal-path
+preflight SELECT, and receipts are bounded by a 30-day immutable producer window
+with 90-day server retention. Expired requests return terminal success without
+new exposure, including for already-installed clients. Missing/future timestamps
+are rejected; malformed client rows remain available for repair.
+
+New retention tests were red before the implementation. Latest real loopback
+PostgreSQL run passed all five inherited consistency/workload tests and receipt
+acceptance, including 1,001-row bounded cleanup and replay after collection.
+Ten heard API tests, the canonical-hash golden, and exact retry-window boundary
+tests cover the HTTP/hash contract. Shared client queue tests pass separately.
+
+Claude Code CLI actually used `claude-opus-5-5` for independent read-only reviews.
+The review found and prompted fixes for an edited historical migration (reverted),
+old-client expiry blocking (terminal 200), preview cleanup (default-off gate),
+rollback safety documentation, and the removed golden hash (restored as a pure
+test). Its final base comparison raised a stale-base concern; merging f284bd5e
+and rerunning inherited real-PG tests resolved it. Final verdict: no remaining
+blocker. The reviewer had tools disabled; Codex separately verified ancestry,
+scoped diff and tests rather than treating its claimed repository inspection as
+a tool observation.
+
+GC is disabled for previews. No production migration or cleanup ran. A read-only
+2026-10-11 production existence check showed the receipt table is not deployed.
+Version/capability coordination for normal native producer enablement remains in
+#72. This backend preserves legacy no-ID requests and does not enable that client.
