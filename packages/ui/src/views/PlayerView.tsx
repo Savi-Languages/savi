@@ -14,7 +14,13 @@ import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import { newerPosition, resumePositionMs, type StoredPosition } from "../lib/playbackPosition";
+import {
+  newerPosition,
+  REMOTE_HOLD_MAX_MS,
+  resumePositionMs,
+  type SaveOptions,
+  type StoredPosition,
+} from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type {
@@ -345,6 +351,27 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
     restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
 
+  // Until the first cloud answer is DECIDED (followed or not) and unless the
+  // listener seeked, this device's position stays on this device. Sent
+  // earlier — a quick Play on a second device during a slow first read — it
+  // would reach the cloud stamped "now" before the follow decision, beat the
+  // other device's position, and survive the follow. Returns whether the
+  // write went to the cloud too, i.e. whether the caller may clear `dirtyRef`.
+  const savePosition = (posMs: number, durMs: number, opts: SaveOptions): boolean => {
+    const undecided = !cloudAppliedRef.current && !userSeekedRef.current;
+    positions.save(posKey, posMs, durMs, { ...opts, localOnly: undecided });
+    return !undecided;
+  };
+
+  // The decision just landed without following: send what this device held
+  // back meanwhile.
+  const flushHeldBack = (): void => {
+    const good = lastGoodRef.current;
+    if (!dirtyRef.current || !good) return;
+    positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
+    dirtyRef.current = false;
+  };
+
   // One clock sample: drive the tracker + active line every call, but throttle
   // the seek-bar/time re-render (and resume save) to ~10 Hz since re-rendering
   // the large transcript every frame is wasteful. Called by both the rAF loop
@@ -395,7 +422,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         if (dirtyRef.current && now - lastSaveRef.current > 5000 && lastSavedPosRef.current !== tMs) {
           lastSaveRef.current = now;
           lastSavedPosRef.current = tMs;
-          positions.save(posKey, tMs, audio.duration * 1000, { observedAtMs: movedAtRef.current || now });
+          savePosition(tMs, audio.duration * 1000, { observedAtMs: movedAtRef.current || now });
         }
       }
     }
@@ -493,8 +520,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           ? { posMs: audio.currentTime * 1000, durMs: audio.duration * 1000, atMs: movedAtRef.current || Date.now() }
           : lastGoodRef.current;
       if (!at) return;
-      positions.save(posKey, at.posMs, at.durMs, { flush: true, keepalive, observedAtMs: at.atMs });
-      dirtyRef.current = false;
+      if (savePosition(at.posMs, at.durMs, { flush: true, keepalive, observedAtMs: at.atMs })) {
+        dirtyRef.current = false;
+      }
     };
     const onLeave = () => persist(true);
     const onVisibility = () => {
@@ -526,12 +554,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       reanchoredSeek(audio, target);
       restoreAnchorRef.current = target;
       lastSampleMsRef.current = target;
-      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000, atMs: Date.now() };
+      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000, atMs: saved?.updatedAtMs ?? Date.now() };
+      // The stored row must match the screen: a reopen here resumes at the
+      // followed spot, not at whatever this device saved before following.
+      // Local only, stamped with the followed row's own time — the cloud
+      // already holds it — and what was held back is superseded.
+      positions.save(posKey, target, audio.duration * 1000, {
+        localOnly: true,
+        observedAtMs: saved?.updatedAtMs ?? Date.now(),
+      });
+      dirtyRef.current = false;
       setCurrentMs(target);
       setActiveIndex(findActiveLineIndex(linesRef.current, target));
       updatePositionState();
     },
-    [updatePositionState],
+    [posKey, updatePositionState],
   );
 
   // The first cloud answer, applied once per mount — however late it is.
@@ -543,16 +580,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     const cloud = cloudRef.current;
     if (userSeekedRef.current || cloud === undefined) {
       cloudAppliedRef.current = true; // their choice stands / nothing to follow
+      flushHeldBack();
       return;
     }
     const audio = audioRef.current;
     if (!audio || audio.readyState < 1) return; // metadata will call again
     cloudAppliedRef.current = true;
-    // Listened on past the restore point by more than a few seconds: that
-    // listening is the position now, whatever arrives late.
-    if (Math.abs(audio.currentTime * 1000 - restoreAnchorRef.current) > LATE_ANSWER_WINDOW_MS) return;
     const local = localAtOpenRef.current;
-    if (newerPosition(local, cloud) === cloud && cloud !== local) seekToStored(cloud);
+    const follow =
+      // Listened on past the restore point by more than a few seconds: that
+      // listening is the position now, whatever arrives late.
+      Math.abs(audio.currentTime * 1000 - restoreAnchorRef.current) <= LATE_ANSWER_WINDOW_MS &&
+      newerPosition(local, cloud) === cloud &&
+      cloud !== local;
+    if (follow) seekToStored(cloud);
+    else flushHeldBack();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack reads refs + posKey
   }, [seekToStored]);
 
   // Back on a PAUSED player (phone in the pocket, desktop tab left open): the
@@ -575,14 +618,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     cloudSettledRef.current = false;
     cloudRef.current = undefined;
     localAtOpenRef.current = positions.loadLocal(posKey, episode.id);
+    // A read that never answers must not keep this device local-only for the
+    // whole mount: after the store's own hold cap, decide without it.
+    const cap = setTimeout(() => {
+      if (cancelled || cloudSettledRef.current) return;
+      cloudRef.current = undefined;
+      cloudSettledRef.current = true;
+      applyCloudOnce();
+    }, REMOTE_HOLD_MAX_MS);
     void positions.readRemote(posKey).then((cloud) => {
-      if (cancelled) return;
+      clearTimeout(cap);
+      if (cancelled || cloudSettledRef.current) return; // capped already: decided
       cloudRef.current = cloud;
       cloudSettledRef.current = true;
       applyCloudOnce();
     });
     return () => {
       cancelled = true;
+      clearTimeout(cap);
     };
   }, [posKey, episode.id, applyCloudOnce]);
 
@@ -1029,8 +1082,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // device has done since.
           const good = lastGoodRef.current;
           if (dirtyRef.current && good) {
-            positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
-            dirtyRef.current = false;
+            if (savePosition(good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs })) {
+              dirtyRef.current = false;
+            }
           }
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
           // 3 decode, 4 src-not-supported (load refused). Name the code so a
@@ -1075,11 +1129,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
           if (dirtyRef.current && audio && !audio.ended && positionIsListeners(audio)) {
-            positions.save(posKey, audio.currentTime * 1000, audio.duration * 1000, {
+            const sent = savePosition(audio.currentTime * 1000, audio.duration * 1000, {
               flush: true,
               observedAtMs: movedAtRef.current || Date.now(),
             });
-            dirtyRef.current = false;
+            if (sent) dirtyRef.current = false;
           }
         }}
         onEnded={() => {

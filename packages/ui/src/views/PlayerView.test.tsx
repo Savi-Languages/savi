@@ -323,6 +323,73 @@ describe("PlayerView resume points", () => {
     expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
   });
 
+  it("slow first open: Play 5 s, Pause, late 10:00 answer, reopen — 10:00 survives everywhere", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5); // 5 s in: past the 3 s near-zero rule, inside the 10 s window
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    // Nothing reached the cloud while the answer was undecided.
+    expect(h.state.puts).toEqual([]);
+    release();
+    await flush();
+    expect(first.media.m.currentTime).toBe(600); // followed
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    first.unmount();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    // Reopen: the stored row matches what the screen showed.
+    expect(local()?.positionMs).toBe(600_000);
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+  });
+
+  it("slow first open with the screen locked: the keepalive flush can't beat the GET with 0:05", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(3);
+    media.at(5);
+    setVisibility("hidden"); // lock screen → keepalive flush while the read is pending
+    document.dispatchEvent(new Event("freeze"));
+    await flush();
+    expect(h.state.puts).toEqual([]);
+    release();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("when the late answer is NOT followed, what was held back is sent once it's decided", async () => {
+    // This device's local copy is newer than the cloud's: nothing to follow.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: Date.now() - 1_000 }));
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(101);
+    media.at(105);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect(h.state.puts).toEqual([]); // undecided: held back
+    release();
+    await flush();
+    expect(media.m.currentTime).toBe(105); // not followed
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(105_000); // and now sent
+  });
+
   it("a late cloud answer never moves the playhead after a seek, or after real listening", async () => {
     for (const how of ["seek", "listened"] as const) {
       cleanup();

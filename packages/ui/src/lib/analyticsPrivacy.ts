@@ -48,8 +48,25 @@ function isUrlProperty(key: string): boolean {
   return /url|pathname|referrer/i.test(key) && !/referring_domain/i.test(key);
 }
 
+/**
+ * Error text, made safe to send. `ApiError` messages embed the request path —
+ * `HTTP 404 from host/v2/episodes/<episode id>/takes — <server detail>` — and
+ * an episode id carries the show and episode titles. A path can hold spaces
+ * and anything else, so there is no reliable end to cut at: everything from
+ * `/v2/` on is replaced (the status and host before it stay, which is what a
+ * crash report needs). Full URLs elsewhere in the text keep only their origin
+ * and route template, and the rest of the message after one is dropped.
+ */
+export function scrubErrorText(text: string): string {
+  const api = text.indexOf("/v2/");
+  if (api !== -1) return `${text.slice(0, api)}/v2/:path`;
+  const url = /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.exec(text);
+  if (url) return `${text.slice(0, url.index)}${redactUrl(url[0])}`;
+  return text;
+}
+
 /** Properties that would otherwise carry page text. */
-const TEXT_PROPERTIES = new Set(["title", "$title", "$el_text"]);
+const TEXT_PROPERTIES = new Set(["title", "$title", "$el_text", "$exception_steps"]);
 
 /** A copy of `props` with every URL/path value redacted and page text dropped. */
 export function redactProperties(props: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
@@ -57,7 +74,15 @@ export function redactProperties(props: Record<string, unknown> | undefined): Re
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
     if (TEXT_PROPERTIES.has(key)) continue;
-    if (key === "$elements_chain" && typeof value === "string") out[key] = stripHrefs(value);
+    if (key === "$exception_list" && Array.isArray(value)) {
+      // `$exception` events: each entry's `value` is the error message.
+      out[key] = value.map((ex) =>
+        ex && typeof ex === "object" && typeof (ex as { value?: unknown }).value === "string"
+          ? { ...(ex as object), value: scrubErrorText((ex as { value: string }).value) }
+          : ex,
+      );
+    } else if (key === "$exception_message" && typeof value === "string") out[key] = scrubErrorText(value);
+    else if (key === "$elements_chain" && typeof value === "string") out[key] = stripHrefs(value);
     else if (key === "$elements" && Array.isArray(value)) {
       out[key] = value.map((el) => {
         if (!el || typeof el !== "object") return el;

@@ -8,6 +8,7 @@ import {
   redactCapturedEvent,
   redactProperties,
   redactUrl,
+  scrubErrorText,
 } from "./analyticsPrivacy";
 
 const EPISODE_URL = `https://savi.example/relisten/show/${T1}/episode/${T2}?x=1#frag`;
@@ -82,6 +83,40 @@ describe("autocaptured links and sentinels", () => {
   it("keeps posthog's $direct referrer, and names the desktop webview's scheme", () => {
     expect(redactUrl("$direct")).toBe("$direct");
     expect(redactUrl(`tauri://localhost/relisten/show/${T1}`)).toBe("tauri://localhost/relisten/show/:show");
+  });
+});
+
+describe("$exception events (hard constraint #2)", () => {
+  // Exactly what ApiError produces (api.ts): the path embeds the episode id,
+  // which holds titles — spaces included, so no cut at whitespace is safe.
+  const apiMessage =
+    "HTTP 404 from savi.example/v2/episodes/ingest:Go Live Your Way/S01E15 Episode 15/takes — episode has no take store";
+
+  it("keeps the status and host of an ApiError message, drops the path and everything after", () => {
+    expect(scrubErrorText(apiMessage)).toBe("HTTP 404 from savi.example/v2/:path");
+    expect(scrubErrorText("could not reach savi.example")).toBe("could not reach savi.example");
+    expect(scrubErrorText("TypeError: x is undefined")).toBe("TypeError: x is undefined");
+    expect(scrubErrorText(`failed at https://savi.example/relisten/show/${T1}?a=b and more`)).toBe(
+      "failed at https://savi.example/relisten/show/:show",
+    );
+  });
+
+  it("before_send scrubs $exception_list values, $exception_message, and drops $exception_steps", () => {
+    const event = redactCapturedEvent({
+      event: "$exception",
+      properties: {
+        $exception_list: [
+          { type: "ApiError", value: apiMessage, mechanism: { handled: false }, stacktrace: { frames: [] } },
+        ],
+        $exception_message: apiMessage,
+        $exception_steps: [{ $message: "opened Go Live Your Way" }],
+      },
+    });
+    const text = JSON.stringify(event);
+    expect(text).not.toMatch(/Go Live|S01E15|take store/);
+    const list = event.properties!.$exception_list as { type: string; value: string; mechanism: unknown }[];
+    expect(list[0]).toMatchObject({ type: "ApiError", value: "HTTP 404 from savi.example/v2/:path", mechanism: { handled: false } });
+    expect(event.properties!.$exception_steps).toBeUndefined();
   });
 });
 

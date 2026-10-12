@@ -116,6 +116,10 @@ export interface SaveOptions {
    *  minutes ago. LWW must rank the write by when it was true, or it would
    *  beat a newer position another device has saved since. */
   observedAtMs?: number;
+  /** Keep this write on the device. The player sets it while the first
+   *  cloud answer is still undecided: a position sent then would race the
+   *  very answer it may be about to follow. */
+  localOnly?: boolean;
 }
 
 function defaultStorage(): PositionStore | null {
@@ -239,7 +243,7 @@ export class PlaybackPositions {
     // read as "start fresh" with a new clock and wipe the other device's
     // spot — exactly what a first open + quick Play produces. Only `finish()`
     // tells other devices to start over.
-    this.write(episodeKey, row, opts, !restarted);
+    this.write(episodeKey, row, opts, !restarted && !opts.localOnly);
   }
 
   /** The episode played to the end: the next open, on any device, starts fresh. */
