@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.80.0 — Native persistent playback
+## 0.82.0 — Native persistent playback
 
 - Keep the active episode playing across navigation with a non-covering mini player and coordinated Review audio and engagement.
 - Preserve saved resume progress when a transcript preview takes over playback.

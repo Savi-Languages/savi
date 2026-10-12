@@ -155,6 +155,10 @@ console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
 
 const nativeVersion = arg.split("-")[0];
 const [major, minor, patch] = nativeVersion.split(".").map(Number);
+// Keep the encoding used by the parent mobile-shell PR: three decimal
+// places per component, so 0.82.0 is build 82000 (not 8200). Changing the
+// scale here would move backwards from existing 0.76.x builds (760xx).
+// This is our build-number convention, not an Apple-mandated digit width.
 const buildNumber = major * 1_000_000 + minor * 1_000 + patch;
 const iosPath = join(root, IOS_PROJECT);
 const ios = readFileSync(iosPath, "utf8")
