@@ -41,6 +41,7 @@ JSON body (`PlaybackStateBody`):
 | --- | --- | --- |
 | `ok` | bool | False when the batch was dropped as stale — or the session is gone. |
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
+| `lastSeq` | number \| null | **0.76.6.** The engine's last accepted sequence, captured atomically with this batch's accept/reject decision. Null when the engine has no matching record; absent on audio-off/session-gone early returns and older daemons. A stale client can reserve a cursor above this value without resetting the engine or deleting audio. Clients must validate it as a nonnegative safe integer and bound recovery attempts. |
 | `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
 | `audioRequested` | bool | **New.** Whether this session asked to record (`capture/start` with `audio: true`). Only meaningful alongside `audio: "off"`, where it separates the two cases that string cannot: `false` = a subtitles-only session, working as intended; `true` = **the daemon is discarding every segment op while the client believes it is recording**. The daemon also reports that case once per session through the warning channel (`audio_requested_but_off`) — see Behaviour. Absent on daemons older than 0.51.4. |
@@ -243,3 +244,17 @@ fragments. There is a test that fails on exactly that leak.
 
 Applies to [`capture/chunk`](./post-capture-chunk.md) too, which has the same
 collision on its append path.
+
+## Recovering a counter from another browser profile (0.76.6)
+
+The engine retains its accepted sequence across a same-capture start/re-arm.
+A profile-local counter alone cannot recover after reinstall, cleared storage,
+or a switch to a profile with a lower counter. `lastSeq` lets that client learn
+the floor from a stale response. It does not reset the cursor, retired segment
+ids or existing files. Gaps in sequence numbers are valid, so clients may
+reserve durable blocks and skip unused numbers after worker restarts.
+
+A stale response to a timed-out request does not prove the first request was
+unapplied. Recovery must not blindly replay historical segment boundaries;
+reconcile at the live playhead, and visibly stop/retry rather than loop forever
+if the server is too old or another client keeps winning the sequence race.

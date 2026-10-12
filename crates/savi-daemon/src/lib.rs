@@ -3148,6 +3148,7 @@ async fn post_capture_playback_state(
     Ok(Json(serde_json::json!({
         "ok": outcome.applied,
         "staleSeq": !outcome.applied,
+        "lastSeq": outcome.last_seq,
         "audio": if outcome.recording { "recording" } else { "idle" },
         "openSegment": open,
     })))

@@ -205,6 +205,9 @@ pub enum EngineOp {
 }
 
 pub struct OpsOutcome {
+    /// Accepted cursor, read under the same lock as the sequence decision.
+    /// None when this capture has no engine record.
+    pub last_seq: Option<u64>,
     /// False when the batch was dropped as stale (out-of-order HTTP arrival).
     pub applied: bool,
     /// The tap is live and consuming (false after the watchdog fired or the
@@ -469,12 +472,14 @@ impl AudioEngine {
         let mut inner = self.inner.lock().unwrap();
         let Some(active) = inner.as_mut().filter(|a| a.capture_id == capture_id) else {
             return OpsOutcome {
+                last_seq: None,
                 applied: false,
                 recording: false,
             };
         };
         if seq <= active.last_seq {
             return OpsOutcome {
+                last_seq: Some(active.last_seq),
                 applied: false,
                 recording: active.shared.alive.load(Ordering::Relaxed),
             };
@@ -490,6 +495,7 @@ impl AudioEngine {
             let _ = active.cmd_tx.send(cmd);
         }
         OpsOutcome {
+            last_seq: Some(active.last_seq),
             applied: true,
             recording: active.shared.alive.load(Ordering::Relaxed),
         }
@@ -1041,11 +1047,14 @@ mod tests {
             }],
         );
         assert!(!replay.applied, "same seq must be dropped");
+        assert_eq!(replay.last_seq, Some(5));
         assert!(!engine.apply_ops("cap1", 4, [EngineOp::End]).applied);
         assert!(engine.apply_ops("cap1", 6, [EngineOp::End]).applied);
 
         // Unknown capture id is not applied.
-        assert!(!engine.apply_ops("other", 1, [EngineOp::End]).applied);
+        let unknown = engine.apply_ops("other", 1, [EngineOp::End]);
+        assert!(!unknown.applied);
+        assert_eq!(unknown.last_seq, None);
         engine.stop("cap1");
     }
 
@@ -1483,6 +1492,7 @@ mod tests {
         // sampled while it was still writing.
         wait_for("s0 to close", || !closed.lock().unwrap().is_empty());
         let banked = closed.lock().unwrap()[0].1;
+        let original_bytes = std::fs::read(&path).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), banked);
 
         // The watchdog stops the tap; the next op re-arms with a new thread.
@@ -1490,6 +1500,12 @@ mod tests {
         engine
             .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
+
+        // A new profile starts at 1, learns the retained floor, and can
+        // advance without resetting the engine or losing retired segments.
+        let stale = engine.apply_ops("cap1", 1, []);
+        assert!(!stale.applied);
+        assert_eq!(stale.last_seq, Some(2));
 
         // A stale client re-asserts the segment the OLD thread closed.
         assert!(engine
@@ -1502,7 +1518,16 @@ mod tests {
             "the re-armed engine forgot s0 was closed and truncated it"
         );
         assert_eq!(engine.open_segment("cap1"), None, "the refused segment is not open");
+        let fresh_path = dir.path().join("fresh.wav");
+        let recovered = engine.apply_ops("cap1", 4, [EngineOp::Begin {
+            segment_id: "fresh".into(), path: fresh_path.clone(),
+        }]);
+        assert!(recovered.applied);
+        assert_eq!(recovered.last_seq, Some(4));
+        wait_for("new profile to record fresh audio", ||
+            std::fs::metadata(&fresh_path).map(|m| m.len() > WAV_HEADER_BYTES).unwrap_or(false));
         engine.stop("cap1");
+        assert_eq!(std::fs::read(&path).unwrap(), original_bytes, "banked audio must be byte-identical");
     }
 
     /// The engine publishes what it is actually recording.

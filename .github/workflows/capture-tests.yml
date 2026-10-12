@@ -1,0 +1,37 @@
+name: Capture regression tests
+
+# Capture races can destroy the user's only recording. Run this narrow suite
+# before merge on a supported host; the general test matrix keeps its policy.
+on:
+  pull_request:
+    paths:
+      - 'crates/savi-daemon/**'
+      - 'crates/savi-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/capture-tests.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capture-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    name: daemon capture regressions (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: capture-tests-macos
+      - name: Require ffmpeg for media regressions
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          ffmpeg -version
+      - run: cargo test --locked -p savi-daemon -- capture playback_state

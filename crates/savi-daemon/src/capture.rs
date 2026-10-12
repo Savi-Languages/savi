@@ -370,6 +370,9 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
 /// concurrent captures); sessions die with the process — the extension
 /// restarts a capture if the daemon restarted mid-episode.
 pub struct CaptureManager {
+    // Lock order: sessions before activity whenever both guards are held.
+    // Segment-close callbacks and persistence stamp activity under sessions;
+    // taking activity first would deadlock the recorder against the idle sweep.
     sessions: Mutex<HashMap<String, CaptureSession>>,
     /// Last time anything touched each session (ops, chunks, subtitles,
     /// watched lines). In-memory only — the orphan sweeper reaps sessions
@@ -430,10 +433,11 @@ impl CaptureManager {
     /// sweep. A session with no recorded activity (shouldn't happen — start
     /// and reload both stamp) counts as idle.
     pub fn idle_ids(&self, idle_for: std::time::Duration) -> Vec<String> {
+        // Session writers stamp activity while holding sessions. Use the same
+        // order here so a sweep cannot deadlock a segment close or subtitle save.
+        let sessions = self.sessions.lock().unwrap();
         let activity = self.activity.lock().unwrap();
-        self.sessions
-            .lock()
-            .unwrap()
+        sessions
             .keys()
             .filter(|id| {
                 activity.get(*id).map(|at| at.elapsed() >= idle_for).unwrap_or(true)
@@ -1398,6 +1402,44 @@ pub fn finish_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_sweep_does_not_block_activity_while_a_segment_is_closing() {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: dir.path().join(".capture"),
+        });
+        // Hold the SECOND lock. A correctly ordered sweep must visibly own
+        // sessions while waiting here. We require that positive observation,
+        // rather than passing because a starved worker did nothing for 200 ms.
+        let activity = manager.activity.lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let sweep_manager = Arc::clone(&manager);
+        let sweep = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            sweep_manager.idle_ids(Duration::from_secs(90 * 60))
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut sessions_owned = false;
+        while Instant::now() < until {
+            if manager.sessions.try_lock().is_err() {
+                sessions_owned = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+        // Clean up even on a regression, so a reversed order fails instead
+        // of hanging the suite. Scheduler starvation can fail, never pass.
+        drop(activity);
+        assert!(sweep.join().unwrap().is_empty());
+        assert!(sessions_owned, "idle sweep must acquire sessions before waiting for activity");
+    }
 
     fn meta(id: &str, at_ms: i64, rate: f32) -> SegmentMeta {
         SegmentMeta {
