@@ -370,6 +370,9 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
 /// concurrent captures); sessions die with the process — the extension
 /// restarts a capture if the daemon restarted mid-episode.
 pub struct CaptureManager {
+    // Lock order: sessions before activity whenever both guards are held.
+    // Segment-close callbacks and persistence stamp activity under sessions;
+    // taking activity first would deadlock the recorder against the idle sweep.
     sessions: Mutex<HashMap<String, CaptureSession>>,
     /// Last time anything touched each session (ops, chunks, subtitles,
     /// watched lines). In-memory only — the orphan sweeper reaps sessions
@@ -1411,9 +1414,10 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: dir.path().join(".capture"),
         });
-        // Segment completion and subtitle persistence own sessions before
-        // stamping activity. Hold that first lock while an idle sweep starts.
-        let sessions = manager.sessions.lock().unwrap();
+        // Hold the SECOND lock. A correctly ordered sweep must visibly own
+        // sessions while waiting here. We require that positive observation,
+        // rather than passing because a starved worker did nothing for 200 ms.
+        let activity = manager.activity.lock().unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let sweep_manager = Arc::clone(&manager);
         let sweep = std::thread::spawn(move || {
@@ -1421,20 +1425,20 @@ mod tests {
             sweep_manager.idle_ids(Duration::from_secs(90 * 60))
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let until = Instant::now() + Duration::from_millis(200);
-        let mut activity_blocked = false;
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut sessions_owned = false;
         while Instant::now() < until {
-            if manager.activity.try_lock().is_err() {
-                activity_blocked = true;
+            if manager.sessions.try_lock().is_err() {
+                sessions_owned = true;
                 break;
             }
             std::thread::yield_now();
         }
-        // Always release the lock and join, even on regression, so the test
-        // reports a failure rather than hanging the entire test process.
-        drop(sessions);
+        // Clean up even on a regression, so a reversed order fails instead
+        // of hanging the suite. Scheduler starvation can fail, never pass.
+        drop(activity);
         assert!(sweep.join().unwrap().is_empty());
-        assert!(!activity_blocked, "idle sweep prevents the segment owner from stamping activity");
+        assert!(sessions_owned, "idle sweep must acquire sessions before waiting for activity");
     }
 
     fn meta(id: &str, at_ms: i64, rate: f32) -> SegmentMeta {

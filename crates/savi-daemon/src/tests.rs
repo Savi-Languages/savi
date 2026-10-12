@@ -2955,8 +2955,22 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
     let (_, body) = send(&env, post_json("/v2/capture/playback-state", ops)).await;
     assert_eq!(body["ok"], false);
     assert_eq!(body["staleSeq"], true);
+    assert_eq!(body["lastSeq"], 1, "stale replies expose the accepted cursor");
     // Even a dropped batch reports reality: the ops above ended the segment.
     assert!(body["openSegment"].is_null(), "body: {body}");
+
+    let (_, resumed) = send(&env, post_json("/v2/capture/start",
+        serde_json::json!({ "episodeId": "cap-playback", "audio": true }))).await;
+    assert_eq!(resumed["captureId"], capture_id);
+    let (_, stale) = send(&env, post_json("/v2/capture/playback-state",
+        serde_json::json!({ "captureId": capture_id, "seq": 1, "ops": [] }))).await;
+    assert_eq!(stale["staleSeq"], true);
+    assert_eq!(stale["lastSeq"], 1);
+    let next = stale["lastSeq"].as_u64().unwrap() + 1;
+    let (_, recovered) = send(&env, post_json("/v2/capture/playback-state",
+        serde_json::json!({ "captureId": capture_id, "seq": next, "ops": [] }))).await;
+    assert_eq!(recovered["ok"], true);
+    assert_eq!(recovered["lastSeq"], next);
 
     // Unknown capture → 200 with sessionGone: the extension's cue to drop
     // stale bookkeeping and restart (the session may have been auto-finished
