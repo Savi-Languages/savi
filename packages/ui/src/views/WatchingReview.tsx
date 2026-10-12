@@ -1,7 +1,6 @@
 import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
 import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
-import { prepareEpisodeVocabulary } from '../lib/reviewPreparation';
-import { resolveSidecar } from '../lib/audioSource';
+import { prepareLibraryVocabulary } from '../lib/reviewPreparation';
 import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
@@ -17,6 +16,7 @@ import {
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
+import { accountScope } from "../lib/accountSubject";
 import {
   reviewAudio,
   isWatchReviewReady,
@@ -92,35 +92,42 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const alive = useRef(true);
   useEffect(()=>{
     if(!backgroundReview)return;
-    let cancelled=false;
-    void (async()=>{for(const episode of recordedEpisodes){if(cancelled)return;try{const sidecar=await resolveSidecar(episode);if(cancelled)return;await prepareEpisodeVocabulary(episode,sidecar);}catch{if(!cancelled)setLibraryWarning('Some vocabulary preparation is pending. Open the episode again when its transcript is available.');}}})();
-    return()=>{cancelled=true};
+    const pending=()=>setLibraryWarning('Vocabulary preparation is waiting to sync. Saved reviews remain available; retries back off automatically.');
+    window.addEventListener('savi:review-preparation-pending',pending);
+    void prepareLibraryVocabulary(recordedEpisodes).catch(pending);
+    return()=>window.removeEventListener('savi:review-preparation-pending',pending);
   },[backgroundReview,recordedEpisodes]);
+  const serverRevision = useRef<string | undefined>(undefined);
+  const serverOwner=useRef<string | undefined>(undefined);
   const load = async (background = false) => {
     if (reviewLoadInFlight.current || (background && busyRef.current)) return;
     reviewLoadInFlight.current = true;
     const revision = reviewRevision.current;
+    const owner=JSON.stringify([api.baseUrl,accountScope(api.token)]);
+    if(serverOwner.current!==owner){serverRevision.current=undefined;serverOwner.current=owner;}
     if (!background) setLoading(true);
     try {
       const reviewPromise = watchReviewRequest<{
-        items: WatchReviewItem[];
+        items?: WatchReviewItem[];
+        revision?: string;
         savePausedHovers: boolean;
         aiDecisions?: typeof decisions;
         backgroundAnalysis?: typeof analysisJobs;
         contentProgress?: typeof contentProgress;
         knowledgeRevision?: number;
         workerHealth?: string;
-      }>();
+      }>(background && serverRevision.current ? `?previous=${encodeURIComponent(serverRevision.current)}` : "");
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
         background ? Promise.resolve(null) : api.getSettings(),
       ]);
       if (reviewResult.status === "rejected") throw reviewResult.reason;
       const r = reviewResult.value;
-      if (alive.current && revision === reviewRevision.current) {
+      if (alive.current && revision === reviewRevision.current && owner===JSON.stringify([api.baseUrl,accountScope(api.token)])) {
         setNow(Date.now());
-        setItems(r.items);
-        setDecisions(r.aiDecisions ?? []);
+        if (r.items) setItems(r.items);
+        if (r.aiDecisions) setDecisions(r.aiDecisions);
+        serverRevision.current = r.revision;
         setAnalysisJobs(r.backgroundAnalysis ?? []);
         setContentProgress(r.contentProgress ?? []);
         setWorkerHealth(r.workerHealth);
@@ -322,7 +329,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     const rows=contentProgress.filter(r=>r.episodeId.replace(/:/g,"_")===episodeId.replace(/:/g,"_"));
     const count=(states:string[])=>rows.filter(r=>states.includes(r.status)).reduce((n,r)=>n+r.count,0);
     if (!rows.length) return "Waiting for a transcript to sync and prepare";
-    const failed=count(["failed"]), pending=count(["queued","retry","running"]), prepared=count(["ready","complete"]);
+    const failed=count(["failed"]), pending=count(["queued","retry","running","source_pending"]), prepared=count(["ready","complete"]);
+    if (count(["source_blocked"])) return `${prepared} lines prepared · preparation queue is full; retry when current work finishes`;
     if (count(["staged"])) return `${prepared} lines prepared · waiting for the complete transcript upload`;
     if (failed) return `${prepared} lines prepared · ${failed} need attention`;
     if (pending) return `${prepared} lines prepared · ${pending} preparing`;
@@ -508,7 +516,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {lastKnown && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 p-4 text-sm">
         <span>{lastKnown.focus} marked known.</span>
-        <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(lastKnown,"undo_known")}>Undo known</button>
+        <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(lastKnown,"undo_known")}>Return to learning</button>
       </div>}
       {backgroundReview && workerHealth && workerHealth !== "healthy" && <p role="alert" className="text-sm text-amber-700">Vocabulary preparation is waiting for the background service to recover. Saved requests are retained; retrying them will not restart the service.</p>}
       {error && (
@@ -757,7 +765,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <input type="checkbox" checked={backgroundReview} disabled={busy || loading || !backgroundAvailable} onChange={async()=>{
               setBusy(true);try { const r=await api.putSetting("saviBackgroundReview",!backgroundReview,Date.now());setBackgroundReview(r.value===true); } catch(e){setError(String(e));}finally{setBusy(false);}
             }} />
-            <span><strong className="block text-sm">Prepare vocabulary in the background</strong><span className="text-xs text-muted">Analyze Japanese subtitles on the server ahead of review. Paused hovers add uncovered vocabulary using your Savi baseline. Anki stays a one-time source.</span>{!backgroundAvailable && <span className="block text-xs text-muted">Available after the background-review server update.</span>}</span>
+            <span><strong className="block text-sm">Prepare vocabulary in the background</strong><span className="text-xs text-muted">Analyze synced Japanese transcripts and Reading documents on the server ahead of review, including existing synced content. Paused hovers add uncovered vocabulary using your Savi baseline. Anki stays a one-time source.</span>{!backgroundAvailable && <span className="block text-xs text-muted">Available after the background-review server update.</span>}</span>
           </label>
           <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>
@@ -863,7 +871,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
           <p className="text-sm text-muted" role="status">
             Background vocabulary: {contentProgress.filter(j=>['staged','queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
-          </p>{contentProgress.some(j=>['failed','deferred'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
+          </p>{contentProgress.some(j=>['failed','deferred','source_blocked'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
           <details className="rounded-xl border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">
               AI activity · {decisions.filter((decision) => decision.lang === lang && decision.status === "pending").length} pending

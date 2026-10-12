@@ -1,3 +1,4 @@
+import { applyKnownVocabulary, refreshKnownVocabulary } from "./knownVocabulary";
 import { accountScope } from "./accountSubject";
 import { ApiError } from "./api";
 import { knowledgeRevision } from "./knowledgeChanges";
@@ -29,7 +30,8 @@ export async function studyEpisode(
       daemonApi.getAnnotated(episode.id),
       daemonApi.getSynthesis(episode.id),
     ]);
-    return { annotated, synthesis };
+    await refreshKnownVocabulary();
+    return { annotated:applyKnownVocabulary(annotated), synthesis };
   }
   const transcript = sidecar ?? (await resolveSidecar(episode as LibraryEpisode));
   const account = studyAccountScope();
@@ -65,7 +67,8 @@ export async function refreshEpisodeCoverage(annotated: AnnotatedResponse, episo
   if (episode.source === 'daemon') {
     // The local daemon has no bandwidth charge. Refresh only explicit edits;
     // passive playback should not recompute a whole local transcript either.
-    return explicit ? (await studyEpisode(episode, sidecar)).annotated : annotated;
+    await refreshKnownVocabulary();
+    return explicit ? (await studyEpisode(episode, sidecar)).annotated : applyKnownVocabulary(annotated);
   }
   const scope = studyAccountScope();
   const revision = knowledgeRevision();

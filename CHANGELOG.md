@@ -1,65 +1,25 @@
 # Changelog
 
-## 0.78.2
+## 0.81.0
 
-- Group legacy Netflix recordings for Tagusari Bros. / 田鎖ブラザーズ and Black Forceps / ブラックペアン under their verified series identities, across Re-listen, Reading and episode navigation. Matching is offline, exact and source-scoped; stored files, recording IDs and progress are unchanged.
-- Keep ambiguous legacy folders separate when multiple explicit show identities share the same name instead of selecting whichever identity appeared last.
+- Prepare Japanese reviews in the background, using a one-time Savi vocabulary baseline and synchronized Known/Learn/Undo decisions. Preserve bounded database reads and playback caching.
 
-## 0.78.1 — Recover stalled settings and sync
+## 0.80.1 — Persistent playback and bounded study refresh
 
-- Retry failed account-settings loads automatically with capped backoff and on reconnect, focus, or credential refresh. Reload sync preferences before retrying consent verification so a failed boot does not leave uploads disabled.
-- Keep consent required until a valid response arrives, cancel recovery on account changes/sign-out, and leave accepted playback sessions mounted during token refresh.
-- Replace the unstyled settings-error line with a compact recovery card, visible retry/sign-out buttons, and a clear explanation that sync is paused while local recordings remain on the device.
-- Fit Japanese display metadata within Drive's UTF-8 key-plus-value limit, distinguish permanent Drive failures from real rate limits, and continue syncing other recordings when one fails.
+- Keep playback alive across navigation, account-settings recovery, and library metadata refreshes. Native Retry reloads a failed engine even when its URL is unchanged.
+- Replace recurring full transcript analysis with conditional coverage refresh, bounded caches, and retry cooldowns.
+- Preserve Android listening and word encounters while the WebView is suspended, using account-scoped local journals and strict receipt-gated uploads. Before backend receipt support arrives, encounters stay local for up to 30 days.
+- Retain deterministic sentence replay, translation error recovery, native successor playback, and sleep deadlines. iOS background learning parity is not claimed.
+- See docs/egress-final-readiness-2026-10-11.md for tests, source identities, consent approval and release order.
 
-## 0.78.0 — Android media resumption
+## 0.80.0
 
-- Let Android discover and resume the last local episode after the player service exits, without opening the app first. Restore saved position and speed without automatic playback on boot.
-- Preserve resumable episodes across sleep-timer pauses; clear system resumption on explicit dismissal or sign-out, and keep temporary word previews out of the recent episode slot.
-- Adopt system-resumed audio when the app reopens without rewinding, and checkpoint the native clock again after a pause settles.
-- Let inactive foreground playback retire after ten minutes. Android controls media-card visibility; missing cached audio requires reopening the episode in Savi.
+- Add account-scoped vocabulary coverage refreshes with reusable term keys,
+  bounded label caching, explicit cross-instance revalidation, and Reading
+  status parity. No periodic transcript refresh is required by this contract.
+- Preserve source snapshot and egress controls from #85. This backend release
+  does not enable normal mobile native uploads; receipt support remains #87.
 
-## 0.77.8 — Evidence-aware Reader colors
-
-- Keep grammar-only dictionary compounds such as ました neutral, and stop treating missing knowledge evidence as proof that a word is new.
-- Use one Anki + Savi evidence classifier for books and captured-show reading after the cloud update; preserve lookup, timestamps, and account isolation.
-- Include Japanese answer-side evidence from English-front Anki cards without inferring mastery of every word in a sentence.
-- Announce learning status to screen readers, distinguish seen words without color alone, and keep passage translations readable at every Reader text size.
-- Persist Android's exact account-scoped episode position in the native playback service, so a sleep-timer pause survives service retirement and cold launch instead of falling back to an older WebView checkpoint.
-- Refresh saved episode metadata without restarting playback, keep the displayed total at or beyond the transcript and live clock, and label the cross-show Re-listen queue explicitly.
-- Warm enabled Reader translations in the background, prioritize visible passages, and reuse the account-scoped device cache without repeatedly reopening its full translation index.
-- Paint cached Reading libraries before cloud refresh and share one show-library refresh loop across the app shell, Re-listen, Review, Media, and Stats.
-## 0.77.11 — Stage native background word accounting
-
-- Add an Android timed-cue counter, private SQLite heard-event outbox, account-scoped copy-before-ack sync, and successor cue preloading in the isolated QA app.
-- Suppress foreground word events only after the native player confirms cue ownership. Preserve genuine replays while excluding seeks and stalled playback.
-- Regular-app enablement remains gated on deployed receipt support and installed-source reconciliation; this is not a production rollout.
-
-## 0.77.10 — Retry-safe listening encounters
-
-- Add optional stable heard-event IDs and account-scoped receipts committed atomically with token encounters, including empty results. Preserve distinct listens and legacy clients; reject conflicting ID reuse.
-- Reuse durable offline queue IDs after lost responses. Keep receipts private and test concurrency, rollback, analyzer changes and account isolation against disposable local Postgres.
-- This does not enable native background word encounters, repair historical duplicates, or deploy the backend. Regular 0.79.0 app reconciliation and ASB version coordination remain release gates.
-
-## 0.77.9 — Recover translation errors and Android listening time
-
-- Show sentence-translation loading, a recoverable error, and an explicit Retry action in the shared word dialog. Ignore late results after preference/account changes and preserve offline cache behavior.
-- Record Android Re-listen playing-time sessions in an account-scoped native journal, then reconcile immutable IDs through the existing offline queue after the WebView returns.
-- Keep background word encounters, native measured-WPM fields, iOS accounting, and regular-app delivery explicitly pending; this is not full learning-stat parity.
-
-## 0.77.8 — Persistent playback and Reader polish
-
-- Reconcile shared Reading/Re-listen dictionaries, default-on sentence translations, localized show aliases, resumable Android controls, native auto-next, and sleep deadlines across episode handoff.
-- Reject stale sentence-end events, keep transient replay teardown from stopping the native service, and restrict saved-position reads to the selected account.
-- Review limitation: playback and saved positions continue natively, but encounter/engagement accounting during a frozen WebView remains a landing blocker.
-- Keep the current episode, queue, progress, and auto-advance alive across navigation, app restarts, desktop/mobile handoffs, Android background playback, and lock-screen controls.
-- Make current-, previous-, half-speed, and dictionary sentence replay deterministic without allowing a sentence boundary to end or switch the episode.
-- Preserve Reader audio in account-scoped native storage, suspend the episode while Reader audio owns the player, and restore the same episode and exact position when Reading closes.
-- Keep the full-screen player, mini-player, Reader toolbar, and bottom navigation above native gesture areas without overlapping each other.
-- Use compact passage and word-study controls with full touch targets, inline furigana, visible English translations, active-line feedback, and neighboring episode navigation.
-- Add evidence-aware Reader word colors, a color key, and a mark-known action that updates every matching occurrence immediately.
-- Share one account-isolated Anki and Savi evidence classifier between books and captured-show reading while keeping grammar-only compounds neutral.
-- Announce learning status to assistive technology, use accessible contrast, and distinguish statuses without relying on color alone.
 
 ## 0.79.0 — Native mobile and offline study
 
@@ -83,26 +43,17 @@
 - Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
 - Expose an optional native deadline hook; #61 provides the native adapter.
 - Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
-## 0.80.0
-
-- Add account-scoped vocabulary coverage refreshes with reusable term keys,
-  bounded label caching, explicit cross-instance revalidation, and Reading
-  status parity. No periodic transcript refresh is required by this contract.
-- Preserve source snapshot and egress controls from #85. This backend release
-  does not enable normal mobile native uploads; receipt support remains #87.
-
-
-## 0.76.4 — Bounded retry-safe listening
-
-- Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
-- Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
-
 ## 0.76.5 — Account settings and Drive recovery
 
 - Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
 - Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
 - Show bounded Drive failure details without Google's free-text response, preserve failed recordings locally, and continue trying other recordings.
 - Retain the full Drive episode identities and UTF-8 metadata limits already on main.
+
+## 0.76.4 — Bounded retry-safe listening
+
+- Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
+- Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
 
 ## 0.76.0 — Japanese frequency bands
 
@@ -204,34 +155,6 @@
 
 ## 0.62.0
 
-- Extend native iOS/Android study with synced-transcript furigana, knowledge colors,
-  dictionary taps, durable flagging, synthesis and local recap audio assembly.
-  Episode analysis uses the shared desktop analyzer through an authenticated,
-  read-only cloud route; that new route needs its own rollout.
-- Add explicit revision-aware offline downloads and removal, native sentence
-  controls and media metadata, installed-voice speech, native SRS audio clips,
-  touch replay, and system document sharing for Reading exports.
-- Integrate the continuous Reading layout, intensive-mode audio boundaries,
-  selectable unanalyzed text and export failure recovery. Surface consent
-  restore errors with retry and preserve account boundaries throughout caches.
-
-
-## 0.60.0
-
-- Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
-
-## 0.77.0 — Knowledge-aware review preparation (draft)
-
-- Prepare saved Japanese transcripts in the native background loop without opening Review.
-- Separate inferred familiarity from confirmed vocabulary; keep uncertain words optional and allow explicit Learn and Undo known.
-- Commit knowledge corrections and shared word events together, preserve historical schedules during identity reconciliation, and report full preparation counts.
-- Add an opt-in Brainbase receipt/polling adapter with fenced recovery and strict output validation. Live API and device acceptance remain gated.
-
-## 0.76.0 — Japanese frequency bands
-
-- Add Japanese Stats coverage bands, target-word scoring and simulation distributions using the attributed Leeds Internet Japanese Corpus lemma list.
-- Re-band saved simulations against current frequency data and warm all shipped language bands before the cloud server accepts traffic.
-- Clarify frequency-list and off-list UI copy, and synchronize the global release version with the asbplayer companion.
 - Extend native iOS/Android study with synced-transcript furigana, knowledge colors, dictionary taps, durable flagging, synthesis and local recap audio assembly. Episode analysis uses the shared desktop analyzer through an authenticated, read-only cloud route; that new route needs its own rollout.
 - Add explicit revision-aware offline downloads and removal, native sentence controls and media metadata, installed-voice speech, native SRS audio clips, touch replay, and system document sharing for Reading exports.
 - Integrate the continuous Reading layout, intensive-mode audio boundaries, selectable unanalyzed text and export failure recovery. Surface consent restore errors with retry and preserve account boundaries throughout caches.

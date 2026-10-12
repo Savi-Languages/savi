@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
@@ -48,14 +49,14 @@ export async function watchReviewRequest<T>(
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(response.status,
       detail?.error ||
         `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
+      `${api.baseUrl}/v2/watch-review${path}`,
     );
   }
-  const result = await response.json() as T;
-  if ((method === "PUT" && body !== null && typeof body === "object" && "rating" in body)
-    || (method !== "GET" && path === "/knowledge")) notifyKnowledgeChanged();
+  const result=await response.json() as T;
+  if(method==='PUT' && body && ['already_known','learn','undo_known'].includes((body as {rating?:string}).rating??'')) notifyKnowledgeChanged();
   return result;
 }
 /** Browser times are source times; audio in the library uses condensed times. */

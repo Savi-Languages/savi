@@ -1,3 +1,4 @@
+import { applyKnownVocabulary, refreshKnownVocabulary } from "./knownVocabulary";
 import { api } from "./instances";
 import { ApiError } from "./api";
 import { studyApi } from "./studyApi";
@@ -81,7 +82,10 @@ export async function readingEvidenceForDocument(
       : loadOrOptions;
   const load = options.load ?? readingEvidence;
   try {
-    return await load(document.id, offset, count);
+    const evidence=await load(document.id, offset, count);
+    if(document.lang==='ja')await refreshKnownVocabulary();
+    const annotated=applyKnownVocabulary({lang:document.lang,lines:evidence.sentences.map(s=>({index:s.index,tokens:s.tokens}))} as AnnotatedResponse);
+    return {...evidence,sentences:annotated.lines.map(l=>({index:l.index,tokens:l.tokens as ReadingToken[]}))};
   } catch (error) {
     // Captured transcripts intentionally remain local while transcript sync is
     // disabled. A missing cloud record must not disable lookup. Only an enabled
@@ -91,7 +95,7 @@ export async function readingEvidenceForDocument(
       throw error;
     const sentences = document.sentences.slice(offset, offset + count);
     if (options.enhanceLocalEpisode && document.lang === "ja") {
-      const annotated = await (options.analyze ?? analyzeEpisode)(
+      const analyzed = await (options.analyze ?? analyzeEpisode)(
         document.source.episodeId,
         document.lang,
         sentences.map((sentence, index) => ({
@@ -99,6 +103,7 @@ export async function readingEvidenceForDocument(
           text: sentence.text,
         })),
       );
+      const annotated=applyKnownVocabulary(analyzed);
       return {
         sentences: annotated.lines.map((line) => ({
           index: line.index,

@@ -23,7 +23,7 @@ struct Term { lemma: String, surface: String, reportable: bool }
 struct Label { bucket: Option<savi_core::vocab::Bucket>, status: Option<&'static str> }
 struct Entry {
     terms: Arc<Vec<Term>>, labels: Vec<Label>, revision: String,
-    projection: (i64,i64,i64), evidence: String,
+    projection: (i64,i64,i64,i64), evidence: String,
     evidence_current: bool, created: Instant, bytes: usize,
 }
 struct Cached { entry: Arc<Entry>, touched: Instant }
@@ -94,7 +94,7 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
     let projection=crate::routes::projections(&s,&user,&body.lang).await?;
     let evidence=ReadingKnowledge::evidence(&s,&user,&body.lang).await?;
     let current=evidence_current(&evidence,&body.lang);
-    let projection_id=(projection.folded_through_seq,projection.folded_rows,projection.max_occurred_at_ms);
+    let projection_id=(projection.folded_through_seq,projection.folded_rows,projection.max_occurred_at_ms,projection.knowledge_revision);
     if let Some(entry)=cached.filter(|e|e.projection==projection_id && e.evidence==evidence.revision && e.evidence_current==current) {
         return Ok(reply(&entry,&terms_key,body.previous.as_deref()));
     }
@@ -120,7 +120,7 @@ pub async fn coverage(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, 
     #[test] fn cache_is_bounded_by_account_count_and_bytes() {
         let cache=CoverageCache::default();
         let make=||Arc::new(Entry{terms:Arc::new(vec![]),labels:vec![],revision:"r".into(),
-            projection:(0,0,0),evidence:"e".into(),evidence_current:false,created:Instant::now(),bytes:1024});
+            projection:(0,0,0,0),evidence:"e".into(),evidence_current:false,created:Instant::now(),bytes:1024});
         for user in 0..40 {for term in 0..6 {cache.put((user.to_string(),"ja".into(),term.to_string()),make());}}
         let entries=cache.entries.lock().unwrap();assert!(entries.len()<=32);
         assert!(entries.keys().filter(|k|k.0=="39").count()<=4);

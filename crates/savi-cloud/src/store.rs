@@ -446,7 +446,7 @@ pub trait Store: Send + Sync {
     async fn reading_get(&self,user:&str,id:&str)->anyhow::Result<Option<crate::reading::Record>>;
     async fn reading_create(&self,user:&str,record:crate::reading::Record)->anyhow::Result<(crate::reading::Record,bool)>;
     async fn reading_update(&self,user:&str,id:&str,version:i64,progress:crate::reading::Progress)->anyhow::Result<Option<crate::reading::Record>>;
-    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>>;
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>>;
     async fn review_reconcile(&self, job: &crate::review_pipeline::Job) -> anyhow::Result<()>;
     async fn review_provider_run(
         &self,
@@ -454,6 +454,12 @@ pub trait Store: Send + Sync {
         run: crate::review_pipeline::brainbase::Run,
     ) -> anyhow::Result<bool>;
     async fn review_revision(&self, user: &str) -> anyhow::Result<i64>;
+    /// A fixed-size calibration sample; never load the full vocabulary per cue.
+    async fn review_profile(&self, user: &str) -> anyhow::Result<serde_json::Value>;
+    async fn review_all_knowledge(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>>;
+    async fn review_ingest_reading(&self, now: i64) -> anyhow::Result<bool>;
+    /// Cheap revision for conditional Review reads, independent of worker progress.
+    async fn review_view_revision(&self, user: &str) -> anyhow::Result<String>;
     async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>>;
     async fn review_imported(&self, user: &str) -> anyhow::Result<bool>;
     async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64>;
@@ -887,7 +893,7 @@ fn memory_knowledge(i: &Inner, user: &str, forms: &[String]) -> Vec<crate::revie
         let slot = latest.entry(&a.lemma).or_insert(a);
         if (a.occurred_at_ms, &a.id) > (slot.occurred_at_ms, &slot.id) { *slot = a; }
     }
-    records.extend(latest.values().filter_map(|a| crate::review_pipeline::word_evidence(&a.id, &a.lemma, a.kind.as_str(), a.source.as_deref())));
+    records.extend(latest.values().filter_map(|a| crate::review_pipeline::word_evidence(&a.id, &a.lemma, a.kind.as_str(), a.source.as_deref(), a.occurred_at_ms)));
     records
 }
 
@@ -907,6 +913,7 @@ struct SavedProjection {
 struct Inner {
     heard_receipts: HashMap<(String, String), (HeardReceipt, i64)>,
     reading: HashMap<(String,String),crate::reading::Record>,
+    reading_prepared: HashMap<(String,String),(usize,i64,bool)>,
     review_content: HashMap<(String, String), crate::review_pipeline::content::Manifest>,
     review_worker_seen: Option<i64>,
     review_jobs: HashMap<(String, String), crate::review_pipeline::Job>,
@@ -971,9 +978,13 @@ pub struct InMemoryStore {
     /// so the rows served are counted, the same reason `streams_since` calls
     /// are.
     session_rows_served: std::sync::atomic::AtomicU64,
+    review_snapshot_reads: std::sync::atomic::AtomicU64,
+    vocabulary_snapshot_reads: std::sync::atomic::AtomicU64,
 }
 
 impl InMemoryStore {
+    pub fn review_snapshot_reads(&self)->u64 {self.review_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
+    pub fn vocabulary_snapshot_reads(&self)->u64 {self.vocabulary_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
     /// How many times a caller fetched events to bring a fold up to date.
     pub fn streams_since_calls(&self) -> u64 {
         self.streams_since_calls
@@ -1140,7 +1151,7 @@ impl Store for InMemoryStore {
         let Some(a) = current.analysis.clone() else {
             return Ok(());
         };
-        let mut changed = false;
+
         for t in &a.targets {
             if let Some(k) = t
                 .covered_by
@@ -1151,7 +1162,7 @@ impl Store for InMemoryStore {
                     && !k.points.contains(&t.point.id)
                 {
                     k.points.push(t.point.id.clone());
-                    changed = true;
+
                 }
             }
         }
@@ -1163,11 +1174,8 @@ impl Store for InMemoryStore {
             let _ = u;
             if let Some(point) = crate::review_pipeline::legacy_point(item, job, &a) {
                 item.learning_point = Some(point);
-                changed = true;
+
             }
-        }
-        if changed {
-            *i.review_revisions.entry(job.user.clone()).or_default() += 1;
         }
         Ok(())
     }
@@ -1215,6 +1223,9 @@ impl Store for InMemoryStore {
             j.lease.clear();
             count += 1;
         }
+        for ((u,_),(_,available,blocked)) in i.reading_prepared.iter_mut().filter(|((u,_),_)|u==user) {
+            let _=u;if *blocked {*blocked=false;*available=0;count+=1;}
+        }
         Ok(count)
     }
     async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
@@ -1232,6 +1243,37 @@ impl Store for InMemoryStore {
         j.error = None;
         Ok(true)
     }
+    async fn review_ingest_reading(&self, now:i64)->anyhow::Result<bool> {
+        use crate::review_pipeline::ingestion;
+        let mut i=self.inner.lock().unwrap();
+        let Some(((user,id),record))=i.reading.iter().find(|((u,id),r)| {
+            let (offset,available,_)=i.reading_prepared.get(&(u.clone(),id.clone())).copied().unwrap_or_default();
+            r.document.lang=="ja" && offset<r.document.sentences.len() && available<=now && i.settings.get(&(u.clone(),"saviBackgroundReview".into())).is_some_and(|v|v.value=="true")
+        }).map(|(k,r)|(k.clone(),r.clone())) else{return Ok(false)};
+        let offset=i.reading_prepared.get(&(user.clone(),id.clone())).map_or(0,|v|v.0);
+        let end=(offset+ingestion::BATCH).min(record.document.sentences.len());
+        let jobs=ingestion::jobs(&user,&id,&record.document.title,&record.document.author,offset,&record.document.sentences[offset.saturating_sub(3)..end]);
+        let additional=jobs.iter().filter(|j|!i.review_jobs.contains_key(&(user.clone(),j.id.clone()))).count();
+        if i.review_jobs.iter().filter(|((u,_),j)|u==&user&&matches!(j.status.as_str(),"queued"|"retry"|"running"|"staged")).count()+additional>10000 {
+            i.reading_prepared.insert((user,id),(offset,now+3600000,true));return Ok(false);
+        }
+        for j in jobs{i.review_jobs.entry((user.clone(),j.id.clone())).or_insert(j);}
+        i.reading_prepared.insert((user,id),(end,0,false));Ok(true)
+    }
+    async fn review_profile(&self, user: &str) -> anyhow::Result<serde_json::Value> {
+        let i=self.inner.lock().unwrap();
+        let mut records:Vec<_>=i.review_knowledge.iter().filter(|((u,_),_)|u==user).map(|(_,k)|k).collect();
+        records.sort_by_key(|k|(k.source!="confirmed",&k.id));
+        Ok(serde_json::json!({"recordCount":records.len(),"sample":records.iter().take(64).map(|k|serde_json::json!({"id":k.id,"forms":k.forms.iter().take(3).collect::<Vec<_>>(),"source":k.source,"meaning":k.meaning.chars().take(128).collect::<String>()})).collect::<Vec<_>>() }))
+    }
+    async fn review_view_revision(&self, user: &str) -> anyhow::Result<String> {
+        let i=self.inner.lock().unwrap();
+        let mut rows:Vec<_>=i.watch_review.iter().filter(|((u,_),_)|u==user).collect();rows.sort_by_key(|(key,_)|*key);
+        let mut manifests:Vec<_>=i.review_content.iter().filter(|((u,_),_)|u==user).collect();manifests.sort_by_key(|(key,_)|*key);
+        let mut context:Vec<_>=i.watch_context.iter().filter(|((u,k),_)|u==user&&k.starts_with("decision:")).collect();context.sort_by_key(|(key,_)|*key);
+        let mut knowledge:Vec<_>=i.review_knowledge.iter().filter(|((u,_),_)|u==user).collect();knowledge.sort_by_key(|(key,_)|*key);
+        Ok(crate::review_pipeline::hash(&serde_json::to_string(&(rows,i.watch_actions.get(user),manifests,context,knowledge))?))
+    }
     async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
         Ok(*self
             .inner
@@ -1246,7 +1288,7 @@ impl Store for InMemoryStore {
         let mut counts = std::collections::BTreeMap::<(String, String), (i64, i64)>::new();
         for j in i.review_jobs.values().filter(|j| j.user == user) {
             let entry = counts
-                .entry((j.line.episode_id.clone(), if j.status=="retry" && j.error.as_deref()==Some("analysis_daily_budget") {"budget_wait".into()} else {j.status.clone()}))
+                .entry((crate::review_pipeline::ingestion::episode_group(&j.line.episode_id), if j.status=="retry" && j.error.as_deref()==Some("analysis_daily_budget") {"budget_wait".into()} else {j.status.clone()}))
                 .or_default();
             entry.0 += 1;
             if entry.1 == 0 || j.available_at < entry.1 {
@@ -1255,7 +1297,7 @@ impl Store for InMemoryStore {
         }
         Ok(counts.into_iter().map(|((episode,status),(count,next))|serde_json::json!({"episodeId":episode,"status":status,"count":count,"nextAttemptAtMs":next})).collect())
     }
-    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
+    async fn review_recent(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>> {
         let i = self.inner.lock().unwrap();
         let mut rows = i
             .review_jobs
@@ -1265,7 +1307,7 @@ impl Store for InMemoryStore {
             .collect::<Vec<_>>();
         rows.sort_by_key(|j| (!j.interested, j.available_at));
         rows.truncate(100);
-        Ok(rows)
+        Ok(rows.iter().map(crate::review_pipeline::job_status).collect())
     }
     async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
         let i = self.inner.lock().unwrap();
@@ -1310,30 +1352,11 @@ impl Store for InMemoryStore {
             }
             return Ok(accepted_id);
         }
-        if i.review_jobs.keys().filter(|(u, _)| u == &job.user).count() >= 10000 {
-            // A full speculative cache must never block a deliberate hover.
-            // Completed analyses may be rebuilt; published items/knowledge stay intact.
-            let evict = job
-                .interested
-                .then(|| {
-                    i.review_jobs
-                        .iter()
-                        .filter(|((u, _), j)| {
-                            u == &job.user
-                                && !matches!(j.status.as_str(), "running" | "superseded" | "staged")
-                                && !i.review_content.iter().any(|((u,_),m)|u==&job.user && m.analysis_ids.contains(&j.id))
-                                && j.provider_run.is_none()
-                                && (!j.interested || j.status == "complete")
-                        })
-                        .min_by_key(|(_, j)| (j.status != "complete", j.available_at))
-                        .map(|(key, _)| key.clone())
-                })
-                .flatten();
-            if let Some(key) = evict {
-                i.review_jobs.remove(&key);
-            } else {
-                anyhow::bail!("Analysis queue limit reached");
-            }
+        let active=i.review_jobs.values().filter(|j|j.user==job.user && matches!(j.status.as_str(),"queued"|"retry"|"running"|"staged")).count();
+        anyhow::ensure!(active < if job.interested {10500} else {10000},"Analysis queue limit reached");
+        if i.review_jobs.keys().filter(|(u,_)|u==&job.user).count()>=10000 {
+            let evict=i.review_jobs.iter().filter(|((u,_),j)|u==&job.user && matches!(j.status.as_str(),"ready"|"complete") && j.provider_run.is_none() && !i.review_content.iter().any(|((u,_),m)|u==&job.user && m.analysis_ids.contains(&j.id))).min_by_key(|(_,j)|j.available_at).map(|(key,_)|key.clone());
+            if let Some(key)=evict {i.review_jobs.remove(&key);}
         }
         i.review_jobs.insert(key, job);
         Ok(accepted_id)
@@ -1446,7 +1469,10 @@ impl Store for InMemoryStore {
         };
         Ok(true)
     }
+    async fn review_all_knowledge(&self,user:&str)->anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        self.vocabulary_snapshot_reads.fetch_add(1,std::sync::atomic::Ordering::Relaxed);Ok(memory_knowledge(&self.inner.lock().unwrap(),user,&[]))}
     async fn review_knowledge(&self, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+        if forms.is_empty(){return Ok(vec![])}
         Ok(memory_knowledge(&self.inner.lock().unwrap(), user, forms))
     }
     async fn review_import(
@@ -1476,6 +1502,7 @@ impl Store for InMemoryStore {
         *i.review_revisions.entry(user.into()).or_default() += 1;
         for j in i.review_jobs.values_mut().filter(|j| j.user == user && !matches!(j.status.as_str(), "staged" | "superseded")) {
             j.analysis = None;
+            j.provider_run = None;
             j.status = "queued".into();
             j.lease.clear();
             j.attempts = 0;
@@ -1627,6 +1654,7 @@ impl Store for InMemoryStore {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        self.review_snapshot_reads.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
         let inner = self.inner.lock().unwrap();
         let mut rows: Vec<_> = inner
             .watch_review
@@ -2580,9 +2608,17 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0025_watch_review_known.sql"),
     ),
     ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
-    // 0027-0031 are reserved by the newer review integration branch.
+    ("0026_review_pipeline.sql", include_str!("../migrations/0026_review_pipeline.sql")),
+    ("0027_review_knowledge_revision.sql", include_str!("../migrations/0027_review_knowledge_revision.sql")),
+    ("0028_review_word_corrections.sql", include_str!("../migrations/0028_review_word_corrections.sql")),
+    ("0029_review_worker_health.sql", include_str!("../migrations/0029_review_worker_health.sql")),
+    ("0030_review_content_manifests.sql", include_str!("../migrations/0030_review_content_manifests.sql")),
+    ("0031_review_analysis_budget.sql", include_str!("../migrations/0031_review_analysis_budget.sql")),
     ("0032_heard_event_receipts.sql", include_str!("../migrations/0032_heard_event_receipts.sql")),
     ("0033_heard_receipt_retention.sql", include_str!("../migrations/0033_heard_receipt_retention.sql")),
+    ("0034_review_view_revision.sql", include_str!("../migrations/0034_review_view_revision.sql")),
+    ("0035_reading_review_sources.sql", include_str!("../migrations/0035_reading_review_sources.sql")),
+    ("0036_review_job_read_model.sql", include_str!("../migrations/0036_review_job_read_model.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2609,14 +2645,20 @@ mod pg {
         pool: PgPool,
     }
 
+    /// Return only affected item IDs; never transfer retired transcript/analysis blobs.
     async fn retired_ids(conn: &mut sqlx::PgConnection, user: &str) -> anyhow::Result<HashSet<String>> {
-        let rows = sqlx::query_scalar::<_,String>("SELECT j.payload FROM review_analysis_jobs j WHERE j.user_id=$1 AND j.status='superseded' AND NOT EXISTS (SELECT 1 FROM review_analysis_jobs live WHERE live.user_id=j.user_id AND live.status NOT IN ('staged','superseded') AND replace(live.payload::jsonb->'line'->>'episodeId',':','_')=replace(j.payload::jsonb->'line'->>'episodeId',':','_') AND live.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang' AND live.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND md5(live.payload::jsonb->'line'->>'lineText')=md5(j.payload::jsonb->'line'->>'lineText') AND live.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText' AND live.payload::jsonb->'line'->>'lineEndMs'=j.payload::jsonb->'line'->>'lineEndMs' AND COALESCE(live.payload::jsonb->'line'->'context','[]'::jsonb)=COALESCE(j.payload::jsonb->'line'->'context','[]'::jsonb))").bind(user).fetch_all(conn).await?;
-        rows.iter().map(|raw| Ok(crate::review_pipeline::content::job_source_key(&serde_json::from_str(raw)?))).collect()
+        let match_cue = "replace(j.payload::jsonb->'line'->>'episodeId',':','_')=replace(w.payload::jsonb->>'episodeId',':','_') AND j.payload::jsonb->'line'->>'lang'=w.payload::jsonb->>'lang' AND j.payload::jsonb->'line'->>'lineStartMs'=w.payload::jsonb->>'lineStartMs' AND j.payload::jsonb->'line'->>'lineEndMs'=w.payload::jsonb->>'lineEndMs' AND md5(j.payload::jsonb->'line'->>'lineText')=md5(w.payload::jsonb->>'lineText') AND j.payload::jsonb->'line'->>'lineText'=w.payload::jsonb->>'lineText' AND COALESCE(j.payload::jsonb->'line'->'context','[]'::jsonb)=COALESCE(w.payload::jsonb->'context','[]'::jsonb)";
+        let query=format!("SELECT w.id FROM watch_review w WHERE w.user_id=$1 AND EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE j.user_id=w.user_id AND j.status='superseded' AND {match_cue}) AND NOT EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE j.user_id=w.user_id AND j.status NOT IN ('staged','superseded') AND {match_cue})");
+        Ok(sqlx::query_scalar::<_,String>(&query).bind(user).fetch_all(conn).await?.into_iter().collect())
+    }
+    async fn source_retired(conn:&mut sqlx::PgConnection,user:&str,item:&crate::watch_review::WatchItem)->anyhow::Result<bool>{
+        let cue=serde_json::json!({"lang":item.lang,"episodeId":item.episode_id.replace(':',"_"),"lineStartMs":item.line_start_ms,"lineEndMs":item.line_end_ms,"lineText":item.line_text,"context":item.context});
+        let value:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE user_id=$1 AND status='superseded' AND replace(payload::jsonb->'line'->>'episodeId',':','_')=$2::jsonb->>'episodeId' AND payload::jsonb->'line'->>'lineStartMs'=$2::jsonb->>'lineStartMs' AND md5(payload::jsonb->'line'->>'lineText')=md5($2::jsonb->>'lineText') AND payload::jsonb->'line'->>'lineText'=$2::jsonb->>'lineText' AND payload::jsonb->'line'->>'lang'=$2::jsonb->>'lang' AND payload::jsonb->'line'->>'lineEndMs'=$2::jsonb->>'lineEndMs' AND COALESCE(payload::jsonb->'line'->'context','[]'::jsonb)=$2::jsonb->'context') AND NOT EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE user_id=$1 AND status NOT IN ('staged','superseded') AND replace(payload::jsonb->'line'->>'episodeId',':','_')=$2::jsonb->>'episodeId' AND payload::jsonb->'line'->>'lineStartMs'=$2::jsonb->>'lineStartMs' AND md5(payload::jsonb->'line'->>'lineText')=md5($2::jsonb->>'lineText') AND payload::jsonb->'line'->>'lineText'=$2::jsonb->>'lineText' AND payload::jsonb->'line'->>'lang'=$2::jsonb->>'lang' AND payload::jsonb->'line'->>'lineEndMs'=$2::jsonb->>'lineEndMs' AND COALESCE(payload::jsonb->'line'->'context','[]'::jsonb)=$2::jsonb->'context')").bind(user).bind(cue.to_string()).fetch_one(conn).await?;Ok(value)
     }
     async fn word_knowledge(conn: &mut sqlx::PgConnection, user: &str, forms: &[String]) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
-        let rows = sqlx::query("SELECT DISTINCT ON (lemma) id,lemma,kind,source FROM learning_actions WHERE user_id=$1 AND lang='ja' AND kind IN ('marked_known','target_dismissed_known','mined','flagged') AND (cardinality($2::text[])=0 OR lemma=ANY($2)) ORDER BY lemma,occurred_at_ms DESC,id DESC")
+        let rows = sqlx::query("SELECT DISTINCT ON (lemma) id,lemma,kind,source,occurred_at_ms FROM learning_actions WHERE user_id=$1 AND lang='ja' AND kind IN ('marked_known','target_dismissed_known','mined','flagged') AND (cardinality($2::text[])=0 OR lemma=ANY($2)) ORDER BY lemma,occurred_at_ms DESC,id DESC")
             .bind(user).bind(forms).fetch_all(conn).await?;
-        Ok(rows.iter().filter_map(|r| crate::review_pipeline::word_evidence(r.get("id"),r.get("lemma"),r.get("kind"),r.get("source"))).collect())
+        Ok(rows.iter().filter_map(|r| crate::review_pipeline::word_evidence(r.get("id"),r.get("lemma"),r.get("kind"),r.get("source"),r.get("occurred_at_ms"))).collect())
     }
 
     impl PgStore {
@@ -3341,10 +3383,10 @@ mod pg {
             let Some(a) = review_job_row(&row)?.analysis else {
                 return Ok(());
             };
-            let mut changed = false;
+            let covered:Vec<_>=a.targets.iter().filter_map(|t|t.covered_by.clone()).collect();
             let raw: Vec<String> =
-                sqlx::query_scalar("SELECT payload FROM review_vocabulary WHERE user_id=$1")
-                    .bind(&job.user)
+                sqlx::query_scalar("SELECT payload FROM review_vocabulary WHERE user_id=$1 AND id=ANY($2)")
+                    .bind(&job.user).bind(&covered)
                     .fetch_all(&mut *tx)
                     .await?;
             let mut ids = vec![];
@@ -3370,9 +3412,9 @@ mod pg {
             }
             if !ids.is_empty() {
                 sqlx::query("UPDATE review_vocabulary v SET payload=u.payload FROM UNNEST($2::text[],$3::text[]) AS u(id,payload) WHERE v.user_id=$1 AND v.id=u.id").bind(&job.user).bind(&ids).bind(&payloads).execute(&mut *tx).await?;
-                changed = true;
+
             }
-            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1 AND payload::jsonb->>'lineText'=$2").bind(&job.user).bind(&job.line.line_text).fetch_all(&mut *tx).await?;
+            let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1 AND md5(payload::jsonb->>'lineText')=md5($2) AND payload::jsonb->>'lineText'=$2").bind(&job.user).bind(&job.line.line_text).fetch_all(&mut *tx).await?;
             ids.clear();
             payloads.clear();
             for text in raw {
@@ -3385,10 +3427,7 @@ mod pg {
             }
             if !ids.is_empty() {
                 sqlx::query("UPDATE watch_review v SET payload=u.payload FROM UNNEST($2::text[],$3::text[]) AS u(id,payload) WHERE v.user_id=$1 AND v.id=u.id").bind(&job.user).bind(&ids).bind(&payloads).execute(&mut *tx).await?;
-                changed = true;
-            }
-            if changed {
-                sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(&job.user).execute(&mut *tx).await?;
+
             }
             tx.commit().await?;
             Ok(())
@@ -3410,10 +3449,41 @@ mod pg {
             Ok(changed == 1)
         }
         async fn review_retry_failed(&self, user: &str) -> anyhow::Result<u64> {
-            Ok(sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND status IN ('failed','deferred')").bind(user).execute(&self.pool).await?.rows_affected())
+            let sources=sqlx::query("UPDATE review_reading_sources SET blocked=false,available_at=0 WHERE user_id=$1 AND blocked").bind(user).execute(&self.pool).await?.rows_affected();
+            Ok(sources+sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND status IN ('failed','deferred')").bind(user).execute(&self.pool).await?.rows_affected())
         }
         async fn review_retry(&self, user: &str, id: &str) -> anyhow::Result<bool> {
             Ok(sqlx::query("UPDATE review_analysis_jobs SET status='queued',attempts=0,available_at=0,lease='',payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND id=$2 AND status IN ('failed','retry')").bind(user).bind(id).execute(&self.pool).await?.rows_affected()==1)
+        }
+        async fn review_ingest_reading(&self,now:i64)->anyhow::Result<bool> {
+            use crate::review_pipeline::ingestion;
+            let mut tx=self.pool.begin().await?;
+            let row=sqlx::query("SELECT q.user_id,q.document_id,q.next_sentence,q.total_sentences AS total,d.document::jsonb->>'title' AS title,d.document::jsonb->>'author' AS author,(SELECT jsonb_agg(e.value ORDER BY e.n)::text FROM jsonb_array_elements(d.document::jsonb->'sentences') WITH ORDINALITY e(value,n) WHERE e.n>GREATEST(0,q.next_sentence-3) AND e.n<=q.next_sentence+25) AS sentences FROM review_reading_sources q JOIN reading_documents d ON d.user_id=q.user_id AND d.id=q.document_id JOIN settings s ON s.user_id=q.user_id AND s.key='saviBackgroundReview' AND s.value::jsonb='true'::jsonb WHERE q.available_at<=$1 AND q.next_sentence<q.total_sentences ORDER BY q.available_at,q.user_id,q.document_id FOR UPDATE OF q SKIP LOCKED LIMIT 1").bind(now).fetch_optional(&mut *tx).await?;
+            let Some(row)=row else{return Ok(false)};
+            let user:String=row.get("user_id");let id:String=row.get("document_id");let offset=row.get::<i32,_>("next_sentence") as usize;let total=row.get::<i32,_>("total") as usize;
+            // Match normal enqueue's account lock and global queue cap.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,42))").bind(&user).execute(&mut *tx).await?;
+            let sentences:Vec<crate::reading::Sentence>=serde_json::from_str(row.get("sentences"))?;
+            let jobs=ingestion::jobs(&user,&id,row.get("title"),row.get::<Option<&str>,_>("author").unwrap_or("Reading"),offset,&sentences);
+            let ids:Vec<_>=jobs.iter().map(|j|j.id.clone()).collect();
+            let count:i64=sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1 AND status IN ('queued','retry','running','staged')").bind(&user).fetch_one(&mut *tx).await?;
+            let existing:i64=sqlx::query_scalar("SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1 AND id=ANY($2) AND status IN ('queued','retry','running','staged')").bind(&user).bind(&ids).fetch_one(&mut *tx).await?;
+            if count+jobs.len() as i64-existing>10000 {
+                sqlx::query("UPDATE review_reading_sources SET blocked=true,available_at=$3 WHERE user_id=$1 AND document_id=$2").bind(&user).bind(&id).bind(now+3600000).execute(&mut *tx).await?;tx.commit().await?;return Ok(false);
+            }
+            for j in jobs {sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,interested,status) VALUES($1,$2,$3,false,'queued') ON CONFLICT DO NOTHING").bind(&user).bind(&j.id).bind(serde_json::to_string(&j)?).execute(&mut *tx).await?;}
+            sqlx::query("UPDATE review_reading_sources SET next_sentence=$3,available_at=0,blocked=false WHERE user_id=$1 AND document_id=$2").bind(&user).bind(&id).bind((offset+ingestion::BATCH).min(total) as i32).execute(&mut *tx).await?;
+            tx.commit().await?;Ok(true)
+        }
+        async fn review_profile(&self, user: &str) -> anyhow::Result<serde_json::Value> {
+            let total:i64=sqlx::query_scalar("SELECT count(*) FROM review_vocabulary WHERE user_id=$1").bind(user).fetch_one(&self.pool).await?;
+            let rows:Vec<String>=sqlx::query_scalar("SELECT json_build_object('id',id,'forms',forms[1:3],'source',payload::jsonb->>'source','meaning',left(payload::jsonb->>'meaning',128))::text FROM review_vocabulary WHERE user_id=$1 ORDER BY (payload::jsonb->>'source' <> 'confirmed'),id LIMIT 64").bind(user).fetch_all(&self.pool).await?;
+            let sample=rows.iter().map(|r|serde_json::from_str::<serde_json::Value>(r)).collect::<Result<Vec<_>,_>>()?;
+            Ok(serde_json::json!({"recordCount":total,"sample":sample}))
+        }
+        async fn review_view_revision(&self, user: &str) -> anyhow::Result<String> {
+            let revision:Option<i64>=sqlx::query_scalar("SELECT revision FROM review_view_revision WHERE user_id=$1").bind(user).fetch_optional(&self.pool).await?;
+            Ok(revision.unwrap_or(0).to_string())
         }
         async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
             Ok(sqlx::query_scalar(
@@ -3425,14 +3495,22 @@ mod pg {
             .unwrap_or(0))
         }
         async fn review_progress(&self, user: &str) -> anyhow::Result<Vec<serde_json::Value>> {
-            let rows=sqlx::query("SELECT payload::jsonb->'line'->>'episodeId' AS episode,CASE WHEN status='retry' AND payload::jsonb->>'error'='analysis_daily_budget' THEN 'budget_wait' ELSE status END AS status,count(*) AS count,min(available_at) AS next FROM review_analysis_jobs WHERE user_id=$1 GROUP BY 1,2 ORDER BY 1,2").bind(user).fetch_all(&self.pool).await?;
-            Ok(rows.iter().map(|r|serde_json::json!({"episodeId":r.get::<String,_>("episode"),"status":r.get::<String,_>("status"),"count":r.get::<i64,_>("count"),"nextAttemptAtMs":r.get::<i64,_>("next")})).collect())
+            let day=savi_core::event::now_ms().div_euclid(86_400_000);
+            let account_limit=crate::review_pipeline::daily_limit("SAVI_REVIEW_ACCOUNT_DAILY_ANALYSES",200);
+            let global_limit=crate::review_pipeline::daily_limit("SAVI_REVIEW_GLOBAL_DAILY_ANALYSES",1000);
+            let rows=sqlx::query("WITH budget AS (SELECT count(*) AS total,count(*) FILTER(WHERE user_id=$1) AS account FROM review_analysis_starts WHERE day=$2) SELECT episode_group AS episode,CASE WHEN (status='retry' AND reason_code='analysis_daily_budget') OR (status IN ('queued','retry') AND NOT has_analysis AND NOT has_provider_run AND (budget.account>=CASE WHEN interested THEN $3 ELSE LEAST($3,GREATEST(1,$3*3/4)) END OR budget.total>=CASE WHEN interested THEN $4 ELSE LEAST($4,GREATEST(1,$4*3/4)) END)) THEN 'budget_wait' ELSE status END AS status,count(*) AS count,min(available_at) AS next FROM review_analysis_jobs CROSS JOIN budget WHERE user_id=$1 GROUP BY 1,2 ORDER BY 1,2 LIMIT 200").bind(user).bind(day).bind(account_limit).bind(global_limit).fetch_all(&self.pool).await?;
+            let mut result:Vec<_>=rows.iter().map(|r|serde_json::json!({"episodeId":r.get::<String,_>("episode"),"status":r.get::<String,_>("status"),"count":r.get::<i64,_>("count"),"nextAttemptAtMs":r.get::<i64,_>("next")})).collect();
+            let sources=sqlx::query("SELECT document_id,total_sentences-next_sentence AS remaining,blocked,available_at FROM review_reading_sources WHERE user_id=$1 AND next_sentence<total_sentences ORDER BY document_id LIMIT 100").bind(user).fetch_all(&self.pool).await?;
+            result.extend(sources.iter().map(|r|serde_json::json!({"episodeId":format!("reading:{}",r.get::<String,_>("document_id")),"status":if r.get::<bool,_>("blocked") {"source_blocked"}else{"source_pending"},"count":r.get::<i32,_>("remaining"),"nextAttemptAtMs":r.get::<i64,_>("available_at")})));
+            Ok(result)
         }
         async fn review_recent(
             &self,
             user: &str,
-        ) -> anyhow::Result<Vec<crate::review_pipeline::Job>> {
-            sqlx::query("SELECT * FROM review_analysis_jobs WHERE user_id=$1 ORDER BY interested DESC,available_at DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?.iter().map(review_job_row).collect()
+        ) -> anyhow::Result<Vec<serde_json::Value>> {
+            // Select metadata in SQL: never transfer sentence/context/analysis payloads for a status poll.
+            let rows:Vec<String>=sqlx::query_scalar("SELECT json_build_object('id',id,'episodeId',episode_group,'status',status,'reasonCode',reason_code,'interested',interested)::text FROM review_analysis_jobs WHERE user_id=$1 ORDER BY interested DESC,available_at DESC,id LIMIT 100").bind(user).fetch_all(&self.pool).await?;
+            rows.iter().map(|r|Ok(serde_json::from_str(r)?)).collect()
         }
         async fn review_cue_job(&self, user: &str, cue: &crate::review_pipeline::Job) -> anyhow::Result<Option<crate::review_pipeline::Job>> {
             // Exact cue equality also guards hash collisions. The account/cue
@@ -3476,18 +3554,21 @@ mod pg {
             .fetch_one(&mut *tx)
             .await?;
             if !exists {
+                // An abandoned partial upload must not permanently fill the queue.
+                // Only uncommitted, uninterested staging expires. Clients replay
+                // complete batches if a very old interrupted upload is resumed.
+                sqlx::query("DELETE FROM review_analysis_jobs WHERE (user_id,id) IN (SELECT j.user_id,j.id FROM review_analysis_jobs j WHERE j.user_id=$1 AND j.status='staged' AND NOT j.interested AND j.created_at<$2 AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id) ORDER BY j.created_at LIMIT 1000 FOR UPDATE SKIP LOCKED)")
+                    .bind(&job.user).bind(savi_core::event::now_ms()-86_400_000).execute(&mut *tx).await?;
                 let count: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1",
+                    "SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1 AND status IN ('queued','retry','running','staged')",
                 )
                 .bind(&job.user)
                 .fetch_one(&mut *tx)
                 .await?;
-                if count >= 10000 {
-                    anyhow::ensure!(job.interested, "Analysis queue limit reached");
-                    let evicted = sqlx::query("DELETE FROM review_analysis_jobs WHERE (user_id,id) IN (SELECT user_id,id FROM review_analysis_jobs WHERE user_id=$1 AND status NOT IN ('running','superseded','staged') AND COALESCE(payload::jsonb->'providerRun','null'::jsonb)='null'::jsonb AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=review_analysis_jobs.user_id AND m.payload::jsonb->'analysisIds' ? review_analysis_jobs.id) AND (NOT interested OR status='complete') ORDER BY (status<>'complete'),available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)")
-                    .bind(&job.user).execute(&mut *tx).await?.rows_affected();
-                    anyhow::ensure!(evicted == 1, "Analysis queue limit reached");
-                }
+                anyhow::ensure!(count < if job.interested {10500} else {10000},"Analysis queue limit reached");
+                // Completed, unreferenced cache entries are expendable. Managed
+                // source manifests remain intact; active work has its own cap.
+                sqlx::query("DELETE FROM review_analysis_jobs WHERE (user_id,id) IN (SELECT user_id,id FROM review_analysis_jobs WHERE user_id=$1 AND status IN ('ready','complete') AND COALESCE(payload::jsonb->'providerRun','null'::jsonb)='null'::jsonb AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=review_analysis_jobs.user_id AND m.payload::jsonb->'analysisIds' ? review_analysis_jobs.id) AND (SELECT count(*) FROM review_analysis_jobs WHERE user_id=$1)>=10000 ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)").bind(&job.user).execute(&mut *tx).await?;
             }
             sqlx::query("INSERT INTO review_analysis_jobs(user_id,id,payload,interested,status) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,id) DO UPDATE SET interested=review_analysis_jobs.interested OR EXCLUDED.interested,status=CASE WHEN review_analysis_jobs.status='paused' OR (EXCLUDED.interested AND (review_analysis_jobs.status='staged' OR (review_analysis_jobs.status='retry' AND review_analysis_jobs.payload::jsonb->>'error'='analysis_daily_budget'))) THEN 'queued' ELSE review_analysis_jobs.status END,attempts=CASE WHEN review_analysis_jobs.status='paused' OR (EXCLUDED.interested AND (review_analysis_jobs.status='staged' OR (review_analysis_jobs.status='retry' AND review_analysis_jobs.payload::jsonb->>'error'='analysis_daily_budget'))) THEN 0 ELSE review_analysis_jobs.attempts END,available_at=CASE WHEN review_analysis_jobs.status='paused' OR (EXCLUDED.interested AND (review_analysis_jobs.status='staged' OR (review_analysis_jobs.status='retry' AND review_analysis_jobs.payload::jsonb->>'error'='analysis_daily_budget'))) THEN 0 ELSE review_analysis_jobs.available_at END")
             .bind(&job.user).bind(&job.id).bind(serde_json::to_string(&job)?).bind(job.interested).bind(&job.status).execute(&mut *tx).await?;
@@ -3525,8 +3606,12 @@ mod pg {
                 return Ok(None);
             }
             sqlx::query("UPDATE review_analysis_jobs SET status='failed' WHERE status='running' AND attempts>=5 AND available_at<=$1").bind(now).execute(&mut *tx).await?;
-            let row=sqlx::query("WITH candidate AS (SELECT user_id,id FROM review_analysis_jobs WHERE available_at<=$1 AND (NOT $4 OR interested) AND attempts<5 AND (status IN ('queued','retry','running') OR (status='ready' AND interested)) ORDER BY interested DESC,available_at,user_id,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE review_analysis_jobs j SET status='running',attempts=j.attempts+1,lease=$2,available_at=$3 FROM candidate c WHERE j.user_id=c.user_id AND j.id=c.id RETURNING j.*")
-            .bind(now).bind(uuid::Uuid::new_v4().to_string()).bind(now+lease_ms).bind(interested_only).fetch_optional(&mut *tx).await?;
+            let account_limit=crate::review_pipeline::daily_limit("SAVI_REVIEW_ACCOUNT_DAILY_ANALYSES",200);
+            let global_limit=crate::review_pipeline::daily_limit("SAVI_REVIEW_GLOBAL_DAILY_ANALYSES",1000);
+            // Do not claim and rewrite thousands of jobs once the daily budget
+            // is spent. Cached analyses/provider receipts can still complete.
+            let row=sqlx::query("WITH budget AS MATERIALIZED (SELECT user_id,count(*) AS n FROM review_analysis_starts WHERE day=$5 GROUP BY user_id), candidate AS (SELECT j.user_id,j.id FROM review_analysis_jobs j WHERE available_at<=$1 AND (NOT $4 OR interested) AND attempts<5 AND (status IN ('queued','retry','running') OR (status='ready' AND interested)) AND (has_analysis OR has_provider_run OR (COALESCE((SELECT n FROM budget b WHERE b.user_id=j.user_id),0)<CASE WHEN interested THEN $6 ELSE LEAST($6,GREATEST(1,$6*3/4)) END AND COALESCE((SELECT sum(n) FROM budget),0)<CASE WHEN interested THEN $7 ELSE LEAST($7,GREATEST(1,$7*3/4)) END)) ORDER BY interested DESC,available_at,j.user_id,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1) UPDATE review_analysis_jobs j SET status='running',attempts=j.attempts+1,lease=$2,available_at=$3 FROM candidate c WHERE j.user_id=c.user_id AND j.id=c.id RETURNING j.*")
+            .bind(now).bind(uuid::Uuid::new_v4().to_string()).bind(now+lease_ms).bind(interested_only).bind(now.div_euclid(86400000)).bind(account_limit).bind(global_limit).fetch_optional(&mut *tx).await?;
             tx.commit().await?;
             row.as_ref().map(review_job_row).transpose()
         }
@@ -3577,11 +3662,31 @@ mod pg {
             Ok(sqlx::query("UPDATE review_analysis_jobs SET payload=jsonb_set($1::jsonb,'{providerRun}',COALESCE(payload::jsonb->'providerRun','null'::jsonb))::text,status=$2,available_at=CASE WHEN $8 AND interested AND NOT $9 THEN $10 ELSE $3 END,attempts=$7 WHERE user_id=$4 AND id=$5 AND lease=$6 AND status='running'")
             .bind(serde_json::to_string(&payload)?).bind(status).bind(available).bind(&job.user).bind(&job.id).bind(&job.lease).bind(payload.attempts).bind(daily_wait).bind(job.interested).bind(now).execute(&self.pool).await?.rows_affected()==1)
         }
+        async fn review_all_knowledge(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+            let forms:&[String]=&[];
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
+            let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND (cardinality($2::text[])=0 OR forms && $2)",
+        )
+        .bind(user)
+        .bind(forms)
+        .fetch_all(&mut *tx)
+        .await?;
+            let mut records: Vec<crate::review_pipeline::Knowledge> = rows.iter().map(|r| serde_json::from_str(r)).collect::<Result<_, _>>()?;
+            records.extend(word_knowledge(&mut tx, user, forms).await?);
+            tx.commit().await?;
+            Ok(records)
+        }
         async fn review_knowledge(
             &self,
             user: &str,
             forms: &[String],
         ) -> anyhow::Result<Vec<crate::review_pipeline::Knowledge>> {
+            if forms.is_empty(){return Ok(vec![])}
             let mut tx = self.pool.begin().await?;
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut *tx).await?;
             let rows: Vec<String> = sqlx::query_scalar(
@@ -3611,12 +3716,11 @@ mod pg {
                 return Ok(false);
             }
             sqlx::query("INSERT INTO settings(user_id,key,value,value_type,version,updated_at_ms) VALUES($1,'saviVocabularyBootstrapped','true','bool',1,$2) ON CONFLICT(user_id,key) DO UPDATE SET value='true',value_type='bool',version=settings.version+1,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(savi_core::event::now_ms()).execute(&mut *tx).await?;
-            for k in records {
-                sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(user).bind(&k.id).bind(&k.forms).bind(serde_json::to_string(&k)?).execute(&mut *tx).await?;
-            }
+            // One bounded import request, one database round trip for all records.
+            sqlx::query("INSERT INTO review_vocabulary(user_id,id,forms,payload) SELECT $1,record->>'id',ARRAY(SELECT jsonb_array_elements_text(record->'forms')),record::text FROM jsonb_array_elements($2::jsonb) AS record ON CONFLICT DO NOTHING").bind(user).bind(serde_json::to_string(&records)?).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO review_knowledge_revision(user_id,revision) VALUES($1,1) ON CONFLICT(user_id) DO UPDATE SET revision=review_knowledge_revision.revision+1").bind(user).execute(&mut *tx).await?;
             // Fence in-flight workers as well as previously prepared interpretations.
-            sqlx::query("UPDATE review_analysis_jobs SET payload=(payload::jsonb - 'analysis')::text,status='queued',lease='',attempts=0,available_at=0 WHERE user_id=$1 AND status NOT IN ('staged','superseded')").bind(user).execute(&mut *tx).await?;
+            sqlx::query("UPDATE review_analysis_jobs SET payload=(payload::jsonb - 'analysis' - 'providerRun')::text,status='queued',lease='',attempts=0,available_at=0 WHERE user_id=$1 AND status NOT IN ('staged','superseded')").bind(user).execute(&mut *tx).await?;
             tx.commit().await?;
             Ok(true)
         }
@@ -3658,7 +3762,7 @@ mod pg {
                 .flat_map(|t| t.point.forms.clone())
                 .collect();
             let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND (cardinality($2::text[])=0 OR forms && $2)",
+            "SELECT payload FROM review_vocabulary WHERE user_id=$1 AND forms && $2",
         )
         .bind(user)
         .bind(&forms)
@@ -3668,7 +3772,7 @@ mod pg {
                 .iter()
                 .map(|r| serde_json::from_str(r))
                 .collect::<Result<_, _>>()?;
-            known.extend(word_knowledge(&mut tx, user, &forms).await?);
+            if !forms.is_empty(){known.extend(word_knowledge(&mut tx, user, &forms).await?);}
             let setting_rows=sqlx::query("SELECT key,value::text FROM settings WHERE user_id=$1 AND key IN ('saviAutoAdmit','saviDailyAdmissions')").bind(user).fetch_all(&mut *tx).await?;
             let auto = setting_rows.iter().any(|r| {
                 r.get::<&str, _>("key") == "saviAutoAdmit" && r.get::<&str, _>("value") == "true"
@@ -3679,19 +3783,23 @@ mod pg {
                 .and_then(|r| r.get::<&str, _>("value").parse::<usize>().ok())
                 .unwrap_or(3)
                 .min(20);
+            let point_ids:Vec<_>=a.targets.iter().map(|t|t.point.id.clone()).collect();
+            let focuses:Vec<_>=a.targets.iter().map(|t|t.point.term.clone()).collect();
+            let day=now.div_euclid(86400000)*86400000;
             let raw: Vec<String> =
-                sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1")
-                    .bind(user)
+                sqlx::query_scalar("SELECT payload FROM watch_review WHERE user_id=$1 AND (payload::jsonb->'learningPoint'->>'id'=ANY($2) OR payload::jsonb->>'focus'=ANY($3) OR id IN (SELECT item_id FROM watch_review_actions WHERE user_id=$1 AND payload::jsonb->>'action'='admit' AND (payload::jsonb->>'atMs')::bigint >=$4 AND (payload::jsonb->>'atMs')::bigint <$4+86400000))")
+                    .bind(user).bind(&point_ids).bind(&focuses).bind(day)
                     .fetch_all(&mut *tx)
                     .await?;
             let mut all: Vec<crate::watch_review::WatchItem> = raw
                 .iter()
                 .map(|v| serde_json::from_str(v))
                 .collect::<Result<_, _>>()?;
+            let item_ids:Vec<_>=all.iter().map(|i|i.id.clone()).collect();
             let raw: Vec<String> = sqlx::query_scalar(
-                "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+                "SELECT payload FROM watch_review_actions WHERE user_id=$1 AND item_id=ANY($2) ORDER BY seq",
             )
-            .bind(user)
+            .bind(user).bind(&item_ids)
             .fetch_all(&mut *tx)
             .await?;
             let mut actions: Vec<crate::watch_review::WatchAction> = raw
@@ -3699,7 +3807,7 @@ mod pg {
                 .map(|v| serde_json::from_str(v))
                 .collect::<Result<_, _>>()?;
             crate::watch_review::fold_actions(&mut all, &actions);
-            let retired = retired_ids(&mut tx, user).await?;
+
             let mut ids = vec![];
             let mut waiting = false;
             for t in &a.targets {
@@ -3721,7 +3829,7 @@ mod pg {
                     .min_by_key(|item| item.created_at_ms)
                     .cloned()
                     .unwrap_or_else(|| crate::review_pipeline::item_for(&j, t, now));
-                if retired.contains(&crate::review_pipeline::content::item_source_key(&item)) {
+                if source_retired(&mut tx,user,&item).await? {
                     crate::review_pipeline::content::refresh_source(&mut item, &j);
                     sqlx::query("UPDATE watch_review SET payload=(payload::jsonb || $3::jsonb)::text WHERE user_id=$1 AND id=$2").bind(user).bind(&item.id).bind(serde_json::to_string(&crate::review_pipeline::content::source_patch(&j))?).execute(&mut *tx).await?;
                 }
@@ -3751,12 +3859,7 @@ mod pg {
             }
             sqlx::query("UPDATE review_analysis_jobs SET status=$3,available_at=$4,attempts=0 WHERE user_id=$1 AND id=$2").bind(user).bind(id).bind(if waiting{"ready"}else{"complete"}).bind(if waiting{(now.div_euclid(86400000)+1)*86400000}else{now}).execute(&mut *tx).await?;
             tx.commit().await?;
-            Ok(self
-                .watch_review_list(user)
-                .await?
-                .into_iter()
-                .filter(|i| ids.contains(&i.id))
-                .collect())
+            Ok(all.into_iter().filter(|i|ids.contains(&i.id)).collect())
         }
         async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
             let started = std::time::Instant::now();
@@ -3812,7 +3915,7 @@ mod pg {
                 .collect::<Vec<_>>();
             let known = self.review_knowledge(user, &forms).await?;
             let retired = retired_ids(&mut *self.pool.acquire().await?, user).await?;
-            items.retain(|item| !retired.contains(&crate::review_pipeline::content::item_source_key(item)));
+            items.retain(|item| !retired.contains(&item.id));
             crate::review_pipeline::filter_known(&mut items, &known);
             Ok(items)
         }
@@ -3840,10 +3943,14 @@ mod pg {
                 .bind(user)
                 .execute(&mut *tx)
                 .await?;
+            // Grading needs one item. Admission additionally needs matching focus
+            // and today's admission receipts, not the account's entire history.
+            let admission=matches!(action.action.as_str(),"admit"|"episode_good"|"episode_again");
+            let day=action.at_ms.div_euclid(86_400_000)*86_400_000;
             let rows = sqlx::query(
-                "SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1",
+                "SELECT payload,due_at_ms,dismissed FROM watch_review w WHERE user_id=$1 AND (id=$2 OR ($3 AND (lower(regexp_replace(payload::jsonb->>'focus','[[:space:]]','','g'))=(SELECT lower(regexp_replace(payload::jsonb->>'focus','[[:space:]]','','g')) FROM watch_review WHERE user_id=$1 AND id=$2) OR id IN (SELECT item_id FROM watch_review_actions WHERE user_id=$1 AND (payload::jsonb->>'atMs')::bigint >= $4 AND (payload::jsonb->>'atMs')::bigint < $4+86400000 AND payload::jsonb->>'action' IN ('admit','episode_good','episode_again')))))",
             )
-            .bind(user)
+            .bind(user).bind(&action.item_id).bind(admission).bind(day)
             .fetch_all(&mut *tx)
             .await?;
             let mut items: Vec<crate::watch_review::WatchItem> = rows
@@ -3858,9 +3965,9 @@ mod pg {
                 })
                 .collect::<anyhow::Result<_>>()?;
             let raw: Vec<String> = sqlx::query_scalar(
-                "SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq",
+                "SELECT payload FROM watch_review_actions WHERE user_id=$1 AND (item_id=ANY($2) OR id=$3) ORDER BY seq",
             )
-            .bind(user)
+            .bind(user).bind(items.iter().map(|i|i.id.clone()).collect::<Vec<_>>()).bind(action.id.to_string())
             .fetch_all(&mut *tx)
             .await?;
             let actions = raw
@@ -3884,8 +3991,7 @@ mod pg {
             {
                 return Ok(Some(items[index].clone()));
             }
-            let retired = retired_ids(&mut tx, user).await?;
-            anyhow::ensure!(!retired.contains(&crate::review_pipeline::content::item_source_key(&items[index])) || matches!(action.action.as_str(), "dismiss"|"already_known"|"undo_known"), "The source transcript changed; sync reviews before continuing");
+            anyhow::ensure!(!source_retired(&mut tx,user,&items[index]).await? || matches!(action.action.as_str(), "dismiss"|"already_known"|"undo_known"), "The source transcript changed; sync reviews before continuing");
             crate::watch_review::check_admission(&items, &actions, &action, daily_limit)
                 .map_err(anyhow::Error::msg)?;
             crate::watch_review::apply_action(&mut items[index], &action)

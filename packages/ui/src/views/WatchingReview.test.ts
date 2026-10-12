@@ -220,7 +220,7 @@ it('lets the learner deliberately learn an optional candidate', async () => {
 it('offers an undo after a known confirmation', async () => {
  setup(); await enter();
  fireEvent.click(screen.getByRole('button',{name:'I already know this'}));
- fireEvent.click(await screen.findByRole('button',{name:'Undo known'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Return to learning'}));
  await waitFor(()=>expect(mocks.request.mock.calls.some(c=>c[1]==='PUT' && c[2].rating==='undo_known')).toBe(true));
 });
 

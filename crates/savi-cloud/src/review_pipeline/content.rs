@@ -107,6 +107,7 @@ pub async fn commit(
         || body.expected_revision < 0
         || body.analysis_ids.len() > 10000
         || (body.deleted && !body.analysis_ids.is_empty())
+        || (!body.deleted && body.analysis_ids.is_empty())
         || body
             .analysis_ids
             .iter()

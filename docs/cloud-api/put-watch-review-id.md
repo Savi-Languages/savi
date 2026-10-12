@@ -21,3 +21,12 @@ from its retained admission history. It returns the word to practice considerati
 it does not erase any action or rating. Known/Learn/Undo update vocabulary,
 shared-word events and the knowledge revision in the same transaction. Action
 IDs/timestamps are reused, so a late retry cannot become a new knowledge decision.
+
+
+The historical `undo_known` action is labelled **Return to learning** in the UI.
+It restores the saved review's prior scheduled/candidate state and preserves
+its grade history, while recording explicit learning intent in Words. It is
+not a neutral reversal of every older knowledge observation. Corrections
+require an acknowledged server response; an offline error does not claim success
+or queue an unseen Review correction. Generic Words actions retain their existing
+durable offline queue.

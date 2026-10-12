@@ -31,6 +31,11 @@ impl ReadingKnowledge {
         Ok(Self::from_evidence(lang, projection, &evidence))
     }
     pub async fn evidence(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
+        // The indexed import marker is authoritative across instances. Never
+        // reuse a pre-cutover Anki cache, even while its TTL is still fresh.
+        if lang == "ja" && s.store.review_imported(user).await? {
+            return Ok(Arc::new(crate::reading_evidence_cache::Evidence::new(None, "open_world")));
+        }
         let evidence = s.reading_evidence_cache.load(user, lang, || async {
         let raw = s.store.watch_context_get(user, &format!("anki:{lang}")).await?;
         let mut malformed=false;

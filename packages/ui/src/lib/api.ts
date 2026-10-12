@@ -291,12 +291,13 @@ export class ApiClient {
   /** One request path for GET/POST/DELETE, with granular errors: a network
    *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
    *  status + host. Both include the URL so the caller knows WHICH backend. */
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
+        signal,
         headers: this.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -333,8 +334,8 @@ export class ApiClient {
     return result;
   }
 
-  async getJson<T>(path: string): Promise<T> {
-    return this.request<T>("GET", path);
+  async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, signal);
   }
 
   async postJson<T>(path: string, body: unknown): Promise<T> {

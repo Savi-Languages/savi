@@ -26,7 +26,10 @@ export async function immersionLibrary(): Promise<{
         return [];
       })
     : [];
-  return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+  const episodes=mergeLibrary(local,remote).sort((a,b)=>compareEpisodesLatestFirst(b,a));
+  // Reuse this metadata arrival; preparation does not hold up the library.
+  void import('./reviewPreparation').then(m=>m.prepareLibraryVocabulary(episodes)).catch(()=>{});
+  return {episodes,warnings};
 }
 /** Keep actual dialogue on either side, never cross a large source-time gap. */
 export function coherentScene(

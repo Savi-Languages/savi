@@ -258,22 +258,20 @@ async fn episode_reading_provenance_preview_and_old_client_progress() {
 }
 
 #[tokio::test]
-async fn savi_import_and_corrections_replace_reading_anki_evidence() {
-    use savi_cloud::{store::Store,review_pipeline::Knowledge};
-    let store = Arc::new(InMemoryStore::default());
-    let app = app_with_store(store.clone());
-    let user = "savi-reading";
-    store.review_import(user,vec![Knowledge { id:"known-cat".into(),forms:vec!["猫".into()],meaning:"cat".into(),source:"confirmed".into(),points:vec![] }]).await.unwrap();
-    // Even a stale/malformed Anki snapshot is irrelevant after the one-time import.
-    store.watch_context_put(user,"anki:ja","old unusable snapshot").await.unwrap();
-    let mut b=book(); b["sentences"][0]["text"]=json!("猫が歩く。");
-    assert_eq!(call(&app,user,"POST","/v2/reading",b).await.0,StatusCode::CREATED);
-    let path=format!("/v2/reading/{ID}/evidence");
-    let (_,evidence)=call(&app,user,"GET",&path,Value::Null).await;
-    let status=|e: &Value| e["sentences"][0]["tokens"].as_array().unwrap().iter().find(|t|t["lemma"]=="猫").unwrap()["status"].clone();
-    assert_eq!(status(&evidence),"known");
-    let action=savi_core::encounter::LearningAction::flagged("ja","猫",None);
-    store.ingest(user,savi_core::sync::EventBatch {actions:vec![action],..Default::default()}).await.unwrap();
-    let (_,after)=call(&app,user,"GET",&path,Value::Null).await;
-    assert_eq!(status(&after),"studied","explicit learning replaces the imported Known label");
+async fn savi_cutover_fences_warm_anki_and_coverage_caches_across_instances() {
+    use savi_cloud::{store::Store, review_pipeline::Knowledge};
+    let store=Arc::new(InMemoryStore::default());
+    let app=app_with_store(store.clone());
+    let sibling=app_with_store(store.clone());
+    let snapshot=json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"猫","method":"fixture","intervalDays":30,"suspended":false,"reviewed":true}]});
+    store.watch_context_put("a","anki:ja",&snapshot.to_string()).await.unwrap();
+    let terms=json!({"lang":"ja","terms":[{"lemma":"猫","surface":"猫","reportable":true},{"lemma":"食べる","surface":"食べない","reportable":true}]});
+    let (_,before)=call(&app,"a","POST","/v2/study/coverage",terms).await;
+    assert_eq!(before["labels"][0]["status"],"known");
+    assert_eq!(call(&sibling,"a","PUT","/v2/watch-review/baseline",json!({"records":[Knowledge{id:"eat".into(),forms:vec!["食べる".into()],meaning:"eat".into(),source:"confirmed".into(),points:vec![]}]})).await.0,StatusCode::OK);
+    let (_,after)=call(&app,"a","POST","/v2/study/coverage",json!({"lang":"ja","termsKey":before["termsKey"],"previous":before["revision"]})).await;
+    assert_eq!(after["labels"][0]["status"],"no_evidence","missing baseline entry must not retain an old Anki label: {after}");
+    assert_eq!(after["labels"][1]["status"],"known","new baseline must invalidate unchanged event coverage: {after}");
+    let (_,same)=call(&app,"a","POST","/v2/study/coverage",json!({"lang":"ja","termsKey":before["termsKey"],"previous":after["revision"]})).await;
+    assert!(same.get("labels").is_none(),"unchanged coverage must return a compact receipt");
 }

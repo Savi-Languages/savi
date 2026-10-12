@@ -6,7 +6,7 @@ use crate::{
     AppState,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -85,20 +85,31 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) context: Vec<String>,
 }
+#[derive(Deserialize, Default)]
+pub struct ListQuery { pub previous: Option<String> }
 pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
+    Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let enabled = s
-        .store
-        .settings(&user)
-        .await?
-        .get("saviSavePausedHovers")
-        .is_some_and(|r| r.value == true);
-    let analysis = s.store.review_recent(&user).await?;
-    Ok(Json(
-        serde_json::json!({"workerHealth":crate::review_pipeline::worker_status(s.store.review_worker_seen().await?, savi_core::event::now_ms()),"knowledgeRevision":s.store.review_revision(&user).await?,"contentProgress":s.store.review_progress(&user).await?,"backgroundAnalysis":analysis.iter().map(|j|serde_json::json!({"id":j.id,"episodeId":j.line.episode_id,"status":j.status,"reasonCode":j.error,"interested":j.interested})).collect::<Vec<_>>(),"items":s.store.watch_review_list(&user).await?,"savePausedHovers":enabled,"aiDecisions":s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>()}),
-    ))
+    let settings=s.store.settings(&user).await?;
+    let enabled=settings.get("saviSavePausedHovers").is_some_and(|r|r.value==true);
+    let knowledge=s.store.review_revision(&user).await?;
+    // Read BEFORE loading items. A concurrent mutation makes the next poll miss
+    // this revision instead of blessing stale data with a newer cursor.
+    let revision=format!("{}:{}",s.store.review_view_revision(&user).await?,knowledge);
+    let mut response=serde_json::json!({
+        "revision":revision,"workerHealth":crate::review_pipeline::worker_status(s.store.review_worker_seen().await?,savi_core::event::now_ms()),
+        "knowledgeRevision":knowledge,"contentProgress":s.store.review_progress(&user).await?,
+        "backgroundAnalysis":s.store.review_recent(&user).await?,"savePausedHovers":enabled
+    });
+    if query.previous.as_deref()!=Some(revision.as_str()) {
+        response["items"]=serde_json::json!(s.store.watch_review_list(&user).await?);
+        response["aiDecisions"]=if settings.get("saviVocabularyBootstrapped").is_some_and(|r|r.value==true) {serde_json::json!([])} else {
+            serde_json::json!(s.store.watch_context_recent(&user).await?.iter().filter_map(|v|serde_json::from_str::<serde_json::Value>(v).ok()).collect::<Vec<_>>())
+        };
+    }
+    Ok(Json(response))
 }
 pub async fn save(
     State(s): State<Arc<AppState>>,
@@ -152,14 +163,18 @@ async fn save_inner(
         ));
     }
     if b.text_timing == "untimed" && b.screenshot_data_url.is_some() { return Err(ApiError::bad_request("Untimed text cannot attach a timed scene screenshot")); }
-    if b.kind == "hover" {
+    if b.kind == "hover" && b.lang=="ja" {
+        if let Some(image)=&b.screenshot_data_url {
+            if !valid_screenshot(image){return Err(ApiError::bad_request("Invalid or oversized screenshot"));}
+            s.store.watch_context_put(&user,&screenshot_key(&b.lang,&b.episode_id,b.line_start_ms),image).await?;
+        }
         if crate::review_pipeline::enabled(&s, &user).await? {
             return crate::review_pipeline::interest(s, user, b).await;
         }
         if s.store.review_imported(&user).await? {
             // Pausing the new mode must not silently restore the old Anki selector.
             // The existing client outbox retains this hover until processing resumes.
-            return Err(ApiError::bad_request(
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
                 "Savi vocabulary review is paused; enable background review to process hovers",
             ));
         }
