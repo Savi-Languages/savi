@@ -171,7 +171,12 @@ export function acceptsModel(id: string): boolean {
  *
  *  The dropdown is built from THIS, not from the full list: offering a model
  *  behind a provider with no key is offering something that cannot be spent,
- *  and the resulting 502 would name a provider the learner never chose. */
+ *  and the resulting 502 would name a provider the learner never chose.
+ *
+ *  "Cannot be spent" is the SERVER's rule, not this filter's: savi-cloud
+ *  applies a chosen model to the user's own keys only (`ChatProvider::own`),
+ *  so a stored choice whose key is later deleted is ignored rather than
+ *  billed to savi's. This list only keeps the UI from offering it. */
 export function reachableProviders(
   keys: readonly UserApiKey[],
 ): AiProviderSpec[] {

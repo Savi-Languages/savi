@@ -240,8 +240,10 @@ impl Completion {
     }
 }
 
-/// The chain with the request's per-provider model choices applied. A
-/// provider the request does not name keeps the model it had.
+/// The chain with the request's per-provider model choices applied — to the
+/// user's OWN providers only. A provider the request does not name keeps the
+/// model it had, and so does every one of savi's: the request is the client's
+/// word, and savi's key runs the model savi configured, whatever it says.
 fn with_models(
     chain: Vec<ChatProvider>,
     model: &HashMap<String, String>,
@@ -252,6 +254,9 @@ fn with_models(
     chain
         .into_iter()
         .map(|mut p| {
+            if !p.own {
+                return p;
+            }
             if let Some(m) = model
                 .get(&p.name)
                 .map(|m| m.trim())
@@ -340,6 +345,14 @@ pub struct ChatProvider {
     /// parameter on some APIs and an unknown field on others — and an unknown
     /// field is a 400 on the strict ones. Only set where it has been measured.
     pub low_reasoning: bool,
+    /// Built from the user's OWN stored key, not savi's env.
+    ///
+    /// The one thing a model override is allowed to look at. A user's choice
+    /// of model is a choice about what THEIR key pays for; applied to savi's
+    /// key it let any logged-in user pick the model savi's account is billed
+    /// for, by setting a learning or scene model and then deleting (or
+    /// running dry) the key it was meant for.
+    pub own: bool,
 }
 
 impl ChatProvider {
@@ -358,6 +371,19 @@ impl ChatProvider {
             model: model.into(),
             timeout: Duration::from_secs(1),
             low_reasoning: false,
+            own: false,
+        }
+    }
+
+    /// The same, as if built from the user's own key. Tests only.
+    pub fn own(
+        name: impl Into<String>,
+        anthropic: bool,
+        model: impl Into<String>,
+    ) -> Self {
+        Self {
+            own: true,
+            ..Self::new(name, anthropic, model)
         }
     }
 }
@@ -695,7 +721,9 @@ pub struct UserAi {
     /// (`ai.learningModel.<provider>`). Separate from `ai.model.<provider>`,
     /// which governs the fast/quality paths: a learner may well want Haiku for
     /// every scene beat and Opus for the cards the scene produces. Applied to
-    /// whichever key serves — theirs or savi's — since it is their account.
+    /// THEIR keys only: on savi's key the strong chain runs savi's model, or a
+    /// learner could choose what savi's account pays for (see
+    /// [`ChatProvider::own`]).
     pub learning_models: HashMap<String, String>,
 }
 
@@ -855,6 +883,7 @@ fn user_chat_provider(
         // Same measurement as the env chain: Groq's models reason, and an
         // unbounded thinking budget is what starves the answer.
         low_reasoning: name == "groq",
+        own: true,
     })
 }
 
@@ -981,6 +1010,7 @@ fn chat_providers_from_env() -> Vec<ChatProvider> {
                 model,
                 timeout: OPENROUTER_TIMEOUT,
                 low_reasoning: false,
+                own: false,
             });
         }
     }
@@ -1006,6 +1036,7 @@ fn chat_providers_from_env() -> Vec<ChatProvider> {
                 // ate the whole budget before any answer appeared. At `low`
                 // it is ~110 characters and ~50 completion tokens, every time.
                 low_reasoning: name == "groq",
+                own: false,
             });
         }
     };
@@ -2306,10 +2337,11 @@ mod tests {
     #[test]
     fn a_request_can_name_the_model_per_provider() {
         // Scene practice runs on its own model without touching the everyday
-        // default: the request says which model each provider should use.
+        // default: the request says which model each of the USER'S providers
+        // should use.
         let chain = vec![
-            ChatProvider::new("groq", false, "fast"),
-            ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001"),
+            ChatProvider::own("groq", false, "fast"),
+            ChatProvider::own("anthropic", true, "claude-haiku-4-5-20251001"),
         ];
         let chosen = HashMap::from([(
             "anthropic".to_string(),
@@ -2325,6 +2357,23 @@ mod tests {
             with_models(chain, &blank)[1].model,
             "claude-haiku-4-5-20251001"
         );
+    }
+
+    #[test]
+    fn a_request_cannot_choose_the_model_on_savis_key() {
+        // The request is the client's word. On savi's key it is ignored, so
+        // no logged-in user can pick what savi's account is billed for.
+        let chain = vec![
+            ChatProvider::own("anthropic", true, "claude-haiku-4-5-20251001"),
+            ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001"),
+        ];
+        let chosen = HashMap::from([(
+            "anthropic".to_string(),
+            "claude-opus-5".to_string(),
+        )]);
+        let out = with_models(chain, &chosen);
+        assert_eq!(out[0].model, "claude-opus-5", "the user's own key");
+        assert_eq!(out[1].model, "claude-haiku-4-5-20251001", "savi's key");
     }
 
     fn failed(attempts: &[(&str, &str, &str)]) -> ChainFailure {
@@ -2642,9 +2691,31 @@ mod tests {
     }
 
     #[test]
-    fn the_users_learning_model_overrides_the_chains() {
+    fn the_users_learning_model_applies_to_their_own_key() {
         // `ai.learningModel.anthropic` is the learner saying what the cards
-        // are worth to them. It wins on whichever key serves.
+        // are worth to them — on the key they pay for.
+        let fake = Arc::new(
+            FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")),
+        );
+        let ai = AiState::from_parts(vec![], vec![], fake.clone());
+        let user = UserAi {
+            chat: vec![ChatProvider::own("anthropic", true, "small")],
+            learning_models: HashMap::from([(
+                "anthropic".to_string(),
+                "claude-sonnet-5".to_string(),
+            )]),
+            ..UserAi::default()
+        };
+        let reply =
+            strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card")
+                .unwrap();
+        assert_eq!(reply.model, "claude-sonnet-5");
+    }
+
+    #[test]
+    fn savis_key_ignores_the_users_learning_model() {
+        // The review's blocker: pick an expensive learning model, delete the
+        // key it was for, and savi's key used to keep paying for it.
         let fake = Arc::new(
             FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")),
         );
@@ -2663,7 +2734,7 @@ mod tests {
         let reply =
             strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card")
                 .unwrap();
-        assert_eq!(reply.model, "claude-sonnet-5");
+        assert_eq!(reply.model, STRONG_ANTHROPIC_MODEL);
     }
 
     #[test]
@@ -3062,9 +3133,10 @@ fn strong_learning_chat(
     max_tokens: u32,
     prefix: &str,
 ) -> Option<ChatResponse> {
-    let strong = |name: &str| -> String {
-        // The user's own learning-model choice first, then the chain's.
-        if let Some(m) = user.learning_models.get(name) {
+    let strong = |name: &str, own: bool| -> String {
+        // The user's own learning-model choice, on the user's own key only.
+        // On savi's key it is savi's model, whatever the learner picked.
+        if let Some(m) = user.learning_models.get(name).filter(|_| own) {
             return m.clone();
         }
         match name {
@@ -3079,7 +3151,7 @@ fn strong_learning_chat(
             .into_iter()
             .filter_map(|name| {
                 let mut p = pool.iter().find(|p| p.name == name)?.clone();
-                p.model = strong(name);
+                p.model = strong(name, p.own);
                 p.name = format!("{prefix}-{name}");
                 p.timeout = Duration::from_secs(40);
                 Some(p)
