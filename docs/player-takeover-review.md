@@ -17,7 +17,11 @@ This is a reservation, not permission to land or release. Before merging this
 stack after the newer native/Reading stack, reconcile their overlapping player
 changes against the then-current main and rerun integration checks. Coordinate
 the ASB global version at that point; no extension behavior is added by #49.
-The user controls merge order. Nothing here changes production.
+Merge and release 0.81.0 before this 0.82.0 reservation. Do not release a lower
+version afterward. If the user chooses a different order, reassign the affected
+reservations with `pnpm version:set` before merging and check all open release
+PRs for collisions again. The user controls merge order. Nothing here changes
+production.
 
 ## Why build 82000 rather than 8200
 
