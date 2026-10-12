@@ -19,7 +19,7 @@ Verified October 11, 2026. Feature base: #72 (`8f55317a`). The user controls mer
 
 42 pipeline tests and 26 Review API tests pass against isolated local PostgreSQL at 127.0.0.1:55441. Contract tests create fresh UTF-8 databases and migrate them. A configured database failure now fails loudly; an older persistence test that previously skipped under another environment variable has been connected to the same fixture setup.
 
-The shared UI suite passed 1,090 tests across 134 files before the final deletion regression additions; all 11 preparation/deletion client tests then passed. Cloud library: 191 passed. Native preparation: five passed. Reading/mobile API suites: six and 15 passed. Shared/desktop/web TypeScript checks passed. The final local 468-case browser matrix passed 438 tests with 30 intentional skips after correcting stale word-label selectors. The hosted suite is divided into six 78-case shards with one browser worker each, retaining every case, reducing media/timer contention and allowing failure diagnostics to flush before the job deadline. The current hosted receipt is recorded in PR #79. Tests retain behavior assertions while updating labels, account-scoped positions and the strict heard-event receipt fixture.
+The shared UI suite passed 1,090 tests across 134 files before the final deletion regression additions; all 11 preparation/deletion client tests then passed. Cloud library: 191 passed. Native preparation: five passed. Reading/mobile API suites: six and 15 passed. Shared/desktop/web TypeScript checks passed. The final local 468-case browser matrix passed 438 tests with 30 intentional skips after correcting stale word-label selectors. The hosted suite is divided into six viewport-sized shards with one browser worker each, retaining every case, reducing media/timer contention and allowing failure diagnostics to flush before the job deadline. The current hosted receipt is recorded in PR #79. Tests retain behavior assertions while updating labels, account-scoped positions and the strict heard-event receipt fixture.
 
 Egress acceptance: 240 unchanged Review polls returned 48,480 response-body bytes with zero history reads. The knowledge overlay test folded 99 exposure changes without reloading the baseline. Prepared source receipts, metadata revisions, conflict parking, bounded status/profile responses and idle worker polling cover the repeated-read paths. These are controlled regression measurements, not a promise of zero network use or an attribution of historic Supabase/Firebase billing.
 
@@ -41,6 +41,14 @@ Integration source `c05840cb551c645cbdc28ae10ee8435839787fba` contains feature `
 ## Independent review
 
 Claude Code CLI used actual `claude-opus-5-5`. Complete critiques and evaluated dispositions are in [the adversarial report](review-79-adversarial-review.md). The final focused code review found no remaining code-level merge blockers, conditional on green CI and execution of the PostgreSQL contracts. Physical acceptance is now complete. This is independent critique, not human approval.
+
+## Hosted browser follow-up
+
+The original single job exceeded its 15-minute budget. Six shards with one browser worker retain all cases and reduce timing contention; subtitle-stop tolerances were not loosened. A separate, explicitly labeled `browser_probe` dispatch mode runs only Reading playback diagnostics, skips Rust/build checks and cannot cancel the normal full run. It is not merge-readiness evidence by itself.
+
+Linux Playwright WebKit still failed a paused seek exactly to the end of the synthetic 12-second WAV. Run [38200949240](https://github.com/Savi-Languages/savi/actions/runs/38200949240) reproduced the same `MEDIA_ERR_NETWORK` (code2, `Media failed to load: R2:`) in a bare HTML audio element with no Savi player or URL revocation. macOS WebKit reports no error for the control. [Issue #91](https://github.com/Savi-Languages/savi/issues/91) preserves the evidence and removal criteria.
+
+The dedicated EOF test remains an expected failure only for Linux WebKit, with an unexpected pass failing CI so the annotation is revisited. Other engines must pass EOF rewind. Ordinary rewind and half-speed run on every viewport; assertions inspect the actual `seeked` event and require no media error. The delayed-audio test now serves the identical generated WAV directly rather than transferring a 384,044-byte number array through Playwright for every request (7.6 seconds in the failure trace). Its 1.1-second artificial delay and 4.9–6.5-second resume assertion remain intact. These changes are QA-only and do not alter installed application behavior.
 
 ## Release boundary and residual limits
 

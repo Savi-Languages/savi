@@ -498,3 +498,90 @@ Physical acceptance is now complete; see [completion evidence](review-79-complet
 - **Mechanical fixes:** `sleep-timer` account-scoped key, `Play sentence` label, the `p.reading-quote` and `Sentence translation` region locators, and the `review-pipeline.tsx` switch to `apps/web/src/index.css` are all correct. For the CSS switch, verify `index.css` imports the UI stylesheet.
 
 Resolved scope checks: the one-line normalized-episode SQL comparison was already reviewed in the previous F4 recheck; the hover-interest assertions exercise existing source-adoption behavior. Savi root and component versions are 0.81.0 and pnpm version:check passes. ASB #56 changes only its version constant to 0.81.0; both its Node 22 test and build CI pass. Client preparation tests reset mocks in beforeEach; shared known-label behavior has dedicated UI coverage. The final extra roof selector uses the same anchored optional-known pattern as this reviewed diff.
+
+
+## Hosted WebKit test challenge and resolution
+
+# Adversarial review: SaviPR79 test-only changes
+
+I made no tool calls, so everything below comes from the diff and your report. Repo-dependent claims are marked as hypotheses.
+
+## Verdict
+
+The interior-position test is a reasonable addition, and it is stronger than the old test in one respect, covered below. It should not merge in this form. There are three blockers.
+
+---
+
+## Blocker 1: Removing the EOF case drops coverage of a realistic user path, and "engine edge case" is unproven
+
+**Proven (from your report):**
+- On Linux WebKit, after seeking to 12s, the console logs `Failed to load resource: blob…` and Back 10 leaves `currentTime` at 0.
+- The readiness checks (`readyState >= 2`, `currentTime >= 11.9`) passed before the failure, so this is not a loading race.
+- macOS WebKit passes the same case.
+
+**Hypothesis (the new comment states it as fact):** that this is "a separate media-engine edge case." Nothing in the evidence rules out app code.
+
+"Press Back 10 after the clip ends" is one of the most common things a re-listen user does. Two app-side explanations fit the symptom and are cheap to rule out:
+
+1. **`play()` racing against an ended element.**
+   - Per the HTML spec, calling `play()` on an element that *has ended playback* seeks to the start.
+   - If the Back 10 handler calls `play()` before the seek lands, the element restarts at 0. That matches the symptom exactly.
+   - A slow engine would show this and a fast one would hide it. This would be an app bug, and it could hit iOS WKWebView under load.
+2. **Blob URL revocation or recreation.**
+   - Linux WebKit uses a GStreamer backend, which may re-read the blob on a seek after EOF.
+   - macOS uses AVFoundation, which may have the resource buffered.
+   - If the app revokes or recreates the object URL after load, only Linux would notice. The `Failed to load resource blob` line points this way.
+
+**Action:**
+- Keep the 11s test.
+- Also keep a separate "Back 10 from end" test running on every project. Mark it `test.fail(isLinuxWebKit, '<issue link>')` so it stays tracked and alerts when it starts passing. Do not delete it.
+- Before calling it an engine issue, check on Linux WebKit:
+  - the handler's ordering of `play()` versus `currentTime =`
+  - `audio.ended`, `audio.error`, and `networkState` around the click
+  - a monkeypatched `URL.revokeObjectURL` that logs calls
+  - reaching EOF through natural playback instead of the slider
+
+## Blocker 2: The new assertions can't detect the observed failure mode (rewind to 0, then play)
+
+- `expect.poll(...).toBeGreaterThanOrEqual(1)` retries for the default timeout of about 5s.
+- If Back 10 jumps to 0 (the Linux symptom) and playback continues, `currentTime` passes 1 within about 1s.
+- The follow-up `< 3` read then sees roughly 1.x and passes.
+
+So the exact defect you found would go green on any engine where playback proceeds after the bad seek. The old test had the same hole: 0 plus 2s of play also cleared `>= 2`.
+
+**What the change does fix:** a no-op rewind used to pass from 12s (12 ≥ 2). It now fails the `< 3` check.
+
+**Action:** Before the click, install a one-shot `seeked` listener that records `currentTime`. Assert that the recorded value is about 1 (for example `0.9–1.2`). Keep the bounded play-progress check after that.
+
+## Blocker 3: The pre-rewind poll proves almost nothing, and the fix hasn't run on Linux CI
+
+**Proven:**
+- `currentTime` reflects the official playback position, which updates when you set it.
+- In the failing run, `currentTime >= 11.9` passed while the media pipeline was broken.
+
+**Hypothesis:**
+- The new `>= 10.9` poll shows that the seek "took." It does not.
+- If the blob failure is triggered by *any* seek after load, and not just a seek to EOF, the 11s variant could fail, or pass silently thanks to Blocker 2.
+- Your report shows the 11s variant green only on local and macOS runs, not on Linux WebKit.
+
+**Action:**
+- Fail the test on media errors: assert `audio.error === null` after the rewind.
+- Collect `page.on('console')` messages matching `Failed to load resource` and assert there are none.
+- Get one green Linux CI run of the changed spec, ideally with `--repeat-each`, before claiming it is resolved.
+
+---
+
+## Checked and not blocking
+
+- **`readyState >= 2` gate:** it removes incidental coverage of "slider interactable before metadata; early seek dropped." That is a possible product issue in its own right, and the comment admits WebKit exposes the slider early. Consider a dedicated test. It isn't a blocker because readiness was ruled out as this failure's cause.
+- **Node-side WAV for the delayed test:** this is the right fix. The 7.6s array transfer per range request was a test artifact.
+  - Remaining risk: the route now ignores the actual blob the app produced. If the shows surface ever serves different audio, the test silently serves mismatched bytes.
+  - Optionally assert the intercepted blob's `size` equals `bytes.length`.
+  - Also confirm that the range-slicing code below the hunk handles a `Buffer` rather than `number[]`; you can't verify it from the diff.
+- **CI sharding:** the comment "one viewport per runner" is not guaranteed by `--shard=N/6`. Playwright shards test groups, not projects. It only holds because 6 projects × 78 tests divide evenly in project-major order. Reword the comment or pin it with `--project`.
+- **`workers=1`:** the claim that CPU starvation caused the 1.3s subtitle failures is a well-supported hypothesis, since the failures disappeared with no tolerance changes. It is not proven, but it is acceptable for a CI config change.
+- **`reading.tsx`:** the import now sits above the "Synthetic QA surface only" header comment. This is cosmetic; move the import below it.
+
+Disposition: EOF test retained, proposed interior replacement abandoned. Added bare HTML audio control and media lifecycle/revocation attachments to diagnose Linux WebKit directly. No expected-failure skips or looser playback tolerances added.
+
+Subsequent evidence: bare HTML audio reproduced the identical network error in Linux WebKit (run38200949240), with no application playback callback or URL revocation. The EOF case is retained as an expected failure only on that engine, tracked by #91; macOS WebKit and Chromium must pass it. Separate interior rewind now asserts the seeked event position and no media error. Slow-audio bytes are generated by the same shared QA helper and sliced as a Buffer. Full hosted CI remains the final acceptance gate; the diagnostic-only workflow is labeled separately.
