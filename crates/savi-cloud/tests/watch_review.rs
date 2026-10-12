@@ -1485,3 +1485,49 @@ async fn one_time_baseline_accepts_realistic_size_and_stops_recurring_anki() {
     assert_eq!(status,StatusCode::BAD_REQUEST);
     assert!(result["error"].as_str().unwrap().contains("paused"),"never resume the legacy selector after bootstrap");
 }
+
+#[tokio::test]
+async fn conditional_review_read_omits_unchanged_history_and_invalidates_on_action() {
+    let store=Arc::new(InMemoryStore::default());
+    let a=app_with_store(store.clone(),None);
+    let (_,initial)=req(&a,"Bearer dev:a","GET","/v2/watch-review",serde_json::Value::Null).await;
+    let old=initial["revision"].as_str().unwrap();
+    let path=format!("/v2/watch-review?previous={old}");
+    let (_,unchanged)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+    assert!(unchanged.get("items").is_none());
+    assert!(unchanged.get("aiDecisions").is_none());
+    let before=store.review_snapshot_reads();
+    let mut bytes=0;
+    for _ in 0..240 {
+        let (_,body)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+        bytes+=body.to_string().len();
+    }
+    assert_eq!(store.review_snapshot_reads(),before,"an hour of 15-second polling must not fetch history");
+    assert!(bytes<256_000,"unchanged Review responses exceeded 256 KB/hour: {bytes}");
+    println!("240 unchanged Review polls: {bytes} response bytes, zero history reads");
+
+    req(&a,"Bearer dev:a","POST","/v2/watch-review",item()).await;
+    let (_,changed)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+    assert_ne!(changed["revision"],initial["revision"]);
+    assert!(!changed["items"].as_array().unwrap().is_empty());
+    assert_ne!(req(&a,"Bearer dev:b","GET","/v2/watch-review",serde_json::Value::Null).await.1["revision"],changed["revision"]);
+}
+
+#[tokio::test]
+async fn japanese_background_mode_does_not_capture_spanish_hovers() {
+    use serde_json::json;
+    let completion=r#"{"decision":"save","category":"new_expression","focus":"preparar la comida","quote":"Preparé la comida","meaning":"prepared the food","reason":"Useful expression","novelty":"A reusable collocation for meal preparation","confidence":0.95,"targetLemmas":[]}"#;
+    let fake=Arc::new(savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter",Ok(completion)));
+    let a=app_with_ai(Some(savi_cloud::ai::AiState::from_parts(vec![savi_cloud::ai::ChatProvider::new("openrouter",false,"openrouter/free")],vec![],fake.clone())));
+    for key in ["saviSavePausedHovers","saviBackgroundReview"] {
+        req(&a,"Bearer dev:a","PUT",&format!("/v2/settings/{key}"),json!({"value":true,"updatedAtMs":1})).await;
+    }
+    let mut hover=item();hover["lang"]="es".into();hover["kind"]="hover".into();hover["dwellMs"]=1800.into();hover["lineText"]="Preparé la comida".into();
+    let (status,body)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover.clone()).await;
+    assert_eq!(status,StatusCode::OK,"{body}");
+    req(&a,"Bearer dev:a","PUT","/v2/watch-review/baseline",json!({"records":[{"id":"seed","forms":["食べる"],"meaning":"eat","source":"confirmed","points":[]}]})).await;
+    req(&a,"Bearer dev:a","PUT","/v2/settings/saviBackgroundReview",json!({"value":false,"updatedAtMs":2})).await;
+    let (status,body)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover).await;
+    assert_eq!(status,StatusCode::OK,"{body}");
+    assert!(!fake.chat_calls().is_empty(),"Spanish keeps its existing selector");
+}
