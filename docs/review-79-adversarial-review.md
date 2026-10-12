@@ -458,3 +458,43 @@ Accuracy nit: the disposition says there are "null/404/500 tests", but the third
 3. Optional, before merge: assert `next.interested` in the F1 test; make the third F3 test use `ApiError(500)`; record phone acceptance in the doc.
 
 Physical acceptance is now complete; see [completion evidence](review-79-completion.md). The CI PostgreSQL step explicitly exports SAVI_REVIEW_TEST_DATABASE_URL. Added the interest-transfer assertion and exact ApiError(500) regression. The synthetic browser harness was visually checked with the production stylesheet.
+
+
+## Final test-fixture and version-companion review
+
+# PR79 test-correction + ASB56 review
+
+**Verdict:** The test diffs don't weaken anything that matters, and several of them are stricter than before. Two scope items need answers before sign-off, and a few tests should be tightened.
+
+## Scope items to resolve first
+
+1. **`crates/savi-cloud/src/store.rs` is modified in the working tree but not in this diff.** The git status snapshot shows it as `M`, which contradicts "solely test corrections." The two new `review_pipeline.rs` assertions also look like tests of *new* behavior rather than stale-test fixes:
+   - "matching hover adopts the managed source identity"
+   - "interest transfers to replacement context"
+
+   That suggests `store.rs` implements them. Either show that diff for review, or confirm it is already covered by the PR79 code review and is just uncommitted here.
+2. **Global version sync for ASB56.** Per CLAUDE.md, the fork's `const version` must equal the savi root `package.json`. Root `package.json` doesn't appear in the dirty set, so confirm the root is already `0.81.0` (perhaps from `014181306`) and that `pnpm version:check` passes. If the root is still `0.80.x`, ASB56 ships a mismatched version. The version-only change itself is fine, and I see no behavior change and no Netflix acceptance claim.
+
+## Tightening suggestions (not blockers)
+
+- **`review.spec.ts` close buttons: `/^Close (著しく|秩序)$/`.** Both tests open 著しく, so allowing 秩序 accepts the wrong dialog. This matters most in the first test, where nothing else checks which word opened. Pin it to `Close 著しく` with `exact: true`.
+- **`review.spec.ts` dialog name changed from `Definition of 著しい` to `著しく`.** This drops an implicit check that the surface form resolved to the lemma in the player dictionary. If the shared dialog still shows the dictionary form, add `toContainText('著しい')` to keep that coverage.
+- **`review.tsx` heard fixture.**
+  - `heard` and `heard-once` both get pushed into one array, so tests can't tell which endpoint the client used.
+  - There's no dedup by `eventId`, unlike the real idempotent server, so a client retry would double-count in QA but not in prod.
+  - Fix: record `path` and dedup on `eventId`.
+  - Echoing `body.eventId` is fine: if the client omits it, JSON drops the field and the receipt check should fail.
+- **`reading.spec.ts`: `Translate selected… | Update translation`.** Which button appears depends on cached state, which hints at order or persistence dependence in a fresh page. Pin it to whichever one a clean fixture actually renders.
+- **`reading-shows.spec.ts`:** Relaxing `readyState ≥ 4` to `≥ 2` plus `currentTime > 0` is acceptable. `currentTime > 0` is better proof that playback started, and the later `resumed ≥ 4900` assertion fails closed if the pause races the restore-seek. For the resume leg, polling `currentTime ≥ 4.9` instead of `> 0` would remove that race.
+- **`(?:, known)?` label regex.** It is fine for tests that aren't about status, and anchors keep it exact. Since the optional group now hides the status in ~20 call sites, make sure one dedicated test pins both the known and unknown label forms. Hoisting the regex into a shared helper would also help.
+
+## Confirmed correct or stricter
+
+- **`isolated_database_url` uses `expect` instead of `?` on parse, connect, and CREATE DATABASE.** Previously an unreachable DB returned `Err`, and every Postgres contract test silently passed. Now a missing env var still skips, but a misconfigured DB fails. This is a real improvement.
+- **Callsite host checks moved from `starts_with(port)` to `host_str == 127.0.0.1`.** This is not a weakening, because the helper still asserts port 55439/55441 and `set_path` preserves the port. Re-adding the port check at callsites would be harmless defense in depth.
+- **`watch_review.rs`:** The isolated-DB path and the `migrate()` call are good. Note that `migrate()` now also runs against the shared `/savi_feature_test` DB on the legacy path, which is acceptable on localhost. Per-test databases are never dropped, which is pre-existing clutter.
+- **Explicit-sense test:** The added positive case (matching point → `Ok`) keeps the negative case from passing vacuously.
+- **`reviewPreparation.test.ts`:** Both new cases are sound. The 404/no-source case asserts that no deletion commit is sent, and the 500 case fails closed. One check: the cumulative `toHaveBeenCalledTimes(1)` then `(2)` assumes a `beforeEach` clears mocks. Confirm it does, or the counts include calls from earlier tests.
+- **Mechanical fixes:** `sleep-timer` account-scoped key, `Play sentence` label, the `p.reading-quote` and `Sentence translation` region locators, and the `review-pipeline.tsx` switch to `apps/web/src/index.css` are all correct. For the CSS switch, verify `index.css` imports the UI stylesheet.
+
+Resolved scope checks: the one-line normalized-episode SQL comparison was already reviewed in the previous F4 recheck; the hover-interest assertions exercise existing source-adoption behavior. Savi root and component versions are 0.81.0 and pnpm version:check passes. ASB #56 changes only its version constant to 0.81.0; both its Node 22 test and build CI pass. Client preparation tests reset mocks in beforeEach; shared known-label behavior has dedicated UI coverage. The final extra roof selector uses the same anchored optional-known pattern as this reviewed diff.

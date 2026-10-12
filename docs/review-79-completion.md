@@ -13,13 +13,13 @@ Verified October 11, 2026. Feature base: #72 (`8f55317a`). The user controls mer
 - [x] Compact conditional Review polling, indexed job progress, bounded worker concurrency and daily analysis-start allowances.
 - [x] Failure visibility, retry controls, per-lane heartbeat, and release operations documentation.
 - [x] Normal desktop and Android 0.81.0 installed locally, retaining user data; physical Pixel Review/native playback checks completed.
-- [ ] Final hosted CI and browser matrix green on the final source; draft until verified.
+- Hosted CI and draft/ready status: see the current receipt in [PR #79](https://github.com/Savi-Languages/savi/pull/79). Readiness requires green CI; local acceptance is complete.
 
 ## Verification evidence
 
 42 pipeline tests and 26 Review API tests pass against isolated local PostgreSQL at 127.0.0.1:55441. Contract tests create fresh UTF-8 databases and migrate them. A configured database failure now fails loudly; an older persistence test that previously skipped under another environment variable has been connected to the same fixture setup.
 
-The shared UI suite passed 1,090 tests across 134 files before the final deletion regression additions; all 11 preparation/deletion client tests then passed. Cloud library: 191 passed. Native preparation: five passed. Reading/mobile API suites: six and 15 passed. Shared/desktop/web TypeScript checks passed. The full browser matrix is being rerun after updating stale labels, account-scoped position keys and the strict heard-event receipt fixture; behavior assertions remain in place.
+The shared UI suite passed 1,090 tests across 134 files before the final deletion regression additions; all 11 preparation/deletion client tests then passed. Cloud library: 191 passed. Native preparation: five passed. Reading/mobile API suites: six and 15 passed. Shared/desktop/web TypeScript checks passed. The local 468-case browser matrix produced 437 passes, 30 intentional skips and one stale tablet word-label failure. After correcting that label, all five tablet dictionary cases passed. The hosted final run must verify the combined tree. Tests retain behavior assertions while updating labels, account-scoped positions and the strict heard-event receipt fixture.
 
 Egress acceptance: 240 unchanged Review polls returned 48,480 response-body bytes with zero history reads. The knowledge overlay test folded 99 exposure changes without reloading the baseline. Prepared source receipts, metadata revisions, conflict parking, bounded status/profile responses and idle worker polling cover the repeated-read paths. These are controlled regression measurements, not a promise of zero network use or an attribution of historic Supabase/Firebase billing.
 

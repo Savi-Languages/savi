@@ -10,70 +10,31 @@ const manifest = JSON.parse(
   ),
 );
 
-test(
-  "downloads a verified dictionary, resolves a new compound offline, and " +
-    "removes the pack",
-  async ({ page }) => {
-    test.setTimeout(90000);
-    await page.goto("/qa/reading.html?expression=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "Reader settings", exact: true })
-      .click();
-    await page
-      .getByRole("button", {
-        name: "Download Japanese dictionary",
-        exact: true,
-      })
-      .click();
-    await expect(
-      page.getByText("Japanese dictionary available offline", { exact: true }),
-    ).toBeVisible({ timeout: 60000 });
-    // A new page/worker must read the installed pack; both dictionary service
-    // and asset downloads are unavailable.
-    await page.route("**/jmdict-v1.bin", (route) => route.abort());
-    await page.goto("/qa/reading.html?expression=1&studyOffline=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
-      .click();
-    await expect(
-      page.getByRole("dialog", { name: "屋根裏", exact: true }),
-    ).toBeVisible({ timeout: 30000 });
-    await expect(
-      page.getByText(/From your offline Japanese dictionary/),
-    ).toBeVisible();
-    await expect(page.getByRole("dialog").getByText(/attic/)).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Play word", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.locator(".reading-quote .reading-selected-word"),
-    ).toHaveCount(2);
-    await page
-      .getByRole("button", { name: "Look up only 屋根", exact: true })
-      .click();
-    await expect(
-      page.getByRole("dialog", { name: "屋根", exact: true }),
-    ).toContainText("roof");
-    await expect(
-      page.locator(".reading-quote .reading-selected-word"),
-    ).toHaveCount(1);
-    await page.getByRole("button", { name: "Close 屋根", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Reader settings", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Remove offline dictionary", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", {
-        name: "Download Japanese dictionary",
-        exact: true,
-      }),
-    ).toBeVisible();
-  },
-);
+test("downloads a verified dictionary, resolves a new compound offline, and removes the pack", async ({ page }) => {
+  test.setTimeout(90000);
+  await page.goto("/qa/reading.html?expression=1");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Reader settings", exact: true }).click();
+  await page.getByRole("button", { name: "Download Japanese dictionary", exact: true }).click();
+  await expect(page.getByText("Japanese dictionary available offline", { exact: true })).toBeVisible({ timeout: 60000 });
+  // A new page/worker must read the installed pack; both dictionary service and asset downloads are unavailable.
+  await page.route("**/jmdict-v1.bin", route => route.abort());
+  await page.goto("/qa/reading.html?expression=1&studyOffline=1");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: /^屋根 \(やね\)(?:, known)?: look up$/ }).click();
+  await expect(page.getByRole("dialog", { name: "屋根裏", exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText(/From your offline Japanese dictionary/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(/attic/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play word", exact: true })).toBeVisible();
+  await expect(page.locator(".reading-quote .reading-selected-word")).toHaveCount(2);
+  await page.getByRole("button", { name: "Look up only 屋根", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "屋根", exact: true })).toContainText("roof");
+  await expect(page.locator(".reading-quote .reading-selected-word")).toHaveCount(1);
+  await page.getByRole("button", { name: "Close 屋根", exact: true }).click();
+  await page.getByRole("button", { name: "Reader settings", exact: true }).click();
+  await page.getByRole("button", { name: "Remove offline dictionary", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Download Japanese dictionary", exact: true })).toBeVisible();
+});
 
 test("a broken dictionary download gives a recoverable error", async ({
   page,
