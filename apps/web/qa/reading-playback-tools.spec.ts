@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readingWavFixture } from "./reading-audio-fixture";
+import { writeFile } from "node:fs/promises";
 
 test.afterEach(async ({page}, info) => {
   const state = await page.evaluate(() => ({
@@ -10,7 +11,8 @@ test.afterEach(async ({page}, info) => {
     })),
     events: (window as any).__qaMediaEvents ?? [],
   })).catch(() => ({}));
-  await info.attach("media-state", {body:JSON.stringify(state),contentType:"application/json"});
+  await writeFile(info.outputPath("media-state.json"), JSON.stringify(state));
+  await info.attach("media-state", {path:info.outputPath("media-state.json"),contentType:"application/json"});
 });
 
 test.beforeEach(async ({page}) => {
@@ -35,7 +37,7 @@ test("records a bare media EOF seek control", async ({page},info) => {
   await page.goto("/qa/reading.html");
   await page.evaluate(base64=>{
     const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
-    const a=document.createElement("audio");a.controls=true;a.preload="auto";
+    const a=document.createElement("audio");a.controls=true;a.preload="metadata";
     a.src=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));document.body.append(a);
   },bytes);
   const audio=page.locator("audio");
@@ -44,7 +46,9 @@ test("records a bare media EOF seek control", async ({page},info) => {
   await page.waitForFunction(()=>{
     const a=document.querySelector("audio")!;return a.error || !a.seeking;
   });
-  await info.attach("bare-eof",{body:JSON.stringify(await audio.evaluate((a:HTMLAudioElement)=>({time:a.currentTime,ended:a.ended,seeking:a.seeking,error:a.error&&{code:a.error.code,message:a.error.message}}))),contentType:"application/json"});
+  const result=await audio.evaluate((a:HTMLAudioElement)=>({time:a.currentTime,ended:a.ended,seeking:a.seeking,error:a.error&&{code:a.error.code,message:a.error.message}}));
+  await writeFile(info.outputPath("bare-eof.json"),JSON.stringify(result));
+  await info.attach("bare-eof",{path:info.outputPath("bare-eof.json"),contentType:"application/json"});
 });
 
 test(

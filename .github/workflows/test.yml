@@ -28,7 +28,12 @@ name: Tests
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      browser_probe:
+        description: "Diagnostic only: run Reading playback tests without Rust/build checks"
+        type: boolean
+        default: false
 
 # A force-push should not leave two runs racing over the same branch.
 # Superseding an in-flight run is safe here — unlike the release workflow,
@@ -42,7 +47,7 @@ permissions:
 
 jobs:
   mobile-review:
-    name: mobile review (Chromium + WebKit, shard ${{ matrix.shard }}/6)
+    name: ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }} (Chromium + WebKit, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -61,7 +66,14 @@ jobs:
       # One viewport per runner, one browser worker: parallel WebKit media tests
       # can starve playback timers on shared CI CPUs. Preserve every case and
       # stop Playwright before our job budget to flush failure diagnostics.
-      - run: pnpm test:mobile --shard=${{ matrix.shard }}/6 --workers=1 --global-timeout=660000
+      - env:
+          BROWSER_PROBE: ${{ inputs.browser_probe }}
+        run: |
+          if [ "$BROWSER_PROBE" = "true" ]; then
+            pnpm test:mobile qa/reading-playback-tools.spec.ts --shard=${{ matrix.shard }}/6 --workers=1 --global-timeout=660000
+          else
+            pnpm test:mobile --shard=${{ matrix.shard }}/6 --workers=1 --global-timeout=660000
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,6 +85,7 @@ jobs:
           retention-days: 7
 
   rust:
+    if: ${{ !inputs.browser_probe }}
     # savi-core and savi-cloud, on the cheapest runner, every push.
     #
     # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
@@ -219,6 +232,7 @@ jobs:
   # (with its own tests, run right here) rather than in `paths:` filters,
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
+    if: ${{ !inputs.browser_probe }}
     name: platform gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -314,6 +328,7 @@ jobs:
         run: cargo test -p savi-daemon
 
   typescript:
+    if: ${{ !inputs.browser_probe }}
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
     # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above
