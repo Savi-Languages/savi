@@ -156,7 +156,9 @@ function fakeMedia(el: HTMLAudioElement) {
     m.readyState = 0;
     m.currentTime = 0;
     m.paused = true; // load() sets paused, without a pause event
-    el.dispatchEvent(new Event("timeupdate"));
+    // Queued, like a real element — so a play() right after load() runs
+    // before it, and it sees paused === false.
+    queueMicrotask(() => el.dispatchEvent(new Event("timeupdate")));
   });
   return {
     m,
@@ -478,6 +480,30 @@ describe("PlayerView resume points", () => {
     setVisibility("hidden");
     await flush();
     expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(700_000);
+  });
+
+  it("a reload's snap back to 0 is not movement: tapping Play on an errored player can't overwrite the other device", async () => {
+    const { media } = await mount();
+    media.metadata();
+    await flush(); // cloud read settled (nothing stored): decided
+    play();
+    media.at(300);
+    media.fail(1); // aborted: shown, not auto-recovered; flushed at 5:00 now
+    await flush();
+    // Ten minutes later the other device saves 9:00.
+    vi.setSystemTime(Date.now() + 600_000);
+    h.state.cloud.set(KEY, { positionMs: 540_000, durationMs: null, updatedAtMs: Date.now() });
+    // The user taps Play (Space → togglePlay → recoverAudio(true)): load()
+    // then play() at once, so load()'s queued timeupdate sees paused=false.
+    vi.setSystemTime(Date.now() + 1_000);
+    fireEvent.keyDown(window, { key: " " });
+    await flush();
+    media.metadata(); // the reload loads, but never actually plays on
+    await flush();
+    setVisibility("hidden");
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(540_000);
   });
 
   it("the recovery guard is released even when the reloaded play() never settles", async () => {

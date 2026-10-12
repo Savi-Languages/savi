@@ -413,7 +413,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       updatePositionState();
       const prevMs = lastSampleMsRef.current;
       lastSampleMsRef.current = tMs;
-      if (!audio.paused && !audio.ended && prevMs !== null && Math.abs(tMs - prevMs) >= 50) {
+      // Moved = played FORWARD while the position is really the listener's.
+      // Not |Δ|: a reload's `load()` snaps to 0 and its queued timeupdate can
+      // land after `play()` (paused === false) — that backward jump is not
+      // listening, and counting it stamped a stale spot "now" over a newer
+      // one from the other device. Backward USER seeks set dirty themselves
+      // (`seekToMs`).
+      if (!audio.paused && !audio.ended && prevMs !== null && tMs - prevMs >= 50 && positionIsListeners(audio)) {
         dirtyRef.current = true;
         movedAtRef.current = now;
       }
