@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { dismissPlayer, pauseForCompetingReview, relistenClockEnabled } from "./PlayerView";
+import {
+  dismissPlayer,
+  pauseForCompetingReview,
+  previewStartPositionMs,
+  relistenClockEnabled,
+} from "./PlayerView";
 
 describe("persistent player coordination", () => {
   it("yields foreground engagement only to visible Review", () => {
@@ -34,5 +39,10 @@ describe("persistent player coordination", () => {
 
     expect(save).toHaveBeenCalledWith("Show/Ep", 42_250);
     expect(order).toEqual(["save", "pause", "dismiss"]);
+  });
+
+  it("starts an untouched preview at the saved resume position", () => {
+    expect(previewStartPositionMs(42_250, 600_000)).toBe(42_250);
+    expect(previewStartPositionMs(599_000, 600_000)).toBe(0);
   });
 });
