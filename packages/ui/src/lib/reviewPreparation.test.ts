@@ -66,3 +66,24 @@ it('retires an existing managed source even after background processing is disab
  await retireEpisodeVocabulary(episode);
  expect(mocks.request.mock.calls[1][2]).toMatchObject({expectedRevision:3,deleted:true});
 });
+
+
+it('allows feature-off deletion when no managed source exists or the older API returns 404',async()=>{
+ const {retireEpisodeVocabulary}=await import('./reviewPreparation');
+ const {ApiError}=await import('./api');
+ mocks.settings.mockResolvedValue({settings:{}});
+ mocks.request.mockResolvedValueOnce(null);
+ await retireEpisodeVocabulary(episode);
+ expect(mocks.request).toHaveBeenCalledTimes(1);
+ mocks.request.mockRejectedValueOnce(new ApiError(404,'not found'));
+ await retireEpisodeVocabulary(episode);
+ expect(mocks.request).toHaveBeenCalledTimes(2);
+});
+it('fails closed on unknown source state while disabled, rather than reviving deleted analysis later',async()=>{
+ const {retireEpisodeVocabulary}=await import('./reviewPreparation');
+ mocks.settings.mockResolvedValue({settings:{}});
+ const {ApiError}=await import('./api');
+ mocks.request.mockRejectedValueOnce(new ApiError(500,'storage unavailable'));
+ await expect(retireEpisodeVocabulary(episode)).rejects.toThrow('storage unavailable');
+ expect(mocks.request).toHaveBeenCalledTimes(1);
+});

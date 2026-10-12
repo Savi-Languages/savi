@@ -67,6 +67,14 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
   }
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
+  if(path==='/v2/events/heard'||path==='/v2/events/heard-once'){
+    qaActivity.heard.push(body);
+    return respond({ok:true,eventId:body.eventId});
+  }
+  if(path==='/v2/events'){
+    qaActivity.sessions.push(...(Array.isArray(body.sessions)?body.sessions:[]));
+    return respond({accepted:1});
+  }
   if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
   if(path==='/v2/review/card'){
     if(new URLSearchParams(location.search).get('ai')==='slow'){

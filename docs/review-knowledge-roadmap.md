@@ -1,6 +1,8 @@
 # Savi Review: end-to-end status and next steps
 
-Status checked September 30, 2026. This is the reference for the agreed product
+Current October 11 implementation and acceptance: [PR #79 completion](review-79-completion.md). That report supersedes historical status and open-item lists below.
+
+Historical planning record checked September 30, 2026. This is the reference for the agreed product
 behavior, what the implementation draft contains, and what remains. Update it
 when implementation or release evidence changes. Implementation details live in
 [background vocabulary preparation](cloud-api/review-preparation.md).

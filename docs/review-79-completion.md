@@ -1,0 +1,51 @@
+# Review #79 completion and egress acceptance
+
+Verified October 11, 2026. Feature base: #72 (`8f55317a`). The user controls merging. No production migration, baseline import, deployment, or feature activation has been performed.
+
+## Implemented
+
+- [x] Integrated the release stack through #72, retaining pool and instance limits; version 0.81.0.
+- [x] One-time Savi vocabulary baseline, explicit scoped confirmations, shared revision invalidation, and recurring Anki cutover.
+- [x] Automatic preparation for saved native captures, discovered complete Drive transcripts, and cloud Reading ingestion (25 sentences per batch).
+- [x] Consent gates, Japanese-only admission, bounded profile evidence, source manifests, tombstones, stable receipts, conflict parking, and staged-job expiry.
+- [x] Independent hover evidence survives unrelated capture tracks. Changed/deleted managed sources invalidate dependent analysis; matching interest transfers to replacement context.
+- [x] Offline vocabulary cache and queued decisions are account-scoped; reconnect updates revision and coverage without another baseline import.
+- [x] Compact conditional Review polling, indexed job progress, bounded worker concurrency and daily analysis-start allowances.
+- [x] Failure visibility, retry controls, per-lane heartbeat, and release operations documentation.
+- [x] Normal desktop and Android 0.81.0 installed locally, retaining user data; physical Pixel Review/native playback checks completed.
+- [ ] Final hosted CI and browser matrix green on the final source; draft until verified.
+
+## Verification evidence
+
+42 pipeline tests and 26 Review API tests pass against isolated local PostgreSQL at 127.0.0.1:55441. Contract tests create fresh UTF-8 databases and migrate them. A configured database failure now fails loudly; an older persistence test that previously skipped under another environment variable has been connected to the same fixture setup.
+
+The shared UI suite passed 1,090 tests across 134 files before the final deletion regression additions; all 11 preparation/deletion client tests then passed. Cloud library: 191 passed. Native preparation: five passed. Reading/mobile API suites: six and 15 passed. Shared/desktop/web TypeScript checks passed. The full browser matrix is being rerun after updating stale labels, account-scoped position keys and the strict heard-event receipt fixture; behavior assertions remain in place.
+
+Egress acceptance: 240 unchanged Review polls returned 48,480 response-body bytes with zero history reads. The knowledge overlay test folded 99 exposure changes without reloading the baseline. Prepared source receipts, metadata revisions, conflict parking, bounded status/profile responses and idle worker polling cover the repeated-read paths. These are controlled regression measurements, not a promise of zero network use or an attribution of historic Supabase/Firebase billing.
+
+Primary provider: six real synthetic cases passed with claude-opus-5, taking 3.9–6.7 seconds each. Tests covered known inflections, negative forms, separate compounds, confirmed family scope, an uncovered expression and caption noise. This does not validate learner-level accuracy, whole-episode cost, fallback billing, or the optional Brainbase transport.
+
+The private baseline is prepared locally: 1,438 records, 2,216,608 compact UTF-8 JSON bytes, below the 8 MiB endpoint cap. It has not been imported into production.
+
+## Installed-client and physical-device acceptance
+
+Integration source `c05840cb551c645cbdc28ae10ee8435839787fba` contains feature `f15cf990` plus the existing local recording diagnostics and QA build wiring. Later SQL/test/documentation changes do not alter the delivered client behavior.
+
+- `/Applications/Savi.app` 0.81.0 executable SHA-256: `1dd2d20c79b2b0daf51168f2607babebbab679500fcf8f27eb160121c6aebae0`. Verified process path. Previous bundle retained in the timestamped Savi App Backups directory. User library and credentials preserved.
+- Normal Android APK SHA-256: `bb3456e00f65c32da37b8d42a04ffac840c581a38958946dc258e88d1ab51a3d`; package com.savilanguages.mobile, versionCode 81000. Pixel 8 / Android 17. Library and Review menu load normally.
+- QA APK SHA-256: `273052a034af03c446724441958f07daff373d39faffbc92b6e89e6de28035dc`; package com.savilanguages.mobile.qa. Uses only loopback synthetic Rust data and bundled audio, with real shared Review UI and native audio engine.
+- Desktop QA marking 食べる known suppressed it on the phone while 食べ物 remained. Phone marking 食べ物 known then suppressed it on desktop. Return to learning survived a cold QA app restart. Revealing the answer and rating completed the session with “1 reviewed · 0 skipped.”
+- Native MediaSession confirmed playback from 4,000 ms, PLAYING at 4,040 ms, then PAUSED at 6,151 ms for the 4–6 second sentence. First observed native PAUSED-to-PLAYING transition was 836 ms. This is one synthetic cold-load observation, not a production latency percentile or acoustic measurement.
+- Both regular clients remain on their production configuration, with playback paused. The normal desktop loaded 170 episode groups / 66 ready items. Its pre-existing enabled legacy discovery setting attempted a scan and displayed a strong-AI error; this is current backend behavior, not a deployment of #79.
+
+## Independent review
+
+Claude Code CLI used actual `claude-opus-5-5`. Complete critiques and evaluated dispositions are in [the adversarial report](review-79-adversarial-review.md). The final focused code review found no remaining code-level merge blockers, conditional on green CI and execution of the PostgreSQL contracts. Physical acceptance is now complete. This is independent critique, not human approval.
+
+## Release boundary and residual limits
+
+Savi merge order: #86 → #85 → #87 → #81 → #66 → #60 → #61 → #90 → #72 → #79. Version companion: ASB #51 → #55 → #54 → #53 → #56. Actual Netflix hover capture depends separately on ASB #50; #56 only updates its advertised version and does not substitute for #50's Netflix acceptance.
+
+After user merge and repository deployment: inspect migrations/worker health, import the reviewed baseline once, reconcile historical cards, enable consented preparation, verify an actual learner correction and monitor database and hosting traffic separately. Previews share production storage and are unsuitable for mutation QA. Configure and verify an operator alert using an existing approved channel.
+
+The warm unthrottled worker instance incurs idle compute charges. Daily limits cap analysis starts, not dollars or provider requests within a start. Keep optional Brainbase disabled until terminal-receipt recovery and live transport verification are complete; fallback provider billing remains unverified. Changed subtitle tracks that had already adopted a capture identity can lose active interest when that source is replaced; stored evidence/history is retained. Deletion waits for server fencing when source state is unknown. Full data-erasure and unlimited-library retention are not claimed.

@@ -222,13 +222,25 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
     use savi_cloud::store::{PgStore, Store};
-    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
-        return;
-    };
-    let parsed = url::Url::parse(&url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/savi_feature_test");
+    let url = if let Ok(base) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") {
+        let mut parsed = url::Url::parse(&base).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert!(matches!(parsed.port(), Some(55439 | 55441)));
+        let pool = sqlx::PgPool::connect(&base).await.expect("configured test database must be reachable");
+        let name = format!("savi79_contract_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'"))
+            .execute(&pool).await.expect("isolated test database creation");
+        pool.close().await;
+        parsed.set_path(&format!("/{name}"));
+        parsed.to_string()
+    } else if let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") {
+        let parsed = url::Url::parse(&url).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert_eq!(parsed.path(), "/savi_feature_test");
+        url
+    } else { return; };
     let store = PgStore::connect_for_tests(&url).await.unwrap();
+    store.migrate().await.unwrap();
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         learning_point: None,

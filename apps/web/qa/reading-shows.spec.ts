@@ -129,80 +129,47 @@ test("resume previews include a show opened in another language", async ({
   ).toContainText("S01E01");
 });
 
-test(
-  "a slow audio load preserves the " + "saved playback position on resume",
-  async ({ page }) => {
-    await page.addInitScript(() => {
-      const original = URL.createObjectURL.bind(URL);
-      URL.createObjectURL = (blob) => {
-        if (blob instanceof Blob && blob.type.startsWith("audio/")) {
-          void blob.arrayBuffer().then((bytes) => {
-            (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
-          });
-          return location.origin + "/qa/slow-reader.wav";
-        }
-        return original(blob);
-      };
-    });
-    await page.route("**/qa/slow-reader.wav", async (route) => {
-      await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
-      const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      const range = /bytes=(\d+)-(\d*)/.exec(
-        route.request().headers()["range"] ?? "",
-      );
-      const start = range ? Number(range[1]) : 0;
-      const end = range?.[2]
-        ? Math.min(Number(range[2]), bytes.length - 1)
-        : bytes.length - 1;
-      await route.fulfill({
-        status: range ? 206 : 200,
-        contentType: "audio/wav",
-        headers: {
-          "Accept-Ranges": "bytes",
-          ...(range
-            ? { "Content-Range": `bytes ${start}-${end}/${bytes.length}` }
-            : {}),
-        },
-        body: Buffer.from(bytes.slice(start, end + 1)),
-      });
-    });
-    await openFirst(page);
-    await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect
-      .poll(() =>
-        page.locator("audio").evaluate((a: HTMLAudioElement) => a.readyState),
-      )
-      .toBeGreaterThanOrEqual(4);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await page.locator("audio").evaluate((a: HTMLAudioElement) => {
-      a.currentTime = 5;
-      a.dispatchEvent(new Event("timeupdate"));
-    });
-    await expect(
-      page.getByLabel("Audio position", { exact: true }),
-    ).toHaveValue("5000");
-    await page.getByRole("button", { name: "Back to reading library" }).click();
-    await page
-      .getByRole("button", { name: "← Your shows", exact: true })
-      .click();
-    await page.getByRole("button", { name: "← Reading", exact: true }).click();
-    await page.reload();
-    await page
-      .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /S01E01/ })
-      .click();
-    await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect
-      .poll(() =>
-        page.locator("audio").evaluate((a: HTMLAudioElement) => a.readyState),
-      )
-      .toBeGreaterThanOrEqual(4);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    const resumed = Number(
-      await page.getByLabel("Audio position", { exact: true }).inputValue(),
-    );
-    expect(resumed).toBeGreaterThanOrEqual(4900);
-    expect(resumed).toBeLessThan(6500);
-  },
-);
+test("a slow audio load preserves the saved playback position on resume", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => {
+      if (blob instanceof Blob && blob.type.startsWith("audio/")) {
+        void blob.arrayBuffer().then(bytes => {
+          (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
+        });
+        return location.origin + "/qa/slow-reader.wav";
+      }
+      return original(blob);
+    };
+  });
+  await page.route("**/qa/slow-reader.wav", async route => {
+    await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
+    const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+    const start = range ? Number(range[1]) : 0;
+    const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+    await route.fulfill({status:range ? 206 : 200,contentType:"audio/wav",
+      headers:{"Accept-Ranges":"bytes",...(range ? {"Content-Range":`bytes ${start}-${end}/${bytes.length}`} : {})},
+      body:Buffer.from(bytes.slice(start,end+1))});
+  });
+  await openFirst(page);
+  await page.getByRole("button",{name:"Play",exact:true}).click();
+  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.readyState)).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button",{name:"Pause",exact:true}).click();
+  await page.locator("audio").evaluate((a:HTMLAudioElement) => { a.currentTime = 5; a.dispatchEvent(new Event("timeupdate")); });
+  await expect(page.getByLabel("Audio position", {exact:true})).toHaveValue("5000");
+  await page.getByRole("button",{name:"Back to reading library"}).click();
+  await page.getByRole("button", {name:"← Your shows",exact:true}).click();
+  await page.getByRole("button", {name:"← Reading",exact:true}).click();
+  await page.reload();
+  await page.getByRole("region",{name:"Continue reading"}).getByRole("button",{name:/S01E01/}).click();
+  await page.getByRole("button",{name:"Play",exact:true}).click();
+  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button",{name:"Pause",exact:true}).click();
+  const resumed = Number(await page.getByLabel("Audio position",{exact:true}).inputValue());
+  expect(resumed).toBeGreaterThanOrEqual(4900);
+  expect(resumed).toBeLessThan(6500);
+});

@@ -4,7 +4,7 @@ import {api,daemonApi} from '../../../packages/ui/src/lib/instances';
 import {configureHostAudio} from '../../../packages/ui/src/lib/audioSource';
 import {setAppLang} from '../../../packages/ui/src/lib/appLang';
 import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
-import '../../../packages/ui/src/styles.css';
+import '../src/index.css';
 const backend=location.origin;
 const episode={id:'qa-episode',title:'Synthetic episode',show:'Vocabulary QA',lang:'ja',source:'daemon' as const,lineCount:3,durationMs:30000,takeCount:1};
 const sidecar={lang:'ja',lines:['食べました。','食べ物です。','図書館です。'].map((text,index)=>({index,text,startMs:1000+index*3000,endMs:3000+index*3000,sourceStartMs:1000+index*3000}))};

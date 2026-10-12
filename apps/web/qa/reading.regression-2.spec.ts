@@ -5,12 +5,8 @@ test("preview dictionary does not substitute rain for other words", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "猫 (ねこ): look up", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "猫", exact: true }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: /^猫 \(ねこ\)(?:, known)?: look up$/ }).click();
+  await expect(page.getByRole("dialog", { name: "猫", exact: true })).toBeVisible();
   await expect(page.getByText("noun cat", { exact: true })).toBeVisible();
   await expect(page.getByText("noun rain", { exact: true })).toHaveCount(0);
 });

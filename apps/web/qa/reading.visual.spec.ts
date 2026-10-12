@@ -126,95 +126,46 @@ test("reader settings, replay controls, timer, and display persist", async ({
   ).toHaveAttribute("aria-pressed", "true");
 });
 
-test(
-  "study actions, empty search, " + "finished filter, archive and restore",
-  async ({ page }, info) => {
-    await page.goto("/qa/reading.html");
-    await page
-      .getByRole("textbox", { name: "Search reading library" })
-      .fill("no-match-qa");
-    await expect(
-      page.getByText("No matching books", { exact: true }),
-    ).toBeVisible();
-    await shot(page, info, "empty-search");
-    await page
-      .getByRole("button", { name: "Clear search", exact: true })
-      .click();
-    await expect(
-      page.getByRole("textbox", { name: "Search reading library" }),
-    ).toHaveValue("");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Learn this word", exact: true })
-      .click();
-    await expect(page.getByRole("dialog").getByRole("status")).toHaveText(
-      "Added to Savi review.",
-    );
-    await shot(page, info, "study");
-    await page.getByText("Export to Anki", { exact: true }).click();
-    await page
-      .getByRole("combobox", { name: "Card front", exact: true })
-      .selectOption("word");
-    await page.getByLabel("Anki deck", { exact: true }).fill("Savi QA Preview");
-    await page
-      .getByLabel("Original word audio on the back", { exact: true })
-      .uncheck();
-    await shot(page, info, "anki-options");
-    await page
-      .getByRole("button", { name: "Already know this word", exact: true })
-      .click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
-    await page.getByRole("button", { name: "Book contents" }).click();
-    await page.getByLabel("Go to passage", { exact: true }).fill("60");
-    await page.getByRole("button", { name: "Go", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Mark book as finished", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Back to reading library" }).click();
-    await page
-      .getByRole("group", { name: "Reading status" })
-      .getByRole("button", { name: "Finished", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: /雨上がりの散歩/ }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole("group", { name: "Reading status" })
-        .getByRole("button", { name: "Finished", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await shot(page, info, "finished-library");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "Reader settings", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Archive book", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Archived", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Restore to library", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Archived", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await shot(page, info, "archived-library");
-    await page
-      .getByRole("button", { name: "Restore to library", exact: true })
-      .click();
-    await page
-      .getByRole("group", { name: "Reading status" })
-      .getByRole("button", { name: "All", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: /雨上がりの散歩/ }),
-    ).toBeVisible();
-  },
-);
+test("study actions, empty search, finished filter, archive and restore", async ({ page }, info) => {
+  await page.goto("/qa/reading.html");
+  await page.getByRole("textbox", { name: "Search reading library" }).fill("no-match-qa");
+  await expect(page.getByText("No matching books", { exact: true })).toBeVisible();
+  await shot(page, info, "empty-search");
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Search reading library" })).toHaveValue("");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ }).click();
+  await page.getByRole("button", { name: "Learn this word", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Added to Savi review.");
+  await shot(page, info, "study");
+  await page.getByText("Export to Anki", { exact: true }).click();
+  await page.getByRole("combobox", { name: "Card front", exact: true }).selectOption("word");
+  await page.getByLabel("Anki deck", { exact: true }).fill("Savi QA Preview");
+  await page.getByLabel("Original word audio on the back", { exact: true }).uncheck();
+  await shot(page, info, "anki-options");
+  await page.getByRole("button", { name: "Already know this word", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Read", exact: true }).click();
+  await page.getByRole("button", { name: "Book contents" }).click();
+  await page.getByLabel("Go to passage", { exact: true }).fill("60");
+  await page.getByRole("button", { name: "Go", exact: true }).click();
+  await page.getByRole("button", { name: "Mark book as finished", exact: true }).click();
+  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "Finished", exact: true }).click();
+  await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "Finished", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await shot(page, info, "finished-library");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Reader settings", exact: true }).click();
+  await page.getByRole("button", { name: "Archive book", exact: true }).click();
+  await page.getByRole("button", { name: "Archived", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Restore to library", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Archived", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await shot(page, info, "archived-library");
+  await page.getByRole("button", { name: "Restore to library", exact: true }).click();
+  await page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+});
 
 test("import validation and subtitle formats retain readable text", async ({
   page,

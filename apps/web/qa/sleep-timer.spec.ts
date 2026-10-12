@@ -117,14 +117,8 @@ test("expiry pauses real playback and permits deliberate resuming", async ({
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Sleep timer finished");
-  await expect
-    .poll(() =>
-      page.evaluate(() => Number(localStorage.getItem("savi.pos:sample-ep2"))),
-    )
-    .toBeGreaterThanOrEqual(10_000);
-  await expect(
-    page.getByRole("button", { name: "Sleep timer", exact: true }),
-  ).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem("savi.pos:qa-account:sample-ep2")))).toBeGreaterThanOrEqual(10_000);
+  await expect(page.getByRole("button", { name: "Sleep timer", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect
     .poll(() => page.locator("audio").evaluate((audio) => !audio.paused))

@@ -306,3 +306,155 @@ With R1 fixed (or evidenced through QA item 1), R2 green, R3 done, and items 1�
 - Required API/schema references added, version0.81.0 checked, ASB version companion#56 created; ASB#50 supplies actual hover capture.
 - Full shared UI1090, cloudlib191, native preparation5 passed. Follow-up PostgreSQL regressions and physical QA are recorded separately in completion.md.
 - Accepted: source retirement preserves study evidence, not erasure; this repository has no reviewed full account-erasure flow. Event-fixture purge is not such a flow. Optional Brainbase stays disabled pending terminal-run recovery and live transport verification. Worker health is fleet-wide; deployment identity must also be checked.
+
+
+## Focused follow-up (Opus 5.5, CLI, f15cf990 changes)
+
+# PR79 follow-up review: R1, H1, CI disk fix
+
+This review is based on the diff alone, with no tools used. Items marked **verify** depend on code outside the diff.
+
+## Verdict
+
+H1 and the CI disk change look sound. The R1 fix closes the case it tests, but it leaves a closely related path where hover evidence is still retired. One finding could mean the Postgres half of the reported test passes never actually ran. The UI change trades one bug for a possible regression for users who have the feature off. I agree it is not ready.
+
+## Findings
+
+### F1 (R1 variant, medium): hover evidence merged into a capture is still retired by a re-capture with a different track
+
+**Sequence:**
+1. A capture commits job `A` for a cue.
+2. The user hovers the same cue. Enqueue finds `A` by `cue_key` and folds the hover into it (`job=current; job.interested=true`). No separate hover record survives.
+3. The user re-captures with a track that differs by whitespace or line breaks, so the cue doesn't match. This is the same byte-mismatch that motivated R1.
+
+**What happens:**
+- **InMemory:** `A` is interested, unreferenced, and its cue is not in `committed_cues`. But `old.analysis_ids.contains(&A.id)` is true, so `A` is superseded.
+- **Postgres:** `j.id=ANY($3)` triggers the same result.
+- The interest-transfer UPDATE only moves interest to new jobs whose cue matches byte-for-byte, so here it does nothing.
+
+The user's hover evidence is lost. This is R1 with the operations in a different order.
+
+The `old contains j.id` clause only matters for jobs that are interested. Uninterested old jobs are already caught by `!j.interested`. So this clause exists only to retire merged hovers.
+
+**Suggested fix:** for interested jobs, supersede only when `next.deleted` is true or the cue is in `committed_cues`/`EXISTS(n…)`. Drop the `old contains` / `ANY($3)` arm for them. Add a test for capture → matching hover → mismatched re-capture, asserting the hover's job stays queued.
+
+### F2 (evidence, high for the "passed" claim): the Postgres tests may pass without running
+
+`postgres_independent_hover_evidence_contract` does `let Ok(url)=isolated_database_url().await else{return};`. If `isolated_database_url` reads a different variable than `SAVI_REVIEW_TEST_DATABASE_URL`, or can't connect, the test reports a pass.
+
+**Verify:**
+- Which env var `isolated_database_url` reads, and whether `watch_review` reads the same one.
+- Whether the local "42 passed (both InMemory/Postgres)" run had a reachable database. The local stack in memory is on :55431, while CI uses :55441.
+
+**Suggested fix:** in the dedicated CI step, make a missing or unreachable database a failure when the variable is set. For example, panic if the variable is present but the connection fails.
+
+### F3 (UI, medium, verify): feature-off users now depend on the network when deleting
+
+Before this change, users who never enabled the feature returned before any request. Now every Japanese episode deletion does a `GET /content`.
+
+**Risks:**
+- Any non-404 failure throws: offline, 401, 5xx, or a cloud version that answers 405 or similar. If the caller awaits `retireEpisodeVocabulary` before deleting the episode, deletion breaks for users who never opted in. **Verify** the caller's ordering and error handling.
+- The 404 escape only works if `watchReviewRequest` throws `ApiError` with `.status`, and `ApiError` is imported in this file. The diff adds no import, and the new test never exercises the catch path. A missing import or a different error class would surface only in `tsc` or at runtime.
+
+**Suggested fix:**
+- When the feature is off, swallow all errors, or queue the retirement for later. Don't block deletion.
+- Add tests for the 404 path, the `null` path, and a 500 when inactive.
+
+### F4 (Postgres vs InMemory parity, low)
+
+The new Postgres `EXISTS(n…)` compares `lineStartMs`, `lineText`, and `lang`, but not the normalized episode. InMemory's `cue_key` presumably includes the episode, and the interest-transfer query just above does compare it.
+
+This only matters if `old.episode_id != next.episode_id` is possible for one `sourceId`. Even if that can't happen today, add the episode comparison for consistency.
+
+### F5 (H1, low–medium)
+
+1. **Any wrong sense rejects the whole analysis.** When the model attaches a same-spelling `known:` seed for a different sense (exactly the H1 situation, and likely to happen often), `validate` returns `unsupported_coverage` for the entire line. Check the retry and attempt policy, and whether the prompt shows each seed's `points` so the model can avoid this. Otherwise lines with common homographs may fail permanently. Consider treating that target as uncovered instead of rejecting the analysis.
+2. **The guard depends on the id prefix, not the data.** Any explicit-sense seed whose id isn't `known:` (for example from a baseline import) bypasses it. `s.points.is_empty() || s.points.contains(&c.point.id)` would express the rule directly. **Verify** what ids and `points` each seed producer emits.
+3. **No positive test.** Nothing checks that a `known:` seed with a matching point is still accepted. Over-strictness, such as point ids that aren't stable across runs, would go unnoticed.
+
+### F6 (behavior change to confirm, low)
+
+The enqueue gate is now limited to `deleted`. After a capture is deleted, every new hover on that episode ends up superseded:
+- with no existing cue job, it is superseded directly;
+- with an existing superseded job, it attaches to that job and inherits its status.
+
+This continues until a re-capture. Confirm that "deleting a recording silences live hover review for that episode" is intended.
+
+Also check concurrency: under READ COMMITTED, a hover enqueue racing a deletion commit can read the manifest as not deleted and insert a queued job after the supersede UPDATE has run. This was possible before too, unless there is a per-user lock.
+
+## CI disk change: OK
+
+- **Assertions are kept.** `debug=0` and `CARGO_INCREMENTAL=0` don't affect `debug-assertions` or `overflow-checks`.
+- **The env vars take effect.** Profile settings from env override the `[profile]` section in `Cargo.toml`.
+- **Exception:** per-package overrides in `Cargo.toml` (`[profile.dev.package.X] debug=…`) still apply. Check the workspace for any.
+- **The new step adds no disk usage.** It uses the same profile and features, so it reuses the binaries already built.
+- **The cache key bump is correct.**
+- **Optional:** `CARGO_PROFILE_DEV_DEBUG=line-tables-only` keeps panic line numbers at a fraction of the size.
+
+## Before calling it ready
+
+1. Fix F1 and add its test.
+2. Prove the Postgres tests ran (F2).
+3. Decide how F3 should behave when the feature is off.
+4. Complete phone physical acceptance, which is still outstanding.
+
+### Verified disposition
+
+- F1: retained source-fencing policy. An independent hover on a different track survives; once a hover adopts a committed capture identity, replacing that source invalidates its analysis and hides old-context practice. Keeping replaced-source jobs active would undo the context/audio edit fence. Added matching-hover adoption to the existing InMemory/PostgreSQL context-replacement contract. Evidence/history is retained, not deleted. A future independent-interest provenance model could preserve intent through a changed track without reusing stale audio.
+- F2: fixed the verification gap. The pipeline helper reads SAVI_REVIEW_TEST_DATABASE_URL, locally port 55441, and now fails loudly if a configured connection or CREATE DATABASE fails. The older watch-review persistence test used SAVI_TEST_DATABASE_URL and had skipped; it now accepts the isolated contract URL and migrates its own fresh database. Latest local run: 42 pipeline and 26 watch tests, including the now-executed persistence check.
+- F3: deliberate fail-closed deletion. The caller awaits retirement before removing media; otherwise an offline capture could revive deleted analysis. Disabled users with no managed source or an older 404 API may delete normally. Unknown/500 state blocks deletion visibly. getSettings was already a network dependency before this change. Added null/404/500 tests; 11 preparation client tests pass.
+- F4: fixed normalized-episode comparison in PostgreSQL to match cue_key.
+- F5: added positive exact-sense acceptance test. Every explicit point confirmation uses known:<point-id>; imported seeds are meaning/family scopes and intentionally remain context-resolvable. Invalid coverage rejects the entire analysis for bounded retry instead of silently changing an AI decision into an admitted target.
+- F6: source tombstones intentionally fence stale uploads until an explicit newer capture revision. Per-account transaction locks serialize manifest/enqueue mutations.
+- CI profile change approved by Claude; it retains assertions. Final CI still must complete.
+
+
+## Final focused Opus 5.5 recheck
+
+# PR79 final recheck (f15cf990 → working tree)
+
+**Verdict: no code-level merge blockers remain.** Two things still gate the merge: CI must go green, and CI must actually run the Postgres contracts. The documented residual tradeoffs are adequate, with three small accuracy and record fixes listed below.
+
+## Dispositions
+
+**F1: accepted as an ownership rule.** The changed `context_revision_contract` now covers a matching hover adopting the committed source (`review_enqueue(hover)` sets `old.interested`). After the replacement commit, the interest-transfer UPDATE carries that interest to `next`, because line, start and lang match. `old` is then retired through `ANY($3)`. Evidence stays recoverable: the row keeps `interested=true` and is marked superseded, not deleted. Only the analysis is dropped, which is the point of the context/audio fence.
+
+- **Residual:** if the track changed byte-wise, the interest is lost from the active queue. The disposition names this, along with the future provenance model, so it is documented enough.
+- **Optional test gap:** add `assert!(s.review_job(user,&next.id)…interested)` after the replacement commit. Today the test proves `old` is retired but not that interest was transferred, and the transfer is the half of the rule that protects the user.
+
+**F2: fixed when the variable is set.** `isolated_database_url` returns `Err` only when `SAVI_REVIEW_TEST_DATABASE_URL` is unset. A bad URL, a bad port, an unreachable database, or a failed `CREATE DATABASE` now panics. `watch_review` uses the same isolated path and now runs `migrate()`.
+
+- **Remaining gap (merge gate):** if the CI step doesn't export the variable, every `postgres_*` test still reports a pass without running. Confirm the dedicated step sets it, or add `test -n "$SAVI_REVIEW_TEST_DATABASE_URL"` to that step. That turns the gap into a hard failure.
+- **Nit:** the isolated `savi79_contract_*` databases are never dropped. CI runners are ephemeral, but they will pile up on the local :55441 instance.
+
+**F3: accepted as fail-closed.** The code matches the disposition:
+- Users with the feature off get through on `null` or on an `ApiError` 404.
+- Active users get no 404 escape.
+- Any other failure throws before media removal.
+- `ApiError` is imported.
+- The `getSettings` dependency already existed, so offline deletion for users who never opted in is not a new regression.
+
+Accuracy nit: the disposition says there are "null/404/500 tests", but the third test rejects with a plain `Error('storage unavailable')`, not `ApiError(500)`. Both take the same branch, so the behaviour is covered. Either change the test to `new ApiError(500,…)` or reword the disposition.
+
+**F4: fixed.** The `EXISTS(n…)` subquery now compares the normalized episode, the same way the transfer query does.
+
+**F5: accepted.** The positive exact-sense test is present. Rejecting the whole analysis for a bounded retry is a defensible policy. The `known:` prefix guard is still keyed on the id, not the data. It is equivalent to `points.is_empty() || points.contains(id)` only while imported seeds keep `points: []`. That is optional hardening, not a blocker.
+
+**F6: accepted.** Tombstone fencing until a newer explicit revision is pinned by `early_interest_contract` and `unmatched_hover_contract`. The per-account lock claim can't be checked from the supplied excerpt. The comment "under the source lock" and the passing Postgres contracts are consistent with it, but no test exercises a real race, so it rests on review rather than a test.
+
+**CI profile:** previously approved, and assertions are retained.
+
+## Other observations
+
+- `apps/web/qa/review-pipeline.tsx` switches to `../src/index.css`. This change sits outside the findings and none of the dispositions mention it. It is a QA harness only; per the project's testing rule, check visually that the harness page still renders styled.
+- The `docs/review-79-adversarial-review.md` record has two problems:
+  - The pasted review keeps "4. Complete phone physical acceptance, which is still outstanding". The dispositions don't record that it is now complete. Add a line, or a pointer to `completion.md`, so the doc doesn't contradict the merge state.
+  - The pasted `# PR79 follow-up review` is an H1 nested under an H2. This is cosmetic: demote it.
+
+## Merge checklist
+
+1. Exact CI is green.
+2. The CI Postgres step demonstrably sets `SAVI_REVIEW_TEST_DATABASE_URL`, so the contracts ran rather than skipped.
+3. Optional, before merge: assert `next.interested` in the F1 test; make the third F3 test use `ApiError(500)`; record phone acceptance in the doc.
+
+Physical acceptance is now complete; see [completion evidence](review-79-completion.md). The CI PostgreSQL step explicitly exports SAVI_REVIEW_TEST_DATABASE_URL. Added the interest-transfer assertion and exact ApiError(500) regression. The synthetic browser harness was visually checked with the production stylesheet.

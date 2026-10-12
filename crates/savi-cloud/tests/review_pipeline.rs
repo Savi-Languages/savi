@@ -255,6 +255,8 @@ async fn context_revision_contract(s: &dyn Store, user: &str) {
     let first = ContentCommit {source_id:"context-source".into(),episode_id:"test:1".into(),expected_revision:0,analysis_ids:vec![old.id.clone()],deleted:false};
     s.review_commit_content(user,&first).await.unwrap().unwrap();
     assert_eq!(s.review_cue_job(user,&hover).await.unwrap().unwrap().id,old.id, "hover reuses prepared context");
+    s.review_enqueue(hover.clone()).await.unwrap();
+    assert!(s.review_job(user,&old.id).await.unwrap().unwrap().interested,"matching hover adopts the managed source identity");
     assert!(s.review_cue_job("someone-else",&hover).await.unwrap().is_none());
     let item=item_for(&old,&analysis("食べました").targets[0],1);
     s.watch_review_save(user,item).await.unwrap();
@@ -268,6 +270,7 @@ async fn context_revision_contract(s: &dyn Store, user: &str) {
     assert_eq!(s.review_job(user,&old.id).await.unwrap().unwrap().status,"superseded");
     assert!(s.watch_review_list(user).await.unwrap().is_empty(),"old-context practice stays hidden until fresh analysis validates it");
     assert_eq!(s.review_cue_job(user,&hover).await.unwrap().unwrap().id,next.id);
+    assert!(s.review_job(user,&next.id).await.unwrap().unwrap().interested,"interest transfers to replacement context for the same cue");
     cue["lineEndMs"] = serde_json::json!(3100);
     assert_ne!(Job::new(user,serde_json::from_value(cue).unwrap(),false).id,next.id,"audio boundary edits invalidate the source too");
     s.review_commit_content(user,&ContentCommit {expected_revision:2,analysis_ids:vec![],deleted:true,..first}).await.unwrap().unwrap();
@@ -280,8 +283,8 @@ async fn context_edits_invalidate_analysis_and_hovers_reuse_committed_cues() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_context_edits_contract() {
-    let Ok(url)=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else{return};
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let Ok(url)=isolated_database_url().await else{return};
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     context_revision_contract(&s,&format!("context-contract-{}",uuid::Uuid::new_v4())).await;
@@ -293,7 +296,7 @@ async fn postgres_publication_and_restart_contract() {
         return;
     };
     assert!(
-        url.starts_with("postgres://127.0.0.1:55439/"),
+        url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"),
         "Use the isolated local review database only"
     );
     let s = savi_cloud::store::PgStore::connect_for_tests(&url)
@@ -650,7 +653,7 @@ async fn postgres_provider_receipt_contract() {
     let Ok(url) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else {
         return;
     };
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s = savi_cloud::store::PgStore::connect_for_tests(&url)
         .await
         .unwrap();
@@ -815,8 +818,8 @@ async fn generic_word_corrections_reach_review_and_reject_old_offline_actions() 
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_shared_word_corrections_contract() {
-    let Ok(url) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else { return; };
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let Ok(url) = isolated_database_url().await else { return; };
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s = savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     let user = format!("word-contract-{}", uuid::Uuid::new_v4());
@@ -886,8 +889,8 @@ async fn content_snapshots_fence_old_workers_and_preserve_review_history() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_content_revision_contract() {
-    let Ok(url)=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else{return};
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let Ok(url)=isolated_database_url().await else{return};
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     content_revision_contract(&s,&format!("source-contract-{}",uuid::Uuid::new_v4())).await;
@@ -963,8 +966,8 @@ async fn daily_analysis_budget_is_durable_and_distinct_from_admissions() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_daily_analysis_budget_contract() {
-    let Ok(url)=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else{return};
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let Ok(url)=isolated_database_url().await else{return};
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     // Only this isolated test ledger is reset; no application or learner rows.
     let pool=sqlx::PgPool::connect(&url).await.unwrap();sqlx::query("DELETE FROM review_analysis_starts").execute(&pool).await.unwrap();
@@ -998,8 +1001,8 @@ async fn source_registration_preserves_early_interest_without_leaving_stale_vari
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_early_interest_contract() {
-    let Ok(url)=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") else{return};
-    assert!(url.starts_with("postgres://127.0.0.1:55439/"));
+    let Ok(url)=isolated_database_url().await else{return};
+    assert!(url::Url::parse(&url).unwrap().host_str() == Some("127.0.0.1"));
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     early_interest_contract(&s,&format!("early-interest-{}",uuid::Uuid::new_v4())).await;
 }
@@ -1025,12 +1028,12 @@ async fn status_and_learner_profile_are_bounded_without_transcript_or_full_basel
 #[cfg(feature="postgres")]
 async fn isolated_database_url()->Result<String,Box<dyn std::error::Error>> {
     let base=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL")?;
-    let mut parsed=url::Url::parse(&base)?;
+    let mut parsed=url::Url::parse(&base).expect("invalid SAVI_REVIEW_TEST_DATABASE_URL");
     assert_eq!(parsed.host_str(),Some("127.0.0.1"),"Never run contract fixtures against a remote database");
     assert!(matches!(parsed.port(),Some(55439|55441)));
-    let pool=sqlx::PgPool::connect(&base).await?;
+    let pool=sqlx::PgPool::connect(&base).await.expect("configured PostgreSQL fixture database must be reachable");
     let name=format!("savi79_contract_{}",uuid::Uuid::new_v4().simple());
-    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'")).execute(&pool).await?;
+    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'")).execute(&pool).await.expect("configured PostgreSQL fixture database must allow isolated database creation");
     pool.close().await;parsed.set_path(&format!("/{name}"));Ok(parsed.to_string())
 }
 
@@ -1117,5 +1120,7 @@ fn explicit_sense_confirmation_cannot_be_reinterpreted_as_another_sense(){
  let cs=candidates(&savi_core::analyzer::AnalyzerRegistry::new(),"食べる");let c=&cs[0];
  let seed=Knowledge{id:"known:other-sense".into(),forms:c.point.forms.clone(),meaning:"different contextual sense".into(),source:"confirmed".into(),points:vec!["other-sense".into()]};
  let a=Analysis{targets:vec![Target{point:c.point.clone(),quote:c.quote.clone(),reason:"Same spelling".into(),covered_by:Some(seed.id.clone()),familiarity:Familiarity::LikelyFamiliar}],..Default::default()};
- assert_eq!(validate(a,&cs,&[seed]).err().as_deref(),Some("unsupported_coverage"));
+ assert_eq!(validate(a.clone(),&cs,&[seed.clone()]).err().as_deref(),Some("unsupported_coverage"));
+ let matching=Knowledge{points:vec![c.point.id.clone()],..seed};
+ assert!(validate(a,&cs,&[matching]).is_ok(),"the explicitly confirmed sense remains supported");
 }
