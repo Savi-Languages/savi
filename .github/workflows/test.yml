@@ -42,13 +42,13 @@ permissions:
 
 jobs:
   mobile-review:
-    name: mobile review (Chromium + WebKit, shard ${{ matrix.shard }}/2)
+    name: mobile review (Chromium + WebKit, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -58,10 +58,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @savi/web exec playwright install --with-deps chromium webkit
-      # The six-viewport suite exceeds one hosted runner's 15-minute window.
-      # Preserve every case and stop Playwright before the job deadline so it
-      # can flush traces and failure details instead of racing artifact upload.
-      - run: pnpm test:mobile --shard=${{ matrix.shard }}/2 --global-timeout=660000
+      # One viewport per runner, one browser worker: parallel WebKit media tests
+      # can starve playback timers on shared CI CPUs. Preserve every case and
+      # stop Playwright before our job budget to flush failure diagnostics.
+      - run: pnpm test:mobile --shard=${{ matrix.shard }}/6 --workers=1 --global-timeout=660000
       - uses: actions/upload-artifact@v4
         if: always()
         with:
