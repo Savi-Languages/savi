@@ -89,6 +89,18 @@ fn head_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
     Ok(format!("{}/head.json", scene_prefix(user_id, session_id)?))
 }
 
+/// Where a scene saved before the transcript was split kept ALL of it.
+///
+/// Derived, like [`head_key`], never read from the row: `object_key` is a
+/// column, and a column is only as trustworthy as whoever can write the table.
+/// Read from the row, anyone with write access to it (the Data API, should
+/// RLS ever be off) could point their own row at another user's object and
+/// read or delete it through these handlers. A key built from the verified
+/// user id cannot leave that user's prefix.
+fn legacy_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
+    Ok(format!("{}.json", scene_prefix(user_id, session_id)?))
+}
+
 /// One turn's object. `seq` is the turn index, so re-posting a turn replaces
 /// it rather than duplicating it — the same idempotence the event log has.
 fn part_key(
@@ -321,8 +333,9 @@ pub async fn post_turn(
     // Object before row, as everywhere here: a `part_count` that outruns the
     // objects it counts would make the whole scene unreadable, where an object
     // the count has not reached yet is simply not read.
+    let put_key = key.clone();
     tokio::task::spawn_blocking(move || {
-        objects.put(&key, bytes, "application/json")
+        objects.put(&put_key, bytes, "application/json")
     })
     .await
     .map_err(|e| ApiError::internal(format!("object task: {e}")))?
@@ -330,16 +343,28 @@ pub async fn post_turn(
         ApiError::internal(format!("could not store the turn: {e}"))
     })?;
 
-    let updated = ChatSessionRow {
+    let turn = crate::store::ChatTurnUpdate {
         covered_lemmas: body.covered_lemmas.join(","),
         turn_count: body.turn_count,
         outcome: body.outcome,
         part_count: body.seq + 1,
         ended_at_ms: body.ended_at_ms,
         updated_at_ms: now_ms(),
-        ..row
     };
-    state.store.chat_session_put(&user, updated.clone()).await?;
+    // An UPDATE, not an upsert of the row read above: a DELETE that landed
+    // since then must stay deleted. The object just written belongs to a
+    // scene that no longer exists, so it goes too.
+    let Some(updated) = state
+        .store
+        .chat_session_append(&user, &row.id, turn)
+        .await?
+    else {
+        let objects = store(&state)?;
+        let orphan = part_key(&user, &id, body.seq)?;
+        let _ =
+            tokio::task::spawn_blocking(move || objects.delete(&orphan)).await;
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such scene"));
+    };
     Ok(Json(updated.into()))
 }
 
@@ -370,12 +395,18 @@ pub async fn get_session(
     // Every object for this scene in one blocking hop: the store is a
     // same-region HTTP call, so N small reads is N fast reads, and doing them
     // on the async runtime would block it.
-    let head = row.object_key.clone();
+    // Derived, never `row.object_key` — see [`legacy_key`]. The split head
+    // first; a scene saved before the split has only the legacy object.
+    let head = head_key(&user, &id)?;
+    let legacy = legacy_key(&user, &id)?;
     let parts: Vec<String> = (0..row.part_count.max(0))
         .map(|seq| part_key(&user, &id, seq))
         .collect::<Result<_, _>>()?;
     let read = tokio::task::spawn_blocking(move || {
-        let head = objects.get(&head);
+        let head = match objects.get(&head) {
+            Ok(None) => objects.get(&legacy),
+            other => other,
+        };
         let parts: Vec<_> = parts.iter().map(|k| objects.get(k)).collect();
         (head, parts)
     })
@@ -447,18 +478,22 @@ pub async fn delete_session(
     // retried. Dropping the row first would orphan the conversation in the
     // bucket with nothing left pointing at it — precisely what a delete button
     // is for.
-    let head = row.object_key.clone();
+    // Every key this scene can have, derived rather than read from the row:
+    // both head locations, because a scene saved before the split and
+    // re-saved after it has BOTH, and deleting only the one the row named
+    // left the other behind.
+    let heads = [head_key(&user, &id)?, legacy_key(&user, &id)?];
     let parts: Vec<String> = (0..row.part_count.max(0))
         .map(|seq| part_key(&user, &id, seq))
         .collect::<Result<_, _>>()?;
     tokio::task::spawn_blocking(move || {
-        // Parts first, head last. `part_count` lives on the row, so the head
+        // Parts first, heads last. `part_count` lives on the row, so a head
         // going while the row survives is recoverable; a head deleted before
         // its parts would leave objects nothing points at.
-        for key in &parts {
+        for key in parts.iter().chain(&heads) {
             objects.delete(key)?;
         }
-        objects.delete(&head)
+        Ok::<_, crate::objects::ObjectError>(())
     })
     .await
     .map_err(|e| ApiError::internal(format!("object task: {e}")))?

@@ -396,6 +396,18 @@ pub struct ApiKeyRow {
     pub sealed: bool,
 }
 
+/// What appending one turn changes on a saved scene's row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatTurnUpdate {
+    pub covered_lemmas: String,
+    pub turn_count: i32,
+    pub outcome: Option<String>,
+    /// `seq + 1` of the turn appended; the row keeps the greater.
+    pub part_count: i32,
+    pub ended_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+}
+
 /// One row of `chat_sessions` — a saved scene's metadata (SV-10).
 ///
 /// The transcript is NOT here: it lives in object storage under
@@ -929,6 +941,20 @@ pub trait Store: Send + Sync {
         user_id: &str,
         row: ChatSessionRow,
     ) -> anyhow::Result<()>;
+
+    /// Record one appended turn on an EXISTING scene; `None` when there is
+    /// no such row.
+    ///
+    /// An update, never an upsert. Appending used to read the row, write the
+    /// object, then upsert the whole row back — so a DELETE landing between
+    /// the read and the upsert was undone by it, and the deleted scene came
+    /// back. A turn for a scene that is gone now finds nothing to update.
+    async fn chat_session_append(
+        &self,
+        user_id: &str,
+        id: &str,
+        turn: ChatTurnUpdate,
+    ) -> anyhow::Result<Option<ChatSessionRow>>;
 
     /// This user's scenes, newest first. `lang` filters when given.
     async fn chat_sessions(
@@ -1969,12 +1995,40 @@ impl Store for InMemoryStore {
             .find(|(u, r)| u == user_id && r.id == row.id)
         {
             row.part_count = row.part_count.max(existing.part_count);
+            // As the Postgres upsert does: a scene keeps the language and the
+            // start it was created with. The two used to differ here, so a
+            // test against this store passed what Postgres did not do.
+            row.lang = existing.lang.clone();
+            row.started_at_ms = existing.started_at_ms;
         }
         inner
             .chat_sessions
             .retain(|(u, r)| !(u == user_id && r.id == row.id));
         inner.chat_sessions.push((user_id.to_string(), row));
         Ok(())
+    }
+
+    async fn chat_session_append(
+        &self,
+        user_id: &str,
+        id: &str,
+        turn: ChatTurnUpdate,
+    ) -> anyhow::Result<Option<ChatSessionRow>> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some((_, row)) = inner
+            .chat_sessions
+            .iter_mut()
+            .find(|(u, r)| u == user_id && r.id == id)
+        else {
+            return Ok(None);
+        };
+        row.covered_lemmas = turn.covered_lemmas;
+        row.turn_count = turn.turn_count;
+        row.outcome = turn.outcome;
+        row.part_count = row.part_count.max(turn.part_count);
+        row.ended_at_ms = turn.ended_at_ms;
+        row.updated_at_ms = turn.updated_at_ms;
+        Ok(Some(row.clone()))
     }
 
     async fn chat_sessions(
@@ -2336,6 +2390,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0029_chat_session_parts.sql",
         include_str!("../migrations/0029_chat_session_parts.sql"),
+    ),
+    (
+        "0030_rls_chat_sessions_api_keys.sql",
+        include_str!("../migrations/0030_rls_chat_sessions_api_keys.sql"),
     ),
 ];
 
@@ -4749,6 +4807,11 @@ mod pg {
                    covered_lemmas = EXCLUDED.covered_lemmas,
                    turn_count = EXCLUDED.turn_count,
                    outcome = EXCLUDED.outcome,
+                   -- Where the head is NOW. A row saved before the head
+                   -- moved to `head.json` kept pointing at its old object
+                   -- after a re-save; reads and deletes no longer trust the
+                   -- column, but it should not lie either.
+                   object_key = EXCLUDED.object_key,
                    -- Never DOWN. Re-planning a scene rewrites the head and
                    -- calls this again; taking the incoming value would strand
                    -- every turn already appended, unreadable and undeletable.
@@ -4774,6 +4837,39 @@ mod pg {
             .execute(&self.pool)
             .await?;
             Ok(())
+        }
+
+        async fn chat_session_append(
+            &self,
+            user_id: &str,
+            id: &str,
+            turn: ChatTurnUpdate,
+        ) -> anyhow::Result<Option<ChatSessionRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "UPDATE chat_sessions SET
+                   covered_lemmas = $3,
+                   turn_count = $4,
+                   outcome = $5,
+                   part_count = GREATEST(part_count, $6),
+                   ended_at_ms = $7,
+                   updated_at_ms = $8
+                 WHERE user_id = $1 AND id = $2
+                 RETURNING id, lang, title, goal, target_lemmas, \
+                   covered_lemmas, turn_count, outcome, object_key, \
+                   part_count, started_at_ms, ended_at_ms, updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(&turn.covered_lemmas)
+            .bind(turn.turn_count)
+            .bind(&turn.outcome)
+            .bind(turn.part_count)
+            .bind(turn.ended_at_ms)
+            .bind(turn.updated_at_ms)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(row_to_chat_session))
         }
 
         async fn chat_sessions(

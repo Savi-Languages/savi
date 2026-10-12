@@ -8,7 +8,9 @@
 //!     --nocapture
 #![cfg(feature = "postgres")]
 
-use savi_cloud::store::{PgStore, Store};
+use savi_cloud::store::{
+    ApiKeyRow, ChatSessionRow, ChatTurnUpdate, PgStore, Store,
+};
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::EventBatch;
 
@@ -1081,4 +1083,139 @@ async fn deliberate_ambient_filter_on_real_postgres() {
     );
 
     store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+// ── SV-10's two tables, which no Postgres test touched before ──────────────
+
+fn chat_row(id: &str, lang: &str, key: &str, parts: i32) -> ChatSessionRow {
+    ChatSessionRow {
+        id: id.into(),
+        lang: lang.into(),
+        title: "Check-in".into(),
+        goal: "Check the bag.".into(),
+        target_lemmas: "maleta".into(),
+        covered_lemmas: String::new(),
+        turn_count: 0,
+        outcome: None,
+        object_key: key.into(),
+        part_count: parts,
+        started_at_ms: 1,
+        ended_at_ms: None,
+        updated_at_ms: 1,
+    }
+}
+
+fn turn(parts: i32) -> ChatTurnUpdate {
+    ChatTurnUpdate {
+        covered_lemmas: "maleta".into(),
+        turn_count: parts,
+        outcome: None,
+        part_count: parts,
+        ended_at_ms: None,
+        updated_at_ms: 2,
+    }
+}
+
+#[tokio::test]
+async fn chat_sessions_upsert_append_and_delete_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres integration test");
+        return;
+    };
+    let user = format!("itest-{}", uuid::Uuid::new_v4());
+
+    store
+        .chat_session_put(&user, chat_row("s1", "es", "chat/old.json", 0))
+        .await
+        .unwrap();
+    let after = store
+        .chat_session_append(&user, "s1", turn(3))
+        .await
+        .unwrap()
+        .expect("an existing scene takes the turn");
+    assert_eq!(after.part_count, 3);
+    assert_eq!(after.covered_lemmas, "maleta");
+
+    // Re-saving the head (a re-plan) keeps the parts, the language and the
+    // start, and moves the head pointer — the in-memory store's behaviour.
+    store
+        .chat_session_put(&user, chat_row("s1", "fr", "chat/new.json", 0))
+        .await
+        .unwrap();
+    let row = store.chat_session(&user, "s1").await.unwrap().unwrap();
+    assert_eq!(row.part_count, 3, "part_count never goes down");
+    assert_eq!(row.lang, "es");
+    assert_eq!(row.object_key, "chat/new.json");
+
+    // An append never resurrects a deleted scene.
+    assert!(store.chat_session_delete(&user, "s1").await.unwrap());
+    assert!(store
+        .chat_session_append(&user, "s1", turn(4))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.chat_session(&user, "s1").await.unwrap().is_none());
+
+    // And it is scoped: another user's id never matches.
+    store
+        .chat_session_put(&user, chat_row("s2", "es", "k", 0))
+        .await
+        .unwrap();
+    assert!(store
+        .chat_session_append("someone-else", "s2", turn(1))
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn api_keys_round_trip_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres integration test");
+        return;
+    };
+    let user = format!("itest-{}", uuid::Uuid::new_v4());
+    let row = ApiKeyRow {
+        id: "k1".into(),
+        provider: "anthropic".into(),
+        key_value: "c2VhbGVk".into(),
+        label: Some("mine".into()),
+        exhausted_until_ms: 0,
+        created_at_ms: 5,
+        model: None,
+        sealed: true,
+    };
+    store.api_key_put(&user, row.clone()).await.unwrap();
+    let rows = store.api_keys(&user, Some("anthropic")).await.unwrap();
+    assert_eq!(rows, vec![row]);
+    assert!(store
+        .api_keys("someone-else", None)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!store.api_key_delete("someone-else", "k1").await.unwrap());
+    assert!(store.api_key_delete(&user, "k1").await.unwrap());
+    assert!(store.api_keys(&user, None).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sv10_tables_have_row_level_security_on() {
+    // With RLS on and no policy, Supabase's Data API roles see nothing. The
+    // cloud is unaffected: it connects as the owner.
+    let Some(_store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres integration test");
+        return;
+    };
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    for table in ["chat_sessions", "api_keys"] {
+        let on: bool = sqlx::query_scalar(
+            "SELECT relrowsecurity FROM pg_class WHERE relname = $1",
+        )
+        .bind(table)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(on, "{table} must have row-level security enabled");
+    }
 }

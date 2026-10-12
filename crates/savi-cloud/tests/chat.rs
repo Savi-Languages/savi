@@ -18,8 +18,15 @@ use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
 
 fn app_with(objects: Option<Arc<dyn ObjectStore>>) -> axum::Router {
+    app_on(objects, Arc::new(InMemoryStore::default()))
+}
+
+fn app_on(
+    objects: Option<Arc<dyn ObjectStore>>,
+    store: Arc<InMemoryStore>,
+) -> axum::Router {
     let state = Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -775,4 +782,111 @@ async fn an_absurd_turn_index_is_refused() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(objects.keys().len(), 1, "head only");
+}
+
+// ── Keys are derived, never read from the row ──────────────────────────────
+
+/// The router, its objects, AND its store, for tests that have to reach
+/// around the handlers the way someone with table access could.
+fn app_and_store(
+) -> (axum::Router, Arc<InMemoryObjectStore>, Arc<InMemoryStore>) {
+    let objects = Arc::new(InMemoryObjectStore::new());
+    let store = Arc::new(InMemoryStore::default());
+    (app_on(Some(objects.clone()), store.clone()), objects, store)
+}
+
+#[tokio::test]
+async fn a_rewritten_object_key_cannot_reach_another_users_scene() {
+    // `object_key` is a column, so it is only as trustworthy as whoever can
+    // write the table. Read from the row, pointing your own row at someone
+    // else's head let you read it — and delete it.
+    use savi_cloud::store::Store;
+    let (app, objects, store) = app_and_store();
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "bob", Some(scene("b1"))),
+    )
+    .await;
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "eve", Some(scene("e1"))),
+    )
+    .await;
+    let mut row = store.chat_session("eve", "e1").await.unwrap().unwrap();
+    row.object_key = "chat/bob/b1/head.json".into();
+    store.chat_session_put("eve", row).await.unwrap();
+    objects.delete("chat/eve/e1/head.json").unwrap();
+
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/e1", "eve", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["transcript"], serde_json::Value::Null, "{detail}");
+
+    send(&app, req("DELETE", "/v2/chat/sessions/e1", "eve", None)).await;
+    assert!(
+        objects.get("chat/bob/b1/head.json").unwrap().is_some(),
+        "bob's scene must survive eve's delete"
+    );
+}
+
+#[tokio::test]
+async fn a_scene_saved_before_the_split_opens_and_deletes_completely() {
+    // Before the transcript was split, a scene lived in ONE object at
+    // `chat/<user>/<id>.json`. Re-saved after the split it has a `head.json`
+    // as well, and deleting only the key the row named left the other.
+    let (app, objects) = app();
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    let head = objects.get("chat/leon/s1/head.json").unwrap().unwrap();
+    objects.delete("chat/leon/s1/head.json").unwrap();
+    objects
+        .put("chat/leon/s1.json", head, "application/json")
+        .unwrap();
+
+    let (status, detail) =
+        send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["transcript"]["beats"][0]["say"], "¿Su pasaporte?");
+
+    // Re-saved: now both objects exist.
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    assert_eq!(objects.keys().len(), 2);
+    send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert!(objects.keys().is_empty(), "{:?}", objects.keys());
+}
+
+#[tokio::test]
+async fn appending_to_a_deleted_scene_does_not_bring_it_back() {
+    // Appending read the row, wrote the object, then upserted the row back —
+    // so a DELETE between the two was undone. An append is now an update
+    // that finds nothing to update.
+    use savi_cloud::store::{ChatTurnUpdate, Store};
+    let (app, _objects, store) = app_and_store();
+    send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    send(&app, req("DELETE", "/v2/chat/sessions/s1", "leon", None)).await;
+    let turn = ChatTurnUpdate {
+        covered_lemmas: String::new(),
+        turn_count: 1,
+        outcome: None,
+        part_count: 1,
+        ended_at_ms: None,
+        updated_at_ms: 1,
+    };
+    assert!(store
+        .chat_session_append("leon", "s1", turn)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.chat_session("leon", "s1").await.unwrap().is_none());
 }
