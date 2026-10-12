@@ -5,7 +5,8 @@ import { ApiClient } from "./api";
 import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
 import { OfflineQueue, createQueueStore } from "./offlineQueue";
-import { PlaybackPositions } from "./playbackPosition";
+import { trackAnalyticsEvent } from "./analytics";
+import { noticeMissingRoute, PlaybackPositions } from "./playbackPosition";
 
 // TWO backends. `api` = the CLOUD (words report + mark-known — the source of
 // truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio, synthesis,
@@ -32,10 +33,21 @@ export const drive = new DriveClient({
  *  instead of restarting at 0. Local storage first; the cloud copy (LWW) lets
  *  another device pick up from here too. */
 export const positions = new PlaybackPositions(undefined, {
-  remote: {
-    get: (key) => api.getPlaybackPosition(key),
-    put: (key, row, opts) => api.putPlaybackPosition(key, row, opts),
-  },
+  remote: noticeMissingRoute(
+    {
+      get: (key) => api.getPlaybackPosition(key),
+      put: (key, row, opts) => api.putPlaybackPosition(key, row, opts),
+    },
+    () => {
+      // Resume still works on each device; only the cross-device half is off.
+      // Most likely the cloud is older than this app — compare /v2/info.
+      console.warn(
+        "savi: playback positions are NOT syncing across devices — the cloud has no /v2/playback-positions (HTTP 404). " +
+          "Resume works per device only. Check /v2/info: the cloud is probably older than this app (a PR web preview talks to the live cloud).",
+      );
+      trackAnalyticsEvent({ event: "playback_position_sync_unavailable", properties: { status: 404 } });
+    },
+  ),
 });
 
 /**

@@ -71,6 +71,33 @@ export interface RemotePositions {
   put(keyHash: string, row: StoredPosition, opts: { keepalive: boolean }): Promise<unknown>;
 }
 
+/**
+ * Wrap the cloud half so a MISSING endpoint is noticed, once. Every failure is
+ * already survivable (the local copy resumes this device), which is exactly
+ * what makes a 404 dangerous: a cloud that predates `/v2/playback-positions`
+ * — a stale deploy, or a PR's web preview, which talks to the live cloud —
+ * turns cross-device resume off with no visible symptom except "the other
+ * device didn't pick up where I left off". Errors still propagate unchanged.
+ */
+export function noticeMissingRoute(remote: RemotePositions, onMissing: () => void): RemotePositions {
+  let noticed = false;
+  const check = (e: unknown): never => {
+    if (!noticed && (e as { status?: unknown } | null)?.status === 404) {
+      noticed = true;
+      try {
+        onMissing();
+      } catch {
+        // a reporting failure must not become a playback failure
+      }
+    }
+    throw e;
+  };
+  return {
+    get: (keyHash) => remote.get(keyHash).catch(check),
+    put: (keyHash, row, opts) => remote.put(keyHash, row, opts).catch(check),
+  };
+}
+
 /** SHA-256 hex of an episode identity — the key the cloud sees. Computed
  *  synchronously (`sha256Hex`), so it works on a plain-http LAN host with no
  *  WebCrypto; async only to keep the store's injectable `hash` signature. */

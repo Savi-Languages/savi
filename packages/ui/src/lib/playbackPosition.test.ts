@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   END_GUARD_MS,
   MIN_RESUME_MS,
@@ -7,6 +7,7 @@ import {
   PlaybackPositions,
   type PositionStore,
   REMOTE_INTERVAL_MS,
+  noticeMissingRoute,
   playbackKeyHash,
   type RemotePositions,
   resumePositionMs,
@@ -336,5 +337,34 @@ describe("resumePositionMs", () => {
   it("uses the saved position as-is when duration is unknown", () => {
     expect(resumePositionMs(120_000, NaN)).toBe(120_000);
     expect(resumePositionMs(120_000, 0)).toBe(120_000);
+  });
+});
+
+describe("noticeMissingRoute", () => {
+  const err = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+  it("reports a missing endpoint once, and still fails the call so the local copy is used", async () => {
+    const onMissing = vi.fn();
+    const remote = noticeMissingRoute(
+      { get: async () => Promise.reject(err(404)), put: async () => Promise.reject(err(404)) },
+      onMissing,
+    );
+    await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+    await expect(remote.put("h", { positionMs: 1, durationMs: null, updatedAtMs: 1 }, { keepalive: false })).rejects.toMatchObject({ status: 404 });
+    expect(onMissing).toHaveBeenCalledTimes(1);
+    // And the store treats it as "the cloud couldn't say".
+    const positions = new PlaybackPositions(new MemoryStorage(), { remote, hash: async (k) => k });
+    expect(await positions.readRemote("ep")).toBeUndefined();
+  });
+
+  it("stays quiet for other failures (offline, signed out, 5xx) and for success", async () => {
+    const onMissing = vi.fn();
+    for (const status of [0, 401, 500]) {
+      const remote = noticeMissingRoute({ get: async () => Promise.reject(err(status)), put: async () => null }, onMissing);
+      await expect(remote.get("h")).rejects.toBeTruthy();
+    }
+    const ok = noticeMissingRoute({ get: async () => null, put: async () => null }, onMissing);
+    expect(await ok.get("h")).toBeNull();
+    expect(onMissing).not.toHaveBeenCalled();
   });
 });
