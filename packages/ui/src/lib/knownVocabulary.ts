@@ -60,7 +60,7 @@ export function applyKnownVocabulary(annotated:AnnotatedResponse):AnnotatedRespo
   const owner=scope();const saved=owner?snapshot(owner):undefined;
   if(!saved)return annotated;
   const result={...annotated,lines:annotated.lines.map(line=>({...line,tokens:line.tokens.map(token=>{
-    const bucket=token.lemma&&token.reportable!==false&&Object.hasOwn(saved.entries,token.lemma)?saved.entries[token.lemma]:undefined;
+    const bucket=token.lemma&&token.reportable!==false&&Object.prototype.hasOwnProperty.call(saved.entries,token.lemma)?saved.entries[token.lemma]:undefined;
     return bucket?{...token,bucket,status:bucket==='known'?'known' as const:'studied' as const}:token;
   })}))};
   originals.set(result,annotated);return result;
