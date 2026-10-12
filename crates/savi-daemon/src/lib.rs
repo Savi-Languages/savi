@@ -1569,7 +1569,12 @@ async fn delete_episode(
         {
             return Err(ApiError::not_found(format!("episode '{id}' not found")));
         }
-        episode_store::delete_episode_artifacts_unlocked(&library, &id).map_err(ApiError::from)
+        let origin = if force { "explicit_delete_request" } else { "sync_cleanup_request" };
+        let mut trace = capture_diagnostics::Attempt::new(&library, &lock_key, "local_cleanup", origin);
+        let result = episode_store::delete_episode_artifacts_unlocked(&library, &id);
+        let facts = serde_json::json!({ "deleted": result.as_ref().ok() });
+        trace.finish(&result, facts);
+        result.map_err(ApiError::from)
     })
     .await
     .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
