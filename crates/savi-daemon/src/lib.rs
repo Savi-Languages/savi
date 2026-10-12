@@ -1723,7 +1723,7 @@ async fn post_take_import(
                 let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
                 let take_id =
                     store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
-                episode_store::rebuild_deliverable(&store, &library)?;
+                episode_store::rebuild_deliverable_with_origin(&store, &library, "sync_import_request")?;
                 Ok(Some((take_id, covered)))
             })();
             let _ = std::fs::remove_dir_all(&scratch);
