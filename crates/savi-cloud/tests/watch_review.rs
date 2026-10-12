@@ -1090,7 +1090,7 @@ async fn conditional_review_read_omits_unchanged_history_and_invalidates_on_acti
 #[tokio::test]
 async fn japanese_background_mode_does_not_capture_spanish_hovers() {
     use serde_json::json;
-    let completion=r#"{"decision":"skip","category":"already_known","focus":"","quote":"","meaning":"","reason":"Familiar ordinary phrase","novelty":"","confidence":0.95,"targetLemmas":[]}"#;
+    let completion=r#"{"decision":"save","category":"new_expression","focus":"preparar la comida","quote":"Preparé la comida","meaning":"prepared the food","reason":"Useful expression","novelty":"A reusable collocation for meal preparation","confidence":0.95,"targetLemmas":[]}"#;
     let fake=Arc::new(savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter",Ok(completion)));
     let a=app_with_ai(Some(savi_cloud::ai::AiState::from_parts(vec![savi_cloud::ai::ChatProvider::new("openrouter",false,"openrouter/free")],vec![],fake.clone())));
     for key in ["saviSavePausedHovers","saviBackgroundReview"] {
