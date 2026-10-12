@@ -13,8 +13,9 @@
 
 import { useEffect, useState } from "react";
 import { libraryListing } from "../lib/immersion";
-import { useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
-import { backTarget, navigate } from "../lib/navigation";
+import { loadAudioSync, useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
+import { api } from "../lib/instances";
+import { goBack, navigate } from "../lib/navigation";
 import { pendingOutcome, type PendingRoute } from "../lib/episodeRoute";
 
 /** After this long without an answer, say so (and keep offering Back). */
@@ -37,9 +38,21 @@ export default function EpisodeResolver({ pending }: Props) {
 
   const isShow = "pendingShow" in pending;
 
-  const leave = () => {
-    const target = backTarget(pending);
-    navigate(target ?? { page: "relisten" }, { replace: true });
+  // Real Back: browser back when the entry beneath IS where this goes (show →
+  // episode → reload → Back must not leave two identical show entries),
+  // otherwise this entry is replaced. The current route is `pending`.
+  const leave = () => goBack();
+
+  // Retry the whole chain, not just the listing: if the audio-sync setting
+  // failed to load (or never finished — the API client has no timeout),
+  // Drive is never listed and every Retry would fail the same way.
+  const retry = () => {
+    setState("loading");
+    if (syncFailed || !syncLoaded) {
+      void loadAudioSync(api).finally(() => setAttempt((n) => n + 1));
+    } else {
+      setAttempt((n) => n + 1);
+    }
   };
 
   useEffect(() => {
@@ -95,7 +108,7 @@ export default function EpisodeResolver({ pending }: Props) {
           {state !== "gone" && (
             <div className="flex justify-center gap-2" style={{ marginTop: 12 }}>
               {(state === "unavailable" || slow) && (
-                <button className="primary-btn" onClick={() => setAttempt((n) => n + 1)}>
+                <button className="primary-btn" onClick={retry}>
                   Retry
                 </button>
               )}

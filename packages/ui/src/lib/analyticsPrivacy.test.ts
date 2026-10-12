@@ -65,6 +65,26 @@ describe("redactUrl / redactProperties", () => {
   });
 });
 
+describe("autocaptured links and sentinels", () => {
+  it("strips href / attr__href from $elements_chain and $elements", () => {
+    const chain =
+      'a.link:attr__class="link"attr__href="https://www.themoviedb.org/tv/1399/season/1/episode/2"href="https://www.themoviedb.org/tv/1399/season/1/episode/2"nth-child="1";div.card:nth-child="2"';
+    const out = redactProperties({
+      $elements_chain: chain,
+      $elements: [{ tag_name: "a", href: "https://www.themoviedb.org/tv/1399", attr__href: "https://x/y", nth_child: 1 }],
+    })!;
+    expect(JSON.stringify(out)).not.toMatch(/themoviedb|https:\/\/x/);
+    expect(out.$elements_chain).toContain('a.link:attr__class="link"');
+    expect(out.$elements_chain).toContain("div.card");
+    expect(out.$elements).toEqual([{ tag_name: "a", nth_child: 1 }]);
+  });
+
+  it("keeps posthog's $direct referrer, and names the desktop webview's scheme", () => {
+    expect(redactUrl("$direct")).toBe("$direct");
+    expect(redactUrl(`tauri://localhost/relisten/show/${T1}`)).toBe("tauri://localhost/relisten/show/:show");
+  });
+});
+
 describe("before_send", () => {
   it("redacts properties and the $set / $set_once person properties", () => {
     const event = redactCapturedEvent({
@@ -89,6 +109,13 @@ describe("the PostHog init config both hosts spread", () => {
     expect(POSTHOG_PRIVACY_CONFIG.disable_session_recording).toBe(true);
     expect(POSTHOG_PRIVACY_CONFIG.session_recording.maskTextSelector).toBe("*");
     expect(POSTHOG_PRIVACY_CONFIG.before_send).toBe(redactCapturedEvent);
+    // Paths that bypass before_send are pinned off in code, not left to the
+    // project's remote settings.
+    expect(POSTHOG_PRIVACY_CONFIG.advanced_disable_flags).toBe(true);
+    expect(POSTHOG_PRIVACY_CONFIG.capture_heatmaps).toBe(false);
+    expect(POSTHOG_PRIVACY_CONFIG.capture_performance).toBe(false);
+    expect(POSTHOG_PRIVACY_CONFIG.enable_recording_console_log).toBe(false);
+    expect(POSTHOG_PRIVACY_CONFIG.logs.captureConsoleLogs).toBe(false);
   });
 
   it("is actually wired into both hosts' posthog.init", () => {

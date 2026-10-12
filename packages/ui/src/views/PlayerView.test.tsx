@@ -36,6 +36,8 @@ const h = vi.hoisted(() => {
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
     audio: null as HTMLAudioElement | null,
+    /** Events the player queued for the cloud (heard lines etc.). */
+    enqueued: [] as { kind: string; payload: unknown }[],
   };
   return { state, MemoryStorage };
 });
@@ -49,6 +51,9 @@ vi.mock("../lib/instances", async () => {
     },
     async put(key: string, row: StoredPosition, opts: { keepalive: boolean }) {
       h.state.puts.push({ key, positionMs: row.positionMs, keepalive: opts.keepalive });
+      // Last-write-wins, ties accept — the server's rule.
+      const cur = h.state.cloud.get(key) as StoredPosition | undefined;
+      if (cur && row.updatedAtMs < cur.updatedAtMs) return cur;
       h.state.cloud.set(key, row);
       return row;
     },
@@ -58,10 +63,19 @@ vi.mock("../lib/instances", async () => {
     positions: new PlaybackPositions(h.state.storage as unknown as PositionStore, {
       remote,
       hash: async (k: string) => `h(${k})`,
+      // Read the clock at CALL time, so the store and the test's fake clock
+      // (vi.setSystemTime) agree — a captured real Date.now made every cloud
+      // row look newer, and would start failing these tests in 2027.
+      now: () => Date.now(),
     }),
     daemonApi: { getAnnotated: () => Promise.reject(new Error("no daemon")) },
     drainSoon: () => {},
-    queue: { enqueue: () => Promise.resolve() },
+    queue: {
+      enqueue: (kind: string, payload: unknown) => {
+        h.state.enqueued.push({ kind, payload });
+        return Promise.resolve();
+      },
+    },
   };
 });
 
@@ -73,7 +87,15 @@ vi.mock("../lib/audioSource", () => ({
       source: "test",
       lang: "es",
       spans: [],
-      lines: [{ index: 0, text: "hola", startMs: 1000, endMs: 3000, sourceStartMs: 1000 }],
+      // A line every 10 s across the whole 20-minute episode, so any span the
+      // tracker wrongly treats as listening fires lines.
+      lines: Array.from({ length: 120 }, (_, i) => ({
+        index: i,
+        text: i === 0 ? "hola" : `line ${i}`,
+        startMs: i * 10_000 + 1_000,
+        endMs: i * 10_000 + 5_000,
+        sourceStartMs: i * 10_000 + 1_000,
+      })),
     }),
   primeServiceWorkerToken: () => Promise.resolve(),
 }));
@@ -104,7 +126,15 @@ function fakeMedia(el: HTMLAudioElement) {
   const m = { readyState: 0, currentTime: 0, paused: true, ended: false, error: null as MediaError | null };
   Object.defineProperties(el, {
     readyState: { get: () => m.readyState, configurable: true },
-    currentTime: { get: () => m.currentTime, set: (v: number) => (m.currentTime = v), configurable: true },
+    // Like a real element: a seek fires `timeupdate` (asynchronously).
+    currentTime: {
+      get: () => m.currentTime,
+      set: (v: number) => {
+        m.currentTime = v;
+        queueMicrotask(() => el.dispatchEvent(new Event("timeupdate")));
+      },
+      configurable: true,
+    },
     duration: { get: () => (m.readyState >= 1 ? DUR_S : NaN), configurable: true },
     paused: { get: () => m.paused, configurable: true },
     ended: { get: () => m.ended, configurable: true },
@@ -125,6 +155,7 @@ function fakeMedia(el: HTMLAudioElement) {
     m.error = null;
     m.readyState = 0;
     m.currentTime = 0;
+    m.paused = true; // load() sets paused, without a pause event
     el.dispatchEvent(new Event("timeupdate"));
   });
   return {
@@ -138,9 +169,17 @@ function fakeMedia(el: HTMLAudioElement) {
       vi.setSystemTime(Date.now() + 200); // past the 100 ms sample throttle
       el.dispatchEvent(new Event("timeupdate"));
     },
-    fail() {
-      m.error = { code: 4, message: "Format error" } as MediaError;
+    fail(code = 4) {
+      m.error = { code, message: "Format error" } as MediaError;
       el.dispatchEvent(new Event("error"));
+    },
+    /** Playback reaches the end: a real element pauses, then ends. */
+    end() {
+      m.currentTime = DUR_S;
+      m.paused = true;
+      el.dispatchEvent(new Event("pause"));
+      m.ended = true;
+      el.dispatchEvent(new Event("ended"));
     },
   };
 }
@@ -162,6 +201,7 @@ async function mount() {
   return { ...view, media };
 }
 
+const heard = () => h.state.enqueued.filter((e) => e.kind === "heardText").length;
 const local = () => JSON.parse(h.state.storage.getItem("savi.pos:cap-1") ?? "null") as StoredPosition | null;
 const play = () => fireEvent.click(screen.getByRole("button", { name: "Play" }));
 
@@ -170,6 +210,8 @@ beforeEach(() => {
   vi.setSystemTime(1_800_000_000_000);
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => {});
+  // jsdom has no layout; the transcript auto-scroll calls this.
+  Element.prototype.scrollIntoView = () => {};
   h.state.storage.map.clear();
   // One store instance for the whole file: reset its throttle + hold state.
   positions.setRemote(h.state.remote as RemotePositions);
@@ -177,6 +219,7 @@ beforeEach(() => {
   h.state.puts.length = 0;
   h.state.gate = null;
   h.state.clockSamples.length = 0;
+  h.state.enqueued.length = 0;
   setVisibility("visible");
 });
 
@@ -263,19 +306,131 @@ describe("PlayerView resume points", () => {
     expect(h.state.puts.at(-1)?.positionMs).toBe(52_000);
   });
 
-  it("a late cloud answer never moves the playhead after the listener pressed Play", async () => {
-    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: 1 }));
+  it("a slow first open: a late answer still moves the playhead after a quick Play, and the 0:00 never reaches the cloud", async () => {
+    // Second device, nothing local, cloud read slow (cold start). The
+    // listener taps Play at 0:00 before the answer arrives.
     let release!: () => void;
     h.state.gate = new Promise((r) => (release = r));
-    h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: 2 });
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
     const { media } = await mount();
     media.metadata();
-    expect(media.m.currentTime).toBe(100); // local copy, at once
     play();
-    media.at(101);
+    media.at(2);
     release();
     await flush();
-    expect(media.m.currentTime).toBe(101);
+    expect(media.m.currentTime).toBe(600); // followed the other device
+    expect(h.state.puts.every((p) => p.positionMs !== 0)).toBe(true);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a late cloud answer never moves the playhead after a seek, or after real listening", async () => {
+    for (const how of ["seek", "listened"] as const) {
+      cleanup();
+      h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: 1 }));
+      let release!: () => void;
+      h.state.gate = new Promise((r) => (release = r));
+      h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: 2 });
+      const { media } = await mount();
+      media.metadata();
+      expect(media.m.currentTime).toBe(100); // local copy, at once
+      if (how === "seek") fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "200000" } });
+      else {
+        play();
+        media.at(115); // listened on past the 10 s window
+      }
+      const at = media.m.currentTime;
+      release();
+      await flush();
+      expect(media.m.currentTime, how).toBe(at);
+    }
+  });
+
+  it("following the other device logs NOTHING as heard here", async () => {
+    // Pause at 1:00, the phone sits in a pocket for 30 minutes while the
+    // desktop listens on to 9:00, then the phone comes back.
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(60);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    const before = heard();
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    h.state.cloud.set(KEY, { positionMs: 540_000, durationMs: null, updatedAtMs: Date.now() });
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(media.m.currentTime).toBe(540);
+    expect(heard()).toBe(before); // was ~48 lines before the re-anchor fix
+  });
+
+  it("does not follow a cloud position OLDER than this device's pause", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(900);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    h.state.cloud.set(KEY, { positionMs: 300_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("a stalled (unpaused but frozen) player never re-saves its frozen spot", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(100);
+    media.at(101);
+    await flush();
+    const puts = h.state.puts.length;
+    // Offline / buffering: still "playing", position stuck at 101 s for minutes.
+    for (let i = 0; i < 20; i++) {
+      vi.setSystemTime(Date.now() + 30_000);
+      media.at(101);
+    }
+    setVisibility("hidden");
+    await flush();
+    expect(h.state.puts.length).toBeLessThanOrEqual(puts + 1); // at most the one real flush
+    expect(h.state.puts.slice(puts).every((p) => p.positionMs === 101_000)).toBe(true);
+  });
+
+  it("an errored player flushes at once — a hide minutes later can't outrank the other device", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    media.fail(2); // network error; auto-recovery runs and fails to help
+    await flush();
+    const errorAt = Date.now();
+    // The phone saves 10 minutes later.
+    vi.setSystemTime(errorAt + 600_000);
+    h.state.cloud.set(KEY, { positionMs: 700_000, durationMs: null, updatedAtMs: Date.now() });
+    setVisibility("hidden");
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(700_000);
+  });
+
+  it("the recovery guard is released even when the reloaded play() never settles", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(30);
+    const el = h.state.audio!;
+    // After the reload, play() hangs forever (a network error after
+    // metadata never settles the pending promise).
+    el.play = vi.fn(() => new Promise<void>(() => {}));
+    media.fail(4);
+    await flush();
+    const loads = (el.load as ReturnType<typeof vi.fn>).mock.calls.length;
+    // A user Retry must still be able to reload.
+    media.fail(4); // inside the auto-retry window → shown, not auto-recovered
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+    expect((el.load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(loads + 1);
   });
 
   it("a late cloud answer before any interaction moves the playhead once", async () => {
@@ -312,7 +467,6 @@ describe("PlayerView resume points", () => {
     media.metadata();
     media.m.currentTime = 10;
     h.state.clockSamples.length = 0;
-    fireEvent.click(screen.getByRole("button", { name: "Next line" })); // no line after 10 s → no-op
     fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "600000" } });
     expect(h.state.clockSamples).toEqual([10, 600]);
   });

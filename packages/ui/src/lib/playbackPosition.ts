@@ -108,8 +108,14 @@ export async function playbackKeyHash(identity: string): Promise<string | null> 
 export interface SaveOptions {
   /** Write to the cloud now, ignoring the throttle. */
   flush?: boolean;
-  /** The page may be going away — see {@link RemotePositions.put}. */
+  /** The page may be going away — see {@link RemotePositions.put}. Also
+   *  skips the read hold: a page about to be discarded can't wait for it. */
   keepalive?: boolean;
+  /** When the position was actually OBSERVED (epoch ms), if that was earlier
+   *  than now — e.g. flushing the last good position of a player that errored
+   *  minutes ago. LWW must rank the write by when it was true, or it would
+   *  beat a newer position another device has saved since. */
+  observedAtMs?: number;
 }
 
 function defaultStorage(): PositionStore | null {
@@ -222,12 +228,18 @@ export class PlaybackPositions {
    */
   save(episodeKey: string, positionMs: number, durationMs: number | null = null, opts: SaveOptions = {}): void {
     if (!Number.isFinite(positionMs)) return;
+    const now = this.now();
+    const restarted = positionMs < MIN_RESUME_MS;
     const row: StoredPosition = {
-      positionMs: positionMs < MIN_RESUME_MS ? 0 : Math.round(positionMs),
+      positionMs: restarted ? 0 : Math.round(positionMs),
       durationMs: durationMs !== null && Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : null,
-      updatedAtMs: this.now(),
+      updatedAtMs: opts.observedAtMs !== undefined ? Math.min(opts.observedAtMs, now) : now,
     };
-    this.write(episodeKey, row, opts);
+    // A near-zero position stays on this device. Sent to the cloud it would
+    // read as "start fresh" with a new clock and wipe the other device's
+    // spot — exactly what a first open + quick Play produces. Only `finish()`
+    // tells other devices to start over.
+    this.write(episodeKey, row, opts, !restarted);
   }
 
   /** The episode played to the end: the next open, on any device, starts fresh. */
@@ -240,10 +252,11 @@ export class PlaybackPositions {
         updatedAtMs: this.now(),
       },
       { flush: true },
+      true,
     );
   }
 
-  private write(episodeKey: string, row: StoredPosition, opts: SaveOptions): void {
+  private write(episodeKey: string, row: StoredPosition, opts: SaveOptions, toCloud: boolean): void {
     if (this.storage) {
       try {
         this.storage.setItem(this.key(episodeKey), JSON.stringify(row));
@@ -251,18 +264,21 @@ export class PlaybackPositions {
         // storage full / private mode — losing a resume point is non-fatal
       }
     }
-    if (!this.remote) return;
+    if (!this.remote || !toCloud) return;
     const last = this.lastRemoteAt.get(episodeKey);
     if (!opts.flush && last !== undefined && row.updatedAtMs - last < REMOTE_INTERVAL_MS) return;
     this.lastRemoteAt.set(episodeKey, row.updatedAtMs);
     const keepalive = opts.keepalive ?? false;
     const hold = this.held.get(episodeKey);
-    if (hold) {
+    if (hold && !keepalive) {
       // The read hasn't answered yet: keep only the newest write.
       hold.row = row;
-      hold.keepalive ||= keepalive;
       return;
     }
+    // A keepalive write (pagehide / freeze) goes out NOW even mid-read: the
+    // page may be discarded before the read settles, and the hold's cap
+    // timer never fires on a dead page. It also supersedes anything held.
+    if (hold) hold.row = null;
     this.sendRemote(episodeKey, row, keepalive);
   }
 

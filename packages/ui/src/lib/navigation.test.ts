@@ -11,6 +11,7 @@ import {
   parsePath,
   resetRoute,
   routeToPath,
+  setRouteSalt,
   showToken,
   subscribeRoute,
   type Route,
@@ -196,6 +197,20 @@ describe("URLs (routeToPath / parsePath)", () => {
     // A pending route renders back to the same path (reload is idempotent).
     const pending: Route = { page: "relisten", pendingEpisode: { token: E, view: "synthesis", showToken: S } };
     expect(parsePath(routeToPath(pending))).toEqual(pending);
+  });
+
+  it("salts tokens per user: stable for one user, different for another, not reversible from a public id", () => {
+    try {
+      setRouteSalt("user-a");
+      const a1 = showToken("netflix:80209013");
+      expect(showToken("netflix:80209013")).toBe(a1); // stable across the user's devices
+      setRouteSalt("user-b");
+      expect(showToken("netflix:80209013")).not.toBe(a1);
+      setRouteSalt("");
+      expect(showToken("netflix:80209013")).not.toBe(a1); // the unsalted catalogue guess misses
+    } finally {
+      setRouteSalt("");
+    }
   });
 
   it("an episode token is its DURABLE identity: a daemon row and its Drive copy share one URL", () => {

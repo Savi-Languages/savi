@@ -133,9 +133,20 @@ const STATS_TABS: readonly StatsTab[] = ["time", "words"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
 const TOKEN_RE = /^[0-9a-f]{16}$/;
 
+/** Per-user salt (the signed-in user's id), so a token can't be reversed
+ *  against a public catalogue — `show:netflix:80209013` is guessable, the
+ *  same keyed by a user id is not — while staying stable across that user's
+ *  own devices, which is what lets a URL reopen anywhere they're signed in. */
+let routeSalt = "";
+
+/** Set by the auth gate on sign-in ("" on sign-out). */
+export function setRouteSalt(salt: string): void {
+  routeSalt = salt;
+}
+
 /** 64 bits of SHA-256: opaque, URL-safe, and collision-free at library size. */
 function routeToken(value: string): string {
-  return sha256Hex(value).slice(0, 16);
+  return sha256Hex(routeSalt ? `${routeSalt}\u0000${value}` : value).slice(0, 16);
 }
 
 /** The URL token for a show-grid key (`showGroups` key or `episode:<id>`). */

@@ -5,7 +5,7 @@ import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib
 import { loadCondensedPlayback } from "../lib/condensedPlayback";
 import { loadAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
-import { resetRoute } from "../lib/navigation";
+import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
@@ -44,6 +44,10 @@ export default function AuthGate({ client, signedIn }: Props) {
       // the URL the user was on.
       if (hadTokenRef.current) resetRoute();
     }
+    // URL tokens are keyed by the user, so the next account's links (and its
+    // back stack) don't resolve to this one's shows. Stable per user, so a
+    // link reopens on any of their devices.
+    setRouteSalt(session?.user?.id ?? "");
     hadTokenRef.current = token !== "";
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects

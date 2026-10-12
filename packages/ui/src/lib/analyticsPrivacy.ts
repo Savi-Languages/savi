@@ -18,13 +18,27 @@ import { redactRoutePath } from "./navigation";
  *  fragment. A same-app URL keeps its origin, so dashboards still group by
  *  host; anything unparseable becomes `/:other`. */
 export function redactUrl(value: string): string {
+  // posthog-js sentinels (`$direct` referrer) are not URLs; keep them.
+  if (value.startsWith("$")) return value;
   if (value.startsWith("/")) return redactRoutePath(value.split(/[?#]/)[0]);
   try {
     const url = new URL(value);
-    return url.origin + redactRoutePath(url.pathname);
+    // `origin` is the string "null" for non-special schemes — the desktop
+    // webview's tauri://localhost — so spell scheme + host out instead.
+    const base = url.origin !== "null" ? url.origin : `${url.protocol}//${url.host}`;
+    return base + redactRoutePath(url.pathname);
   } catch {
     return "/:other";
   }
+}
+
+/** Link targets autocapture records for a clicked element — `attr__href`
+ *  and `href` — e.g. a TMDB link naming the exact episode watched.
+ *  `mask_all_element_attributes` does not cover them. */
+const HREF_IN_CHAIN = /(?:attr__)?href="(?:[^"\\]|\\.)*"/g;
+
+function stripHrefs(chain: string): string {
+  return chain.replace(HREF_IN_CHAIN, "");
 }
 
 /** Is this property one that holds a URL or path? Matches posthog-js's own
@@ -43,7 +57,14 @@ export function redactProperties(props: Record<string, unknown> | undefined): Re
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
     if (TEXT_PROPERTIES.has(key)) continue;
-    if (typeof value === "string" && isUrlProperty(key)) out[key] = redactUrl(value);
+    if (key === "$elements_chain" && typeof value === "string") out[key] = stripHrefs(value);
+    else if (key === "$elements" && Array.isArray(value)) {
+      out[key] = value.map((el) => {
+        if (!el || typeof el !== "object") return el;
+        const { href: _href, attr__href: _attrHref, ...rest } = el as Record<string, unknown>;
+        return rest;
+      });
+    } else if (typeof value === "string" && isUrlProperty(key)) out[key] = redactUrl(value);
     else if ((key === "$set" || key === "$set_once") && value && typeof value === "object") {
       out[key] = redactProperties(value as Record<string, unknown>);
     } else out[key] = value;
@@ -83,6 +104,17 @@ export const POSTHOG_PRIVACY_CONFIG = {
   // `before_send` never sees. Turning it on needs a decision about that,
   // not a dashboard toggle. Masking stays as a second line if it ever is.
   disable_session_recording: true,
+  // Everything below sends data that `before_send` never sees, and each can be
+  // switched on from the PostHog project — so each is pinned off HERE:
+  // - /flags carries the raw `$initial_current_url` (query + fragment and
+  //   all) on identify and every 5 minutes; no feature flags are used.
+  advanced_disable_flags: true,
+  // - heatmaps key their data by the full href; web vitals nest $current_url.
+  capture_heatmaps: false,
+  capture_performance: false,
+  // - console capture ships console TEXT, and our console lines name episodes.
+  enable_recording_console_log: false,
+  logs: { captureConsoleLogs: false },
   session_recording: {
     maskAllInputs: true,
     maskTextSelector: "*",

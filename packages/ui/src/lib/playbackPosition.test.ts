@@ -287,6 +287,47 @@ describe("PlaybackPositions store (cloud)", () => {
   });
 });
 
+describe("PlaybackPositions store (review fixes)", () => {
+  it("keeps a near-zero position on this device — it never wipes the other device's spot", async () => {
+    // First open on a second device, quick Play at 0:00: that 0 must not
+    // reach the cloud as "start fresh" with a new clock.
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ep", 1_200, null, { flush: true });
+    await flushPromises();
+    expect(remote.puts).toEqual([]);
+    expect(positions.loadLocal("ep")?.positionMs).toBe(0); // locally: restarted
+    // Finishing is the one way to tell every device to start over.
+    positions.finish("ep");
+    await flushPromises();
+    expect(remote.puts.map((p) => p.row.positionMs)).toEqual([0]);
+  });
+
+  it("a keepalive write skips the read hold — a discarded page can't wait for it", async () => {
+    const remote = new FakeRemote();
+    remote.getDelayMs = 1_000; // a cold-start read still in flight
+    const positions = cloudStore(remote);
+    await positions.readRemote("other"); // warm the hash cache path
+    void positions.readRemote("ep");
+    await flushPromises();
+    positions.save("ep", 10_000, null, { flush: true }); // held
+    positions.save("ep", 12_000, null, { flush: true, keepalive: true }); // pagehide / freeze
+    await flushPromises();
+    expect(remote.puts.map((p) => [p.row.positionMs, p.keepalive])).toEqual([[12_000, true]]);
+  });
+
+  it("stamps a late flush with when the position was OBSERVED, never later than now", async () => {
+    const remote = new FakeRemote();
+    const c = clock();
+    const positions = cloudStore(remote, c);
+    positions.save("ep", 30_000, null, { flush: true, observedAtMs: c.now() - 600_000 });
+    await flushPromises();
+    expect(remote.puts[0].row.updatedAtMs).toBe(c.now() - 600_000);
+    positions.save("ep", 31_000, null, { flush: true, observedAtMs: c.now() + 5_000 });
+    expect(positions.loadLocal("ep")?.updatedAtMs).toBe(c.now());
+  });
+});
+
 describe("parseStored / newerPosition", () => {
   it("parses the JSON row and the legacy bare number", () => {
     expect(parseStored('{"positionMs":5,"durationMs":null,"updatedAtMs":9}')).toEqual({

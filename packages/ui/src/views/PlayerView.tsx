@@ -31,6 +31,11 @@ const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
 const WORD_COLOR_KEY = "savi.wordColor";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+/** A cloud answer that arrives after Play still moves the playhead while the
+ *  listener is within this much of where the restore put them (and hasn't
+ *  seeked): a slow first read on a second device must not lose the other
+ *  device's spot to a quick tap on Play. */
+const LATE_ANSWER_WINDOW_MS = 10_000;
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
@@ -165,9 +170,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const cloudRef = useRef<StoredPosition | null | undefined>(undefined);
   // A cloud answer moves the playhead at most once per mount…
   const cloudAppliedRef = useRef(false);
-  // …and never once the listener has played or seeked here: their choice
-  // beats any late answer. Never cleared within a mount.
-  const interactedRef = useRef(false);
+  // …never after the listener SEEKED here (their choice beats any late
+  // answer), and never once they've listened on more than a few seconds past
+  // where the restore put them. A quick Play while a slow first read is still
+  // in flight is not a choice of position — following the answer then is
+  // exactly what they wanted. Set synchronously in `seekToMs`, so there is
+  // no race with the async `play` event.
+  const userSeekedRef = useRef(false);
+  const restoreAnchorRef = useRef(0);
   // Has the position changed since the last flush? Set while playing and on
   // seeks, CLEARED by every flush — otherwise each hide/pagehide/freeze would
   // re-save a paused position with a fresh clock and beat a newer one from
@@ -176,7 +186,27 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // The last position known to be the listener's (metadata in, resume
   // applied, no reload pending), for flushes that can't read the element —
   // React has already detached `audioRef` when effect cleanups run.
-  const lastGoodRef = useRef<{ posMs: number; durMs: number } | null>(null);
+  // `atMs` is when it was observed: a flush long after (an errored player
+  // hidden minutes later) is stamped with THAT, so it can't outrank a newer
+  // position another device saved in between.
+  const lastGoodRef = useRef<{ posMs: number; durMs: number; atMs: number } | null>(null);
+  // Media position at the previous sample — `dirtyRef` is set only when the
+  // position actually MOVED. A stalled-but-unpaused element (offline,
+  // buffering, an iOS audio interruption) must not keep re-saving one frozen
+  // spot with a fresh clock over the other device's progress.
+  const lastSampleMsRef = useRef<number | null>(null);
+  // Wall-clock of the last time the position actually MOVED (played on, or a
+  // user seek). Every save is stamped with this, not "now": a player stalled
+  // at 1:41 for ten minutes is still "at 1:41 as of ten minutes ago", and
+  // must not outrank what another device did meanwhile.
+  const movedAtRef = useRef(0);
+  // The position (ms) of the last throttled save, so a frozen one isn't
+  // re-saved every 5 s.
+  const lastSavedPosRef = useRef<number | null>(null);
+  // This device's local copy as it was when the episode OPENED — before any
+  // write of this mount. A late cloud answer is weighed against this, not
+  // against a quick Play's own 0:00 save seconds ago.
+  const localAtOpenRef = useRef<StoredPosition | null>(null);
   // Wall-clock of the last throttled local save.
   const lastSaveRef = useRef(0);
   const mountedRef = useRef(true);
@@ -292,6 +322,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, []);
 
+  // EVERY assignment to `currentTime` goes through here. A seek fires
+  // `timeupdate`, and the next tick would otherwise measure from the old
+  // position with all the wall time since the last tick — on a phone left in
+  // a pocket, enough for the tracker's screen-off rule to fire every line in
+  // between as heard. Ticking both clocks right before AND right after the
+  // jump makes it a zero-wall-time move that neither can credit.
+  const reanchoredSeek = (audio: HTMLAudioElement, toMs: number): void => {
+    const rate = audio.playbackRate || 1;
+    engagement.sample();
+    trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
+    audio.currentTime = toMs / 1000;
+    engagement.sample();
+    trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
+  };
+
   // Is the element's position the LISTENER's? Not before metadata (it reads
   // 0), not before this mount's resume point is applied, and not while a
   // reload is pending — `load()` snaps currentTime to 0 and fires timeupdate.
@@ -324,11 +369,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
         trackerRef.current?.tick(tMs, clock);
-        audio.currentTime = target / 1000;
-        // Re-anchor at the landing point, so the skip is never measured as
-        // listening by either clock.
-        engagement.sample();
-        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate: clock.rate });
+        // Never measured as listening by either clock.
+        reanchoredSeek(audio, target);
         return; // next timeupdate re-samples from the landing point
       }
     }
@@ -342,12 +384,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (!audio.paused && !audio.ended) dirtyRef.current = true;
+      const prevMs = lastSampleMsRef.current;
+      lastSampleMsRef.current = tMs;
+      if (!audio.paused && !audio.ended && prevMs !== null && Math.abs(tMs - prevMs) >= 50) {
+        dirtyRef.current = true;
+        movedAtRef.current = now;
+      }
       if (positionIsListeners(audio)) {
-        lastGoodRef.current = { posMs: tMs, durMs: audio.duration * 1000 };
-        if (dirtyRef.current && now - lastSaveRef.current > 5000) {
+        lastGoodRef.current = { posMs: tMs, durMs: audio.duration * 1000, atMs: movedAtRef.current || now };
+        if (dirtyRef.current && now - lastSaveRef.current > 5000 && lastSavedPosRef.current !== tMs) {
           lastSaveRef.current = now;
-          positions.save(posKey, tMs, audio.duration * 1000);
+          lastSavedPosRef.current = tMs;
+          positions.save(posKey, tMs, audio.duration * 1000, { observedAtMs: movedAtRef.current || now });
         }
       }
     }
@@ -442,10 +490,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // position known to be the listener's.
       const at =
         audio && !audio.ended && positionIsListeners(audio)
-          ? { posMs: audio.currentTime * 1000, durMs: audio.duration * 1000 }
+          ? { posMs: audio.currentTime * 1000, durMs: audio.duration * 1000, atMs: movedAtRef.current || Date.now() }
           : lastGoodRef.current;
       if (!at) return;
-      positions.save(posKey, at.posMs, at.durMs, { flush: true, keepalive });
+      positions.save(posKey, at.posMs, at.durMs, { flush: true, keepalive, observedAtMs: at.atMs });
       dirtyRef.current = false;
     };
     const onLeave = () => persist(true);
@@ -474,8 +522,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return;
       const target = resumePositionMs(saved?.positionMs ?? null, audio.duration * 1000);
       if (Math.abs(target - audio.currentTime * 1000) < 1000) return;
-      audio.currentTime = target / 1000;
-      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000 };
+      // Following the other device is not listening here — re-anchor.
+      reanchoredSeek(audio, target);
+      restoreAnchorRef.current = target;
+      lastSampleMsRef.current = target;
+      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000, atMs: Date.now() };
       setCurrentMs(target);
       setActiveIndex(findActiveLineIndex(linesRef.current, target));
       updatePositionState();
@@ -489,21 +540,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // started using the player yet.
   const applyCloudOnce = useCallback(() => {
     if (!cloudSettledRef.current || cloudAppliedRef.current || !restoredRef.current) return;
-    if (interactedRef.current) {
-      cloudAppliedRef.current = true; // their choice stands
-      return;
-    }
     const cloud = cloudRef.current;
-    if (cloud === undefined) {
-      cloudAppliedRef.current = true;
+    if (userSeekedRef.current || cloud === undefined) {
+      cloudAppliedRef.current = true; // their choice stands / nothing to follow
       return;
     }
     const audio = audioRef.current;
     if (!audio || audio.readyState < 1) return; // metadata will call again
     cloudAppliedRef.current = true;
-    const local = positions.loadLocal(posKey, episode.id);
+    // Listened on past the restore point by more than a few seconds: that
+    // listening is the position now, whatever arrives late.
+    if (Math.abs(audio.currentTime * 1000 - restoreAnchorRef.current) > LATE_ANSWER_WINDOW_MS) return;
+    const local = localAtOpenRef.current;
     if (newerPosition(local, cloud) === cloud && cloud !== local) seekToStored(cloud);
-  }, [posKey, episode.id, seekToStored]);
+  }, [seekToStored]);
 
   // Back on a PAUSED player (phone in the pocket, desktop tab left open): the
   // other device may have moved on since. Ask again, and follow it if its
@@ -524,6 +574,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     let cancelled = false;
     cloudSettledRef.current = false;
     cloudRef.current = undefined;
+    localAtOpenRef.current = positions.loadLocal(posKey, episode.id);
     void positions.readRemote(posKey).then((cloud) => {
       if (cancelled) return;
       cloudRef.current = cloud;
@@ -533,30 +584,25 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     return () => {
       cancelled = true;
     };
-  }, [posKey, applyCloudOnce]);
+  }, [posKey, episode.id, applyCloudOnce]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
-      interactedRef.current = true;
+      userSeekedRef.current = true;
       dirtyRef.current = true;
+      movedAtRef.current = Date.now();
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
       setActiveIndex(findActiveLineIndex(linesRef.current, ms));
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
-        // Anchor both clocks right before AND right after the jump, so it is
-        // never measured as listening — in either direction, and even when
-        // a stall follows (the seek's own timeupdate waits for data).
-        const rate = audio.playbackRate || 1;
-        engagement.sample();
-        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
-        audio.currentTime = ms / 1000;
-        engagement.sample();
-        trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
+        // Never measured as listening — in either direction, and even when a
+        // stall follows (the seek's own timeupdate waits for data).
+        reanchoredSeek(audio, ms);
         updatePositionState();
       } else {
         pendingSeekRef.current = ms;
@@ -587,6 +633,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // await would `load()` again and abort the first `play()`.
       if (recoveringRef.current) return;
       recoveringRef.current = true;
+      let reloaded = false;
       try {
         // Where the listener was. The element reads 0 after an early failure;
         // fall back to the last position known to be theirs, then the UI's.
@@ -605,17 +652,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
         if (at !== null) pendingSeekRef.current = at;
         audio.load();
-        if (andPlay) {
-          await audio.play().catch((e: unknown) => {
-            if (audio.error) return; // onError reports it
-            // A newer load() superseding this one is not a failure to show.
-            if (e instanceof DOMException && e.name === "AbortError") return;
-            const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-            setAudioError(`Playback failed — ${detail}`);
-          });
-        }
+        reloaded = true;
       } finally {
+        // Released as soon as the reload is issued — NOT after `play()`: a
+        // network error after metadata never settles the pending play
+        // promise, and a guard held across it would block every later
+        // Retry and Play for the rest of the mount.
         recoveringRef.current = false;
+      }
+      if (reloaded && andPlay) {
+        await audio.play().catch((e: unknown) => {
+          if (audio.error) return; // onError reports it
+          // A newer load() superseding this one is not a failure to show.
+          if (e instanceof DOMException && e.name === "AbortError") return;
+          const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+          setAudioError(`Playback failed — ${detail}`);
+        });
       }
     },
     [],
@@ -971,6 +1023,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           // An errored element fires no pause, so the rAF loop would keep
           // sampling a dead element — stop it here.
           stopClock();
+          // Flush where the listener got to NOW, stamped with when it was
+          // observed, and clear dirty — otherwise a hide or close minutes
+          // later would save it with a fresh clock over whatever another
+          // device has done since.
+          const good = lastGoodRef.current;
+          if (dirtyRef.current && good) {
+            positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
+            dirtyRef.current = false;
+          }
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
           // 3 decode, 4 src-not-supported (load refused). Name the code so a
           // playback bug report is diagnosable.
@@ -994,8 +1055,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => {
           wantPlayRef.current = true;
-          interactedRef.current = true;
-          dirtyRef.current = true;
+          // No `dirtyRef` here: pressing Play doesn't move the position.
+          // Dirty is set by the sample loop once it actually advances.
           setPlaying(true);
           // Anchor the clock where playback (re)started. A lock-screen resume
           // never runs the rAF loop, so without this the next screen-off tick
@@ -1014,7 +1075,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
           if (dirtyRef.current && audio && !audio.ended && positionIsListeners(audio)) {
-            positions.save(posKey, audio.currentTime * 1000, audio.duration * 1000, { flush: true });
+            positions.save(posKey, audio.currentTime * 1000, audio.duration * 1000, {
+              flush: true,
+              observedAtMs: movedAtRef.current || Date.now(),
+            });
             dirtyRef.current = false;
           }
         }}
@@ -1042,8 +1106,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             // A user seek that arrived before metadata was ready, or the
             // position a recovery reload is restoring — apply it now. It IS
             // the listener's position, so it also counts as the restore.
-            audio.currentTime = pendingSeekRef.current / 1000;
+            const to = pendingSeekRef.current;
             pendingSeekRef.current = null;
+            reanchoredSeek(audio, to);
+            if (!restoredRef.current) restoreAnchorRef.current = to;
             restoredRef.current = true;
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per
@@ -1057,12 +1123,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               : local;
             if (cloudSettledRef.current) cloudAppliedRef.current = true;
             const target = resumePositionMs(saved?.positionMs ?? null, durMs);
+            restoreAnchorRef.current = target;
             if (target > 0) {
-              audio.currentTime = target / 1000;
+              reanchoredSeek(audio, target);
               setCurrentMs(target);
             }
           }
-          lastGoodRef.current = { posMs: audio.currentTime * 1000, durMs };
+          lastSampleMsRef.current = audio.currentTime * 1000;
+          lastGoodRef.current = { posMs: audio.currentTime * 1000, durMs, atMs: Date.now() };
           updatePositionState();
           applyCloudOnce();
         }}
