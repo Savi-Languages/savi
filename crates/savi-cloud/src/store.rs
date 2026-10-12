@@ -1302,9 +1302,11 @@ impl Store for InMemoryStore {
         i.review_content.insert(key, next.clone());
         let interested:HashSet<_>=i.review_jobs.values().filter(|j|j.user==user && j.interested).map(crate::review_pipeline::content::cue_key).collect();
         let referenced:HashSet<_>=i.review_content.iter().filter(|((u,_),m)|u==user && !m.deleted).flat_map(|(_,m)|m.analysis_ids.iter().cloned()).collect();
+        let committed_cues:HashSet<_>=next.analysis_ids.iter().filter_map(|id|i.review_jobs.get(&(user.into(),id.clone()))).map(crate::review_pipeline::content::cue_key).collect();
         for j in i.review_jobs.values_mut().filter(|j|j.user==user) {
             let episode=j.line.episode_id.replace(':',"_");
-            if (episode==next.episode_id || old.as_ref().is_some_and(|m|m.episode_id==episode)) && !referenced.contains(&j.id) {
+            if (episode==next.episode_id || old.as_ref().is_some_and(|m|m.episode_id==episode)) && !referenced.contains(&j.id)
+                && (next.deleted || !j.interested || committed_cues.contains(&crate::review_pipeline::content::cue_key(j)) || old.as_ref().is_some_and(|m|m.analysis_ids.contains(&j.id))) {
                 j.status="superseded".into();j.lease.clear();j.analysis=None;j.error=Some("source_changed".into());
             }
         }
@@ -1498,7 +1500,7 @@ impl Store for InMemoryStore {
             let existing=i.review_jobs.values().filter(|j|j.user==job.user && j.status!="staged" && crate::review_pipeline::content::cue_key(j)==cue)
                 .min_by_key(|j|(j.status=="superseded",!i.review_content.iter().any(|((u,_),m)|u==&job.user && !m.deleted && m.analysis_ids.contains(&j.id)),j.id!=job.id,j.id.clone())).cloned();
             if let Some(current)=existing {job=current;job.interested=true;}
-            else if i.review_content.iter().any(|((u,_),m)|u==&job.user && m.episode_id==job.line.episode_id.replace(':',"_")) {
+            else if i.review_content.iter().any(|((u,_),m)|u==&job.user && m.episode_id==job.line.episode_id.replace(':',"_") && m.deleted) {
                 job.status="superseded".into();job.error=Some("source_changed".into());
             }
         }
@@ -3530,7 +3532,7 @@ mod pg {
             sqlx::query("INSERT INTO review_content_manifests(user_id,source_id,payload) VALUES($1,$2,$3) ON CONFLICT(user_id,source_id) DO UPDATE SET payload=EXCLUDED.payload").bind(user).bind(&next.source_id).bind(serde_json::to_string(&next)?).execute(&mut *tx).await?;
             sqlx::query("UPDATE review_analysis_jobs j SET interested=true WHERE j.user_id=$1 AND j.id=ANY($2) AND EXISTS(SELECT 1 FROM review_analysis_jobs h WHERE h.user_id=j.user_id AND h.interested AND replace(h.payload::jsonb->'line'->>'episodeId',':','_')=replace(j.payload::jsonb->'line'->>'episodeId',':','_') AND h.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND h.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText' AND h.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang')").bind(user).bind(&next.analysis_ids).execute(&mut *tx).await?;
             let episodes=vec![next.episode_id.clone(),old.as_ref().map_or_else(||next.episode_id.clone(),|m|m.episode_id.clone())];
-            sqlx::query("UPDATE review_analysis_jobs j SET status='superseded',lease='',payload=jsonb_set((payload::jsonb-'analysis'),'{error}','\"source_changed\"'::jsonb)::text WHERE user_id=$1 AND replace(payload::jsonb->'line'->>'episodeId',':','_')=ANY($2) AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id)").bind(user).bind(&episodes).execute(&mut *tx).await?;
+            sqlx::query("UPDATE review_analysis_jobs j SET status='superseded',lease='',payload=jsonb_set((payload::jsonb-'analysis'),'{error}','\"source_changed\"'::jsonb)::text WHERE user_id=$1 AND replace(payload::jsonb->'line'->>'episodeId',':','_')=ANY($2) AND NOT EXISTS(SELECT 1 FROM review_content_manifests m WHERE m.user_id=j.user_id AND m.payload::jsonb->'analysisIds' ? j.id) AND ($4 OR NOT j.interested OR j.id=ANY($3) OR EXISTS(SELECT 1 FROM review_analysis_jobs n WHERE n.user_id=j.user_id AND n.id=ANY($5) AND n.payload::jsonb->'line'->>'lineStartMs'=j.payload::jsonb->'line'->>'lineStartMs' AND n.payload::jsonb->'line'->>'lineText'=j.payload::jsonb->'line'->>'lineText' AND n.payload::jsonb->'line'->>'lang'=j.payload::jsonb->'line'->>'lang'))").bind(user).bind(&episodes).bind(old.as_ref().map(|m|m.analysis_ids.clone()).unwrap_or_default()).bind(next.deleted).bind(&next.analysis_ids).execute(&mut *tx).await?;
             sqlx::query("UPDATE review_analysis_jobs SET status='queued',lease='',attempts=0,available_at=0,payload=(payload::jsonb-'error')::text WHERE user_id=$1 AND id=ANY($2) AND status IN ('staged','superseded')").bind(user).bind(&next.analysis_ids).execute(&mut *tx).await?;
             tx.commit().await?;
             Ok(Some(next))
@@ -3683,7 +3685,7 @@ mod pg {
             if job.interested && job.status != "staged" {
                 if let Some(current)=cue_job(&mut *tx,&job.user,&job).await? {job=current;job.interested=true;}
                 else {
-                    let managed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM review_content_manifests WHERE user_id=$1 AND payload::jsonb->>'episodeId'=$2)").bind(&job.user).bind(job.line.episode_id.replace(':',"_")).fetch_one(&mut *tx).await?;
+                    let managed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM review_content_manifests WHERE user_id=$1 AND payload::jsonb->>'episodeId'=$2 AND payload::jsonb->>'deleted'='true')").bind(&job.user).bind(job.line.episode_id.replace(':',"_")).fetch_one(&mut *tx).await?;
                     if managed {job.status="superseded".into();job.error=Some("source_changed".into());}
                 }
             }

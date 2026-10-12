@@ -43,3 +43,26 @@ it('fences explicit source deletion before allowing media deletion',async()=>{
  mocks.request.mockRejectedValueOnce(Error('offline'));
  await expect(retireEpisodeVocabulary(episode)).rejects.toThrow('offline');
 });
+
+it('keeps raw neighboring context consistent with native preparation and rejects malformed cues',async()=>{
+ const {preparationLines}=await import('./reviewPreparation');
+ const data={lines:[{text:'前',sourceStartMs:0,startMs:0,endMs:100},{text:'時刻なし',startMs:100,endMs:200},{text:'食べない',sourceStartMs:900,startMs:200,endMs:400},{text:'長い',sourceStartMs:1000,startMs:0,endMs:130000}]} as Sidecar;
+ const lines=preparationLines(episode,data);
+ expect(lines).toHaveLength(2);expect(lines[1].context).toEqual(['前','時刻なし']);expect(lines[1].lineEndMs).toBe(1100);
+});
+
+it('never replaces a complete manifest with an empty or partial transcript',async()=>{
+ mocks.settings.mockResolvedValue({settings:{saviBackgroundReview:{value:true}}});
+ for(const lines of [[],[...sidecar.lines,{text:'missing timing',startMs:0,endMs:100}]]){
+  await expect(prepareEpisodeVocabulary(episode,{...sidecar,lines} as Sidecar)).rejects.toThrow('incomplete source timing');
+ }
+ expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it('retires an existing managed source even after background processing is disabled',async()=>{
+ const {retireEpisodeVocabulary}=await import('./reviewPreparation');
+ mocks.settings.mockResolvedValue({settings:{}});
+ mocks.request.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>path.startsWith('/content?')?{revision:3}:{sourceId:body.sourceId,revision:4,deleted:true});
+ await retireEpisodeVocabulary(episode);
+ expect(mocks.request.mock.calls[1][2]).toMatchObject({expectedRevision:3,deleted:true});
+});

@@ -1003,3 +1003,119 @@ async fn postgres_early_interest_contract() {
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     early_interest_contract(&s,&format!("early-interest-{}",uuid::Uuid::new_v4())).await;
 }
+
+#[tokio::test]
+async fn status_and_learner_profile_are_bounded_without_transcript_or_full_baseline() {
+    let s=InMemoryStore::default();
+    let records=(0..1438).map(|n|Knowledge{id:format!("seed:{n:04}"),forms:vec!["食べる".into();30],meaning:"説明".repeat(600),source:"confirmed".into(),points:vec![]}).collect();
+    s.review_import("a",records).await.unwrap();
+    let profile=s.review_profile("a").await.unwrap();
+    assert_eq!(profile["recordCount"],1438);
+    assert_eq!(profile["sample"].as_array().unwrap().len(),64);
+    assert!(profile.to_string().len()<64*1024);
+    let job=Job::new("a",line("秘密の字幕を読む"),false);
+    s.review_enqueue(job).await.unwrap();
+    let status=s.review_recent("a").await.unwrap();
+    assert!(!serde_json::to_string(&status).unwrap().contains("秘密"));
+    assert!(s.review_profile("b").await.unwrap()["sample"].as_array().unwrap().is_empty());
+    assert_eq!(poll_delay_ms(50,false),30_000);
+    assert_eq!(poll_delay_ms(50,true),5_000);
+}
+
+#[cfg(feature="postgres")]
+async fn isolated_database_url()->Result<String,Box<dyn std::error::Error>> {
+    let base=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL")?;
+    let mut parsed=url::Url::parse(&base)?;
+    assert_eq!(parsed.host_str(),Some("127.0.0.1"),"Never run contract fixtures against a remote database");
+    assert!(matches!(parsed.port(),Some(55439|55441)));
+    let pool=sqlx::PgPool::connect(&base).await?;
+    let name=format!("savi79_contract_{}",uuid::Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'")).execute(&pool).await?;
+    pool.close().await;parsed.set_path(&format!("/{name}"));Ok(parsed.to_string())
+}
+
+async fn reading_arrival_contract(s:&dyn Store,user:&str) {
+    let document:savi_cloud::reading::Document=serde_json::from_value(serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"title":"Automatic reading","author":"QA","lang":"ja","sentences":(0..57).map(|n|serde_json::json!({"text":format!("猫が歩く。{n}")})).collect::<Vec<_>>()})).unwrap();
+    let id=document.id.clone();
+    s.reading_create(user,savi_cloud::reading::Record{document,progress:Default::default(),version:1,updated_at_ms:1}).await.unwrap();
+    assert!(!s.review_ingest_reading(1).await.unwrap(),"no preparation before opt-in");
+    s.put_setting(user,"saviBackgroundReview",true.into(),2).await.unwrap();
+    for _ in 0..3 {assert!(s.review_ingest_reading(3).await.unwrap());}
+    assert!(!s.review_ingest_reading(3).await.unwrap(),"completed source must stop producing work");
+    assert_eq!(s.review_recent(user).await.unwrap().len(),57);
+    assert!(s.watch_review_list(user).await.unwrap().is_empty(),"preparation alone never admits practice");
+    let job=s.review_claim(5,1000,false).await.unwrap().unwrap();
+    let value=serde_json::to_value(job).unwrap();
+    assert!(value["line"]["episodeId"].as_str().unwrap().starts_with(&format!("reading:{id}:")));
+    assert_eq!(value["line"]["textTiming"],"untimed");assert_eq!(value["line"]["lineEndMs"],0);
+    let snapshot=s.review_all_knowledge(user).await.unwrap();assert!(snapshot.is_empty());
+    let progress=s.review_progress(user).await.unwrap();assert!(progress.len()<=2,"status grouped per book: {progress:?}");
+}
+#[tokio::test]
+async fn reading_arrival_prepares_in_bounded_batches_without_opening_review(){reading_arrival_contract(&InMemoryStore::default(),"a").await;}
+#[cfg(feature="postgres")]
+#[tokio::test]
+async fn postgres_reading_arrival_and_bounded_projection_contract(){
+    let Ok(url)=isolated_database_url().await else{return};
+    let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
+    reading_arrival_contract(&s,"qa").await;
+    let rows=(0..1438).map(|n|Knowledge{id:format!("seed:{n}"),forms:vec![format!("単語{n}")],meaning:"説明".repeat(900),source:"confirmed".into(),points:vec![]}).collect();
+    s.review_import("baseline",rows).await.unwrap();
+    assert!(s.review_knowledge("baseline",&[]).await.unwrap().is_empty());
+    assert_eq!(s.review_knowledge("baseline",&["単語1".into()]).await.unwrap().len(),1);
+    let profile=s.review_profile("baseline").await.unwrap();assert_eq!(profile["recordCount"],1438);assert!(profile.to_string().len()<64*1024);
+}
+
+#[test]
+fn model_selects_short_ids_and_cannot_rewrite_dictionary_identity_or_quote(){
+ let cs=candidates(&savi_core::analyzer::AnalyzerRegistry::default(),"食べました");
+ let raw=serde_json::json!({"defer":false,"targets":[{"candidateId":0,"point":{"id":"invented"},"quote":"invented","reason":"Exact supplied meaning","coveredBy":null,"familiarity":"uncertain"}]});
+ let selected=parse_selection(&raw.to_string(),&cs).unwrap();
+ assert_eq!(selected.targets[0].point.id,cs[0].point.id);assert_eq!(selected.targets[0].quote,cs[0].quote);
+ assert!(parse_selection(r#"{"targets":[{"candidateId":999999}]}"#,&cs).is_err());
+ assert!(parse_selection(r#"{"targets":[{"candidateId":-1}]}"#,&cs).is_err());
+}
+
+#[cfg(feature="postgres")]
+#[tokio::test]
+async fn postgres_abandoned_staging_expires_without_deleting_hover_evidence() {
+    let Ok(url)=isolated_database_url().await else{return};
+    let store=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();store.migrate().await.unwrap();
+    let pool=sqlx::PgPool::connect(&url).await.unwrap();
+    let mut abandoned=Job::new("expiry",line("食べる"),false);abandoned.status="staged".into();
+    let mut interested=Job::new("expiry",line("食べ物"),true);interested.status="staged".into();
+    store.review_enqueue(abandoned.clone()).await.unwrap();store.review_enqueue(interested.clone()).await.unwrap();
+    sqlx::query("UPDATE review_analysis_jobs SET created_at=0 WHERE user_id='expiry'").execute(&pool).await.unwrap();
+    store.review_enqueue(Job::new("expiry",line("図書館"),false)).await.unwrap();
+    assert!(store.review_job("expiry",&abandoned.id).await.unwrap().is_none());
+    assert!(store.review_job("expiry",&interested.id).await.unwrap().is_some());
+}
+
+async fn unmatched_hover_contract(s:&dyn Store,user:&str){
+ use content::ContentCommit;
+ let before=Job::new(user,line("食べました\nよ"),true);s.review_enqueue(before.clone()).await.unwrap();
+ let mut source=Job::new(user,line("食べましたよ"),false);source.status="staged".into();s.review_enqueue(source.clone()).await.unwrap();
+ let commit=ContentCommit{source_id:"mismatch".into(),episode_id:"test:1".into(),expected_revision:0,analysis_ids:vec![source.id],deleted:false};
+ s.review_commit_content(user,&commit).await.unwrap().unwrap();
+ assert_eq!(s.review_job(user,&before.id).await.unwrap().unwrap().status,"queued","first capture must not retire independently recorded hover evidence");
+ let after=Job::new(user,line("食べました よ"),true);s.review_enqueue(after.clone()).await.unwrap();
+ assert_eq!(s.review_job(user,&after.id).await.unwrap().unwrap().status,"queued","a current hover need not match a different subtitle track byte-for-byte");
+ s.review_commit_content(user,&ContentCommit{expected_revision:1,analysis_ids:vec![],deleted:true,..commit}).await.unwrap().unwrap();
+ assert_eq!(s.review_job(user,&before.id).await.unwrap().unwrap().status,"superseded");
+ assert_eq!(s.review_job(user,&after.id).await.unwrap().unwrap().status,"superseded");
+}
+#[tokio::test]
+async fn independent_hover_evidence_survives_a_different_captured_track(){unmatched_hover_contract(&InMemoryStore::default(),"mismatch").await;}
+#[cfg(feature="postgres")]
+#[tokio::test]
+async fn postgres_independent_hover_evidence_contract(){
+ let Ok(url)=isolated_database_url().await else{return};let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();unmatched_hover_contract(&s,"mismatch").await;
+}
+
+#[test]
+fn explicit_sense_confirmation_cannot_be_reinterpreted_as_another_sense(){
+ let cs=candidates(&savi_core::analyzer::AnalyzerRegistry::new(),"食べる");let c=&cs[0];
+ let seed=Knowledge{id:"known:other-sense".into(),forms:c.point.forms.clone(),meaning:"different contextual sense".into(),source:"confirmed".into(),points:vec!["other-sense".into()]};
+ let a=Analysis{targets:vec![Target{point:c.point.clone(),quote:c.quote.clone(),reason:"Same spelling".into(),covered_by:Some(seed.id.clone()),familiarity:Familiarity::LikelyFamiliar}],..Default::default()};
+ assert_eq!(validate(a,&cs,&[seed]).err().as_deref(),Some("unsupported_coverage"));
+}

@@ -64,3 +64,19 @@ each request has an 8,192 output-token allowance. Brainbase also retains its
 separate ten-start/account/hour limit. Measure representative episode usage and
 configure provider-side spending limits before increasing either cap. The
 limits intentionally trade preparation speed for bounded work during rollout.
+
+## Release-specific checks for 0.81.0
+
+Deploy only through the merged-main workflow. Migration files run transactionally;
+0036 adds stored generated columns and can lock/rewrite the jobs table. Keep the
+previous image available for a reviewed rollback, but do not drop new evidence
+or migration tables to roll back code. The feature stays opt-in.
+
+Import the reviewed private baseline once after deployment, verify its record
+count and marker, then verify Known/Return to learning on an existing user item.
+Do not import from a preview: previews share production storage. Keep provider
+and daily-start limits in place. Primary-provider synthetic tests do not validate
+fallback billing. Brainbase is optional and has not been revalidated as the final
+production transport. Monitor worker health and database/hosting traffic separately.
+
+The reviewed rollout explicitly includes one warm instance with unthrottled CPU for background processing. Merging this configuration incurs idle compute charges. Migration 0028 builds a nonconcurrent index on learning_actions; 0035 backfills Reading source cursors; 0036 rewrites jobs and initializes old created_at values at migration time. A baseline cutover invalidates existing analysis once, then daily allowances bound reprocessing.
