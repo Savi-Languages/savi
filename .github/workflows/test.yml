@@ -39,7 +39,7 @@ on:
 # Superseding an in-flight run is safe here — unlike the release workflow,
 # nothing is published.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ inputs.browser_probe && 'probe' || 'full' }}
   cancel-in-progress: true
 
 permissions:

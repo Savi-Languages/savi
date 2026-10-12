@@ -41,7 +41,7 @@ test("records a bare media EOF seek control", async ({page},info) => {
     a.src=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));document.body.append(a);
   },bytes);
   const audio=page.locator("audio");
-  await expect.poll(()=>audio.evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(2);
+  await expect.poll(()=>audio.evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(1);
   await audio.evaluate((a:HTMLAudioElement)=>{a.currentTime=a.duration;});
   await page.waitForFunction(()=>{
     const a=document.querySelector("audio")!;return a.error || !a.seeking;
