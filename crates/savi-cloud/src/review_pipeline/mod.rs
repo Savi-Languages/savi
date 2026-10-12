@@ -236,6 +236,7 @@ pub fn validate(
         if let Some(id) = &t.covered_by {
             if !seeds.iter().any(|s| {
                 &s.id == id
+                    && (!s.id.starts_with("known:") || s.points.contains(&c.point.id))
                     && matches!(s.source.as_str(), "confirmed" | "established_prior_study" | "word_confirmed")
                     && s.forms.iter().any(|f| c.point.forms.contains(f))
             }) {

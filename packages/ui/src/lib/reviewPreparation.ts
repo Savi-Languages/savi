@@ -72,11 +72,14 @@ export async function retireEpisodeVocabulary(episode: Pick<LibraryEpisode,'id'|
   if(episode.lang?.split(/[-_]/)[0]!=='ja'||!api?.token)return;
   const token=api.token;
   const {settings}=await api.getSettings();
-  if(settings.saviBackgroundReview?.value!==true && settings.saviVocabularyBootstrapped?.value!==true)return;
+  const active=settings.saviBackgroundReview?.value===true || settings.saviVocabularyBootstrapped?.value===true;
   if(api.token!==token)throw new Error('Account changed before deleting vocabulary context');
   const episodeId=episode.captureId??episode.id;
   const sourceId=`captured:${episodeId}`;
-  const current=await watchReviewRequest<{revision:number}|null>(`/content?sourceId=${encodeURIComponent(sourceId)}`);
+  let current:{revision:number}|null;
+  try{current=await watchReviewRequest<{revision:number}|null>(`/content?sourceId=${encodeURIComponent(sourceId)}`);}
+  catch(error){if(!active && error instanceof ApiError && error.status===404)return;throw error;}
+  if(!current&&!active)return;
   if(api.token!==token)throw new Error('Account changed before deleting vocabulary context');
   const manifest=await watchReviewRequest<{sourceId:string;revision:number;deleted:boolean}>('/content','PUT',{
     sourceId,episodeId,expectedRevision:current?.revision??0,analysisIds:[],deleted:true,
