@@ -11,9 +11,14 @@ fn app() -> axum::Router {
     app_with_ai(None)
 }
 fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
+    app_with_store(Arc::new(InMemoryStore::default()),ai)
+}
+fn app_with_store(store:Arc<InMemoryStore>, ai:Option<Arc<savi_cloud::ai::AiState>>)->axum::Router{
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -209,6 +214,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     let store = PgStore::connect_for_tests(&url).await.unwrap();
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
+        text_timing: "timed".into(),
         learning_point: None,
         id: "test-line".into(),
         lang: "ja".into(),
@@ -998,6 +1004,28 @@ async fn discoveries_exclude_saved_targets_and_allow_zero_results() {
 }
 
 #[tokio::test]
+async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
+    let a = app();
+    let mut b = item();
+    b["episodeId"] = serde_json::json!("spotify:track:1234567890123456789012");
+    b["kind"] = serde_json::json!("bookmark");
+    b["textTiming"] = serde_json::json!("untimed");
+    b["lineStartMs"] = serde_json::json!(0);
+    b["lineEndMs"] = serde_json::json!(0);
+    let (status, first) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["textTiming"], "untimed");
+    assert_eq!(first["state"], "bookmark");
+    let (_, retry) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(first["id"], retry["id"]);
+    b["lineText"] = serde_json::json!("Another real line of supplied text");
+    let (_, other) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_ne!(first["id"], other["id"]);
+    b["lineEndMs"] = serde_json::json!(3000);
+    assert_eq!(req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn savi_owned_vocabulary_blocks_legacy_snapshot_discoveries() {
     let a = app();
     for key in ["saviEpisodeDiscoveries", "saviBackgroundReview"] {
@@ -1028,6 +1056,52 @@ async fn one_time_baseline_accepts_realistic_size_and_stops_recurring_anki() {
     req(&a,"Bearer dev:a","PUT","/v2/settings/saviSavePausedHovers",json!({"value":true,"updatedAtMs":1})).await;
     let mut hover=item();hover["kind"]="hover".into();hover["dwellMs"]=1800.into();
     let (status,result)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover).await;
-    assert_eq!(status,StatusCode::BAD_REQUEST);
+    assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
     assert!(result["error"].as_str().unwrap().contains("paused"),"never resume the legacy selector after bootstrap");
+}
+
+#[tokio::test]
+async fn conditional_review_read_omits_unchanged_history_and_invalidates_on_action() {
+    let store=Arc::new(InMemoryStore::default());
+    let a=app_with_store(store.clone(),None);
+    let (_,initial)=req(&a,"Bearer dev:a","GET","/v2/watch-review",serde_json::Value::Null).await;
+    let old=initial["revision"].as_str().unwrap();
+    let path=format!("/v2/watch-review?previous={old}");
+    let (_,unchanged)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+    assert!(unchanged.get("items").is_none());
+    assert!(unchanged.get("aiDecisions").is_none());
+    let before=store.review_snapshot_reads();
+    let mut bytes=0;
+    for _ in 0..240 {
+        let (_,body)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+        bytes+=body.to_string().len();
+    }
+    assert_eq!(store.review_snapshot_reads(),before,"an hour of 15-second polling must not fetch history");
+    assert!(bytes<256_000,"unchanged Review responses exceeded 256 KB/hour: {bytes}");
+    println!("240 unchanged Review polls: {bytes} response bytes, zero history reads");
+
+    req(&a,"Bearer dev:a","POST","/v2/watch-review",item()).await;
+    let (_,changed)=req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await;
+    assert_ne!(changed["revision"],initial["revision"]);
+    assert!(!changed["items"].as_array().unwrap().is_empty());
+    assert_ne!(req(&a,"Bearer dev:b","GET","/v2/watch-review",serde_json::Value::Null).await.1["revision"],changed["revision"]);
+}
+
+#[tokio::test]
+async fn japanese_background_mode_does_not_capture_spanish_hovers() {
+    use serde_json::json;
+    let completion=r#"{"decision":"skip","category":"already_known","focus":"","quote":"","meaning":"","reason":"Familiar ordinary phrase","novelty":"","confidence":0.95,"targetLemmas":[]}"#;
+    let fake=Arc::new(savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter",Ok(completion)));
+    let a=app_with_ai(Some(savi_cloud::ai::AiState::from_parts(vec![savi_cloud::ai::ChatProvider::new("openrouter",false,"openrouter/free")],vec![],fake.clone())));
+    for key in ["saviSavePausedHovers","saviBackgroundReview"] {
+        req(&a,"Bearer dev:a","PUT",&format!("/v2/settings/{key}"),json!({"value":true,"updatedAtMs":1})).await;
+    }
+    let mut hover=item();hover["lang"]="es".into();hover["kind"]="hover".into();hover["dwellMs"]=1800.into();hover["lineText"]="Preparé la comida".into();
+    let (status,body)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover.clone()).await;
+    assert_eq!(status,StatusCode::OK,"{body}");
+    req(&a,"Bearer dev:a","PUT","/v2/watch-review/baseline",json!({"records":[{"id":"seed","forms":["食べる"],"meaning":"eat","source":"confirmed","points":[]}]})).await;
+    req(&a,"Bearer dev:a","PUT","/v2/settings/saviBackgroundReview",json!({"value":false,"updatedAtMs":2})).await;
+    let (status,body)=req(&a,"Bearer dev:a","POST","/v2/watch-review",hover).await;
+    assert_eq!(status,StatusCode::OK,"{body}");
+    assert!(!fake.chat_calls().is_empty(),"Spanish keeps its existing selector");
 }

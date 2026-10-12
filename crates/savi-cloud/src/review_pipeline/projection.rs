@@ -20,10 +20,10 @@ pub async fn overlay(
     if let Some(hit) = state.deck_cache.knowledge_get(user, lang, &base, revision) {
         return Ok(hit);
     }
-    let records = state.store.review_knowledge(user, &[]).await?;
+    let decisions = buckets(state, user, revision).await?;
     let mut view = (*base).clone();
     view.knowledge_revision = revision;
-    apply(&mut view, &records, &state.analyzers);
+    apply_decisions(&mut view, &decisions);
     let view = Arc::new(view);
     state
         .deck_cache
@@ -31,13 +31,33 @@ pub async fn overlay(
     Ok(view)
 }
 
-fn apply(view: &mut Projections, records: &[Knowledge], analyzers: &AnalyzerRegistry) {
-    let Some(analyzer) = analyzers.get("ja") else {
-        return;
-    };
+/// Normalized vocabulary is cached independently of changing exposure folds.
+/// The per-instance gate coalesces cold callers; the byte budget bounds all accounts.
+pub async fn buckets(state:&Arc<AppState>,user:&str,revision:i64)->Result<Arc<HashMap<String,Bucket>>,ApiError> {
+    let hit=||state.deck_cache.vocabulary.lock().ok().and_then(|c|c.get(user).filter(|(r,_)|*r==revision).map(|(_,v)|v.clone()));
+    if let Some(hit)=hit(){return Ok(hit)}
+    let _gate=state.deck_cache.vocabulary_gate.lock().await;
+    if let Some(hit)=hit(){return Ok(hit)}
+    let records=state.store.review_all_knowledge(user).await?;
+    let values=Arc::new(decisions(&records,&state.analyzers));
+    let size=|v:&HashMap<String,Bucket>| v.keys().map(|k|k.capacity()+80).sum::<usize>();
+    let bytes=size(&values);
+    if let Ok(mut cache)=state.deck_cache.vocabulary.lock() {
+        cache.remove(user);
+        while !cache.is_empty() && (cache.len()>=64 || cache.values().map(|(_,v)|size(v)).sum::<usize>()+bytes>16*1024*1024) {
+            let key=cache.keys().next().unwrap().clone();cache.remove(&key);
+        }
+        if bytes<=16*1024*1024 {cache.insert(user.into(),(revision,values.clone()));}
+    }
+    Ok(values)
+}
+#[cfg(test)]
+fn apply(view:&mut Projections,records:&[Knowledge],analyzers:&AnalyzerRegistry){apply_decisions(view,&decisions(records,analyzers));}
+fn decisions(records:&[Knowledge], analyzers:&AnalyzerRegistry)->HashMap<String,Bucket> {
+    let Some(analyzer)=analyzers.get("ja") else{return HashMap::new()};
     let mut decisions = HashMap::new();
     let mut ordered: Vec<_> = records.iter().collect();
-    ordered.sort_by_key(|r| r.source.starts_with("word_"));
+    ordered.sort_by_key(|r| (r.source.starts_with("word_"),&r.id));
     for record in ordered {
         let bucket = match record.source.as_str() {
             "confirmed" | "established_prior_study" | "word_confirmed" => Bucket::Known,
@@ -67,17 +87,15 @@ fn apply(view: &mut Projections, records: &[Knowledge], analyzers: &AnalyzerRegi
                 .or_insert(bucket);
         }
     }
+    decisions
+}
+fn apply_decisions(view:&mut Projections, decisions:&HashMap<String,Bucket>) {
     for (lemma, bucket) in decisions {
-        let agg = view.aggs.entry(lemma).or_default();
-        // Deliberate generic Learn/flag actions outrank an imported baseline.
-        let requested_learning = agg
-            .latest_box_at
-            .is_some_and(|b| agg.latest_known_at.is_none_or(|k| b >= k));
-        let result = if requested_learning {
-            Bucket::WordBox
-        } else {
-            bucket
-        };
+        let bucket=*bucket;
+        let agg = view.aggs.entry(lemma.clone()).or_default();
+        // The revisioned decision already includes the latest generic correction.
+        // A cached exposure fold can predate that correction on another instance.
+        let result = bucket;
         // No invented "learned today" credit for a one-time baseline.
         if agg.bucket() != Some(result) {
             agg.bucket_since_ms = None;
@@ -98,6 +116,8 @@ mod tests {
             auth: crate::auth::Auth::Dev,
             analyzers: Default::default(),
             deck_cache: Default::default(),
+            reading_evidence_cache: Default::default(),
+            coverage_cache: Default::default(),
             distribution_cache: Default::default(),
             target_locks: Default::default(),
             drive: None,
@@ -137,11 +157,31 @@ mod tests {
         assert!(Arc::ptr_eq(&after, &hit));
         assert!(base.aggs.is_empty());
         assert_eq!(state.deck_cache.builds("u", "ja"), 1);
+        let reads=store.vocabulary_snapshot_reads();
+        for n in 1..100 {
+            let changed=state.deck_cache.put("u","ja",Default::default(),Default::default(),n,n,0,0);
+            let view=overlay(&state,"u","ja",changed).await.unwrap();
+            assert_eq!(view.aggs["食べる"].bucket(),Some(Bucket::Known));
+        }
+        assert_eq!(store.vocabulary_snapshot_reads(),reads,"new exposure folds must not download vocabulary again");
+
         assert!(overlay(&state, "other", "ja", base)
             .await
             .unwrap()
             .aggs
             .is_empty());
+    }
+    #[test]
+    fn fresh_known_correction_overrides_a_stale_learning_fold() {
+        let cache=crate::deck_cache::DeckCache::default();
+        let base=cache.put("u","ja",Default::default(),Default::default(),0,0,0,0);
+        let mut view=(*base).clone();
+        view.aggs.entry("食べる".into()).or_default().latest_box_at=Some(100);
+        apply_decisions(&mut view,&HashMap::from([("食べる".into(),Bucket::Known)]));
+        assert_eq!(view.aggs["食べる"].bucket(),Some(Bucket::Known));
+        assert_eq!(view.aggs["食べる"].latest_box_at,Some(100),"history remains immutable");
+        apply_decisions(&mut view,&HashMap::from([("食べる".into(),Bucket::WordBox)]));
+        assert_eq!(view.aggs["食べる"].bucket(),Some(Bucket::WordBox));
     }
     #[test]
     fn coverage_preserves_history_and_does_not_split_expressions() {

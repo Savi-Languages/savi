@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
 
-Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; handlers live in `crates/savi-cloud/src/routes.rs`.
+Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; general handlers live in `crates/savi-cloud/src/routes.rs`, with feature modules such as `reading.rs` owning their route logic.
 
 ## Endpoints
 
@@ -14,6 +14,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
+| `POST` | `/v2/events/heard-once` | Receipt-required listening, safe across older-server rollback. | [post-events-heard-once.md](./post-events-heard-once.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `GET` | `/v2/words/{lang}/buckets` | Known-inclusive per-lemma bucket map (glossing / SV-13). | [get-words-lang-buckets.md](./get-words-lang-buckets.md) |
 | `POST` | `/v2/words/{lang}/warm` | Fold this user+language's projection now, so the first gloss of a video doesn't pay for it. | [post-words-lang-warm.md](./post-words-lang-warm.md) |
@@ -26,6 +27,11 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
+| `GET` | `/v2/reading` | List the current account's Reading library summaries. | [reading.md](./reading.md) |
+| `POST` | `/v2/reading` | Create an immutable account-owned Reading document. | [reading.md](./reading.md) |
+| `GET` | `/v2/reading/{id}` | Read one owned document and its progress. | [reading.md](./reading.md) |
+| `PUT` | `/v2/reading/{id}` | Save Reading progress with optimistic version checks. | [reading.md](./reading.md) |
+| `GET` | `/v2/reading/{id}/evidence` | Analyze a bounded passage page against current learning evidence. | [reading.md](./reading.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |

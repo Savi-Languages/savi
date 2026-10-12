@@ -53,6 +53,8 @@ function readStored(): string {
 
 let current = readStored();
 const listeners = new Set<() => void>();
+let generation = 0;
+let choiceGeneration = 0;
 
 export function getAppLang(): string {
   return current;
@@ -74,26 +76,52 @@ function setLocal(lang: string): void {
 /** Set the target language. Pass `api` (the signed-in hosts do) to write it
  *  through to the account (LWW) so it roams to every device + the extension. */
 export function setAppLang(lang: string, api?: ApiClient): void {
+  // An explicit choice wins over any cloud read that was already in flight.
+  generation++;
+  const choice = ++choiceGeneration;
   setLocal(lang);
   if (api) {
-    void api.putSetting(CLOUD_KEY, lang, Date.now()).catch(() => {
+    void api.putSetting(CLOUD_KEY, lang, Date.now()).then(() => {
+      if (choice !== choiceGeneration) return;
+      generation++;
+      setLocal(lang);
+    }).catch(() => {
       // Offline / lost race — the local cache still has it; reconciled next load.
     });
   }
 }
 
+/** Clear account-scoped state and invalidate a cloud read already in flight. */
+export function resetAppLang(): void {
+  generation++;
+  choiceGeneration++;
+  const changed = current !== "ja";
+  current = "ja";
+  try {
+    localStorage.removeItem(LANG_KEY);
+  } catch {
+    // private-mode storage failure is fine — the in-memory value is reset
+  }
+  if (changed) for (const l of listeners) l();
+}
+
 /** Load the roaming target language from the cloud (call on sign-in). A missing
  *  row or unreachable cloud leaves the local value in place — same path as
  *  offline. Does not write back, so it can't loop with the write-through. */
-export async function loadAppLang(api: ApiClient): Promise<void> {
+export async function loadAppLang(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
+  const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("appLang");
+    if (request !== generation) return "stale";
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {
       setLocal(value.trim());
     }
+    return "loaded";
   } catch {
-    // Unreachable cloud → keep the cached value; retried on the next load.
+    if (request !== generation) return "stale";
+    // Keep the cached value and tell the gate to retry.
+    return "failed";
   }
 }
 

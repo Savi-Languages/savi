@@ -356,6 +356,7 @@ pub async fn put_knowledge(
         }
     }
     s.store.watch_context_put(&user, &key, &text).await?;
+    s.reading_evidence_cache.invalidate_user(&user);
     Ok(Json(json!({"saved":true,"entries":b.entries.len()})))
 }
 
@@ -610,6 +611,7 @@ mod tests {
 
     fn item(lang: &str) -> WatchItem {
         WatchItem {
+            text_timing: "timed".into(),
             learning_point: None,
             id: "one".into(),
             lang: lang.into(),

@@ -1,3 +1,6 @@
+import { ApiError } from "./api";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
+import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
@@ -12,6 +15,7 @@ export interface WatchReviewItem {
   lineStartMs: number;
   lineEndMs: number;
   lineText: string;
+  textTiming?: "timed" | "untimed";
   focus: string;
   meaning: string;
   reason: string;
@@ -45,12 +49,15 @@ export async function watchReviewRequest<T>(
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(response.status,
       detail?.error ||
         `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
+      `${api.baseUrl}/v2/watch-review${path}`,
     );
   }
-  return response.json() as Promise<T>;
+  const result=await response.json() as T;
+  if(method==='PUT' && body && ['already_known','learn','undo_known'].includes((body as {rating?:string}).rating??'')) notifyKnowledgeChanged();
+  return result;
 }
 /** Browser times are source times; audio in the library uses condensed times. */
 export function locateReviewAudio(
@@ -66,10 +73,21 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
+  if (!hasReviewTiming(item)) return null;
+  const reading=item.episodeId.match(/^reading:([0-9a-f-]{36}):(\d+)$/i);
+  if(reading){
+    const {ReadingRepository}=await import('./readingRepository');
+    const {loadReadingAudio}=await import('./readingAudio');
+    const repository=new ReadingRepository();const {record}=await repository.open(reading[1]);
+    const sentence=record.document.sentences[Number(reading[2])];
+    if(!sentence||sentence.text!==item.lineText||sentence.startMs===undefined||sentence.endMs===undefined)return null;
+    const blob=await loadReadingAudio(repository,record);if(!blob)return null;
+    const url=URL.createObjectURL(blob);return {url,startMs:sentence.startMs,endMs:sentence.endMs,revoke:()=>URL.revokeObjectURL(url)};
+  }
   const matches = (e: {id: string; captureId?: string | null}) =>
     e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   // A local clip must not wait on an unavailable Drive account.
-  const local = await daemonApi.getEpisodes().then(r => r.episodes.find(matches)).catch(() => undefined);
+  const local = !daemonApi.hasBaseUrl ? undefined : await daemonApi.getEpisodes().then(r => r.episodes.find(matches)).catch(() => undefined);
   const episode = local ? { ...local, source: "daemon" as const } : (await immersionLibrary()).episodes.find(matches);
   if (!episode) return null;
   const span = locateReviewAudio(

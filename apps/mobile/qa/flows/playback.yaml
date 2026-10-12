@@ -1,0 +1,15 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "native"
+    timeout: 30000
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Play native timed clip"
+    direction: DOWN
+- tapOn: "Play native timed clip"
+- extendedWaitUntil:
+    visible: "Native position: 5\\.[0-3][0-9]"
+    timeout: 15000
+- takeScreenshot: native-timed-clip

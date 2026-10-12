@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { WatchReviewItem } from './watchReview';
-const daemon=vi.hoisted(()=>({baseUrl:'http://daemon',token:'account-a',fetchRaw:vi.fn()}));
+const daemon=vi.hoisted(()=>({hasBaseUrl:true,baseUrl:'http://daemon',token:'account-a',fetchRaw:vi.fn()}));
 vi.mock('./instances',()=>({daemonApi:daemon}));
 const item={id:'one',episodeId:'episode',focus:'著しい',lineText:'著しく低下した',context:[]} as unknown as WatchReviewItem;
 const dictionary={html:'dictionary',source:'savi',enriched:false,media:{}};
@@ -35,4 +35,9 @@ it('does not restore stale details after a newer regeneration clears the cache',
   finish(response(enriched));await old;
   expect(await loadReviewCard(item)).toEqual(revised);
   expect(daemon.fetchRaw).toHaveBeenCalledTimes(3);
+});
+
+it('does not send non-Japanese cards to the Japanese generator', async () => {
+  const { loadReviewCard } = await import('./reviewCard');
+  await expect(loadReviewCard({ lang: 'es', episodeId: 'es', lineText: 'hola', focus: 'hola' } as never, true)).rejects.toThrow('Japanese');
 });

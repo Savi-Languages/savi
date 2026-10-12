@@ -1,0 +1,458 @@
+import { materializeAudio } from "./materializeAudio";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type {
+  AudioOptions,
+  PlaybackMediaInfo,
+} from "../../../packages/ui/src/lib/playbackElement";
+type State = {
+  id: string;
+  episodeId?: string;
+  position: number;
+  duration: number;
+  playing: boolean;
+  ended: boolean;
+  ready: boolean;
+  resumePositionMs?: number;
+  error?: string;
+  heardTracking?: boolean;
+};
+interface Player {
+  load(options: {
+    id: string;
+    url: string;
+    startMs: number;
+    endMs?: number;
+    owner?: string;
+    episodeId?: string;
+  }): Promise<void>;
+  checkpoint(options: {
+    owner: string;
+    episodeId: string;
+  }): Promise<{ found: boolean; positionMs: number }>;
+  info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
+  queue(options: PlaybackMediaInfo & { id: string; url: string }): Promise<void>;
+  play(options: { id: string }): Promise<void>;
+  pause(options: { id: string }): Promise<void>;
+  seek(options: { id: string; position: number }): Promise<void>;
+  rate(options: { id: string; value: number }): Promise<void>;
+  stop(options: { id: string; keepService?: boolean }): Promise<void>;
+  boundary(options: { id: string; endMs: number }): Promise<void>;
+  sleep(options: { id: string; deadline: number }): Promise<void>;
+  status(options: { id: string }): Promise<State>;
+  addListener(
+    event: "state",
+    cb: (state: State) => void,
+  ): Promise<PluginListenerHandle>;
+}
+const player = registerPlugin<Player>("SaviPlayback");
+// The episode player can leave the transcript page while Android's foreground
+// service keeps speaking. Hold its bridge object here so a later visit to the
+// same (or another) player can adopt it instead of tearing the service down.
+let retainedEpisodeAudio: NativeAudio | null = null;
+let suspendedEpisode: { audio: NativeAudio; positionMs: number } | null = null;
+const transientAudios = new Set<NativeAudio>();
+
+function acquireTransient(audio: NativeAudio): Promise<void> {
+  transientAudios.add(audio);
+  if (suspendedEpisode || !retainedEpisodeAudio?.src) return Promise.resolve();
+  const episode = retainedEpisodeAudio;
+  suspendedEpisode = {
+    audio: episode,
+    positionMs: Math.max(0, episode.currentTime * 1000),
+  };
+  return episode.suspendForTransient();
+}
+
+function releaseTransient(audio: NativeAudio): void {
+  transientAudios.delete(audio);
+  if (transientAudios.size || !suspendedEpisode) return;
+  const suspended = suspendedEpisode;
+  suspendedEpisode = null;
+  if (retainedEpisodeAudio === suspended.audio)
+    suspended.audio.restoreAfterTransient(suspended.positionMs);
+}
+/** Minimal HTMLAudioElement interface used by the shared player. Native engines
+ * own position, clipping, focus/interruption and background playback. */
+class NativeAudio extends EventTarget {
+  id = crypto.randomUUID();
+  src: string;
+  private options: AudioOptions;
+  private mediaInfo: PlaybackMediaInfo | null = null;
+  private heardTracking=false;
+  private heardEpisodeId:string|undefined;
+  ownsHeard() {
+    return this.heardTracking && !!this.heardEpisodeId
+      && this.heardEpisodeId===(this.options.resumeEpisodeId??this.mediaInfo?.episodeId);
+  }
+  setMediaInfo(info: PlaybackMediaInfo) {
+    this.mediaInfo = info;
+    void player.info({ id: this.id, ...info }).catch(() => {});
+  }
+  private position = 0;
+  private loadedCheckpointMs: number | null = null;
+  private speed = 1;
+  private boundary: number | null = null;
+  private sleepDeadline: number | null = null;
+  duration = 0;
+  paused = true;
+  ended = false;
+  readyState = 0;
+  error: { code: number; message: string } | null = null;
+  diagnostic = "";
+  private everPlayed = false;
+  private listener: Promise<PluginListenerHandle>;
+  private generation = 0;
+  private loading = Promise.resolve();
+  private readiness = Promise.resolve();
+  private resolveReady: (() => void) | null = null;
+  private rejectReady: ((error: Error) => void) | null = null;
+  private playIntent = 0;
+  private queueIntent = 0;
+  private queued: {
+    src: string;
+    source: { url: string; dispose(): Promise<void> };
+    info: PlaybackMediaInfo;
+  } | null = null;
+  constructor(
+    src: string,
+    options: AudioOptions = {},
+    private activation: Promise<void> = Promise.resolve(),
+  ) {
+    super();
+    this.src = src;
+    this.options = options;
+    this.listener = player.addListener("state", (s) => this.update(s));
+  }
+  setResumeIdentity(owner?: string, episodeId?: string) {
+    const changed =
+      this.options.resumeOwner !== owner ||
+      this.options.resumeEpisodeId !== episodeId;
+    this.options.resumeOwner = owner;
+    this.options.resumeEpisodeId = episodeId;
+    // A retained player can outlive an auth-tree remount. Even if two accounts
+    // reference the same recording URL, the next NativeElement source effect
+    // must reload it under the new account's checkpoint namespace.
+    if (changed && this.generation > 0) {this.src = "";this.heardTracking=false;}
+  }
+  resumeCheckpointMs() {
+    return this.loadedCheckpointMs;
+  }
+  get currentTime() {
+    return this.position;
+  }
+  set currentTime(value: number) {
+    this.position = value;
+    this.ended = false;
+    void player.seek({ id: this.id, position: value }).catch(() => {});
+  }
+  get playbackRate() {
+    return this.speed;
+  }
+  set playbackRate(value: number) {
+    this.speed = value;
+    void player.rate({ id: this.id, value }).catch(() => {});
+  }
+  get played() {
+    return {
+      length: this.everPlayed ? 1 : 0,
+      start: () => 0,
+      end: () => this.position,
+    } as TimeRanges;
+  }
+  private update(s: State) {
+    if (s.id !== this.id) return;
+    this.heardTracking=s.heardTracking===true;
+    this.heardEpisodeId=s.episodeId;
+    if (s.resumePositionMs !== undefined) this.loadedCheckpointMs = s.resumePositionMs;
+    let adoptedTrack = false;
+    if (
+      s.episodeId &&
+      this.queued?.info.episodeId === s.episodeId &&
+      this.mediaInfo?.episodeId !== s.episodeId
+    ) {
+      const previous = this.materialized;
+      this.src = this.queued.src;
+      this.materialized = this.queued.source;
+      this.mediaInfo = this.queued.info;
+      // The successor already belongs to this account and is owned by native
+      // playback. The keyed React view must adopt it, not invalidate/reload it.
+      this.options.resumeEpisodeId = s.episodeId;
+      this.loadedCheckpointMs = null;
+      this.queued = null;
+      void previous?.dispose();
+      adoptedTrack = true;
+    }
+    const previousPosition = this.position;
+    const wasReady = this.readyState > 0;
+    const wasPaused = this.paused;
+    const wasEnded = this.ended;
+    this.position = s.position;
+    this.duration = s.duration;
+    this.paused = !s.playing;
+    this.ended = s.ended;
+    this.readyState = s.ready ? 4 : 0;
+    // A trackchange listener represents the newly adopted source. Publish it
+    // only after its native clock/duration/play state have been copied so the
+    // React handoff cannot observe the completed episode's final timestamp.
+    if (adoptedTrack) this.dispatchEvent(new Event("trackchange"));
+    if (s.error) {
+      this.diagnostic = s.error;
+      this.rejectReady?.(new Error(s.error));
+      this.error = { code: 3, message: s.error };
+      this.dispatchEvent(new Event("error"));
+      return;
+    }
+    if (!wasReady && s.ready) {
+      this.resolveReady?.();
+      this.dispatchEvent(new Event("loadedmetadata"));
+    }
+    if (wasPaused && s.playing) {
+      this.everPlayed = true;
+      this.dispatchEvent(new Event("play"));
+      this.dispatchEvent(new Event("playing"));
+    }
+    if (!wasPaused && !s.playing) this.dispatchEvent(new Event("pause"));
+    // Native pause/status acknowledgements can repeat the same clock.
+    // Re-emitting timeupdate made clip-boundary consumers pause again,
+    // producing an unbounded pause -> state -> timeupdate feedback loop.
+    if (this.position !== previousPosition || adoptedTrack)
+      this.dispatchEvent(new Event("timeupdate"));
+    if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
+  }
+  /** Pull the foreground service's state when a retained player gets a new
+   * React view.  Events are lossy across a WebView remount, so this makes the
+   * central control reflect the audio that is actually audible right now. */
+  async refresh() {
+    const state = await player.status({ id: this.id });
+    this.update(state);
+  }
+  private materialized: { dispose(): Promise<void> } | null = null;
+  load(resumeMs?: number, preserveQueue = false) {
+    const gen = ++this.generation;
+    this.playIntent++;
+    this.queueIntent++;
+    const oldQueued = preserveQueue ? null : this.queued;
+    if (!preserveQueue) this.queued = null;
+    void oldQueued?.source.dispose();
+    this.rejectReady?.(new Error("Playback source changed"));
+    this.readiness = new Promise<void>((resolve, reject) => {
+      this.resolveReady = resolve;
+      this.rejectReady = reject;
+    });
+    void this.readiness.catch(() => {});
+    const oldFile = this.materialized;
+    this.materialized = null;
+    if (!this.src) {
+      void player.stop({ id: this.id });
+      this.rejectReady?.(new Error("No recording selected"));
+      void oldFile?.dispose();
+      return;
+    }
+    this.id = crypto.randomUUID();
+    this.ended = false;
+    this.readyState = 0;
+    this.error = null;
+    this.loadedCheckpointMs = null;
+    this.loading = this.listener
+      .then(async () => {
+        await this.activation;
+        this.activation = Promise.resolve();
+        if (gen !== this.generation) return;
+        let initialMs = resumeMs ?? this.options.startMs ?? 0;
+        if (
+          resumeMs === undefined &&
+          this.options.resumeOwner &&
+          this.options.resumeEpisodeId
+        ) {
+          try {
+            const saved = await player.checkpoint({
+              owner: this.options.resumeOwner,
+              episodeId: this.options.resumeEpisodeId,
+            });
+            if (gen !== this.generation) return;
+            if (saved.found && Number.isFinite(saved.positionMs)) {
+              this.loadedCheckpointMs = Math.max(0, saved.positionMs);
+              initialMs = this.loadedCheckpointMs;
+            }
+          } catch {
+            // Older/native-unavailable builds fall back to the WebView store.
+          }
+        }
+        const source = await materializeAudio(
+          this.src,
+          () => gen === this.generation,
+        );
+        if (gen !== this.generation) {
+          await source.dispose();
+          return;
+        }
+        this.materialized = source;
+        await player.load({
+          id: this.id,
+          url: source.url,
+          startMs: initialMs,
+          endMs: this.boundary ?? this.options.endMs,
+          ...(this.options.resumeOwner ? { owner: this.options.resumeOwner } : {}),
+          ...(this.options.resumeEpisodeId
+            ? { episodeId: this.options.resumeEpisodeId }
+            : {}),
+        });
+        // Loading a new id already releases the service's previous ExoPlayer.
+        // Do not stop the foreground service first: stopSelf() races the next
+        // load and can destroy the freshly-created player between episodes.
+        // Keep the old materialized file alive until native playback has let
+        // it go, then reclaim it after the replacement is accepted.
+        await oldFile?.dispose();
+        if (this.mediaInfo)
+          await player.info({ id: this.id, ...this.mediaInfo });
+        if (preserveQueue && this.queued)
+          await player.queue({
+            id: this.id,
+            url: this.queued.source.url,
+            ...this.queued.info,
+          });
+        await player.rate({ id: this.id, value: this.speed });
+        if (this.sleepDeadline !== null)
+          await player.sleep({ id: this.id, deadline: this.sleepDeadline });
+      })
+      .catch((error) => {
+        if (gen === this.generation) {
+          this.diagnostic =
+            (error as { message?: string })?.message ?? String(error);
+          this.error = { code: 3, message: "Recording could not load" };
+          this.rejectReady?.(new Error(this.error.message));
+          this.dispatchEvent(new Event("error"));
+        }
+      });
+  }
+  async play() {
+    return this.playNative(true);
+  }
+  private async playNative(allowRecovery: boolean): Promise<void> {
+    if (this.generation === 0 && this.src) this.load();
+    const generation = this.generation,
+      intent = this.playIntent;
+    await this.loading;
+    if (this.error) throw Error(this.error.message);
+    await this.readiness;
+    if (generation !== this.generation || intent !== this.playIntent)
+      throw Error("Playback was cancelled");
+    if (this.ended) {
+      await player.seek({
+        id: this.id,
+        position: (this.options.startMs ?? 0) / 1000,
+      });
+      if (generation !== this.generation || intent !== this.playIntent)
+        throw Error("Playback was cancelled");
+      this.ended = false;
+    }
+    try {
+      await player.play({ id: this.id });
+    } catch (error) {
+      // Android may retire a paused service while the WebView stays alive.
+      // Reload only on an explicit missing-service response, and preserve the
+      // saved position, metadata, speed and any still-active sleep deadline.
+      if (!allowRecovery || (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE")
+        throw error;
+      if (generation !== this.generation || intent !== this.playIntent)
+        throw Error("Playback was cancelled");
+      this.load(this.currentTime * 1000);
+      await this.playNative(false);
+    }
+  }
+  async queueNext(src: string, info: PlaybackMediaInfo): Promise<void> {
+    const intent = ++this.queueIntent;
+    const generation = this.generation;
+    const id = this.id;
+    // The PlayerView can resolve its successor almost immediately from cache.
+    // Do not race that queue call ahead of the current source's native load.
+    await this.loading;
+    if (intent !== this.queueIntent || generation !== this.generation) return;
+    const source = await materializeAudio(
+      src,
+      () => intent === this.queueIntent && generation === this.generation,
+    );
+    if (intent !== this.queueIntent || generation !== this.generation) {
+      await source.dispose();
+      return;
+    }
+    const previous = this.queued;
+    this.queued = { src, source, info };
+    try {
+      await player.queue({ id, url: source.url, ...info });
+      await previous?.source.dispose();
+    } catch (error) {
+      if (this.queued?.source === source) this.queued = previous;
+      await source.dispose();
+      throw error;
+    }
+  }
+  dispose() {
+    this.generation++;
+    this.playIntent++;
+    this.queueIntent++;
+    this.rejectReady?.(new Error("Playback was closed"));
+    const file = this.materialized;
+    this.materialized = null;
+    const queued = this.queued;
+    this.queued = null;
+    void player
+      .stop({ id: this.id, ...(!this.options.keepAlive ? { keepService: true } : {}) })
+      .then(async () => {
+        await file?.dispose();
+        await queued?.source.dispose();
+      })
+      .catch(() => {})
+      .finally(() => releaseTransient(this));
+    void this.listener.then((h) => h.remove());
+    if (retainedEpisodeAudio === this) {
+      retainedEpisodeAudio = null;
+      if (suspendedEpisode?.audio === this) suspendedEpisode = null;
+    }
+  }
+  suspendForTransient(): Promise<void> {
+    this.playIntent++;
+    return player.pause({ id: this.id }).catch(() => {});
+  }
+  restoreAfterTransient(positionMs: number) {
+    if (!this.src) return;
+    this.load(positionMs, true);
+  }
+  setPlaybackBoundary(endMs: number | null) {
+    this.boundary = endMs;
+    void player.boundary({ id: this.id, endMs: endMs ?? -1 }).catch(() => {});
+  }
+  setSleepDeadline(epochMs: number | null) {
+    this.sleepDeadline = epochMs;
+    void player.sleep({ id: this.id, deadline: epochMs ?? -1 }).catch(() => {});
+  }
+  retainedSleepDeadline(): number | null | undefined {
+    return this.options.keepAlive ? this.sleepDeadline : undefined;
+  }
+  pause() {
+    this.playIntent++;
+    void player.pause({ id: this.id }).catch(() => {});
+  }
+  removeAttribute(name: string) {
+    if (name === "src") this.src = "";
+  }
+  setAttribute() {
+    /* no webview media attributes needed */
+  }
+}
+export function nativeAudio(
+  src: string,
+  options?: AudioOptions,
+): HTMLAudioElement {
+  if (options?.keepAlive && retainedEpisodeAudio) {
+    return retainedEpisodeAudio as unknown as HTMLAudioElement;
+  }
+  let resolveActivation!: (value?: void | PromiseLike<void>) => void;
+  const activation = options?.keepAlive
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => (resolveActivation = resolve));
+  const audio = new NativeAudio(src, options, activation);
+  if (options?.keepAlive) retainedEpisodeAudio = audio;
+  else void acquireTransient(audio).then(() => resolveActivation());
+  return audio as unknown as HTMLAudioElement;
+}

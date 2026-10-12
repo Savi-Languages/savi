@@ -342,6 +342,9 @@ export interface RecapResponse {
 // ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
+  /** Account evidence, when supplied by a current cloud analyzer. */
+  status?: "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence" | null;
+  reportable?: boolean;
   /** Raw analyzer components before dictionary compound merging. */
   parts?: {text: string; lemma?: string | null; reading?: string | null}[];
   /** Surface text exactly as it appears in the line. */
@@ -357,6 +360,8 @@ export interface AnnotatedToken {
 export interface AnnotatedLine {
   index: number;
   tokens: AnnotatedToken[];
+  /** Desktop analyzer identities with the Known shield, before compound merging. */
+  flagLemmas?: string[];
 }
 
 export interface AnnotatedResponse {
@@ -382,6 +387,7 @@ export interface DictEntry {
 }
 
 export interface DictResponse {
+  metadata?:{common:boolean;frequencyBand:{min:number;max:number;source:string}|null;kanjiLevels:{kanji:string;level:number}[];levelSource:string};
   lang: string;
   term: string;
   entries: DictEntry[];
@@ -421,6 +427,10 @@ export interface SynthesisReport {
 // ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
 
 export interface HeardTextPayload {
+  /** Native durable events must never use the legacy non-idempotent route. */
+  requireReceipt?: boolean;
+  /** Immutable listening-event ID; reuse on retries, never on another play. */
+  eventId?: string;
   lang: string;
   /** The subtitle line text; the cloud tokenizes it (web/phone have no analyzer). */
   text: string;
@@ -437,6 +447,10 @@ export interface HeardTextPayload {
 
 export interface HeardTextResponse {
   lemmas: number;
+  /** Terminal success: the retry window passed and no exposure was recorded. */
+  expired?: boolean;
+  /** Echoed only by receipt-aware servers when eventId was supplied. */
+  eventId?: string;
 }
 
 // ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────

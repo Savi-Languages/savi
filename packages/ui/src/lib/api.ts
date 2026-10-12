@@ -1,3 +1,5 @@
+import { accountScope } from "./accountSubject";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
 // - Audio elements cannot send headers, so audioUrl() appends ?token= as the
@@ -73,6 +75,7 @@ export class ApiError extends Error {
     message: string,
     /** The requested URL, so callers can tell WHICH backend failed. */
     public readonly url?: string,
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -152,6 +155,31 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
+  // Identity is deliberately memory-only. A desktop daemon's LAN token is
+  // the capability to use it; an account JWT merely attributes requests to
+  // the already-trusted owner.
+  private accountToken: string | null = null;
+  private settingsGeneration = 0;
+  private settingsWrites = new Map<string, Set<Promise<void>>>();
+  private settingsScope = "";
+  private settingsPending: Promise<SettingsResponse> | null = null;
+  private settingsCached: { value: SettingsResponse; until: number } | null = null;
+  private settingsFailure: { error: unknown; until: number } | null = null;
+  private settingsFailures = 0;
+  private settingsCallers = new Map<string, number>();
+  private settingsCounters = { requests: 0, shared: 0, cached: 0, suppressed: 0 };
+
+  /** Aggregate diagnostics only: no settings values, account IDs or credentials. */
+  getSettingsDiagnostics() { return { ...this.settingsCounters, callers: Object.fromEntries(this.settingsCallers) }; }
+  private invalidateSettings() {
+    this.settingsGeneration++;
+    this.settingsPending = null;
+    this.settingsCached = null;
+    this.settingsFailure = null;
+    this.settingsFailures = 0;
+  }
+  private settingsIdentity() { return JSON.stringify([this.baseUrl, accountScope(this.token)]); }
+
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -178,7 +206,9 @@ export class ApiClient {
   }
 
   setBaseUrl(url: string): void {
-    const v = url.trim();
+    const v = url.trim().replace(/\/+$/, "");
+    const changed = (v || this.defaultOrigin.replace(/\/+$/, "")) !== this.baseUrl;
+    if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.baseUrlKey, v);
     else this.storage.removeItem(this.baseUrlKey);
   }
@@ -189,8 +219,12 @@ export class ApiClient {
 
   setToken(token: string): void {
     const v = token.trim();
+    const accountChanged = accountScope(this.token) !== accountScope(v);
+    const changed = (v || null) !== this.token;
+    if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Token for media (`?token=`) URLs when it must differ from the bearer.
@@ -208,10 +242,17 @@ export class ApiClient {
     else this.storage.removeItem(this.mediaTokenKey);
   }
 
+  /** Optional account identity sent separately from the bearer capability. */
+  setAccountToken(token: string): void {
+    const v = token.trim();
+    this.accountToken = v || null;
+  }
+
   /** Swap the underlying fetch after construction. The desktop host injects a
    *  Tauri HTTP-plugin fetch (Rust-side requests) so cloud + daemon calls from
    *  the webview bypass CORS; the default is the browser's fetch. */
   setFetchFn(fn: typeof fetch): void {
+    if (this.fetchFn !== fn) this.invalidateSettings();
     this.fetchFn = fn;
   }
 
@@ -238,18 +279,20 @@ export class ApiClient {
     if (withJsonBody) h["content-type"] = "application/json";
     const token = this.token;
     if (token) h["authorization"] = `Bearer ${token}`;
+    if (this.accountToken) h["x-savi-account"] = this.accountToken;
     return h;
   }
 
   /** One request path for GET/POST/DELETE, with granular errors: a network
    *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
    *  status + host. Both include the URL so the caller knows WHICH backend. */
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
+        signal,
         headers: this.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -272,13 +315,20 @@ export class ApiClient {
       } catch {
         /* not JSON; the status alone will have to do */
       }
-      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url);
+      const retry = res.headers.get("retry-after");
+      const retryAfterMs = retry === null ? undefined : /^\d+(\.\d+)?$/.test(retry)
+        ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now());
+      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url,
+        Number.isFinite(retryAfterMs) ? retryAfterMs : undefined);
     }
-    return (await res.json()) as T;
+    const result = (await res.json()) as T;
+    if (method !== "GET" && (path === "/v2/words/mark-known" || /\/v2\/review\/[^/]+\/rate$/.test(path)
+      || path === "/v2/events/flag" || (path === "/v2/events" && Boolean(((body as EventBatchPayload)?.actions?.length || (body as {reviews?: unknown[]})?.reviews?.length))))) notifyKnowledgeChanged();
+    return result;
   }
 
-  async getJson<T>(path: string): Promise<T> {
-    return this.request<T>("GET", path);
+  async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, signal);
   }
 
   async postJson<T>(path: string, body: unknown): Promise<T> {
@@ -354,7 +404,8 @@ export class ApiClient {
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
    *  where there's no daemon to tokenize from a sidecar). */
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
-    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
+    const {requireReceipt,...body}=payload;
+    return this.postJson<HeardTextResponse>(requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard", body);
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {
@@ -626,17 +677,75 @@ export class ApiClient {
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
   /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
-  getSettings(): Promise<SettingsResponse> {
-    return this.getJson<SettingsResponse>("/v2/settings");
+  getSettings(reason = "unspecified"): Promise<SettingsResponse> {
+    // Call sites supply static module names, never account/content values.
+    const caller = /^[a-zA-Z]{1,40}$/.test(reason) && (this.settingsCallers.has(reason) || this.settingsCallers.size < 24) ? reason : "other";
+    this.settingsCallers.set(caller, (this.settingsCallers.get(caller) ?? 0) + 1);
+    const scope = this.settingsIdentity();
+    if (scope !== this.settingsScope) { this.invalidateSettings(); this.settingsScope = scope; }
+    const writes = this.settingsWrites.get(scope);
+    if (writes?.size) return Promise.allSettled([...writes]).then(() => {
+      if (scope !== this.settingsIdentity()) throw new Error("Account changed while loading settings");
+      return this.getSettings(reason);
+    });
+    const generation = this.settingsGeneration;
+    const current = () => generation === this.settingsGeneration && scope === this.settingsIdentity();
+    const copy = (value: SettingsResponse) => {
+      if (!current()) throw new Error("Settings request superseded or account changed");
+      return JSON.parse(JSON.stringify(value)) as SettingsResponse;
+    };
+    // Writes invalidate cached reads, but are not a load failure for consumers.
+    // Rejoin the current request only within the same account/backend scope.
+    const recoverSuperseded = (error: unknown): Promise<SettingsResponse> => {
+      if (scope === this.settingsIdentity() && generation !== this.settingsGeneration) return this.getSettings(reason);
+      throw error;
+    };
+    if (this.settingsPending) { this.settingsCounters.shared++; return this.settingsPending.then(copy).catch(recoverSuperseded); }
+    if (this.settingsCached && this.settingsCached.until > Date.now()) {
+      this.settingsCounters.cached++; return Promise.resolve(copy(this.settingsCached.value));
+    }
+    if (this.settingsFailure && this.settingsFailure.until > Date.now()) {
+      this.settingsCounters.suppressed++; return Promise.reject(this.settingsFailure.error);
+    }
+    this.settingsCounters.requests++;
+    const pending = this.getJson<SettingsResponse>("/v2/settings").then(value => {
+      if (!current()) throw new Error("Settings request superseded or account changed");
+      this.settingsCached = { value, until: Date.now() + 5_000 };
+      this.settingsFailure = null;
+      this.settingsFailures = 0;
+      return value;
+    }).catch(error => {
+      if (current()) {
+        const delay = Math.min(30_000, 5_000 * 2 ** Math.min(this.settingsFailures++, 3)) * (1 + Math.random() * 0.2);
+        const until = error instanceof ApiError && error.status === 401
+          ? Date.now() + 30_000 : Date.now() + Math.max(delay, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0);
+        this.settingsFailure = { error, until };
+      }
+      throw error;
+    }).finally(() => { if (this.settingsPending === pending) this.settingsPending = null; });
+    this.settingsPending = pending;
+    return pending.then(copy).catch(recoverSuperseded);
   }
 
   /** Last-write-wins upsert; returns the WINNING row (a lost race converges
    *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
-  putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
-    return this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, {
-      value,
-      updatedAtMs,
-    });
+  async putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
+    this.invalidateSettings();
+    const scope = this.settingsIdentity();
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const writes = this.settingsWrites.get(scope) ?? new Set<Promise<void>>();
+    writes.add(barrier); this.settingsWrites.set(scope, writes);
+    try {
+      const row = await this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, { value, updatedAtMs });
+      if (scope !== this.settingsIdentity()) throw new Error("Account changed while saving settings");
+      return row;
+    } finally {
+      if (scope === this.settingsIdentity()) this.invalidateSettings();
+      writes.delete(barrier);
+      if (!writes.size) this.settingsWrites.delete(scope);
+      release();
+    }
   }
 
   // ── Google Drive token broker (audio sync) ───────────────────────────────

@@ -7,20 +7,30 @@ import AppShell from '../../../packages/ui/src/views/AppShell';
 import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
 import ReviewPage from '../../../packages/ui/src/views/ReviewPage';
 import PlayerView from '../../../packages/ui/src/views/PlayerView';
+import SaviApp from '../../../packages/ui/src/App';
 import type { LibraryEpisode } from '../../../packages/ui/src/lib/driveLibrary';
-import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
+import { api, daemonApi, positions } from '../../../packages/ui/src/lib/instances';
+import { setNowPlaying } from '../../../packages/ui/src/lib/nowPlaying';
 import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
 import NetflixImportSection from '../../../packages/ui/src/views/NetflixImportSection';
 import NetflixImportPreview from '../../../packages/ui/src/views/NetflixImportPreview';
 import TargetWordsPanel from '../../../packages/ui/src/views/TargetWordsPanel';
 import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
 import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
+import { configureHostAudio } from '../../../packages/ui/src/lib/audioSource';
 
+const spotifyQa = new URLSearchParams(location.search).get('surface') === 'spotify';
+const continuousQa = new URLSearchParams(location.search).get('surface') === 'continuous-audio';
 const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
+const playerSentence = '弁護士の信用と秩序を著しく低下させたんだぞ。';
+const playerTranslation = 'You significantly undermined the trust and order of the legal profession.';
 const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
 let discoveriesEnabled=false;
 let discoveryUsed=0;
+const qaActivity={heard:[] as unknown[],sessions:[] as unknown[]};
+(window as Window & {__saviQaActivity?:typeof qaActivity}).__saviQaActivity=qaActivity;
 let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
+if (spotifyQa) items = [{...base, id:'spotify-untimed', episodeId:'spotify:track:1234567890123456789012',show:'Synthetic artist',episodeTitle:'Synthetic song',textTiming:'untimed',lineStartMs:0,lineEndMs:0}, {...base,id:'spotify-podcast',episodeId:'spotify:episode:abcdefghijklmnopqrstuv',show:'Synthetic podcast',episodeTitle:'Synthetic episode',textTiming:'timed'}];
 const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
 const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
 const shot=canvas.toDataURL('image/jpeg');
@@ -33,6 +43,11 @@ const html=`<div class="reading">いちじるしい</div><div class="pitch">Dict
 const prompt='You are a Japanese language card generator.\nWord: 著しい\nSubtitle: '+line+'\nOutput ONLY JSON with the protected fields.\n'+('Additional sample context for the read-only prompt.\n'.repeat(12));
 const respond = (body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
 const identity={mediaType:'tv' as const,tmdbId:1,title:'Antihero',season:1,episode:2,runtimeMinutes:54};
+const continuousEpisodes:LibraryEpisode[]=[
+  {id:'continuous-one-1',title:'S01E01 First',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'First show',showId:'show-one',createdAtMs:10,source:'daemon'},
+  {id:'continuous-one-2',title:'S01E02 Finale',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'First show',showId:'show-one',createdAtMs:30,source:'daemon'},
+  {id:'continuous-two-1',title:'S01E01 Next show',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'Second show',showId:'show-two',createdAtMs:20,source:'daemon'},
+];
 const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
 const pipelineQa=new URLSearchParams(location.search).has('pipeline');
 const nativeFetch=globalThis.fetch.bind(globalThis);
@@ -43,9 +58,30 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
   if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
-  if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
+  if(path==='/v2/episodes')return respond({episodes:continuousQa?continuousEpisodes.map(({source,...episode})=>episode):new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
-  if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[{index:0,startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
+  if(path==='/v2/episodes/sample-ep2/annotated')return respond({lang:'ja',lines:[
+    {index:0,tokens:[{text:'弁護士の信用と'},{text:'秩序',lemma:'秩序',reading:'ちつじょ'},{text:'を'}]},
+    {index:1,tokens:[{text:'著しく',lemma:'著しい'},{text:'低下させたんだぞ。'}]},
+  ]});
+  if(path==='/v2/episodes/sample-ep2/synthesis')return respond({new:[],wordBox:[]});
+  if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[
+    {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+    {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+  ]});
+  if(/^\/v2\/episodes\/sample-ep[13]$/.test(path)){
+    const number=path.endsWith('1')?1:3;
+    return respond({title:`S01E0${number} Episode ${number}`,source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[
+      {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+      {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+    ]});
+  }
+  if(path==='/v2/episodes/sample-current')return respond({title:'The episode that stays',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))});
+  if(path.startsWith('/v2/episodes/continuous-')){
+    const id=decodeURIComponent(path.slice('/v2/episodes/'.length));
+    const episode=continuousEpisodes.find(candidate=>candidate.id===id);
+    return respond({title:episode?.title??'Continuous playback fixture',source:'sample',lang:'ja',show:episode?.show??'Fixture',spans:[],lines:[{index:0,startMs:0,endMs:30000,sourceStartMs:0,text:line}]});
+  }
   if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
   if(path==='/v2/watch-review/discover'){
     if(init?.method==='POST'){
@@ -56,6 +92,14 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
   }
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
+  if(path==='/v2/events/heard'){
+    qaActivity.heard.push(body);
+    return respond({ok:true});
+  }
+  if(path==='/v2/events'){
+    qaActivity.sessions.push(...(Array.isArray(body.sessions)?body.sessions:[]));
+    return respond({accepted:1});
+  }
   if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
   if(path==='/v2/review/card'){
     if(new URLSearchParams(location.search).get('ai')==='slow'){
@@ -65,7 +109,8 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
   }
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
-  if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
+  if(path==='/v2/ai/translate')return respond({text:body.text===playerSentence?playerTranslation:'Sample translation'});
+  if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{kanji:['秩序'],readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){
     const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});
   }
@@ -76,12 +121,90 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
 };
 api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
-api.setToken(pipelineQa?'dev:review-qa':'dev:mobile-qa');
+api.setToken(pipelineQa?'dev:review-qa':`x.${btoa(JSON.stringify({sub:'qa-account'}))}.x`);
 api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
+const playerAudioUrl=new URL('../../mobile/public/qa-audio.m4a',import.meta.url).href;
+configureHostAudio({
+  audio:async(episode)=>({url:`${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`}),
+  sidecar:async(episode)=>({
+    title:episode.title,
+    source:'sample',
+    lang:'ja',
+    spans:[],
+    lines:episode.id==='sample-current'
+      ? Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))
+      : episode.id.startsWith('continuous-')
+        ? [{index:0,startMs:0,endMs:30000,sourceStartMs:0,text:line}]
+        : [
+            {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+            {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+          ],
+  }),
+});
 function ImportPreviewSample(){
   const [rows,setRows]=useState<NetflixPreviewRow[]>([1,2].map(n=>({row:{title:`Antihero: Season 1: Episode ${n}`,date:'2026-09-01',ordinal:0,line:n+1},identity:{...identity,episode:n,runtimeMinutes:null},status:'needs-runtime'})));
   return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
 }
 const surface=new URLSearchParams(location.search).get('surface');
-const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
-createRoot(document.getElementById('root')!).render(surface==='player'?<PlayerView episode={playerEpisode} onBack={()=>location.reload()} onSynthesis={()=>{}} onTakes={()=>{}}/>:<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);
+const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:2,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
+const playerEpisodes:LibraryEpisode[]=[1,2,3].map(number=>({
+  ...playerEpisode,
+  id:`sample-ep${number}`,
+  title:`S01E0${number} Episode ${number}`,
+  createdAtMs:number,
+}));
+function PlayerSample(){
+  const [index,setIndex]=useState(1);
+  const episode=playerEpisodes[index];
+  return <PlayerView
+    key={episode.id}
+    episode={episode}
+    onBack={()=>location.reload()}
+    onSynthesis={()=>{}}
+    onTakes={()=>{}}
+    episodeNavigation={{
+      position:index+1,
+      total:playerEpisodes.length,
+      previous:index>0?{label:playerEpisodes[index-1].title,open:()=>setIndex(index-1)}:undefined,
+      next:index<playerEpisodes.length-1?{label:playerEpisodes[index+1].title,open:()=>setIndex(index+1)}:undefined,
+    }}
+  />;
+}
+function ReaderPlayerOwnershipSample(){
+  return <div className="screen">
+    <PlayerView
+      episode={playerEpisode}
+      minimized
+      hideCompactControls
+      onBack={()=>{}}
+      onSynthesis={()=>{}}
+    />
+    <main className="transcript">Reading document owns this surface.</main>
+    <footer className="reading-audio-bar" data-testid="reading-audio-owner">Reading playback</footer>
+  </div>;
+}
+const currentEpisode:LibraryEpisode={...playerEpisode,id:'sample-current',title:'The episode that stays',durationMs:30261,takeCount:1};
+const currentAudioSeed=new URLSearchParams(location.search).get('seed');
+if(surface==='current-audio'&&currentAudioSeed!==null){
+  setNowPlaying('qa-account',currentEpisode,{showKey:'sample-show',episodeQueue:[currentEpisode]});
+  if(currentAudioSeed==='1')positions.save(currentEpisode.id,12500,'qa-account');
+  else positions.clear(currentEpisode.id,'qa-account');
+  // Reproduce mobile startup: the durable owner is already known while the
+  // ambient API token can still change. Player resume must stay pinned to the
+  // App account instead of switching storage namespaces underneath it.
+  api.setToken(`x.${btoa(JSON.stringify({sub:'startup-token-race'}))}.x`);
+}
+if(surface==='continuous-audio'&&new URLSearchParams(location.search).has('seed')){
+  // Deliberately seed the old show-only queue. App must upgrade it from the
+  // live library before this finale ends, then cross into the next show.
+  setNowPlaying('qa-account',continuousEpisodes[1],{showKey:'show-one',episodeQueue:continuousEpisodes.slice(0,2)});
+}
+createRoot(document.getElementById('root')!).render(
+  surface==='current-audio'||surface==='continuous-audio'
+    ? <SaviApp accountId="qa-account"/>
+    : surface==='reader-player-ownership'
+      ? <ReaderPlayerOwnershipSample/>
+    : surface==='player'
+      ? <PlayerSample/>
+      : <AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>
+);

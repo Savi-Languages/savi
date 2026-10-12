@@ -57,6 +57,8 @@ env:
   REGION: asia-northeast2
   SERVICE: savi-cloud
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+  DB_POOL_MAX: 3
+  CLOUD_MAX_INSTANCES: 2
 
 jobs:
   # Compile-only, and deliberately not a dependency of `deploy`: a broken build
@@ -118,6 +120,8 @@ jobs:
       - name: Set up gcloud
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
         uses: google-github-actions/setup-gcloud@v2
+        with:
+          version: ">= 552.0.0"
 
       - name: Deploy production
         if: env.IS_PROD == 'true'
@@ -129,7 +133,8 @@ jobs:
           # worker alive. This intentionally trades scale-to-zero for background
           # progress; leases recover jobs after restarts. Preview workers stay off.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=1 --no-cpu-throttling --update-env-vars=SAVI_REVIEW_WORKER=1 \
+            --min-instances=1 --no-cpu-throttling --max="$CLOUD_MAX_INSTANCES" --max-instances="$CLOUD_MAX_INSTANCES" \
+            --update-env-vars="SAVI_REVIEW_WORKER=1,SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX,SAVI_DB_APPLICATION_NAME=savi-production,SAVI_HEARD_RECEIPT_GC=1" \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
@@ -147,7 +152,8 @@ jobs:
           # production deploy step above for why this is pinned rather than
           # inherited.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --update-env-vars=SAVI_REVIEW_WORKER=0 \
+            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --max-instances=1 \
+            --update-env-vars="SAVI_REVIEW_WORKER=0,SAVI_DB_MAX_CONNECTIONS=1,SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM,SAVI_HEARD_RECEIPT_GC=0" \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is stable).

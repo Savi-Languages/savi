@@ -225,6 +225,7 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
     let hovered: HashSet<_> = saved
         .iter()
         .filter(|i| i.kind == "hover" && i.lang == b.lang && i.episode_id == b.episode_id)
+        .filter(|i| i.text_timing == "timed")
         .map(|i| i.line_start_ms)
         .collect();
     // Skipped or deferred hover assessments still express interest.
@@ -474,6 +475,7 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
                 .join("; ")
         );
         let item = WatchItem {
+            text_timing: "timed".into(),
             learning_point: None,
             id: id.clone(),
             lang: b.lang.clone(),

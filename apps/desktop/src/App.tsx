@@ -53,11 +53,12 @@ const supabase =
 // cloud audio in. Sign-out lives in the app's settings drawer.
 function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   const [preparationPending, setPreparationPending] = useState(false);
+  const [preparationConflict,setPreparationConflict]=useState(false);
   useEffect(() => {
-    setPreparationPending(false);
+    setPreparationPending(false);setPreparationConflict(false);
     let disposed = false;
     const listener = listen<{status:string}>("savi://review-preparation", ({payload}) => {
-      if (!disposed) setPreparationPending(payload.status === "waiting_to_sync");
+      if (!disposed) {setPreparationPending(["waiting_to_sync","source_conflict"].includes(payload.status));setPreparationConflict(payload.status==="source_conflict");}
     });
     return () => { disposed = true; void listener.then(unlisten => unlisten()); };
   }, [session.user.id]);
@@ -173,8 +174,8 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   }, []);
 
   return <>
-    {preparationPending && <div role="status" className="px-4 py-2 text-sm bg-surface-2 text-muted">Vocabulary preparation is waiting to sync. Savi will retry automatically; your local recordings are retained.</div>}
-    <SaviApp onSignOut={onSignOut} openExternal={openExternal} />
+    {preparationPending && <div role="status" className="px-4 py-2 text-sm bg-surface-2 text-muted">{preparationConflict ? "Vocabulary preparation found conflicting transcript versions. Automatic uploads for the unchanged source are paused; your recordings and saved reviews are retained." : "Vocabulary preparation is waiting to sync. Savi will retry automatically; your local recordings are retained."}</div>}
+    <SaviApp key={userId} accountId={userId} onSignOut={onSignOut} openExternal={openExternal} />
   </>;
 }
 

@@ -23,6 +23,11 @@ pub mod logging;
 pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
+pub mod reading;
+pub mod reading_evidence_cache;
+pub mod reading_knowledge;
+pub mod study;
+mod study_coverage;
 pub mod routes;
 pub mod shows;
 pub mod store;
@@ -55,6 +60,8 @@ pub struct AppState {
     /// Belongs to the instance, not the process: it is only valid for the
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
+    pub reading_evidence_cache: reading_evidence_cache::ReadingEvidenceCache,
+    pub coverage_cache: study_coverage::CoverageCache,
     /// The built `GET /v2/words/{lang}/distribution` response, memoised
     /// against the fold it was built from (SV-26). Separate from `deck_cache`
     /// because the expensive half of that endpoint is NOT the fold — it is the
@@ -104,8 +111,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/tokenize", post(study::tokenize))
+        .route("/v2/study/episode", post(study::episode))
+        .route("/v2/study/coverage", post(study_coverage::coverage))
+        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
+        .route("/v2/review/card", post(study::review_card))
+        .route("/v2/reading", get(reading::list).post(reading::create).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/v2/reading/{id}", get(reading::get).put(reading::update))
+        .route("/v2/reading/{id}/evidence", get(reading::evidence))
         .route("/v2/review-worker/health", get(review_pipeline::worker_health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/vocabulary", get(review_pipeline::vocabulary))
         .route("/v2/watch-review/reconcile", post(review_pipeline::reconcile_legacy))
         .route("/v2/watch-review/retry", post(review_pipeline::retry_failed))
         .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
@@ -127,6 +143,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Playback exposure for Drive-sourced episodes (web/phone have no
         // daemon to tokenize the line) — the cloud tokenizes + ingests.
         .route("/v2/events/heard", post(routes::post_heard))
+        .route("/v2/events/heard-once", post(routes::post_heard_once))
         // Read/write contract (Level-2): the cloud is the sole source of truth +
         // Level-2 engine; web AND desktop read words from here. More endpoints
         // (synthesis, word detail, stats) follow the same shape.
@@ -238,6 +255,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/token", get(drive::get_token))
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
+        .layer(tower_http::compression::CompressionLayer::new())
         .layer(cors_layer())
         // Outermost: EVERY response — success, error, CORS preflight — leaves
         // with `Cache-Control: no-store` (see `stamp_no_store`).

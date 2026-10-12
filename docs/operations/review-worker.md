@@ -5,8 +5,9 @@ It returns only a status: HTTP 200 `healthy`, or HTTP 503 `unavailable`, `stalle
 or `storage_unavailable`. No account IDs, subtitle text or provider secrets are
 returned. The shared PostgreSQL heartbeat advances monotonically every 30 seconds
 per active lane; a five-minute gap is stale. A hung lane is recovered through its
-four-minute job lease. This check establishes that at least one worker loop is
-alive, not that every provider is healthy or every queued job is progressing.
+four-minute job lease. The heartbeat records the oldest loop-start timestamp across all four analysis
+lanes and the Reading ingestion lane. A dead lane therefore makes health stale;
+healthy does not establish provider billing health or individual job progress.
 
 Review also shows an unavailable/stalled-service warning outside its collapsed
 preferences. Job failures, deferred context and provider budget waits continue to
@@ -64,3 +65,17 @@ each request has an 8,192 output-token allowance. Brainbase also retains its
 separate ten-start/account/hour limit. Measure representative episode usage and
 configure provider-side spending limits before increasing either cap. The
 limits intentionally trade preparation speed for bounded work during rollout.
+
+## Release-specific checks for 0.81.0
+
+Deploy only through the merged-main workflow. Migration files run transactionally;
+0036 adds stored generated columns and can lock/rewrite the jobs table. Keep the
+previous image available for a reviewed rollback, but do not drop new evidence
+or migration tables to roll back code. The feature stays opt-in.
+
+Import the reviewed private baseline once after deployment, verify its record
+count and marker, then verify Known/Return to learning on an existing user item.
+Do not import from a preview: previews share production storage. Keep provider
+and daily-start limits in place. Primary-provider synthetic tests do not validate
+fallback billing. Brainbase is optional and has not been revalidated as the final
+production transport. Monitor worker health and database/hosting traffic separately.

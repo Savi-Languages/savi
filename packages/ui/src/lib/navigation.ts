@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 import type { LibraryEpisode } from "./driveLibrary";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
+export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -27,7 +27,18 @@ export type Route =
   /** One show's episodes, newest first. */
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
-  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | {
+      page: "relisten";
+      episode: LibraryEpisode;
+      view: EpisodeView;
+      showKey?: string;
+      /** Ordered episodes from the list that opened this player. Kept in the
+       * route so completion can advance without a second library fetch. */
+      episodeQueue?: LibraryEpisode[];
+      /** True only for the episode reached automatically at completion. */
+      autoPlay?: boolean;
+    }
+  | { page: "reading"; bookId?: string; shows?: boolean; showKey?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -41,10 +52,11 @@ export type StatsTab = "time" | "words";
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
 
-export const PAGES: readonly PageId[] = ["relisten", "review", "media", "stats", "settings"];
+export const PAGES: readonly PageId[] = ["relisten", "reading", "review", "media", "stats", "settings"];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
+  reading: "Reading",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -55,6 +67,42 @@ export const PAGE_LABELS: Record<PageId, string> = {
  *  shell chrome entirely, which is what keeps the pre-SV-22 views untouched. */
 export function isEpisodeView(route: Route): route is Extract<Route, { episode: LibraryEpisode }> {
   return route.page === "relisten" && "episode" in route;
+}
+
+/** An open reading document owns the full-screen reading surface and its
+ * playback footer. Other Reading routes still use the ordinary app shell. */
+export function isReadingDocument(
+  route: Route,
+): route is Extract<Route, { page: "reading" }> & { bookId: string } {
+  return route.page === "reading" && Boolean(route.bookId);
+}
+
+/** Adjacent episodes in the ordered queue that opened the player.
+ *
+ * The queue is oldest-to-newest, so `previous` is the episode immediately to
+ * the left and `next` is immediately to the right. Match both source and id:
+ * a local capture and its synced Drive copy can share an id while pointing at
+ * different audio sources. */
+export function episodeNeighbors(
+  queue: readonly LibraryEpisode[] | undefined,
+  current: Pick<LibraryEpisode, "id" | "source">,
+): {
+  index: number;
+  total: number;
+  previous: LibraryEpisode | undefined;
+  next: LibraryEpisode | undefined;
+} | null {
+  if (!queue?.length) return null;
+  const index = queue.findIndex(
+    (candidate) => candidate.id === current.id && candidate.source === current.source,
+  );
+  if (index < 0) return null;
+  return {
+    index,
+    total: queue.length,
+    previous: queue[index - 1],
+    next: queue[index + 1],
+  };
 }
 
 /**
@@ -70,13 +118,24 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
+  if (route.page === "reading") {
+    if(route.bookId) return route.showKey ? {page:"reading",shows:true,showKey:route.showKey} : {page:"reading"};
+    if(route.showKey) return {page:"reading",shows:true};
+    return route.shows ? {page:"reading"} : null;
+  }
   if (route.page !== "relisten") return null;
 
   if (isEpisodeView(route)) {
     // Synthesis sits ON TOP of a still-playing player; leaving it must not
     // tear the audio down.
     if (route.view === "synthesis") {
-      return { page: "relisten", episode: route.episode, view: "player", showKey: route.showKey };
+      return {
+        page: "relisten",
+        episode: route.episode,
+        view: "player",
+        showKey: route.showKey,
+        ...(route.episodeQueue ? { episodeQueue: route.episodeQueue } : {}),
+      };
     }
     return route.showKey !== undefined
       ? { page: "relisten", showKey: route.showKey }

@@ -60,6 +60,8 @@ async fn main() -> anyhow::Result<()> {
             auth: Auth::Dev,
             analyzers: Default::default(),
             deck_cache: Default::default(),
+            reading_evidence_cache: Default::default(),
+            coverage_cache: Default::default(),
             distribution_cache: Default::default(),
             target_locks: Default::default(),
             drive: None,
@@ -83,7 +85,7 @@ async fn main() -> anyhow::Result<()> {
                     .filter(|t| t.covered_by.is_none())
                     .map(|t| t.point.term.clone())
                     .collect::<Vec<_>>();
-                json!({"case":name,"model":a.model,"verified":a.verified,"uncovered":uncovered,"passed":!uncovered.is_empty()==expected_gap,"elapsedMs":started.elapsed().as_millis()})
+                json!({"case":name,"model":a.model,"verified":a.verified,"uncovered":uncovered,"targets":a.targets,"passed":!uncovered.is_empty()==expected_gap,"elapsedMs":started.elapsed().as_millis()})
             }
             Err(e) => {
                 json!({"case":name,"passed":false,"reason":e,"elapsedMs":started.elapsed().as_millis()})

@@ -22,6 +22,7 @@
 pub mod ambient;
 pub mod annotate;
 mod review_prompt;
+pub mod reading_tools;
 mod target_mining;
 pub mod anki;
 pub mod anki_client;
@@ -815,6 +816,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/anki/knowledge", get(get_anki_knowledge))
         .route("/v2/anki/import", post(post_anki_import))
         .route("/v2/anki/mine", post(post_anki_mine))
+        .route("/v2/reading/tools", get(reading_tools::capabilities))
+        .route("/v2/reading/align", post(reading_tools::align).layer(axum::extract::DefaultBodyLimit::max(96*1024*1024)))
+        .route("/v2/reading/align/{id}", get(reading_tools::alignment_status))
+        .route("/v2/reading/anki", post(reading_tools::anki).layer(axum::extract::DefaultBodyLimit::max(16*1024*1024)))
         .route("/v2/review/card", post(post_review_card))
         .route("/v2/targets/mine", post(target_mining::mine_target))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -1519,11 +1524,20 @@ async fn delete_episode(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let store = episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, &id)?;
-    if let Some(s) = &store {
-        if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
-            return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
-        }
+    let library = state.config.library_dir.clone();
+    let deleted = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+        let discovered = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+        let lock_key = discovered
+            .as_ref()
+            .map(|store| store.capture_id().to_string())
+            .unwrap_or_else(|| id.clone());
+        let lock = episode_store::store_lock(&lock_key);
+        let _serialized = lock.lock();
+        let store = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+        if let Some(s) = &store {
+            if capture::CaptureManager::global(&library).is_active(s.capture_id()) {
+                return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+            }
         // A store holding a DISABLED take is not recoverable from the cloud.
         //
         // What syncs to Drive is the deliverable, rebuilt from the ENABLED
@@ -1542,20 +1556,22 @@ async fn delete_episode(
         //
         // `?force=true` remains the deliberate override, used by the user's own
         // delete button.
-        if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
-            return Err(ApiError::conflict(format!(
-                "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
-            )));
+            if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
+                return Err(ApiError::conflict(format!(
+                    "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
+                )));
+            }
         }
-    }
-    if store.is_none() && !state.sidecar_path(&id).exists() && !state.audio_path(&id).exists() {
-        return Err(ApiError::not_found(format!("episode '{id}' not found")));
-    }
-    let library = state.config.library_dir.clone();
-    let deleted =
-        tokio::task::spawn_blocking(move || episode_store::delete_episode_artifacts(&library, &id))
-            .await
-            .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
+        if store.is_none()
+            && !library.join(format!("{id}.sidecar.json")).exists()
+            && !library.join(format!("{id}.m4a")).exists()
+        {
+            return Err(ApiError::not_found(format!("episode '{id}' not found")));
+        }
+        episode_store::delete_episode_artifacts_unlocked(&library, &id).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
 }
 
@@ -1675,9 +1691,26 @@ async fn post_take_import(
     let created_at_ms = body.created_at_ms.unwrap_or_else(episode_store::now_ms);
     let source_md5 = body.source_md5.clone();
 
-    let mut store = store;
-    let (take_id, covered) = tokio::task::spawn_blocking(
-        move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+    let lock_key = store.capture_id().to_string();
+    let imported = tokio::task::spawn_blocking(
+        move || -> Result<Option<(String, Vec<(i64, i64)>)>, capture::CaptureError> {
+            // Appending the imported take and rebuilding is one read-modify-
+            // write of the store, so it takes the store's lock like a finish
+            // does — the 409 above only rules out a capture session that is
+            // still OPEN, and a finish outlives its session by the length of a
+            // condense. See `episode_store::store_lock`.
+            let lock = episode_store::store_lock(&lock_key);
+            let _serialized = lock.lock();
+            let Some(mut store) = episode_store::EpisodeStore::open(&library, &lock_key)? else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("take store '{lock_key}' disappeared while importing"),
+                )
+                .into());
+            };
+            if store.has_import(&source_md5)? {
+                return Ok(None);
+            }
             let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&scratch)?;
             let result = (|| {
@@ -1688,7 +1721,7 @@ async fn post_take_import(
                 let take_id =
                     store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
                 episode_store::rebuild_deliverable(&store, &library)?;
-                Ok((take_id, covered))
+                Ok(Some((take_id, covered)))
             })();
             let _ = std::fs::remove_dir_all(&scratch);
             result
@@ -1698,6 +1731,9 @@ async fn post_take_import(
     .map_err(|e| ApiError::internal(format!("import task: {e}")))?
     .map_err(ApiError::from)?;
 
+    let Some((take_id, covered)) = imported else {
+        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+    };
     let covered_ms: i64 = covered.iter().map(|(a, b)| b - a).sum();
     Ok(Json(serde_json::json!({
         "ok": true,
@@ -2129,7 +2165,7 @@ async fn get_dict(
     } else {
         (Vec::new(), Vec::new())
     };
-    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji })))
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji, "metadata": if base=="ja" {savi_study::dict::reading_metadata(&term)}else{serde_json::Value::Null} })))
 }
 
 #[derive(Serialize)]
@@ -3214,7 +3250,7 @@ async fn finish_capture_session(
     // Close any open wav segment (reporting its size) before the stitcher
     // measures the files.
     state.audio_engine.stop(capture_id);
-    let session = manager.take(capture_id)?;
+    let (session, finish_permit) = manager.take_for_finish(capture_id)?;
 
     // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
     // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
@@ -3255,15 +3291,19 @@ async fn finish_capture_session(
     let state = state.clone();
     let owned_id = capture_id.to_string();
     tokio::spawn(async move {
+        // Keep the exact pending-finish count alive through transcript fallback
+        // and cleanup, not merely through the audio stitch attempt.
+        let _finish_permit = finish_permit;
         let capture_id: &str = &owned_id;
         let manager = capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
-        let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+        let result = tokio::task::spawn_blocking(move || {
+            capture::finish_session_and_reclaim(session, &library, manager)
+        })
             .await
             .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
         match result {
             Ok(output) => {
-                capture::reclaim_working_dir(&manager, capture_id, &session_dir);
                 // The outcome, on the one path that had nothing to say about
                 // itself. Arming the tap and opening each segment are logged; a
                 // finish printed only when it FAILED, so "did the episode actually
@@ -3382,17 +3422,19 @@ async fn finish_capture_session(
                 };
                 let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
                 let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+                let working_dir = session_dir.clone();
+                let finish_id = owned_id.clone();
                 tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                     std::fs::create_dir_all(&dir)?;
                     std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                    // File deletion is blocking too, so keep the complete
+                    // transcript-only write/reclaim path off the async worker.
+                    capture::reclaim_working_dir(&manager, &finish_id, &working_dir);
                     Ok(())
                 })
                 .await
                 .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
                 .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
-                // Same guard as the audio path: a transcript-only finish must not
-                // delete a directory a restarted capture is already recording into.
-                capture::reclaim_working_dir(&manager, capture_id, &session_dir);
                 eprintln!(
                     "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
                     if audio_requested { " (audio was requested and none was recorded)" } else { "" }
@@ -3573,19 +3615,22 @@ async fn post_select_takes(
     Path(id): Path<String>,
     Json(body): Json<SelectTakesBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut store = find_store(&state, &id)?;
-    if let Some(order) = body.order {
-        store.set_order(order)?;
-    }
-    if let Some(enabled) = body.enabled {
-        for (take_id, on) in enabled {
-            store.set_enabled(&take_id, on)?;
+    let store = find_store(&state, &id)?;
+    mutate_and_rebuild(store, state.config.library_dir.clone(), move |store| {
+        if let Some(order) = body.order {
+            store.set_order(order)?;
         }
-    }
-    if !store.takes()?.iter().any(|t| t.enabled) {
-        return Err(ApiError::bad_request("at least one take must stay enabled"));
-    }
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+        if let Some(enabled) = body.enabled {
+            for (take_id, on) in enabled {
+                store.set_enabled(&take_id, on)?;
+            }
+        }
+        if !store.takes()?.iter().any(|t| t.enabled) {
+            return Err(ApiError::bad_request("at least one take must stay enabled"));
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Delete a take, then rebuild. Refuses to remove the only take, or the last
@@ -3597,28 +3642,54 @@ async fn delete_take(
     if !valid_take_id(&take_id) {
         return Err(ApiError::bad_request("invalid take id"));
     }
-    let mut store = find_store(&state, &id)?;
-    let remaining: Vec<_> =
-        store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
-    if remaining.is_empty() {
-        return Err(ApiError::bad_request("can't delete the only take"));
-    }
-    if !remaining.iter().any(|t| t.enabled) {
-        return Err(ApiError::bad_request("enable another take before deleting the last enabled one"));
-    }
-    store.delete_take(&take_id)?;
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+    let store = find_store(&state, &id)?;
+    mutate_and_rebuild(store, state.config.library_dir.clone(), move |store| {
+        // Counted from the record as re-read under the lock, not from the one
+        // the handler saw: a finish that landed in between adds a take, and
+        // "this is the only one" must not be decided from a stale list.
+        let remaining: Vec<_> =
+            store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
+        if remaining.is_empty() {
+            return Err(ApiError::bad_request("can't delete the only take"));
+        }
+        if !remaining.iter().any(|t| t.enabled) {
+            return Err(ApiError::bad_request(
+                "enable another take before deleting the last enabled one",
+            ));
+        }
+        store.delete_take(&take_id)?;
+        Ok(())
+    })
+    .await
 }
 
-/// Run [`episode_store::rebuild_deliverable`] off the request thread and
-/// report the resulting line/duration counts.
-async fn rebuild_and_report(
+/// Apply a dashboard edit to a take store and rebuild the deliverable — off
+/// the request thread, and both under the store's lock.
+///
+/// `store` is used only to address the store; the record `mutate` sees is
+/// RE-READ from disk once the lock is held. That matters because a finish of
+/// the same episode can land between the handler's `find_store` and this
+/// call — a finish runs detached and outlives its capture session by the
+/// length of a condense — and a reorder written from the earlier snapshot
+/// would drop the take it appended. See [`episode_store::store_lock`].
+async fn mutate_and_rebuild(
     store: episode_store::EpisodeStore,
     library: PathBuf,
+    mutate: impl FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError> + Send + 'static,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable(&store, &library))
-        .await
-        .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
+    let capture_id = store.capture_id().to_string();
+    let out = tokio::task::spawn_blocking(
+        move || -> Result<condense::CondenseOutput, ApiError> {
+            let lock = episode_store::store_lock(&capture_id);
+            let _serialized = lock.lock();
+            let mut store = episode_store::EpisodeStore::open(&library, &capture_id)?
+                .ok_or_else(|| ApiError::not_found(format!("no take store for '{capture_id}'")))?;
+            mutate(&mut store)?;
+            Ok(episode_store::rebuild_deliverable(&store, &library)?)
+        },
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
     Ok(Json(serde_json::json!({
         "ok": true,
         "totalLines": out.total_lines,

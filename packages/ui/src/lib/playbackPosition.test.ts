@@ -3,9 +3,23 @@ import {
   END_GUARD_MS,
   MIN_RESUME_MS,
   PlaybackPositions,
+  nativeCheckpointMayStart,
+  playbackCheckpointDue,
+  playbackDisplayDurationMs,
+  resolveResumePositionMs,
   type PositionStore,
   resumePositionMs,
 } from "./playbackPosition";
+
+describe("playbackDisplayDurationMs", () => {
+  it("never reports a total below the transcript or current playback clock", () => {
+    expect(playbackDisplayDurationMs(1_409_000, 1_440_000, 1_434_000)).toBe(1_440_000);
+  });
+
+  it("prefers a longer native duration and ignores invalid candidates", () => {
+    expect(playbackDisplayDurationMs(1_500_000, 1_440_000, Number.NaN, -1)).toBe(1_500_000);
+  });
+});
 
 class MemoryStorage implements PositionStore {
   private map = new Map<string, string>();
@@ -77,6 +91,26 @@ describe("PlaybackPositions store", () => {
     expect(positions.load("a")).toBe(10_000);
     expect(positions.load("b")).toBe(20_000);
   });
+
+  it("uses an explicit stable account even if the ambient token changes", () => {
+    const store = new MemoryStorage();
+    let ambientAccount = "before-auth";
+    const positions = new PlaybackPositions(store, () => ambientAccount);
+
+    positions.save("ep", 12_000, "stable-account");
+    ambientAccount = "after-auth";
+
+    expect(positions.load("ep", "stable-account")).toBe(12_000);
+    expect(positions.load("ep")).toBeNull();
+  });
+});
+
+it("does not arm native checkpoints until the saved resume point was evaluated", () => {
+  expect(nativeCheckpointMayStart(false, false, null, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, null, 4)).toBe(true);
+  expect(nativeCheckpointMayStart(true, true, null, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, 60_000, 4)).toBe(false);
+  expect(nativeCheckpointMayStart(true, false, null, 0)).toBe(false);
 });
 
 describe("resumePositionMs", () => {
@@ -105,5 +139,31 @@ describe("resumePositionMs", () => {
   it("uses the saved position as-is when duration is unknown", () => {
     expect(resumePositionMs(120_000, NaN)).toBe(120_000);
     expect(resumePositionMs(120_000, 0)).toBe(120_000);
+  });
+});
+
+describe("resolveResumePositionMs", () => {
+  it("prefers the native checkpoint captured when a background sleep timer fired", () => {
+    expect(resolveResumePositionMs(300_359, 42_000, 600_000)).toBe(300_359);
+  });
+
+  it("honors a native restart tombstone instead of reviving an older web checkpoint", () => {
+    expect(resolveResumePositionMs(0, 42_000, 600_000)).toBe(0);
+  });
+
+  it("falls back to the web checkpoint before the native app has stored one", () => {
+    expect(resolveResumePositionMs(null, 42_000, 600_000)).toBe(42_000);
+  });
+});
+
+describe("playbackCheckpointDue", () => {
+  it("does not burn the save interval before playback reaches a resumable position", () => {
+    expect(playbackCheckpointDue(1_000, 10_000, 0)).toBe(false);
+    expect(playbackCheckpointDue(MIN_RESUME_MS, 10_100, 0)).toBe(true);
+  });
+
+  it("throttles later resumable checkpoints", () => {
+    expect(playbackCheckpointDue(8_000, 14_999, 10_000)).toBe(false);
+    expect(playbackCheckpointDue(8_000, 15_001, 10_000)).toBe(true);
   });
 });

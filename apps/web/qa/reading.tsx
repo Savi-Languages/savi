@@ -1,0 +1,354 @@
+// Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
+import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
+import { configureAnkiFileExport } from "../../../packages/ui/src/lib/ankiFileExport";
+import { createRoot } from "react-dom/client";
+import "../src/index.css";
+import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
+import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import {
+  emptyReadingProgress,
+  readingSummary,
+  type ReadingRecord,
+} from "../../../packages/ui/src/lib/reading";
+import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
+import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
+import ReaderView from "../../../packages/ui/src/views/ReaderView";
+import AppShell from "../../../packages/ui/src/views/AppShell";
+if (new URLSearchParams(location.search).get("failFileExport") === "once") {
+  configureFileExport(async () => {
+    configureFileExport(null);
+    throw new Error("Could not open the save sheet. Try exporting again.");
+  });
+}
+if (new URLSearchParams(location.search).has("ankiFilePreview")) {
+  configureAnkiFileExport(async (payload) => {
+    window.dispatchEvent(new CustomEvent("savi.qa.anki-file", { detail: payload }));
+  });
+}
+const showFixture = new URLSearchParams(location.search).has("shows");
+const colorStates = new URLSearchParams(location.search).has("colorStates");
+const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
+const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
+const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
+const showSidecar={title:'QA episode',source:'fixture',lang:'ja',spans:[],lines:[{index:0,text:cueText(0),sourceStartMs:10000,startMs:0,endMs:3000},{index:2,text:cueText(2),sourceStartMs:18000,startMs:4000,endMs:7000}]};
+const showSubtitles='WEBVTT\n\n'+Array.from({length:60},(_,i)=>{const time=(t:number)=>`00:${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}.000`;return `${time(10+i*4)} --> ${time(13+i*4)}\n${cueText(i)}`;}).join('\n\n');
+const ID = "11111111-1111-4111-8111-111111111111";
+const makeRecord = (): ReadingRecord => ({
+  document: {
+    id: ID,
+    title: "雨上がりの散歩",
+    author: "Savi · Original QA fixture",
+    lang: "ja",
+    sentences: [
+      {
+        text: "雨が止んだ。",
+        startMs: 0,
+        endMs: 3000,
+        words: [
+          { text: "雨", reading: "あめ", startMs: 0, endMs: 1000 },
+          { text: "が", startMs: 1000, endMs: 1500 },
+          { text: "止んだ", reading: "やんだ", startMs: 1500, endMs: 2700 },
+        ],
+      },
+      {
+        text: "猫が静かな道を歩いている。",
+        startMs: 4000,
+        endMs: 7000,
+        words: [{ text: "猫", reading: "ねこ", startMs: 4000, endMs: 5000 }],
+      },
+      ...Array.from({ length: 58 }, (_, i) => ({
+        text: `木の葉に、小さな水の玉が光っていた。私はゆっくり歩いて、朝の空気を吸い込んだ。${i + 1}`,
+      })),
+    ],
+  },
+  progress: emptyReadingProgress(),
+  version: 1,
+  updatedAtMs: 1,
+});
+let records: ReadingRecord[] = JSON.parse(
+  localStorage.getItem("savi.qa.reading.remote") ?? "null",
+) ?? [makeRecord()];
+if (new URLSearchParams(location.search).has("expression") && records[0]?.document.id === ID) {
+  records[0].document.sentences[0] = {
+    text: "屋根裏の散歩者。", startMs: 0, endMs: 3000,
+    words: [{ text: "屋根", reading: "やね", startMs: 0, endMs: 1000 }, { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 }],
+  };
+}
+let settings: Record<string, { value: unknown; updatedAtMs: number }> =
+  JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
+const items: unknown[] = [];
+let failDictionaryOnce =
+  new URLSearchParams(location.search).get("failDictionary") === "once";
+let failReadingOnce =
+  new URLSearchParams(location.search).get("failReading") === "once";
+const dictionarySamples: Record<
+  string,
+  { reading: string; gloss: string; pos: string }
+> = {
+  雨: { reading: "あめ", gloss: "rain", pos: "noun" },
+  猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
+  ありがとう: { reading: "ありがとう", gloss: "thank you", pos: "expression" },
+};
+const respond = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+const sampleFetch: typeof fetch = async (input, init) => {
+  if (new URLSearchParams(location.search).has("studyOffline") && /\/v2\/(dict|ai\/translate)/.test(String(input)))
+    return new Response(JSON.stringify({ error: "Study services offline" }), { status: 503, headers: { "content-type": "application/json" } });
+  const url = new URL(String(input), location.origin),
+    path = url.pathname,
+    body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
+    method = init?.method ?? "GET";
+  if (path === '/v2/episodes') {
+    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
+    return respond({episodes:showFixture?showEpisodes:[]});
+  }
+  if (showFixture && path.startsWith('/v2/episodes/')) {
+    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
+    if(path.split('/').length===4)return respond(showSidecar);
+    if(path.endsWith('/subtitles'))return new Response(showSubtitles);
+    if(path.endsWith('/sync-manifest'))return respond({capturing:false,files:[{kind:'audio',md5:'a'.repeat(32)}]});
+  }
+  if (new URLSearchParams(location.search).has("alignmentRecovery")) {
+    if (path === "/v2/reading/tools") return respond({alignment:true,anki:false});
+    if (path === "/v2/reading/align" && method === "POST") {
+      const ids: string[] = JSON.parse(sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]");
+      ids.push(body.id);
+      sessionStorage.setItem("savi.qa.alignment-starts", JSON.stringify(ids));
+      if (ids.length === 1) return respond({error:"Another audiobook is still aligning on this computer. Try again later."},429);
+      return respond({state:"done",message:"QA alignment complete",result:{sentences:body.sentences.map((text:string,i:number)=>({text,startMs:i*1000,endMs:(i+1)*1000})),aligned:body.sentences.length,total:body.sentences.length}});
+    }
+    if (path.startsWith("/v2/reading/align/")) return respond({error:"Alignment job not found"},404);
+  }
+  if (path === "/v2/reading/tools")
+    return respond({ alignment: false, anki: false });
+  if (path === "/v2/reading/anki")
+    return respond(
+      { error: "AnkiConnect is unavailable in this isolated QA preview." },
+      503,
+    );
+  if (path === "/v2/settings") return respond({ settings });
+  if (path.startsWith("/v2/settings/") && method === "PUT") {
+    const key = decodeURIComponent(path.split("/").pop()!);
+    settings[key] = body;
+    localStorage.setItem("savi.qa.reading.settings", JSON.stringify(settings));
+    return respond(body);
+  }
+  if (path === "/v2/reading" && method === "GET" && failReadingOnce) {
+    failReadingOnce = false;
+    return new Response(null, { status: 404 });
+  }
+  if (path === "/v2/reading" && method === "GET")
+    return respond({ books: records.map(readingSummary), capabilities:new URLSearchParams(location.search).has("oldReadingServer")?[]:["episode-reading-v1"] });
+  if (path === "/v2/reading" && method === "POST") {
+    const old = records.find((r) => r.document.id === body.id);
+    if (old) return respond(old);
+    const r = {
+      document: body,
+      progress: emptyReadingProgress(),
+      version: 1,
+      updatedAtMs: Date.now(),
+    };
+    records.push(r);
+    localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
+    return respond(r, 201);
+  }
+  if (path.startsWith("/v2/reading/")) {
+    const id = path.split("/")[3];
+    const record = records.find((r) => r.document.id === id);
+    if (!record) return respond({ error: "Not found" }, 404);
+    if (path.endsWith("/evidence")) {
+      if (new URLSearchParams(location.search).has("evidenceOffline"))
+        return respond({ error: "Word analysis offline" }, 503);
+      const offset = Number(url.searchParams.get("offset")),
+        count = Number(url.searchParams.get("count"));
+      return respond({
+        sentences: record.document.sentences
+          .slice(offset, offset + count)
+          .map((s, i) => {
+            const sentenceIndex = offset + i;
+            return {
+              index: sentenceIndex,
+              tokens:
+                colorStates && sentenceIndex === 0
+                  ? [
+                      {
+                        text: "雨",
+                        lemma: "雨",
+                        reading: "あめ",
+                        status: "known",
+                        reportable: true,
+                      },
+                      {
+                        text: "が",
+                        lemma: "が",
+                        status: "encountered",
+                        reportable: false,
+                      },
+                      {
+                        text: "止んだ",
+                        lemma: "止む",
+                        reading: "やんだ",
+                        status: "studied",
+                        reportable: true,
+                      },
+                      { text: "。" },
+                    ]
+                  : s.words?.length
+                    ? [
+                        {
+                          text: s.words[0].text,
+                          lemma: s.words[0].text,
+                          reading: s.words[0].reading,
+                          status: "known",
+                          reportable: true,
+                        },
+                        { text: s.text.slice(s.words[0].text.length) },
+                      ]
+                    : [{ text: s.text }],
+            };
+          }),
+        baseline: "recorded_history_complete",
+        ankiObservedAtMs: Date.now(),
+      });
+    }
+    if (method === "PUT") {
+      if (body.expectedVersion !== record.version)
+        return respond(
+          {
+            error: "Progress changed on another device. Reload before saving.",
+          },
+          409,
+        );
+      record.progress = body.progress;
+      record.version++;
+      record.updatedAtMs = Date.now();
+      localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
+    }
+    return respond(record);
+  }
+  if (path.startsWith("/v2/dict/")) {
+    if (failDictionaryOnce) {
+      failDictionaryOnce = false;
+      return respond({ error: "QA dictionary temporarily unavailable" }, 503);
+    }
+    const term = decodeURIComponent(path.split("/").pop()!);
+    const sample = dictionarySamples[term];
+    return respond({
+      lang: "ja",
+      term,
+      entries: sample
+        ? [
+            {
+              kanji: [term],
+              readings: [sample.reading],
+              senses: [{ pos: [sample.pos], glosses: [sample.gloss] }],
+            },
+          ]
+        : [],
+    });
+  }
+  if (path === "/v2/review/card") {
+    const sample = dictionarySamples[body.term ?? ""];
+    const detailSample =
+      body.term === "雨"
+        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 · あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under a cloud.</p></div><div class="section"><div class="section-title">Examples</div><p>雨が降っています。</p><p>It is raining.</p></div>'
+        : "";
+    return respond({
+      html: sample
+        ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>${detailSample}`
+        : "<p>QA preview: no dictionary sample or live AI service for this word.</p>",
+      enriched: body.enrich === true,
+      source: "savi",
+      media: {},
+      prompt: "Synthetic prompt",
+      instructions: "",
+    });
+  }
+  if (path === "/v2/ai/translate") {
+    const translations: Record<string, string> = {
+      "雨が止んだ。": "The rain stopped.",
+      "雨": "rain",
+      "ありがとうございます！ よろしくお願いします":
+        "Thank you! I look forward to working with you.",
+    };
+    const translation = translations[body.text];
+    return translation
+      ? respond({ text: translation, provider: "fixture" })
+      : respond(
+          {
+            error:
+              "QA preview: no translation sample for this passage. Live AI is disabled.",
+          },
+          503,
+        );
+  }
+  if (path === "/v2/watch-review" && method === "POST") {
+    const item = { ...body, id: "fixture-saved", state: "bookmark" };
+    items.push(item);
+    return respond(item);
+  }
+  if (path.startsWith("/v2/watch-review/") && method === "PUT")
+    return respond({
+      ...(items[items.length - 1] as object),
+      state: "scheduled",
+    });
+  if (path === "/v2/ambient/self-audio") return respond({ ok: true });
+  throw Error(`Unexpected synthetic API call: ${method} ${path}`);
+};
+api.setBaseUrl(location.origin);
+api.setToken("dev:reading-qa");
+api.setFetchFn(sampleFetch);
+daemonApi.setBaseUrl(location.origin);
+daemonApi.setFetchFn(sampleFetch);
+function wav() {
+  const rate = 16000,
+    length = 12 * rate,
+    buffer = new ArrayBuffer(44 + length * 2),
+    v = new DataView(buffer),
+    write = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++)
+        v.setUint8(offset + i, text.charCodeAt(i));
+    };
+  write(0, "RIFF");
+  v.setUint32(4, 36 + length * 2, true);
+  write(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  write(36, "data");
+  v.setUint32(40, length * 2, true);
+  for (let i = 0; i < length; i++)
+    v.setInt16(
+      44 + i * 2,
+      Math.sin((i / rate) * Math.PI * 2 * 440) * 1000,
+      true,
+    );
+  return new Blob([buffer], { type: "audio/wav" });
+}
+function App() {
+  const route = useRoute();
+  return route.page === "reading" && route.bookId ? (
+    <ReaderView id={route.bookId} onBack={goBack} />
+  ) : (
+    <AppShell route={{ page: "reading" }}>
+      {route.page === "reading" && route.shows ? <ReadingShowsPage showKey={route.showKey}/> : <ReadingPage />}
+    </AppShell>
+  );
+}
+if(showFixture) daemonApi.audioUrl=()=>URL.createObjectURL(wav());
+const repository = new ReadingRepository();
+void repository
+  // Seed the fixture once. Replacing it on every QA launch would hide the
+  // exact upgrade regression this surface is meant to catch: native audio
+  // must survive an install -r and be reopened from the existing Data file.
+  .hasAudio(ID)
+  .then((saved) => (saved ? undefined : repository.setAudio(ID, wav())))
+  .then(() => createRoot(document.getElementById("root")!).render(<App />));

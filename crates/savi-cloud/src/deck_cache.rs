@@ -111,6 +111,8 @@ pub struct Projections {
 /// would silently read each other's history.
 #[derive(Default)]
 pub struct DeckCache {
+    pub(crate) vocabulary: Mutex<HashMap<String, (i64, Arc<HashMap<String, savi_core::vocab::Bucket>>)>>,
+    pub(crate) vocabulary_gate: tokio::sync::Mutex<()>,
     knowledge: Mutex<HashMap<(String, String), (Arc<Projections>, Arc<Projections>)>>,
     entries: Mutex<HashMap<(String, String), Arc<Projections>>>,
     /// Keys whose deck is known to be behind the log. Held SEPARATELY from the

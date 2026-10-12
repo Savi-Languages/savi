@@ -1,38 +1,92 @@
+import {
+  playbackResumeCheckpoint,
+  setNextPlayback,
+  hasNativeListeningTime,
+  hasNativeHeard,
+  ownsNativeHeard,
+  playbackHeardCues,
+  setPlaybackMediaInfo,
+} from "../lib/playbackElement";
+import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import { prepareEpisodeVocabulary } from '../lib/reviewPreparation';
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { prepareSuccessor } from "../lib/prepareSuccessor";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
+import { api, daemonApi, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
-import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import { resumePositionMs } from "../lib/playbackPosition";
+import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
+import {
+  nativeCheckpointMayStart,
+  playbackCheckpointDue,
+  playbackDisplayDurationMs,
+  resolveResumePositionMs,
+} from "../lib/playbackPosition";
+import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
+import { usePoster } from "../lib/usePoster";
+import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
+import { episodeWordStudy, episodeWordReviewItem } from "../lib/episodeWordStudy";
+import { useReadingPreferences } from "../lib/readingPreferences";
+import WordStudyDialog from "./WordStudyDialog";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import { SentencePreview } from "../lib/sentencePreview";
+import {
+  groupTranscriptLines,
+  transcriptGroupText,
+  transcriptJoiner,
+  type TranscriptGroup,
+} from "../lib/transcriptGrouping";
+import { ReadingRepository } from "../lib/readingRepository";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
-  AnnotatedToken,
-  DictEntry,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
 
+import { useEpisodeStudy } from "../lib/useEpisodeStudy";
+import { useEpisodeAudio, episodeAssetKey } from "../lib/useEpisodeAudio";
+import { useWordToolsPreference } from "../lib/wordToolsPreference";
+
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
+import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
 const WORD_COLOR_KEY = "savi.wordColor";
+const TRANSLATIONS_KEY = "savi.player.translations";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
+
+type TranslationState =
+  | { status: "loading" }
+  | { status: "ready"; text: string }
+  | { status: "error" };
+
+export function blocksPlayerShortcut(target: EventTarget | null) {
+  return target instanceof Element && Boolean(target.closest(
+    '[role="dialog"], dialog, .sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+  ));
+}
+
+export function playPlayerSentence(preview: SentencePreview, boundary: SubtitlePlaybackBoundary, startMs: number, endMs: number) {
+  // Replay owns the grouped sentence boundary now. A delayed native clock
+  // from before its seek must not trigger the earlier tap-to-define stop.
+  boundary.clear(preview.audio);
+  return preview.play(startMs, endMs);
+}
 
 function storedSpeed(): number {
   try {
@@ -54,36 +108,116 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  /** Stable account namespace for resume checkpoints across auth startup. */
+  accountId?: string;
+  /** Start immediately when this screen was reached by episode completion. */
+  autoPlay?: boolean;
+  /** Keep the real player mounted but render its compact control above the app shell. */
+  minimized?: boolean;
+  /** Keep retained audio mounted, but let another full-screen player own the bottom chrome. */
+  hideCompactControls?: boolean;
+  /** Render the compact control in the app shell's reserved dock. */
+  withSidebar?: boolean;
   onBack(): void;
+  onExpand?(): void;
+  onDismiss?(): void;
   onSynthesis(): void;
   onTakes?(): void;
+  /** Loop this recording when it is the only item in continuous playback. */
+  repeatOnEnded?: boolean;
+  /** Successor staged in Android's native service for lock-screen playback. */
+  nextEpisode?: LibraryEpisode;
+  onEnded?(): void;
+  episodeNavigation?: {
+    position: number;
+    total: number;
+    previous?: { label: string; open(): void };
+    next?: { label: string; open(): void };
+  };
 }
 
-export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+export default function PlayerView({
+  episode,
+  accountId,
+  autoPlay = false,
+  minimized = false,
+  hideCompactControls = false,
+  withSidebar = false,
+  onBack,
+  onExpand,
+  onDismiss,
+  onSynthesis,
+  onTakes,
+  repeatOnEnded = false,
+  nextEpisode,
+  onEnded,
+  episodeNavigation,
+}: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
-  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
+  const sidecarKey = JSON.stringify([accountId, episodeAssetKey(episode, 'sidecar')]);
+  const [loadedSidecar, setSidecar] = useState<{key: string; value: Sidecar} | null>(null);
+  const sidecar = loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
+  const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(episode.durationMs);
-  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
+  const transcriptDurationMs = useMemo(
+    () => sidecar?.lines.reduce((maximum, line) => Math.max(maximum, line.endMs), 0) ?? 0,
+    [sidecar],
+  );
+  const knownDurationMs = playbackDisplayDurationMs(
+    durationMs,
+    episode.durationMs,
+    transcriptDurationMs,
+  );
+  const displayedDurationMs = playbackDisplayDurationMs(knownDurationMs, currentMs);
+  // Lock-screen artwork. Same key the grid memoises on (`showGroups.keyFor`
+  // prefers the stable showId), so opening an episode reuses the lookup the
+  // grid already made rather than asking the cloud again. Artwork is
+  // decoration: every failure path here is `undefined`, and Now Playing simply
+  // shows none.
+  const episodeThumb = youtubeThumbnail(episode.captureId);
+  // showId where the platform gave one, else the show name — the same
+  // precedence `showGroups.keyFor` uses. Keying on showId alone left Drive
+  // episodes without one asking for artwork under an empty key, which
+  // `usePoster` skips entirely.
+  const showKey = episode.showId?.trim() || episode.show?.trim() || "";
+  const showArt = usePoster(showKey, episode.show ?? "", episodeThumb === null);
+  // Now Playing draws a square-ish tile, so the portrait poster reads better
+  // here than the 16:9 backdrop the grid prefers.
+  const artworkUrl =
+    showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
-  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const wordTools = useWordToolsPreference();
+  const [studyRevision, setStudyRevision] = useState(0);
+  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
-  // Tap-to-define popup: the looked-up term + its dictionary entries.
-  const [definition, setDefinition] = useState<{
-    term: string;
-    loading: boolean;
-    entries: DictEntry[];
-  } | null>(null);
+  const [showTranslations, setShowTranslations] = useState(() =>
+    storedBool(TRANSLATIONS_KEY, false),
+  );
+  const [translations, setTranslations] = useState<ReadonlyMap<string, TranslationState>>(
+    new Map(),
+  );
+  const [definition, setDefinition] = useState<(ReturnType<typeof episodeWordStudy> & { line: SidecarLine }) | null>(null);
+  const [studyNotice, setStudyNotice] = useState("");
+  const [knownLemmas, setKnownLemmas] = useState<ReadonlySet<string>>(new Set());
+  const studyRepository = useMemo(() => new ReadingRepository(), [accountId]);
+  const studyPreferences = useReadingPreferences(studyRepository.scope);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (hideCompactControls) audioRef.current?.pause();
+  }, [hideCompactControls]);
   const appLang = useAppLang();
+  const reportedLang = episode.lang ?? sidecar?.lang;
+  const sourceLang = reportedLang && reportedLang !== "und" ? reportedLang : appLang;
+  const translationTarget = sourceLang.toLowerCase().startsWith("en") ? null : "en";
   // This player IS Savi making noise, so ambient capture must not transcribe
   // it back in as ambient exposure — it is already counted as `relisten`.
   // Bracketed by the element's own play/pause/ended, and released on unmount
@@ -109,6 +243,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
+    enabled: !hasNativeListeningTime(),
     kind: "relisten",
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
@@ -134,39 +269,53 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const condensedRef = useRef(condensed.enabled);
   condensedRef.current = condensed.enabled;
   const lineElsRef = useRef(new Map<number, HTMLElement>());
+  const groupElsRef = useRef(new Map<number, HTMLElement>());
+  const transcriptRef = useRef<HTMLElement | null>(null);
   const userScrollAtRef = useRef(0);
   // Resume-at-position bookkeeping: whether we've already restored this mount,
   // and the wall-clock of the last throttled position save.
   const restoredRef = useRef(false);
+  const checkpointReadyRef = useRef(false);
+  const restoredTargetRef = useRef<number | null>(null);
   const lastSaveRef = useRef(0);
+  // Set only on the view that owned a track when Android advanced it. That
+  // retiring view must never checkpoint the successor under the old episode;
+  // the freshly keyed successor view starts with this flag clear and can own
+  // native time updates immediately, even though no second metadata event is
+  // required from the already-ready foreground service.
+  const nativeAdvancedAwayRef = useRef(false);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+  const autoStartedRef = useRef(false);
+  const subtitleBoundaryRef = useRef(new SubtitlePlaybackBoundary());
+  const sentencePreviewRef = useRef<SentencePreview | null>(null);
+  const translationsRef = useRef<ReadonlyMap<string, TranslationState>>(translations);
+  translationsRef.current = translations;
+  const translationRevisionRef = useRef(0);
+  const translationCache = useMemo(
+    () => new ReadingStudyCache(studyRepository),
+    [studyRepository],
+  );
+  const translationLoader = useMemo(
+    () =>
+      new SubtitleTranslationLoader(
+        translationCache,
+        (text, target, source) => api.translate(text, target, source),
+      ),
+    [translationCache],
+  );
+
+  useEffect(() => () => {
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.clear(audio);
+    sentencePreviewRef.current?.cancel();
+  }, [episode.id]);
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
-  const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let revoke: (() => void) | undefined;
-    let cancelled = false;
-    resolveAudioUrl(episode)
-      .then((resolved) => {
-        if (cancelled) {
-          resolved.revoke?.();
-          return;
-        }
-        revoke = resolved.revoke;
-        setAudioSrc(resolved.url);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(describeError(e));
-      });
-    return () => {
-      cancelled = true;
-      revoke?.();
-    };
-  }, [episode]);
+  const audioSrc = useEpisodeAudio(episode, accountId, reloadNonce, setError);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -180,6 +329,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
           speechRef.current.addLine(line);
+          if (ownsNativeHeard(audioRef.current) && episode.source !== "daemon") return;
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
           const enqueued =
@@ -204,7 +354,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                 });
           void enqueued.then(drainSoon);
         });
-        setSidecar(s);
+        setSidecar({key: sidecarKey, value: s});
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(describeError(e));
@@ -215,7 +365,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       trackerRef.current?.flush();
       trackerRef.current = null;
     };
-  }, [episode.id, reloadNonce]);
+  }, [sidecarKey, reloadNonce]);
 
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
@@ -243,18 +393,39 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const sample = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    sentencePreviewRef.current?.tick();
     // Engaged time (SV-21). Sampled here as well as on the clock's own
     // interval: backgrounded audio is the whole point of `relisten`, and iOS
     // Safari can freeze a hidden tab's timers while the media pipeline keeps
     // firing. Extra ticks are free — credit comes from the delta, not the count.
     engagement.sample();
     const tMs = audio.currentTime * 1000;
+    const restoredTarget = restoredTargetRef.current;
+    if (restoredTarget !== null && Math.abs(tMs - restoredTarget) >= 1000) {
+      // Some Chromium/WebKit media pipelines accept a seek at metadata time
+      // and then reset it to zero while the remaining headers settle. Keep the
+      // saved target visible and reapply it once the element is seekable.
+      setCurrentMs(restoredTarget);
+      if (audio.readyState >= 1) audio.currentTime = restoredTarget / 1000;
+      return;
+    }
+    const subtitleEnd = subtitleBoundaryRef.current.stopIfReached(audio);
+    if (subtitleEnd !== null) {
+      setCurrentMs(subtitleEnd);
+      updatePositionState();
+      return;
+    }
     // Play-time condensation: jump long non-dialogue stretches when the
     // toggle is on. Runs off the same sample loop as everything else, so it
     // also works in a backgrounded tab (timeupdate keeps firing while audio
     // plays). Guarded on `playing` so scrubbing a paused episode never
     // fights the user's finger.
-    if (condensedRef.current && !audio.paused && !audio.ended) {
+    if (
+      condensedRef.current &&
+      !sentencePreviewRef.current?.isActive() &&
+      !audio.paused &&
+      !audio.ended
+    ) {
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
         audio.currentTime = target / 1000;
@@ -271,14 +442,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (now - lastSaveRef.current > 5000) {
+      if (
+        checkpointReadyRef.current &&
+        playbackCheckpointDue(tMs, now, lastSaveRef.current)
+      ) {
         lastSaveRef.current = now;
-        positions.save(episode.id, tMs);
+        positions.save(episode.id, tMs, accountId);
       }
     }
-  }, [episode.id, updatePositionState]);
+  }, [accountId, episode.id, updatePositionState]);
 
-  const handleTimeUpdate = useCallback(() => sample(), [sample]);
+  const handleTimeUpdate = useCallback(() => {
+    sentencePreviewRef.current?.tick(true);
+    sample();
+  }, [sample]);
 
   const stopClock = useCallback(() => {
     if (rafRef.current !== null) {
@@ -298,6 +475,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   // Cancel the rAF clock on unmount.
   useEffect(() => () => stopClock(), [stopClock]);
+  useEffect(() => () => sentencePreviewRef.current?.cancel(), []);
+  useEffect(() => {
+    sentencePreviewRef.current?.cancel();
+    sentencePreviewRef.current = null;
+  }, [episode.id, sourceLang]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -309,30 +491,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, [speed]);
 
-  // ── Annotated lines (furigana + bucket coloring) ───────────────────────
-  // Enhances the transcript when the episode language has an analyzer; any
-  // failure (no analyzer for the language, offline) falls back to plain text.
-  // Daemon-only: a Drive-sourced episode has no daemon to annotate against, so
-  // it falls back to plain text (dict tap-to-define is likewise disabled).
+  // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
-  useEffect(() => {
-    if (!daemonBacked) {
-      setAnnotated(new Map());
-      return;
-    }
-    let cancelled = false;
-    api
-      .getAnnotated(episode.id)
-      .then((r) => {
-        if (!cancelled) setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
-      })
-      .catch(() => {
-        if (!cancelled) setAnnotated(new Map());
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [episode.id, daemonBacked]);
+
 
   useEffect(() => {
     try {
@@ -350,6 +511,54 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, [wordColor]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRANSLATIONS_KEY, showTranslations ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [showTranslations]);
+
+  useEffect(() => {
+    translationRevisionRef.current += 1;
+    translationsRef.current = new Map();
+    setTranslations(new Map());
+  }, [episode.id, sourceLang]);
+
+  const setTranslationState = useCallback(
+    (text: string, state: TranslationState) => {
+      const next = new Map(translationsRef.current);
+      next.set(text, state);
+      translationsRef.current = next;
+      setTranslations(next);
+    },
+    [],
+  );
+
+  const ensureTranslation = useCallback(
+    (rawText: string, retry = false) => {
+      const text = rawText.trim();
+      if (!text || !translationTarget) return;
+      const current = translationsRef.current.get(text);
+      if (!retry && current && current.status !== "error") return;
+      const revision = translationRevisionRef.current;
+      setTranslationState(text, { status: "loading" });
+      void translationLoader
+        .load(sourceLang, translationTarget, text)
+        .then((translated) => {
+          if (translationRevisionRef.current === revision) {
+            setTranslationState(text, { status: "ready", text: translated });
+          }
+        })
+        .catch(() => {
+          if (translationRevisionRef.current === revision) {
+            setTranslationState(text, { status: "error" });
+          }
+        });
+    },
+    [setTranslationState, sourceLang, translationLoader, translationTarget],
+  );
+
   // ── Resume-at-position persistence ─────────────────────────────────────
   // Save the current offset when the page is hidden/closed/refreshed or the
   // player unmounts, so a reload resumes here. React unmount cleanup does NOT
@@ -358,7 +567,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   useEffect(() => {
     const persist = () => {
       const audio = audioRef.current;
-      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+      if (checkpointReadyRef.current && audio && !audio.ended) {
+        positions.save(episode.id, audio.currentTime * 1000, accountId);
+      }
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist();
@@ -370,16 +581,29 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       window.removeEventListener("pagehide", persist);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [episode.id]);
+  }, [accountId, episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
+  const scrollToLine = useCallback((index: number, behavior: ScrollBehavior = "smooth") => {
+    if (index < 0) return;
+    lineElsRef.current.get(index)?.scrollIntoView({ block: "center", behavior });
+  }, []);
+
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
+      subtitleBoundaryRef.current.clear(audio);
+      sentencePreviewRef.current?.cancel();
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
-      setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      const index = findActiveLineIndex(linesRef.current, ms);
+      setActiveIndex(index);
+      // A direct seek is an explicit request to move through the episode, so
+      // reveal its subtitle immediately. Do this independently of the normal
+      // active-line effect: React may see the same index (or be inside the
+      // short manual-scroll hold) and otherwise leave the target off-screen.
+      requestAnimationFrame(() => scrollToLine(index));
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
@@ -389,7 +613,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         pendingSeekRef.current = ms;
       }
     },
-    [updatePositionState]
+    [scrollToLine, updatePositionState]
   );
 
   const goPrev = useCallback(() => {
@@ -405,6 +629,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    sentencePreviewRef.current?.cancel();
     if (audio.paused)
       void audio.play().catch((e: unknown) => {
         // Surface the REAL failure — a DOMException name like
@@ -416,27 +641,50 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     else audio.pause();
   }, []);
 
+  const playFromLine = useCallback(
+    (line: SidecarLine) => {
+      seekToMs(line.startMs);
+      const audio = audioRef.current;
+      if (!audio) return;
+      void audio.play().catch((e: unknown) => {
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        setError(`Playback failed — ${detail}`);
+      });
+    },
+    [seekToMs],
+  );
+
+  const playSentencePreview = useCallback(
+    (line: SidecarLine) => {
+      const audio = audioRef.current;
+      if (!audio) return Promise.reject(Error("Audio is not ready yet."));
+      let preview = sentencePreviewRef.current;
+      if (!preview || preview.audio !== audio) {
+        preview?.cancel();
+        preview = new SentencePreview(audio);
+        sentencePreviewRef.current = preview;
+      }
+      const position = linesRef.current.findIndex((candidate) => candidate.index === line.index);
+      setCurrentMs(line.startMs);
+      setActiveIndex(position);
+      requestAnimationFrame(() => scrollToLine(position));
+      return playPlayerSentence(preview, subtitleBoundaryRef.current, line.startMs, line.endMs).catch((e: unknown) => {
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        setError(`Playback failed — ${detail}`);
+        throw e;
+      });
+    },
+    [scrollToLine],
+  );
+
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
-  const flagLine = (line: SidecarLine) => {
-    // Flagging fans out per-lemma actions on the daemon (it needs the sidecar +
-    // Known projection). A Drive-sourced episode has no daemon here, so a
-    // daemon-bound flag would sit un-postable and block the ordered queue
-    // drain — skip it. (Flag-from-Drive can revisit with a cloud flag route.)
-    if (!daemonBacked) return;
-    setFlagged((prev) => {
-      const next = new Set(prev);
-      next.add(line.index);
-      return next;
-    });
-    void queue.enqueue("flag", { episodeId: episode.id, lineId: line.index }).then(drainSoon);
-  };
-
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
+    if (minimized) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -450,16 +698,53 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPrev, goNext, togglePlay]);
+  }, [goPrev, goNext, togglePlay, minimized]);
+
+  useEffect(()=>{
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:knownDurationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id,lang:sourceLang,
+      heardCues:hasNativeHeard()&&episode.source!=="daemon"&&sidecar?playbackHeardCues(sidecar.lines):undefined});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.id,knownDurationMs,artworkUrl,sourceLang]);
+
+  useEffect(() => {
+    if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
+    let cancelled=false;
+    const cancel=prepareSuccessor(
+      () => resolveAudioUrl(nextEpisode),
+      async (url) => {
+        const successor=hasNativeHeard()&&nextEpisode.source!=="daemon"
+          ? await resolveSidecar(nextEpisode).catch(()=>{
+            if(!cancelled)setError("Next episode audio is ready, but its background word tracking is unavailable until subtitles load.");
+            return null;
+          }):null;
+        if(cancelled)return;
+        await setNextPlayback(audioRef.current, url, {
+          title: nextEpisode.title,
+          artist: nextEpisode.show || undefined,
+          durationMs: nextEpisode.durationMs,
+          lineStartsMs: successor?.lines.map(line=>line.startMs)??[],
+          heardCues:successor?playbackHeardCues(successor.lines):undefined,
+          episodeId: nextEpisode.id,
+          lang: nextEpisode.lang && nextEpisode.lang !== "und" ? nextEpisode.lang : appLang,
+        });
+      },
+      (error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        setError(`Couldn't prepare continuous playback — ${detail}`);
+      },
+    );
+    return ()=>{cancelled=true;cancel();};
+  }, [audioSrc, nextEpisode?.id, nextEpisode?.source, nextEpisode?.drive?.audioRevision]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: sidecar?.title ?? episode.title,
-      artist: "savi",
+      artist: episode.show || "Savi",
+      artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
     });
     navigator.mediaSession.setActionHandler("play", () => {
+      sentencePreviewRef.current?.cancel();
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
@@ -492,37 +777,57 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
+    if (minimized) return;
     if (activeIndex < 0) return;
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
-    lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeIndex]);
+    scrollToLine(activeIndex);
+  }, [activeIndex, minimized, scrollToLine]);
+
+  // Re-expanding from the compact player recreates the transcript rows. Jump
+  // straight to the active thought after that paint rather than back to line 1.
+  useEffect(() => {
+    if (minimized || activeIndex < 0) return;
+    const frame = requestAnimationFrame(() => scrollToLine(activeIndex, "auto"));
+    return () => cancelAnimationFrame(frame);
+  }, [minimized]);
 
   const markUserScroll = () => {
     userScrollAtRef.current = Date.now();
   };
 
-  // Tap a content word → look up its definition (the lemma, or the surface for
-  // function words) and open the popup.
-  const define = (token: AnnotatedToken) => {
-    if (episode.lang == null || !daemonBacked) {
-      return; // no language, or Drive-sourced (no daemon dictionary)
+  const closeDefinition = () => {
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.clear(audio);
+    sentencePreviewRef.current?.cancel();
+    setDefinition(null);
+  };
+
+  const define = (tokenIndex: number, line: SidecarLine, group: TranscriptGroup) => {
+    if (!sidecar) return;
+    let study: ReturnType<typeof episodeWordStudy>;
+    try {
+      study = episodeWordStudy(episode, sourceLang, sidecar.lines, group, annotated, line.index, tokenIndex);
+    } catch (error) {
+      setStudyNotice(error instanceof Error ? error.message : "Tap the word again.");
+      return;
     }
-    const term = token.lemma ?? token.text;
-    setDefinition({ term, loading: true, entries: [] });
-    api
-      .getDict(episode.lang, term)
-      .then((r) => setDefinition({ term, loading: false, entries: r.entries }))
-      .catch(() => setDefinition({ term, loading: false, entries: [] }));
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
+    setStudyNotice("");
+    setDefinition({
+      ...study,
+      line,
+    });
   };
 
   // Render a line as plain text, or — when the daemon annotated it — as
   // per-token spans with optional furigana (ruby) and word-status color.
   // Content words (with a lemma) are tappable for their definition.
-  const renderLineText = (line: SidecarLine) => {
+  const renderLineText = (line: SidecarLine, group: TranscriptGroup) => {
     const tokens = annotated.get(line.index);
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
-      const cls = wordColor ? wordClass(t) : undefined;
+      const cls = wordColor ? wordClass(t.lemma && knownLemmas.has(t.lemma) ? { ...t, bucket: "known" } : t) : undefined;
       const surface = t.parts?.length ? t.parts.map((part, index) =>
         <span key={index} className={part.lemma && targetLemmas.has(part.lemma) ? "tok target" : undefined}>{part.text}</span>
       ) : t.text;
@@ -541,7 +846,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             key={i}
             type="button"
             className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
-            onClick={() => define(t)}
+            onClick={() => define(i, line, group)}
           >
             {body}
           </button>
@@ -555,26 +860,384 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     });
   };
 
+  const transcriptGroups = useMemo(() => groupTranscriptLines(sidecar?.lines ?? []), [sidecar]);
+
+  useEffect(() => {
+    if (!showTranslations || !translationTarget || activeIndex < 0) return;
+    const activeGroup = transcriptGroups.find((group) =>
+      group.positions.includes(activeIndex),
+    );
+    if (activeGroup) ensureTranslation(transcriptGroupText(activeGroup.lines));
+  }, [activeIndex, ensureTranslation, showTranslations, transcriptGroups, translationTarget]);
+
+  useEffect(() => {
+    if (!showTranslations || !translationTarget || transcriptGroups.length === 0) return;
+    if (typeof IntersectionObserver === "undefined") {
+      for (const group of transcriptGroups.slice(0, 6)) {
+        ensureTranslation(transcriptGroupText(group.lines));
+      }
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const firstPosition = Number(
+            (entry.target as HTMLElement).dataset.groupPosition,
+          );
+          const group = transcriptGroups.find(
+            (candidate) => candidate.positions[0] === firstPosition,
+          );
+          if (group) ensureTranslation(transcriptGroupText(group.lines));
+        }
+      },
+      {
+        root: transcriptRef.current,
+        rootMargin: "240px 0px",
+        threshold: 0.01,
+      },
+    );
+    for (const element of groupElsRef.current.values()) observer.observe(element);
+    return () => observer.disconnect();
+  }, [ensureTranslation, showTranslations, transcriptGroups, translationTarget]);
+
+  // One playback element for both the full transcript and compact player.
+  // Keeping it at the same child position prevents React (and Android's
+  // foreground service bridge) from restarting audio when navigation changes.
+  const playbackElement = (
+    <PlaybackElement
+      ref={audioRef}
+      src={audioSrc ?? undefined}
+      keepAlive={hasNativePlayback()}
+      resumeOwner={accountId}
+      resumeEpisodeId={episode.id}
+      preload="metadata"
+      onError={() => {
+        const me = audioRef.current?.error;
+        const names = ["", "aborted", "network error", "decode error", "source not supported"];
+        setError(
+          `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+            me?.message ? ` (${me.message})` : ""
+          }`,
+        );
+      }}
+      onTimeUpdate={(event) => {
+        const audio = event.currentTarget;
+        if (
+          hasNativePlayback() &&
+          !checkpointReadyRef.current &&
+          nativeCheckpointMayStart(
+            restoredRef.current,
+            nativeAdvancedAwayRef.current,
+            restoredTargetRef.current,
+            audio.readyState,
+          )
+        ) {
+          checkpointReadyRef.current = true;
+        }
+        const restoredTarget = restoredTargetRef.current;
+        if (
+          restoredTarget !== null &&
+          Math.abs(audio.currentTime * 1000 - restoredTarget) < 1000
+        ) {
+          restoredTargetRef.current = null;
+          checkpointReadyRef.current = true;
+        }
+        const actuallyPlaying = !audio.paused && !audio.ended;
+        setPlaying((wasPlaying) =>
+          wasPlaying === actuallyPlaying ? wasPlaying : actuallyPlaying,
+        );
+        if (actuallyPlaying) {
+          startClock();
+          holdAudible();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+        }
+        handleTimeUpdate();
+      }}
+      onPlay={() => {
+        sentencePreviewRef.current?.observePlay();
+        subtitleBoundaryRef.current.observePlay();
+        setPlaying(true);
+        startClock();
+        holdAudible();
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+      }}
+      onPause={() => {
+        setPlaying(false);
+        stopClock();
+        releaseAudible();
+        sample();
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+        const audio = audioRef.current;
+        if (
+          hasNativePlayback() &&
+          !checkpointReadyRef.current &&
+          nativeCheckpointMayStart(
+            restoredRef.current,
+            nativeAdvancedAwayRef.current,
+            restoredTargetRef.current,
+            audio?.readyState ?? 0,
+          )
+        ) {
+          checkpointReadyRef.current = true;
+        }
+        if (checkpointReadyRef.current && audio && !audio.ended) {
+          positions.save(episode.id, audio.currentTime * 1000, accountId);
+        }
+      }}
+      onEnded={() => {
+        setPlaying(false);
+        stopClock();
+        releaseAudible();
+        if (sentencePreviewRef.current?.consumeEnded()) {
+          if ("mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "paused";
+          }
+          sample();
+          return;
+        }
+        const audio = audioRef.current;
+        const subtitleEnd = audio
+          ? subtitleBoundaryRef.current.finishEnded(audio)
+          : null;
+        if (subtitleEnd !== null) {
+          setCurrentMs(subtitleEnd);
+          updatePositionState();
+          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd, accountId);
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+          return;
+        }
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+        trackerRef.current?.flush();
+        trackAnalyticsEvent({
+          event: "episode_playback_completed",
+          properties: { source: episode.source },
+        });
+        positions.clear(episode.id, accountId);
+        if (repeatOnEnded && audio) {
+          audio.currentTime = 0;
+          void audio.play().catch((error: unknown) => {
+            const detail = error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error);
+            setError(`Couldn't replay this recording — ${detail}`);
+          });
+          return;
+        }
+        onEnded?.();
+      }}
+      onTrackChange={() => {
+        // Native Android can advance while the WebView is frozen. Finish the
+        // same bookkeeping the ordinary ended event would have done, and
+        // disarm this old view's unmount checkpoint so it cannot save the new
+        // track's position under the completed episode id.
+        nativeAdvancedAwayRef.current = true;
+        checkpointReadyRef.current = false;
+        trackerRef.current?.flush();
+        trackAnalyticsEvent({
+          event: "episode_playback_completed",
+          properties: { source: episode.source },
+        });
+        positions.clear(episode.id, accountId);
+        onEnded?.();
+      }}
+      onLoadedMetadata={(event) => {
+        const audio = event.currentTarget;
+        const reported = audio.duration * 1000;
+        const durMs = playbackDisplayDurationMs(
+          reported,
+          episode.durationMs,
+          transcriptDurationMs,
+        );
+        setDurationMs(durMs);
+        audio.playbackRate = speed;
+        if (pendingSeekRef.current !== null) {
+          restoredRef.current = true;
+          restoredTargetRef.current = pendingSeekRef.current;
+          audio.currentTime = pendingSeekRef.current / 1000;
+          pendingSeekRef.current = null;
+        } else if (autoPlay && !autoStartedRef.current) {
+          restoredRef.current = true;
+          checkpointReadyRef.current = true;
+          autoStartedRef.current = true;
+          sentencePreviewRef.current?.cancel();
+          subtitleBoundaryRef.current.clear(audio);
+          audio.currentTime = 0;
+          void audio.play().catch((error: unknown) => {
+            const detail = error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error);
+            setError(`Couldn't start the next episode — ${detail}`);
+          });
+        } else if (!restoredRef.current) {
+          restoredRef.current = true;
+          const nativeCheckpoint = playbackResumeCheckpoint(audio);
+          const target = resolveResumePositionMs(
+            nativeCheckpoint,
+            positions.load(episode.id, accountId),
+            durMs,
+          );
+          if (nativeCheckpoint !== null) {
+            positions.save(episode.id, target, accountId);
+          }
+          if (target > 0) {
+            restoredTargetRef.current = target;
+            audio.currentTime = target / 1000;
+            setCurrentMs(target);
+          } else {
+            checkpointReadyRef.current = true;
+          }
+        }
+        updatePositionState();
+      }}
+      onDurationChange={(event) => {
+        const seconds = event.currentTarget.duration;
+        if (Number.isFinite(seconds) && seconds > 0) {
+          setDurationMs(seconds * 1000);
+          updatePositionState();
+        }
+      }}
+      onNativeAdopt={(audio) => {
+        // Native already crossed the episode boundary (or retained this
+        // recording while its view was away). Never restart a playing track,
+        // or override a sleep/user pause that happened before React caught up.
+        restoredRef.current = true;
+        restoredTargetRef.current = null;
+        checkpointReadyRef.current = true;
+        autoStartedRef.current = true;
+        setDurationMs(playbackDisplayDurationMs(audio.duration * 1000, episode.durationMs, transcriptDurationMs));
+        setCurrentMs(audio.currentTime * 1000);
+        updatePositionState();
+      }}
+    />
+  );
+
+  if (minimized && hideCompactControls) return playbackElement;
+
+  if (minimized) {
+    return (
+      <>
+        {playbackElement}
+        <div
+          className={
+            withSidebar
+              ? "relative z-20 w-full"
+              : "fixed inset-x-2 bottom-[calc(8px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-2 md:right-3"
+          }
+        >
+          <div
+            className={
+              "relative flex items-center overflow-hidden bg-surface/95 backdrop-blur " +
+              (withSidebar
+                ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
+                : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
+            }
+          >
+            <button
+              type="button"
+              onClick={onExpand}
+              className="flex min-w-0 flex-1 flex-col text-left"
+              aria-label="Open the player"
+            >
+              <span className="truncate text-sm font-medium">
+                {sidecar?.title ?? episode.title}
+              </span>
+              <span className="text-xs tabular-nums text-muted">
+                {formatDuration(currentMs)} / {formatDuration(durationMs)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink"
+              aria-label={playing ? "Pause" : "Play"}
+            >
+              <Icon name={playing ? "pause" : "play"} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                audioRef.current?.pause();
+                onDismiss?.();
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
+              aria-label="Close the player"
+            >
+              <Icon name="x" size={18} />
+            </button>
+            <span
+              aria-hidden
+              className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
+              style={{
+                width: durationMs > 0
+                  ? `${Math.min(100, (currentMs / durationMs) * 100)}%`
+                  : 0,
+              }}
+            />
+          </div>
+        </div>
+      </>
+    );
+  }
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="screen">
+    <>
+      {playbackElement}
+      <div className="screen">
       <header className="topbar">
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           ‹
         </button>
-        <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
-        {daemonBacked && episode.takeCount > 1 && onTakes && (
-          <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
-            <Icon name="copies" />
+        {episodeNavigation && (
+          <button
+            type="button"
+            className="icon-btn episode-step"
+            aria-label={episodeNavigation.previous
+              ? `Previous episode: ${episodeNavigation.previous.label}`
+              : "No previous episode"}
+            title={episodeNavigation.previous
+              ? `Previous: ${episodeNavigation.previous.label}`
+              : "First episode"}
+            disabled={!episodeNavigation.previous}
+            onClick={episodeNavigation.previous?.open}
+          >
+            <Icon name="chevron-left" size={24} />
           </button>
         )}
-        {/* Synthesis is a daemon Level-2 projection — unavailable for a
-            Drive-sourced episode (no local daemon to compute it). */}
-        {daemonBacked && (
-          <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
-            <Icon name="book" />
+        <div className="topbar-heading">
+          <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+          {episodeNavigation && (
+            <span className="episode-position">
+              Episode {episodeNavigation.position} of {episodeNavigation.total}
+            </span>
+          )}
+        </div>
+        {episodeNavigation && (
+          <button
+            type="button"
+            className="icon-btn episode-step"
+            aria-label={episodeNavigation.next
+              ? `Next episode: ${episodeNavigation.next.label}`
+              : "No next episode"}
+            title={episodeNavigation.next
+              ? `Next: ${episodeNavigation.next.label}`
+              : "Latest episode"}
+            disabled={!episodeNavigation.next}
+            onClick={episodeNavigation.next?.open}
+          >
+            <Icon name="chevron-right" size={24} />
           </button>
         )}
+        <button
+          type="button"
+          className="icon-btn synthesis-btn"
+          aria-label="Player settings"
+          aria-expanded={playerSettingsOpen}
+          onClick={() => setPlayerSettingsOpen(true)}
+        >
+          <Icon name="settings" />
+        </button>
       </header>
 
       {error !== null && (
@@ -592,93 +1255,235 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       {error === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
 
       {error === null && sidecar !== null && (
-        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
-          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
-          {annotated.size > 0 && (
-            <div className="transcript-tools">
-              <button
-                className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
-                aria-pressed={furigana}
-                onClick={() => setFurigana((v) => !v)}
-              >
-                Furigana
-              </button>
-              <button
-                className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
-                aria-pressed={wordColor}
-                onClick={() => setWordColor((v) => !v)}
-              >
-                Colors
-              </button>
-            </div>
-          )}
-          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
-          {sidecar.lines.map((line, i) => (
+        <main
+          ref={transcriptRef}
+          className="transcript"
+          onTouchMove={markUserScroll}
+          onWheel={markUserScroll}
+        >
+          <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
+          {transcriptGroups.map((group) => (
             <div
-              key={line.index}
+              key={group.positions[0]}
               ref={(el) => {
-                if (el) lineElsRef.current.set(i, el);
-                else lineElsRef.current.delete(i);
+                if (el) groupElsRef.current.set(group.positions[0], el);
+                else groupElsRef.current.delete(group.positions[0]);
+                for (const position of group.positions) {
+                  if (el) lineElsRef.current.set(position, el);
+                  else lineElsRef.current.delete(position);
+                }
               }}
               className={[
                 "line",
-                i === activeIndex ? "active" : "",
-                flagged.has(line.index) ? "flagged" : "",
+                group.positions.includes(activeIndex) ? "active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
+              data-group-position={group.positions[0]}
             >
               <button
                 className="line-time"
-                onClick={() => flagLine(line)}
-                aria-label="Flag this line for review"
+                onClick={() => playFromLine(group.lines[0])}
+                aria-label={`Play from ${formatDuration(group.startMs)}`}
               >
-                {formatDuration(line.startMs)}
+                {formatDuration(group.startMs)}
               </button>
-              <span className="line-text">{renderLineText(line)}</span>
-              {flagged.has(line.index) && (
-                <span className="line-flag" aria-label="Flagged">
-                  <Icon name="flag" size={16} />
+              <span className="line-content">
+                <span className="line-text" lang={sourceLang}>
+                  {group.lines.map((line, index) => (
+                    <Fragment key={line.index}>
+                      {index > 0
+                        ? transcriptJoiner(group.lines[index - 1].text, line.text)
+                        : null}
+                      {renderLineText(line, group)}
+                    </Fragment>
+                  ))}
                 </span>
-              )}
+                {showTranslations && translationTarget && (() => {
+                  const text = transcriptGroupText(group.lines);
+                  const translation = translations.get(text);
+                  if (!translation) return null;
+                  if (translation.status === "ready") {
+                    return (
+                      <span className="line-translation" lang="en">
+                        {translation.text}
+                      </span>
+                    );
+                  }
+                  if (translation.status === "loading") {
+                    return (
+                      <span className="line-translation loading" role="status">
+                        Translating…
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      className="line-translation retry"
+                      onClick={() => ensureTranslation(text, true)}
+                    >
+                      Translation unavailable · Retry
+                    </button>
+                  );
+                })()}
+              </span>
             </div>
           ))}
         </main>
       )}
 
-      {definition && (
-        <div className="def-backdrop" onClick={() => setDefinition(null)}>
-          <div className="def-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="def-head">
-              <span className="def-term">{definition.term}</span>
-              <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+      {playerSettingsOpen && (
+        <>
+          <div
+            className="drawer-backdrop"
+            aria-hidden="true"
+            onClick={() => setPlayerSettingsOpen(false)}
+          />
+          <section className="drawer player-settings" role="dialog" aria-modal="true" aria-label="Player settings">
+            <div className="player-settings-head">
+              <h2 className="drawer-title">Player settings</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close player settings"
+                onClick={() => setPlayerSettingsOpen(false)}
+              >
                 <Icon name="x" />
               </button>
             </div>
-            {definition.loading && <p className="def-status">Looking up…</p>}
-            {!definition.loading && definition.entries.length === 0 && (
-              <p className="def-status">No dictionary entry.</p>
-            )}
-            {definition.entries.map((entry, ei) => (
-              <div key={ei} className="def-entry">
-                <div className="def-forms">
-                  {entry.kanji.length > 0 && <span className="def-kanji">{entry.kanji.join("、")}</span>}
-                  {entry.readings.length > 0 && (
-                    <span className="def-reading">{entry.readings.join("、")}</span>
-                  )}
+            <div className="player-settings-body">
+              <section className="player-settings-section" aria-label="Playback mode">
+                <h3>Audio</h3>
+                <div className="playback-mode" role="group" aria-label="Episode audio mode">
+                  <button
+                    type="button"
+                    className={!condensed.enabled ? "on" : ""}
+                    aria-pressed={!condensed.enabled}
+                    onClick={() => setCondensedPlayback(api, false)}
+                  >
+                    Full episode
+                  </button>
+                  <button
+                    type="button"
+                    className={condensed.enabled ? "on" : ""}
+                    aria-pressed={condensed.enabled}
+                    onClick={() => setCondensedPlayback(api, true)}
+                  >
+                    Dialogue only
+                  </button>
                 </div>
-                <ol className="def-senses">
-                  {entry.senses.map((sense, si) => (
-                    <li key={si}>
-                      {sense.pos.length > 0 && <span className="def-pos">{sense.pos.join(", ")}</span>}
-                      {sense.glosses.join("; ")}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-          </div>
-        </div>
+                <p className="playback-mode-hint">
+                  {condensed.enabled
+                    ? "Skips long stretches without subtitles."
+                    : "Includes music, ambience, and other non-subtitled audio."}
+                </p>
+              </section>
+
+              <section className="player-settings-section" aria-label="Transcript display">
+                <h3>Transcript</h3>
+                {translationTarget ? (
+                  <label className="player-setting-toggle">
+                    <span>
+                      <strong>Show translations</strong>
+                      <small>Display an English translation below each subtitle thought.</small>
+                    </span>
+                    <input
+                      aria-label="Show translations"
+                      role="switch"
+                      type="checkbox"
+                      checked={showTranslations}
+                      onChange={(event) => setShowTranslations(event.target.checked)}
+                    />
+                  </label>
+                ) : (
+                  <p className="player-settings-note">
+                    Translations are hidden for English audio.
+                  </p>
+                )}
+                {annotated.size > 0 && (
+                  <div className="transcript-tools">
+                    <button
+                      type="button"
+                      className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
+                      aria-pressed={furigana}
+                      onClick={() => setFurigana((v) => !v)}
+                    >
+                      Furigana
+                    </button>
+                    <button
+                      type="button"
+                      className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
+                      aria-pressed={wordColor}
+                      onClick={() => setWordColor((v) => !v)}
+                    >
+                      Colors
+                    </button>
+                  </div>
+                )}
+                <label className="player-setting-toggle">
+                  <span>
+                    <strong>Sentence translation in word dialogs</strong>
+                    <small>Show the full sentence in English in Reading and Re-listen.</small>
+                  </span>
+                  <input
+                    aria-label="Sentence translation in word dialogs"
+                    role="switch"
+                    type="checkbox"
+                    checked={studyPreferences.preferences.sentenceTranslation}
+                    onChange={(event) => studyPreferences.update({ sentenceTranslation: event.target.checked })}
+                  />
+                </label>
+                {studyError && <p className="player-settings-note" role="status">{studyError} <button className="linklike" onClick={() => setStudyRevision((n) => n + 1)}>Retry word tools</button></p>}
+              </section>
+
+              <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
+
+              <section className="player-settings-section player-settings-actions" aria-label="Episode actions">
+                <button type="button" onClick={() => { setPlayerSettingsOpen(false); onSynthesis(); }}>
+                  <Icon name="book" size={18} /> Study report
+                </button>
+                {daemonBacked && episode.takeCount > 1 && onTakes && (
+                  <button type="button" onClick={() => { setPlayerSettingsOpen(false); onTakes(); }}>
+                    <Icon name="copies" size={18} /> Choose capture
+                  </button>
+                )}
+              </section>
+            </div>
+          </section>
+        </>
+      )}
+
+      {studyNotice && <div role="status" className="reading-notice">{studyNotice}
+        <button aria-label="Dismiss message" onClick={() => setStudyNotice("")}>×</button>
+      </div>}
+      {definition && (
+        <WordStudyDialog
+          key={`${definition.line.index}:${definition.token.text}:${definition.token.textOffset}`}
+          doc={definition.doc}
+          selection={{ index: definition.index, token: definition.token }}
+          tokens={definition.tokens}
+          onSelect={(token) => setDefinition(current => current ? { ...current, token } : null)}
+          bookmarked={false}
+          onBookmark={() => {}}
+          repository={studyRepository}
+          preferences={studyPreferences.preferences}
+          onPreferences={studyPreferences.update}
+          createItem={(doc, index, token) => episodeWordReviewItem(episode, doc, index, token)}
+          player={audioSrc ? { clip: (startMs, endMs) => playSentencePreview({ ...definition.line, startMs, endMs }) } : null}
+          loadAudio={async () => {
+            if (!audioSrc) return undefined;
+            const localFetch = (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch;
+            const response = daemonApi.hasBaseUrl && audioSrc.startsWith(daemonApi.baseUrl + "/")
+              ? await daemonApi.fetchRaw(audioSrc)
+              : await (audioSrc.startsWith("blob:") ? localFetch.call(globalThis, audioSrc) : fetch(audioSrc));
+            if (!response.ok) throw Error("Original episode audio is unavailable.");
+            return response.blob();
+          }}
+          onClose={closeDefinition}
+          onSaved={setStudyNotice}
+          onMarkedKnown={(lemma) => setKnownLemmas(current => new Set(current).add(lemma))}
+        />
       )}
 
       <footer className="controls">
@@ -687,12 +1492,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <input
             type="range"
             min={0}
-            max={Math.max(1, Math.round(durationMs))}
-            value={Math.min(Math.round(currentMs), Math.round(durationMs))}
+            max={Math.max(1, Math.round(displayedDurationMs))}
+            value={Math.min(Math.round(currentMs), Math.round(displayedDurationMs))}
             onChange={(e) => seekToMs(Number(e.currentTarget.value))}
             aria-label="Seek"
           />
-          <span>{formatDuration(durationMs)}</span>
+          <span>{formatDuration(displayedDurationMs)}</span>
         </div>
         <div className="buttons-row">
           <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">
@@ -707,80 +1512,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
           </button>
-          <span className="speed-btn spacer" aria-hidden="true" />
+          <SleepTimerControl audioRef={audioRef} />
         </div>
       </footer>
 
-      <audio
-        ref={audioRef}
-        src={audioSrc ?? undefined}
-        preload="metadata"
-        onError={() => {
-          // MediaError codes: 1 aborted, 2 network (auth/unreachable),
-          // 3 decode, 4 src-not-supported (load refused). Name the code so a
-          // playback bug report is diagnosable.
-          const me = audioRef.current?.error;
-          const names = ["", "aborted", "network error", "decode error", "source not supported"];
-          setError(
-            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
-              me?.message ? ` (${me.message})` : ""
-            }`,
-          );
-        }}
-        onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
-          setPlaying(true);
-          startClock();
-          holdAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
-        }}
-        onPause={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          sample(); // capture the exact stop position
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-          const audio = audioRef.current;
-          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
-          trackerRef.current?.flush();
-          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
-          // Finished — next open should start fresh, not resume at the credits.
-          positions.clear(episode.id);
-        }}
-        onLoadedMetadata={(e) => {
-          const audio = e.currentTarget;
-          const durMs = audio.duration * 1000;
-          setDurationMs(durMs);
-          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
-          audio.playbackRate = speed;
-          if (pendingSeekRef.current !== null) {
-            // A user seek that arrived before metadata was ready — apply it now.
-            audio.currentTime = pendingSeekRef.current / 1000;
-            pendingSeekRef.current = null;
-          } else if (!restoredRef.current) {
-            // Otherwise resume where this episode was left off (once per mount).
-            restoredRef.current = true;
-            const target = resumePositionMs(positions.load(episode.id), durMs);
-            if (target > 0) {
-              audio.currentTime = target / 1000;
-              setCurrentMs(target);
-            }
-          }
-          updatePositionState();
-        }}
-        onDurationChange={(e) => {
-          if (Number.isFinite(e.currentTarget.duration)) {
-            setDurationMs(e.currentTarget.duration * 1000);
-            updatePositionState();
-          }
-        }}
-      />
-    </div>
+      </div>
+    </>
   );
 }

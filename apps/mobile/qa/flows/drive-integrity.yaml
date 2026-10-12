@@ -1,0 +1,31 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "downloads"
+- tapOn: "Prepare complete fixture"
+- scrollUntilVisible:
+    element: "Check corrupt download"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Check corrupt download"
+- extendedWaitUntil:
+    visible: "PASS: native checksum mismatch rejected"
+    timeout: 30000
+- takeScreenshot: drive-checksum-rejected
+- scrollUntilVisible:
+    element: "Fail inventory"
+    direction: UP
+    centerElement: true
+- tapOn: "Fail inventory"
+- scrollUntilVisible:
+    element: "Disconnect Google Drive"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Disconnect Google Drive"
+- extendedWaitUntil:
+    visible: "Your library could not be checked."
+    timeout: 30000
+- assertVisible: "Retry"
+- assertNotVisible: "No synced episodes to download. Disconnect Google Drive?"
+- takeScreenshot: drive-inventory-failure
+- tapOn: "Cancel"

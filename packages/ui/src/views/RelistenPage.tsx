@@ -68,7 +68,7 @@ function Empty({ children }: { children: React.ReactNode }) {
   );
 }
 
-function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
+export function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
   const tile = generatedTile(show.key, show.label);
   // YouTube thumbnails are free and keyless, unlike anything TMDB could
   // resolve for a video id. They're 16:9 in a 2:3 frame, so the artwork is

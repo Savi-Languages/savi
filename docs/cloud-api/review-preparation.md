@@ -10,8 +10,12 @@ audio, and never creates a review until a deliberate paused hover is recorded.
 
 ## Data flow
 
-1. Opening a captured episode or the episode review library enqueues its captured
-   subtitle lines in batches of 100. Each request persists work before returning.
+1. The desktop shell discovers completed local sidecars without opening Review.
+   Existing Drive metadata listings discover cloud recordings, and database insertion
+   of a Japanese Reading document enqueues a durable source cursor. Consent applies
+   to existing and future saved content. Captured uploads use batches of 100;
+   Reading ingestion processes 25 sentences per transaction. Each batch persists
+   before acknowledgment. The desktop app must be running to upload local content.
 2. A bounded worker claims one job with `FOR UPDATE SKIP LOCKED`, a unique lease
    token, and a four-minute lease. Restarted instances reclaim expired work;
    superseded workers cannot publish their analysis. Five failed attempts produce
@@ -61,7 +65,7 @@ It produces a private import payload for the intended account/environment. The
 original baseline remains the detailed provenance artifact. Importing sets
 `saviVocabularyBootstrapped`; recurring Anki snapshots are then rejected even if
 background processing is subsequently disabled. Hovers then report paused; the
-client outbox retains them instead of falling back to the old Anki selector.
+client receives a retryable HTTP 503 instead of falling back to the old Anki selector.
 
 ## Storage and operating boundary
 
@@ -231,3 +235,26 @@ as source deletion. Bare filesystem deletes need separate reconciliation.
 
 The older unstaged preparation shape remains accepted for existing callers and
 synthetic fixtures. All updated captured-source clients use the staged protocol.
+
+## Bounded reads and conflict handling
+
+`GET /v2/watch-review?previous=<revision>` omits unchanged item/history payloads;
+background status remains compact. The UI polls only while visible. Revision
+cursors are account/backend scoped. Vocabulary uses its own conditional endpoint
+and a persisted offline label map; rejected oversized revisions are also remembered.
+
+A captured source with empty or incomplete timing is not committed. The previous
+complete manifest stays authoritative. Identical or monotonically extended sources
+can reconcile a lost revision cursor; divergent edits and tombstones require an
+explicit source change. Native SHA-256 receipts survive restart, and an unchanged
+conflicting source is parked instead of uploaded hourly. The UI shows the conflict.
+
+Known and Return to learning are online-acknowledged Review corrections. Generic
+Words corrections also have an offline outbox. Analysis can link an existing
+confirmed meaning to a dictionary identity, but cannot create confirmed mastery
+from a model's familiarity estimate. Uncertain targets remain suggestions.
+
+A baseline import is one atomic request, at most 5,000 records and 8 MiB. The
+prepared private baseline has 1,438 records and is 2,216,608 bytes as compact UTF-8
+JSON. Do not split it into multiple requests: the one-time marker rejects later
+imports. No baseline import has been performed in production for this change.

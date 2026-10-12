@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The GLOBAL semver, fanned out from the root package.json to every component
-// (except the asbplayer fork, which versions independently):
+// (except the asbplayer fork, whose matching version is set in its own repo):
 //
 //   node scripts/set-version.mjs 0.2.0   # set everywhere
 //   node scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
@@ -29,12 +29,15 @@ const PACKAGE_JSONS = [
   "package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
+  "apps/mobile/package.json",
   "packages/ui/package.json",
   "packages/shared/package.json",
 ];
 const TAURI_CONF = "apps/desktop/src-tauri/tauri.conf.json";
 const CARGO_TOML = "Cargo.toml";
 const CARGO_LOCK = "Cargo.lock";
+const IOS_PROJECT = "apps/mobile/ios/App/App.xcodeproj/project.pbxproj";
+const ANDROID_BUILD = "apps/mobile/android/app/build.gradle";
 
 const arg = process.argv[2];
 if (!arg) {
@@ -104,6 +107,8 @@ if (arg === "--check") {
   seen.push([TAURI_CONF, readJson(TAURI_CONF).version]);
   seen.push([CARGO_TOML, cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8"))]);
   seen.push(...lockVersionsSeen(readFileSync(join(root, CARGO_LOCK), "utf8"), workspaceCrates()));
+  seen.push([IOS_PROJECT, readFileSync(join(root, IOS_PROJECT), "utf8").match(/MARKETING_VERSION = ([^;]+);/)[1]]);
+  seen.push([ANDROID_BUILD, readFileSync(join(root, ANDROID_BUILD), "utf8").match(/versionName "([^"]+)"/)[1]]);
   const bad = seen.filter(([, v]) => v !== want);
   for (const [p, v] of bad) console.error(`version mismatch: ${p} has ${v}, want ${want}`);
   if (bad.length > 0) process.exit(1);
@@ -145,3 +150,12 @@ const crates = workspaceCrates();
 const lockPath = join(root, CARGO_LOCK);
 writeFileSync(lockPath, lockVersions(readFileSync(lockPath, "utf8"), crates));
 console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
+
+// Native packaging versions follow the same global release number.
+const nativeNumber = arg.split("-")[0];
+const [major,minor,patch] = nativeNumber.split(".").map(Number);
+const buildNumber = major*1000000+minor*1000+patch;
+const iosPath = join(root,IOS_PROJECT);
+writeFileSync(iosPath,readFileSync(iosPath,"utf8").replace(/MARKETING_VERSION = [^;]+;/g,`MARKETING_VERSION = ${arg};`).replace(/CURRENT_PROJECT_VERSION = \d+;/g,`CURRENT_PROJECT_VERSION = ${buildNumber};`));
+const androidPath = join(root,ANDROID_BUILD);
+writeFileSync(androidPath,readFileSync(androidPath,"utf8").replace(/versionName "[^"]+"/,`versionName "${arg}"`).replace(/versionCode \d+/,`versionCode ${buildNumber}`));
