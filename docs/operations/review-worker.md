@@ -79,3 +79,5 @@ Do not import from a preview: previews share production storage. Keep provider
 and daily-start limits in place. Primary-provider synthetic tests do not validate
 fallback billing. Brainbase is optional and has not been revalidated as the final
 production transport. Monitor worker health and database/hosting traffic separately.
+
+The reviewed rollout explicitly includes one warm instance with unthrottled CPU for background processing. Merging this configuration incurs idle compute charges. Migration 0028 builds a nonconcurrent index on learning_actions; 0035 backfills Reading source cursors; 0036 rewrites jobs and initializes old created_at values at migration time. A baseline cutover invalidates existing analysis once, then daily allowances bound reprocessing.

@@ -58,3 +58,11 @@ it('never replaces a complete manifest with an empty or partial transcript',asyn
  }
  expect(mocks.request).not.toHaveBeenCalled();
 });
+
+it('retires an existing managed source even after background processing is disabled',async()=>{
+ const {retireEpisodeVocabulary}=await import('./reviewPreparation');
+ mocks.settings.mockResolvedValue({settings:{}});
+ mocks.request.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>path.startsWith('/content?')?{revision:3}:{sourceId:body.sourceId,revision:4,deleted:true});
+ await retireEpisodeVocabulary(episode);
+ expect(mocks.request.mock.calls[1][2]).toMatchObject({expectedRevision:3,deleted:true});
+});
