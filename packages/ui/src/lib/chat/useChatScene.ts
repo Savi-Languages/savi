@@ -8,10 +8,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { fault, toSaviError } from "../saviError";
 import type { SaviError } from "../saviError";
-import { api, queue } from "../instances";
+import { api, drainSoon, queue } from "../instances";
 import { speak, stopSpeaking } from "../speech";
 import { voiceQueue } from "./voiceQueue";
-import type { GlossWord } from "../types";
+import type { GlossWord, HeardTextPayload } from "../types";
 import type { ScenePorts, TurnSettings } from "./beat";
 import { cloudGloss } from "./gloss";
 import { cloudLlm } from "./llm";
@@ -24,12 +24,11 @@ import {
 import { visibleLemmas } from "./echo";
 import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 import {
-  fromSaveBody,
+  fromSessionDetail,
   shouldSave,
   toSaveBody,
   toTurnBody,
 } from "./persistence";
-import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
 import type { TurnDiagnostic } from "./beat";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
@@ -73,6 +72,18 @@ export interface UseChatScene {
    *  this and finishing the words are the only two ways out. */
   finish(): void;
   reset(): void;
+}
+
+/** Queue one scene encounter AND ask for it to be sent.
+ *
+ *  Every scene write goes through here. Enqueueing alone left them sitting in
+ *  the outbox until something else in the app happened to drain it, so a
+ *  learner who only did scenes saw "words reviewed today" stay at 0, a tapped
+ *  word kept being treated as known, and events that drained after midnight
+ *  counted toward the next day. Every other enqueue site in the app drains;
+ *  this makes it impossible for a scene site to forget. */
+function record(payload: HeardTextPayload): void {
+  void queue.enqueue("heardText", payload).then(drainSoon);
 }
 
 export function useChatScene(
@@ -173,7 +184,7 @@ export function useChatScene(
       silence();
       voice(line.say, scene.lang, line.speaker);
       const payload = npcHeardPayload(scene.lang, scene.id, line, Date.now());
-      if (payload) queue.enqueue("heardText", payload);
+      if (payload) record(payload);
     },
     [scene, voice, silence],
   );
@@ -189,11 +200,11 @@ export function useChatScene(
       // Only when the text was actually on screen. In audio-only mode the
       // learner did not read it, and claiming they did would inflate exactly
       // the signal the mode exists to avoid.
-      if (read && settings.npcTextWithAudio) queue.enqueue("heardText", read);
+      if (read && settings.npcTextWithAudio) record(read);
       if (auto && settings.voiceOut) {
         voice(line.say, state.lang, line.speaker);
         const heard = npcHeardPayload(state.lang, state.id, line, Date.now());
-        if (heard) queue.enqueue("heardText", heard);
+        if (heard) record(heard);
       }
     },
     [settings.npcTextWithAudio, settings.voiceOut, voice],
@@ -445,7 +456,7 @@ export function useChatScene(
             visible,
             actLine?.atMs ?? Date.now(),
           )) {
-            queue.enqueue("heardText", payload);
+            record(payload);
           }
         }
         // Only THIS turn's lines and labels — that is what "append" means,
@@ -508,10 +519,7 @@ export function useChatScene(
     async (line: TranscriptLine, word: string): Promise<string | null> => {
       if (!scene) return null;
       revealed.current = [...revealed.current, word.toLowerCase()];
-      queue.enqueue(
-        "heardText",
-        tapGlossPayload(scene.lang, scene.id, line, word),
-      );
+      record(tapGlossPayload(scene.lang, scene.id, line, word));
 
       const known = (glossed[line.id] ?? []).find(
         (w) => w.word.toLowerCase() === word.toLowerCase(),
@@ -539,10 +547,12 @@ export function useChatScene(
     setError(null);
     try {
       const detail = await api.getChatSession(id);
-      const restored = fromSaveBody(
-        detail.transcript as Parameters<typeof fromSaveBody>[0],
-        detail.parts as (TranscriptPart | null)[] | undefined,
-      );
+      const restored = fromSessionDetail(detail);
+      // The save state belongs to the scene being left. A failed head write
+      // there would otherwise refuse every append to this one, and its
+      // "not being saved" notice would sit over a scene that is.
+      headWrite.current = Promise.resolve(true);
+      setSaveError(null);
       setScene(restored.scene);
       setBeats(restored.scene.transcript);
       setGlossed(restored.glossed);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createCast } from "./cast";
 import {
   fromSaveBody,
+  fromSessionDetail,
   shouldSave,
   toSaveBody,
   toTurnBody,
@@ -452,6 +453,53 @@ describe("a note to one character", () => {
     );
     expect(restored.scene.cast.channels.player.some((l) => l.id === "n1")).toBe(
       false,
+    );
+  });
+});
+
+describe("fromSessionDetail", () => {
+  // Built the way `chat.rs::get_session` builds the response: the row's
+  // metadata flattened at the top, the stored head (the POST's `transcript`)
+  // under `transcript`, and the turns under `parts`. Round-tripping our own
+  // writer through `fromSaveBody` never exercised this shape, which is how
+  // every resume came to throw `scene_head_missing`.
+  const head = toSaveBody(scene, glossed, null);
+  const turn = toTurnBody(
+    scene,
+    3,
+    [{ id: "l3", speaker: "agent", say: "Gracias", did: "", atMs: 30 }],
+    {},
+    null,
+  );
+  const detail = {
+    id: head.id,
+    lang: head.lang,
+    title: head.title,
+    goal: head.goal,
+    targetLemmas: head.targetLemmas,
+    coveredLemmas: head.coveredLemmas,
+    turnCount: head.turnCount,
+    outcome: head.outcome,
+    startedAtMs: head.startedAtMs,
+    endedAtMs: head.endedAtMs,
+    updatedAtMs: 99,
+    transcript: JSON.parse(JSON.stringify(head.transcript)),
+    parts: [JSON.parse(JSON.stringify(turn.part))],
+  };
+
+  it("reopens the scene the server sends back", () => {
+    const { scene: restored, glossed: labels } = fromSessionDetail(detail);
+    expect(restored.id).toBe("s1");
+    expect(restored.brief.title).toBe("Check-in");
+    expect(restored.transcript.map((l) => l.id)).toEqual(["l1", "l2", "l3"]);
+    expect(restored.turn).toBe(3);
+    expect(restored.coverage.lexicon).toEqual(["maleta", "facturar"]);
+    expect(labels.l1?.[0]?.gloss).toBe("passport");
+  });
+
+  it("reports a missing head object as missing", () => {
+    expect(() => fromSessionDetail({ ...detail, transcript: null })).toThrow(
+      expect.objectContaining({ code: "scene_head_missing" }),
     );
   });
 });

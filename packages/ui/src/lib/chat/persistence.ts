@@ -14,7 +14,7 @@
 import { appendToChannel, createCast } from "./cast";
 import { openingPresence } from "./scene";
 import { fault } from "../saviError";
-import type { GlossWord } from "../types";
+import type { ChatSessionDetail, GlossWord } from "../types";
 import type { TurnDiagnostic } from "./beat";
 import type {
   CharacterId,
@@ -281,6 +281,28 @@ export function fromSaveBody(
     },
     glossed: mergedGlossed,
   };
+}
+
+/**
+ * Rebuild a scene from what `GET /v2/chat/sessions/{id}` returns.
+ *
+ * The server stores the head as the request's `transcript` and serves it back
+ * beside the row's metadata, so the detail IS a `SaveBody` — the metadata at
+ * the top, the head under `transcript`. Resume used to hand `fromSaveBody`
+ * the head alone, which has no `transcript` of its own, so every saved scene
+ * read as `scene_head_missing` and the learner was told to delete a scene
+ * that was intact. The shape is pinned by a test built the way `chat.rs`
+ * builds the response, not by round-tripping our own writer.
+ */
+export function fromSessionDetail(detail: ChatSessionDetail): Restored {
+  const body =
+    detail.transcript == null
+      ? null
+      : ({ ...detail, transcript: detail.transcript } as unknown as SaveBody);
+  return fromSaveBody(
+    body,
+    detail.parts as (TranscriptPart | null)[] | undefined,
+  );
 }
 
 /** How often a live scene is written back.
