@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readingWavFixture } from "./reading-audio-fixture";
 const heading = /S01E01/;
 async function openFirst(page: import("@playwright/test").Page, query = "") {
   await page.goto("/qa/reading.html?shows" + query);
@@ -134,17 +135,15 @@ test("a slow audio load preserves the saved playback position on resume", async 
     const original = URL.createObjectURL.bind(URL);
     URL.createObjectURL = (blob) => {
       if (blob instanceof Blob && blob.type.startsWith("audio/")) {
-        void blob.arrayBuffer().then(bytes => {
-          (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
-        });
         return location.origin + "/qa/slow-reader.wav";
       }
       return original(blob);
     };
   });
+  // Serve the same fixture without serializing hundreds of thousands of byte
+  // values through the browser bridge for every WebKit range request.
+  const bytes = Buffer.from(await readingWavFixture().arrayBuffer());
   await page.route("**/qa/slow-reader.wav", async route => {
-    await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
-    const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
     await new Promise(resolve => setTimeout(resolve, 1100));
     const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
     const start = range ? Number(range[1]) : 0;
