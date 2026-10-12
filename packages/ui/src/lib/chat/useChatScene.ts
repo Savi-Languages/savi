@@ -19,6 +19,7 @@ import {
   npcHeardPayload,
   npcReadPayload,
   playerSpokenPayloads,
+  playerUnsplitPayload,
   tapGlossPayload,
 } from "./events";
 import { visibleLemmas } from "./echo";
@@ -166,8 +167,13 @@ export function useChatScene(
 
   /** Speak, in turn, and remember when the scene falls silent. */
   const voice = useCallback(
-    (text: string, lang: string, speaker: CharacterId) => {
-      void spoken.current.say(text, { ...voices[speaker], lang });
+    (
+      text: string,
+      lang: string,
+      speaker: CharacterId,
+      onStart?: () => void,
+    ) => {
+      void spoken.current.say(text, { ...voices[speaker], lang, onStart });
       speechSettled.current = spoken.current.settled();
     },
     [voices],
@@ -190,9 +196,13 @@ export function useChatScene(
       // A replay tap interrupts — that is what the tap is for. Only a turn's
       // own lines wait for one another.
       silence();
-      voice(line.say, scene.lang, line.speaker);
-      const payload = npcHeardPayload(scene.lang, scene.id, line, Date.now());
-      if (payload) record(payload);
+      // Recorded when the line STARTS sounding, and only then — with no voice
+      // for the language, or the line dropped from the queue, nothing was
+      // heard and nothing is recorded.
+      voice(line.say, scene.lang, line.speaker, () => {
+        const payload = npcHeardPayload(scene.lang, scene.id, line, Date.now());
+        if (payload) record(payload);
+      });
     },
     [scene, voice, silence],
   );
@@ -210,9 +220,10 @@ export function useChatScene(
       // the signal the mode exists to avoid.
       if (read && settings.npcTextWithAudio) record(read);
       if (auto && settings.voiceOut) {
-        voice(line.say, state.lang, line.speaker);
-        const heard = npcHeardPayload(state.lang, state.id, line, Date.now());
-        if (heard) record(heard);
+        voice(line.say, state.lang, line.speaker, () => {
+          const heard = npcHeardPayload(state.lang, state.id, line, Date.now());
+          if (heard) record(heard);
+        });
       }
     },
     [settings.npcTextWithAudio, settings.voiceOut, voice],
@@ -229,6 +240,21 @@ export function useChatScene(
    *  working — scenes played, nothing was stored, and the resume list read
    *  "no earlier scenes yet" as though that were a fact about the learner.
    *  The promise is kept in `headWrite` so an append cannot outrun it. */
+  /** Turns written to nobody yet, by `seq`, oldest retried first.
+   *
+   *  A failed append used to be forgotten the moment a LATER one succeeded:
+   *  that success cleared the notice, nothing ever went back for the missing
+   *  turn, and a probe ended up storing seqs [0, 2]. A part stays here until
+   *  the server has it, and the notice stays up until nothing is left. */
+  const unsaved = useRef<Map<number, Record<string, unknown>>>(new Map());
+
+  /** Clear the notice only if it is a SAVE fault — the same slot carries a
+   *  gloss outage, which a successful save says nothing about. */
+  const clearSaveFault = useCallback(() => {
+    if (unsaved.current.size > 0) return;
+    setSaveError((prev) => (prev?.component === "chat.save" ? null : prev));
+  }, []);
+
   const saveHead = useCallback(
     (state: SceneState, glosses: Record<string, GlossWord[]>) => {
       headWrite.current = api
@@ -239,7 +265,7 @@ export function useChatScene(
           >,
         )
         .then(() => {
-          setSaveError(null);
+          clearSaveFault();
           return true;
         })
         .catch((e) => {
@@ -249,7 +275,47 @@ export function useChatScene(
           return false;
         });
     },
-    [],
+    [clearSaveFault],
+  );
+
+  /** Send every outstanding part, oldest first, stopping at the first that
+   *  fails — it and everything after it stay queued for the next turn. */
+  const flush = useCallback(
+    async (state: SceneState, glosses: Record<string, GlossWord[]>) => {
+      for (const seq of [...unsaved.current.keys()].sort((a, b) => a - b)) {
+        const body = unsaved.current.get(seq);
+        if (!body) continue;
+        try {
+          await api.appendChatTurn(state.id, body);
+        } catch (e) {
+          // A 404 means the head is missing, not that the turn was bad.
+          // Write it and try once more.
+          let failure: unknown = e;
+          if ((e as { status?: number })?.status === 404) {
+            saveHead(state, glosses);
+            if ((await headWrite.current) === false) return;
+            try {
+              await api.appendChatTurn(state.id, body);
+              failure = null;
+            } catch (again) {
+              failure = again;
+            }
+          }
+          if (failure !== null) {
+            setSaveError(
+              toSaviError(failure, {
+                component: "chat.save",
+                code: "scene_unsaved",
+              }),
+            );
+            return;
+          }
+        }
+        unsaved.current.delete(seq);
+      }
+      clearSaveFault();
+    },
+    [saveHead, clearSaveFault],
   );
 
   /** Append ONE turn.
@@ -267,7 +333,8 @@ export function useChatScene(
       diagnostics: TurnDiagnostic[] = [],
     ) => {
       if (!shouldSave(state.turn, ended)) return;
-      const body = () =>
+      unsaved.current.set(
+        seq,
         toTurnBody(
           state,
           seq,
@@ -275,41 +342,18 @@ export function useChatScene(
           glosses,
           ended ? Date.now() : null,
           diagnostics,
-        ) as unknown as Record<string, unknown>;
-      // The head is written fire-and-forget at scene start, and the server
-      // refuses a turn for a scene it has never seen. On a slow link the
-      // first turn can otherwise outrun it and 404 — and then so can every
-      // turn after it, because nothing ever goes back to write the head.
-      if ((await headWrite.current) === false) return;
-      try {
-        await api.appendChatTurn(state.id, body());
-        setSaveError(null);
-      } catch (e) {
-        // A 404 means the head is missing, not that the turn was bad. Write
-        // it and try once more, so one lost save does not cost the scene.
-        if ((e as { status?: number })?.status === 404) {
-          saveHead(state, glosses);
-          if ((await headWrite.current) === false) return;
-          try {
-            await api.appendChatTurn(state.id, body());
-            setSaveError(null);
-            return;
-          } catch (again) {
-            setSaveError(
-              toSaviError(again, {
-                component: "chat.save",
-                code: "scene_unsaved",
-              }),
-            );
-            return;
-          }
-        }
-        setSaveError(
-          toSaviError(e, { component: "chat.save", code: "scene_unsaved" }),
-        );
+        ) as unknown as Record<string, unknown>,
+      );
+      // The server refuses a turn for a scene it has never seen. A head write
+      // that FAILED used to switch every later append off for the rest of the
+      // scene; it is retried here instead, and the turns wait in `unsaved`.
+      if ((await headWrite.current) === false) {
+        saveHead(state, glosses);
+        if ((await headWrite.current) === false) return;
       }
+      await flush(state, glosses);
     },
-    [saveHead],
+    [saveHead, flush],
   );
 
   const start = useCallback(
@@ -322,6 +366,7 @@ export function useChatScene(
       setSettling(false);
       setSaveError(null);
       headWrite.current = Promise.resolve(true);
+      unsaved.current = new Map();
       try {
         const next = await planScene(input, ports, lang);
         setScene(next);
@@ -504,6 +549,17 @@ export function useChatScene(
           )) {
             record(payload);
           }
+          // No lemmas because the gloss FAILED: still the learner's
+          // production, so it is recorded unsplit rather than dropped.
+          if (words.length === 0 && result.glossFault !== null) {
+            const unsplit = playerUnsplitPayload(
+              scene.lang,
+              scene.id,
+              learnerAct.text,
+              actLine?.atMs ?? Date.now(),
+            );
+            if (unsplit) record(unsplit);
+          }
         }
         // Only THIS turn's lines and labels — that is what "append" means,
         // and sending the whole conversation again is what this replaced.
@@ -570,7 +626,7 @@ export function useChatScene(
     async (line: TranscriptLine, word: string): Promise<string | null> => {
       if (!scene) return null;
       revealed.current = [...revealed.current, word.toLowerCase()];
-      record(tapGlossPayload(scene.lang, scene.id, line, word));
+      record(tapGlossPayload(scene.lang, scene.id, line, word, Date.now()));
 
       const known = (glossed[line.id] ?? []).find(
         (w) => w.word.toLowerCase() === word.toLowerCase(),
@@ -603,6 +659,7 @@ export function useChatScene(
       // there would otherwise refuse every append to this one, and its
       // "not being saved" notice would sit over a scene that is.
       headWrite.current = Promise.resolve(true);
+      unsaved.current = new Map();
       setSaveError(null);
       setScene(restored.scene);
       setBeats(restored.scene.transcript);
@@ -657,6 +714,9 @@ export function useChatScene(
     setSettling(false);
     revealed.current = [];
     sceneToken.current += 1;
+    // Keyed by `seq` alone, so they must not survive into the next scene,
+    // where a flush would append them under the wrong scene's id.
+    unsaved.current = new Map();
   }, []);
 
   return {

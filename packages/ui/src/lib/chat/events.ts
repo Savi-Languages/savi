@@ -107,14 +107,45 @@ export function tapGlossPayload(
   sceneId: string,
   line: TranscriptLine,
   word: string,
+  tappedAtMs: number,
 ): HeardTextPayload {
   return {
     lang,
     text: line.say,
     source: chatSource("read", sceneId),
-    occurredAtMs: line.atMs,
+    // When the TAP happened. `line.atMs` put a tap on a resumed scene days in
+    // the past — a lapse inserted behind every later event, forcing a full
+    // refold.
+    occurredAtMs: tappedAtMs,
+    // The line's other words were already counted when it was shown. Sent
+    // again as Bare `chat:read`, every tap inflated them; as incidental
+    // co-occurrence they are the shallow contact they actually were.
+    encounterContext: "line_incidental",
     focusSurface: word,
     focusContext: "hover_glossed",
+  };
+}
+
+/** The learner's line when it could not be glossed.
+ *
+ *  Splitting production into recalled and copied needs lemmas, and a failed
+ *  gloss has none — which used to mean the learner's own production was
+ *  dropped entirely. The server tokenizes the text itself, so the line is
+ *  still recorded, at the LOWER of the two weights: with nothing to say
+ *  whether a word was on screen, claiming it was recalled would be the
+ *  overclaim. */
+export function playerUnsplitPayload(
+  lang: string,
+  sceneId: string,
+  text: string,
+  atMs: number,
+): HeardTextPayload | null {
+  if (text.trim() === "") return null;
+  return {
+    lang,
+    text,
+    source: chatSource("echo", sceneId),
+    occurredAtMs: atMs,
   };
 }
 

@@ -119,3 +119,34 @@ describe("createPushToTalk", () => {
     expect(ptt.held()).toBe(false);
   });
 });
+
+describe("cancel", () => {
+  it("discards a cancelled press instead of sending it later", async () => {
+    // A cancelled touch fires no touchend. The press stayed "held" until the
+    // 60s cap, and the NEXT release uploaded audio nobody was holding for.
+    const ptt = createPushToTalk();
+    const { rec, abort, stop } = fakeRecording();
+    ptt.press(async () => rec);
+    await opened();
+    ptt.cancel();
+    await opened();
+    expect(abort).toHaveBeenCalledOnce();
+    expect(ptt.held()).toBe(false);
+    expect(await ptt.release()).toEqual({ kind: "idle" });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it(
+    "releases a microphone still opening " + "when the press was cancelled",
+    async () => {
+      const ptt = createPushToTalk();
+      const { rec, abort } = fakeRecording();
+      const d = deferred();
+      ptt.press(d.start);
+      ptt.cancel();
+      d.open(rec);
+      await opened();
+      expect(abort).toHaveBeenCalled();
+    },
+  );
+});

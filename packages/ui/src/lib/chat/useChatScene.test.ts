@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getChatSession: vi.fn(),
   enqueue: vi.fn(),
   drainSoon: vi.fn(),
+  speak: vi.fn(),
 }));
 
 vi.mock("./scene", async (original) => ({
@@ -34,7 +35,7 @@ vi.mock("../instances", () => ({
   queue: { enqueue: mocks.enqueue },
   drainSoon: mocks.drainSoon,
 }));
-vi.mock("../speech", () => ({ speak: vi.fn(), stopSpeaking: vi.fn() }));
+vi.mock("../speech", () => ({ speak: mocks.speak, stopSpeaking: vi.fn() }));
 
 import { useChatScene } from "./useChatScene";
 import type { ChatSettings } from "./settings";
@@ -192,5 +193,80 @@ describe("useChatScene", () => {
     expect(mocks.drainSoon).toHaveBeenCalledTimes(
       mocks.enqueue.mock.calls.length,
     );
+  });
+
+  it("keeps a failed turn and sends it before the next one", async () => {
+    // A failed append was forgotten as soon as a later one succeeded — the
+    // notice cleared, and the server was left holding seqs [0, 2].
+    const hook = await started();
+    const result = (turn: number) => ({
+      state: scene({ turn }),
+      beats: [said(`a${turn}`, "agent", "¿Sí?")],
+      glossed: {},
+      glossFault: null,
+      replan: null,
+      diagnostics: [],
+    });
+    mocks.appendChatTurn.mockRejectedValueOnce(new Error("offline"));
+    mocks.applyTurn.mockResolvedValueOnce(result(1));
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    await act(async () => {});
+    expect(hook.result.current.saveError?.code).toBe("scene_unsaved");
+
+    mocks.applyTurn.mockResolvedValueOnce(result(2));
+    await act(() => hook.result.current.act({ mode: "speech", text: "Sí" }));
+    await act(async () => {});
+    const seqs = mocks.appendChatTurn.mock.calls.map(
+      (c) => (c[1] as { seq: number }).seq,
+    );
+    // The failed turn, retried; then it again with the new one, in order.
+    expect(seqs).toEqual([0, 0, 1]);
+    expect(hook.result.current.saveError).toBeNull();
+  });
+
+  it("retries a failed head rather than giving up on the scene", async () => {
+    mocks.saveChatSession.mockRejectedValueOnce(new Error("store down"));
+    const hook = await started();
+    mocks.applyTurn.mockResolvedValueOnce({
+      state: scene({ turn: 1 }),
+      beats: [said("a1", "agent", "¿Sí?")],
+      glossed: {},
+      glossFault: null,
+      replan: null,
+      diagnostics: [],
+    });
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    await act(async () => {});
+    expect(mocks.saveChatSession).toHaveBeenCalledTimes(2);
+    expect(mocks.appendChatTurn).toHaveBeenCalledOnce();
+    expect(hook.result.current.saveError).toBeNull();
+  });
+
+  it("records a line as heard only once it actually sounds", async () => {
+    // `chat:heard` was posted whether or not anything played — no voice for
+    // the language, or a queued line stopped before its turn.
+    mocks.planScene.mockResolvedValue(scene());
+    const hook = renderHook(() =>
+      useChatScene({ ...settings, voiceOut: true } as ChatSettings, langs),
+    );
+    await act(() => hook.result.current.start({} as never, "es"));
+    mocks.applyTurn.mockResolvedValueOnce({
+      state: scene({ turn: 1 }),
+      beats: [said("a1", "agent", "¿Sí?")],
+      glossed: {},
+      glossFault: null,
+      replan: null,
+      diagnostics: [],
+    });
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    await act(async () => {});
+    const sources = () =>
+      mocks.enqueue.mock.calls.map((c) => (c[1] as { source: string }).source);
+    expect(sources()).not.toContain("chat:heard:s1");
+
+    // The platform reports the utterance started.
+    const opts = mocks.speak.mock.calls[0][2] as { onStart?: () => void };
+    act(() => opts.onStart?.());
+    expect(sources()).toContain("chat:heard:s1");
   });
 });

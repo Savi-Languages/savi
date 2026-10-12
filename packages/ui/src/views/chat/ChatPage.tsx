@@ -13,6 +13,7 @@ import { useStickToBottom } from "../../lib/chat/autoscroll";
 import { loadChatConsent, useChatConsent } from "../../lib/chat/chatConsent";
 import { useChatSettings } from "../../lib/chat/settings";
 import { useChatScene } from "../../lib/chat/useChatScene";
+import { useEngagementClock } from "../../lib/useEngagementClock";
 import { cloudLlm } from "../../lib/chat/llm";
 import {
   buildCorrectionPrompt,
@@ -75,6 +76,18 @@ export default function ChatPage({
   };
 
   const chat = useChatScene(settings, langNames);
+  // Scene time is engaged time, of its own kind (`chat`): savi-core, the
+  // stats page and the palette all had the sixth kind, and nothing ever sent
+  // one. Armed only while a scene is open and unfinished — an empty language
+  // disarms the clock — and counted on interaction recency, like the
+  // reviewer, since a scene has no media to be "playing".
+  useEngagementClock({
+    kind: "chat",
+    backgroundKind: null,
+    lang: chat.scene && !chat.ending ? chat.scene.lang : "",
+    source: chat.scene ? `chat:${chat.scene.id}` : undefined,
+    playing: () => false,
+  });
   // Follows the newest beat, but only for a reader who is already at the
   // bottom — see autoscroll.ts. `busy` is in the signal because the thinking
   // indicator is content too, and a turn that pushes it off-screen looks like

@@ -134,7 +134,14 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
     finish();
   }, deps.maxMs ?? DEFAULT_MAX_MS);
 
-  recorder.start();
+  try {
+    recorder.start();
+  } catch (e) {
+    // The stream is open; a recorder that will not start must not leave it
+    // lit with nothing recording.
+    finish();
+    throw new MicError(`Could not start recording: ${String(e)}`, "failed");
+  }
 
   return {
     stop() {

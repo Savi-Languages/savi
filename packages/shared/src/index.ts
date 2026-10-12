@@ -138,6 +138,10 @@ export interface LearningAction {
 export type ActivityKind =
   /** Deliberate retrieval practice — an SRS card session. */
   | "flashcard"
+  /** A situation-practice scene (SV-10): deliberate, with PRODUCTION and a
+   *  conversational partner. Below flashcard on the ladder (cued, forgiving,
+   *  half comprehension), above watch (the learner has to answer). */
+  | "chat"
   /** Subtitled video, tab visible AND focused. Also a PAUSED video the user is
    *  actively working on (hovering a word for a gloss) — that is studying. */
   | "watch"
@@ -204,6 +208,7 @@ export interface SpeechTotal {
  *  never be read as 0 WPM. Mirrors savi-core's `SpeechByKind`. */
 export interface SpeechByKind {
   flashcard: SpeechTotal;
+  chat: SpeechTotal;
   watch: SpeechTotal;
   relisten: SpeechTotal;
   listen: SpeechTotal;
@@ -227,6 +232,7 @@ export interface EngagementBucket {
  *  is a compile error here rather than a silently-missing zero in a chart. */
 export interface EngagementByKind {
   flashcardMs: number;
+  chatMs: number;
   watchMs: number;
   relistenMs: number;
   listenMs: number;

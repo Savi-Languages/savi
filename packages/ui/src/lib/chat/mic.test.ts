@@ -149,3 +149,18 @@ describe("startRecording", () => {
     });
   });
 });
+
+describe("a recorder that will not start", () => {
+  it("releases the microphone it already opened", async () => {
+    class Broken extends FakeRecorder {
+      start() {
+        throw new Error("NotSupportedError");
+      }
+    }
+    const { deps: d, stopped } = deps({
+      Recorder: Broken as unknown as typeof MediaRecorder,
+    });
+    await expect(startRecording(d)).rejects.toBeInstanceOf(MicError);
+    expect(stopped).toEqual(["stopped"]);
+  });
+});

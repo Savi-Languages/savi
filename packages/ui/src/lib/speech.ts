@@ -155,6 +155,13 @@ export interface SpeakOptions {
    * a finished scene. Every exit path below signals, and it fires at most once.
    */
   onDone?(): void;
+  /**
+   * Called when the utterance actually starts sounding, and never otherwise:
+   * not with no voice for the language, not without Web Speech, not for a
+   * line dropped from the queue. What scene practice records as HEARD has to
+   * be what was heard, so it records from here.
+   */
+  onStart?(): void;
 }
 
 export function speak(
@@ -212,6 +219,7 @@ export function speak(
     // Held from `speak` rather than from `onstart`: the gap before speech
     // actually begins is when the tap is listening and we are about to talk.
     releaseHold = holdSelfAudio();
+    utterance.onstart = () => options?.onStart?.();
     utterance.onend = () => {
       endHold();
       done();

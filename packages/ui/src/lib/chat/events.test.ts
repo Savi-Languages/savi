@@ -14,6 +14,7 @@ import {
   npcReadPayload,
   playerSpokenPayloads,
   tapGlossPayload,
+  playerUnsplitPayload,
 } from "./events";
 import {
   ECHO_WINDOW_MS,
@@ -187,7 +188,7 @@ describe("gloss taps", () => {
     // A tap has no measured dwell, and per savi-core's contract an absent
     // dwell keeps the pre-2026-08 treatment — so hover_lapse cannot fire on a
     // gesture nobody timed.
-    const p = tapGlossPayload("es", "s1", line(), "maleta");
+    const p = tapGlossPayload("es", "s1", line(), "maleta", 99_000);
     expect(p.source).toBe("chat:read:s1");
     expect(p.focusSurface).toBe("maleta");
     expect(p.focusContext).toBe("hover_glossed");
@@ -195,8 +196,25 @@ describe("gloss taps", () => {
     expect("hoverDwellMs" in p).toBe(false);
   });
 
+  it("is stamped at the tap, and does not re-count the line", () => {
+    // `line.atMs` put a tap on a resumed scene in the past; the line's other
+    // words, sent again as Bare chat:read, were counted once per tap.
+    const p = tapGlossPayload("es", "s1", line(), "maleta", 99_000);
+    expect(p.occurredAtMs).toBe(99_000);
+    expect(p.encounterContext).toBe("line_incidental");
+  });
+
   it("records an unprompted label as passive restudy, not a retrieval", () => {
     const p = autoGlossPayload("es", "s1", line(), "maleta");
     expect(p.focusContext).toBe("glossed");
+  });
+});
+
+describe("production the gloss could not split", () => {
+  it("is recorded at the conservative weight rather than dropped", () => {
+    const p = playerUnsplitPayload("es", "s1", "Quiero facturar", 5);
+    expect(p?.source).toBe("chat:echo:s1");
+    expect(p?.text).toBe("Quiero facturar");
+    expect(playerUnsplitPayload("es", "s1", "  ", 5)).toBeNull();
   });
 });

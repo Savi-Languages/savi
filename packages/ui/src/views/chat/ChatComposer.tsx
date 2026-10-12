@@ -12,7 +12,7 @@
 // the pair arrives as ONE turn. Sending them separately made the NPC answer
 // the greeting before the wave existed, which is not how it happened.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fault, toSaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { startRecording, MicError } from "../../lib/chat/mic";
@@ -55,6 +55,30 @@ export default function ChatComposer({
   // the recorder happens to be doing — see pushToTalk.ts for the race it
   // exists to close.
   const ptt = useRef(createPushToTalk());
+
+  /** A press that ended without a release. Nothing is sent. */
+  const cancelMic = () => {
+    if (!ptt.current.held()) return;
+    ptt.current.cancel();
+    setRecording(false);
+  };
+  // The ways a press can end that are not a release: the window losing focus
+  // mid-press, the tab going to the background, the view unmounting. Without
+  // these the press stayed "held" until the 60-second cap, and the NEXT
+  // release uploaded audio recorded while nobody was holding the button.
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") cancelMic();
+    };
+    window.addEventListener("blur", cancelMic);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("blur", cancelMic);
+      document.removeEventListener("visibilitychange", onHidden);
+      ptt.current.cancel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/unmount
+  }, []);
 
   /** Where the spoken half is typed — the primary field in Say mode, the
    *  added one in Do mode. The microphone follows it, because speech is the
@@ -197,6 +221,8 @@ export default function ChatComposer({
         e.preventDefault();
         stopMic();
       }}
+      onTouchCancel={cancelMic}
+      onPointerCancel={cancelMic}
       aria-label={recording ? "Release to send" : "Hold to speak"}
       className={
         "min-h-11 rounded-[10px] border px-3 text-[15px] transition-colors " +

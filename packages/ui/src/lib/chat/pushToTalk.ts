@@ -60,6 +60,12 @@ export interface PushToTalk {
   release(): Promise<ReleaseResult>;
   /** Whether a press is outstanding — what the button renders from. */
   held(): boolean;
+  /** The press ended WITHOUT a release: a cancelled touch, the window losing
+   *  focus, the view going away. Whatever was captured is discarded, never
+   *  sent — the exemption this feature has from hard constraint #1 covers
+   *  audio recorded only while the control is held, and after a cancelled
+   *  touch it is not. */
+  cancel(): void;
 }
 
 export function createPushToTalk(): PushToTalk {
@@ -96,6 +102,17 @@ export function createPushToTalk(): PushToTalk {
           return null;
         },
       );
+    },
+
+    cancel() {
+      if (!held) return;
+      held = false;
+      const pending = opening;
+      opening = null;
+      // Opening or open, the microphone is released and the clip dropped. A
+      // recording still opening is aborted on arrival by `press`, since
+      // `held` is now false.
+      void pending?.then((rec) => rec?.abort());
     },
 
     async release(): Promise<ReleaseResult> {
