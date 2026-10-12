@@ -1083,11 +1083,28 @@ fn is_deliberate_reveal(source: Option<&str>) -> bool {
     source.is_some_and(|s| s.starts_with("chat:"))
 }
 
+/// The scene a `chat:<modality>:<sceneId>` source names — everything after
+/// the modality, so an id containing `:` survives.
+fn scene_of(source: Option<&str>) -> &str {
+    source
+        .and_then(|s| s.splitn(3, ':').nth(2))
+        .unwrap_or_default()
+}
+
 /// The replayed deck for one (lang, direction-agnostic) event history.
 #[derive(Debug, Clone, Default)]
 pub struct Deck {
     /// (lemma, direction) → cards.
     pub cards: HashMap<(String, Direction), LemmaCards>,
+    /// (lemma, scene id) pairs a scene tap has already lapsed.
+    ///
+    /// A tap in a scene is a full-strength lapse ([`is_deliberate_reveal`]),
+    /// and a scene repeats its register words across lines BY DESIGN — so
+    /// uncapped, five taps on one word over two minutes took it from S=20d to
+    /// S≈1d with difficulty pinned at 10. Tapping it again in the same scene is
+    /// the same failure, already counted. On the deck rather than local to the
+    /// fold so `fold(a ++ b)` and `fold(a).fold_more(b)` still agree.
+    pub scene_lapses: std::collections::HashSet<(String, String)>,
     /// lemma → (uppercase-initial encounter surfaces, total surfaces) — the
     /// ES proper-noun heuristic input (JA is filtered by the analyzer).
     pub surface_case: HashMap<String, (u64, u64)>,
@@ -1403,6 +1420,17 @@ impl Deck {
                     // cursor crossings), clients too old to measure it, and
                     // reveals the user mined from — where the gesture was
                     // collection, not failure.
+                    let scene_tap =
+                        matches!(
+                            e.encounter_context,
+                            EncounterContext::HoverGlossed
+                        ) && is_deliberate_reveal(e.source.as_deref());
+                    if scene_tap {
+                        let scene = scene_of(e.source.as_deref()).to_string();
+                        if !deck.scene_lapses.insert((lemma.clone(), scene)) {
+                            continue;
+                        }
+                    }
                     let effect = if matches!(
                         e.encounter_context,
                         EncounterContext::HoverGlossed
@@ -3543,6 +3571,61 @@ mod tests {
             "a scene tap ({tapped:.3}) must lapse where a dwell-less hover \
                  ({hovered:.3}) does not"
         );
+    }
+
+    #[test]
+    fn a_word_lapses_once_per_scene_however_often_it_is_tapped() {
+        // The review's simulation: S=20d, tapped in five lines over two and a
+        // half minutes. Uncapped, that ended at S≈1d with D pinned at 10 — a
+        // scene repeats its register words across lines by design.
+        let tap = |scene: &str, at: i64| {
+            let mut e = hover_enc("palabra", Some("word"), None, at);
+            e.source = Some(format!("chat:read:{scene}"));
+            e
+        };
+        let state = |taps: Vec<TokenEncounter>| {
+            let mut encounters = vec![enc(
+                "palabra",
+                EncounterContext::Glossed,
+                Some("word"),
+                0,
+            )];
+            encounters.extend(taps);
+            let deck = Deck::fold("es", &encounters, &[], w(), identity);
+            let s = deck.cards
+                [&("palabra".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .expect("a sense")
+                .clone();
+            (s.stability, s.difficulty)
+        };
+        let t0 = 30 * DAY_MS;
+        let once = state(vec![tap("s1", t0)]);
+        let five = state((0..5).map(|i| tap("s1", t0 + i * 30_000)).collect());
+        assert_eq!(once, five, "the same scene's taps stack once");
+
+        // A different scene is a different failure, and counts.
+        let two_scenes = state(vec![tap("s1", t0), tap("s2", t0 + DAY_MS)]);
+        assert_ne!(two_scenes, once);
+
+        // And the cap is in the deck, so a fold resumed mid-log agrees.
+        let first = vec![
+            enc("palabra", EncounterContext::Glossed, Some("word"), 0),
+            tap("s1", t0),
+        ];
+        let rest: Vec<_> = (1..5).map(|i| tap("s1", t0 + i * 30_000)).collect();
+        let mut resumed = Deck::fold("es", &first, &[], w(), identity);
+        resumed.fold_more("es", &rest, &[], w(), identity);
+        let r = resumed.cards
+            [&("palabra".to_string(), Direction::Comprehension)]
+            .senses
+            .values()
+            .next()
+            .expect("a sense")
+            .clone();
+        assert_eq!((r.stability, r.difficulty), five);
     }
 
     #[test]
