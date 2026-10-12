@@ -430,10 +430,11 @@ impl CaptureManager {
     /// sweep. A session with no recorded activity (shouldn't happen — start
     /// and reload both stamp) counts as idle.
     pub fn idle_ids(&self, idle_for: std::time::Duration) -> Vec<String> {
+        // Session writers stamp activity while holding sessions. Use the same
+        // order here so a sweep cannot deadlock a segment close or subtitle save.
+        let sessions = self.sessions.lock().unwrap();
         let activity = self.activity.lock().unwrap();
-        self.sessions
-            .lock()
-            .unwrap()
+        sessions
             .keys()
             .filter(|id| {
                 activity.get(*id).map(|at| at.elapsed() >= idle_for).unwrap_or(true)
@@ -1421,6 +1422,43 @@ pub(crate) fn finish_session_with_origin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_sweep_does_not_block_activity_while_a_segment_is_closing() {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: dir.path().join(".capture"),
+        });
+        // Segment completion and subtitle persistence own sessions before
+        // stamping activity. Hold that first lock while an idle sweep starts.
+        let sessions = manager.sessions.lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let sweep_manager = Arc::clone(&manager);
+        let sweep = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            sweep_manager.idle_ids(Duration::from_secs(90 * 60))
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let until = Instant::now() + Duration::from_millis(200);
+        let mut activity_blocked = false;
+        while Instant::now() < until {
+            if manager.activity.try_lock().is_err() {
+                activity_blocked = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+        // Always release the lock and join, even on regression, so the test
+        // reports a failure rather than hanging the entire test process.
+        drop(sessions);
+        assert!(sweep.join().unwrap().is_empty());
+        assert!(!activity_blocked, "idle sweep prevents the segment owner from stamping activity");
+    }
 
     fn meta(id: &str, at_ms: i64, rate: f32) -> SegmentMeta {
         SegmentMeta {
