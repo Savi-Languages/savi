@@ -2699,6 +2699,44 @@ async fn a_known_lemma_suppresses_the_gloss_of_its_conjugations() {
     );
 }
 
+/// A language written without spaces cannot be split by the client: on
+/// non-letters, `すみません、パスポートを見せてください。` is two "words",
+/// neither a token, both `untokenized`. Omitting `words` lets the analyzer
+/// segment, so what comes back is a token the rest of savi can match.
+#[tokio::test]
+async fn without_words_the_server_segments_the_line() {
+    let app = app();
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/gloss",
+            serde_json::json!({ "lang": "ja", "glossLang": "en",
+                "line": "すみません、パスポートを見せてください。" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let words: Vec<&str> = body["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["word"].as_str().unwrap())
+        .collect();
+    assert!(words.contains(&"パスポート"), "a real token: {body}");
+    assert!(!words.contains(&"、"), "punctuation is not a word: {body}");
+    assert!(
+        words.iter().all(|w| w.chars().count() < 10),
+        "no whole clauses: {body}"
+    );
+    let see = body["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["word"] == "見せ")
+        .unwrap_or_else(|| panic!("見せ is a token: {body}"));
+    assert_eq!(see["lemma"], "見せる", "and it lemmatizes: {body}");
+}
+
 /// The other half of the same surface-vs-lemma gap. savi-core drops a token
 /// whose LEMMA is a function word, so `estuvieron` can never enter review — yet
 /// the extension, seeing only surfaces, labelled it forever. It papered over

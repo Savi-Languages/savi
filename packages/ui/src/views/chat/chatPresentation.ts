@@ -5,6 +5,7 @@
 // in it has to live here. (sv-48's MediaPage.test.ts established the pattern.)
 
 import type { GlossWord } from "../../lib/types";
+import { unspaced } from "../../lib/chat/gloss";
 import type {
   LearnerAct,
   SceneState,
@@ -42,7 +43,24 @@ export interface Token {
   word: boolean;
 }
 
-export function tokenize(line: string): Token[] {
+/** For a language without spaces the words come from the SERVER: the
+ *  surfaces `/v2/gloss` echoed after segmenting the line with savi-core's
+ *  analyzer. Tokens built any other way would not be the ones a tap, a
+ *  coverage count or an echo is matched against — a whole clause sent as
+ *  `focusSurface` lapses nothing. Until those words arrive (the gloss is off
+ *  the critical path), the platform's segmenter gives a provisional split, and
+ *  without one the line renders as runs of letters, as it always did. */
+export function tokenize(
+  line: string,
+  lang = "",
+  words?: readonly GlossWord[],
+): Token[] {
+  if (unspaced(lang)) {
+    const surfaces = (words ?? []).map((w) => w.word).filter((w) => w !== "");
+    if (surfaces.length > 0) return bySurfaces(line, surfaces);
+    const segmented = bySegmenter(line, lang);
+    if (segmented) return segmented;
+  }
   const out: Token[] = [];
   const re = /[\p{L}\p{N}'’-]+/gu;
   let last = 0;
@@ -53,6 +71,53 @@ export function tokenize(line: string): Token[] {
     last = m.index + m[0].length;
   }
   if (last < line.length) out.push({ text: line.slice(last), word: false });
+  return out;
+}
+
+/** Longest-match the server's surfaces along the line. Anything between
+ *  them (punctuation, a symbol the server dropped) is kept as plain text, so
+ *  the rendered line is still exactly the original. */
+function bySurfaces(line: string, surfaces: readonly string[]): Token[] {
+  const longestFirst = [...new Set(surfaces)].sort(
+    (a, b) => b.length - a.length,
+  );
+  const out: Token[] = [];
+  let plain = "";
+  let i = 0;
+  while (i < line.length) {
+    const hit = longestFirst.find((s) => line.startsWith(s, i));
+    if (hit) {
+      if (plain !== "") out.push({ text: plain, word: false });
+      plain = "";
+      out.push({ text: hit, word: true });
+      i += hit.length;
+    } else {
+      plain += line[i];
+      i += 1;
+    }
+  }
+  if (plain !== "") out.push({ text: plain, word: false });
+  return out;
+}
+
+function bySegmenter(line: string, lang: string): Token[] | null {
+  const Segmenter = (
+    Intl as unknown as {
+      Segmenter?: new (
+        l: string,
+        o: { granularity: "word" },
+      ) => {
+        segment(s: string): Iterable<{ segment: string; isWordLike?: boolean }>;
+      };
+    }
+  ).Segmenter;
+  if (!Segmenter) return null;
+  const out: Token[] = [];
+  for (const { segment, isWordLike } of new Segmenter(lang, {
+    granularity: "word",
+  }).segment(line)) {
+    out.push({ text: segment, word: !!isWordLike });
+  }
   return out;
 }
 

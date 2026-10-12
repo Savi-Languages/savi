@@ -93,7 +93,15 @@ export function useChatScene(
   const [scene, setScene] = useState<SceneState | null>(null);
   const [beats, setBeats] = useState<TranscriptLine[]>([]);
   const [glossed, setGlossed] = useState<Record<string, GlossWord[]>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  /** The same flag, readable inside a callback. `act` used to check the
+   *  closure's `busy`, which is whatever it was when the callback was last
+   *  rebuilt — a second tap could start a second turn over the first. */
+  const busyRef = useRef(false);
+  const setBusy = useCallback((on: boolean) => {
+    busyRef.current = on;
+    setBusyState(on);
+  }, []);
   const [error, setError] = useState<SaviError | null>(null);
   const [ending, setEnding] = useState<Ending | null>(null);
   /** True between "the scene is over" and "the debrief is on screen" — the
@@ -348,7 +356,11 @@ export function useChatScene(
       input: Omit<PlannerInput, "previous">,
       why: "asked" | ReplanReason,
     ): Promise<SceneState | null> => {
+      const token = sceneToken.current;
       const next = await continueScene(from, input, ports, why);
+      // Left, restarted or ended while the planner was out: the plan is for a
+      // scene that is no longer on screen.
+      if (sceneToken.current !== token) return null;
       if (!next) return null;
       setScene(next);
       setBeats(next.transcript);
@@ -368,10 +380,17 @@ export function useChatScene(
       learnerAct: LearnerAct,
       extendWith?: Omit<PlannerInput, "previous">,
     ) => {
-      if (!scene || busy) return;
+      if (!scene || busyRef.current) return;
       setBusy(true);
       setError(null);
       silence();
+      // The scene this turn belongs to. Every await below can come back to a
+      // different one — the learner pressed Back, New scene, or End — and a
+      // turn that lands then would put the old scene back over the setup
+      // screen, speak its line, and append at a `seq` that overwrites the
+      // ended marker on the server.
+      const token = sceneToken.current;
+      const current = () => sceneToken.current === token;
       try {
         const result = await applyTurn(
           scene,
@@ -382,9 +401,10 @@ export function useChatScene(
             // Progressive render: the narrator's line appears while a character
             // is still being written. With nothing streaming, this IS the
             // latency story.
-            setBeats((prev) => [...prev, line]);
+            if (current()) setBeats((prev) => [...prev, line]);
           },
         );
+        if (!current()) return;
 
         setScene(result.state);
         setGlossed((prev) => ({ ...prev, ...result.glossed }));
@@ -433,7 +453,33 @@ export function useChatScene(
                 setSettling(false);
                 return;
               }
-              await extend(result.state, extendWith, "words").catch(() => null);
+              // Fails soft — the goal is still live — but never silently: a
+              // scene whose words stopped refreshing says so.
+              const refreshed = await extend(
+                result.state,
+                extendWith,
+                "words",
+              ).catch((e) => {
+                setSaveError(
+                  (prev) =>
+                    prev ??
+                    toSaviError(e, {
+                      component: "chat.scene",
+                      code: "scene_unplannable",
+                    }),
+                );
+                return undefined;
+              });
+              if (refreshed === null && sceneToken.current === token) {
+                setSaveError(
+                  (prev) =>
+                    prev ??
+                    fault({
+                      component: "chat.scene",
+                      code: "scene_unplannable",
+                    }),
+                );
+              }
               setSettling(false);
             },
           );
@@ -472,6 +518,11 @@ export function useChatScene(
           result.diagnostics,
         );
       } catch (e) {
+        if (!current()) return;
+        // The learner's line went up progressively and nobody heard it. Take
+        // it back down, so what is on screen is what the scene holds and the
+        // line can simply be sent again.
+        setBeats(scene.transcript);
         setError(
           toSaviError(e, { component: "chat.turn", code: "turn_failed" }),
         );
@@ -479,7 +530,7 @@ export function useChatScene(
         setBusy(false);
       }
     },
-    [scene, busy, turnSettings, ports, land, glossed, saveTurn, extend],
+    [scene, turnSettings, ports, land, glossed, saveTurn, extend, setBusy],
   );
 
   const keepGoing = useCallback(
@@ -575,6 +626,13 @@ export function useChatScene(
   }, []);
 
   const finish = useCallback(() => {
+    // Not mid-turn: the turn would land after this, reset the ending, and
+    // append over the ended marker. The button is disabled too; this is the
+    // part that does not depend on the UI remembering.
+    if (busyRef.current) return;
+    // A words re-plan can still be out (it runs behind the closing line, with
+    // `busy` already down). Landing after this, it would clear the ending.
+    sceneToken.current += 1;
     silence();
     setSettling(false);
     // The learner's call, and the only way a scene ends. `outcome` is the

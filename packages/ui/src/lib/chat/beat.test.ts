@@ -265,10 +265,15 @@ describe("resolveTurn", () => {
         JSON.stringify({ say: "", do: "" }),
         JSON.stringify({ say: "", do: "" }),
       );
-    const r = await resolveTurn(
-      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
-    );
-    expect(r.beats.find((b) => b.speaker === "agent")).toBeUndefined();
+    const seen: TranscriptLine[] = [];
+    await expect(
+      resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"), (l) =>
+        seen.push(l),
+      ),
+    ).rejects.toMatchObject({ code: "ai_reply_unusable" });
+    // Nobody answered, so the turn fails with the reason — it is not
+    // presented as a beat — and nothing JSON-shaped ever reached the screen.
+    expect(seen.find((b) => b.speaker === "agent")).toBeUndefined();
   });
 
   it(
@@ -1380,4 +1385,131 @@ describe("a gloss outage keeps its reason", () => {
     );
     expect(r.glossFault).toBeNull();
   });
+});
+
+describe("a language without spaces", () => {
+  it("lets the server segment, and counts what it finds", async () => {
+    // Splitting Japanese on non-letters sent whole clauses, each of them
+    // `untokenized`: no labels and a word counter stuck at 0.
+    const gloss = new FakeGloss({ パスポート: "パスポート" }, {}, 0.8);
+    const llm = new FakeLlm()
+      .on(
+        "orchestrator",
+        JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }),
+      )
+      .on(
+        "character",
+        JSON.stringify({
+          say: "すみません、パスポートを見せてください。",
+          do: "",
+        }),
+      );
+    const base = scene([persona("agent", "ゆき")]);
+    const state: SceneState = {
+      ...base,
+      lang: "ja",
+      coverage: { lexicon: ["パスポート"], surfaced: {} },
+    };
+    let n = 0;
+    const r = await resolveTurn({
+      state,
+      act: { mode: "speech", text: "こんにちは" },
+      settings: { ...settings, targetLangName: "Japanese" },
+      ports: {
+        llm,
+        gloss: gloss as unknown as ScenePorts["gloss"],
+        now: () => 1000,
+        id: () => `line-${++n}`,
+      },
+    });
+    expect(gloss.requests.length).toBeGreaterThan(0);
+    expect(gloss.requests.every((q) => q.words === undefined)).toBe(true);
+    const said = r.beats.find((b) => b.speaker === "agent");
+    expect(r.glossed[said?.id ?? ""]?.map((w) => w.lemma)).toContain(
+      "パスポート",
+    );
+  });
+});
+
+describe("a turn always produces a beat, or says why not", () => {
+  it(
+    "does not let the fast path answer " + "from a room the speaker left",
+    async () => {
+      // The orchestrator moves the learner upstairs, alone. The character's
+      // line was written in parallel, before anyone knew — and used to be
+      // emitted anyway.
+      const llm = new FakeLlm()
+        .on(
+          "orchestrator",
+          JSON.stringify({
+            narration: "You climb to the third floor.",
+            speakers: [],
+            present: [],
+            goal: "open",
+          }),
+        )
+        .on("character", JSON.stringify({ say: "¡Espera!", do: "" }));
+      const r = await resolveTurn(
+        input(llm, scene([persona("agent", "Lucía")]), "Voy arriba"),
+      );
+      expect(r.beats.find((b) => b.speaker === "agent")).toBeUndefined();
+      expect(r.beats.some((b) => b.speaker === NARRATOR)).toBe(true);
+      expect(r.diagnostics).toHaveLength(0);
+    },
+  );
+
+  it("survives an optional retry failing", async () => {
+    // The shape retry is optional: a 429 on it must not cost the line that
+    // was already written.
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", JSON.stringify({ say: "Lucía: ¿Su pasaporte?", do: "" }))
+      .failWhen(
+        (r) => (r.label ?? "").endsWith(":retry"),
+        new ApiError(429, "rate limited"),
+      );
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
+    expect(llm.labels().some((l) => l.endsWith(":retry"))).toBe(true);
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toContain(
+      "pasaporte",
+    );
+  });
+
+  it("never shows a reply the token budget cut off as JSON", async () => {
+    const llm = new FakeLlm()
+      .on("orchestrator", orchestratorOk)
+      .on("character", '{"say": "Hola, ¿qué tal? Bienvenido a la ofi');
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "Hola"),
+    );
+    const said = r.beats.find((b) => b.speaker === "agent")?.say ?? "";
+    expect(said).toBe("Hola, ¿qué tal?");
+    expect(said).not.toContain("{");
+  });
+
+  it(
+    "asks the default responder when " + "the named speaker had nothing",
+    async () => {
+      const llm = new FakeLlm()
+        .on(
+          "orchestrator",
+          JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }),
+        )
+        .on(
+          "character",
+          JSON.stringify({ reply: "wrong key" }),
+          JSON.stringify({ say: "¿Sí?", do: "" }),
+        );
+      const r = await resolveTurn(
+        input(
+          llm,
+          scene([persona("agent", "Lucía"), persona("b", "Ana")]),
+          "Hola",
+        ),
+      );
+      expect(r.beats.filter((b) => b.speaker !== PLAYER)).toHaveLength(1);
+    },
+  );
 });

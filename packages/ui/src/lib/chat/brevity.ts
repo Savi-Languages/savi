@@ -76,13 +76,51 @@ function isCjk(lang: string): boolean {
 export function sentencesOf(text: string, lang = "en"): string[] {
   const t = text.trim();
   if (t === "") return [];
-  const pattern = isCjk(lang)
-    ? /(?<=[。！？]+["'\u201d\u2019)\]]?)/u
-    : /(?<=(?<!\.)[.!?]["'\u201d\u2019)\]]?)(?=\s)/u;
+  if (isCjk(lang)) return cjkSentences(t);
   return t
-    .split(pattern)
+    .split(/(?<=(?<!\.)[.!?]["'\u201d\u2019)\]]?)(?=\s)/u)
     .map((s) => s.trim())
     .filter((s) => s !== "");
+}
+
+const CJK_OPEN = "「『（(“【";
+const CJK_CLOSE = "」』）)”】";
+const CJK_END = "。！？!?";
+
+/** CJK sentences, with a terminator INSIDE quotation brackets left alone.
+ *
+ *  `「はい。わかりました。」と彼は言った。` is one sentence: the 。 inside 「」
+ *  ends the quoted speech, not the sentence that reports it. Splitting there
+ *  cut the quote from its frame, and truncation then kept half of it. A run
+ *  of terminators stays together, and so does a closing bracket that
+ *  immediately follows one. */
+function cjkSentences(t: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = "";
+  const chars = [...t];
+  for (let i = 0; i < chars.length; i += 1) {
+    const c = chars[i];
+    current += c;
+    if (CJK_OPEN.includes(c)) depth += 1;
+    else if (CJK_CLOSE.includes(c)) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && CJK_END.includes(c)) {
+      while (i + 1 < chars.length && CJK_END.includes(chars[i + 1])) {
+        i += 1;
+        current += chars[i];
+      }
+      out.push(current.trim());
+      current = "";
+    }
+  }
+  if (current.trim() !== "") out.push(current.trim());
+  return out.filter((s) => s !== "");
+}
+
+/** How sentences are put back together: Japanese and Chinese run on with no
+ *  space between them, and a space there reads as a typo. */
+function joiner(lang: string): string {
+  return isCjk(lang) && !lang.toLowerCase().startsWith("ko") ? "" : " ";
 }
 
 export function measure(text: string, lang: string): Measure {
@@ -140,12 +178,12 @@ export function truncateAtSentence(
   const kept: string[] = [];
   for (const s of sentences) {
     if (kept.length >= budget.maxSentences) break;
-    const next = [...kept, s].join(" ");
+    const next = [...kept, s].join(joiner(lang));
     if (kept.length > 0 && measure(next, lang).units > limit) break;
     kept.push(s);
   }
   const out = (
-    kept.length > 0 ? kept.join(" ") : (sentences[0] ?? text)
+    kept.length > 0 ? kept.join(joiner(lang)) : (sentences[0] ?? text)
   ).trim();
   return { text: out, truncated: out !== text.trim() };
 }

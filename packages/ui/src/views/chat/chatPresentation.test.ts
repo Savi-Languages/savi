@@ -191,3 +191,44 @@ describe("composeAct", () => {
     expect(composeAct("speech", "  ", "I wave")).toBeNull();
   });
 });
+
+describe("tokenize, for a language without spaces", () => {
+  const ja = "すみません、パスポートを見せてください。";
+  const words = [
+    "すみません",
+    "パスポート",
+    "を",
+    "見せ",
+    "て",
+    "ください",
+  ].map((word): GlossWord => ({ word }));
+
+  it("uses the surfaces the server segmented", () => {
+    const tokens = tokenize(ja, "ja", words);
+    expect(tokens.filter((t) => t.word).map((t) => t.text)).toEqual([
+      "すみません",
+      "パスポート",
+      "を",
+      "見せ",
+      "て",
+      "ください",
+    ]);
+    // Exactly the original, punctuation included.
+    expect(tokens.map((t) => t.text).join("")).toBe(ja);
+  });
+
+  it("never offers a whole clause as one word", () => {
+    const tokens = tokenize(ja, "ja");
+    expect(tokens.map((t) => t.text).join("")).toBe(ja);
+    expect(tokens.some((t) => t.word && t.text.includes("、"))).toBe(false);
+    expect(
+      tokens.some((t) => t.word && t.text === "パスポートを見せてください"),
+    ).toBe(false);
+  });
+
+  it("leaves a spaced language as it was", () => {
+    expect(tokenize("¿Tiene una maleta?", "es").filter((t) => t.word)).toEqual(
+      tokenize("¿Tiene una maleta?").filter((t) => t.word),
+    );
+  });
+});

@@ -23,7 +23,9 @@ Path params: none. Query params: none. JSON body:
 | `lang` | string | Yes | The learning language the line is in, e.g. `"es"`. |
 | `glossLang` | string | Yes | The language to gloss **into** (the learner's known language), e.g. `"en"`. |
 | `line` | string | Yes | The full subtitle line. Both the translation context and what `words` are lemmatized within. |
-| `words` | string[] | Yes | The surfaces to decide, in display order. May be empty (answers with an empty decision set). |
+| `words` | string[] | No | The surfaces to decide, in display order. May be empty (answers with an empty decision set). **Absent: the server segments `line` itself** and decides every token its analyzer finds (symbols and whitespace excluded), echoing each surface once, in display order. |
+
+**Omit `words` for a language written without spaces** (Japanese, Chinese, Thai…). The client cannot find their words: split on non-letters, `すみません、パスポートを見せてください。` is two clauses, neither of them a token, so both come back `untokenized`, and that is how scene practice's Japanese word counter sat at 0. The surfaces the server echoes are the analyzer's own tokens, so the client renders and taps exactly those (`packages/ui/src/views/chat/chatPresentation.ts::tokenize`).
 
 The client sends only what it wants decided — it has already dropped punctuation and, for Spanish, mid-sentence capitalised words it reads as proper nouns. **Proper-noun detection stays client-side** because only the client knows where the sentence started.
 

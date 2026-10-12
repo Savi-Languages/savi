@@ -59,7 +59,16 @@ pub struct GlossBody {
     /// lemmatized within.
     pub line: String,
     /// The surfaces to decide, in display order.
-    pub words: Vec<String>,
+    ///
+    /// **Absent ⇒ the server segments the line itself** and decides every
+    /// token its analyzer finds, echoing each surface. That is the only road
+    /// for a language written without spaces: a client splitting Japanese on
+    /// non-letters sends whole clauses (`すみません、パスポートを見せて
+    /// ください。` → two "words"), none of which is a token, so every one came
+    /// back `untokenized` and the scene's word counter sat at 0. A second
+    /// segmenter on the client would drift from savi-core's; this one cannot.
+    #[serde(default)]
+    pub words: Option<Vec<String>>,
 }
 
 /// Why a word got no label. Absent ⇒ it is glossable and `gloss` carries the
@@ -131,6 +140,21 @@ async fn gloss_threshold(state: &Arc<AppState>, user: &str) -> f64 {
         .unwrap_or(DEFAULT_GLOSS_THRESHOLD)
 }
 
+/// The words of a line as its analyzer split it, for a request that sent
+/// none: every surface in display order, once each (the response is keyed by
+/// surface), without the symbols and whitespace a learner cannot tap.
+fn segment(tokens: &[savi_core::analyzer::AnalyzedToken]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tokens
+        .iter()
+        .filter(|t| t.pos != "記号")
+        .map(|t| t.surface.trim())
+        .filter(|s| s.chars().any(char::is_alphanumeric))
+        .filter(|s| seen.insert(s.to_lowercase()))
+        .map(str::to_string)
+        .collect()
+}
+
 /// `POST /v2/gloss` — lemmatize a line's words, decide each against the
 /// learner's proficiency, and translate the survivors.
 pub async fn post_gloss(
@@ -146,7 +170,7 @@ pub async fn post_gloss(
     }
     // A line with no words to decide is a client bug, not an error worth
     // failing on — answer with an empty decision set.
-    if body.words.is_empty() {
+    if body.words.as_ref().is_some_and(Vec::is_empty) {
         return Ok(Json(GlossResponse {
             words: Vec::new(),
             threshold: gloss_threshold(&state, &user).await,
@@ -168,6 +192,7 @@ pub async fn post_gloss(
             words: body
                 .words
                 .iter()
+                .flatten()
                 .map(|word| GlossWord {
                     word: word.clone(),
                     lemma: None,
@@ -183,8 +208,12 @@ pub async fn post_gloss(
 
     // Analyze the LINE, not each word alone: an analyzer that uses context
     // (Japanese) needs it, and it costs one pass instead of N.
-    let analyzed: HashMap<String, (String, bool)> = analyzer
-        .analyze(&body.line)
+    let tokens = analyzer.analyze(&body.line);
+    let words = match &body.words {
+        Some(words) => words.clone(),
+        None => segment(&tokens),
+    };
+    let analyzed: HashMap<String, (String, bool)> = tokens
         .into_iter()
         .map(|t| {
             let reportable = t.is_reportable();
@@ -212,8 +241,8 @@ pub async fn post_gloss(
         savi_core::review::proficiency_map(&projections.deck, now);
     let aggs = &projections.aggs;
 
-    let mut out = Vec::with_capacity(body.words.len());
-    for word in &body.words {
+    let mut out = Vec::with_capacity(words.len());
+    for word in &words {
         let key = word.to_lowercase();
         let Some((lemma, reportable)) = analyzed.get(&key).cloned() else {
             out.push(GlossWord {
@@ -397,5 +426,53 @@ async fn translate_survivors(
         if let Some(item) = queue.next() {
             spawn_one(&mut set, item);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use savi_core::analyzer::AnalyzedToken;
+
+    fn tok(surface: &str, pos: &str) -> AnalyzedToken {
+        AnalyzedToken {
+            surface: surface.into(),
+            lemma: surface.into(),
+            pos: pos.into(),
+            pos_sub: "*".into(),
+            reading: None,
+        }
+    }
+
+    #[test]
+    fn segmenting_keeps_words_in_order_once_each() {
+        // What lindera hands back for `すみません、パスポートを見せて
+        // ください。パスポート` — punctuation is a token too, and a
+        // repeated word would otherwise be decided twice.
+        let tokens = [
+            tok("すみません", "感動詞"),
+            tok("、", "記号"),
+            tok("パスポート", "名詞"),
+            tok("を", "助詞"),
+            tok("見せ", "動詞"),
+            tok("て", "助詞"),
+            tok("ください", "動詞"),
+            tok("。", "記号"),
+            tok(" ", "記号"),
+            tok("パスポート", "名詞"),
+        ];
+        assert_eq!(
+            segment(&tokens),
+            ["すみません", "パスポート", "を", "見せ", "て", "ください"]
+        );
+    }
+
+    #[test]
+    fn a_body_without_words_deserializes() {
+        let body: GlossBody = serde_json::from_str(
+            r#"{"lang":"ja","glossLang":"en","line":"はい"}"#,
+        )
+        .unwrap();
+        assert!(body.words.is_none());
     }
 }

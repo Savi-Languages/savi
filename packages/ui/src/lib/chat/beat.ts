@@ -18,7 +18,7 @@ import {
   withThePlayer,
 } from "./cast";
 import { steerFor } from "./coverage";
-import { toSaviError } from "../saviError";
+import { fault, toSaviError } from "../saviError";
 import type { SaviError } from "../saviError";
 import type { DifficultyThresholds } from "./difficulty";
 import { DEFAULT_THRESHOLDS, tooHard } from "./difficulty";
@@ -167,7 +167,7 @@ async function speak(
   id: CharacterId,
   heard: string,
   steer: string[],
-  failures: { fault: SaviError | null },
+  failures: { fault: SaviError | null; unanswered: SaviError | null },
   focus?: string,
 ): Promise<{
   line: TranscriptLine;
@@ -197,9 +197,28 @@ async function speak(
     focus,
   });
 
-  let reply = await input.ports.llm.complete(req);
+  // A character who cannot be reached is one silent character, not a failed
+  // turn: under `Promise.all` one 429 used to reject every line of the turn.
+  // The reason is kept, so a turn where NOBODY answered can say why.
+  let reply;
+  try {
+    reply = await input.ports.llm.complete(req);
+  } catch (e) {
+    failures.unanswered ??= toSaviError(e, {
+      component: "chat.turn",
+      code: "turn_failed",
+    });
+    return null;
+  }
   let parsed = parseCharacterReply(reply.text);
-  if (!parsed) return null;
+  if (!parsed) {
+    failures.unanswered ??= fault({
+      component: "chat.character",
+      code: "ai_reply_unusable",
+      facts: { truncated: reply.truncated },
+    });
+    return null;
+  }
 
   // The speaker's own name goes in, so a gesture that names its actor can be
   // recognised without a part-of-speech list.
@@ -213,14 +232,16 @@ async function speak(
   const found = faults(parsed);
   diag.faults = found.map((f) => f.code);
   if (found.length > 0) {
-    const retry = await input.ports.llm.complete(
-      withRepairAsk(req, reply.text, repairAsk(found)),
-    );
-    const second = parseCharacterReply(retry.text);
+    // Optional, so it may fail without costing the line: the first reply is
+    // still real, and the repair below salvages it either way.
+    const retry = await input.ports.llm
+      .complete(withRepairAsk(req, reply.text, repairAsk(found)))
+      .catch(() => null);
+    const second = retry ? parseCharacterReply(retry.text) : null;
     // Keep the retry only if it is strictly better. A "corrected" beat that
     // broke the contract in a new way is not an improvement, and the first
     // reply is still a real line — repair can salvage either.
-    if (second && faults(second).length < found.length) {
+    if (retry && second && faults(second).length < found.length) {
       reply = retry;
       parsed = second;
       diag.retried = true;
@@ -242,22 +263,25 @@ async function speak(
   const thresholds = input.settings.thresholds ?? DEFAULT_THRESHOLDS;
   if (tooHard(gloss, thresholds)) {
     diag.tooHard = true;
-    const simpler = await input.ports.llm.complete({
-      ...req,
-      label: `${req.label}:simplify`,
-      messages: [
-        ...req.messages,
-        { role: "assistant", content: reply.text },
-        {
-          role: "user",
-          content:
-            `That used words this person does not know yet. Say the ` +
-            `same thing far more simply, in the most ordinary words you ` +
-            `would use with someone still learning. Same JSON shape.`,
-        },
-      ],
-    });
-    const easier = parseCharacterReply(simpler.text);
+    // Optional too: the line it would replace is already a line.
+    const simpler = await input.ports.llm
+      .complete({
+        ...req,
+        label: `${req.label}:simplify`,
+        messages: [
+          ...req.messages,
+          { role: "assistant", content: reply.text },
+          {
+            role: "user",
+            content:
+              `That used words this person does not know yet. Say the ` +
+              `same thing far more simply, in the most ordinary words you ` +
+              `would use with someone still learning. Same JSON shape.`,
+          },
+        ],
+      })
+      .catch(() => null);
+    const easier = simpler ? parseCharacterReply(simpler.text) : null;
     if (easier && easier.say !== "") {
       const easierSay = truncateAtSentence(easier.say, input.state.lang).text;
       const easierGloss = await glossLine(input, easierSay, failures);
@@ -295,14 +319,14 @@ async function glossLine(
   text: string,
   failures?: { fault: SaviError | null },
 ): Promise<GlossWord[]> {
-  const words = wordsOf(text);
-  if (words.length === 0) return [];
+  const words = wordsOf(text, input.state.lang);
+  if (words?.length === 0 || text.trim() === "") return [];
   try {
     const res = await input.ports.gloss.line({
       lang: input.state.lang,
       glossLang: input.settings.glossLang,
       line: text,
-      words,
+      ...(words ? { words } : {}),
     });
     return res.words;
   } catch (e) {
@@ -413,7 +437,12 @@ export async function resolveTurn(
   const beats: TranscriptLine[] = [];
   const glossed: Record<string, GlossWord[]> = {};
   const diagnostics: TurnDiagnostic[] = [];
-  const failures: { fault: SaviError | null } = { fault: null };
+  // `fault` is the gloss outage (degrades a turn); `unanswered` is why a
+  // character produced nothing (fails one only when nobody else answered).
+  const failures: { fault: SaviError | null; unanswered: SaviError | null } = {
+    fault: null,
+    unanswered: null,
+  };
   let state = input.state;
 
   // Delivered to the learner and whoever is WITH them — not to the whole
@@ -602,6 +631,18 @@ export async function resolveTurn(
   // the learner cannot be heard. This is the line that used to let the
   // superintendent answer from the lobby.
   speakers = speakers.filter((id) => state.present.includes(id));
+  // The fast path's line too. It was written in parallel with the
+  // orchestrator's call, before anyone knew whether its speaker would still be
+  // here — "you climb to the third floor" and the superintendent answered
+  // from the lobby anyway, because the filter above never saw this line.
+  if (fastLine && !state.present.includes(fastLine.speaker)) {
+    delete glossed[fastLine.id];
+    diagnostics.splice(
+      diagnostics.findIndex((d) => d.speaker === fastLine?.speaker),
+      1,
+    );
+    fastLine = null;
+  }
 
   const unanswered = act.mode === "speech" && act.text.trim() !== "";
   if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
@@ -612,6 +653,7 @@ export async function resolveTurn(
   if (narration !== "") emit(line(ports, NARRATOR, "", narration));
   if (fastLine) emit(fastLine);
 
+  let answered = fastLine !== null;
   if (speakers.length > 0) {
     // Concurrently: three characters reacting is one wait, not three.
     const spoken = await Promise.all(
@@ -624,7 +666,35 @@ export async function resolveTurn(
       glossed[s.line.id] = s.gloss;
       diagnostics.push(s.diag);
       emit(s.line);
+      answered = true;
     }
+  }
+
+  // Everyone asked came back with nothing usable — an outage, or valid JSON
+  // with the wrong key. A spoken line nobody answers is a dead end, so the
+  // default responder gets one more try before the turn gives up.
+  if (!answered && unanswered) {
+    const fallback = defaultResponder(state);
+    const s = fallback
+      ? await speak({ ...input, state }, fallback, heard, steer, failures)
+      : null;
+    if (s) {
+      glossed[s.line.id] = s.gloss;
+      diagnostics.push(s.diag);
+      emit(s.line);
+      answered = true;
+    }
+  }
+
+  // Nothing but the learner's own line: no narration, nobody answering. That
+  // is not a beat, so it is not presented as one — the turn fails with the
+  // reason the characters gave, and the caller takes the learner's line back
+  // off the screen so it can be sent again.
+  if (!answered && narration === "") {
+    throw (
+      failures.unanswered ??
+      fault({ component: "chat.turn", code: "ai_reply_unusable" })
+    );
   }
 
   glossed[actLine.id] = await playerGloss;

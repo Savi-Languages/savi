@@ -337,9 +337,12 @@ export default function ChatPage({
               <button
                 type="button"
                 onClick={chat.finish}
+                // Not while a turn is in flight: it would land after the
+                // ending and overwrite it.
+                disabled={chat.busy}
                 className={
                   "self-end text-xs text-muted transition-colors " +
-                  "hover:text-accent"
+                  "hover:text-accent disabled:opacity-50"
                 }
               >
                 End the scene

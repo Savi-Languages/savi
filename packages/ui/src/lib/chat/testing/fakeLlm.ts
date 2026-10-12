@@ -21,6 +21,14 @@ export class FakeLlm implements LlmPort {
   private rules: Rule[] = [];
   private fallback: string | null = null;
   private log: LlmRequest[] = [];
+  private failures: { match: Match; error: unknown }[] = [];
+
+  /** Throw `error` for any call matching `match`, ahead of every reply rule —
+   *  a provider outage on one call, e.g. an optional retry. */
+  failWhen(match: Match, error: unknown): this {
+    this.failures.push({ match, error });
+    return this;
+  }
 
   /** Reply to any call whose label starts with `prefix`. */
   on(prefix: string, ...replies: string[]): this {
@@ -61,6 +69,8 @@ export class FakeLlm implements LlmPort {
 
   async complete(req: LlmRequest): Promise<LlmReply> {
     this.log.push(req);
+    const failure = this.failures.find((f) => f.match(req));
+    if (failure) throw failure.error;
     for (const rule of this.rules) {
       if (!rule.match(req)) continue;
       const text =
@@ -97,9 +107,24 @@ export class FakeGloss {
     private threshold = 0.8,
   ) {}
 
-  async line(req: { words: string[] }) {
+  /** Every request, so a test can see what was sent. */
+  requests: { line: string; words?: string[] }[] = [];
+
+  async line(req: { line: string; words?: string[] }) {
+    this.requests.push(req);
+    // No `words`: the server segments. The double's "analyzer" is its lemma
+    // table — the surfaces it knows, in the order they occur in the line.
+    const words =
+      req.words ??
+      Object.keys(this.lemmas)
+        .filter((w) => req.line.toLowerCase().includes(w))
+        .sort(
+          (a, b) =>
+            req.line.toLowerCase().indexOf(a) -
+            req.line.toLowerCase().indexOf(b),
+        );
     return {
-      words: req.words.map((word) => {
+      words: words.map((word) => {
         const lemma = this.lemmas[word.toLowerCase()] ?? word.toLowerCase();
         const p = this.proficiency[lemma] ?? 0;
         return p >= this.threshold

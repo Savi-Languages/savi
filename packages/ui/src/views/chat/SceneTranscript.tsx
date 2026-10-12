@@ -161,7 +161,7 @@ function Beat({
             "text-[15px] leading-relaxed text-text"
           }
         >
-          {tokenize(line.say).map((token, i) =>
+          {tokenize(line.say, scene.lang, words).map((token, i) =>
             token.word ? (
               <Word
                 key={i}

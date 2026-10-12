@@ -384,6 +384,35 @@ export function parseCharacterReply(text: string): CharacterReply | null {
     JSON.parse(prose);
     return null;
   } catch {
+    // Nor JSON that broke off — a reply cut short by the token budget.
+    // `{"say": "Hola, ¿qué tal? Bienvenido a la ofi` used to fall through to
+    // here and be displayed, spoken and recorded as dialogue, braces and
+    // all. What it was saying is still worth having, up to the last sentence
+    // it finished.
+    if (/^\s*[{[]/.test(prose) || /"(?:say|gesture|do|did)"\s*:/.test(prose)) {
+      const say = completeSentences(partialString(prose, "say"));
+      return say === "" ? null : { say, did: "", didFirst: false };
+    }
     return { say: prose, did: "", didFirst: false };
   }
+}
+
+/** The value of `"key": "…` in JSON that may stop mid-string. */
+function partialString(text: string, key: string): string {
+  const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`, "u").exec(
+    text,
+  );
+  if (!m) return "";
+  const raw = m[1].replace(/\\$/u, "");
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+}
+
+/** Up to the end of the last sentence that actually ended. */
+function completeSentences(text: string): string {
+  const m = /^[\s\S]*[.!?。！？…]["'\u201d\u2019)\]」』]?/u.exec(text.trim());
+  return m ? m[0].trim() : "";
 }

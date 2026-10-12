@@ -132,3 +132,25 @@ describe("truncateAtSentence", () => {
     expect(r.text.endsWith("。")).toBe(true);
   });
 });
+
+describe("Japanese sentences", () => {
+  it("does not split inside quotation brackets", () => {
+    expect(
+      sentencesOf("「はい。わかりました。」と彼は言った。次へ。", "ja"),
+    ).toEqual(["「はい。わかりました。」と彼は言った。", "次へ。"]);
+  });
+
+  it("rejoins a shortened reply without spaces", () => {
+    const long =
+      "すみません。" +
+      "パスポートを見せてください。".repeat(4) +
+      "ありがとうございます。";
+    const { text, truncated } = truncateAtSentence(long, "ja", {
+      ...BEAT_BUDGET,
+      maxSentences: 2,
+    });
+    expect(truncated).toBe(true);
+    expect(text).toBe("すみません。パスポートを見せてください。");
+    expect(text).not.toContain(" ");
+  });
+});

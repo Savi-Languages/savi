@@ -753,7 +753,8 @@ export class ApiClient {
     lang: string;
     glossLang: string;
     line: string;
-    words: string[];
+    /** Absent: the server segments the line (languages without spaces). */
+    words?: string[];
   }): Promise<GlossResponse> {
     return this.postJson<GlossResponse>("/v2/gloss", body);
   }
