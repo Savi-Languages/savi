@@ -1,4 +1,51 @@
 import { test, expect } from "@playwright/test";
+import { readingWavFixture } from "./reading-audio-fixture";
+
+test.afterEach(async ({page}, info) => {
+  const state = await page.evaluate(() => ({
+    media: Array.from(document.querySelectorAll("audio")).map(a => ({
+      currentTime: a.currentTime, duration: a.duration, ended: a.ended,
+      paused: a.paused, seeking: a.seeking, readyState: a.readyState,
+      networkState: a.networkState, error: a.error && {code:a.error.code,message:a.error.message},
+    })),
+    events: (window as any).__qaMediaEvents ?? [],
+  })).catch(() => ({}));
+  await info.attach("media-state", {body:JSON.stringify(state),contentType:"application/json"});
+});
+
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    const events:unknown[]=[];
+    (window as any).__qaMediaEvents=events;
+    for(const name of ["loadedmetadata","seeking","seeked","ended","play","playing","pause","error"])
+      document.addEventListener(name,event=>{
+        const a=event.target;
+        if(a instanceof HTMLMediaElement) events.push({event:name,time:a.currentTime,ended:a.ended,seeking:a.seeking,ready:a.readyState,error:a.error?.code??null});
+      },true);
+    const original=URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL=url=>{events.push({event:"revoke",url});original(url);};
+  });
+});
+
+// Control experiment: the same bytes and EOF seek without Savi's player.
+// Keep assertions about Savi in the regression below; attach the control state
+// so a browser-resource failure is distinguishable from application ordering.
+test("records a bare media EOF seek control", async ({page},info) => {
+  const bytes = Buffer.from(await readingWavFixture().arrayBuffer()).toString("base64");
+  await page.goto("/qa/reading.html");
+  await page.evaluate(base64=>{
+    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+    const a=document.createElement("audio");a.controls=true;a.preload="auto";
+    a.src=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));document.body.append(a);
+  },bytes);
+  const audio=page.locator("audio");
+  await expect.poll(()=>audio.evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(2);
+  await audio.evaluate((a:HTMLAudioElement)=>{a.currentTime=a.duration;});
+  await page.waitForFunction(()=>{
+    const a=document.querySelector("audio")!;return a.error || !a.seeking;
+  });
+  await info.attach("bare-eof",{body:JSON.stringify(await audio.evaluate((a:HTMLAudioElement)=>({time:a.currentTime,ended:a.ended,seeking:a.seeking,error:a.error&&{code:a.error.code,message:a.error.message}}))),contentType:"application/json"});
+});
 
 test(
   "quick sleep timer can be set, " + "changed and cancelled without settings",
