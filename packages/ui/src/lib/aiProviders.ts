@@ -89,7 +89,9 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "groq",
-    models: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
+    // `llama-3.3-70b-versatile` is gone from Groq (bb1287c found it 404ing);
+    // offering it sent a user's key to a model that fails every call.
+    models: ["openai/gpt-oss-120b"],
     name: "Groq",
     defaultModel: "openai/gpt-oss-120b",
     modelHint: "openai/gpt-oss-120b",
@@ -98,7 +100,8 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "cerebras",
-    models: ["gpt-oss-120b", "llama-3.3-70b"],
+    // Likewise `llama-3.3-70b` on Cerebras.
+    models: ["gpt-oss-120b"],
     name: "Cerebras",
     defaultModel: "gpt-oss-120b",
     modelHint: "gpt-oss-120b",

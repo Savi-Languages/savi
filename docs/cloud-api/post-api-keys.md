@@ -28,6 +28,7 @@
 | `200 OK` | The created row, same shape as one element of [`GET /v2/api-keys`](./get-api-keys.md)'s `keys`. |
 | `400 Bad Request` | Unknown provider, empty/oversized key, oversized label. |
 | `401 Unauthorized` | Missing/invalid JWT. |
+| `409 Conflict` | `code: "key_limit_reached"`: already 3 keys for this provider, or 12 in all. Every stored key is a hop in the user's chain, tried (and retried) on every call, so the count is capped. |
 | `501 Not Implemented` | An LLM provider key on a deployment with no `SAVI_KEY_SEAL_SECRET`. Nothing is stored — see Behaviour. |
 
 ## Behaviour

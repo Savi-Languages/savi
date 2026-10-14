@@ -263,6 +263,15 @@ describe("ChatDisclosure", () => {
     expect(html).toMatch(/not saved/i);
   });
 
+  it("names the providers and does not promise what they do not", () => {
+    // It promised the audio was discarded the moment the text came back,
+    // which OpenAI's 30-day abuse-monitoring retention makes untrue.
+    expect(html).toContain("Groq");
+    expect(html).toContain("OpenAI");
+    expect(html).toMatch(/30 days/);
+    expect(html).not.toMatch(/discarded as soon as/i);
+  });
+
   it("reaffirms that ambient capture is unchanged", () => {
     expect(html).toMatch(/transcribed on this device/i);
     expect(html).toMatch(/never leaves it/i);

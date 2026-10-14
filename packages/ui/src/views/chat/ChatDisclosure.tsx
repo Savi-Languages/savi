@@ -6,7 +6,10 @@
 // saying out loud first, in the same plain register as the capture disclosure.
 //
 // The wording avoids the trap of reassurance-by-omission. It names the second
-// party, says what is kept, and says what is not.
+// party, says what is kept, and says what is not. It used to say the audio was
+// "discarded as soon as the words come back" — true of Savi, not of OpenAI,
+// which may keep API inputs for 30 days for abuse monitoring. Changing what
+// this says means bumping CHAT_CONSENT_VERSION, so it is shown again.
 
 import { useState } from "react";
 import { acceptChatConsent } from "../../lib/chat/chatConsent";
@@ -69,10 +72,16 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
           </h2>
           <p className="mt-1 text-muted">
             If you choose to speak your turn, that recording is sent to a
-            speech-to-text provider and comes back as text. The audio is not
-            saved — not by Savi, and not by us anywhere along the way — and it
-            is discarded as soon as the words come back. You can type instead,
-            always.
+            speech-to-text provider and comes back as text: Groq first, then
+            OpenAI if Groq cannot answer, or whichever of the two you have added
+            your own key for. Savi never writes the audio anywhere; it is not
+            saved by Savi.
+          </p>
+          <p className="mt-2 text-muted">
+            The provider handles it under its own terms, which can include
+            keeping it for a while. OpenAI, for example, may retain what is sent
+            to its API for up to 30 days to monitor for abuse, then deletes it.
+            If that is not acceptable to you, type instead; you always can.
           </p>
         </div>
 
@@ -104,7 +113,9 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
         >
           {busy ? "Saving…" : "Got it"}
         </button>
-        <span className="text-xs text-muted">You'll only see this once.</span>
+        <span className="text-xs text-muted">
+          You'll only see this once, unless what it says changes.
+        </span>
       </div>
     </div>
   );

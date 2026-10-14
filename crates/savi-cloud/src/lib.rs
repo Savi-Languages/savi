@@ -32,6 +32,7 @@ pub mod shows;
 pub mod sim;
 pub mod store;
 pub mod stt;
+pub mod stt_route;
 pub mod supersense;
 mod target_dictionary;
 pub mod targets;
@@ -302,7 +303,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/ai/translate", post(ai::translate))
         // Push-to-talk speech for scene practice (SV-10). Raw audio body; see
         // stt.rs for why this is a scoped exception to hard constraint #1.
-        .route("/v2/ai/transcribe", post(stt::transcribe))
+        .route(
+            "/v2/ai/transcribe",
+            post(stt_route::transcribe).layer(
+                axum::extract::DefaultBodyLimit::max(stt::MAX_AUDIO_BYTES),
+            ),
+        )
         // Saved scenes (SV-10): metadata in Postgres, transcript in object
         // storage. See chat.rs for why the two are split.
         .route(

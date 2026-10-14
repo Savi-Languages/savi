@@ -17,8 +17,44 @@ use savi_cloud::stt::{FakeStt, SttProvider, SttState};
 use savi_cloud::{build_router, AppState};
 
 fn app(stt: Option<Arc<SttState>>) -> axum::Router {
+    let store = Arc::new(InMemoryStore::default());
+    with_consent(&store, &["leon"]);
+    app_on(stt, store)
+}
+
+/// Record the scene-practice disclosure as accepted for these users. The
+/// in-memory store's futures complete on their first poll, so a sync helper
+/// can drive them without a runtime of its own.
+fn with_consent(store: &InMemoryStore, users: &[&str]) {
+    use savi_cloud::store::Store;
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    for user in users {
+        let fut = store.put_setting(
+            user,
+            "chatConsent",
+            serde_json::json!({
+                "acceptedAtMs": 1,
+                "version": savi_cloud::chat::CHAT_CONSENT_VERSION
+            }),
+            1,
+        );
+        let mut fut = std::pin::pin!(fut);
+        match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(r) => {
+                r.expect("seed consent");
+            }
+            Poll::Pending => panic!("the in-memory store never waits"),
+        }
+    }
+}
+
+fn app_on(
+    stt: Option<Arc<SttState>>,
+    store: Arc<InMemoryStore>,
+) -> axum::Router {
     let state = Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -138,6 +174,40 @@ async fn an_oversized_clip_is_413_before_it_reaches_a_provider() {
 }
 
 #[tokio::test]
+async fn a_clip_over_axums_default_limit_still_gets_through() {
+    // The route had no body limit of its own, so axum's 2 MB default answered
+    // first: the documented 10 MB was unreachable, and the 413 was plain text
+    // with no code.
+    let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
+    let three_mb = vec![1u8; 3 * 1024 * 1024];
+    let (status, body) = send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe", three_mb),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["text"], "hola");
+}
+
+#[tokio::test]
+async fn every_provider_failing_says_why() {
+    // "all speech providers failed" restated the symptom. The code is the
+    // cause, classified the way the chat chain classifies it.
+    let fake = Arc::new(
+        FakeStt::new()
+            .with("groq", Err(401))
+            .with("openai", Err(401)),
+    );
+    let (status, body) = send(
+        &app(configured(fake.clone())),
+        post("/v2/ai/transcribe", vec![1u8; 2000]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(body["code"], "ai_service_unavailable", "{body}");
+}
+
+#[tokio::test]
 async fn falls_through_to_the_next_provider() {
     let fake = Arc::new(
         FakeStt::new()
@@ -222,7 +292,18 @@ fn the_stt_module_cannot_persist_audio() {
         .join("\n");
 
     for forbidden in
-        ["use crate::store", "std::fs", "File::create", "tokio::fs"]
+        // `AppState` and `State<` too: the handler that holds the state lives
+        // in `stt_route.rs`, so this module cannot reach `.store` or
+        // `.objects` even by accident.
+        [
+            "use crate::store",
+            "std::fs",
+            "File::create",
+            "tokio::fs",
+            "AppState",
+            "State<",
+            ".objects",
+        ]
     {
         assert!(
             !code.contains(forbidden),
@@ -251,4 +332,16 @@ fn the_stt_module_never_logs_a_transcript() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn no_audio_leaves_before_the_disclosure_is_accepted() {
+    let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
+    let app =
+        app_on(configured(fake.clone()), Arc::new(InMemoryStore::default()));
+    let (status, body) =
+        send(&app, post("/v2/ai/transcribe", vec![1u8; 2000])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "consent_required");
+    assert!(fake.calls().is_empty(), "nothing was sent to a provider");
 }

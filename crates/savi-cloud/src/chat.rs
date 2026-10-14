@@ -114,6 +114,40 @@ fn part_key(
     ))
 }
 
+/// The disclosure version a learner must have accepted, as the client records
+/// it in the `chatConsent` setting. A test holds `chatConsent.ts` to this.
+pub const CHAT_CONSENT_VERSION: i64 = 2;
+
+/// Refuse what scene practice discloses — storing a transcript, sending
+/// speech to a provider — until the learner has accepted the disclosure.
+///
+/// It was enforced only in the UI, so any client that skipped the screen
+/// (or an older build that predates a re-worded one) got both. 403, with a
+/// code the client answers by showing the disclosure.
+pub async fn require_consent(
+    state: &AppState,
+    user: &str,
+) -> Result<(), ApiError> {
+    let settings = state.store.settings(user).await?;
+    let accepted = settings.get("chatConsent").is_some_and(|row| {
+        row.value.get("version").and_then(|v| v.as_i64())
+            == Some(CHAT_CONSENT_VERSION)
+            && row
+                .value
+                .get("acceptedAtMs")
+                .is_some_and(serde_json::Value::is_number)
+    });
+    if accepted {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "scene practice has not been accepted on this account",
+        )
+        .at("cloud.chat", "consent_required"))
+    }
+}
+
 fn store(
     state: &AppState,
 ) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
@@ -245,6 +279,7 @@ pub async fn post_session(
     Json(body): Json<SaveSessionBody>,
 ) -> ApiResult<Json<ChatSessionDto>> {
     let objects = store(&state)?;
+    require_consent(&state, &user).await?;
     if body.lang.trim().is_empty() {
         return Err(ApiError::bad_request("lang is required"));
     }
@@ -309,6 +344,7 @@ pub async fn post_turn(
     Json(body): Json<AppendTurnBody>,
 ) -> ApiResult<Json<ChatSessionDto>> {
     let objects = store(&state)?;
+    require_consent(&state, &user).await?;
     if body.seq < 0 || body.seq >= MAX_PARTS {
         return Err(ApiError::bad_request(format!(
             "seq must be within 0..{MAX_PARTS}"

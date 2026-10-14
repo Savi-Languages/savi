@@ -33,16 +33,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use crate::ai::LlmError;
-use crate::auth::AuthUser;
-use crate::error::{ApiError, ApiResult};
-use crate::{savi_notice, savi_warn, AppState};
+use crate::ai::{ChainFailure, LlmError};
+use crate::{savi_notice, savi_warn};
 
 const GROQ_STT_URL: &str =
     "https://api.groq.com/openai/v1/audio/transcriptions";
@@ -67,6 +61,8 @@ pub struct SttProvider {
     pub key: String,
     pub model: String,
     pub timeout: Duration,
+    /// Built from the user's own stored key rather than savi's env.
+    pub own: bool,
 }
 
 impl SttProvider {
@@ -78,6 +74,7 @@ impl SttProvider {
             key: "test-key".into(),
             model: model.into(),
             timeout: Duration::from_secs(1),
+            own: false,
         }
     }
 }
@@ -129,6 +126,7 @@ impl SttState {
                     key,
                     model,
                     timeout: TIMEOUT,
+                    own: false,
                 });
             }
         };
@@ -191,6 +189,7 @@ fn user_stt_providers(user: &crate::ai::UserAi) -> Vec<SttProvider> {
                 key: p.key.clone(),
                 model: DEFAULT_GROQ_STT_MODEL.into(),
                 timeout: TIMEOUT,
+                own: true,
             }),
             "openai" => Some(SttProvider {
                 name: "openai".into(),
@@ -198,6 +197,7 @@ fn user_stt_providers(user: &crate::ai::UserAi) -> Vec<SttProvider> {
                 key: p.key.clone(),
                 model: DEFAULT_OPENAI_STT_MODEL.into(),
                 timeout: TIMEOUT,
+                own: true,
             }),
             _ => None,
         })
@@ -224,103 +224,54 @@ pub struct TranscribeResponse {
     pub model: String,
 }
 
-// ── Handler ──────────────────────────────────────────────────────────────────
+// ── Transcription ────────────────────────────────────────────────────────────
 
-/// `POST /v2/ai/transcribe` — raw audio bytes in, text out.
+/// Transcribe one clip: the user's own providers first, then savi's.
 ///
-/// Raw body rather than multipart: the client has one Blob from
-/// `MediaRecorder` and posts it directly, which keeps a `multipart` dependency
-/// out of the crate and a FormData dance out of the client. The content type
-/// rides on the header, where it already was.
-pub async fn transcribe(
-    State(state): State<Arc<AppState>>,
-    AuthUser(user): AuthUser,
-    Query(q): Query<TranscribeQuery>,
-    headers: axum::http::HeaderMap,
-    body: Bytes,
-) -> ApiResult<Json<TranscribeResponse>> {
-    let stt = state.stt.clone().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "speech-to-text is not configured on this deployment",
-        )
-        .at("cloud.stt", "stt_not_configured")
-    })?;
-    if body.is_empty() {
-        return Err(ApiError::bad_request("audio body must not be empty"));
-    }
-    if body.len() > MAX_AUDIO_BYTES {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "audio clip too large",
-        )
-        .at("cloud.stt", "too_large"));
-    }
-
-    let content_type = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("audio/webm")
-        .to_string();
-
-    let user_ai = crate::ai::user_ai(&state, &user).await;
-    let mut chain = user_stt_providers(&user_ai);
+/// This module never sees `AppState`. The HTTP handler (`stt_route.rs`)
+/// resolves the user's keys and hands over exactly two things: the providers
+/// to try and the audio. With no store, object store or filesystem in reach,
+/// "the audio is never written anywhere" is a property of what this file CAN
+/// do, which a test holds, rather than of what it happens to do today.
+pub fn transcribe_clip(
+    stt: &SttState,
+    user: &crate::ai::UserAi,
+    audio: &[u8],
+    content_type: &str,
+    lang: Option<&str>,
+) -> Result<TranscribeResponse, ChainFailure> {
+    let mut chain = user_stt_providers(user);
     chain.extend(stt.providers.iter().cloned());
-    if chain.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "no speech provider is configured",
-        )
-        .at("cloud.stt", "stt_not_configured"));
-    }
-
-    // Byte count and provider only. The transcript is the user's own speech and
-    // never reaches a log line — see the module doc.
-    savi_notice!("stt: transcribing {} bytes ({content_type})", body.len());
-
-    let out = tokio::task::spawn_blocking(move || {
-        run_transcribe(
-            stt.transport.as_ref(),
-            &chain,
-            &body,
-            &content_type,
-            q.lang.as_deref(),
-        )
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("stt task: {e}")))?;
-
-    out.map(Json).ok_or_else(|| {
-        ApiError::new(StatusCode::BAD_GATEWAY, "all speech providers failed")
-            .at("cloud.stt", "stt_failed")
-    })
+    // Byte count and provider only. The transcript is the user's own speech
+    // and never reaches a log line — see the module doc.
+    savi_notice!("stt: transcribing {} bytes ({content_type})", audio.len());
+    run_transcribe(stt.transport.as_ref(), &chain, audio, content_type, lang)
 }
 
 /// First provider to return non-empty text wins; one retry on a transient
 /// error, exactly as the chat chain does.
+///
+/// A failure keeps every provider's reason, and its `cause_code` is the same
+/// classification the chat chain uses. This returned `Option` and the handler
+/// answered "all speech providers failed", which is the collapsed reason the
+/// errors rule forbids: an exhausted key and a provider outage need different
+/// things done about them.
 fn run_transcribe(
     transport: &dyn SttTransport,
     providers: &[SttProvider],
     audio: &[u8],
     content_type: &str,
     lang: Option<&str>,
-) -> Option<TranscribeResponse> {
+) -> Result<TranscribeResponse, ChainFailure> {
+    let mut failure = ChainFailure::default();
     for p in providers {
         for attempt in 0..2 {
             match transport.transcribe(p, audio, content_type, lang) {
                 Ok(t) => {
-                    let text = t.text.trim().to_string();
-                    if !text.is_empty() {
-                        return Some(TranscribeResponse {
-                            text,
-                            provider: p.name.clone(),
-                            model: p.model.clone(),
-                        });
-                    }
                     // Empty is a real answer — silence, or a clip of nothing —
                     // and another provider will say the same. Stop.
-                    return Some(TranscribeResponse {
-                        text: String::new(),
+                    return Ok(TranscribeResponse {
+                        text: t.text.trim().to_string(),
                         provider: p.name.clone(),
                         model: p.model.clone(),
                     });
@@ -330,12 +281,18 @@ fn run_transcribe(
                     if attempt == 0 && is_transient(&e) {
                         continue;
                     }
+                    failure.savi_attempts += usize::from(!p.own);
+                    failure.attempts.push((
+                        p.name.clone(),
+                        p.model.clone(),
+                        e.to_string(),
+                    ));
                     break;
                 }
             }
         }
     }
-    None
+    Err(failure)
 }
 
 fn is_transient(e: &LlmError) -> bool {
@@ -548,7 +505,7 @@ mod tests {
         let fake = FakeStt::new()
             .with("groq", Err(401))
             .with("openai", Ok("hola"));
-        run_transcribe(
+        let _ = run_transcribe(
             &fake,
             &[
                 SttProvider::new("groq", "w"),
@@ -585,15 +542,19 @@ mod tests {
     }
 
     #[test]
-    fn every_provider_failing_is_none() {
+    fn every_provider_failing_keeps_the_reason() {
         let fake = FakeStt::new().with("groq", Err(403));
-        assert!(run_transcribe(
+        let failure = run_transcribe(
             &fake,
             &[SttProvider::new("groq", "w")],
             b"x",
             "audio/webm",
-            None
+            None,
         )
-        .is_none());
+        .unwrap_err();
+        assert_eq!(failure.attempts.len(), 1);
+        assert_eq!(failure.attempts[0].0, "groq");
+        // savi's key, rejected: not the learner's to fix.
+        assert_eq!(failure.cause_code(), "ai_service_unavailable");
     }
 }

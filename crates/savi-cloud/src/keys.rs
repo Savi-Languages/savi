@@ -44,6 +44,16 @@ use crate::AppState;
 
 /// Providers a key may be stored for. A new integration is one entry here —
 /// the table is provider-agnostic.
+/// How many keys one user may store for one provider, and in all.
+///
+/// Every stored LLM key is a hop in that user's chain, tried — and retried
+/// on 429/5xx — on every call, `/v2/gloss` included, before savi's. With no
+/// cap, a few hundred dead keys turned one gloss into a few hundred provider
+/// round trips. Three per provider covers rotating a key and a spare; twelve
+/// covers every provider at once.
+pub const MAX_KEYS_PER_PROVIDER: usize = 3;
+pub const MAX_KEYS_TOTAL: usize = 12;
+
 pub const PROVIDERS: &[&str] = &[
     "opensubtitles",
     "openrouter",
@@ -271,6 +281,19 @@ pub async fn post_api_key(
         return Err(ApiError::bad_request(
             "model is only meaningful for an LLM provider",
         ));
+    }
+
+    let held = state.store.api_keys(&user, None).await?;
+    let same = held.iter().filter(|r| r.provider == body.provider).count();
+    if same >= MAX_KEYS_PER_PROVIDER || held.len() >= MAX_KEYS_TOTAL {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "key limit reached: at most {MAX_KEYS_PER_PROVIDER} per \
+                 provider and {MAX_KEYS_TOTAL} in all. Delete one first"
+            ),
+        )
+        .at("cloud.keys", "key_limit_reached"));
     }
 
     let id = uuid::Uuid::new_v4().to_string();

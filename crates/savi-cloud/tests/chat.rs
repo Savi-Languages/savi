@@ -21,7 +21,44 @@ fn app_with(objects: Option<Arc<dyn ObjectStore>>) -> axum::Router {
     app_on(objects, Arc::new(InMemoryStore::default()))
 }
 
+/// Record the scene-practice disclosure as accepted for these users. The
+/// in-memory store's futures complete on their first poll, so a sync helper
+/// can drive them without a runtime of its own.
+fn with_consent(store: &InMemoryStore, users: &[&str]) {
+    use savi_cloud::store::Store;
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    for user in users {
+        let fut = store.put_setting(
+            user,
+            "chatConsent",
+            serde_json::json!({
+                "acceptedAtMs": 1,
+                "version": savi_cloud::chat::CHAT_CONSENT_VERSION
+            }),
+            1,
+        );
+        let mut fut = std::pin::pin!(fut);
+        match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(r) => {
+                r.expect("seed consent");
+            }
+            Poll::Pending => panic!("the in-memory store never waits"),
+        }
+    }
+}
+
 fn app_on(
+    objects: Option<Arc<dyn ObjectStore>>,
+    store: Arc<InMemoryStore>,
+) -> axum::Router {
+    // Everyone these tests act as has accepted the disclosure; the one test
+    // about refusing without it builds its own store.
+    with_consent(&store, &["leon", "khalifa", "bob", "eve"]);
+    app_on_unconsented(objects, store)
+}
+
+fn app_on_unconsented(
     objects: Option<Arc<dyn ObjectStore>>,
     store: Arc<InMemoryStore>,
 ) -> axum::Router {
@@ -889,4 +926,38 @@ async fn appending_to_a_deleted_scene_does_not_bring_it_back() {
         .unwrap()
         .is_none());
     assert!(store.chat_session("leon", "s1").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn nothing_is_stored_until_the_disclosure_is_accepted() {
+    // Consent lived only in the UI: a client that skipped the screen, or a
+    // build older than its wording, could store transcripts anyway.
+    let objects = Arc::new(InMemoryObjectStore::new());
+    let app = app_on_unconsented(
+        Some(objects.clone()),
+        Arc::new(InMemoryStore::default()),
+    );
+    let (status, body) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("s1"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "consent_required");
+    assert!(objects.keys().is_empty());
+}
+
+#[test]
+fn the_client_records_the_consent_version_the_server_requires() {
+    let ts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/ui/src/lib/chat/chatConsent.ts");
+    let Ok(src) = std::fs::read_to_string(&ts) else {
+        eprintln!("skipping: {} not present", ts.display());
+        return;
+    };
+    let want = format!(
+        "export const CHAT_CONSENT_VERSION = {};",
+        savi_cloud::chat::CHAT_CONSENT_VERSION
+    );
+    assert!(src.contains(&want), "chatConsent.ts must declare `{want}`");
 }

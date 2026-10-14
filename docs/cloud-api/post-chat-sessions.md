@@ -47,6 +47,7 @@
 
 "Keep going" replans a scene, which rewrites the brief — so this route is called again for an existing scene. The row's `part_count` is **never lowered** by that write (`GREATEST` in SQL, mirrored in the in-memory store): resetting it would leave every turn already appended unreadable *and* undeletable, since `part_count` is the only record of how many objects exist.
 | `401 Unauthorized` | Missing/invalid JWT. |
+| `403 Forbidden` | `code: "consent_required"`: the scene-practice disclosure is not accepted on this account. Enforced here, not only in the UI. |
 | `413 Payload Too Large` | Transcript above 1 MB. A long scene is a few tens of KB. |
 | `501 Not Implemented` | No object store configured. Scenes are still playable — just not saved. |
 

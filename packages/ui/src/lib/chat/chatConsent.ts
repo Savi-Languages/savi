@@ -27,7 +27,7 @@ const SETTING_KEY = "chatConsent";
 /** Bumped only when the DISCLOSURE materially changes — a new data category,
  *  a new destination. Re-asking for a copy edit is noise; not re-asking for a
  *  substantive change makes the record a lie. */
-export const CHAT_CONSENT_VERSION = 1;
+export const CHAT_CONSENT_VERSION = 2;
 
 export interface ChatConsent {
   acceptedAtMs: number;

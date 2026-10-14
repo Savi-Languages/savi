@@ -45,6 +45,7 @@ chat/<user_id>/<session_id>/t1.json
 ## Semantics
 
 - **Idempotent on `seq`.** Re-posting a turn replaces its object rather than adding one, so a retried save cannot double the conversation. Same rule the event log follows, keyed on the turn index instead of a UUID.
+- **`403 consent_required`** until the scene-practice disclosure is accepted on the account, as for [`POST /v2/chat/sessions`](./post-chat-sessions.md).
 - **A turn never brings back a deleted scene.** The row is updated, never upserted, so a `DELETE` that lands while a turn is in flight stays deleted: the turn answers `404` and the object it just wrote is removed.
 - **The scene must already exist** → `404` otherwise. A turn with no head is a transcript with no beginning, and creating one implicitly would hide a client that never saved the scene.
 - **Another user's scene is `404`, not `403`** — the same non-disclosure the rest of these routes follow.

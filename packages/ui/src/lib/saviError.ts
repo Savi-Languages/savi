@@ -120,6 +120,14 @@ export const FAULT_SUMMARIES: Record<string, string> = {
     "Every stored AI key is out of credit. Top one up, or add " +
     "another provider's key in Settings",
   ai_key_rejected: "The stored AI key was rejected. Replace it in Settings",
+  ai_service_unavailable:
+    "Savi's AI service is unavailable right now. Try again later, or add " +
+    "your own key in Settings",
+  consent_required:
+    "Scene practice needs your go-ahead first. Reopen it to read and accept " +
+    "what it stores",
+  key_limit_reached:
+    "You have stored as many keys as allowed. Delete one in Settings first",
   opensubs_key_missing:
     "Add an OpenSubtitles API key in Settings to prepare target words",
   quota_exhausted:

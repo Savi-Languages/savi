@@ -529,6 +529,18 @@ fn openai_body(
     let mut body = serde_json::json!({ "model": p.model,
          "max_tokens": max_tokens,
          "messages": msgs });
+    if p.url == OPENAI_URL {
+        // OpenAI's own API rejects `max_tokens` on its reasoning models
+        // (`o4-mini`, offered in settings) and accepts the newer name on every
+        // model, so a user's OpenAI key failed every call and fell through
+        // to savi's without a word. The OpenAI-COMPATIBLE providers keep the
+        // old name: not all of them know the new one.
+        let budget = body["max_tokens"].take();
+        body.as_object_mut()
+            .expect("an object")
+            .remove("max_tokens");
+        body["max_completion_tokens"] = budget;
+    }
     if p.low_reasoning {
         // `max_tokens` bounds reasoning AND answer on a thinking model, so a
         // tight ceiling does not shorten the reply — it randomly deletes it.
@@ -1164,6 +1176,8 @@ fn with_retry<T>(f: impl Fn() -> Result<T, LlmError>) -> Result<T, LlmError> {
 pub struct ChainFailure {
     /// `(provider, model, reason)`, in the order they were tried.
     pub attempts: Vec<(String, String, String)>,
+    /// How many of those were on SAVI's keys rather than the user's own.
+    pub savi_attempts: usize,
 }
 
 impl ChainFailure {
@@ -1222,7 +1236,16 @@ impl ChainFailure {
                 Some(_) => return "ai_chain_failed",
             }
         }
-        agreed.unwrap_or("ai_chain_failed")
+        let code = agreed.unwrap_or("ai_chain_failed");
+        // Every failure was on savi's own keys: "top up your stored key" and
+        // "replace your stored key" send the learner to fix something that is
+        // not theirs, and that they may not even have.
+        let all_savi = self.savi_attempts == self.attempts.len();
+        if all_savi && matches!(code, "ai_credit_exhausted" | "ai_key_rejected")
+        {
+            return "ai_service_unavailable";
+        }
+        code
     }
 }
 
@@ -1298,6 +1321,7 @@ fn run_chat(
             match with_retry(|| transport.chat(p, messages, max_tokens)) {
                 Ok(c) => c,
                 Err(e) => {
+                    failure.savi_attempts += usize::from(!p.own);
                     failure.attempts.push((
                         p.name.clone(),
                         p.model.clone(),
@@ -1334,6 +1358,7 @@ fn run_chat(
                 // reasoning model at all and will answer inside the same
                 // budget. Falling through costs one more call in the bad case
                 // and rescues the turn in the good one.
+                failure.savi_attempts += usize::from(!p.own);
                 failure.attempts.push((
                     p.name.clone(),
                     p.model.clone(),
@@ -1347,6 +1372,7 @@ fn run_chat(
             // all. Worth recording as its own reason — it is a different fault
             // from a refusal, and silently trying the next one is what made
             // the original failure so hard to read.
+            failure.savi_attempts += usize::from(!p.own);
             failure.attempts.push((
                 p.name.clone(),
                 p.model.clone(),
@@ -1571,6 +1597,7 @@ pub async fn chat(
                 "learning-card",
             )
             .ok_or_else(|| ChainFailure {
+                savi_attempts: 0,
                 attempts: vec![(
                     "learning-card".into(),
                     "strong".into(),
@@ -2360,6 +2387,19 @@ mod tests {
     }
 
     #[test]
+    fn openai_itself_is_sent_the_budget_its_reasoning_models_accept() {
+        let mut p = ChatProvider::own("openai", false, "o4-mini");
+        p.url = OPENAI_URL.into();
+        let body = openai_body(&p, vec![], 300);
+        assert_eq!(body["max_completion_tokens"], 300);
+        assert!(body.get("max_tokens").is_none(), "{body}");
+
+        // An OpenAI-compatible provider keeps the field it knows.
+        let groq = ChatProvider::new("groq", false, "openai/gpt-oss-120b");
+        assert_eq!(openai_body(&groq, vec![], 300)["max_tokens"], 300);
+    }
+
+    #[test]
     fn a_request_cannot_choose_the_model_on_savis_key() {
         // The request is the client's word. On savi's key it is ignored, so
         // no logged-in user can pick what savi's account is billed for.
@@ -2382,7 +2422,27 @@ mod tests {
                 .iter()
                 .map(|(p, m, r)| (p.to_string(), m.to_string(), r.to_string()))
                 .collect(),
+            savi_attempts: 0,
         }
+    }
+
+    #[test]
+    fn a_failure_on_savis_own_key_does_not_blame_the_learners() {
+        // `ai_credit_exhausted` tells the learner to top up THEIR stored key.
+        // When every key that failed was savi's, there is nothing of theirs
+        // to top up.
+        let out_of_credit = (
+            "anthropic",
+            "claude-sonnet-5",
+            "http 400: your credit balance is too low",
+        );
+        let mut savis = failed(&[out_of_credit]);
+        savis.savi_attempts = 1;
+        assert_eq!(savis.cause_code(), "ai_service_unavailable");
+        // The learner's own key in the mix: theirs IS worth topping up.
+        let mut mixed = failed(&[out_of_credit, out_of_credit]);
+        mixed.savi_attempts = 1;
+        assert_eq!(mixed.cause_code(), "ai_credit_exhausted");
     }
 
     #[test]

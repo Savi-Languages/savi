@@ -404,3 +404,49 @@ async fn sealed_keys_stay_user_isolated() {
         send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
     assert_eq!(listed["keys"].as_array().map(Vec::len), Some(0));
 }
+
+#[tokio::test]
+async fn a_user_cannot_store_unbounded_keys() {
+    // Every stored key is a chain hop, retried on every call — `/v2/gloss`
+    // included. With no cap, a few hundred dead keys made one gloss a few
+    // hundred provider round trips.
+    let app = app();
+    for i in 0..savi_cloud::keys::MAX_KEYS_PER_PROVIDER {
+        let (status, body) = send(
+            &app,
+            req(
+                "POST",
+                "/v2/api-keys",
+                "leon",
+                Some(add_key("opensubtitles", &format!("k{i}"), "x")),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/api-keys",
+            "leon",
+            Some(add_key("opensubtitles", "one-too-many", "x")),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "key_limit_reached");
+
+    // Per user: someone else is unaffected.
+    let (status, _) = send(
+        &app,
+        req(
+            "POST",
+            "/v2/api-keys",
+            "khalifa",
+            Some(add_key("opensubtitles", "k0", "x")),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
