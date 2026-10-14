@@ -30,6 +30,7 @@ pub mod auth_jwt;
 pub mod capture;
 pub mod capture_audio;
 mod capture_diagnostics;
+mod subtitle_guard;
 pub mod card;
 mod library_sources;
 pub mod condense;
@@ -3184,8 +3185,13 @@ async fn post_capture_subtitles(
         other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
     };
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    manager.set_subtitles(&body.capture_id, body.content, format)?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let accepted = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
+        if let subtitle_guard::Decision::Keep(reason) = subtitle_guard::decide(None, &body.content) {
+            return Err(ApiError::bad_request(reason));
+        }
+        manager.set_subtitles(&body.capture_id, body.content, format).map_err(ApiError::from)
+    }).await.map_err(|e| ApiError::internal(format!("subtitle task: {e}")))??;
+    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted })))
 }
 
 #[derive(Deserialize)]
@@ -3203,7 +3209,7 @@ struct EpisodeTranscriptBody {
 /// per episode; we write it where [`episode_transcript`] reads from
 /// (`.episodes/<captureId>/subtitles.<fmt>`). Idempotent: re-sending the same
 /// track overwrites with identical bytes (so the gist cache key is unchanged). A
-/// later real capture writes the same path — first/last writer is harmless.
+/// later capture uses the same guarded writer; unrelated tracks cannot erase it.
 async fn post_episode_transcript(
     State(state): State<Arc<AppState>>,
     Json(body): Json<EpisodeTranscriptBody>,
@@ -3221,19 +3227,15 @@ async fn post_episode_transcript(
         Some("ass") => "ass",
         _ => "srt",
     };
-    let dir = state
-        .config
-        .library_dir
-        .join(".episodes")
-        .join(capture::safe(&body.episode_id));
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(format!("subtitles.{ext}")), body.content.as_bytes())
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
-    .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let library = state.config.library_dir.clone();
+    let capture_id = capture::safe(&body.episode_id);
+    let accepted = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
+        if let subtitle_guard::Decision::Keep(reason) = subtitle_guard::decide(None, &body.content) {
+            return Err(ApiError::bad_request(reason));
+        }
+        episode_store::write_episode_track(&library, &capture_id, &body.content, ext).map_err(ApiError::from)
+    }).await.map_err(|e| ApiError::internal(format!("transcript task: {e}")))??;
+    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted })))
 }
 
 #[derive(Deserialize)]
@@ -3431,12 +3433,12 @@ async fn finish_capture_session(
                     _ => "srt",
                 };
                 let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
-                let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+                let library = state.config.library_dir.clone();
+                let transcript_id = capture::safe(&episode_id);
                 let working_dir = session_dir.clone();
                 let finish_id = owned_id.clone();
-                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-                    std::fs::create_dir_all(&dir)?;
-                    std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                tokio::task::spawn_blocking(move || -> Result<(), capture::CaptureError> {
+                    episode_store::write_episode_track(&library, &transcript_id, &content, ext)?;
                     // File deletion is blocking too, so keep the complete
                     // transcript-only write/reclaim path off the async worker.
                     capture::reclaim_working_dir(&manager, &finish_id, &working_dir);
@@ -4276,9 +4278,7 @@ fn sanitize_filename(s: &str) -> String {
 /// when no capture exists for this episode.
 fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option<Vec<String>> {
     let dir = library_dir.join(".episodes").join(capture::safe(episode_id));
-    let content = ["srt", "vtt", "ass"]
-        .iter()
-        .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
+    let (content, _) = subtitle_guard::read_track(&dir).ok()??;
     let lines: Vec<String> = crate::condense::parse_subtitles(&content)
         .ok()?
         .into_iter()
