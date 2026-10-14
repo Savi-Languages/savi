@@ -1,7 +1,7 @@
 {
   "name": "@savi/ui",
   "private": true,
-  "version": "0.77.53",
+  "version": "0.77.54",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
