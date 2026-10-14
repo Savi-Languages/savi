@@ -730,13 +730,33 @@ impl CaptureManager {
         capture_id: &str,
         content: String,
         format: String,
-    ) -> Result<(), CaptureError> {
+    ) -> Result<bool, CaptureError> {
+        // start() assigns safe(episode_id) as the capture id, also used by
+        // EpisodeStore and take_for_finish. There is no per-take session key.
+        let track_dir = self.root.parent().unwrap_or(&self.root).join(".episodes").join(capture_id);
+        let lock = crate::episode_store::store_lock(capture_id);
+        let _serialized = lock.lock();
+        // Store lock precedes session lock. Finish drops it before reclaiming
+        // a capture; parsing never holds the global session mutex.
+        let saved = crate::subtitle_guard::read_track(&track_dir)?;
+        let previous = self.sessions.lock().unwrap().get(capture_id)
+            .ok_or(CaptureError::UnknownSession)?.subtitles.clone().or(saved.clone());
+        let decision = crate::subtitle_guard::decide(previous.as_ref().map(|s| s.0.as_str()), &content);
+        if let crate::subtitle_guard::Decision::Keep(reason) = decision {
+            crate::subtitle_guard::preserve_rejected(&track_dir, &content, &format);
+            crate::subtitle_guard::record_rejection(&track_dir, reason);
+        }
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        if let crate::subtitle_guard::Decision::Keep(_) = decision {
+            if session.subtitles.is_none() { session.subtitles = saved; }
+            write_manifest(session)?;
+            return Ok(false);
+        }
         session.subtitles = Some((content, format));
         write_manifest(session)?;
         self.stamp(capture_id);
-        Ok(())
+        Ok(true)
     }
 
     /// The manager's `.capture` root (fixed at first `global()` call —
@@ -1556,6 +1576,18 @@ mod tests {
             (b.delay_ms, b.trim_start_ms, b.trim_end_ms, b.atempo),
             (5000, 800, 4000, Some(1.0 / 1.25))
         );
+    }
+
+    #[test]
+    fn subtitle_trailer_cannot_replace_recorded_episode_track() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = manager_at(tmp.path());
+        let id = mgr.start("netflix:episode".into(), None, None, Some("Episode".into()), Some("ja".into()), None, None).unwrap();
+        let episode = "1\n00:00:10,000 --> 00:00:12,000\nEpisode dialogue one\n\n2\n00:15:00,000 --> 00:15:02,000\nEpisode dialogue two\n\n3\n00:40:00,000 --> 00:40:02,000\nEpisode dialogue three\n";
+        mgr.set_subtitles(&id, episode.into(), "srt".into()).unwrap();
+        mgr.set_subtitles(&id, "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nUnrelated medical trailer\n".into(), "vtt".into()).unwrap();
+        let session = mgr.take(&id).unwrap();
+        assert_eq!(session.subtitles.unwrap(), (episode.into(), "srt".into()));
     }
 
     #[test]
