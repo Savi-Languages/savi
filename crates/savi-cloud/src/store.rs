@@ -459,13 +459,13 @@ pub struct SubtitleUploadRow {
     pub created_at_ms: i64,
 }
 
-/// One row of `show_simulations` — a persisted show-selector result (SV-30).
-/// Derived, deletable, replaced on re-run; never an event stream.
 /// A stored simulation as it is read back: the row, its target lemmas,
 /// and the per-word gains. Named so the signatures that return it fit.
 pub type SavedSimulation =
     Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>;
 
+/// One row of `show_simulations` — a persisted show-selector result (SV-30).
+/// Derived, deletable, replaced on re-run; never an event stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowSimulationRow {
     pub id: String,

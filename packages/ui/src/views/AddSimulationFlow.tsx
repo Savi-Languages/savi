@@ -369,8 +369,9 @@ export default function AddSimulationFlow({
           }),
         );
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps --
-    // payload completion is the trigger
+    // Payload completion is the trigger. (The directive sits directly above
+    // the line it governs; the 80-column wrap had split it from its reason.)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, uploadsConfirmed]);
 
   return (

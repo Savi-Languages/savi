@@ -62,8 +62,8 @@ export default function ApiKeysSection() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per
-    // empty-list discovery
+    // Run once per empty-list discovery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys === null || keys.length > 0]);
 
   const add = () => {

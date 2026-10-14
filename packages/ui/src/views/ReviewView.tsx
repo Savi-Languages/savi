@@ -269,10 +269,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const librarySignature = episodes
     .map((e) => `${e.id} ${e.source} ${e.createdAtMs ?? ""}`)
     .join(" ");
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `episodes` is read
-  // through `librarySignature`, which is exactly the content-based key.
+  // `episodes` is read through `librarySignature`, which is exactly the
+  // content-based key.
   const sidecars = useMemo(
     () => new SidecarCache(episodes),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [librarySignature],
   );
   // One index probe per episode per session; see clipPlayback.ts.

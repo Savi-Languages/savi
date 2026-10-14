@@ -76,3 +76,24 @@ test("counts what it moved and leaves the rest in place", () => {
   assert.equal(lines[2], `    ${pad(40)}();`);
   for (const l of lines) assert.ok(l.length <= 80, l);
 });
+
+test("leaves a URL inside a block comment alone", () => {
+  // The bug: `//` in `https://` read as a trailing comment, the JSDoc split
+  // there, and the unclosed `/**` swallowed three declarations.
+  const line =
+    "  /** Cloud API base URL the web client points at (e.g. " +
+    "https://api.savi.app). */";
+  assert.equal(moveComment(line, 80), null);
+  const inner =
+    "   *  continuation of a long comment mentioning https://example.com/path";
+  assert.equal(moveComment(inner, 80), null);
+});
+
+test("still moves a real trailing comment after a closed block comment", () => {
+  const line =
+    "  let x = /* inline */ compute(alpha, beta); // the reason this is here";
+  assert.deepEqual(moveComment(line, 60), [
+    "  // the reason this is here",
+    "  let x = /* inline */ compute(alpha, beta);",
+  ]);
+});

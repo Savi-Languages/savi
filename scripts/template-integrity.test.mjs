@@ -86,3 +86,47 @@ test("THE REPO: no template literal contains concatenation syntax", () => {
   });
   assert.match(out, /template integrity ok/);
 });
+
+test("sees templates after a regex that contains a quote", () => {
+  // The scanner read the `"` inside `/["']/` as a string start and skipped
+  // every template after it in the file.
+  const src = "const q = /[\"'`]/g;\nconst t = `after the regex`;\n";
+  assert.deepEqual(
+    templateLiterals(src).map((t) => t.text),
+    ["after the regex"],
+  );
+});
+
+test("an apostrophe in JSX text is not a string", () => {
+  const src = "const a = <p>You'll see</p>;\nconst t = `still found`;\n";
+  assert.deepEqual(
+    templateLiterals(src).map((t) => t.text),
+    ["still found"],
+  );
+});
+
+test("division is still division", () => {
+  const src = "const r = a / b;\nconst t = `x / y`;\nconst s = (c) / 2;\n";
+  assert.deepEqual(
+    templateLiterals(src).map((t) => t.text),
+    ["x / y"],
+  );
+});
+
+test("catches a newline pushed into an inline JSON example", () => {
+  // wrap-args.mjs broke the example object's comma list inside a template —
+  // character.ts, correction.ts and debrief.ts — with no `+` to see.
+  const src =
+    "const p = `Reply as JSON: {\"say\": \"<line>\",\n   \"why\": \"<x>\"}`;";
+  assert.equal(
+    offences(src)[0]?.kind,
+    "newline pushed into an inline JSON example",
+  );
+});
+
+test("a deliberately pretty-printed example is not an offence", () => {
+  const src =
+    "const p = `{\n  \"title\": \"<t>\",\n  \"tags\": [\"a\", \"b\"],\n" +
+    "  \"goal\": \"<g>\"\n}`;";
+  assert.deepEqual(offences(src), []);
+});

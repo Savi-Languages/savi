@@ -199,6 +199,16 @@ export function trailingCommentAt(line, lang = "js") {
       if (charLit) i += charLit[0].length - 1;
       continue;
     }
+    // A block comment is not code, and a `//` inside one is not a comment
+    // marker: `/** … (e.g. https://api.savi.app). */` read the URL's `//` as a
+    // trailing comment, and move-trailing-comments split the JSDoc there,
+    // leaving an unclosed `/**` that swallowed the next three declarations.
+    if (c === "/" && line[i + 1] === "*") {
+      const end = line.indexOf("*/", i + 2);
+      if (end === -1) return -1; // the rest of the line is comment
+      i = end + 1;
+      continue;
+    }
     if (c === "/" && line[i + 1] === "/") {
       // Not a trailing comment if there is no code in front of it.
       return line.slice(0, i).trim() === "" ? -1 : i;

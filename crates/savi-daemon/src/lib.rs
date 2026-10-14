@@ -4347,15 +4347,6 @@ async fn delete_take(
     .await
 }
 
-/// Apply a dashboard edit to a take store and rebuild the deliverable — off
-/// the request thread, and both under the store's lock.
-///
-/// `store` is used only to address the store; the record `mutate` sees is
-/// RE-READ from disk once the lock is held. That matters because a finish of
-/// the same episode can land between the handler's `find_store` and this
-/// call — a finish runs detached and outlives its capture session by the
-/// length of a condense — and a reorder written from the earlier snapshot
-/// would drop the take it appended. See [`episode_store::store_lock`].
 /// The closure `mutate_and_rebuild` takes, named so its bound fits on a line.
 /// A blanket impl rather than an alias, because `trait_alias` is unstable.
 trait Mutation:
@@ -4371,6 +4362,15 @@ impl<T> Mutation for T where
 {
 }
 
+/// Apply a dashboard edit to a take store and rebuild the deliverable — off
+/// the request thread, and both under the store's lock.
+///
+/// `store` is used only to address the store; the record `mutate` sees is
+/// RE-READ from disk once the lock is held. That matters because a finish of
+/// the same episode can land between the handler's `find_store` and this
+/// call — a finish runs detached and outlives its capture session by the
+/// length of a condense — and a reorder written from the earlier snapshot
+/// would drop the take it appended. See [`episode_store::store_lock`].
 async fn mutate_and_rebuild(
     store: episode_store::EpisodeStore,
     library: PathBuf,

@@ -43,6 +43,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The replacement lines for one line, or null to leave it alone. */
 export function moveComment(line, limit = LIMIT) {
   if (line.replace(/\r$/, "").length <= limit) return null;
+  // A line that is itself inside a block comment (`* …`, `/** …`). One line
+  // cannot say whether `*` opens a JSDoc continuation or a multiplication, and
+  // moving text out of a comment is how `vite-env.d.ts` was corrupted, so the
+  // rewriter refuses rather than guesses.
+  if (/^\s*(\/\*|\*)/.test(line)) return null;
   const at = trailingCommentAt(line);
   if (at === -1) return null;
 

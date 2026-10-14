@@ -2454,9 +2454,11 @@ mod tests {
             failed(&[(
                 "anthropic",
                 "claude-sonnet-5",
-                r#"http 400: {"error":{"type":"invalid_request_error",
-                  "message":"Your credit balance is too low to access
-                  the Anthropic API"}}"#
+                concat!(
+                    r#"http 400: {"error":{"type":"#,
+                    r#""invalid_request_error","message":"Your credit "#,
+                    r#"balance is too low to access the Anthropic API"}}"#,
+                )
             )])
             .cause_code(),
             "ai_credit_exhausted"
@@ -2465,9 +2467,11 @@ mod tests {
             failed(&[(
                 "openai",
                 "gpt-4o-mini",
-                r#"http 429: {"error":{"code":"insufficient_quota",
-                  "message":"You exceeded your current quota,
-                  please check your plan and billing"}}"#
+                concat!(
+                    r#"http 429: {"error":{"code":"insufficient_quota","#,
+                    r#""message":"You exceeded your current quota, "#,
+                    r#"please check your plan and billing"}}"#,
+                )
             )])
             .cause_code(),
             "ai_credit_exhausted",
@@ -2478,9 +2482,11 @@ mod tests {
             failed(&[(
                 "anthropic",
                 "claude-sonnet-5",
-                r#"http 429: {"error":{"type":"rate_limit_error",
-                  "message":"Number of requests has
-                  exceeded your rate limit"}}"#
+                concat!(
+                    r#"http 429: {"error":{"type":"rate_limit_error","#,
+                    r#""message":"Number of requests has exceeded your "#,
+                    r#"rate limit"}}"#,
+                )
             )])
             .cause_code(),
             "ai_rate_limited"
@@ -2489,8 +2495,10 @@ mod tests {
             failed(&[(
                 "anthropic",
                 "claude-sonnet-5",
-                r#"http 401: {"error":{"type":"authentication_error",
-                  "message":"invalid x-api-key"}}"#
+                concat!(
+                    r#"http 401: {"error":{"type":"authentication_error","#,
+                    r#""message":"invalid x-api-key"}}"#,
+                )
             )])
             .cause_code(),
             "ai_key_rejected"
@@ -2508,9 +2516,10 @@ mod tests {
             failed(&[(
                 "anthropic",
                 "claude-sonnet-5",
-                r#"http 400: {"error":{"message":
-                  "prompt is too long: 250000 tokens >
-                  200000 maximum context length"}}"#
+                concat!(
+                    r#"http 400: {"error":{"message":"prompt is too long:"#,
+                    r#" 250000 tokens > 200000 maximum context length"}}"#,
+                )
             )])
             .cause_code(),
             "ai_context_too_long"
