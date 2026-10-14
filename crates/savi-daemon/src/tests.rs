@@ -569,8 +569,30 @@ async fn episode_transcript_is_stored_and_read_back() {
 }
 
 #[tokio::test]
+async fn episode_transcript_guard_protects_existing_store_and_selects_new_format() {
+    let env = test_env();
+    let original = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> 00:00:04,000\n元気ですか\n";
+    let mut store = episode_store::EpisodeStore::open_or_create(&env.state.config.library_dir, "guarded", "guarded", None, None, None, None, "srt").unwrap();
+    store.write_subtitles(original, "srt").unwrap();
+    let changed=original.replace(",000", ".000").replace(",500", ".500");
+    let (status, body)=tokio::time::timeout(std::time::Duration::from_secs(2), send(&env, post_json("/v2/episode/transcript",serde_json::json!({"episodeId":"guarded","content":changed,"format":"vtt"})))).await.unwrap();
+    assert_eq!(status, StatusCode::OK); assert_eq!(body["accepted"], true);
+    let (status, body)=send(&env, post_json("/v2/episode/transcript",serde_json::json!({"episodeId":"guarded","content":"1\n00:00:00,000 --> 00:00:01,000\nWrong trailer\n","format":"srt"}))).await;
+    assert_eq!(status, StatusCode::OK); assert_eq!(body["accepted"], false);
+    let reopened=episode_store::EpisodeStore::open(&env.state.config.library_dir,"guarded").unwrap().unwrap();
+    assert_eq!(reopened.subtitles_format(),"vtt");
+    assert_eq!(std::fs::read_to_string(reopened.subtitles_path()).unwrap(), changed);
+    assert_eq!(episode_transcript(&env.state.config.library_dir,"guarded").unwrap(),vec!["こんにちは","元気ですか"]);
+}
+
+#[tokio::test]
 async fn episode_transcript_rejects_empty_and_sanitizes_format() {
     let env = test_env();
+    // Malformed input is a client error; unrelated I/O corruption remains 500.
+    let (status, _) = send(&env, post_json("/v2/episode/transcript", serde_json::json!({"episodeId":"invalid-track","content":"not subtitles"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let error = ApiError::from(capture::CaptureError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, "corrupt episode record")));
+    assert_eq!(error.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
     // Blank content → 400.
     let (status, _) = send(
         &env,
