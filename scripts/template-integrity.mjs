@@ -215,9 +215,8 @@ export function offences(src) {
       out.push({
         line: line(t),
         kind: "concatenation inside a template",
-        sample: (t.text.match(
-          /.{0,50}"[ \t]*\+[ \t]*\r?\n[ \t]*".{0,50}/s,
-        ) ?? [])[0],
+        sample: (t.text.match(/.{0,50}"[ \t]*\+[ \t]*\r?\n[ \t]*".{0,50}/s) ??
+          [])[0],
       });
     }
     const broken = injectedNewline(t.text);

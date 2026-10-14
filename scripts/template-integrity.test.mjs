@@ -116,8 +116,7 @@ test("division is still division", () => {
 test("catches a newline pushed into an inline JSON example", () => {
   // wrap-args.mjs broke the example object's comma list inside a template —
   // character.ts, correction.ts and debrief.ts — with no `+` to see.
-  const src =
-    "const p = `Reply as JSON: {\"say\": \"<line>\",\n   \"why\": \"<x>\"}`;";
+  const src = 'const p = `Reply as JSON: {"say": "<line>",\n   "why": "<x>"}`;';
   assert.equal(
     offences(src)[0]?.kind,
     "newline pushed into an inline JSON example",
@@ -126,7 +125,7 @@ test("catches a newline pushed into an inline JSON example", () => {
 
 test("a deliberately pretty-printed example is not an offence", () => {
   const src =
-    "const p = `{\n  \"title\": \"<t>\",\n  \"tags\": [\"a\", \"b\"],\n" +
-    "  \"goal\": \"<g>\"\n}`;";
+    'const p = `{\n  "title": "<t>",\n  "tags": ["a", "b"],\n' +
+    '  "goal": "<g>"\n}`;';
   assert.deepEqual(offences(src), []);
 });
