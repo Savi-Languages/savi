@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.5 — Screen-off re-listen time reaches the cloud again
+
+- Engaged time is stamped in whole milliseconds. 0.76.4's screen-off credit could split a block between milliseconds; the cloud rejected that row (422), and because the offline queue drains in order, every event queued after it stayed on the device. Already-queued rows are rounded on the way out, so the stuck queue drains on the next visit (asbplayer twin: the same clock fix).
+
 ## 0.76.4 — Survive a discarded tab; resume every episode
 
 - Every screen has its own URL (`/relisten/show/<token>/episode/<token>`, `/stats/words`, …). When Chrome on Android discards a backgrounded tab and reloads it, the app reopens on the same screen instead of the home screen, and the phone's back gesture walks back through drill-downs (tab switches replace, so Back never steps through visited tabs). Shows and episodes appear in the address only as opaque tokens, never titles — nothing about what you watch lands in browser history, Chrome Sync or a shared device's back stack. A default tab has no URL of its own. A show or episode URL whose library can't be listed right now keeps its place and offers Retry, rather than bouncing elsewhere.
