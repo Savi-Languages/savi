@@ -34,16 +34,21 @@ export function redactUrl(value: string): string {
 
 /** Link targets autocapture records for a clicked element — `attr__href`
  *  and `href` — e.g. a TMDB link naming the exact episode watched.
- *  `mask_all_element_attributes` does not cover them.
- *
- *  The SDK escapes `"` inside a value but not a backslash, so a value ending
- *  in one closes on backslash-quote and escape parsing can't find its end.
- *  The value ends instead at the first quote that is followed by what can
- *  follow an attribute in the chain: the next `name="`, the `;` between
- *  elements, or the end. */
-const HREF_IN_CHAIN = /(?:attr__)?href="[\s\S]*?"(?=;|$|[A-Za-z_$][\w$.:-]*=")/g;
+ *  `mask_all_element_attributes` does not cover them. */
+const HREF_ATTR = /(?:attr__)?href="/;
+/** Exact only when the chain holds no backslash: then every `"` is a real
+ *  delimiter, because the SDK escapes a quote inside a value as `\"`. */
+const HREF_IN_CHAIN = /(?:attr__)?href="[^"]*"/g;
 
+/** Strip link targets from `$elements_chain`. The SDK escapes `"` inside a
+ *  value but not the backslash itself, so once a backslash is present a
+ *  backslash-quote is either an escaped quote or a trailing backslash plus
+ *  the closing quote — undecidable, and every parse that guesses can leave
+ *  link text behind. A chain with a link AND a backslash is dropped whole:
+ *  losing one click's element path costs analytics nothing that matters. */
 function stripHrefs(chain: string): string {
+  if (!HREF_ATTR.test(chain)) return chain;
+  if (chain.includes("\\")) return "";
   return chain.replace(HREF_IN_CHAIN, "");
 }
 

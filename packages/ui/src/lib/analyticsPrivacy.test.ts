@@ -80,17 +80,27 @@ describe("autocaptured links and sentinels", () => {
     expect(out.$elements).toEqual([{ tag_name: "a", nth_child: 1 }]);
   });
 
-  it("strips an href whose value ends in a backslash (the SDK escapes quotes, not backslashes)", () => {
-    const chain = 'a:attr__href="file:///C:/Shows/Ep 1\\"href="file:///C:/Shows/Ep 1\\"nth-child="1";div:nth-child="2"';
-    const out = redactProperties({ $elements_chain: chain })!;
-    expect(out.$elements_chain).not.toMatch(/Shows|Ep 1/);
-    expect(out.$elements_chain).toBe('a:nth-child="1";div:nth-child="2"');
+  it("drops the whole chain when an href and a backslash meet — quoting is ambiguous then", () => {
+    // The SDK escapes `"` inside a value but not a backslash, so `\\"` is
+    // either an escaped quote or a trailing backslash plus the closing quote.
+    // No parser can tell which; any guess can leave link text behind.
+    const cases = [
+      'a:attr__href="file:///C:/Shows/Ep 1\\"href="file:///C:/Shows/Ep 1\\"nth-child="1";div:nth-child="2"',
+      'a:href="https://x.example/?q=\\"Ep 1\\""nth-child="1"',
+      // An escaped quote followed by what LOOKS like the next attribute, or
+      // the ';' between elements:
+      'a:href="https://x.example/?t=\\"x="Ep 1 Secret\\""nth-child="1"',
+      'a:href="https://x.example/?t=\\";Ep 1 Secret\\""nth-child="1"',
+    ];
+    for (const chain of cases) {
+      const out = redactProperties({ $elements_chain: chain })!;
+      expect(out.$elements_chain, chain).toBe("");
+    }
   });
 
-  it("still strips an href with an escaped quote inside, up to its real closing quote", () => {
-    const chain = 'a:href="https://x.example/?q=\\"Ep 1\\""nth-child="1"';
-    const out = redactProperties({ $elements_chain: chain })!;
-    expect(out.$elements_chain).toBe('a:nth-child="1"');
+  it("keeps a chain with backslashes but no link untouched", () => {
+    const chain = 'div.card:attr__class="a\\b"nth-child="2"';
+    expect(redactProperties({ $elements_chain: chain })!.$elements_chain).toBe(chain);
   });
 
   it("keeps posthog's $direct referrer, and names the desktop webview's scheme", () => {
