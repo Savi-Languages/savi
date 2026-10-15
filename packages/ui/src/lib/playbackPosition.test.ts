@@ -452,6 +452,23 @@ describe("noticeMissingRoute", () => {
     expect(await positions.readRemote("ep")).toBeUndefined();
   });
 
+  it("stops calling the route for the rest of the session after a 404", async () => {
+    // A cloud without the route would otherwise get a 404 on every episode
+    // open and every 30 s while playing — log noise, nothing for anyone.
+    const calls = { get: 0, put: 0 };
+    const remote = noticeMissingRoute(
+      {
+        get: async () => (calls.get++, Promise.reject(err(404))),
+        put: async () => (calls.put++, Promise.reject(err(404))),
+      },
+      () => {},
+    );
+    await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+    await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+    await expect(remote.put("h", { positionMs: 1, durationMs: null, updatedAtMs: 1 }, { keepalive: true })).rejects.toMatchObject({ status: 404 });
+    expect(calls).toEqual({ get: 1, put: 0 });
+  });
+
   it("stays quiet for other failures (offline, signed out, 5xx) and for success", async () => {
     const onMissing = vi.fn();
     for (const status of [0, 401, 500]) {

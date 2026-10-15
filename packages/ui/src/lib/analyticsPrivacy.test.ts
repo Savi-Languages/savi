@@ -80,6 +80,19 @@ describe("autocaptured links and sentinels", () => {
     expect(out.$elements).toEqual([{ tag_name: "a", nth_child: 1 }]);
   });
 
+  it("strips an href whose value ends in a backslash (the SDK escapes quotes, not backslashes)", () => {
+    const chain = 'a:attr__href="file:///C:/Shows/Ep 1\\"href="file:///C:/Shows/Ep 1\\"nth-child="1";div:nth-child="2"';
+    const out = redactProperties({ $elements_chain: chain })!;
+    expect(out.$elements_chain).not.toMatch(/Shows|Ep 1/);
+    expect(out.$elements_chain).toBe('a:nth-child="1";div:nth-child="2"');
+  });
+
+  it("still strips an href with an escaped quote inside, up to its real closing quote", () => {
+    const chain = 'a:href="https://x.example/?q=\\"Ep 1\\""nth-child="1"';
+    const out = redactProperties({ $elements_chain: chain })!;
+    expect(out.$elements_chain).toBe('a:nth-child="1"');
+  });
+
   it("keeps posthog's $direct referrer, and names the desktop webview's scheme", () => {
     expect(redactUrl("$direct")).toBe("$direct");
     expect(redactUrl(`tauri://localhost/relisten/show/${T1}`)).toBe("tauri://localhost/relisten/show/:show");
@@ -151,6 +164,15 @@ describe("the PostHog init config both hosts spread", () => {
     expect(POSTHOG_PRIVACY_CONFIG.capture_performance).toBe(false);
     expect(POSTHOG_PRIVACY_CONFIG.enable_recording_console_log).toBe(false);
     expect(POSTHOG_PRIVACY_CONFIG.logs.captureConsoleLogs).toBe(false);
+  });
+
+  it("keeps console capture off by blocking remote config — `captureConsoleLogs: false` alone is no pin", () => {
+    // In posthog-js 1.409.5 `logs.captureConsoleLogs` can only turn console
+    // capture ON; `false` defers to the project's remote setting. What keeps
+    // it off is `advanced_disable_flags`, which also stops remote config from
+    // loading. Dropping that flag would silently hand console capture (whose
+    // lines name episodes) to the dashboard.
+    expect(POSTHOG_PRIVACY_CONFIG.advanced_disable_flags).toBe(true);
   });
 
   it("is actually wired into both hosts' posthog.init", () => {

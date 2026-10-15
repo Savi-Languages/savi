@@ -96,12 +96,16 @@ export interface RemotePositions {
  * — a stale deploy, or a PR's web preview, which talks to the live cloud —
  * turns cross-device resume off with no visible symptom except "the other
  * device didn't pick up where I left off". Errors still propagate unchanged.
+ *
+ * After that first 404 the route is not called again for the rest of the
+ * session: every call fails at once with the same error. Otherwise each
+ * episode open and every 30 s of playback would add a 404 to the cloud logs.
  */
 export function noticeMissingRoute(remote: RemotePositions, onMissing: () => void): RemotePositions {
-  let noticed = false;
+  let missing: unknown = null;
   const check = (e: unknown): never => {
-    if (!noticed && (e as { status?: unknown } | null)?.status === 404) {
-      noticed = true;
+    if (missing === null && (e as { status?: unknown } | null)?.status === 404) {
+      missing = e;
       try {
         onMissing();
       } catch {
@@ -111,8 +115,8 @@ export function noticeMissingRoute(remote: RemotePositions, onMissing: () => voi
     throw e;
   };
   return {
-    get: (keyHash) => remote.get(keyHash).catch(check),
-    put: (keyHash, row, opts) => remote.put(keyHash, row, opts).catch(check),
+    get: (keyHash) => (missing !== null ? Promise.reject(missing) : remote.get(keyHash).catch(check)),
+    put: (keyHash, row, opts) => (missing !== null ? Promise.reject(missing) : remote.put(keyHash, row, opts).catch(check)),
   };
 }
 

@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.76.5 — Screen-off re-listen time reaches the cloud again
+## 0.76.5 — Screen-off re-listen time reaches the cloud again; resume edge cases
+
+- A position saved while the cloud's answer is still pending stays on the device as *provisional*: leaving before the answer and reopening re-runs the follow decision instead of letting a quick Play's fresh clock beat the other device's newer spot. Coming back to a paused player gets the same protection while its re-check is in flight, and a condensed-mode intro skip no longer counts as listening when deciding whether to follow a late answer.
+- After the first 404 from `/v2/playback-positions` (a cloud older than the app), the client stops calling it for the rest of the session instead of logging a 404 on every open and every 30 s.
+- A stale Drive-sync settings load can no longer overwrite a newer one, or repopulate the store after sign-out. Autocaptured link targets are stripped even when the value ends in a backslash.
 
 - Engaged time is stamped in whole milliseconds. 0.76.4's screen-off credit could split a block between milliseconds; the cloud rejected that row (422), and because the offline queue drains in order, every event queued after it stayed on the device. Already-queued rows are rounded on the way out, so the stuck queue drains on the next visit (asbplayer twin: the same clock fix).
 

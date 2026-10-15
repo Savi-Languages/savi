@@ -16,6 +16,10 @@ const SETTING_KEY = "audioSync";
 let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
 let loaded = false;
 let loadFailed = false;
+// Bumped by every load and by sign-out: only the newest load may write. A
+// Retry can start while the boot load is still pending, and that stale load
+// failing late would otherwise flip a good answer to "failed".
+let loadSeq = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -60,12 +64,15 @@ function normalize(value: unknown): AudioSyncSettings {
 /** Load the setting from the cloud (call on sign-in). Failures leave the
  *  default in place — same code path as offline / opted-out. */
 export async function loadAudioSync(api: ApiClient): Promise<void> {
+  const seq = ++loadSeq;
   try {
     const res = await api.getSettings();
+    if (seq !== loadSeq) return; // superseded (a newer load, or sign-out)
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
     loadFailed = false;
   } catch {
+    if (seq !== loadSeq) return;
     // Unreachable cloud → keep the default (disabled); retried on next load.
     //
     // But REMEMBER that it failed. The default is indistinguishable from a
@@ -75,10 +82,9 @@ export async function loadAudioSync(api: ApiClient): Promise<void> {
     // last-write-wins row over the good one. Callers must be able to say
     // "we don't know" instead of "there is none".
     loadFailed = true;
-  } finally {
-    loaded = true;
-    emit();
   }
+  loaded = true;
+  emit();
 }
 
 /** Merge a partial change, write through to the cloud (LWW), and notify. The
@@ -99,6 +105,7 @@ export async function updateAudioSync(
 /** Reset to the disabled default in memory (on sign-out — does not touch the
  *  cloud row, so signing back in restores the saved config). */
 export function resetAudioSync(): void {
+  loadSeq += 1; // a load still in flight belongs to the old session
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
   loadFailed = false;

@@ -168,3 +168,37 @@ describe("updateAudioSync", () => {
     });
   });
 });
+
+describe("loadAudioSync sequencing", () => {
+  afterEach(() => resetAudioSync());
+
+  it("a stale load that fails late can't flip a newer successful load to 'failed'", async () => {
+    let failFirst!: () => void;
+    const slow = {
+      getSettings: () => new Promise((_, reject) => (failFirst = () => reject(new Error("offline")))),
+    } as unknown as ApiClient;
+    const fast = {
+      getSettings: async () => ({ settings: { audioSync: { value: { enabled: true }, updatedAtMs: 1 } } }),
+    } as unknown as ApiClient;
+    const first = loadAudioSync(slow); // e.g. the boot load
+    await loadAudioSync(fast); // Retry, answered first
+    failFirst();
+    await first;
+    expect(isAudioSyncLoadFailed()).toBe(false);
+    expect(getAudioSync().enabled).toBe(true);
+  });
+
+  it("a load still in flight at sign-out doesn't repopulate the reset store", async () => {
+    let answer!: () => void;
+    const pending = {
+      getSettings: () =>
+        new Promise((resolve) => (answer = () => resolve({ settings: { audioSync: { value: { enabled: true }, updatedAtMs: 1 } } }))),
+    } as unknown as ApiClient;
+    const load = loadAudioSync(pending);
+    resetAudioSync();
+    answer();
+    await load;
+    expect(getAudioSync().enabled).toBe(false);
+    expect(isAudioSyncLoaded()).toBe(false);
+  });
+});

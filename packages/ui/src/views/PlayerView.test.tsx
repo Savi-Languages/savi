@@ -182,12 +182,13 @@ function fakeMedia(el: HTMLAudioElement) {
       m.error = { code, message: "Format error" } as MediaError;
       el.dispatchEvent(new Event("error"));
     },
-    /** Playback reaches the end: a real element pauses, then ends. */
+    /** Playback reaches the end. Per the spec, `ended` is already true when
+     *  the element fires `pause`, and `ended` follows. */
     end() {
       m.currentTime = DUR_S;
       m.paused = true;
-      el.dispatchEvent(new Event("pause"));
       m.ended = true;
+      el.dispatchEvent(new Event("pause"));
       el.dispatchEvent(new Event("ended"));
     },
   };
@@ -480,8 +481,11 @@ describe("PlayerView resume points", () => {
     media.metadata();
     play();
     media.at(300);
+    media.at(301); // inside the 5 s save throttle: only the flush can send it
     media.fail(2); // network error; auto-recovery runs and fails to help
     await flush();
+    // Flushed at once, before any hide.
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(301_000);
     const errorAt = Date.now();
     // The phone saves 10 minutes later.
     vi.setSystemTime(errorAt + 600_000);
@@ -489,6 +493,23 @@ describe("PlayerView resume points", () => {
     setVisibility("hidden");
     await flush();
     expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(700_000);
+  });
+
+  it("finishing writes the start-fresh marker everywhere, and a hide afterwards re-saves nothing", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(1_190);
+    media.end();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(0);
+    expect(local()?.positionMs).toBe(0);
+    const puts = h.state.puts.length;
+    vi.setSystemTime(Date.now() + 60_000);
+    setVisibility("hidden");
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(h.state.puts.length).toBe(puts);
   });
 
   it("a reload's snap back to 0 is not movement: tapping Play on an errored player can't overwrite the other device", async () => {

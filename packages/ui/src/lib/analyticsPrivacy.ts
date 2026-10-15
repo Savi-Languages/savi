@@ -34,8 +34,14 @@ export function redactUrl(value: string): string {
 
 /** Link targets autocapture records for a clicked element — `attr__href`
  *  and `href` — e.g. a TMDB link naming the exact episode watched.
- *  `mask_all_element_attributes` does not cover them. */
-const HREF_IN_CHAIN = /(?:attr__)?href="(?:[^"\\]|\\.)*"/g;
+ *  `mask_all_element_attributes` does not cover them.
+ *
+ *  The SDK escapes `"` inside a value but not a backslash, so a value ending
+ *  in one closes on backslash-quote and escape parsing can't find its end.
+ *  The value ends instead at the first quote that is followed by what can
+ *  follow an attribute in the chain: the next `name="`, the `;` between
+ *  elements, or the end. */
+const HREF_IN_CHAIN = /(?:attr__)?href="[\s\S]*?"(?=;|$|[A-Za-z_$][\w$.:-]*=")/g;
 
 function stripHrefs(chain: string): string {
   return chain.replace(HREF_IN_CHAIN, "");
@@ -138,6 +144,11 @@ export const POSTHOG_PRIVACY_CONFIG = {
   capture_heatmaps: false,
   capture_performance: false,
   // - console capture ships console TEXT, and our console lines name episodes.
+  //   `captureConsoleLogs: false` is NOT a pin on its own: in posthog-js
+  //   1.409.5 that option can only turn capture ON, and `false` defers to the
+  //   project's remote setting. Console capture stays off because
+  //   `advanced_disable_flags` (above) also stops remote config from loading.
+  //   Keep both; the test pins the pair.
   enable_recording_console_log: false,
   logs: { captureConsoleLogs: false },
   session_recording: {
