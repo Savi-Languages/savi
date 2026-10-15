@@ -15,9 +15,12 @@ import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import {
-  newerPosition,
+  decidedUpdatedAtMs,
+  followsCloud,
+  openingPosition,
   REMOTE_HOLD_MAX_MS,
   resumePositionMs,
+  type Provisional,
   type SaveOptions,
   type StoredPosition,
 } from "../lib/playbackPosition";
@@ -37,11 +40,6 @@ const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
 const WORD_COLOR_KEY = "savi.wordColor";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
-/** A cloud answer that arrives after Play still moves the playhead while the
- *  listener is within this much of where the restore put them (and hasn't
- *  seeked): a slow first read on a second device must not lose the other
- *  device's spot to a quick tap on Play. */
-const LATE_ANSWER_WINDOW_MS = 10_000;
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
@@ -183,7 +181,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // exactly what they wanted. Set synchronously in `seekToMs`, so there is
   // no race with the async `play` event.
   const userSeekedRef = useRef(false);
+  // Where the restore put the playhead, shifted by automatic (condensed)
+  // skips so only real listening counts toward the late-answer window.
   const restoreAnchorRef = useRef(0);
+  // User seeks so far, so a decision can tell whether one happened while its
+  // read was pending.
+  const seekCountRef = useRef(0);
+  // A refresh read (back on a paused player) in flight: where playback was
+  // when it started and the decided time an answer must beat. Saves stay
+  // provisional until it decides, exactly as for the first read.
+  const refreshRef = useRef<{ anchorMs: number; baseUpdatedAtMs: number; seeks: number } | null>(null);
   // Has the position changed since the last flush? Set while playing and on
   // seeks, CLEARED by every flush — otherwise each hide/pagehide/freeze would
   // re-save a paused position with a fresh clock and beat a newer one from
@@ -351,25 +358,45 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
     restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
 
-  // Until the first cloud answer is DECIDED (followed or not) and unless the
-  // listener seeked, this device's position stays on this device. Sent
-  // earlier — a quick Play on a second device during a slow first read — it
-  // would reach the cloud stamped "now" before the follow decision, beat the
-  // other device's position, and survive the follow. Returns whether the
-  // write went to the cloud too, i.e. whether the caller may clear `dirtyRef`.
+  // While a cloud answer is undecided — the first read, or a refresh read —
+  // and the listener hasn't seeked since it started, what a decision would
+  // be measured against. Null once decided.
+  const undecided = (): Provisional | null => {
+    if (!cloudAppliedRef.current && !userSeekedRef.current) {
+      return { anchorMs: restoreAnchorRef.current, baseUpdatedAtMs: decidedUpdatedAtMs(localAtOpenRef.current) };
+    }
+    const r = refreshRef.current;
+    if (r && seekCountRef.current === r.seeks) return { anchorMs: r.anchorMs, baseUpdatedAtMs: r.baseUpdatedAtMs };
+    return null;
+  };
+
+  // Until the pending answer is DECIDED (followed or not), this device's
+  // position stays on this device, marked provisional. Sent earlier — a quick
+  // Play during a slow read — it would reach the cloud stamped "now" before
+  // the follow decision, beat the other device's position, and survive the
+  // follow; kept as a plain local row it would win the same race on the next
+  // open. Returns whether the write went to the cloud too, i.e. whether the
+  // caller may clear `dirtyRef`.
   const savePosition = (posMs: number, durMs: number, opts: SaveOptions): boolean => {
-    const undecided = !cloudAppliedRef.current && !userSeekedRef.current;
-    positions.save(posKey, posMs, durMs, { ...opts, localOnly: undecided });
-    return !undecided;
+    const provisional = undecided();
+    positions.save(posKey, posMs, durMs, { ...opts, ...(provisional ? { provisional } : {}) });
+    return provisional === null;
   };
 
   // The decision just landed without following: send what this device held
-  // back meanwhile.
+  // back meanwhile — or, if nothing moved, make the provisional row this
+  // device opened on (left before its answer) an ordinary one.
   const flushHeldBack = (): void => {
     const good = lastGoodRef.current;
-    if (!dirtyRef.current || !good) return;
-    positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
-    dirtyRef.current = false;
+    if (dirtyRef.current && good) {
+      positions.save(posKey, good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs });
+      dirtyRef.current = false;
+      return;
+    }
+    const cur = positions.loadLocal(posKey, episode.id);
+    if (cur?.provisional) {
+      positions.save(posKey, cur.positionMs, cur.durationMs, { flush: true, observedAtMs: cur.updatedAtMs });
+    }
   };
 
   // One clock sample: drive the tracker + active line every call, but throttle
@@ -395,6 +422,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (condensedRef.current && !audio.paused && !audio.ended) {
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
+        // Skipped, not listened: move the late-answer anchors with the jump.
+        restoreAnchorRef.current += target - tMs;
+        if (refreshRef.current) refreshRef.current.anchorMs += target - tMs;
         trackerRef.current?.tick(tMs, clock);
         // Never measured as listening by either clock.
         reanchoredSeek(audio, target);
@@ -550,12 +580,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // ── Cross-device resume ────────────────────────────────────────────────
   // Move the playhead to a cloud position. Only while the listener isn't
   // using this player: not after they played or seeked here, not mid-reload.
+  // Returns whether it moved; when it didn't, the caller sends what was held.
   const seekToStored = useCallback(
-    (saved: StoredPosition | null) => {
+    (saved: StoredPosition | null): boolean => {
       const audio = audioRef.current;
-      if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return;
+      if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return false;
       const target = resumePositionMs(saved?.positionMs ?? null, audio.duration * 1000);
-      if (Math.abs(target - audio.currentTime * 1000) < 1000) return;
+      if (Math.abs(target - audio.currentTime * 1000) < 1000) return false;
       // Following the other device is not listening here — re-anchor.
       reanchoredSeek(audio, target);
       restoreAnchorRef.current = target;
@@ -573,6 +604,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       setCurrentMs(target);
       setActiveIndex(findActiveLineIndex(linesRef.current, target));
       updatePositionState();
+      return true;
     },
     [posKey, updatePositionState],
   );
@@ -592,15 +624,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     const audio = audioRef.current;
     if (!audio || audio.readyState < 1) return; // metadata will call again
     cloudAppliedRef.current = true;
-    const local = localAtOpenRef.current;
-    const follow =
-      // Listened on past the restore point by more than a few seconds: that
-      // listening is the position now, whatever arrives late.
-      Math.abs(audio.currentTime * 1000 - restoreAnchorRef.current) <= LATE_ANSWER_WINDOW_MS &&
-      newerPosition(local, cloud) === cloud &&
-      cloud !== local;
-    if (follow) seekToStored(cloud);
-    else flushHeldBack();
+    // Listened on past the restore point by more than a few seconds: that
+    // listening is the position now, whatever arrives late. Weighed against
+    // the local copy as it was at open (or the row it was built on).
+    const follow = followsCloud(
+      cloud,
+      decidedUpdatedAtMs(localAtOpenRef.current),
+      audio.currentTime * 1000,
+      restoreAnchorRef.current,
+    );
+    if (!(follow && seekToStored(cloud))) flushHeldBack();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack reads refs + posKey
   }, [seekToStored]);
 
@@ -608,15 +641,33 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // other device may have moved on since. Ask again, and follow it if its
   // write is newer than anything this device saved — otherwise pressing Play
   // here would resume the old spot and overwrite the newer one.
+  // A quick Play while that read is pending gets the first read's rules:
+  // saves stay provisional, and the answer is followed within the late-answer
+  // window of where this player was — not dropped because it is now playing.
   const refreshFromCloud = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !audio.paused || dirtyRef.current || !restoredRef.current) return;
-    void positions.readRemote(posKey).then((cloud) => {
+    if (!audio || !audio.paused || dirtyRef.current || !restoredRef.current || refreshRef.current) return;
+    const pending = {
+      anchorMs: audio.currentTime * 1000,
+      baseUpdatedAtMs: decidedUpdatedAtMs(positions.loadLocal(posKey, episode.id)),
+      seeks: seekCountRef.current,
+    };
+    refreshRef.current = pending;
+    const decide = (cloud: StoredPosition | null | undefined) => {
+      if (refreshRef.current !== pending) return; // decided already (capped)
+      clearTimeout(cap);
       const a = audioRef.current;
-      if (!mountedRef.current || !a || !a.paused || dirtyRef.current || cloud === undefined) return;
-      const local = positions.loadLocal(posKey, episode.id);
-      if (cloud && (!local || cloud.updatedAtMs > local.updatedAtMs)) seekToStored(cloud);
-    });
+      const seeked = seekCountRef.current !== pending.seeks;
+      refreshRef.current = null;
+      if (!mountedRef.current || !a) return;
+      const follow = !seeked && followsCloud(cloud, pending.baseUpdatedAtMs, a.currentTime * 1000, pending.anchorMs);
+      if (!(follow && seekToStored(cloud))) flushHeldBack();
+    };
+    // Like the first read: a read that never answers must not keep this
+    // device's saves provisional for the rest of the mount.
+    const cap = setTimeout(() => decide(undefined), REMOTE_HOLD_MAX_MS);
+    void positions.readRemote(posKey).then(decide);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack reads refs + posKey
   }, [posKey, episode.id, seekToStored]);
 
   useEffect(() => {
@@ -651,6 +702,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       const audio = audioRef.current;
       if (!audio) return;
       userSeekedRef.current = true;
+      seekCountRef.current += 1;
       dirtyRef.current = true;
       movedAtRef.current = Date.now();
       // Optimistic UI update regardless of readiness.
@@ -1178,12 +1230,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             // later answer that knows a newer spot.
             restoredRef.current = true;
             const local = positions.loadLocal(posKey, episode.id);
-            const saved = cloudSettledRef.current && cloudRef.current !== undefined
-              ? newerPosition(local, cloudRef.current)
-              : local;
-            if (cloudSettledRef.current) cloudAppliedRef.current = true;
+            const decided = cloudSettledRef.current;
+            const saved = decided ? openingPosition(local, cloudRef.current) : local;
+            if (decided) cloudAppliedRef.current = true;
             const target = resumePositionMs(saved?.positionMs ?? null, durMs);
-            restoreAnchorRef.current = target;
+            // Resuming a provisional row (left before its answer): keep its
+            // anchor, so the decision this mount makes is the one it would have.
+            restoreAnchorRef.current = saved?.provisional?.anchorMs ?? target;
+            if (decided && local?.provisional) {
+              // That decision is made now: store the winner as an ordinary row.
+              if (saved === local) {
+                positions.save(posKey, local.positionMs, local.durationMs, { flush: true, observedAtMs: local.updatedAtMs });
+              } else if (saved) {
+                positions.save(posKey, saved.positionMs, saved.durationMs, { localOnly: true, observedAtMs: saved.updatedAtMs });
+              }
+            }
             if (target > 0) {
               reanchoredSeek(audio, target);
               setCurrentMs(target);

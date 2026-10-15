@@ -46,6 +46,11 @@ export const REMOTE_INTERVAL_MS = 30_000;
  *  hangs (no answer, no error) must not stop this device ever syncing. */
 export const REMOTE_HOLD_MAX_MS = 20_000;
 
+/** A cloud answer that arrives late is still followed while the listener is
+ *  within this of where playback started — a quick Play during a slow read
+ *  is not a choice of position; listening on past it is. */
+export const LATE_ANSWER_WINDOW_MS = 10_000;
+
 export interface PositionStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -59,6 +64,19 @@ export interface StoredPosition {
   positionMs: number;
   durationMs: number | null;
   updatedAtMs: number;
+  /** Local rows only, never sent: saved while a cloud answer was still
+   *  undecided. Such a row hasn't beaten anything yet, so a reopen re-runs
+   *  the follow decision with it instead of ranking it by its fresh clock. */
+  provisional?: Provisional;
+}
+
+/** What an undecided save was measured against. */
+export interface Provisional {
+  /** Where playback started (shifted by automatic skips). */
+  anchorMs: number;
+  /** `updatedAtMs` of the decided row it was built on — the time a cloud
+   *  answer has to beat to be followed. */
+  baseUpdatedAtMs: number;
 }
 
 /** The cloud half, addressed by the HASHED key. `ApiClient` satisfies it via
@@ -116,10 +134,12 @@ export interface SaveOptions {
    *  minutes ago. LWW must rank the write by when it was true, or it would
    *  beat a newer position another device has saved since. */
   observedAtMs?: number;
-  /** Keep this write on the device. The player sets it while the first
-   *  cloud answer is still undecided: a position sent then would race the
-   *  very answer it may be about to follow. */
+  /** Keep this write on the device. */
   localOnly?: boolean;
+  /** The player sets this while a cloud answer is still undecided: the write
+   *  stays on the device (a position sent then would race the very answer it
+   *  may be about to follow) and is marked so it can't outrank that answer. */
+  provisional?: Provisional;
 }
 
 function defaultStorage(): PositionStore | null {
@@ -150,10 +170,14 @@ export function parseStored(raw: string | null): StoredPosition | null {
       typeof v.updatedAtMs === "number" &&
       Number.isFinite(v.updatedAtMs)
     ) {
+      const p = v.provisional;
       return {
         positionMs: v.positionMs,
         durationMs: typeof v.durationMs === "number" && Number.isFinite(v.durationMs) ? v.durationMs : null,
         updatedAtMs: v.updatedAtMs,
+        ...(p && Number.isFinite(p.anchorMs) && Number.isFinite(p.baseUpdatedAtMs)
+          ? { provisional: { anchorMs: p.anchorMs, baseUpdatedAtMs: p.baseUpdatedAtMs } }
+          : {}),
       };
     }
   } catch {
@@ -170,6 +194,41 @@ export function newerPosition(
   if (!a) return b;
   if (!b) return a;
   return b.updatedAtMs > a.updatedAtMs ? b : a;
+}
+
+/** The time a cloud answer must beat to be followed over `local`: for a
+ *  provisional row, the decided row it was built on; 0 when there is none
+ *  (finite, so it survives JSON in a stored provisional row). Pure. */
+export function decidedUpdatedAtMs(local: StoredPosition | null): number {
+  return local?.provisional?.baseUpdatedAtMs ?? local?.updatedAtMs ?? 0;
+}
+
+/** Whether a cloud answer moves the playhead: it is newer than the decided
+ *  base, and the listener is still within {@link LATE_ANSWER_WINDOW_MS} of
+ *  where playback started. Pure. */
+export function followsCloud(
+  cloud: StoredPosition | null | undefined,
+  baseUpdatedAtMs: number,
+  positionMs: number,
+  anchorMs: number,
+): cloud is StoredPosition {
+  if (!cloud) return false;
+  if (Math.abs(positionMs - anchorMs) > LATE_ANSWER_WINDOW_MS) return false;
+  return cloud.updatedAtMs > baseUpdatedAtMs;
+}
+
+/** Where to start when both copies are known. A decided local row is ranked
+ *  by its clock ({@link newerPosition}); a provisional one gets the decision
+ *  its mount never made. Pure. */
+export function openingPosition(
+  local: StoredPosition | null,
+  cloud: StoredPosition | null | undefined,
+): StoredPosition | null {
+  if (!cloud) return local;
+  if (!local?.provisional) return newerPosition(local, cloud);
+  return followsCloud(cloud, local.provisional.baseUpdatedAtMs, local.positionMs, local.provisional.anchorMs)
+    ? cloud
+    : local;
 }
 
 /** Remembers the last playback offset for each episode, locally and (when a
@@ -238,12 +297,13 @@ export class PlaybackPositions {
       positionMs: restarted ? 0 : Math.round(positionMs),
       durationMs: durationMs !== null && Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : null,
       updatedAtMs: opts.observedAtMs !== undefined ? Math.min(opts.observedAtMs, now) : now,
+      ...(opts.provisional ? { provisional: opts.provisional } : {}),
     };
     // A near-zero position stays on this device. Sent to the cloud it would
     // read as "start fresh" with a new clock and wipe the other device's
     // spot — exactly what a first open + quick Play produces. Only `finish()`
     // tells other devices to start over.
-    this.write(episodeKey, row, opts, !restarted && !opts.localOnly);
+    this.write(episodeKey, row, opts, !restarted && !opts.localOnly && !opts.provisional);
   }
 
   /** The episode played to the end: the next open, on any device, starts fresh. */
@@ -286,9 +346,11 @@ export class PlaybackPositions {
     this.sendRemote(episodeKey, row, keepalive);
   }
 
-  private sendRemote(episodeKey: string, row: StoredPosition, keepalive: boolean): void {
+  private sendRemote(episodeKey: string, stored: StoredPosition, keepalive: boolean): void {
     const remote = this.remote;
     if (!remote) return;
+    // The wire row: `provisional` is this device's bookkeeping only.
+    const row: StoredPosition = { positionMs: stored.positionMs, durationMs: stored.durationMs, updatedAtMs: stored.updatedAtMs };
     const swallow = () => {
       // offline / signed out / cloud down — the local copy still resumes this
       // device, and the next save supersedes this one anyway

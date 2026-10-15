@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  decidedUpdatedAtMs,
   END_GUARD_MS,
+  followsCloud,
+  LATE_ANSWER_WINDOW_MS,
   MIN_RESUME_MS,
   newerPosition,
+  openingPosition,
   parseStored,
   PlaybackPositions,
   type PositionStore,
@@ -349,6 +353,56 @@ describe("parseStored / newerPosition", () => {
     expect(newerPosition(a, { ...b, updatedAtMs: 10 })).toBe(a);
     expect(newerPosition(null, a)).toBe(a);
     expect(newerPosition(a, null)).toBe(a);
+  });
+});
+
+describe("provisional rows (saved while a cloud answer was undecided)", () => {
+  const row = (positionMs: number, updatedAtMs: number): StoredPosition => ({ positionMs, durationMs: null, updatedAtMs });
+
+  it("stay on the device, and round-trip through storage with their marker", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ep", 5_000, null, { flush: true, keepalive: true, provisional: { anchorMs: 0, baseUpdatedAtMs: 0 } });
+    await flushPromises();
+    expect(remote.puts).toEqual([]);
+    expect(positions.loadLocal("ep")).toMatchObject({ positionMs: 5_000, provisional: { anchorMs: 0, baseUpdatedAtMs: 0 } });
+  });
+
+  it("never put the marker on the wire once decided", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ep", 50_000, null, { flush: true });
+    await flushPromises();
+    expect(Object.keys(remote.puts[0].row).sort()).toEqual(["durationMs", "positionMs", "updatedAtMs"]);
+  });
+
+  it("decidedUpdatedAtMs: the base for a provisional row, its own clock otherwise, 0 for none", () => {
+    expect(decidedUpdatedAtMs(null)).toBe(0);
+    expect(decidedUpdatedAtMs(row(1, 500))).toBe(500);
+    expect(decidedUpdatedAtMs({ ...row(1, 900), provisional: { anchorMs: 0, baseUpdatedAtMs: 300 } })).toBe(300);
+  });
+
+  it("followsCloud: newer than the base AND still within the window of the anchor", () => {
+    const cloud = row(600_000, 1_000);
+    expect(followsCloud(cloud, 999, 5_000, 0)).toBe(true);
+    expect(followsCloud(cloud, 1_000, 5_000, 0)).toBe(false); // not newer (ties stay local)
+    expect(followsCloud(cloud, 999, LATE_ANSWER_WINDOW_MS + 1, 0)).toBe(false); // listened on
+    expect(followsCloud(cloud, 999, 46_000, 45_000)).toBe(true); // anchor shifted by a skip
+    expect(followsCloud(null, 0, 0, 0)).toBe(false);
+    expect(followsCloud(undefined, 0, 0, 0)).toBe(false);
+  });
+
+  it("openingPosition: a provisional row gets its decision instead of winning on its fresh clock", () => {
+    const cloud = row(600_000, 1_000);
+    const quickPlay = { ...row(5_000, 2_000), provisional: { anchorMs: 0, baseUpdatedAtMs: 0 } };
+    expect(openingPosition(quickPlay, cloud)).toBe(cloud);
+    const listenedOn = { ...row(60_000, 2_000), provisional: { anchorMs: 0, baseUpdatedAtMs: 0 } };
+    expect(openingPosition(listenedOn, cloud)).toBe(listenedOn);
+    const olderCloud = { ...row(5_000, 2_000), provisional: { anchorMs: 0, baseUpdatedAtMs: 1_500 } };
+    expect(openingPosition(olderCloud, cloud)).toBe(olderCloud);
+    // A decided row is ranked by its clock, exactly as before.
+    expect(openingPosition(row(5_000, 2_000), cloud)).toEqual(row(5_000, 2_000));
+    expect(openingPosition(quickPlay, null)).toBe(quickPlay);
   });
 });
 

@@ -38,6 +38,9 @@ const h = vi.hoisted(() => {
     audio: null as HTMLAudioElement | null,
     /** Events the player queued for the cloud (heard lines etc.). */
     enqueued: [] as { kind: string; payload: unknown }[],
+    /** Where the first dialogue line starts (ms) — a long intro for the
+     *  condensed-skip tests. */
+    introMs: 1_000,
   };
   return { state, MemoryStorage };
 });
@@ -92,9 +95,9 @@ vi.mock("../lib/audioSource", () => ({
       lines: Array.from({ length: 120 }, (_, i) => ({
         index: i,
         text: i === 0 ? "hola" : `line ${i}`,
-        startMs: i * 10_000 + 1_000,
-        endMs: i * 10_000 + 5_000,
-        sourceStartMs: i * 10_000 + 1_000,
+        startMs: i * 10_000 + h.state.introMs,
+        endMs: i * 10_000 + h.state.introMs + 4_000,
+        sourceStartMs: i * 10_000 + h.state.introMs,
       })),
     }),
   primeServiceWorkerToken: () => Promise.resolve(),
@@ -107,6 +110,10 @@ vi.mock("./TargetWordsPanel", () => ({ default: () => null }));
 
 import PlayerView from "./PlayerView";
 import { positions } from "../lib/instances";
+import { setCondensedPlayback } from "../lib/condensedPlayback";
+import type { ApiClient } from "../lib/api";
+
+const settingsApi = { putSetting: () => Promise.resolve() } as unknown as ApiClient;
 
 const episode = {
   id: "Show/Ep 1",
@@ -222,6 +229,8 @@ beforeEach(() => {
   h.state.gate = null;
   h.state.clockSamples.length = 0;
   h.state.enqueued.length = 0;
+  h.state.introMs = 1_000;
+  setCondensedPlayback(settingsApi, false);
   setVisibility("visible");
 });
 
@@ -524,6 +533,78 @@ describe("PlayerView resume points", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await flush();
     expect((el.load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(loads + 1);
+  });
+
+  it("a provisional save from an undecided mount doesn't outrank the cloud after reopen", async () => {
+    // Slow first read; Play 3 s then 5 s; leave before the answer lands.
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5);
+    first.unmount();
+    await flush();
+    release();
+    await flush();
+    expect(h.state.puts).toEqual([]);
+    // Reopen with a fast cloud: the other device's 10:00 still wins — the
+    // 0:05 was never a decision, only a quick Play during the read.
+    h.state.gate = null;
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a quick Play while a refresh read is pending can't overwrite the newer position", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(900);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    // The other device moved on to 16:40; this tab comes back and asks again,
+    // but the answer is slow.
+    h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: Date.now() + 1_000 });
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    setVisibility("hidden");
+    setVisibility("visible");
+    play();
+    media.at(901);
+    vi.setSystemTime(Date.now() + 6_000);
+    media.at(906);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    release();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(1_000_000);
+    expect(media.m.currentTime).toBe(1_000); // followed: six seconds is not a choice
+  });
+
+  it("a condensed intro skip is not listening: a late answer is still followed", async () => {
+    h.state.introMs = 45_000;
+    setCondensedPlayback(settingsApi, true);
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(0); // the automatic skip jumps to the first dialogue at 0:45
+    await flush();
+    expect(media.m.currentTime).toBe(45);
+    media.at(46); // one second of real listening
+    release();
+    await flush();
+    // Followed to 10:00 — and condensed playback then skips the gap there to
+    // the next line, at 10:05.
+    expect(media.m.currentTime).toBe(605);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
   });
 
   it("a late cloud answer before any interaction moves the playhead once", async () => {
