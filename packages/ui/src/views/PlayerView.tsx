@@ -432,7 +432,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // length): start fresh, like `resumePositionMs` for a spot past the end.
   const applyHeldSeek = (audio: HTMLAudioElement): void => {
     const held = pendingSeekRef.current;
-    if (held === null || audio.readyState < 1 || recoveringRef.current) return;
+    // Not before the open's own restore: a seek made while the episode was
+    // still opening IS that restore, and onLoadedMetadata applies it. Chrome
+    // fires durationchange (with readiness already up) BEFORE loadedmetadata
+    // when a stream gets its init segment; consuming the hold here left
+    // onLoadedMetadata thinking nothing was held, and it restored the saved
+    // spot over the listener's seek.
+    if (held === null || !restoredRef.current || audio.readyState < 1 || recoveringRef.current) return;
     if (!reachable(audio, held)) {
       const b = audio.buffered;
       const fullyRead = b.length > 0 && b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;

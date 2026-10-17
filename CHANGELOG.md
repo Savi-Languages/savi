@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.10 — A seek made while an episode opens is kept
+
+- Moving the playhead right after opening an episode no longer jumps back (to the start or the saved resume point) before landing. With the streaming player, Chrome reports the duration a moment before the episode's metadata; the seek held for that moment was applied early, and the open's resume step then restored the saved spot over it. A seek made while opening is now that open's resume point.
+
 ## 0.76.9 — Episode links open without loading the library
 
 - A reloaded or restored episode link opens from that episode's own files: two small Drive requests, instead of listing and hashing the whole library (and without waiting for the sync settings first). A Drive episode's URL now carries its audio file's Drive id, which is already opaque; an episode with no Drive copy keeps its hashed token, and old links still resolve the old way. Not the capture id, which is the platform id or a title slug — what you watched. Shows keep their hashed tokens; analytics still sees only `:episode`.

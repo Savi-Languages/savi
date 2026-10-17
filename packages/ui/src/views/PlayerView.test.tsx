@@ -222,6 +222,13 @@ function fakeMedia(el: HTMLAudioElement) {
       m.readyState = 1;
       el.dispatchEvent(new Event("loadedmetadata"));
     },
+    /** What Chrome does when a MediaSource gets its init segment: readiness
+     *  first, then `durationchange`, THEN `loadedmetadata`. */
+    streamMetadata() {
+      m.readyState = 1;
+      el.dispatchEvent(new Event("durationchange"));
+      el.dispatchEvent(new Event("loadedmetadata"));
+    },
     at(seconds: number) {
       m.currentTime = seconds;
       vi.setSystemTime(Date.now() + 200); // past the 100 ms sample throttle
@@ -930,5 +937,39 @@ describe("PlayerView seek bar: scrub, then commit", () => {
     media.metadata();
     fireEvent.change(seekBar(), { target: { value: "30000" } });
     expect(media.m.currentTime).toBe(30);
+  });
+});
+
+describe("PlayerView: a seek made while the episode is still opening", () => {
+  it("wins over the saved resume point, even when durationchange fires before loadedmetadata", async () => {
+    // Reproduced in real Chrome over the streaming player: the held seek was
+    // applied on durationchange, then loadedmetadata saw nothing held and
+    // restored the saved spot over it.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 300_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    const sets: number[] = [];
+    const el = h.state.audio!;
+    const desc = Object.getOwnPropertyDescriptor(el, "currentTime")!;
+    Object.defineProperty(el, "currentTime", {
+      get: desc.get,
+      set: (v: number) => {
+        sets.push(v);
+        desc.set!.call(el, v);
+      },
+      configurable: true,
+    });
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    media.streamMetadata();
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+    expect(sets).not.toContain(300); // never even visited the resume point
+  });
+
+  it("without a saved spot, it lands there too", async () => {
+    const { media } = await mount();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    media.streamMetadata();
+    await flush();
+    expect(media.m.currentTime).toBe(900);
   });
 });
