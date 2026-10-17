@@ -264,7 +264,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     const at = el ? recoveryPositionMs(el.currentTime * 1000, lastGoodRef.current?.posMs ?? currentMsRef.current) : null;
     stream.destroy();
     streamRef.current = null;
-    if (at !== null && restoredRef.current) pendingSeekRef.current = at;
+    if (at !== null && restoredRef.current) {
+      pendingSeekRef.current = at;
+      showSeekTarget(at);
+    }
     playAfterFallbackRef.current = wantPlayRef.current;
     setAudioError(null);
     resolveAudioUrl(episode)
@@ -388,6 +391,35 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, []);
 
+  // Where the bar should show while a seek is in flight. Some engines (seen on
+  // a phone, over the stream) keep reporting the OLD position — 0:00 right
+  // after opening — until the target's audio has arrived, and the bar
+  // followed `currentTime` back there before jumping forward. Until the
+  // element confirms the target (reports near it), the bar shows the target;
+  // if playback instead runs on steadily from somewhere else (a refused
+  // seek), the bar goes back to the truth.
+  const seekShowRef = useRef<{ ms: number; farFromMs: number | null } | null>(null);
+  const showSeekTarget = (ms: number): void => {
+    seekShowRef.current = { ms, farFromMs: null };
+  };
+  /** The position to DISPLAY for an element reading `tMs`. */
+  const shownMs = (audio: HTMLAudioElement, tMs: number): number => {
+    const show = seekShowRef.current;
+    if (!show) return tMs;
+    if (Math.abs(tMs - show.ms) < 1500) {
+      seekShowRef.current = null; // landed
+      return tMs;
+    }
+    if (!audio.seeking && !audio.paused) {
+      show.farFromMs ??= tMs;
+      if (tMs - show.farFromMs >= 3000) {
+        seekShowRef.current = null; // clearly playing elsewhere
+        return tMs;
+      }
+    }
+    return show.ms;
+  };
+
   // EVERY assignment to `currentTime` goes through here. A seek fires
   // `timeupdate`, and the next tick would otherwise measure from the old
   // position with all the wall time since the last tick — on a phone left in
@@ -395,6 +427,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // between as heard. Ticking both clocks right before AND right after the
   // jump makes it a zero-wall-time move that neither can credit.
   const reanchoredSeek = (audio: HTMLAudioElement, toMs: number): void => {
+    showSeekTarget(toMs);
     const rate = audio.playbackRate || 1;
     engagement.sample();
     trackerRef.current?.tick(audio.currentTime * 1000, { wallMs: Date.now(), rate });
@@ -439,17 +472,23 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // onLoadedMetadata thinking nothing was held, and it restored the saved
     // spot over the listener's seek.
     if (held === null || !restoredRef.current || audio.readyState < 1 || recoveringRef.current) return;
+    // Where it seeks to — not read back from the element, which on some
+    // engines still reports the old position until the target's audio lands.
+    let at: number;
     if (!reachable(audio, held)) {
       const b = audio.buffered;
       const fullyRead = b.length > 0 && b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;
       if (!fullyRead) return;
       pendingSeekRef.current = null;
-      if (held < elementDurationMs(audio) - END_GUARD_MS) reanchoredSeek(audio, held);
+      if (held < elementDurationMs(audio) - END_GUARD_MS) {
+        reanchoredSeek(audio, held);
+        at = held;
+      } else at = audio.currentTime * 1000;
     } else {
       pendingSeekRef.current = null;
       reanchoredSeek(audio, held);
+      at = held;
     }
-    const at = audio.currentTime * 1000;
     lastSampleMsRef.current = at;
     lastGoodRef.current = { posMs: at, durMs: lengthMs(audio), atMs: movedAtRef.current || Date.now() };
     setCurrentMs(at);
@@ -531,14 +570,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       }
     }
     trackerRef.current?.tick(tMs, clock);
+    const displayMs = shownMs(audio, tMs);
     setActiveIndex((prev) => {
-      const idx = findActiveLineIndex(linesRef.current, tMs);
+      const idx = findActiveLineIndex(linesRef.current, displayMs);
       return prev === idx ? prev : idx;
     });
     const now = Date.now();
     if (now - sampleAtRef.current >= 100) {
       sampleAtRef.current = now;
-      setCurrentMs(tMs);
+      setCurrentMs(displayMs);
       updatePositionState();
       const prevMs = lastSampleMsRef.current;
       lastSampleMsRef.current = tMs;
@@ -840,6 +880,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       userSeekedRef.current = true;
       seekCountRef.current += 1;
       dirtyRef.current = true;
+      showSeekTarget(ms);
       movedAtRef.current = Date.now();
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
@@ -900,7 +941,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         // Left the player during the wait: a detached <audio> with a src
         // still plays, and nothing on screen could stop it.
         if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
-        if (at !== null) pendingSeekRef.current = at;
+        if (at !== null) {
+          pendingSeekRef.current = at;
+          showSeekTarget(at); // the reload snaps the element to 0 meanwhile
+        }
         // A MediaSource URL can't be reloaded: the stream starts a fresh one.
         if (streamRef.current) streamRef.current.restart();
         else audio.load();

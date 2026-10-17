@@ -973,3 +973,51 @@ describe("PlayerView: a seek made while the episode is still opening", () => {
     expect(media.m.currentTime).toBe(900);
   });
 });
+
+describe("PlayerView: the bar shows the seek target until the element confirms it", () => {
+  const seekBar = () => screen.getByLabelText("Seek") as HTMLInputElement;
+
+  it("an engine that reports 0 while a seek is pending doesn't drag the bar back to 0:00", async () => {
+    // What a phone browser does over the stream: right after the seek, before
+    // the target's audio has arrived, currentTime still reads 0.
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.change(seekBar(), { target: { value: "900000" } });
+    media.at(0); // timeupdate, reading 0
+    media.at(0);
+    await flush();
+    expect(seekBar().value).toBe("900000");
+    expect(screen.getByText("15:00")).toBeTruthy();
+    // The element lands; from then on the bar follows it again.
+    media.at(900.5);
+    media.at(905);
+    await flush();
+    expect(seekBar().value).toBe("905000");
+  });
+
+  it("the same while playing: the bar holds the target, then follows playback from it", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    media.at(2.1); // stale reading before the seek lands
+    await flush();
+    expect(seekBar().value).toBe("600000");
+    media.at(601);
+    await flush();
+    expect(seekBar().value).toBe("601000");
+  });
+
+  it("if playback clearly runs from somewhere else, the bar tells the truth", async () => {
+    // A seek the engine refused: audio plays on from where it was. Showing
+    // the target forever would be a lie.
+    const { media } = await mount();
+    media.metadata();
+    play();
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    for (const t of [3, 6, 9, 12]) media.at(t); // steadily advancing, nowhere near 600
+    await flush();
+    expect(Number(seekBar().value)).toBeLessThan(20_000);
+  });
+});

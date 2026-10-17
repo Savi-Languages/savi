@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.11 — The seek bar stays where you put it
+
+- After moving the playhead, the bar and time no longer flash back to 0:00 before playback resumes at the new spot. Some mobile engines keep reporting the old position until the target's audio has arrived, and the bar followed it; it now shows the seek target until the player confirms it (or until playback clearly runs from elsewhere), including through recovery reloads and the fallback to plain playback.
+
 ## 0.76.10 — A seek made while an episode opens is kept
 
 - Moving the playhead right after opening an episode no longer jumps back (to the start or the saved resume point) before landing. With the streaming player, Chrome reports the duration a moment before the episode's metadata; the seek held for that moment was applied early, and the open's resume step then restored the saved spot over it. A seek made while opening is now that open's resume point.
