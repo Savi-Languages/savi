@@ -13,12 +13,9 @@ vi.mock("./instances", () => ({
     clearToken: () => {},
   },
 }));
-vi.mock("./driveAudioPath", () => ({
-  driveAudioUrl: (id: string) => `/drive-audio/${id}`,
-  driveHlsUrl: (id: string, ms: number | null) => `/drive-hls/${id}.m3u8?durationMs=${ms}`,
-}));
+vi.mock("./driveAudioPath", () => ({ driveAudioUrl: (id: string) => `/drive-audio/${id}` }));
 
-import { episodeRangeFetcher, resolveAudioUrl } from "./audioSource";
+import { episodeRangeFetcher } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 
 const driveEpisode = {
@@ -154,56 +151,6 @@ describe("episodeRangeFetcher", () => {
     getMedia.mockResolvedValueOnce(response(new Uint8Array([1]), 206, "bytes 5-5/50"));
     const r = await episodeRangeFetcher(driveEpisode)(5, 5);
     expect(r.totalSize).toBe(50);
-    expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5");
-  });
-});
-
-describe("resolveAudioUrl — HLS for Apple WebKit, the plain proxy for everyone else", () => {
-  const withSw = (vendor: string, hls: string) => {
-    vi.stubGlobal("navigator", {
-      vendor,
-      serviceWorker: { controller: { postMessage: vi.fn() }, addEventListener: vi.fn() },
-    });
-    vi.stubGlobal("document", { createElement: () => ({ canPlayType: (t: string) => (t === "application/vnd.apple.mpegurl" ? hls : "") }) });
-  };
-  const ep = { ...driveEpisode, durationMs: 1_800_023 } as unknown as LibraryEpisode;
-
-  it("Safari / iOS: the playlist, with the plain proxy as the fallback", async () => {
-    withSw("Apple Computer, Inc.", "maybe");
-    try {
-      expect(await resolveAudioUrl(ep)).toEqual({
-        url: "/drive-hls/f1.m3u8?durationMs=1800023",
-        fallbackUrl: "/drive-audio/f1",
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("Chrome (incl. Android, whose HLS support is not WebKit's) keeps the plain proxy", async () => {
-    withSw("Google Inc.", "maybe");
-    try {
-      expect(await resolveAudioUrl(ep)).toEqual({ url: "/drive-audio/f1" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("an Apple engine that can't play HLS keeps the plain proxy", async () => {
-    withSw("Apple Computer, Inc.", "");
-    try {
-      expect(await resolveAudioUrl(ep)).toEqual({ url: "/drive-audio/f1" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("daemon episodes are untouched", async () => {
-    withSw("Apple Computer, Inc.", "maybe");
-    try {
-      expect(await resolveAudioUrl(daemonEpisode)).toEqual({ url: "http://127.0.0.1:4030/audio/Show/Ep" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
   });
 });

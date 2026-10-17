@@ -22,6 +22,7 @@ import {
   mediaTimescale,
   mfraSizeFromTail,
   parseMfra,
+  sidxDuration,
   type FragmentIndex,
 } from "./mp4Index";
 
@@ -44,6 +45,8 @@ const HEAD_BYTES = 4 * 1024;
 export type RangeFetcher = (
   start: number,
   end: number,
+  /** Cancels the request (the streaming player abandons a chunk on a seek). */
+  signal?: AbortSignal,
 ) => Promise<{ bytes: Uint8Array; totalSize: number }>;
 
 export interface EpisodeAudioMeta {
@@ -54,6 +57,8 @@ export interface EpisodeAudioMeta {
    *  The index is not audio, and a clip in the final fragment would otherwise
    *  append the table of contents to the SourceBuffer. */
   mediaEnd: number;
+  /** The length the file's up-front `sidx` declares (0.76.6+), or null. */
+  sidx?: { ticks: number; timescale: number } | null;
 }
 
 /** Is clip playback usable in this runtime at all? */
@@ -79,17 +84,23 @@ export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<Ep
   if (timescale === null) return null;
 
   const total = head.totalSize;
-  const tailStart = Math.max(initEnd, total - TAIL_BYTES);
-  const tail = await fetchRange(tailStart, total - 1);
+  let tailStart = Math.max(initEnd, total - TAIL_BYTES);
+  let tail = await fetchRange(tailStart, total - 1);
+  const mfraSize = mfraSizeFromTail(tail.bytes);
+  if (mfraSize !== null && mfraSize > tail.bytes.byteLength && total - mfraSize >= initEnd) {
+    // A long episode's index outgrows the tail read: fetch it at its size.
+    tailStart = total - mfraSize;
+    tail = await fetchRange(tailStart, total - 1);
+  }
   const index = parseMfra(tail.bytes, tailStart, timescale);
   if (!index) return null; // no random-access index; cannot seek cheaply
 
-  const mfraSize = mfraSizeFromTail(tail.bytes);
   return {
     init: head.bytes.subarray(0, initEnd),
     index,
     totalSize: total,
     mediaEnd: mfraSize === null ? total : total - mfraSize,
+    sidx: sidxDuration(head.bytes),
   };
 }
 

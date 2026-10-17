@@ -1,6 +1,7 @@
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { primeServiceWorkerToken, resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { episodeRangeFetcher, primeServiceWorkerToken, resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { StreamingAudio } from "../lib/streamingAudio";
 import { recoveryPositionMs, shouldAutoRecover } from "../lib/audioRecovery";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { episodeKey, type LibraryEpisode } from "../lib/driveLibrary";
@@ -243,37 +244,82 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
+  // `<audio src>` — only when the episode can't be streamed (see below).
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  // What to play if `audioSrc` fails: the plain Drive proxy behind an HLS
-  // playlist (Apple WebKit). Used once, then cleared.
-  const fallbackSrcRef = useRef<string | null>(null);
-  // Resume playback once the fallback source has loaded.
+  // The streaming player feeding the element, when there is one. It sets the
+  // element's src itself (a MediaSource URL), so `audioSrc` stays null.
+  const streamRef = useRef<StreamingAudio | null>(null);
+  // Resume playback once a fallback `<audio src>` has loaded.
   const playAfterFallbackRef = useRef(false);
-  // Bumped by Retry when the URL itself never resolved (e.g. the Drive token
-  // mint failed): re-running resolution is the only way out of that state.
+  // Bumped by Retry when the audio never got going at all (e.g. the Drive
+  // token mint failed): starting over is the only way out of that state.
   const [audioUrlNonce, setAudioUrlNonce] = useState(0);
+
+  // The stream gave up mid-play (fetches keep failing): carry on through
+  // `<audio src>` at the same spot, still playing if it was.
+  const fallBackToSrc = (): void => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    const el = audioRef.current;
+    const at = el ? recoveryPositionMs(el.currentTime * 1000, lastGoodRef.current?.posMs ?? currentMsRef.current) : null;
+    stream.destroy();
+    streamRef.current = null;
+    if (at !== null && restoredRef.current) pendingSeekRef.current = at;
+    playAfterFallbackRef.current = wantPlayRef.current;
+    setAudioError(null);
+    resolveAudioUrl(episode)
+      .then((resolved) => setAudioSrc(resolved.url))
+      .catch((e: unknown) => setAudioError(describeError(e)));
+  };
+
+  // How the audio reaches the element. Streamed (streamingAudio.ts) wherever
+  // the browser has Media Source Extensions and the file is a fragmented MP4:
+  // full length known at once, fetching from wherever playback is. Otherwise
+  // — a plain MP4, no MSE, a stream that can't start — `<audio src>` exactly
+  // as before: the daemon URL, the SW-proxied Drive URL, or a blob URL.
   useEffect(() => {
     let revoke: (() => void) | undefined;
     let cancelled = false;
-    resolveAudioUrl(episode)
-      .then((resolved) => {
-        if (cancelled) {
-          resolved.revoke?.();
-          return;
+    const audio = audioRef.current;
+    void (async () => {
+      if (audio && StreamingAudio.supported()) {
+        const stream = new StreamingAudio(audio, episodeRangeFetcher(episode), {
+          knownDurationMs: episode.durationMs > 0 ? episode.durationMs : 0,
+          onFatal: () => {
+            if (!cancelled && streamRef.current === stream) fallBackToSrc();
+          },
+        });
+        streamRef.current = stream;
+        let ok = false;
+        try {
+          ok = await stream.start();
+        } catch {
+          ok = false; // the head/index fetch failed: let <audio src> try
         }
-        revoke = resolved.revoke;
-        fallbackSrcRef.current = resolved.fallbackUrl ?? null;
-        setAudioSrc(resolved.url);
-      })
-      .catch((e: unknown) => {
-        // An AUDIO failure, not a transcript one — so Retry knows to resolve
-        // the URL again rather than reload the sidecar.
-        if (!cancelled) setAudioError(describeError(e));
-      });
+        if (cancelled) return;
+        if (ok) return;
+        stream.destroy();
+        if (streamRef.current === stream) streamRef.current = null;
+      }
+      const resolved = await resolveAudioUrl(episode);
+      if (cancelled) {
+        resolved.revoke?.();
+        return;
+      }
+      revoke = resolved.revoke;
+      setAudioSrc(resolved.url);
+    })().catch((e: unknown) => {
+      // An AUDIO failure, not a transcript one — so Retry knows to start the
+      // audio over rather than reload the sidecar.
+      if (!cancelled) setAudioError(describeError(e));
+    });
     return () => {
       cancelled = true;
+      streamRef.current?.destroy();
+      streamRef.current = null;
       revoke?.();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc reads refs + episode
   }, [episode, audioUrlNonce]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
@@ -814,7 +860,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         // still plays, and nothing on screen could stop it.
         if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
         if (at !== null) pendingSeekRef.current = at;
-        audio.load();
+        // A MediaSource URL can't be reloaded: the stream starts a fresh one.
+        if (streamRef.current) streamRef.current.restart();
+        else audio.load();
         reloaded = true;
       } finally {
         // Released as soon as the reload is issued — NOT after `play()`: a
@@ -1043,7 +1091,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                 // the URL itself never resolved there is nothing to reload —
                 // resolve it again.
                 if (audioError !== null) {
-                  if (audioSrc === null) {
+                  if (audioSrc === null && !streamRef.current) {
                     setAudioError(null);
                     setAudioUrlNonce((n) => n + 1);
                   } else void recoverAudio(false);
@@ -1195,20 +1243,6 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             if (savePosition(good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs })) {
               dirtyRef.current = false;
             }
-          }
-          // An HLS playlist that failed (Apple WebKit): switch, once, to the
-          // plain proxy — exactly what played before playlists existed — at
-          // the same spot, still playing if it was.
-          const fallback = fallbackSrcRef.current;
-          if (fallback) {
-            fallbackSrcRef.current = null;
-            const el = audioRef.current;
-            const at = el ? recoveryPositionMs(el.currentTime * 1000, good?.posMs ?? currentMsRef.current) : null;
-            if (at !== null && restoredRef.current) pendingSeekRef.current = at;
-            playAfterFallbackRef.current = wantPlayRef.current;
-            setAudioError(null);
-            setAudioSrc(fallback);
-            return;
           }
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
           // 3 decode, 4 src-not-supported (load refused). Name the code so a

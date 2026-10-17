@@ -3,15 +3,13 @@
 //  - daemon    : the local daemon URL (desktop, local episodes) — has ?token=.
 //  - drive-sw  : /drive-audio/<fileId>, intercepted by the service worker,
 //                which adds the Drive bearer the <audio> element can't set and
-//                streams Drive's 206 through (web / phone PWA). Apple WebKit
-//                gets /drive-hls/<fileId>.m3u8 instead — an HLS playlist the
-//                SW builds over the same file — with /drive-audio as fallback.
+//                streams Drive's 206 through (web / phone PWA).
 //  - drive-blob: no service worker (Tauri webview) — fetch the whole file with
 //                the bearer and hand back an object URL (episodes are ~10-15MB;
 //                WebKit range-serves blob URLs natively).
 
 import { daemonApi, drive } from "./instances";
-import { driveAudioUrl, driveHlsUrl } from "./driveAudioPath";
+import { driveAudioUrl } from "./driveAudioPath";
 import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
@@ -21,24 +19,6 @@ export interface ResolvedAudio {
   url: string;
   /** Revoke an object URL when the player unmounts (drive-blob only). */
   revoke?: () => void;
-  /** Play this instead if `url` fails (the HLS playlist → the plain proxy):
-   *  never worse than before the playlist existed. */
-  fallbackUrl?: string;
-}
-
-/**
- * Apple WebKit (Safari, every iPhone browser): it downloads a whole fragmented
- * MP4 before playing it through `<audio src>`, but streams HLS natively.
- * Keyed on the ENGINE, not on `canPlayType` alone: Chrome on Android also
- * answers "maybe" for HLS, and it streams the indexed file fine as it is.
- */
-export function prefersNativeHls(): boolean {
-  try {
-    if (typeof navigator === "undefined" || navigator.vendor !== "Apple Computer, Inc.") return false;
-    return document.createElement("audio").canPlayType("application/vnd.apple.mpegurl") !== "";
-  } catch {
-    return false;
-  }
 }
 
 function hasServiceWorker(): boolean {
@@ -85,10 +65,6 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
   const fileId = episode.drive!.audioFileId;
   if (hasServiceWorker()) {
     await primeServiceWorkerToken();
-    if (prefersNativeHls()) {
-      const known = episode.durationMs > 0 ? episode.durationMs : null;
-      return { url: driveHlsUrl(fileId, known), fallbackUrl: driveAudioUrl(fileId) };
-    }
     return { url: driveAudioUrl(fileId) };
   }
   const res = await drive.getMedia(fileId);
@@ -127,14 +103,14 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
  * worker — the Tauri webview, or SW-less dev (run `--sw` when touching
  * playback) — the direct request stays.
  */
-async function driveRangeResponse(fileId: string, range: string): Promise<Response> {
+async function driveRangeResponse(fileId: string, range: string, signal?: AbortSignal): Promise<Response> {
   if (!hasServiceWorker()) {
-    return drive.getMedia(fileId, range);
+    return drive.getMedia(fileId, range, signal);
   }
   await primeServiceWorkerToken();
   // Deliberately the PAGE fetch: the request must pass through the service
   // worker to be proxied, which is also why it needs no bearer of its own.
-  return fetch(driveAudioUrl(fileId), { headers: { Range: range } });
+  return fetch(driveAudioUrl(fileId), { headers: { Range: range }, signal });
 }
 
 /**
@@ -149,7 +125,7 @@ async function driveRangeResponse(fileId: string, range: string): Promise<Respon
  * index lives at the end of the file and cannot be located without it.
  */
 export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
-  return async (start: number, end: number) => {
+  return async (start: number, end: number, signal?: AbortSignal) => {
     const range = `bytes=${start}-${end}`;
     const res =
       episode.source === "daemon"
@@ -169,8 +145,9 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
           // unreadable to the code that needs its bytes.
           await daemonApi.fetchRaw(daemonApi.audioUrl(episode.id), {
             headers: { Range: range },
+            signal,
           })
-        : await driveRangeResponse(episode.drive!.audioFileId, range);
+        : await driveRangeResponse(episode.drive!.audioFileId, range, signal);
     if (!res.ok) throw new Error(`episode audio ${res.status}`);
 
     const contentRange = res.headers.get("Content-Range");

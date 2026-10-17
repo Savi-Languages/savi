@@ -311,15 +311,38 @@ right fragment.
   (`apps/desktop/src/fragmentMigration.ts`, via
   [`POST /v2/audio/fragment`](daemon-api/post-audio-fragment.md); done-stamp in
   the `audioIndexMigration` settings row).
-- **Apple WebKit** (Safari, every iPhone browser) ignores `sidx` and downloads a
-  fragmented file whole. The web service worker serves it an **HLS playlist**
-  over the same file instead (`/drive-hls/<id>.m3u8`,
-  `packages/ui/src/lib/hlsPlaylist.ts` — Apple's single-file byte-range layout,
-  built from the `mfra`, so it works on unmigrated files too). If the playlist
-  fails, the player falls back to the plain `/drive-audio/<id>` proxy.
-- **Unmigrated files still play** as before; the player additionally takes the
-  episode's length from the library and holds a resume point or a seek beyond
-  what the element knows yet until it can reach it, instead of resetting to 0.
+- **Unmigrated files still play.** The streaming player (below) works from the
+  `mfra`, which every fragmented file has; on the `<audio src>` fallback the
+  player takes the episode's length from the library and holds a resume point
+  or a seek beyond what the element knows yet until it can reach it.
+
+### The streaming player (0.76.7)
+
+`<audio src>` leaves loading to each browser, and with fragmented MP4 each
+engine fails differently: desktop Chrome and WebKit download the whole file
+before playing, Android Chrome grows the duration as fragments arrive, and
+Firefox reports the full length but can only seek into what it has scanned.
+So the re-listen player streams episodes itself, over Media Source Extensions
+(`packages/ui/src/lib/streamingAudio.ts`; the standard `MediaSource`, or
+Apple's `ManagedMediaSource` on iPhone/iPad), on every platform — web,
+desktop (macOS WKWebView, Windows WebView2), phone:
+
+- **Layout first**: the head (init + `sidx` length) and the tail (`mfra`
+  fragment index) — the same reads review clips use (`readEpisodeAudioMeta`).
+  The full duration is declared to the element before any audio arrives.
+- **Fetch from the playhead**: one fragment first (sound within a round trip),
+  then chunks that grow with the cushion (64 → 256 KB), up to 2 minutes ahead
+  (5 while the page is hidden, for screen-off listening); audio more than 60 s
+  behind is evicted. A seek abandons the chunk in flight and fetches at the
+  target. Every decision is a pure function of what is actually buffered
+  (`streamSchedule.ts`), so seeks and the browser's own evictions are handled
+  alike.
+- **Every source** through the same range fetcher (`episodeRangeFetcher`): the
+  local daemon, Drive via the service worker, Drive from the desktop.
+- **Fallback** to `<audio src>` when the browser has no MSE, the file is a
+  plain MP4, the stream can't start, or fetches keep failing mid-play (then at
+  the same spot, still playing). Recovery (`recoverAudio`, Retry) restarts the
+  stream rather than `load()`-ing a MediaSource URL.
 
 **The remux is not bit-identical, and that is expected.** Re-muxing a file that
 carries an AAC edit list makes the decoder emit the primed samples it had been

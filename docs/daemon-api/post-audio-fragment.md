@@ -45,8 +45,10 @@ per-fragment `+global_sidx`: clients up to 0.76.5 read only the first 4 KB to
 find the first fragment for review clips, and a per-fragment index for a long
 episode would push it past that, sending those clients to text-to-speech.
 
-Apple WebKit ignores `sidx`; it streams the same file through an HLS playlist
-the web service worker builds (`/drive-hls/<id>.m3u8`, `packages/ui/src/lib/hlsPlaylist.ts`).
+The re-listen player streams through Media Source Extensions
+(`packages/ui/src/lib/streamingAudio.ts`) and reads the episode's exact length
+from this `sidx`; plain `<audio src>` readers (the fallback path) benefit from
+it directly.
 
 ## Why this endpoint exists
 

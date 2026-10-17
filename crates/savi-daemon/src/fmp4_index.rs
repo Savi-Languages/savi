@@ -6,8 +6,9 @@
 //! fragments arrive and clamps every seek to what it has read; desktop Chrome
 //! waits for the whole file before reporting any metadata. With one, both know
 //! the full duration from the first few KB and seek by fetching from the right
-//! fragment. (Apple WebKit ignores `sidx`; it gets an HLS playlist over the
-//! same bytes — packages/ui `hlsPlaylist.ts`.)
+//! fragment. (The re-listen player itself now streams through MSE —
+//! packages/ui `streamingAudio.ts` — and reads the length from this `sidx`;
+//! the index matters to any plain `<audio src>` reader.)
 //!
 //! Why not ffmpeg's `-movflags +global_sidx`: it writes one reference per
 //! fragment, ~12 bytes per 2 s, so a 30-minute episode carries an 11 KB index.

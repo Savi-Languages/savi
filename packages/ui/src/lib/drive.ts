@@ -340,8 +340,8 @@ export class DriveClient {
 
   /** Range-aware media fetch for streaming playback. Returns the raw Response
    *  (200 or 206) so the caller (service worker) can pass it through. */
-  async getMedia(fileId: string, range?: string | null): Promise<Response> {
-    const init: RequestInit = { method: "GET" };
+  async getMedia(fileId: string, range?: string | null, signal?: AbortSignal): Promise<Response> {
+    const init: RequestInit = { method: "GET", signal };
     if (range) init.headers = { range };
     return this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, init);
   }

@@ -78,6 +78,71 @@ describe("readEpisodeAudioMeta", () => {
   });
 });
 
+describe("readEpisodeAudioMeta — long episodes and the declared length", () => {
+  /** An mfra with `n` v1 tfra entries (19 bytes each) — big enough, for a
+   *  long episode, to overflow the 64 KB tail read. */
+  function bigMfra(n: number, firstOffset: number): Uint8Array {
+    const tfraSize = 12 + 4 + 4 + 4 + 19 * n;
+    const size = 8 + tfraSize + 16;
+    const b = new Uint8Array(size);
+    const v = new DataView(b.buffer);
+    v.setUint32(0, size);
+    b.set([0x6d, 0x66, 0x72, 0x61], 4); // mfra
+    v.setUint32(8, tfraSize);
+    b.set([0x74, 0x66, 0x72, 0x61], 12); // tfra
+    v.setUint32(16, 0x01000000); // v1
+    v.setUint32(20, 1); // track
+    v.setUint32(24, 0); // 1-byte traf/trun/sample numbers
+    v.setUint32(28, n);
+    for (let i = 0; i < n; i++) {
+      const at = 32 + 19 * i;
+      v.setBigUint64(at, BigInt(i * 88200));
+      v.setBigUint64(at + 8, BigInt(firstOffset + i * 16_000));
+      b[at + 16] = 1;
+      b[at + 17] = 1;
+      b[at + 18] = 1;
+    }
+    const mfro = 8 + tfraSize;
+    v.setUint32(mfro, 16);
+    b.set([0x6d, 0x66, 0x72, 0x6f], mfro + 4);
+    v.setUint32(mfro + 12, size);
+    return b;
+  }
+
+  it("reads the whole index even when it is bigger than the tail read", async () => {
+    const n = 4000; // ~2 h 13 min of 2 s fragments; mfra ≈ 76 KB
+    const mfra = bigMfra(n, 709);
+    expect(mfra.byteLength).toBeGreaterThan(64 * 1024);
+    const mediaEnd = 709 + n * 16_000;
+    const file = new Uint8Array(mediaEnd + mfra.byteLength);
+    file.set(REAL_INIT);
+    file.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], 709); // first moof
+    file.set(mfra, mediaEnd);
+    const meta = await readEpisodeAudioMeta(fetcherOver(file));
+    expect(meta?.index.entries).toHaveLength(n);
+    expect(meta?.mediaEnd).toBe(mediaEnd);
+  });
+
+  it("returns the sidx's declared length when the file carries one", async () => {
+    const sidx = new Uint8Array(40 + 12);
+    const v = new DataView(sidx.buffer);
+    v.setUint32(0, sidx.byteLength);
+    sidx.set([0x73, 0x69, 0x64, 0x78], 4);
+    v.setUint32(8, 0x01000000);
+    v.setUint32(16, 44100);
+    v.setUint16(38, 1);
+    v.setUint32(44, 190 * 44100);
+    const mfra = REAL_MFRA;
+    const file = new Uint8Array(REAL_MFRA_OFFSET + sidx.byteLength + mfra.byteLength);
+    file.set(REAL_INIT);
+    file.set(sidx, 709);
+    file.set(mfra, REAL_MFRA_OFFSET + sidx.byteLength);
+    const meta = (await readEpisodeAudioMeta(fetcherOver(file)))!;
+    expect(meta.init.byteLength).toBe(709); // the index is not init data
+    expect(meta.sidx).toEqual({ ticks: 190 * 44100, timescale: 44100 });
+  });
+});
+
 describe("fetchClip", () => {
   it("pulls a small range for a few seconds of audio", async () => {
     const file = fakeFile();

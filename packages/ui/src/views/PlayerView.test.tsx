@@ -41,6 +41,15 @@ const h = vi.hoisted(() => {
     /** Where the first dialogue line starts (ms) — a long intro for the
      *  condensed-skip tests. */
     introMs: 1_000,
+    /** The streaming player stand-in: off by default, so the other tests run
+     *  the <audio src> path exactly as before. */
+    stream: {
+      supported: false,
+      startResult: true as boolean | "throw",
+      instances: [] as Array<{ opts: { knownDurationMs: number; onFatal: (e: unknown) => void } }>,
+      restarts: 0,
+      destroyed: 0,
+    },
   };
   return { state, MemoryStorage };
 });
@@ -101,6 +110,30 @@ vi.mock("../lib/audioSource", () => ({
       })),
     }),
   primeServiceWorkerToken: () => Promise.resolve(),
+  episodeRangeFetcher: () => async () => ({ bytes: new Uint8Array(), totalSize: 0 }),
+}));
+
+vi.mock("../lib/streamingAudio", () => ({
+  StreamingAudio: class {
+    static supported() {
+      return h.state.stream.supported;
+    }
+    opts: { knownDurationMs: number; onFatal: (e: unknown) => void };
+    constructor(_audio: HTMLAudioElement, _fetch: unknown, opts: { knownDurationMs: number; onFatal: (e: unknown) => void }) {
+      this.opts = opts;
+      h.state.stream.instances.push(this);
+    }
+    async start() {
+      if (h.state.stream.startResult === "throw") throw new Error("head fetch failed");
+      return h.state.stream.startResult;
+    }
+    restart() {
+      h.state.stream.restarts++;
+    }
+    destroy() {
+      h.state.stream.destroyed++;
+    }
+  },
 }));
 
 vi.mock("../lib/useEngagementClock", () => ({
@@ -257,6 +290,11 @@ beforeEach(() => {
   h.state.clockSamples.length = 0;
   h.state.enqueued.length = 0;
   h.state.introMs = 1_000;
+  h.state.stream.supported = false;
+  h.state.stream.startResult = true;
+  h.state.stream.instances.length = 0;
+  h.state.stream.restarts = 0;
+  h.state.stream.destroyed = 0;
   setCondensedPlayback(settingsApi, false);
   setVisibility("visible");
 });
@@ -765,41 +803,80 @@ describe("PlayerView with a length the element doesn't know yet (unindexed fragm
   });
 });
 
-describe("PlayerView HLS fallback (Apple WebKit)", () => {
-  const hlsEpisode = () => {
-    return import("../lib/audioSource").then((src) =>
-      vi.spyOn(src, "resolveAudioUrl").mockResolvedValue({ url: "/drive-hls/f.m3u8", fallbackUrl: "/drive-audio/f" }),
-    );
-  };
+describe("PlayerView over the streaming player", () => {
+  const stream = h.state.stream;
 
-  it("a playlist that fails to load falls back to the plain proxy", async () => {
-    await hlsEpisode();
-    const { media } = await mount();
-    const el = h.state.audio!;
-    expect(el.getAttribute("src")).toBe("/drive-hls/f.m3u8");
-    media.fail(4); // e.g. Safari's HLS requests bypass the service worker
-    await flush();
-    expect(el.getAttribute("src")).toBe("/drive-audio/f");
+  it("streams when the browser can — no <audio src>, the library's length handed over", async () => {
+    stream.supported = true;
+    const src = await import("../lib/audioSource");
+    const resolve = vi.spyOn(src, "resolveAudioUrl");
+    await mount();
+    expect(stream.instances).toHaveLength(1);
+    expect(stream.instances[0].opts.knownDurationMs).toBe(1_200_000);
+    expect(h.state.audio!.getAttribute("src")).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("a file that can't be streamed (plain MP4) plays through <audio src>", async () => {
+    stream.supported = true;
+    stream.startResult = false;
+    await mount();
+    expect(stream.destroyed).toBe(1);
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
+  });
+
+  it("a stream that can't even start (head fetch failed) falls back too, rather than showing an error", async () => {
+    stream.supported = true;
+    stream.startResult = "throw";
+    await mount();
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
     expect(screen.queryByText(/Audio failed to load/)).toBeNull();
   });
 
-  it("a mid-play failure falls back at the same spot, once", async () => {
-    await hlsEpisode();
+  it("recovery restarts the stream instead of load()-ing a MediaSource URL", async () => {
+    stream.supported = true;
     const { media } = await mount();
-    const el = h.state.audio!;
     media.metadata();
     play();
     media.at(300);
-    media.fail(2);
+    media.fail(4); // auto-recovers
     await flush();
-    expect(el.getAttribute("src")).toBe("/drive-audio/f");
+    expect(stream.restarts).toBe(1);
+    expect(h.state.audio!.load).not.toHaveBeenCalled();
+    // The reload restores where the listener was.
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(300);
+  });
+
+  it("Retry on a failed stream restarts it too", async () => {
+    stream.supported = true;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(30);
+    media.fail(4); // auto-recovery: the first restart
+    await flush();
+    media.fail(4); // inside the auto-retry window: shown, with Retry
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+    expect(stream.restarts).toBe(2);
+  });
+
+  it("a stream that keeps failing falls back to <audio src> at the same spot, still playing", async () => {
+    stream.supported = true;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    await act(async () => stream.instances[0].opts.onFatal(new Error("offline")));
+    await flush();
+    expect(stream.destroyed).toBe(1);
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
     media.metadata(); // the plain file loads
     await flush();
     expect(media.m.currentTime).toBe(300);
-    // A second failure is a real one: reported (or auto-recovered), not
-    // another source switch.
-    media.fail(4);
-    await flush();
-    expect(el.getAttribute("src")).toBe("/drive-audio/f");
+    expect(h.state.audio!.play).toHaveBeenCalled();
   });
 });
