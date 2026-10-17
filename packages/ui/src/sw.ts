@@ -16,6 +16,10 @@
 //   /v2/*                    → network-first; offline fallback to the cached
 //                               sidecar for downloaded episodes (and refresh
 //                               the cached sidecar on successful fetches).
+//   /drive-hls/<id>.m3u8     → an HLS playlist over that Drive file, built
+//                               from its init + trailing index (Apple WebKit;
+//                               lib/hlsPlaylist.ts). Its byte ranges are then
+//                               requested from /drive-audio/<id>.
 //   same-origin /assets/*     → cache-first (Vite content-hashes these).
 //   same-origin navigations   → network-first with cached-shell fallback.
 //   everything else           → untouched (falls through to the network).
@@ -25,7 +29,9 @@
 // requests never reaches a cache key. Shell caches are versioned by content
 // hash; activate deletes stale shell caches but NEVER episode caches.
 
-import { driveAudioFileId } from "./lib/driveAudioPath";
+import { driveAudioFileId, driveAudioUrl, driveHlsFileId } from "./lib/driveAudioPath";
+import { buildHlsPlaylist } from "./lib/hlsPlaylist";
+import { initSegmentEnd, mediaTimescale, mfraSizeFromTail, parseMfra, sidxDuration } from "./lib/mp4Index";
 import { driveAudioHeaders, planDriveRange, upstreamRangeHeader } from "./lib/driveRange";
 import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
@@ -123,6 +129,12 @@ sw.addEventListener("fetch", (event) => {
   const driveFileId = driveAudioFileId(url.pathname);
   if (driveFileId) {
     event.respondWith(serveDriveAudio(request, driveFileId, event.clientId));
+    return;
+  }
+
+  const hlsFileId = driveHlsFileId(url.pathname);
+  if (hlsFileId) {
+    event.respondWith(serveDriveHls(hlsFileId, url.searchParams.get("durationMs"), event.clientId));
     return;
   }
 
@@ -249,6 +261,77 @@ async function serveDriveAudio(request: Request, fileId: string, clientId: strin
     status: served.kind === "range" ? 206 : 200,
     headers: driveAudioHeaders(served, total),
   });
+}
+
+/** Bytes `[start, end]` of a Drive file, or null on any failure. */
+async function driveRange(fileId: string, start: number, end: number, clientId: string): Promise<Uint8Array | null> {
+  const upstream = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
+  const res = await driveFetch(upstream, { range: `bytes=${start}-${end}` }, clientId);
+  if (res === null || (res.status !== 206 && res.status !== 200)) return null;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  // A 200 is the whole file (Range ignored): take the window ourselves.
+  return res.status === 200 ? bytes.subarray(start, end + 1) : bytes;
+}
+
+/** How much of the head and tail to read: the init (+ 0.76.5's grouped sidx)
+ *  fits the head; the trailing mfra usually fits the tail, else it is
+ *  re-read at its exact size. */
+const HLS_HEAD_BYTES = 8 * 1024;
+const HLS_TAIL_BYTES = 64 * 1024;
+
+/**
+ * An HLS playlist for a Drive audio file, for Apple WebKit (see
+ * lib/hlsPlaylist.ts). Any failure answers with an error status, never a
+ * guess: the player then falls back to /drive-audio — exactly what it played
+ * before playlists existed.
+ */
+async function serveDriveHls(fileId: string, durationMsParam: string | null, clientId: string): Promise<Response> {
+  try {
+    if (!(await driveTokenFor(clientId, false))) return new Response("drive token unavailable", { status: 401 });
+    const total = await driveFileSize(fileId, clientId);
+    if (total === null) return new Response("size unknown", { status: 502 });
+    const head = await driveRange(fileId, 0, Math.min(total, HLS_HEAD_BYTES) - 1, clientId);
+    if (!head) return new Response("head unreadable", { status: 502 });
+    const initEnd = initSegmentEnd(head);
+    if (initEnd === null) return new Response("not a fragmented file", { status: 415 });
+    const timescale = mediaTimescale(head.subarray(0, initEnd));
+    if (timescale === null) return new Response("no timescale", { status: 415 });
+
+    let tailStart = Math.max(initEnd, total - HLS_TAIL_BYTES);
+    let tail = await driveRange(fileId, tailStart, total - 1, clientId);
+    const mfraSize = tail ? mfraSizeFromTail(tail) : null;
+    if (!tail || mfraSize === null) return new Response("no index", { status: 415 });
+    if (mfraSize > tail.byteLength) {
+      tailStart = total - mfraSize;
+      tail = await driveRange(fileId, tailStart, total - 1, clientId);
+      if (!tail) return new Response("index unreadable", { status: 502 });
+    }
+    const index = parseMfra(tail, tailStart, timescale);
+    if (!index) return new Response("no index", { status: 415 });
+
+    // The exact length: the sidx's own sum (0.76.5+), else the library's.
+    const declared = sidxDuration(head);
+    const knownMs = Number(durationMsParam);
+    const totalTicks = declared
+      ? Math.round((declared.ticks / declared.timescale) * timescale)
+      : Number.isFinite(knownMs) && knownMs > 0
+        ? Math.round((knownMs / 1000) * timescale)
+        : null;
+    const playlist = buildHlsPlaylist({
+      initEnd,
+      index,
+      mediaEnd: total - mfraSize,
+      totalTicks,
+      segmentUri: driveAudioUrl(fileId),
+    });
+    if (!playlist) return new Response("index unusable", { status: 415 });
+    return new Response(playlist, {
+      status: 200,
+      headers: { "content-type": "application/vnd.apple.mpegurl", "cache-control": "no-store" },
+    });
+  } catch {
+    return new Response("playlist failed", { status: 502 });
+  }
 }
 
 /**

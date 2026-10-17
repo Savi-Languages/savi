@@ -4316,3 +4316,48 @@ async fn target_analysis_preserves_raw_compounds_for_hover_and_player() {
     assert_eq!(body["lines"][0]["tokens"][0]["lemma"],"理事長");
     assert_eq!(body["lines"][0]["tokens"][0]["parts"][0]["lemma"],"理事");
 }
+
+// ── POST /v2/audio/fragment (the Drive migration's remuxer) ──────────────
+
+async fn post_fragment(env: &TestEnv, bytes: Vec<u8>) -> (StatusCode, Vec<u8>) {
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v2/audio/fragment")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "audio/mp4")
+        .body(Body::from(bytes))
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(req).await.unwrap();
+    let status = res.status();
+    (status, res.into_body().collect().await.unwrap().to_bytes().to_vec())
+}
+
+#[tokio::test]
+async fn audio_fragment_indexes_old_fragmented_input_and_returns_indexed_input_untouched() {
+    if !ffmpeg_available() {
+        eprintln!("skipping audio_fragment route test: ffmpeg not on PATH");
+        return;
+    }
+    let env = test_env();
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.m4a");
+    let status = crate::proc::tool("ffmpeg")
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=6"])
+        .args(["-c:a", "aac", "-movflags", "+cmaf", "-frag_duration", "2000000"])
+        .arg(&old)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let old_bytes = std::fs::read(&old).unwrap();
+    assert!(condense::is_fragmented_mp4(&old_bytes) && !condense::is_indexed_fragmented_mp4(&old_bytes));
+
+    // The pre-0.76.5 format is no longer "already done": it gains the index.
+    let (status, indexed) = post_fragment(&env, old_bytes.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(condense::is_indexed_fragmented_mp4(&indexed));
+
+    // The current format comes back byte-for-byte: retries stay free.
+    let (status, again) = post_fragment(&env, indexed.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, indexed);
+}

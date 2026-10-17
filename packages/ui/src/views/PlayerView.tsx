@@ -19,6 +19,7 @@ import {
   followsCloud,
   openingPosition,
   REMOTE_HOLD_MAX_MS,
+  END_GUARD_MS,
   resumePositionMs,
   type Provisional,
   type SaveOptions,
@@ -243,6 +244,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  // What to play if `audioSrc` fails: the plain Drive proxy behind an HLS
+  // playlist (Apple WebKit). Used once, then cleared.
+  const fallbackSrcRef = useRef<string | null>(null);
+  // Resume playback once the fallback source has loaded.
+  const playAfterFallbackRef = useRef(false);
   // Bumped by Retry when the URL itself never resolved (e.g. the Drive token
   // mint failed): re-running resolution is the only way out of that state.
   const [audioUrlNonce, setAudioUrlNonce] = useState(0);
@@ -256,6 +262,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           return;
         }
         revoke = resolved.revoke;
+        fallbackSrcRef.current = resolved.fallbackUrl ?? null;
         setAudioSrc(resolved.url);
       })
       .catch((e: unknown) => {
@@ -357,6 +364,46 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // the real position, on every device.
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
     restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
+
+  // The episode's length as the library knows it. A fragmented MP4 without an
+  // up-front index (everything before 0.76.5, until migrated) reveals its
+  // length to the element only as fragments arrive — 0:30, then 1:30, … — and
+  // the element clamps every seek to that. The library's figure is what the
+  // seek bar and the resume rules go by; a position past what the element
+  // knows yet is HELD (`pendingSeekRef`) and applied when it gets there.
+  const knownDurationMs = episode.durationMs > 0 ? episode.durationMs : 0;
+  // What the seek bar spans: the whole episode, even while the element knows
+  // only its first fragments — so a drag can go anywhere from the start.
+  const shownDurationMs = Math.max(durationMs, knownDurationMs);
+  const elementDurationMs = (audio: HTMLAudioElement): number =>
+    Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 0;
+  const lengthMs = (audio: HTMLAudioElement): number => Math.max(elementDurationMs(audio), knownDurationMs);
+  const reachable = (audio: HTMLAudioElement, ms: number): boolean =>
+    audio.readyState >= 1 && ms <= elementDurationMs(audio);
+
+  // Apply a held position once the element can reach it — or drop it once the
+  // whole file is read and it lies past the end (the library overstated the
+  // length): start fresh, like `resumePositionMs` for a spot past the end.
+  const applyHeldSeek = (audio: HTMLAudioElement): void => {
+    const held = pendingSeekRef.current;
+    if (held === null || audio.readyState < 1 || recoveringRef.current) return;
+    if (!reachable(audio, held)) {
+      const b = audio.buffered;
+      const fullyRead = b.length > 0 && b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;
+      if (!fullyRead) return;
+      pendingSeekRef.current = null;
+      if (held < elementDurationMs(audio) - END_GUARD_MS) reanchoredSeek(audio, held);
+    } else {
+      pendingSeekRef.current = null;
+      reanchoredSeek(audio, held);
+    }
+    const at = audio.currentTime * 1000;
+    lastSampleMsRef.current = at;
+    lastGoodRef.current = { posMs: at, durMs: lengthMs(audio), atMs: movedAtRef.current || Date.now() };
+    setCurrentMs(at);
+    setActiveIndex(findActiveLineIndex(linesRef.current, at));
+    updatePositionState();
+  };
 
   // While a cloud answer is undecided — the first read, or a refresh read —
   // and the listener hasn't seeked since it started, what a decision would
@@ -585,18 +632,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     (saved: StoredPosition | null): boolean => {
       const audio = audioRef.current;
       if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return false;
-      const target = resumePositionMs(saved?.positionMs ?? null, audio.duration * 1000);
+      const target = resumePositionMs(saved?.positionMs ?? null, lengthMs(audio));
       if (Math.abs(target - audio.currentTime * 1000) < 1000) return false;
-      // Following the other device is not listening here — re-anchor.
-      reanchoredSeek(audio, target);
+      // Following the other device is not listening here — re-anchor. Past
+      // what the element knows yet: held, applied when it gets there.
+      if (reachable(audio, target)) reanchoredSeek(audio, target);
+      else pendingSeekRef.current = target;
       restoreAnchorRef.current = target;
       lastSampleMsRef.current = target;
-      lastGoodRef.current = { posMs: target, durMs: audio.duration * 1000, atMs: saved?.updatedAtMs ?? Date.now() };
+      lastGoodRef.current = { posMs: target, durMs: lengthMs(audio), atMs: saved?.updatedAtMs ?? Date.now() };
       // The stored row must match the screen: a reopen here resumes at the
       // followed spot, not at whatever this device saved before following.
       // Local only, stamped with the followed row's own time — the cloud
       // already holds it — and what was held back is superseded.
-      positions.save(posKey, target, audio.duration * 1000, {
+      positions.save(posKey, target, lengthMs(audio), {
         localOnly: true,
         observedAtMs: saved?.updatedAtMs ?? Date.now(),
       });
@@ -710,12 +759,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       setActiveIndex(findActiveLineIndex(linesRef.current, ms));
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
-      if (audio.readyState >= 1 /* HAVE_METADATA */) {
+      if (reachable(audio, ms)) {
         // Never measured as listening — in either direction, and even when a
         // stall follows (the seek's own timeupdate waits for data).
+        pendingSeekRef.current = null;
         reanchoredSeek(audio, ms);
         updatePositionState();
       } else {
+        // Before metadata, or past what the element knows of the length yet:
+        // held, applied on metadata / as the length grows.
         pendingSeekRef.current = ms;
       }
     },
@@ -1102,12 +1154,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <input
             type="range"
             min={0}
-            max={Math.max(1, Math.round(durationMs))}
-            value={Math.min(Math.round(currentMs), Math.round(durationMs))}
+            max={Math.max(1, Math.round(shownDurationMs))}
+            value={Math.min(Math.round(currentMs), Math.round(shownDurationMs))}
             onChange={(e) => seekToMs(Number(e.currentTarget.value))}
             aria-label="Seek"
           />
-          <span>{formatDuration(durationMs)}</span>
+          <span>{formatDuration(shownDurationMs)}</span>
         </div>
         <div className="buttons-row">
           <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">
@@ -1143,6 +1195,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             if (savePosition(good.posMs, good.durMs, { flush: true, observedAtMs: good.atMs })) {
               dirtyRef.current = false;
             }
+          }
+          // An HLS playlist that failed (Apple WebKit): switch, once, to the
+          // plain proxy — exactly what played before playlists existed — at
+          // the same spot, still playing if it was.
+          const fallback = fallbackSrcRef.current;
+          if (fallback) {
+            fallbackSrcRef.current = null;
+            const el = audioRef.current;
+            const at = el ? recoveryPositionMs(el.currentTime * 1000, good?.posMs ?? currentMsRef.current) : null;
+            if (at !== null && restoredRef.current) pendingSeekRef.current = at;
+            playAfterFallbackRef.current = wantPlayRef.current;
+            setAudioError(null);
+            setAudioSrc(fallback);
+            return;
           }
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
           // 3 decode, 4 src-not-supported (load refused). Name the code so a
@@ -1206,6 +1272,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           positions.finish(posKey, (audioRef.current?.duration ?? NaN) * 1000);
           dirtyRef.current = false;
           lastGoodRef.current = null;
+          pendingSeekRef.current = null;
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
@@ -1216,11 +1283,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           audio.playbackRate = speed;
           if (pendingSeekRef.current !== null) {
             // A user seek that arrived before metadata was ready, or the
-            // position a recovery reload is restoring — apply it now. It IS
-            // the listener's position, so it also counts as the restore.
+            // position a recovery reload is restoring — apply it now (or hold
+            // it until the element can reach it). It IS the listener's
+            // position, so it also counts as the restore.
             const to = pendingSeekRef.current;
-            pendingSeekRef.current = null;
-            reanchoredSeek(audio, to);
+            if (reachable(audio, to)) {
+              pendingSeekRef.current = null;
+              reanchoredSeek(audio, to);
+            }
             if (!restoredRef.current) restoreAnchorRef.current = to;
             restoredRef.current = true;
           } else if (!restoredRef.current) {
@@ -1233,10 +1303,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             const decided = cloudSettledRef.current;
             const saved = decided ? openingPosition(local, cloudRef.current) : local;
             if (decided) cloudAppliedRef.current = true;
-            const target = resumePositionMs(saved?.positionMs ?? null, durMs);
+            // Judged against the episode's known length: the element may know
+            // only the first fragments of it yet, and a spot past THAT is not
+            // "finished", it is "not loaded yet".
+            const target = resumePositionMs(saved?.positionMs ?? null, lengthMs(audio));
             // Resuming a provisional row (left before its answer): keep its
             // anchor, so the decision this mount makes is the one it would have.
             restoreAnchorRef.current = saved?.provisional?.anchorMs ?? target;
+            if (target > 0 && !reachable(audio, target)) pendingSeekRef.current = target;
             if (decided && local?.provisional) {
               // That decision is made now: store the winner as an ordinary row.
               if (saved === local) {
@@ -1246,7 +1320,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               }
             }
             if (target > 0) {
-              reanchoredSeek(audio, target);
+              if (pendingSeekRef.current === null) reanchoredSeek(audio, target);
               setCurrentMs(target);
             }
           }
@@ -1254,13 +1328,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           lastGoodRef.current = { posMs: audio.currentTime * 1000, durMs, atMs: Date.now() };
           updatePositionState();
           applyCloudOnce();
+          if (playAfterFallbackRef.current) {
+            playAfterFallbackRef.current = false;
+            void audio.play().catch(() => {
+              // onError / the Play button take it from here
+            });
+          }
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {
             setDurationMs(e.currentTarget.duration * 1000);
             updatePositionState();
+            applyHeldSeek(e.currentTarget);
           }
         }}
+        onProgress={(e) => applyHeldSeek(e.currentTarget)}
       />
     </div>
   );

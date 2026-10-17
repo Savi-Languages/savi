@@ -130,19 +130,35 @@ const DUR_S = 1200;
 
 /** Script the <audio> element jsdom renders but can't play. */
 function fakeMedia(el: HTMLAudioElement) {
-  const m = { readyState: 0, currentTime: 0, paused: true, ended: false, error: null as MediaError | null };
+  const m = {
+    readyState: 0,
+    currentTime: 0,
+    paused: true,
+    ended: false,
+    error: null as MediaError | null,
+    /** What the element reports once it has metadata. An unindexed fragmented
+     *  file reveals its length as fragments arrive (`grow`). */
+    duration: DUR_S,
+    /** End of the buffered range, for "the whole file has been read". */
+    bufferedEnd: 0,
+  };
   Object.defineProperties(el, {
     readyState: { get: () => m.readyState, configurable: true },
-    // Like a real element: a seek fires `timeupdate` (asynchronously).
+    // Like a real element: a seek fires `timeupdate` (asynchronously), and is
+    // clamped to the duration the element knows.
     currentTime: {
       get: () => m.currentTime,
       set: (v: number) => {
-        m.currentTime = v;
+        m.currentTime = m.readyState >= 1 ? Math.min(v, m.duration) : v;
         queueMicrotask(() => el.dispatchEvent(new Event("timeupdate")));
       },
       configurable: true,
     },
-    duration: { get: () => (m.readyState >= 1 ? DUR_S : NaN), configurable: true },
+    duration: { get: () => (m.readyState >= 1 ? m.duration : NaN), configurable: true },
+    buffered: {
+      get: () => ({ length: m.bufferedEnd > 0 ? 1 : 0, start: () => 0, end: () => m.bufferedEnd }),
+      configurable: true,
+    },
     paused: { get: () => m.paused, configurable: true },
     ended: { get: () => m.ended, configurable: true },
     error: { get: () => m.error, configurable: true },
@@ -177,6 +193,16 @@ function fakeMedia(el: HTMLAudioElement) {
       m.currentTime = seconds;
       vi.setSystemTime(Date.now() + 200); // past the 100 ms sample throttle
       el.dispatchEvent(new Event("timeupdate"));
+    },
+    /** The element learns more of an unindexed file's length. */
+    grow(seconds: number) {
+      m.duration = seconds;
+      el.dispatchEvent(new Event("durationchange"));
+    },
+    /** The whole file has been read: its length is final. */
+    fullyBuffered() {
+      m.bufferedEnd = m.duration;
+      el.dispatchEvent(new Event("progress"));
     },
     fail(code = 4) {
       m.error = { code, message: "Format error" } as MediaError;
@@ -675,5 +701,105 @@ describe("PlayerView resume points", () => {
     await flush();
     expect(resolve).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+describe("PlayerView with a length the element doesn't know yet (unindexed fragmented MP4)", () => {
+  it("a saved spot beyond what has loaded is held — not reset to 0 — and applied once reachable", async () => {
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 600_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    media.m.duration = 30; // Android Chrome: 0:30 known so far
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(0); // can't seek there yet…
+    media.at(0);
+    setVisibility("hidden");
+    await flush();
+    expect(local()?.positionMs).toBe(600_000); // …and the wait never saves 0
+    setVisibility("visible");
+    media.grow(90);
+    expect(media.m.currentTime).toBe(0);
+    media.grow(700);
+    await flush();
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("dragging past what has loaded is held and applied when the element can get there", async () => {
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    expect(media.m.currentTime).toBe(0);
+    expect((screen.getByLabelText("Seek") as HTMLInputElement).value).toBe("900000");
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("the seek bar spans the episode's known length from the start", async () => {
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    expect((screen.getByLabelText("Seek") as HTMLInputElement).max).toBe("1200000");
+  });
+
+  it("a hold the file can never satisfy is dropped once the whole file is read", async () => {
+    // The library's length overstated the file (e.g. a rebuilt, shorter take).
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 600_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    media.grow(500);
+    media.fullyBuffered();
+    await flush();
+    // Like resumePositionMs for a spot past the end: start fresh — and the
+    // player is usable again (saves are no longer held back).
+    play();
+    media.at(10);
+    vi.setSystemTime(Date.now() + 6_000); // past the 5 s save throttle
+    media.at(20);
+    await flush();
+    expect(local()?.positionMs).toBe(20_000);
+  });
+});
+
+describe("PlayerView HLS fallback (Apple WebKit)", () => {
+  const hlsEpisode = () => {
+    return import("../lib/audioSource").then((src) =>
+      vi.spyOn(src, "resolveAudioUrl").mockResolvedValue({ url: "/drive-hls/f.m3u8", fallbackUrl: "/drive-audio/f" }),
+    );
+  };
+
+  it("a playlist that fails to load falls back to the plain proxy", async () => {
+    await hlsEpisode();
+    const { media } = await mount();
+    const el = h.state.audio!;
+    expect(el.getAttribute("src")).toBe("/drive-hls/f.m3u8");
+    media.fail(4); // e.g. Safari's HLS requests bypass the service worker
+    await flush();
+    expect(el.getAttribute("src")).toBe("/drive-audio/f");
+    expect(screen.queryByText(/Audio failed to load/)).toBeNull();
+  });
+
+  it("a mid-play failure falls back at the same spot, once", async () => {
+    await hlsEpisode();
+    const { media } = await mount();
+    const el = h.state.audio!;
+    media.metadata();
+    play();
+    media.at(300);
+    media.fail(2);
+    await flush();
+    expect(el.getAttribute("src")).toBe("/drive-audio/f");
+    media.metadata(); // the plain file loads
+    await flush();
+    expect(media.m.currentTime).toBe(300);
+    // A second failure is a real one: reported (or auto-recovered), not
+    // another source switch.
+    media.fail(4);
+    await flush();
+    expect(el.getAttribute("src")).toBe("/drive-audio/f");
   });
 });

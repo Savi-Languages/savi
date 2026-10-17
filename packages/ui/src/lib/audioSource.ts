@@ -3,13 +3,15 @@
 //  - daemon    : the local daemon URL (desktop, local episodes) — has ?token=.
 //  - drive-sw  : /drive-audio/<fileId>, intercepted by the service worker,
 //                which adds the Drive bearer the <audio> element can't set and
-//                streams Drive's 206 through (web / phone PWA).
+//                streams Drive's 206 through (web / phone PWA). Apple WebKit
+//                gets /drive-hls/<fileId>.m3u8 instead — an HLS playlist the
+//                SW builds over the same file — with /drive-audio as fallback.
 //  - drive-blob: no service worker (Tauri webview) — fetch the whole file with
 //                the bearer and hand back an object URL (episodes are ~10-15MB;
 //                WebKit range-serves blob URLs natively).
 
 import { daemonApi, drive } from "./instances";
-import { driveAudioUrl } from "./driveAudioPath";
+import { driveAudioUrl, driveHlsUrl } from "./driveAudioPath";
 import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
@@ -19,6 +21,24 @@ export interface ResolvedAudio {
   url: string;
   /** Revoke an object URL when the player unmounts (drive-blob only). */
   revoke?: () => void;
+  /** Play this instead if `url` fails (the HLS playlist → the plain proxy):
+   *  never worse than before the playlist existed. */
+  fallbackUrl?: string;
+}
+
+/**
+ * Apple WebKit (Safari, every iPhone browser): it downloads a whole fragmented
+ * MP4 before playing it through `<audio src>`, but streams HLS natively.
+ * Keyed on the ENGINE, not on `canPlayType` alone: Chrome on Android also
+ * answers "maybe" for HLS, and it streams the indexed file fine as it is.
+ */
+export function prefersNativeHls(): boolean {
+  try {
+    if (typeof navigator === "undefined" || navigator.vendor !== "Apple Computer, Inc.") return false;
+    return document.createElement("audio").canPlayType("application/vnd.apple.mpegurl") !== "";
+  } catch {
+    return false;
+  }
 }
 
 function hasServiceWorker(): boolean {
@@ -65,6 +85,10 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
   const fileId = episode.drive!.audioFileId;
   if (hasServiceWorker()) {
     await primeServiceWorkerToken();
+    if (prefersNativeHls()) {
+      const known = episode.durationMs > 0 ? episode.durationMs : null;
+      return { url: driveHlsUrl(fileId, known), fallbackUrl: driveAudioUrl(fileId) };
+    }
     return { url: driveAudioUrl(fileId) };
   }
   const res = await drive.getMedia(fileId);

@@ -288,6 +288,39 @@ Existing libraries are converted in place by
 a stream copy, verified per file, idempotent, and it leaves the original in
 place on any failure.
 
+### The up-front index (0.76.5)
+
+CMAF writes its `moov` before the length is known — duration 0 — and its only
+index (`mfra`) sits at the end, where a streaming `<audio>` never looks. So
+browsers could not learn an episode's length or seek ahead without reading
+every fragment: Android Chrome grew the duration as fragments arrived and
+clamped every seek to it (which also defeated resume), and desktop Chrome
+waited for the whole file before reporting any metadata.
+
+Every fragmented file now also carries a **grouped `sidx`** between `moov`
+and the first `moof` (`savi_daemon::fmp4_index`, applied by
+`condense::index_in_place` to every new deliverable). It is standard
+ISO/IEC 14496-12, at most 200 references (init + index < 3 KB, so clients up
+to 0.76.4 still find the first fragment in their 4 KB head read), and
+lossless: every byte kept, the `mfra` offsets shifted to match. Chrome then
+knows the full duration from the first few KB and seeks by fetching from the
+right fragment.
+
+- **Migration:** local files — the daemon, in the background, once per start
+  (`index_migration.rs`); Drive files — the desktop client's audio upgrade pass
+  (`apps/desktop/src/fragmentMigration.ts`, via
+  [`POST /v2/audio/fragment`](daemon-api/post-audio-fragment.md); done-stamp in
+  the `audioIndexMigration` settings row).
+- **Apple WebKit** (Safari, every iPhone browser) ignores `sidx` and downloads a
+  fragmented file whole. The web service worker serves it an **HLS playlist**
+  over the same file instead (`/drive-hls/<id>.m3u8`,
+  `packages/ui/src/lib/hlsPlaylist.ts` — Apple's single-file byte-range layout,
+  built from the `mfra`, so it works on unmigrated files too). If the playlist
+  fails, the player falls back to the plain `/drive-audio/<id>` proxy.
+- **Unmigrated files still play** as before; the player additionally takes the
+  episode's length from the library and holds a resume point or a seek beyond
+  what the element knows yet until it can reach it, instead of resetting to 0.
+
 **The remux is not bit-identical, and that is expected.** Re-muxing a file that
 carries an AAC edit list makes the decoder emit the primed samples it had been
 trimming: the output gains exactly one run of digital silence (measured: 1024

@@ -17,3 +17,23 @@ export function driveAudioFileId(pathname: string): string | null {
 export function driveAudioUrl(fileId: string): string {
   return `${DRIVE_AUDIO_PREFIX}${encodeURIComponent(fileId)}`;
 }
+
+/** The path prefix of the HLS playlist the SW builds for a Drive audio file —
+ *  Apple WebKit's way to stream it (lib/hlsPlaylist.ts). */
+export const DRIVE_HLS_PREFIX = "/drive-hls/";
+const HLS_SUFFIX = ".m3u8";
+
+/** The Drive file id in a `/drive-hls/<id>.m3u8` pathname, or null. */
+export function driveHlsFileId(pathname: string): string | null {
+  if (!pathname.startsWith(DRIVE_HLS_PREFIX) || !pathname.endsWith(HLS_SUFFIX)) return null;
+  const id = decodeURIComponent(pathname.slice(DRIVE_HLS_PREFIX.length, -HLS_SUFFIX.length));
+  return id.length > 0 && !id.includes("/") ? id : null;
+}
+
+/** The playlist URL for a Drive audio file. `durationMs` (the library's known
+ *  length) lets a pre-0.76.5 file — no `sidx` to read it from — get an exact
+ *  last segment. */
+export function driveHlsUrl(fileId: string, durationMs: number | null): string {
+  const base = `${DRIVE_HLS_PREFIX}${encodeURIComponent(fileId)}${HLS_SUFFIX}`;
+  return durationMs !== null && durationMs > 0 ? `${base}?durationMs=${Math.round(durationMs)}` : base;
+}

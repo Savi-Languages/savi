@@ -1,7 +1,8 @@
 # `POST /v2/audio/fragment`
 
-> Remux audio bytes into a **fragmented** MP4 (CMAF, 2 s fragments). Bytes in,
-> bytes out — a stream copy, no re-encode, no quality loss.
+> Bring audio bytes to the current format: a **fragmented** MP4 (CMAF, 2 s
+> fragments) with an up-front **`sidx` index** (0.76.5). Bytes in, bytes out —
+> no re-encode, no quality loss.
 
 ## Request
 
@@ -14,26 +15,54 @@
 
 ## Response
 
-`200` with `Content-Type: audio/mp4` and the fragmented bytes. Input that is
-**already fragmented is returned untouched**, so callers can retry freely.
+`200` with `Content-Type: audio/mp4` and the converted bytes:
 
-`400` on an empty body; `500` if ffmpeg is missing or the remux fails.
+| Input | What happens |
+|---|---|
+| fragmented **and** indexed (current) | **returned untouched**, so callers can retry freely |
+| fragmented, no index (0.29.0 – 0.76.4) | the `sidx` is inserted directly — every original byte kept, the trailing `mfra`'s offsets shifted to match; no ffmpeg |
+| plain MP4, or a fragmented layout the inserter refuses | stream-copy remux through ffmpeg, then indexed |
+
+`400` on an empty body; `500` if ffmpeg is missing or the conversion fails.
+
+**Changed in 0.76.5:** "already done" used to mean *fragmented*; it now means
+*fragmented and indexed*, so 0.29.0 – 0.76.4 files are no longer returned
+untouched. Request and response shapes are unchanged.
+
+## Why the index
+
+CMAF writes its `moov` before the length is known, so it says duration 0, and
+its only index (`mfra`) sits at the end, where a streaming reader never looks.
+Without an index up front, Chrome on Android grows the duration as fragments
+arrive (0:30 → 1:30 → …) and clamps every seek to what it has read; desktop
+Chrome waits for the whole file before reporting any metadata. With it, both
+know the full duration from the first few KB and seek by fetching from the
+right fragment.
+
+The index is **grouped** — at most 200 references, each spanning consecutive
+fragments (`crates/savi-daemon/src/fmp4_index.rs`) — rather than ffmpeg's
+per-fragment `+global_sidx`: clients up to 0.76.4 read only the first 4 KB to
+find the first fragment for review clips, and a per-fragment index for a long
+episode would push it past that, sending those clients to text-to-speech.
+
+Apple WebKit ignores `sidx`; it streams the same file through an HLS playlist
+the web service worker builds (`/drive-hls/<id>.m3u8`, `packages/ui/src/lib/hlsPlaylist.ts`).
 
 ## Why this endpoint exists
 
-New captures are fragmented at the source (`condense::FRAGMENT_ARGS`, 0.29.0),
-and a local library is converted by
-[`scripts/fragment-library-audio.sh`](../../scripts/fragment-library-audio.sh).
-Neither reaches audio that lives in the user's **Google Drive**: the Drive
-credential is held by the webview and by nothing a shell script can touch —
-the same separation that keeps the daemon credential-free.
+New captures are indexed at the source (`condense::index_in_place`), and the
+local library is migrated by the daemon itself in the background
+(`index_migration.rs`, once per start). Neither reaches audio that lives in the
+user's **Google Drive**: the Drive credential is held by the webview and by
+nothing the daemon may touch — the same separation that keeps the daemon
+credential-free.
 
-So the migration is split, and this is the middle of it:
+So the Drive migration is split, and this is the middle of it:
 
 | | |
 |---|---|
 | the client | downloads from Drive and uploads back (holds the token) |
-| the daemon | remuxes the bytes (holds no token, makes no outbound request) |
+| the daemon | converts the bytes (holds no token, makes no outbound request) |
 | Drive | keeps the same file id and `appProperties` (`resumableUpdate`) |
 
 This is why the endpoint is **stateless and episode-agnostic** rather than
@@ -43,16 +72,19 @@ which CLAUDE.md forbids.
 
 ## Notes
 
-- **Not bit-identical, by nature.** Re-muxing a file carrying an AAC edit list
-  makes the decoder emit the primed samples it had been trimming: the output
-  gains one run of digital silence (measured: 1024 samples / 23 ms, amplitude
-  zero) and everything after shifts by that much. Inaudible, but it means line
-  timings are up to 23 ms early against migrated audio.
-- Callers should verify the result really is fragmented before writing it back
-  — an ffmpeg that silently ignored the flags would otherwise produce a clean
-  "successful" migration that achieved nothing and then marked itself done.
+- **Index insertion is bit-preserving**: the media bytes are identical, only
+  moved by the size of the inserted box. The ffmpeg remux path is **not
+  bit-identical, by nature**: re-muxing a file carrying an AAC edit list makes
+  the decoder emit the primed samples it had been trimming — one run of
+  digital silence (1024 samples / 23 ms) — so line timings can be up to 23 ms
+  early against audio that took that path.
+- Callers should verify the result really is indexed before writing it back —
+  an older daemon (≤ 0.76.4) returns fragmented-but-unindexed audio, and
+  accepting it would let a migration "succeed", achieve nothing, and mark
+  itself done.
 
 ## Related
 
 - [`docs/README.md`](../README.md) — the audio format section
-- `apps/desktop/src/fragmentMigration.ts` — the client half of the migration
+- `apps/desktop/src/fragmentMigration.ts` — the client half of the Drive
+  migration (done-stamp: the `audioIndexMigration` settings row)

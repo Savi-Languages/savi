@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipByteRange, initSegmentEnd, mediaTimescale, mfraSizeFromTail, parseMfra } from "./mp4Index";
+import { clipByteRange, initSegmentEnd, mediaTimescale, mfraSizeFromTail, parseMfra, sidxDuration } from "./mp4Index";
 import {
   REAL_FILE_SIZE,
   REAL_FRAGMENT_COUNT,
@@ -96,5 +96,62 @@ describe("clipByteRange", () => {
     expect(clipByteRange(index, REAL_FILE_SIZE, 5_000, 5_000)).toBeNull();
     expect(clipByteRange(index, REAL_FILE_SIZE, 9_000, 1_000)).toBeNull();
     expect(clipByteRange({ entries: [], timescale: 44100 }, 100, 0, 1)).toBeNull();
+  });
+});
+
+/** A version-1 `sidx` with the given reference durations (ticks). */
+function sidxBox(timescale: number, durations: number[], earliest = 0): Uint8Array {
+  // header 8 | version/flags 4 | reference_ID 4 | timescale 4 |
+  // earliest_presentation_time 8 | first_offset 8 | reserved 2 | count 2 | refs
+  const size = 40 + 12 * durations.length;
+  const b = new Uint8Array(size);
+  const v = new DataView(b.buffer);
+  v.setUint32(0, size);
+  b.set([0x73, 0x69, 0x64, 0x78], 4); // "sidx"
+  v.setUint32(8, 0x01000000); // version 1
+  v.setUint32(12, 1); // reference_ID
+  v.setUint32(16, timescale);
+  v.setBigUint64(20, BigInt(earliest));
+  v.setBigUint64(28, 0n); // first_offset
+  v.setUint16(38, durations.length);
+  durations.forEach((d, i) => {
+    v.setUint32(40 + 12 * i, 1000); // referenced_size
+    v.setUint32(44 + 12 * i, d);
+    v.setUint32(48 + 12 * i, 0x90000000); // SAP
+  });
+  return b;
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
+const MOOF = new Uint8Array([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]);
+
+describe("indexed files (0.76.5: ftyp | moov | sidx | moof …)", () => {
+  it("the init segment ends where the sidx begins — the sidx is not init data", () => {
+    const head = concat(REAL_INIT, sidxBox(REAL_TIMESCALE, [88200, 88200]), MOOF);
+    expect(initSegmentEnd(head)).toBe(709);
+  });
+
+  it("old files still end the init at the first moof", () => {
+    expect(initSegmentEnd(concat(REAL_INIT, MOOF))).toBe(709);
+  });
+
+  it("sidxDuration sums the references, in the sidx's own timescale", () => {
+    const head = concat(REAL_INIT, sidxBox(44100, [441000, 441000, 22050]), MOOF);
+    expect(sidxDuration(head)).toEqual({ ticks: 904050, timescale: 44100 });
+  });
+
+  it("sidxDuration is null with no sidx, or one cut off by the head read", () => {
+    expect(sidxDuration(concat(REAL_INIT, MOOF))).toBeNull();
+    const full = concat(REAL_INIT, sidxBox(44100, [441000, 441000]), MOOF);
+    expect(sidxDuration(full.subarray(0, 709 + 40))).toBeNull();
   });
 });
