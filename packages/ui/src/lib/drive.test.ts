@@ -147,6 +147,9 @@ describe("listSaviFiles", () => {
       "key='saviV' and value='1'",
     );
     expect(decodeURIComponent(calls[0].url)).toContain("description");
+    // The largest page Drive allows: each episode is several files, and every
+    // page is a sequential round trip the "Opening episode…" screen waits on.
+    expect(new URL(calls[0].url).searchParams.get("pageSize")).toBe("1000");
   });
 });
 

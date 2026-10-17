@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.8 — Steady seek bar; faster restored episode links
+
+- Dragging or tapping the seek bar no longer sends the playhead back to the start first. It used to seek on every movement — touching near the knob jumped playback there, each tiny move restarted the stream's loading, and the playing position kept pulling the knob back mid-drag. The bar now previews where you drag and seeks once, on release (keyboard arrows still seek at once).
+- Opening a show or episode from a restored or reloaded link waits on far fewer round trips: the Drive library is listed 1000 files per request instead of 100. (Resolving the link's opaque tokens costs ~40 ms even for 2000 episodes — not the wait.)
+
 ## 0.76.7 — A streaming player on every platform
 
 - Episodes start within moments of opening, know their full length at once, and a drag goes straight to where you dropped it — loading from there — on every platform. The re-listen player now streams audio itself (Media Source Extensions) instead of leaving loading to each browser's `<audio src>`, which with fragmented MP4 failed differently everywhere: desktop Chrome and the Mac app downloaded the whole file first, Android Chrome grew the duration as it loaded (0:30 → 1:30 → 30:00), and Firefox snapped a drag back near the start. It fetches only the audio from the playhead onward (one fragment first, then growing chunks, a few minutes ahead), abandons a chunk when you seek, and works the same over the daemon, Drive on the web and Drive on the desktop; iPhone/iPad use Apple's ManagedMediaSource. A browser without MSE, or a plain MP4, plays through `<audio src>` as before; so does a stream whose fetches keep failing, at the same spot.

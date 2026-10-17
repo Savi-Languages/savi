@@ -792,6 +792,41 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   }, [posKey, episode.id, applyCloudOnce]);
 
   // ── Controls ───────────────────────────────────────────────────────────
+  // The seek bar SCRUBS while a finger or the mouse button is down: it shows
+  // where you are dragging, and nothing else moves it — and the audio seeks
+  // once, on release. Seeking on every movement made the playhead chase the
+  // finger (touching near the knob first sent it back to the start), and
+  // each of those seeks abandoned and restarted the stream's loading; the
+  // playing position kept rewriting the knob mid-drag.
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const scrubbingRef = useRef(false);
+  const scrubMsRef = useRef<number | null>(null);
+  // One stable function for the window listeners (added and removed across
+  // renders), reading the latest commit through a ref.
+  const commitScrubRef = useRef<() => void>(() => {});
+  const [commitScrub] = useState(() => (): void => commitScrubRef.current());
+  commitScrubRef.current = () => {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    window.removeEventListener("pointerup", commitScrub);
+    window.removeEventListener("pointercancel", commitScrub);
+    const ms = scrubMsRef.current;
+    scrubMsRef.current = null;
+    setScrubMs(null);
+    if (ms !== null) seekToMs(ms); // a touch that moved nothing seeks nothing
+  };
+  const startScrub = (): void => {
+    scrubbingRef.current = true;
+    scrubMsRef.current = null;
+    // Released outside the bar still ends the scrub.
+    window.addEventListener("pointerup", commitScrub);
+    window.addEventListener("pointercancel", commitScrub);
+  };
+  useEffect(() => () => {
+    window.removeEventListener("pointerup", commitScrub);
+    window.removeEventListener("pointercancel", commitScrub);
+  }, [commitScrub]);
+
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
@@ -1198,13 +1233,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       <footer className="controls">
         <div className="seek-row">
-          <span>{formatDuration(currentMs)}</span>
+          <span>{formatDuration(scrubMs ?? currentMs)}</span>
           <input
             type="range"
             min={0}
             max={Math.max(1, Math.round(shownDurationMs))}
-            value={Math.min(Math.round(currentMs), Math.round(shownDurationMs))}
-            onChange={(e) => seekToMs(Number(e.currentTarget.value))}
+            value={Math.min(Math.round(scrubMs ?? currentMs), Math.round(shownDurationMs))}
+            onPointerDown={startScrub}
+            onChange={(e) => {
+              const ms = Number(e.currentTarget.value);
+              if (scrubbingRef.current) {
+                scrubMsRef.current = ms;
+                setScrubMs(ms);
+              } else seekToMs(ms); // keyboard: no pointer, seek at once
+            }}
+            onPointerUp={commitScrub}
+            onPointerCancel={commitScrub}
             aria-label="Seek"
           />
           <span>{formatDuration(shownDurationMs)}</span>

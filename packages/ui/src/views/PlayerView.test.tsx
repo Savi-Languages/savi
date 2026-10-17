@@ -880,3 +880,55 @@ describe("PlayerView over the streaming player", () => {
     expect(h.state.audio!.play).toHaveBeenCalled();
   });
 });
+
+describe("PlayerView seek bar: scrub, then commit", () => {
+  const seekBar = () => screen.getByLabelText("Seek") as HTMLInputElement;
+
+  it("dragging only previews; the audio seeks ONCE, on release, to where the finger let go", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    h.state.clockSamples.length = 0; // reanchoredSeek samples the clock twice per seek
+    fireEvent.pointerDown(seekBar());
+    // The finger lands near the knob, then slides to the middle.
+    for (const ms of [0, 225_000, 611_000, 589_000, 900_000]) {
+      fireEvent.change(seekBar(), { target: { value: String(ms) } });
+    }
+    expect(media.m.currentTime).toBe(2); // nothing seeked yet — not even to 0
+    expect(h.state.clockSamples).toEqual([]);
+    expect(seekBar().value).toBe("900000"); // but the bar follows the finger
+    fireEvent.pointerUp(seekBar());
+    expect(media.m.currentTime).toBe(900);
+    expect(h.state.clockSamples).toHaveLength(2); // one seek
+  });
+
+  it("playback updates never pull the knob out from under the finger", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    fireEvent.pointerDown(seekBar());
+    fireEvent.change(seekBar(), { target: { value: "900000" } });
+    media.at(3); // the episode keeps playing while you drag
+    media.at(4);
+    await flush();
+    expect(seekBar().value).toBe("900000");
+  });
+
+  it("a cancelled touch still commits where it was", async () => {
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.pointerDown(seekBar());
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    fireEvent.pointerCancel(seekBar());
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("keyboard steps (no pointer) seek at once", async () => {
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.change(seekBar(), { target: { value: "30000" } });
+    expect(media.m.currentTime).toBe(30);
+  });
+});

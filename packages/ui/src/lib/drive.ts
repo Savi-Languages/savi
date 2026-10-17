@@ -239,7 +239,10 @@ export class DriveClient {
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
-      const params = new URLSearchParams({ q, fields, pageSize: "100", spaces: "drive" });
+      // 1000 is the most files.list returns per page. Each episode is several files
+      // (audio, sidecar, subtitles, recap), and every page is one more sequential
+      // round trip before the library — and a restored show/episode URL — resolves.
+      const params = new URLSearchParams({ q, fields, pageSize: "1000", spaces: "drive" });
       if (pageToken) params.set("pageToken", pageToken);
       const page = await this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
         `${DRIVE_API}/files?${params.toString()}`,
