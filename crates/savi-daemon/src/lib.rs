@@ -2990,7 +2990,7 @@ async fn post_capture_chunk(
 /// No re-encode, no quality loss. Input already in the current format
 /// (fragmented AND indexed with a `sidx`) is returned untouched, so a re-run
 /// costs one structural check. Fragmented input WITHOUT the index — the
-/// 0.29.0–0.76.4 format — gets it inserted, bit-preserving (0.76.5); anything
+/// 0.29.0–0.76.5 format — gets it inserted, bit-preserving (0.76.6); anything
 /// else is stream-copy remuxed and then indexed (`condense::fragment_audio_bytes`).
 async fn post_audio_fragment(
     body: axum::body::Bytes,

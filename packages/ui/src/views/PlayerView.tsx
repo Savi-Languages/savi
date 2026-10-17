@@ -366,7 +366,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
 
   // The episode's length as the library knows it. A fragmented MP4 without an
-  // up-front index (everything before 0.76.5, until migrated) reveals its
+  // up-front index (everything before 0.76.6, until migrated) reveals its
   // length to the element only as fragments arrive — 0:30, then 1:30, … — and
   // the element clamps every seek to that. The library's figure is what the
   // seek bar and the resume rules go by; a position past what the element

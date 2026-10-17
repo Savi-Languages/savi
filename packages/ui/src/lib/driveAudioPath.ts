@@ -31,7 +31,7 @@ export function driveHlsFileId(pathname: string): string | null {
 }
 
 /** The playlist URL for a Drive audio file. `durationMs` (the library's known
- *  length) lets a pre-0.76.5 file — no `sidx` to read it from — get an exact
+ *  length) lets a pre-0.76.6 file — no `sidx` to read it from — get an exact
  *  last segment. */
 export function driveHlsUrl(fileId: string, durationMs: number | null): string {
   const base = `${DRIVE_HLS_PREFIX}${encodeURIComponent(fileId)}${HLS_SUFFIX}`;

@@ -62,7 +62,7 @@ function findBox(b: Uint8Array, path: string[], from = 0, to = b.byteLength): Bo
 
 /**
  * Length of the init segment — everything before the first `moof`, or before
- * the `sidx` index that 0.76.5+ files carry ahead of it (`ftyp | moov | sidx |
+ * the `sidx` index that 0.76.6+ files carry ahead of it (`ftyp | moov | sidx |
  * moof …`). The index is not init data, and finding it is enough: the first
  * `moof` may lie past the bytes read so far.
  *
@@ -83,7 +83,7 @@ export function initSegmentEnd(head: Uint8Array): number | null {
 }
 
 /**
- * The total duration a 0.76.5+ file's up-front `sidx` declares, in its own
+ * The total duration a 0.76.6+ file's up-front `sidx` declares, in its own
  * timescale, or `null` when there is no `sidx` before the first `moof` (an
  * older file) or `head` cuts it off.
  */

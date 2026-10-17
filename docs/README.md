@@ -288,7 +288,7 @@ Existing libraries are converted in place by
 a stream copy, verified per file, idempotent, and it leaves the original in
 place on any failure.
 
-### The up-front index (0.76.5)
+### The up-front index (0.76.6)
 
 CMAF writes its `moov` before the length is known — duration 0 — and its only
 index (`mfra`) sits at the end, where a streaming `<audio>` never looks. So
@@ -301,7 +301,7 @@ Every fragmented file now also carries a **grouped `sidx`** between `moov`
 and the first `moof` (`savi_daemon::fmp4_index`, applied by
 `condense::index_in_place` to every new deliverable). It is standard
 ISO/IEC 14496-12, at most 200 references (init + index < 3 KB, so clients up
-to 0.76.4 still find the first fragment in their 4 KB head read), and
+to 0.76.5 still find the first fragment in their 4 KB head read), and
 lossless: every byte kept, the `mfra` offsets shifted to match. Chrome then
 knows the full duration from the first few KB and seeks by fetching from the
 right fragment.

@@ -1,7 +1,7 @@
 //! One-off, in-app: give local library audio the up-front `sidx` index
-//! (`condense::FRAGMENT_ARGS`, 0.76.5).
+//! (`condense::FRAGMENT_ARGS`, 0.76.6).
 //!
-//! Episodes written from 0.29.0 to 0.76.4 are fragmented MP4 whose empty CMAF
+//! Episodes written from 0.29.0 to 0.76.5 are fragmented MP4 whose empty CMAF
 //! `moov` says "duration 0" and whose only index (`mfra`) sits at the end. A
 //! browser streaming one cannot learn its length or seek ahead without reading
 //! every fragment first. `fmp4_index::insert_sidx` adds a grouped `sidx` and

@@ -2,7 +2,7 @@
 //
 // Safari and every iPhone browser play a fragmented MP4 through `<audio src>`
 // only after downloading ALL of it: AVFoundation ignores both the trailing
-// `mfra` index and the up-front `sidx` (0.76.5). A 30-minute episode on a slow
+// `mfra` index and the up-front `sidx` (0.76.6). A 30-minute episode on a slow
 // phone connection never even reports its duration. What WebKit does stream
 // natively is HLS, and Apple's own "single file, byte ranges" layout fits our
 // files exactly: the playlist names the init segment and each run of

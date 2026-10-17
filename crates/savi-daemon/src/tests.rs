@@ -4351,7 +4351,7 @@ async fn audio_fragment_indexes_old_fragmented_input_and_returns_indexed_input_u
     let old_bytes = std::fs::read(&old).unwrap();
     assert!(condense::is_fragmented_mp4(&old_bytes) && !condense::is_indexed_fragmented_mp4(&old_bytes));
 
-    // The pre-0.76.5 format is no longer "already done": it gains the index.
+    // The pre-0.76.6 format is no longer "already done": it gains the index.
     let (status, indexed) = post_fragment(&env, old_bytes.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(condense::is_indexed_fragmented_mp4(&indexed));

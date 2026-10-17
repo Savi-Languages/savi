@@ -11,7 +11,7 @@
 //!
 //! Why not ffmpeg's `-movflags +global_sidx`: it writes one reference per
 //! fragment, ~12 bytes per 2 s, so a 30-minute episode carries an 11 KB index.
-//! Clients up to 0.76.4 read the first 4 KB to find the first fragment for
+//! Clients up to 0.76.5 read the first 4 KB to find the first fragment for
 //! review clips; past ~9 minutes they would no longer find it and fall back to
 //! text-to-speech. So the index here is GROUPED: at most [`MAX_REFS`]
 //! references, each spanning consecutive fragments — standard ISO/IEC 14496-12
@@ -307,7 +307,7 @@ mod tests {
         crate::proc::tool(tool).arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
     }
 
-    /// An unindexed CMAF file of `secs` seconds, exactly as 0.29.0–0.76.4 wrote.
+    /// An unindexed CMAF file of `secs` seconds, exactly as 0.29.0–0.76.5 wrote.
     fn old_format(secs: u32) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("old.m4a");

@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.76.5 — Screen-off re-listen time reaches the cloud again; resume edge cases
+## 0.76.6 — Full episode length and seek-anywhere from the start
 
 - Episodes now know their full length the moment they start loading, and you can drag anywhere right away. Fragmented episode audio used to say "duration 0" up front, so on slower phones the length grew as it downloaded (0:30 → 1:30 → 30:00), seeks were clamped to what had loaded, and resume could fall back to the start; desktop Chrome waited for the whole file. Every episode and recap now carries a compact up-front `sidx` index (standard MP4, lossless; Chrome uses it to seek by fetching from the right spot), and Safari/iPhone get an HLS playlist over the same file, built by the service worker — with a fallback to the old path if it fails. Existing audio is upgraded in the background: local files by the daemon on start, Drive files by the desktop app's audio upgrade pass (`POST /v2/audio/fragment` now inserts the index; its "already done" means indexed, not just fragmented). Older clients keep playing upgraded files, review clips included. Until a file is upgraded, the player uses the library's length and holds a resume point or seek beyond what has loaded until it can get there, instead of resetting to 0.
+
+## 0.76.5 — Screen-off re-listen time reaches the cloud again; resume edge cases
+
 - A position saved while the cloud's answer is still pending stays on the device as *provisional*: leaving before the answer and reopening re-runs the follow decision instead of letting a quick Play's fresh clock beat the other device's newer spot. Coming back to a paused player gets the same protection while its re-check is in flight, and a condensed-mode intro skip no longer counts as listening when deciding whether to follow a late answer.
 - After the first 404 from `/v2/playback-positions` (a cloud older than the app), the client stops calling it for the rest of the session instead of logging a 404 on every open and every 30 s.
 - A stale Drive-sync settings load can no longer overwrite a newer one, or repopulate the store after sign-out. An autocaptured element path that holds a link and a backslash is dropped whole: the SDK leaves backslash-quote ambiguous, and any attempt to parse it could leave link text behind.

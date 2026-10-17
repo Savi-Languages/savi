@@ -273,7 +273,7 @@ async function driveRange(fileId: string, start: number, end: number, clientId: 
   return res.status === 200 ? bytes.subarray(start, end + 1) : bytes;
 }
 
-/** How much of the head and tail to read: the init (+ 0.76.5's grouped sidx)
+/** How much of the head and tail to read: the init (+ 0.76.6's grouped sidx)
  *  fits the head; the trailing mfra usually fits the tail, else it is
  *  re-read at its exact size. */
 const HLS_HEAD_BYTES = 8 * 1024;
@@ -309,7 +309,7 @@ async function serveDriveHls(fileId: string, durationMsParam: string | null, cli
     const index = parseMfra(tail, tailStart, timescale);
     if (!index) return new Response("no index", { status: 415 });
 
-    // The exact length: the sidx's own sum (0.76.5+), else the library's.
+    // The exact length: the sidx's own sum (0.76.6+), else the library's.
     const declared = sidxDuration(head);
     const knownMs = Number(durationMsParam);
     const totalTicks = declared

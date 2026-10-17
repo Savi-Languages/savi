@@ -1,5 +1,5 @@
 // One-off: bring already-synced Drive audio up to the current format —
-// fragmented MP4 (0.29.0) WITH an up-front `sidx` index (0.76.5). Without the
+// fragmented MP4 (0.29.0) WITH an up-front `sidx` index (0.76.6). Without the
 // index a browser streaming the file cannot learn its length or seek ahead
 // (see crates/savi-daemon/src/fmp4_index.rs). The pass converts plain files
 // and old fragmented ones alike; files already current cost an 8 KB check.
@@ -231,7 +231,7 @@ const STARTUP_DELAY_MS = 15_000;
 
 /**
  * Where the pass records that it finished: its OWN settings row, not a field
- * on `audioSync`. Clients up to 0.76.4 rewrite `audioSync` with only the
+ * on `audioSync`. Clients up to 0.76.5 rewrite `audioSync` with only the
  * fields they know, so a new field there would be silently erased by any
  * older device and the whole Drive pass would run again. Scoped to the Drive
  * vault folder, because a different Drive holds different files.

@@ -584,7 +584,7 @@ fn condense_audio_batched(
 /// 2 s fragments: ~32 KB each, which keeps per-clip waste low without bloating
 /// the index or multiplying requests.
 ///
-/// The output still needs its up-front `sidx` (0.76.5): every writer runs
+/// The output still needs its up-front `sidx` (0.76.6): every writer runs
 /// [`index_in_place`] on the finished file. Not ffmpeg's `+global_sidx`,
 /// whose per-fragment index outgrows what older clients read — see
 /// `fmp4_index`.
@@ -612,7 +612,7 @@ pub fn is_fragmented_mp4(bytes: &[u8]) -> bool {
 }
 
 /// Is this a fragmented MP4 that ALSO carries a `sidx` before its first
-/// fragment — the format [`FRAGMENT_ARGS`] writes since 0.76.5? Structural, for
+/// fragment — the format [`FRAGMENT_ARGS`] writes since 0.76.6? Structural, for
 /// the same reason as [`is_fragmented_mp4`]: the migration that adds the index
 /// must never be convinced by anything but the bytes that it is done.
 pub fn is_indexed_fragmented_mp4(bytes: &[u8]) -> bool {
@@ -656,7 +656,7 @@ pub fn index_in_place(path: &Path) {
 /// Bring audio bytes to the current format — fragmented AND indexed — losslessly.
 ///
 /// Already current: returned as is. Fragmented without the index (0.29.0 –
-/// 0.76.4): the `sidx` is inserted directly, no ffmpeg. Anything else (a plain
+/// 0.76.5): the `sidx` is inserted directly, no ffmpeg. Anything else (a plain
 /// MP4, or a fragmented layout the inserter refuses): remuxed through ffmpeg,
 /// stream-copied, then indexed. ffmpeg cannot remux MP4 through a pipe — the
 /// muxer seeks — so that path goes via temp files rather than stdin/stdout.

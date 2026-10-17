@@ -18,9 +18,9 @@ function mp4(...boxes: string[]): Uint8Array {
   return new Uint8Array(out);
 }
 const PLAIN = mp4("ftyp", "free", "mdat", "moov");
-/** The 0.29.0–0.76.4 format: fragmented, no index up front. */
+/** The 0.29.0–0.76.5 format: fragmented, no index up front. */
 const FRAG = mp4("ftyp", "moov", "moof", "mdat");
-/** The current format (0.76.5). */
+/** The current format (0.76.6). */
 const INDEXED = mp4("ftyp", "moov", "sidx", "moof", "mdat");
 
 function file(id: string, saviType: string): DriveFile {
@@ -153,7 +153,7 @@ describe("fragmentDriveAudio", () => {
 
   it("refuses to upload audio the daemon did not actually bring to the current format", async () => {
     // Otherwise a silently-inert step produces a clean run that stamps itself
-    // done, and the migration can never be retried. An OLD daemon (0.76.4)
+    // done, and the migration can never be retried. An OLD daemon (0.76.5)
     // returns fragmented-but-unindexed audio: that must count as a failure.
     for (const returned of [PLAIN, FRAG]) {
       const d = deps({ fetchFn: (async () => new Response(returned)) as never });

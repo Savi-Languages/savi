@@ -134,7 +134,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 
 const MOOF = new Uint8Array([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]);
 
-describe("indexed files (0.76.5: ftyp | moov | sidx | moof …)", () => {
+describe("indexed files (0.76.6: ftyp | moov | sidx | moof …)", () => {
   it("the init segment ends where the sidx begins — the sidx is not init data", () => {
     const head = concat(REAL_INIT, sidxBox(REAL_TIMESCALE, [88200, 88200]), MOOF);
     expect(initSegmentEnd(head)).toBe(709);

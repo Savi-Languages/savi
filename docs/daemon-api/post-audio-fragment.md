@@ -1,7 +1,7 @@
 # `POST /v2/audio/fragment`
 
 > Bring audio bytes to the current format: a **fragmented** MP4 (CMAF, 2 s
-> fragments) with an up-front **`sidx` index** (0.76.5). Bytes in, bytes out —
+> fragments) with an up-front **`sidx` index** (0.76.6). Bytes in, bytes out —
 > no re-encode, no quality loss.
 
 ## Request
@@ -20,13 +20,13 @@
 | Input | What happens |
 |---|---|
 | fragmented **and** indexed (current) | **returned untouched**, so callers can retry freely |
-| fragmented, no index (0.29.0 – 0.76.4) | the `sidx` is inserted directly — every original byte kept, the trailing `mfra`'s offsets shifted to match; no ffmpeg |
+| fragmented, no index (0.29.0 – 0.76.5) | the `sidx` is inserted directly — every original byte kept, the trailing `mfra`'s offsets shifted to match; no ffmpeg |
 | plain MP4, or a fragmented layout the inserter refuses | stream-copy remux through ffmpeg, then indexed |
 
 `400` on an empty body; `500` if ffmpeg is missing or the conversion fails.
 
-**Changed in 0.76.5:** "already done" used to mean *fragmented*; it now means
-*fragmented and indexed*, so 0.29.0 – 0.76.4 files are no longer returned
+**Changed in 0.76.6:** "already done" used to mean *fragmented*; it now means
+*fragmented and indexed*, so 0.29.0 – 0.76.5 files are no longer returned
 untouched. Request and response shapes are unchanged.
 
 ## Why the index
@@ -41,7 +41,7 @@ right fragment.
 
 The index is **grouped** — at most 200 references, each spanning consecutive
 fragments (`crates/savi-daemon/src/fmp4_index.rs`) — rather than ffmpeg's
-per-fragment `+global_sidx`: clients up to 0.76.4 read only the first 4 KB to
+per-fragment `+global_sidx`: clients up to 0.76.5 read only the first 4 KB to
 find the first fragment for review clips, and a per-fragment index for a long
 episode would push it past that, sending those clients to text-to-speech.
 
@@ -79,7 +79,7 @@ which CLAUDE.md forbids.
   digital silence (1024 samples / 23 ms) — so line timings can be up to 23 ms
   early against audio that took that path.
 - Callers should verify the result really is indexed before writing it back —
-  an older daemon (≤ 0.76.4) returns fragmented-but-unindexed audio, and
+  an older daemon (≤ 0.76.5) returns fragmented-but-unindexed audio, and
   accepting it would let a migration "succeed", achieve nothing, and mark
   itself done.
 
