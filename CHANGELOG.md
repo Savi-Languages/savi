@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.9 — Episode links open without loading the library
+
+- A reloaded or restored episode link opens from that episode's own files: two small Drive requests, instead of listing and hashing the whole library (and without waiting for the sync settings first). A Drive episode's URL now carries its audio file's Drive id, which is already opaque; an episode with no Drive copy keeps its hashed token, and old links still resolve the old way. Not the capture id, which is the platform id or a title slug — what you watched. Shows keep their hashed tokens; analytics still sees only `:episode`.
+
 ## 0.76.8 — Steady seek bar; faster restored episode links
 
 - Dragging or tapping the seek bar no longer sends the playhead back to the start first. It used to seek on every movement — touching near the knob jumped playback there, each tiny move restarted the stream's loading, and the playing position kept pulling the knob back mid-drag. The bar now previews where you drag and seeks once, on release (keyboard arrows still seek at once).

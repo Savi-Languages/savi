@@ -3,7 +3,7 @@
 
 import type { LibraryEpisode } from "./driveLibrary";
 import { showGroups } from "./episodeDisplay";
-import { episodeToken, showToken, type PendingEpisode, type Route } from "./navigation";
+import { episodeToken, showToken, type EpisodeView, type PendingEpisode, type Route } from "./navigation";
 
 /** A library listing, and whether EVERY source actually answered. */
 export interface LibraryListing {
@@ -54,6 +54,21 @@ function findShowKey(episodes: readonly LibraryEpisode[], token: string): string
  * episode whose show token no longer matches still opens — backing out of it
  * then goes to the grid. Pure.
  */
+/**
+ * The route for an episode found by itself (a Drive-id link). Its show is
+ * matched against the link's show token from the episode's own candidate
+ * keys; one that needs the rest of the library to recognise (a renamed show
+ * joined by alias) is left out, and backing out then goes to the grid —
+ * the same as an episode whose show token no longer matches. Pure.
+ */
+export function outcomeForEpisode(
+  episode: LibraryEpisode,
+  pending: { view: EpisodeView; showToken?: string },
+): Route {
+  const showKey = pending.showToken !== undefined ? findShowKey([episode], pending.showToken) : undefined;
+  return { page: "relisten", episode, view: pending.view, ...(showKey !== undefined ? { showKey } : {}) };
+}
+
 export function pendingOutcome(listing: LibraryListing, pending: PendingRoute): PendingOutcome {
   const missing: PendingOutcome = listing.complete ? { kind: "gone" } : { kind: "unavailable" };
   if ("pendingShow" in pending) {

@@ -233,8 +233,32 @@ export class DriveClient {
   /** Every Savi file in the user's Drive, in ONE flat query (no folder walk).
    *  Pages through all results. */
   async listSaviFiles(): Promise<DriveFile[]> {
-    const q =
-      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`;
+    return this.listWhere(`appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`);
+  }
+
+  /** One episode's files — everything sharing its durable identity. What a
+   *  restored episode link needs, instead of the whole library. */
+  async listCaptureFiles(captureId: string): Promise<DriveFile[]> {
+    // Drive query strings escape `\` and `'` with a backslash.
+    const value = captureId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
+        `appProperties has { key='saviCaptureId' and value='${value}' } and trashed = false`,
+    );
+  }
+
+  /** One file's metadata by id (the same fields a listing returns, plus
+   *  whether it is trashed). */
+  async getFileMeta(fileId: string): Promise<DriveFile & { trashed?: boolean }> {
+    const fields = "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
+    const file = await this.json<DriveFile & { trashed?: boolean; size?: number | string }>(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(fields)}`,
+      { method: "GET" },
+    );
+    return { ...file, size: file.size !== undefined ? Number(file.size) : undefined };
+  }
+
+  private async listWhere(q: string): Promise<DriveFile[]> {
     const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;

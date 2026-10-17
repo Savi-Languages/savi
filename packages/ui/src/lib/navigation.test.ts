@@ -8,6 +8,7 @@ import {
   PAGE_LABELS,
   PAGES,
   episodeToken,
+  isDriveFileToken,
   parsePath,
   resetRoute,
   routeToPath,
@@ -213,11 +214,41 @@ describe("URLs (routeToPath / parsePath)", () => {
     }
   });
 
-  it("an episode token is its DURABLE identity: a daemon row and its Drive copy share one URL", () => {
+  it("without a Drive file id, an episode token hashes its DURABLE identity: a daemon row and a Drive row of it share one", () => {
     const local = { ...episode, captureId: "cap-9" } as LibraryEpisode;
     const driveCopy = { ...episode, id: "Go Live Your Way/S01E15 (1)", captureId: "cap-9", source: "drive" } as unknown as LibraryEpisode;
     expect(episodeToken(local)).toBe(episodeToken(driveCopy));
     expect(episodeToken(local)).not.toBe(episodeToken(episode));
+  });
+
+  it("a Drive episode's URL carries its audio file's Drive id — opaque, and resolvable without the library", () => {
+    const driveEp = {
+      ...episode,
+      captureId: "netflix_80209013", // title/catalogue-bearing: must never reach a URL
+      source: "drive",
+      drive: { audioFileId: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456" },
+    } as unknown as LibraryEpisode;
+    expect(episodeToken(driveEp)).toBe("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456");
+    const path = routeToPath({ page: "relisten", episode: driveEp, view: "player", showKey: SHOW_KEY });
+    expect(path).toBe(`/relisten/show/${S}/episode/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456`);
+    expect(path).not.toContain("80209013");
+    expect(parsePath(path)).toMatchObject({
+      pendingEpisode: { token: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456", view: "player", showToken: S },
+    });
+  });
+
+  it("a daemon-only episode (no Drive copy) keeps a hashed token", () => {
+    const local = { ...episode, captureId: "netflix_80209013" } as LibraryEpisode;
+    expect(episodeToken(local)).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it("parses old hashed episode links, and rejects tokens that are neither", () => {
+    expect(parsePath(`/relisten/episode/${E}`)).toMatchObject({ pendingEpisode: { token: E } });
+    expect(isDriveFileToken(E)).toBe(false);
+    expect(isDriveFileToken("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456")).toBe(true);
+    for (const bad of ["short", "has space in it here!!", "a/b", "x".repeat(200)]) {
+      expect(parsePath(`/relisten/episode/${encodeURIComponent(bad)}`)).toEqual({ page: "relisten" });
+    }
   });
 
   it("gives a default tab no URL of its own — one screen, one history entry", () => {

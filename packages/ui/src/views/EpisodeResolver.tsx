@@ -12,11 +12,11 @@
 // whole point of this feature.
 
 import { useEffect, useState } from "react";
-import { libraryListing } from "../lib/immersion";
+import { episodeByDriveFile, libraryListing } from "../lib/immersion";
 import { loadAudioSync, useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
 import { api } from "../lib/instances";
-import { goBack, navigate } from "../lib/navigation";
-import { pendingOutcome, type PendingRoute } from "../lib/episodeRoute";
+import { goBack, isDriveFileToken, navigate } from "../lib/navigation";
+import { outcomeForEpisode, pendingOutcome, type PendingRoute } from "../lib/episodeRoute";
 
 /** After this long without an answer, say so (and keep offering Back). */
 const SLOW_MS = 12_000;
@@ -37,6 +37,12 @@ export default function EpisodeResolver({ pending }: Props) {
   const [attempt, setAttempt] = useState(0);
 
   const isShow = "pendingShow" in pending;
+  // An episode link carrying a Drive file id resolves from that episode's own
+  // files first (no listing, no waiting on settings); only if that misses
+  // does the full listing below decide found / gone / unavailable.
+  const driveFileId =
+    "pendingEpisode" in pending && isDriveFileToken(pending.pendingEpisode.token) ? pending.pendingEpisode.token : null;
+  const [direct, setDirect] = useState<"trying" | "missed">(driveFileId ? "trying" : "missed");
 
   // Real Back: browser back when the entry beneath IS where this goes (show →
   // episode → reload → Back must not leave two identical show entries),
@@ -56,7 +62,25 @@ export default function EpisodeResolver({ pending }: Props) {
   };
 
   useEffect(() => {
-    if (!ready) return;
+    if (!driveFileId || !("pendingEpisode" in pending)) return;
+    let alive = true;
+    setDirect("trying");
+    void episodeByDriveFile(driveFileId)
+      .then((episode) => {
+        if (!alive) return;
+        if (episode) navigate(outcomeForEpisode(episode, pending.pendingEpisode), { replace: true });
+        else setDirect("missed");
+      })
+      .catch(() => {
+        if (alive) setDirect("missed");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [driveFileId, pending, attempt]);
+
+  useEffect(() => {
+    if (!ready || direct !== "missed") return;
     let alive = true;
     setState("loading");
     void libraryListing()
@@ -72,7 +96,7 @@ export default function EpisodeResolver({ pending }: Props) {
     return () => {
       alive = false;
     };
-  }, [ready, pending, attempt]);
+  }, [ready, direct, pending, attempt]);
 
   useEffect(() => {
     if (state !== "loading") return;

@@ -24,6 +24,12 @@ describe("redactRoutePath", () => {
     expect(redactRoutePath("/relisten/show/Some%20Show/episode/Go%20Live%2FS01E15")).toBe("/relisten");
   });
 
+  it("templates a Drive-file-id episode token too — library ids never reach analytics", () => {
+    const id = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456";
+    expect(redactRoutePath(`/relisten/show/${T1}/episode/${id}/synthesis`)).toBe("/relisten/show/:show/episode/:episode/synthesis");
+    expect(redactRoutePath(`/relisten/episode/${id}`)).toBe("/relisten/episode/:episode");
+  });
+
   it("keeps the fixed screens as they are", () => {
     for (const p of ["/relisten", "/review", "/media", "/media/movies", "/stats", "/stats/words", "/stats/words/browse", "/settings"]) {
       expect(redactRoutePath(p)).toBe(p);

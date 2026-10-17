@@ -125,13 +125,26 @@ export function backTarget(route: Route): Route | null {
 // names, `legacy-show:<name>`), and an address lands in browser history,
 // address-bar suggestions, Chrome Sync (the user's Google account) and the
 // back stack the next person on a shared device sees. Each segment is an
-// opaque token instead — a truncated SHA-256 of the value — resolved back
-// against the library (or this session's memory of what it opened).
+// opaque token instead, resolved back against the library (or this session's
+// memory of what it opened):
+//   - shows, and episodes with no Drive copy: a truncated, per-user salted
+//     SHA-256 of the value;
+//   - Drive episodes (0.76.9): the audio file's Drive id — opaque already,
+//     and resolvable by itself (`episodeByDriveFile`) without listing the
+//     whole library or hashing it. NOT the capture id: that is the platform
+//     id or a title slug (`netflix_80209013`), i.e. what was watched.
 
 const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
 const STATS_TABS: readonly StatsTab[] = ["time", "words"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
 const TOKEN_RE = /^[0-9a-f]{16}$/;
+/** A Drive file id: URL-safe, and never 16 lowercase hex like a hash token. */
+const DRIVE_TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
+
+/** Is this episode token a Drive file id (vs a hashed token)? */
+export function isDriveFileToken(token: string): boolean {
+  return DRIVE_TOKEN_RE.test(token) && !TOKEN_RE.test(token);
+}
 
 /** Per-user salt (the signed-in user's id), so a token can't be reversed
  *  against a public catalogue — `show:netflix:80209013` is guessable, the
@@ -154,9 +167,16 @@ export function showToken(showKey: string): string {
   return routeToken(`show:${showKey}`);
 }
 
-/** The URL token for an episode — of its DURABLE identity (capture id), so
- *  a daemon row and its Drive copy are the same URL. */
-export function episodeToken(episode: { id: string; captureId?: string | null }): string {
+/** The URL token for an episode: its audio file's Drive id when it is a Drive
+ *  episode (see the URLs note above), else a hash of its DURABLE identity. */
+export function episodeToken(episode: {
+  id: string;
+  captureId?: string | null;
+  source?: string;
+  drive?: { audioFileId?: string } | null;
+}): string {
+  const fileId = episode.source === "drive" ? episode.drive?.audioFileId : undefined;
+  if (fileId && isDriveFileToken(fileId)) return fileId;
   return routeToken(`episode:${episodeKey(episode)}`);
 }
 
@@ -230,7 +250,8 @@ export function parsePath(pathname: string): Route {
         i += 2;
       }
       if (rest[i] === "episode") {
-        if (!TOKEN_RE.test(rest[i + 1] ?? "")) {
+        const tok = rest[i + 1] ?? "";
+        if (!TOKEN_RE.test(tok) && !isDriveFileToken(tok)) {
           return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
         }
         const v = rest[i + 2] as EpisodeView | undefined;
