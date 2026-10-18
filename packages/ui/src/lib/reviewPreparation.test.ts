@@ -70,13 +70,19 @@ it('retires an existing managed source even after background processing is disab
 });
 
 
-it('keeps deletion pending when the older API returns 404',async()=>{
+it('parks unsupported deletions until startup rather than polling an older API',async()=>{
  const {retireEpisodeVocabulary}=await import('./reviewPreparation');
  const {ApiError}=await import('./api');
  mocks.request.mockRejectedValue(new ApiError(404,'not found'));
  await retireEpisodeVocabulary(episode);
  await expect(drainVocabularyRetirements()).rejects.toThrow('not found');
- expect(localStorage.getItem(localStorage.key(0)!)).toBe('pending');
+ expect(localStorage.getItem(localStorage.key(0)!)).toBe('unsupported');
+ mocks.request.mockClear();
+ await drainVocabularyRetirements();
+ expect(mocks.request).not.toHaveBeenCalled();
+ mocks.request.mockImplementation(async(path:string,_method:string,body:Record<string,unknown>)=>path.startsWith('/content?')?null:{sourceId:body.sourceId,revision:1,deleted:true});
+ await drainVocabularyRetirements(true);
+ expect(localStorage.getItem(localStorage.key(0)!)).toBe('complete');
 });
 it('keeps deletion pending on server errors while permitting local removal',async()=>{
  const {retireEpisodeVocabulary}=await import('./reviewPreparation');

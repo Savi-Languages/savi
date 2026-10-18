@@ -1,3 +1,4 @@
+import { drainVocabularyRetirements } from "./lib/reviewRetirement";
 import { useEffect, useMemo } from "react";
 import {
   resetAnkiKnowledgeStatus,
@@ -71,6 +72,7 @@ function AppContent({
   );
 
   useEffect(() => {
+    void drainVocabularyRetirements(true).catch(() => {});
     drainSoon();
     const onOnline = () => drainSoon();
     window.addEventListener("online", onOnline);
