@@ -156,6 +156,31 @@ export class EpisodeAudioCache {
     this.pending.set(key, task);
     return task;
   }
+
+  /** Forget a probe whose bytes were replaced (see {@link StaleAudioMetaError}),
+   *  so the next `get` reads the new file. Only that probe: one a concurrent
+   *  caller already re-ran is kept. */
+  invalidate(key: string, stale: Promise<EpisodeAudioProbe>): void {
+    if (this.pending.get(key) === stale) this.pending.delete(key);
+  }
+}
+
+/**
+ * The file is no longer the one the cached metadata describes: its size
+ * changed. The background index migration (0.76.6) rewrites an episode in
+ * place — the daemon renames the indexed copy over the same path, the
+ * desktop's Drive pass updates the same file id — and inserting the `sidx`
+ * shifts every fragment, so the cached index's byte offsets now point into
+ * the middle of other boxes, and the clip "decodes to an empty buffer".
+ * The insertion always grows the file (as would any re-condense, in
+ * practice), and every range response carries the total size, so the
+ * mismatch is free to detect on the clip fetch itself.
+ */
+export class StaleAudioMetaError extends Error {
+  constructor() {
+    super("episode audio changed since it was indexed");
+    this.name = "StaleAudioMetaError";
+  }
 }
 
 export interface ClipBytes {
@@ -176,8 +201,37 @@ export async function fetchClip(
 ): Promise<ClipBytes | null> {
   const range = clipByteRange(meta.index, meta.mediaEnd, startMs, endMs);
   if (!range) return null;
-  const { bytes } = await fetchRange(range.start, range.end - 1);
+  const { bytes, totalSize } = await fetchRange(range.start, range.end - 1);
+  if (totalSize !== meta.totalSize) throw new StaleAudioMetaError();
   return { init: meta.init, fragments: bytes, fragmentStartMs: range.fragmentStartMs };
+}
+
+/**
+ * A line's clip bytes through the per-episode index cache, re-probing ONCE if
+ * the file was replaced since that index was read (an open review session
+ * outlives the background index migration). `null`: the file has no index.
+ * Throws the probe's own failure, so callers can still tell a failed request
+ * from a fact about the file.
+ */
+export async function loadClip(
+  cache: EpisodeAudioCache,
+  key: string,
+  fetchRange: RangeFetcher,
+  startMs: number,
+  endMs: number,
+): Promise<ClipBytes | null> {
+  for (let attempt = 0; ; attempt++) {
+    const probing = cache.get(key, fetchRange);
+    const probe = await probing;
+    if (probe.error) throw probe.error;
+    if (!probe.meta) return null;
+    try {
+      return await fetchClip(probe.meta, fetchRange, startMs, endMs);
+    } catch (e) {
+      if (!(e instanceof StaleAudioMetaError) || attempt > 0) throw e;
+      cache.invalidate(key, probing);
+    }
+  }
 }
 
 /** How many clips' bytes to keep. A card on screen plus the couple just

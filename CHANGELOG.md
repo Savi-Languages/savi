@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.76.12 — Resume points that can't be overwritten by a failed read or another account
+
+- A cloud read that fails or hangs no longer counts as an answer. The player used to treat "couldn't say" as "use the local copy": opening an episode while the read failed but writes worked replaced the other device's newer position with a provisional local one. The read is now retried (2 s, 5 s, 15 s, 30 s, then every minute), and the local row stays provisional until a real answer arrives or the listener seeks; the paused-player re-check works the same way.
+- A newer cloud position now replaces a saved resume point still waiting for the player to load that far (the `<audio src>` fallback over an unindexed file knows only the first fragments at first). Before, the older spot won and the next save overwrote the newer one. A seek the listener made is never replaced.
+- Resume points on the device belong to the signed-in account. On a shared device, one account's local position no longer resumes another's episode or reaches the other account's cloud. Positions saved before this version have no known owner: the first account to open the episode adopts them, ranked below any position that account has saved anywhere.
+- An episode link resolves by either of its tokens: a hashed link (made before 0.76.9, or on a device with only the daemon copy) still finds the episode when the library returns its Drive copy, instead of declaring it gone and leaving the page.
+- Review clips survive the background index upgrade replacing an episode's audio while a review session is open. Every range response carries the file's size; when a clip read shows the file changed since it was indexed, the index is read again and the clip retried once, instead of decoding to an empty buffer and falling back to synthetic speech (`clip_playback_failed` reason `stale_index` if it still can't).
+- The whole-episode blob URL created when streaming falls back to `<audio src>` mid-play is released when the player closes or its source starts over.
+
 ## 0.76.11 — The seek bar stays where you put it
 
 - After moving the playhead, the bar and time no longer flash back to 0:00 before playback resumes at the new spot. Some mobile engines keep reporting the old position until the target's audio has arrived, and the bar followed it; it now shows the seek target until the player confirms it (or until playback clearly runs from elsewhere), including through recovery reloads and the fallback to plain playback.

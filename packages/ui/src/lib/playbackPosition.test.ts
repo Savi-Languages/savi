@@ -11,6 +11,8 @@ import {
   PlaybackPositions,
   type PositionStore,
   REMOTE_INTERVAL_MS,
+  REMOTE_HOLD_MAX_MS,
+  REMOTE_RETRY_MS,
   noticeMissingRoute,
   playbackKeyHash,
   type RemotePositions,
@@ -478,5 +480,122 @@ describe("noticeMissingRoute", () => {
     const ok = noticeMissingRoute({ get: async () => null, put: async () => null }, onMissing);
     expect(await ok.get("h")).toBeNull();
     expect(onMissing).not.toHaveBeenCalled();
+  });
+});
+
+describe("local rows belong to the signed-in account (PR #84 review)", () => {
+  const row = (positionMs: number, updatedAtMs: number) => JSON.stringify({ positionMs, durationMs: null, updatedAtMs });
+
+  it("one account never reads another's row", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.setUser("user-a");
+    positions.save("cap-1", 600_000);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+    positions.setUser("user-b");
+    expect(positions.loadLocal("cap-1")).toBeNull();
+    positions.setUser("user-a");
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+  });
+
+  it("an unscoped (pre-0.76.12) row is adopted ONCE, by the first account, with no write time", () => {
+    const store = new MemoryStorage();
+    store.setItem("savi.pos:cap-1", row(600_000, 1_700_000_000_000));
+    const positions = new PlaybackPositions(store);
+    positions.setUser("user-a");
+    // Resumes this device, but any position with a write time beats it.
+    expect(positions.loadLocal("cap-1")).toEqual({ positionMs: 600_000, durationMs: null, updatedAtMs: 0 });
+    expect(store.has("savi.pos:cap-1")).toBe(false);
+    expect(newerPosition(positions.loadLocal("cap-1"), { positionMs: 120_000, durationMs: null, updatedAtMs: 1 })?.positionMs).toBe(120_000);
+    // Moved: the next account on this device never sees it.
+    positions.setUser("user-b");
+    expect(positions.loadLocal("cap-1")).toBeNull();
+  });
+
+  it("adopts the pre-0.76.4 display-id row too, and clears both legacy keys", () => {
+    const store = new MemoryStorage();
+    store.setItem("savi.pos:Show/Ep 1", "90000");
+    const positions = new PlaybackPositions(store);
+    positions.setUser("user-a");
+    expect(positions.loadLocal("cap-1", "Show/Ep 1")?.positionMs).toBe(90_000);
+    expect(store.has("savi.pos:Show/Ep 1")).toBe(false);
+    positions.setUser("user-b");
+    expect(positions.loadLocal("cap-1", "Show/Ep 1")).toBeNull();
+  });
+
+  it("with no account set, rows stay unscoped exactly as before", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.save("cap-1", 600_000);
+    expect(store.has("savi.pos:cap-1")).toBe(true);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+  });
+});
+
+describe("readUntilAnswered (PR #84 review)", () => {
+  it("keeps asking after a failed read, and only an actual answer is delivered", async () => {
+    vi.useFakeTimers();
+    try {
+      const remote = new FakeRemote();
+      remote.failGet = true;
+      remote.rows.set("h(ep)", { positionMs: 600_000, durationMs: null, updatedAtMs: 5 });
+      const positions = cloudStore(remote);
+      const answers: unknown[] = [];
+      positions.readUntilAnswered("ep", (r) => answers.push(r));
+      await vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS[0] + REMOTE_RETRY_MS[1]);
+      expect(answers).toEqual([]); // "couldn't say" is never handed over
+      remote.failGet = false;
+      await vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS[2]);
+      expect(answers).toEqual([{ positionMs: 600_000, durationMs: null, updatedAtMs: 5 }]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(answers).toHaveLength(1); // once
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again when a read hangs, and still takes the hung read's late answer", async () => {
+    vi.useFakeTimers();
+    try {
+      let answerFirst!: (r: StoredPosition | null) => void;
+      let calls = 0;
+      const remote: RemotePositions = {
+        get: () => {
+          calls++;
+          return calls === 1 ? new Promise((r) => (answerFirst = r)) : new Promise(() => {});
+        },
+        put: async () => null,
+      };
+      const positions = new PlaybackPositions(new MemoryStorage(), { remote, hash: fakeHash });
+      const answers: unknown[] = [];
+      positions.readUntilAnswered("ep", (r) => answers.push(r));
+      await vi.advanceTimersByTimeAsync(REMOTE_HOLD_MAX_MS + REMOTE_RETRY_MS[0]);
+      expect(calls).toBe(2);
+      answerFirst(null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers).toEqual([null]); // "nothing stored" IS an answer
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops when cancelled, and asks nothing without a remote", async () => {
+    vi.useFakeTimers();
+    try {
+      const remote = new FakeRemote();
+      remote.failGet = true;
+      const get = vi.spyOn(remote, "get");
+      const cancel = cloudStore(remote).readUntilAnswered("ep", () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      cancel();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(get).toHaveBeenCalledTimes(1);
+      const onAnswer = vi.fn();
+      new PlaybackPositions(new MemoryStorage()).readUntilAnswered("ep", onAnswer);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(onAnswer).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

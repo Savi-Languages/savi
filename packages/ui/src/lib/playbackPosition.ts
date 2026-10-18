@@ -26,10 +26,24 @@
 // daemon episode and its Drive copy share one resume point. The store and the
 // "where should I start?" decision are split so the decision is pure and
 // unit-testable (vitest runs in node, no DOM).
+//
+// Local rows belong to the signed-in account (0.76.12, `setUser`): on a shared
+// device two accounts can see the same capture, and ranking one's local row
+// against the other's cloud row put the first account's position into the
+// second account's cloud.
 
 import { sha256Hex } from "./sha256";
 
+/** Rows written before 0.76.12, or with no account set: no known owner. */
 const KEY_PREFIX = "savi.pos:";
+/** An account's rows: `savi.pos.u:<userId>:<episodeKey>`. A different prefix,
+ *  so no episode key can forge one. */
+const USER_KEY_PREFIX = "savi.pos.u:";
+
+/** How long to wait before asking the cloud again after it couldn't answer
+ *  (the last delay repeats). An unavailable answer decides nothing — see
+ *  {@link PlaybackPositions.readUntilAnswered}. */
+export const REMOTE_RETRY_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000, 60_000];
 
 /** Below this, a position isn't worth remembering — you'd barely have started. */
 export const MIN_RESUME_MS = 3000;
@@ -249,6 +263,8 @@ export class PlaybackPositions {
   /** Episodes whose cloud read hasn't settled: their writes wait here
    *  (latest only) and go out when it does. */
   private readonly held = new Map<string, { row: StoredPosition | null; keepalive: boolean }>();
+  /** The signed-in account whose local rows these are (null: unscoped). */
+  private user: string | null = null;
 
   // Pass `null` storage to disable persistence; omit to use localStorage.
   constructor(
@@ -272,6 +288,18 @@ export class PlaybackPositions {
     this.held.clear();
   }
 
+  /** Whose local rows to read and write — the auth gate sets it on sign-in
+   *  (null on sign-out). Each account sees only its own rows, plus legacy
+   *  unscoped ones, which the first account to open them adopts
+   *  ({@link loadLocal}). */
+  setUser(userId: string | null): void {
+    const user = userId || null;
+    if (user === this.user) return;
+    this.user = user;
+    this.lastRemoteAt.clear();
+    this.held.clear();
+  }
+
   private async hashOf(episodeKey: string): Promise<string | null> {
     if (this.hashes.has(episodeKey)) return this.hashes.get(episodeKey) ?? null;
     let h: string | null = null;
@@ -285,7 +313,7 @@ export class PlaybackPositions {
   }
 
   private key(episodeKey: string): string {
-    return KEY_PREFIX + episodeKey;
+    return this.user === null ? KEY_PREFIX + episodeKey : `${USER_KEY_PREFIX}${this.user}:${episodeKey}`;
   }
 
   /**
@@ -371,13 +399,39 @@ export class PlaybackPositions {
   }
 
   /** The local copy, or null. `legacyId` is the episode's pre-0.76.4 key
-   *  (its display id), read when nothing is stored under `episodeKey`. */
+   *  (its display id), read when nothing is stored under `episodeKey`.
+   *
+   *  With an account set, an unscoped row (written before 0.76.12) has no
+   *  known owner. The first account to open the episode ADOPTS it: it moves
+   *  under that account, so no later account can see it, and loses its
+   *  write time (`updatedAtMs: 0`, like a pre-0.76.4 bare number). It still
+   *  resumes this device when the cloud has nothing newer, but any position
+   *  the account itself saved elsewhere beats it, so a row that may be
+   *  somebody else's can't overwrite this account's cloud row. */
   loadLocal(episodeKey: string, legacyId?: string): StoredPosition | null {
-    if (!this.storage) return null;
+    const storage = this.storage;
+    if (!storage) return null;
     try {
-      const current = parseStored(this.storage.getItem(this.key(episodeKey)));
-      if (current || legacyId === undefined || legacyId === episodeKey) return current;
-      return parseStored(this.storage.getItem(this.key(legacyId)));
+      const own = parseStored(storage.getItem(this.key(episodeKey)));
+      if (own) return own;
+      const legacyKeys = [KEY_PREFIX + episodeKey];
+      if (legacyId !== undefined && legacyId !== episodeKey) legacyKeys.push(KEY_PREFIX + legacyId);
+      if (this.user === null) {
+        // Unscoped: the legacy rows ARE this store's rows.
+        for (const k of legacyKeys.slice(1)) {
+          const row = parseStored(storage.getItem(k));
+          if (row) return row;
+        }
+        return null;
+      }
+      let adopted: StoredPosition | null = null;
+      for (const k of legacyKeys) {
+        const row = parseStored(storage.getItem(k));
+        if (row && !adopted) adopted = { positionMs: row.positionMs, durationMs: row.durationMs, updatedAtMs: 0 };
+        if (row) storage.removeItem(k);
+      }
+      if (adopted) storage.setItem(this.key(episodeKey), JSON.stringify(adopted));
+      return adopted;
     } catch {
       return null;
     }
@@ -413,6 +467,52 @@ export class PlaybackPositions {
         clearTimeout(cap);
         release();
       });
+  }
+
+  /**
+   * Ask the cloud until it ACTUALLY answers — a row, or `null` for none — and
+   * hand that to `onAnswer`, once. "Couldn't say" is not an answer: a failed
+   * read, or one that hangs past {@link REMOTE_HOLD_MAX_MS}, is asked again
+   * after {@link REMOTE_RETRY_MS}. A caller deciding on "couldn't say" would
+   * treat its own provisional local row as the winner and send it over a
+   * newer position the cloud simply failed to report. Nothing is asked
+   * without a remote. Returns a cancel function.
+   */
+  readUntilAnswered(episodeKey: string, onAnswer: (row: StoredPosition | null) => void): () => void {
+    let done = false;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // At most one read is unanswered-and-not-yet-retried at a time.
+    let hangTimer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      if (done || !this.remote) return;
+      let retried = false;
+      const retry = () => {
+        if (done || retried) return;
+        retried = true;
+        retryTimer = setTimeout(ask, REMOTE_RETRY_MS[Math.min(attempt++, REMOTE_RETRY_MS.length - 1)]);
+      };
+      // A hung read is asked again; if it answers after all, that still counts.
+      const hang = setTimeout(retry, REMOTE_HOLD_MAX_MS);
+      hangTimer = hang;
+      void this.readRemote(episodeKey).then((row) => {
+        clearTimeout(hang);
+        if (done) return;
+        if (row === undefined) {
+          retry();
+          return;
+        }
+        done = true;
+        clearTimeout(retryTimer);
+        onAnswer(row);
+      });
+    };
+    ask();
+    return () => {
+      done = true;
+      clearTimeout(retryTimer);
+      clearTimeout(hangTimer);
+    };
   }
 }
 

@@ -169,15 +169,33 @@ export function showToken(showKey: string): string {
 
 /** The URL token for an episode: its audio file's Drive id when it is a Drive
  *  episode (see the URLs note above), else a hash of its DURABLE identity. */
-export function episodeToken(episode: {
+type TokenEpisode = {
   id: string;
   captureId?: string | null;
   source?: string;
   drive?: { audioFileId?: string } | null;
-}): string {
+};
+
+export function episodeToken(episode: TokenEpisode): string {
   const fileId = episode.source === "drive" ? episode.drive?.audioFileId : undefined;
   if (fileId && isDriveFileToken(fileId)) return fileId;
+  return hashedEpisodeToken(episode);
+}
+
+function hashedEpisodeToken(episode: TokenEpisode): string {
   return routeToken(`episode:${episodeKey(episode)}`);
+}
+
+/** Every token that names this episode. Links are made on different devices
+ *  and versions: a hashed one (before 0.76.9, or from a device that has only
+ *  the daemon copy) must still find the episode when this listing returns its
+ *  Drive copy, and a Drive-id one must find it when its Drive copy is listed
+ *  under any source. Both name the same durable identity. */
+export function episodeTokens(episode: TokenEpisode): string[] {
+  const tokens = [hashedEpisodeToken(episode)];
+  const fileId = episode.drive?.audioFileId;
+  if (fileId && isDriveFileToken(fileId)) tokens.unshift(fileId);
+  return tokens;
 }
 
 function episodePath(token: string, view: EpisodeView, showTok?: string): string {
@@ -300,7 +318,7 @@ const knownEpisodes = new Map<string, LibraryEpisode>();
 function remember(route: Route): void {
   if (route.page !== "relisten") return;
   if ("showKey" in route && route.showKey !== undefined) knownShows.set(showToken(route.showKey), route.showKey);
-  if ("episode" in route) knownEpisodes.set(episodeToken(route.episode), route.episode);
+  if ("episode" in route) for (const tok of episodeTokens(route.episode)) knownEpisodes.set(tok, route.episode);
 }
 
 /** A pending show/episode this session already holds becomes the real route. */

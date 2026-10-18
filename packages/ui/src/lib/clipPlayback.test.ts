@@ -4,9 +4,11 @@ import {
   ClipBytesCache,
   EpisodeAudioCache,
   fetchClip,
+  loadClip,
   playClip,
   playLineClip,
   readEpisodeAudioMeta,
+  StaleAudioMetaError,
   type RangeFetcher,
 } from "./clipPlayback";
 import { REAL_FILE_SIZE, REAL_INIT, REAL_MFRA, REAL_MFRA_OFFSET } from "./__fixtures__/realFragmentedMp4";
@@ -605,5 +607,70 @@ describe("playLineClip never hangs", () => {
       playLineClip(meta, stuck, 0, 1_000, Promise.resolve(null)),
     ).rejects.toThrow(/not placeable/);
     expect(stuck).not.toHaveBeenCalled();
+  });
+});
+
+describe("audio replaced under a warm index (PR #84 review)", () => {
+  /** The same episode after the background migration inserted its `sidx`:
+   *  220 bytes longer, init first, the index still at the end. */
+  function migratedFile(extra = 220): Uint8Array {
+    const f = new Uint8Array(REAL_FILE_SIZE + extra);
+    f.set(REAL_INIT, 0);
+    f.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], REAL_INIT.byteLength);
+    f.set(REAL_MFRA, REAL_MFRA_OFFSET + extra);
+    return f;
+  }
+
+  /** One file id whose bytes the test can swap, like the daemon's rename
+   *  over the same path or the Drive pass updating the same file id. */
+  function swappable(first: Uint8Array) {
+    let file = first;
+    const calls: Array<[number, number]> = [];
+    const fetch: RangeFetcher = async (start, end) => {
+      calls.push([start, end]);
+      return { bytes: file.subarray(start, end + 1), totalSize: file.byteLength };
+    };
+    return { fetch, calls, replace: (next: Uint8Array) => (file = next) };
+  }
+
+  it("a clip fetched with the old index notices the new size, re-probes once, and plays from the new file", async () => {
+    const cache = new EpisodeAudioCache();
+    const ep = swappable(fakeFile());
+    expect(await loadClip(cache, "ep", ep.fetch, 60_000, 63_000)).not.toBeNull(); // warm
+    ep.replace(migratedFile());
+    ep.calls.length = 0;
+    const clip = await loadClip(cache, "ep", ep.fetch, 60_000, 63_000);
+    expect(clip).not.toBeNull();
+    // stale clip fetch → head + tail of the NEW file → the clip again
+    expect(ep.calls).toHaveLength(4);
+    expect(ep.calls[2][1]).toBe(REAL_FILE_SIZE + 220 - 1);
+    expect((await cache.get("ep", ep.fetch)).meta!.totalSize).toBe(REAL_FILE_SIZE + 220);
+  });
+
+  it("an unchanged file costs one request per clip, as before", async () => {
+    const cache = new EpisodeAudioCache();
+    const ep = swappable(fakeFile());
+    await loadClip(cache, "ep", ep.fetch, 60_000, 63_000);
+    ep.calls.length = 0;
+    await loadClip(cache, "ep", ep.fetch, 120_000, 123_000);
+    expect(ep.calls).toHaveLength(1);
+  });
+
+  it("fetchClip refuses to slice a file that is not the one its index describes", async () => {
+    const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
+    await expect(fetchClip(meta, fetcherOver(migratedFile()), 60_000, 63_000)).rejects.toBeInstanceOf(StaleAudioMetaError);
+  });
+
+  it("a file still changing after the re-probe fails, rather than looping", async () => {
+    const cache = new EpisodeAudioCache();
+    let size = REAL_FILE_SIZE;
+    const fetch: RangeFetcher = async (start, end) => {
+      const isClip = start > 0 && end < size - 1;
+      if (isClip) size += 16; // rewritten again just before every clip read
+      const file = migratedFile(size - REAL_FILE_SIZE);
+      return { bytes: file.subarray(start, end + 1), totalSize: file.byteLength };
+    };
+    await expect(loadClip(cache, "ep", fetch, 60_000, 63_000)).rejects.toBeInstanceOf(StaleAudioMetaError);
+    expect(clipFailureReason(new StaleAudioMetaError())).toBe("stale_index");
   });
 });

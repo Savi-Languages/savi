@@ -19,7 +19,6 @@ import {
   decidedUpdatedAtMs,
   followsCloud,
   openingPosition,
-  REMOTE_HOLD_MAX_MS,
   END_GUARD_MS,
   resumePositionMs,
   type Provisional,
@@ -171,7 +170,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // listener's — nothing may be saved from it.
   const restoredRef = useRef(false);
   // The cloud's answer: settled yet, and what it said (row / null = nothing
-  // stored / undefined = couldn't say).
+  // stored). Only a real answer settles it — "couldn't say" (offline, a 5xx,
+  // a hung read) is asked again, never decided on: deciding then would make
+  // this device's provisional row the winner over a newer position the cloud
+  // merely failed to report.
   const cloudSettledRef = useRef(false);
   const cloudRef = useRef<StoredPosition | null | undefined>(undefined);
   // A cloud answer moves the playhead at most once per mount…
@@ -237,6 +239,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+  // Whether `pendingSeekRef` holds an AUTOMATIC restore — the open's resume
+  // point, or a followed cloud position — rather than the listener's own
+  // seek or a recovery's spot. A newer cloud answer may replace an automatic
+  // hold; it must never replace what the listener chose.
+  const heldRestoreRef = useRef(false);
   // Whether the user wants sound: set by play, cleared by a real pause. An
   // erroring element fires no pause, so this survives into the recovery.
   const wantPlayRef = useRef(false);
@@ -251,27 +258,45 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const streamRef = useRef<StreamingAudio | null>(null);
   // Resume playback once a fallback `<audio src>` has loaded.
   const playAfterFallbackRef = useRef(false);
+  // The fallback's own source release: without a service worker (the desktop
+  // included) its URL is a blob of the WHOLE episode. Released when the
+  // source effect starts over or the player unmounts, like the first source.
+  const fallbackRevokeRef = useRef<(() => void) | null>(null);
   // Bumped by Retry when the audio never got going at all (e.g. the Drive
   // token mint failed): starting over is the only way out of that state.
   const [audioUrlNonce, setAudioUrlNonce] = useState(0);
+  // Which run of the source effect is current, so a fallback resolved after
+  // it started over is released instead of installed.
+  const sourceGenRef = useRef(0);
 
   // The stream gave up mid-play (fetches keep failing): carry on through
   // `<audio src>` at the same spot, still playing if it was.
   const fallBackToSrc = (): void => {
     const stream = streamRef.current;
     if (!stream) return;
+    const gen = sourceGenRef.current;
     const el = audioRef.current;
     const at = el ? recoveryPositionMs(el.currentTime * 1000, lastGoodRef.current?.posMs ?? currentMsRef.current) : null;
     stream.destroy();
     streamRef.current = null;
     if (at !== null && restoredRef.current) {
       pendingSeekRef.current = at;
+      heldRestoreRef.current = false;
       showSeekTarget(at);
     }
     playAfterFallbackRef.current = wantPlayRef.current;
     setAudioError(null);
     resolveAudioUrl(episode)
-      .then((resolved) => setAudioSrc(resolved.url))
+      .then((resolved) => {
+        // The source effect started over (or the player left) meanwhile.
+        if (sourceGenRef.current !== gen) {
+          resolved.revoke?.();
+          return;
+        }
+        fallbackRevokeRef.current?.();
+        fallbackRevokeRef.current = resolved.revoke ?? null;
+        setAudioSrc(resolved.url);
+      })
       .catch((e: unknown) => setAudioError(describeError(e)));
   };
 
@@ -318,9 +343,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     });
     return () => {
       cancelled = true;
+      sourceGenRef.current += 1;
       streamRef.current?.destroy();
       streamRef.current = null;
       revoke?.();
+      fallbackRevokeRef.current?.();
+      fallbackRevokeRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc reads refs + episode
   }, [episode, audioUrlNonce]);
@@ -443,6 +471,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // the real position, on every device.
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
     restoredRef.current && audio.readyState >= 1 /* HAVE_METADATA */ && pendingSeekRef.current === null && !audio.error;
+
+  // Where playback logically is, for the follow decisions: a held automatic
+  // restore is where the open put the listener, even while the element —
+  // which may know only the first fragments yet — still reads 0.
+  const logicalMs = (audio: HTMLAudioElement): number =>
+    heldRestoreRef.current && pendingSeekRef.current !== null ? pendingSeekRef.current : audio.currentTime * 1000;
 
   // The episode's length as the library knows it. A fragmented MP4 without an
   // up-front index (everything before 0.76.6, until migrated) reveals its
@@ -723,13 +757,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const seekToStored = useCallback(
     (saved: StoredPosition | null): boolean => {
       const audio = audioRef.current;
-      if (!audio || audio.readyState < 1 || pendingSeekRef.current !== null) return false;
+      // Not over a held seek of the listener's or a recovery's; a held
+      // automatic restore (an older resume point waiting for the element to
+      // learn more of the file) is exactly what a newer answer replaces.
+      if (!audio || audio.readyState < 1 || (pendingSeekRef.current !== null && !heldRestoreRef.current)) return false;
       const target = resumePositionMs(saved?.positionMs ?? null, lengthMs(audio));
-      if (Math.abs(target - audio.currentTime * 1000) < 1000) return false;
+      if (Math.abs(target - logicalMs(audio)) < 1000) return false;
       // Following the other device is not listening here — re-anchor. Past
       // what the element knows yet: held, applied when it gets there.
-      if (reachable(audio, target)) reanchoredSeek(audio, target);
-      else pendingSeekRef.current = target;
+      if (reachable(audio, target)) {
+        pendingSeekRef.current = null;
+        reanchoredSeek(audio, target);
+      } else {
+        pendingSeekRef.current = target;
+        heldRestoreRef.current = true;
+        showSeekTarget(target);
+      }
       restoreAnchorRef.current = target;
       lastSampleMsRef.current = target;
       lastGoodRef.current = { posMs: target, durMs: lengthMs(audio), atMs: saved?.updatedAtMs ?? Date.now() };
@@ -757,8 +800,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const applyCloudOnce = useCallback(() => {
     if (!cloudSettledRef.current || cloudAppliedRef.current || !restoredRef.current) return;
     const cloud = cloudRef.current;
-    if (userSeekedRef.current || cloud === undefined) {
-      cloudAppliedRef.current = true; // their choice stands / nothing to follow
+    if (userSeekedRef.current) {
+      cloudAppliedRef.current = true; // their choice stands
       flushHeldBack();
       return;
     }
@@ -771,7 +814,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     const follow = followsCloud(
       cloud,
       decidedUpdatedAtMs(localAtOpenRef.current),
-      audio.currentTime * 1000,
+      logicalMs(audio),
       restoreAnchorRef.current,
     );
     if (!(follow && seekToStored(cloud))) flushHeldBack();
@@ -785,56 +828,44 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // A quick Play while that read is pending gets the first read's rules:
   // saves stay provisional, and the answer is followed within the late-answer
   // window of where this player was — not dropped because it is now playing.
+  // Like the first read, a refresh that can't get an answer keeps asking,
+  // and this device's saves stay provisional meanwhile (a seek is a decision
+  // of its own and ends that). Cancelled on unmount.
+  const refreshCancelRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => refreshCancelRef.current?.(), []);
   const refreshFromCloud = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !audio.paused || dirtyRef.current || !restoredRef.current || refreshRef.current) return;
     const pending = {
-      anchorMs: audio.currentTime * 1000,
+      anchorMs: logicalMs(audio),
       baseUpdatedAtMs: decidedUpdatedAtMs(positions.loadLocal(posKey, episode.id)),
       seeks: seekCountRef.current,
     };
     refreshRef.current = pending;
-    const decide = (cloud: StoredPosition | null | undefined) => {
-      if (refreshRef.current !== pending) return; // decided already (capped)
-      clearTimeout(cap);
+    refreshCancelRef.current = positions.readUntilAnswered(posKey, (cloud) => {
+      if (refreshRef.current !== pending) return;
+      refreshCancelRef.current = null;
       const a = audioRef.current;
       const seeked = seekCountRef.current !== pending.seeks;
       refreshRef.current = null;
       if (!mountedRef.current || !a) return;
-      const follow = !seeked && followsCloud(cloud, pending.baseUpdatedAtMs, a.currentTime * 1000, pending.anchorMs);
+      const follow = !seeked && followsCloud(cloud, pending.baseUpdatedAtMs, logicalMs(a), pending.anchorMs);
       if (!(follow && seekToStored(cloud))) flushHeldBack();
-    };
-    // Like the first read: a read that never answers must not keep this
-    // device's saves provisional for the rest of the mount.
-    const cap = setTimeout(() => decide(undefined), REMOTE_HOLD_MAX_MS);
-    void positions.readRemote(posKey).then(decide);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack reads refs + posKey
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack + logicalMs read refs + posKey
   }, [posKey, episode.id, seekToStored]);
 
   useEffect(() => {
-    let cancelled = false;
     cloudSettledRef.current = false;
     cloudRef.current = undefined;
     localAtOpenRef.current = positions.loadLocal(posKey, episode.id);
-    // A read that never answers must not keep this device local-only for the
-    // whole mount: after the store's own hold cap, decide without it.
-    const cap = setTimeout(() => {
-      if (cancelled || cloudSettledRef.current) return;
-      cloudRef.current = undefined;
-      cloudSettledRef.current = true;
-      applyCloudOnce();
-    }, REMOTE_HOLD_MAX_MS);
-    void positions.readRemote(posKey).then((cloud) => {
-      clearTimeout(cap);
-      if (cancelled || cloudSettledRef.current) return; // capped already: decided
+    // Asked until the cloud really answers; until then nothing is decided and
+    // this device's saves stay provisional (on the device).
+    return positions.readUntilAnswered(posKey, (cloud) => {
       cloudRef.current = cloud;
       cloudSettledRef.current = true;
       applyCloudOnce();
     });
-    return () => {
-      cancelled = true;
-      clearTimeout(cap);
-    };
   }, [posKey, episode.id, applyCloudOnce]);
 
   // ── Controls ───────────────────────────────────────────────────────────
@@ -897,6 +928,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         // Before metadata, or past what the element knows of the length yet:
         // held, applied on metadata / as the length grows.
         pendingSeekRef.current = ms;
+        heldRestoreRef.current = false;
       }
     },
     [updatePositionState]
@@ -943,6 +975,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         if (!mountedRef.current || audioRef.current !== audio || !audio.isConnected) return;
         if (at !== null) {
           pendingSeekRef.current = at;
+          heldRestoreRef.current = false;
           showSeekTarget(at); // the reload snaps the element to 0 meanwhile
         }
         // A MediaSource URL can't be reloaded: the stream starts a fresh one.
@@ -1438,7 +1471,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             // Resuming a provisional row (left before its answer): keep its
             // anchor, so the decision this mount makes is the one it would have.
             restoreAnchorRef.current = saved?.provisional?.anchorMs ?? target;
-            if (target > 0 && !reachable(audio, target)) pendingSeekRef.current = target;
+            if (target > 0 && !reachable(audio, target)) {
+              pendingSeekRef.current = target;
+              heldRestoreRef.current = true;
+            }
             if (decided && local?.provisional) {
               // That decision is made now: store the winner as an ordinary row.
               if (saved === local) {

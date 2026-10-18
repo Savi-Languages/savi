@@ -3,7 +3,7 @@
 
 import type { LibraryEpisode } from "./driveLibrary";
 import { showGroups } from "./episodeDisplay";
-import { episodeToken, showToken, type EpisodeView, type PendingEpisode, type Route } from "./navigation";
+import { episodeTokens, showToken, type EpisodeView, type PendingEpisode, type Route } from "./navigation";
 
 /** A library listing, and whether EVERY source actually answered. */
 export interface LibraryListing {
@@ -76,7 +76,9 @@ export function pendingOutcome(listing: LibraryListing, pending: PendingRoute): 
     return showKey !== undefined ? { kind: "found", route: { page: "relisten", showKey } } : missing;
   }
   const { token, view, showToken: showTok } = pending.pendingEpisode;
-  const episode = listing.episodes.find((ep) => episodeToken(ep) === token);
+  // Any token naming it: a hashed link must survive the episode coming back
+  // as its Drive copy (whose own links carry the Drive id), and vice versa.
+  const episode = listing.episodes.find((ep) => episodeTokens(ep).includes(token));
   if (!episode) return missing;
   const showKey = showTok !== undefined ? findShowKey(listing.episodes, showTok) : undefined;
   return {

@@ -32,6 +32,8 @@ const h = vi.hoisted(() => {
     puts: [] as { key: string; positionMs: number; keepalive: boolean }[],
     /** When set, cloud reads wait on this until the test releases them. */
     gate: null as Promise<void> | null,
+    /** Cloud reads fail (offline, a 5xx) while writes still go through. */
+    getFails: false,
     remote: null as unknown,
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
@@ -59,6 +61,7 @@ vi.mock("../lib/instances", async () => {
   const remote: RemotePositions = {
     async get(key: string) {
       if (h.state.gate) await h.state.gate;
+      if (h.state.getFails) throw new Error("GET failed");
       return (h.state.cloud.get(key) as StoredPosition | undefined) ?? null;
     },
     async put(key: string, row: StoredPosition, opts: { keepalive: boolean }) {
@@ -294,6 +297,8 @@ beforeEach(() => {
   h.state.cloud.clear();
   h.state.puts.length = 0;
   h.state.gate = null;
+  h.state.getFails = false;
+  positions.setUser(null);
   h.state.clockSamples.length = 0;
   h.state.enqueued.length = 0;
   h.state.introMs = 1_000;
@@ -1019,5 +1024,133 @@ describe("PlayerView: the bar shows the seek target until the element confirms i
     for (const t of [3, 6, 9, 12]) media.at(t); // steadily advancing, nowhere near 600
     await flush();
     expect(Number(seekBar().value)).toBeLessThan(20_000);
+  });
+});
+
+describe("PlayerView: PR #84 review at bcbb7e6", () => {
+  it("a failed cloud read is not a decision: reopening never pushes the provisional 0:05 over the cloud's 10:00", async () => {
+    // Leave a provisional 0:05 behind: slow first read, Play, leave.
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5);
+    first.unmount();
+    await flush();
+    release();
+    await flush();
+    expect(local()?.provisional).toBeTruthy();
+    // Reopen with GET failing while PUT works.
+    h.state.gate = null;
+    h.state.getFails = true;
+    // Timers too now (beforeEach fakes only Date), to drive the retry.
+    const t = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(t);
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(h.state.puts).toEqual([]); // was a 5,000 ms PUT
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    expect(local()?.provisional).toBeTruthy(); // still undecided
+    // Asked again; once the cloud answers, the decision is the real one.
+    h.state.getFails = false;
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a newer cloud answer replaces a held automatic restore (element knows only 0:30 yet)", async () => {
+    // This device saved 5:00 a while ago; the other device has 10:00 since.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 300_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 60_000 }));
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 1_000 });
+    const { media } = await mount();
+    media.m.duration = 30; // native <audio src> over an unindexed file
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(0); // 5:00 held
+    release();
+    await flush();
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(600); // was 300
+    play();
+    media.at(601);
+    vi.setSystemTime(Date.now() + 6_000);
+    media.at(606);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(606_000); // was 306,000
+  });
+
+  it("…but never replaces a seek the listener made that is still held", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 1_000 });
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } }); // held
+    release();
+    await flush();
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("another account's local row on this device neither resumes here nor reaches this account's cloud", async () => {
+    // Account A listened to 10:00 on this shared device.
+    positions.setUser("user-a");
+    const a = await mount();
+    a.media.metadata();
+    await flush();
+    play();
+    a.media.at(600);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    a.unmount();
+    await flush();
+    // B signs in; B's cloud has 2:00 for the same capture.
+    positions.setUser("user-b");
+    h.state.cloud.clear();
+    h.state.puts.length = 0;
+    h.state.cloud.set(KEY, { positionMs: 120_000, durationMs: null, updatedAtMs: Date.now() - 3_600_000 });
+    const b = await mount();
+    b.media.metadata();
+    await flush();
+    expect(b.media.m.currentTime).toBe(120); // was 600
+    play();
+    b.media.at(121);
+    vi.setSystemTime(Date.now() + 6_000);
+    b.media.at(125);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect(h.state.puts.every((p) => p.positionMs < 600_000)).toBe(true); // was 605,000
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(125_000);
+  });
+
+  it("the full-episode blob URL from a mid-stream fallback is released on unmount", async () => {
+    h.state.stream.supported = true;
+    const src = await import("../lib/audioSource");
+    const revoke = vi.fn();
+    vi.spyOn(src, "resolveAudioUrl").mockResolvedValue({ url: "blob:fallback", revoke });
+    const { media, unmount } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    await act(async () => h.state.stream.instances[0].opts.onFatal(new Error("offline")));
+    await flush();
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:fallback");
+    expect(revoke).not.toHaveBeenCalled(); // still playing it
+    unmount();
+    expect(revoke).toHaveBeenCalledTimes(1); // was 0
   });
 });

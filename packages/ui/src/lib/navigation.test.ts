@@ -322,6 +322,46 @@ describe("pendingOutcome", () => {
     expect(pendingOutcome(listing(false, []), pending)).toEqual({ kind: "unavailable" });
   });
 
+  describe("an episode reached by either of its tokens (PR #84 review)", () => {
+    // One capture, two copies: the daemon's and Drive's. Links made before
+    // 0.76.9 — or on a device with only the daemon copy — carry the hashed
+    // durable identity; links to the Drive copy carry its Drive id.
+    const DRIVE_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456";
+    const daemonCopy = { ...withShow, captureId: "cap-77" } as LibraryEpisode;
+    const driveCopy = {
+      ...withShow,
+      id: "Go Live Your Way/S01E15 (drive)",
+      captureId: "cap-77",
+      source: "drive",
+      drive: { audioFileId: DRIVE_ID },
+    } as unknown as LibraryEpisode;
+    const open = (eps: LibraryEpisode[], token: string) =>
+      pendingOutcome(listing(true, eps), { page: "relisten", pendingEpisode: { token, view: "player" } });
+
+    it("a hashed link still resolves when the listing returns the Drive copy", () => {
+      const hashed = episodeToken(daemonCopy);
+      expect(hashed).toMatch(/^[0-9a-f]{16}$/);
+      expect(episodeToken(driveCopy)).toBe(DRIVE_ID); // what the link would say today
+      // Was { kind: "gone" } — and the resolver navigated away 1.2 s later.
+      expect(open([driveCopy], hashed)).toMatchObject({ kind: "found", route: { episode: driveCopy } });
+    });
+
+    it("a Drive-id link still resolves through the full listing", () => {
+      expect(open([driveCopy], DRIVE_ID)).toMatchObject({ kind: "found", route: { episode: driveCopy } });
+    });
+
+    it("tokens are still per-user, and an unrelated episode is still gone", () => {
+      const hashed = episodeToken(daemonCopy);
+      setRouteSalt("someone-else");
+      try {
+        expect(open([driveCopy], hashed)).toEqual({ kind: "gone" });
+      } finally {
+        setRouteSalt("");
+      }
+      expect(open([driveCopy], "0".repeat(16))).toEqual({ kind: "gone" });
+    });
+  });
+
   it("still opens a found episode from a partial listing; an unknown show token just drops the show", () => {
     expect(
       pendingOutcome(listing(false), {

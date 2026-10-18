@@ -1,6 +1,6 @@
 {
   "name": "savi",
-  "version": "0.76.11",
+  "version": "0.76.12",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
