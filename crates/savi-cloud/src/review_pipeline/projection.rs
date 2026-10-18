@@ -14,9 +14,9 @@ pub async fn overlay(
     if lang != "ja" {
         return Ok(base);
     }
-    // One indexed revision read detects corrections made on any cloud instance.
-    // The vocabulary list and analyzer are only revisited when it changes.
-    let revision = state.store.review_revision(user).await?;
+    // Warm subtitle requests never touch Postgres. Local writes invalidate;
+    // sibling-instance changes become visible within five seconds.
+    let revision = revision(state, user).await?;
     if let Some(hit) = state.deck_cache.knowledge_get(user, lang, &base, revision) {
         return Ok(hit);
     }
@@ -31,10 +31,41 @@ pub async fn overlay(
     Ok(view)
 }
 
-fn apply(view: &mut Projections, records: &[Knowledge], analyzers: &AnalyzerRegistry) {
-    let Some(analyzer) = analyzers.get("ja") else {
-        return;
-    };
+async fn revision(state: &Arc<AppState>, user: &str) -> Result<i64, ApiError> {
+    if let Some(hit) = state.deck_cache.knowledge_revision(user) { return Ok(hit); }
+    let lock = state.deck_cache.revision_lock(user);
+    let _gate = lock.lock().await;
+    if let Some(hit) = state.deck_cache.knowledge_revision(user) { return Ok(hit); }
+    let generation = state.deck_cache.revision_generation();
+    let revision = state.store.review_revision(user).await?;
+    state.deck_cache.cache_revision(user, revision, generation);
+    Ok(revision)
+}
+
+/// Normalized vocabulary is cached independently of changing exposure folds.
+/// The per-instance gate coalesces cold callers; the byte budget bounds all accounts.
+pub async fn buckets(state:&Arc<AppState>,user:&str,revision:i64)->Result<Arc<HashMap<String,Bucket>>,ApiError> {
+    let hit=||state.deck_cache.vocabulary.lock().ok().and_then(|c|c.get(user).filter(|(r,_)|*r==revision).map(|(_,v)|v.clone()));
+    if let Some(hit)=hit(){return Ok(hit)}
+    let _gate=state.deck_cache.vocabulary_gate.lock().await;
+    if let Some(hit)=hit(){return Ok(hit)}
+    let records=state.store.review_all_knowledge(user).await?;
+    let values=Arc::new(decisions(&records,&state.analyzers));
+    let size=|v:&HashMap<String,Bucket>| v.keys().map(|k|k.capacity()+80).sum::<usize>();
+    let bytes=size(&values);
+    if let Ok(mut cache)=state.deck_cache.vocabulary.lock() {
+        cache.remove(user);
+        while !cache.is_empty() && (cache.len()>=64 || cache.values().map(|(_,v)|size(v)).sum::<usize>()+bytes>16*1024*1024) {
+            let key=cache.keys().next().unwrap().clone();cache.remove(&key);
+        }
+        if bytes<=16*1024*1024 {cache.insert(user.into(),(revision,values.clone()));}
+    }
+    Ok(values)
+}
+#[cfg(test)]
+fn apply(view:&mut Projections,records:&[Knowledge],analyzers:&AnalyzerRegistry){apply_decisions(view,&decisions(records,analyzers));}
+fn decisions(records:&[Knowledge], analyzers:&AnalyzerRegistry)->HashMap<String,Bucket> {
+    let Some(analyzer)=analyzers.get("ja") else{return HashMap::new()};
     let mut decisions = HashMap::new();
     let mut ordered: Vec<_> = records.iter().collect();
     ordered.sort_by_key(|r| r.source.starts_with("word_"));
@@ -131,12 +162,34 @@ mod tests {
             )
             .await
             .unwrap();
+        // A direct store write simulates another Cloud Run instance.
+        assert!(overlay(&state, "u", "ja", base.clone()).await.unwrap().aggs.is_empty());
+        state.deck_cache.expire_knowledge_revision("u");
         let after = overlay(&state, "u", "ja", base.clone()).await.unwrap();
         assert_eq!(after.aggs["食べる"].bucket(), Some(Bucket::Known));
         let hit = overlay(&state, "u", "ja", base.clone()).await.unwrap();
         assert!(Arc::ptr_eq(&after, &hit));
         assert!(base.aggs.is_empty());
         assert_eq!(state.deck_cache.builds("u", "ja"), 1);
+        let reads=store.vocabulary_snapshot_reads();
+        let revision_reads=store.revision_reads();
+        for n in 1..100 {
+            let changed=state.deck_cache.put("u","ja",Default::default(),Default::default(),n,n,0,0);
+            let view=overlay(&state,"u","ja",changed).await.unwrap();
+            assert_eq!(view.aggs["食べる"].bucket(),Some(Bucket::Known));
+        }
+        assert_eq!(store.revision_reads(),revision_reads,"warm subtitle projections must not query the revision per line");
+        assert_eq!(store.vocabulary_snapshot_reads(),reads,"new exposure folds must not download vocabulary again");
+
+        // Local knowledge mutations invalidate immediately, without refolding history.
+        crate::routes::ingest(&state, "u", savi_core::sync::EventBatch {
+            actions: vec![savi_core::encounter::LearningAction::flagged("ja", "食べる", None)],
+            ..Default::default()
+        }).await.unwrap();
+        let corrected = overlay(&state, "u", "ja", base.clone()).await.unwrap();
+        assert_eq!(corrected.aggs["食べる"].bucket(), Some(Bucket::WordBox));
+        assert_eq!(store.revision_reads(), revision_reads + 1);
+
         assert!(overlay(&state, "other", "ja", base)
             .await
             .unwrap()

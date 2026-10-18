@@ -79,6 +79,11 @@ fn persist_revisions(
     file.sync_all()?;
     std::fs::rename(temporary, path)
 }
+fn upload_allowed(settings: &Value) -> bool {
+    settings["settings"]["saviBackgroundReview"]["value"] == true
+        && settings["settings"]["transcriptSync"]["value"]["enabled"] == true
+}
+
 pub fn spawn(
     app: AppHandle,
     daemon: String,
@@ -125,8 +130,7 @@ pub fn spawn(
                 );
                 continue;
             };
-            if settings["settings"]["saviBackgroundReview"]["value"] != true {
-                accepted.clear();
+            if !upload_allowed(&settings) {
                 let _ = app.emit("savi://review-preparation", json!({"status":"disabled"}));
                 continue;
             }
@@ -193,7 +197,9 @@ pub fn spawn(
             let expected = revisions.get(&revision_key).copied().unwrap_or(0);
             let mut ids = Vec::<String>::new();
             for batch in lines.chunks(100) {
-                if !state.matches(&session) {
+                // Consent can change while a long episode is being staged.
+                let consent = get(&client, format!("{}/v2/settings", session.cloud_base), &session.access_token).await;
+                if !state.matches(&session) || !consent.as_ref().is_ok_and(upload_allowed) {
                     ok = false;
                     break;
                 }
@@ -263,6 +269,39 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_transcripts_require_explicit_sync_consent() {
+        for consent in [Value::Null, json!({"enabled":false}), json!(true)] {
+            assert!(!upload_allowed(&json!({"settings":{
+                "saviBackgroundReview":{"value":true}, "transcriptSync":{"value":consent}
+            }})));
+        }
+        assert!(upload_allowed(&json!({"settings":{
+            "saviBackgroundReview":{"value":true}, "transcriptSync":{"value":{"enabled":true}}
+        }})));
+        assert!(!upload_allowed(&json!({"settings":{"transcriptSync":{"value":{"enabled":true}}}})));
+    }
+
+    #[test]
+    fn source_conflict_receipts_survive_restart_and_only_changed_content_retries() {
+        let directory=tempfile::tempdir().unwrap();let path=directory.path().join("conflicts.json");
+        let summary=json!({"id":"one","sidecarRevision":1});
+        let receipts=HashMap::from([("a".to_owned(),fingerprint(&summary))]);
+        persist_revisions(&path,&receipts).unwrap();
+        let restored=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(receipt_matches(&restored,"a",&summary));
+        assert!(!receipt_matches(&restored,"a",&json!({"id":"one","sidecarRevision":2})));
+        assert!(!receipt_matches(&restored,"other-account",&summary));
+        assert_eq!(fingerprint(&json!("hello")),"5aa762ae383fbb727af3c7a36d4940a5b8c40a989452d2304fc958ff3f354e7a");
+    }
+    #[test]
+    fn retries_back_off_and_conflicts_never_resurrect_or_replace_divergent_sources(){
+        assert_eq!(retry_delay(1),30);assert_eq!(retry_delay(20),3600);
+        let ids=vec!["a".into(),"b".into()];
+        assert!(compatible_manifest(&json!({"revision":2,"analysisIds":["a"]}),&ids));
+        assert!(!compatible_manifest(&json!({"revision":2,"analysisIds":["c"]}),&ids));
+        assert!(!compatible_manifest(&json!({"revision":2,"analysisIds":[],"deleted":true}),&ids));
+    }
     #[test]
     fn revision_cursors_survive_restart_and_replacement_without_losing_another_account() {
         let directory = tempfile::tempdir().unwrap();

@@ -482,6 +482,13 @@ pub async fn enabled(s: &AppState, user: &str) -> anyhow::Result<bool> {
         .get("saviBackgroundReview")
         .is_some_and(|v| v.value == true))
 }
+// Imported cloud Reading documents already have their own upload consent;
+// captured transcript staging additionally requires the transcript-sync opt-in.
+pub async fn captured_upload_allowed(s: &AppState, user: &str) -> anyhow::Result<bool> {
+    let settings = s.store.settings(user).await?;
+    Ok(settings.get("saviBackgroundReview").is_some_and(|row| row.value == true)
+        && settings.get("transcriptSync").is_some_and(|row| row.value["enabled"] == true))
+}
 fn valid_line(l: &SaveItem) -> bool {
     l.lang == "ja"
         && !l.episode_id.is_empty()
@@ -522,8 +529,8 @@ pub async fn prepare(
     AuthUser(user): AuthUser,
     Json(b): Json<Prepare>,
 ) -> ApiResult<Json<Value>> {
-    if !enabled(&s, &user).await? {
-        return Err(ApiError::bad_request("Background review is disabled"));
+    if !captured_upload_allowed(&s, &user).await? {
+        return Err(ApiError::bad_request("Background review and transcript sync must both be enabled"));
     }
     if b.lines.len() > 100 || b.lines.is_empty() || b.lines.iter().any(|l| !valid_line(l)) {
         return Err(ApiError::bad_request(
@@ -581,6 +588,7 @@ pub async fn bootstrap(
         ));
     }
     let imported = s.store.review_import(&user, b.records).await?;
+    s.deck_cache.invalidate_knowledge(&user);
     Ok(Json(
         json!({"imported":imported,"source":"savi","oneTime":true}),
     ))

@@ -1117,7 +1117,7 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<bool>;
 }
 
-fn is_word_correction(a: &LearningAction) -> bool {
+pub(crate) fn is_word_correction(a: &LearningAction) -> bool {
     a.lang == "ja" && matches!(a.kind.as_str(), "marked_known" | "target_dismissed_known" | "mined" | "flagged")
 }
 fn memory_retired(i: &Inner, user: &str) -> HashSet<String> {
@@ -1222,9 +1222,15 @@ pub struct InMemoryStore {
     /// so the rows served are counted, the same reason `streams_since` calls
     /// are.
     session_rows_served: std::sync::atomic::AtomicU64,
+    review_snapshot_reads: std::sync::atomic::AtomicU64,
+    vocabulary_snapshot_reads: std::sync::atomic::AtomicU64,
+    revision_reads: std::sync::atomic::AtomicU64,
 }
 
 impl InMemoryStore {
+    pub fn revision_reads(&self)->u64 {self.revision_reads.load(std::sync::atomic::Ordering::Relaxed)}
+    pub fn review_snapshot_reads(&self)->u64 {self.review_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
+    pub fn vocabulary_snapshot_reads(&self)->u64 {self.vocabulary_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
     /// How many times a caller fetched events to bring a fold up to date.
     pub fn streams_since_calls(&self) -> u64 {
         self.streams_since_calls
@@ -1438,6 +1444,7 @@ impl Store for InMemoryStore {
         Ok(true)
     }
     async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
+        self.revision_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(*self
             .inner
             .lock()
