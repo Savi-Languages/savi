@@ -113,6 +113,9 @@ pub struct Projections {
 pub struct DeckCache {
     // Five-second cross-instance freshness bound; local writes invalidate at once.
     revisions: Mutex<(u64, HashMap<String, (i64, std::time::Instant)>)>,
+    // Accounts whose authoritative one-time import marker this instance has
+    // observed. Eviction only causes one extra revision refresh, never staleness.
+    imported: Mutex<std::collections::HashSet<String>>,
     revision_locks: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     pub(crate) vocabulary: Mutex<HashMap<String, (i64, Arc<HashMap<String, savi_core::vocab::Bucket>>)>>,
     pub(crate) vocabulary_gate: tokio::sync::Mutex<()>,
@@ -148,6 +151,17 @@ pub struct DeckCache {
 }
 
 impl DeckCache {
+    pub fn observe_imported(&self, user: &str) {
+        let mut imported = self.imported.lock().unwrap();
+        if imported.contains(user) { return; }
+        // Hold the marker lock until invalidation is complete: another reader
+        // must not observe the marker while a pre-import revision remains cached.
+        self.invalidate_knowledge(user);
+        if imported.len() >= MAX_ENTRIES {
+            if let Some(oldest) = imported.iter().next().cloned() { imported.remove(&oldest); }
+        }
+        imported.insert(user.into());
+    }
     pub fn revision_lock(&self, user: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self.revision_locks.lock().unwrap();
         if let Some(lock) = locks.get(user).and_then(std::sync::Weak::upgrade) { return lock; }
@@ -471,6 +485,22 @@ mod tests {
 #[cfg(test)]
 mod knowledge_revision_tests {
     use super::*;
+    #[test]
+    fn observing_cutover_invalidates_once_and_fences_in_flight_reads() {
+        let cache = DeckCache::default();
+        let generation = cache.revision_generation();
+        cache.cache_revision("u", 4, generation);
+        cache.cache_revision("other", 7, generation);
+        cache.observe_imported("u");
+        cache.cache_revision("u", 4, generation);
+        assert_eq!(cache.knowledge_revision("u"), None);
+        assert_eq!(cache.knowledge_revision("other"), Some(7));
+        cache.cache_revision("u", 5, cache.revision_generation());
+        cache.observe_imported("u");
+        assert_eq!(cache.knowledge_revision("u"), Some(5));
+        for index in 0..100 { cache.observe_imported(&format!("account-{index}")); }
+        assert!(cache.imported.lock().unwrap().len() <= MAX_ENTRIES);
+    }
     #[test]
     fn invalidation_cannot_be_undone_by_an_older_in_flight_read() {
         let cache = DeckCache::default();

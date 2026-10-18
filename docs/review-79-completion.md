@@ -74,3 +74,44 @@ Claude Code independently reviewed the changes using actual `claude-opus-5-5`, w
 The desktop client fixes were integrated onto the existing newer local `0.81.1` source line (`39252257f6bc`) as local commit `20027ed71f41`, preserving the recording/subtitle repairs. The normal `/Applications/Savi.app` was backed up, replaced, and verified via process path, executable hash, `/v2/info`, healthy daemon, intact library, and consent-settings UI. The normal Android package was updated to `0.81.1` (81001) on the physical Pixel 8 with data preserved; identity and bundled source were verified. The phone became actively used, so its post-install visual smoke check remains unverified. The desktop smoke check does not substitute for that physical-phone check.
 
 No production backend was deployed, no PR was merged, and no production database was used for mutation tests. The reserved PR version remains `0.81.0`; the local integration build is not a release. Exactly one Savi checkout remains.
+
+
+## October 18 CI cache follow-up
+
+Both backend workflows on `0b5d8b117` exposed a gap in the earlier local validation:
+`reading::savi_cutover_fences_warm_anki_and_coverage_caches_across_instances` failed.
+Reading discarded the old Anki snapshot after observing the authoritative import
+marker, but its independently cached vocabulary revision could still predate the
+import. The response then omitted newly imported known words. An explicit
+`fresh:true` coverage request also failed to invalidate this revision cache.
+
+The repair observes the one-time marker before choosing a projection on Reading,
+episode-analysis and coverage routes. A bounded per-instance/account marker set
+invalidates the pre-import revision once, under a lock, and the generation guard
+fences older in-flight revision loads. Episode status, bucket, flagging and
+synthesis use the same refreshed projection. Explicit coverage refresh now
+invalidates the knowledge revision, including before a terms-resend response.
+Ordinary sibling corrections retain the five-second TTL, while warm reads make
+no additional revision queries. The existing authoritative import-marker read is
+unchanged; this does not claim that coverage makes no database queries at all.
+
+The original CI regression and new explicit-refresh and Reading/episode tests
+failed before the fix and passed after it. Coverage includes a nonzero revision
+before import, account isolation, stale-load fencing, bounded marker metadata,
+compact unchanged responses, actual five-second expiry, and query-count checks.
+A real disposable PostgreSQL database with independent connection pools passed
+baseline cutover and subsequent explicit correction refresh. That acceptance
+check now runs in the Heard receipt backend workflow. The existing real-Postgres
+receipt and storage checks also passed. The local database was stopped and removed.
+
+Claude Code CLI, verified as `claude-opus-5-5`, reviewed the diagnosis and final
+implementation independently. It found no P1/P2 blockers in the chosen fix. Its
+broader combined-marker-query proposal was not needed for the existing bounded
+freshness contract. Remaining nonblocking limits: marker eviction above 64 active
+accounts may cause extra refreshes, and the existing global generation can reject
+unrelated in-flight cache fills while leaving their warm entries intact. Requests
+that overlap the import transaction are not a cross-route atomic snapshot; a
+subsequent request observes the committed marker.
+
+This repair changes server behavior only. No client installation, production
+migration, production deployment or merge is part of this follow-up.

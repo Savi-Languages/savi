@@ -197,6 +197,7 @@ pub async fn coverage(
     // writes are bounded by the existing projection/evidence cache TTLs.
     if body.fresh {
         s.deck_cache.invalidate_user(&user);
+        s.deck_cache.invalidate_knowledge(&user);
         s.reading_evidence_cache.invalidate_user(&user);
     }
     let terms = match supplied
@@ -207,20 +208,12 @@ pub async fn coverage(
             return Ok(Json(json!({"termsRequired":true,"termsKey":terms_key})))
         }
     };
-    let projection = crate::routes::projections(&s, &user, &body.lang).await?;
-    let evidence = ReadingKnowledge::evidence(&s, &user, &body.lang).await?;
-    let current = evidence_current(&evidence, &body.lang);
-    let projection_id = (
-        projection.folded_through_seq,
-        projection.folded_rows,
-        projection.max_occurred_at_ms,
-    );
-    if let Some(entry) = cached.filter(|e| {
-        e.projection == projection_id
-            && e.evidence == evidence.revision
-            && e.evidence_current == current
-    }) {
-        return Ok(reply(&entry, &terms_key, body.previous.as_deref()));
+    let evidence=ReadingKnowledge::evidence(&s,&user,&body.lang).await?;
+    let projection=crate::routes::projections(&s,&user,&body.lang).await?;
+    let current=evidence_current(&evidence,&body.lang);
+    let projection_id=(projection.folded_through_seq,projection.folded_rows,projection.max_occurred_at_ms,projection.knowledge_revision);
+    if let Some(entry)=cached.filter(|e|e.projection==projection_id && e.evidence==evidence.revision && e.evidence_current==current) {
+        return Ok(reply(&entry,&terms_key,body.previous.as_deref()));
     }
     #[cfg(test)]
     s.coverage_cache

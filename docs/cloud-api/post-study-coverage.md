@@ -24,8 +24,12 @@ recompute only the supplied terms' buckets and Reading statuses. Source caches
 retain their existing freshness contracts: local event/knowledge/settings
 writes invalidate. Explicit knowledge edits send `fresh:true` and force source
 revalidation even when the write landed on another instance. Other sibling
-writes become visible within the projection's
-60-second or evidence's five-minute TTL. Snapshot activation/expiry also
+writes become visible within the Japanese knowledge revision's five-second,
+event projection's 60-second, or evidence's five-minute TTL. The one-time
+Japanese baseline cutover is immediate: the authoritative import marker fences
+the pre-import revision before selecting the projection, so retiring Anki
+evidence and applying the Savi baseline happen in the same response. Subsequent
+warm reads do not repeat that revision refresh. Snapshot activation/expiry also
 invalidates labels even inside those TTLs. No per-request history replay is
 introduced beyond the existing projection refresh mechanism.
 
@@ -59,7 +63,8 @@ Client behavior remains in #72, whose separate dependencies still apply.
 
 Evidence cache retention is capped at 64 entries and 16 MiB, retaining only
 snapshot metadata and one parsed vocabulary map. Writes and explicit `fresh`
-checks invalidate the affected account only. Concurrent writes fence in-flight
+checks invalidate the affected account's evidence, event projection and knowledge
+revision. Concurrent writes fence in-flight
 loads. `fresh` also applies when a compact request needs terms resent. Projection
 invalidation marks the existing deck dirty for incremental catch-up; it does not
 discard it and replay the user's history. Clients preserve `fresh` on resend.
