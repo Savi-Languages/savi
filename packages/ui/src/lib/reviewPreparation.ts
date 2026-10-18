@@ -1,6 +1,8 @@
 import { ApiError } from './api';
 import { api } from './instances';
 import { watchReviewRequest } from './watchReview';
+import { isVocabularyRetired } from './reviewRetirement';
+export { retireEpisodeVocabulary, drainVocabularyRetirements } from './reviewRetirement';
 import type { LibraryEpisode } from './driveLibrary';
 import type { Sidecar } from './types';
 // Metadata only: never persist a JWT or subtitle text in the revision cursor.
@@ -20,6 +22,11 @@ function saveRevision(key:string,revision:number) {
   revisions.set(key,revision);
   try { localStorage.setItem(key,String(revision)); } catch { /* The server still rejects stale replacement. */ }
 }
+function preparationAllowed(settings: Record<string, {value: unknown} | undefined>): boolean {
+  const consent = settings.transcriptSync?.value;
+  return settings.saviBackgroundReview?.value === true && typeof consent === 'object'
+    && consent !== null && 'enabled' in consent && consent.enabled === true;
+}
 /** Reading/capture continues independently. The server deduplicates durable jobs. */
 async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang' | 'title' | 'show'>, sidecar: Sidecar): Promise<boolean> {
   if (episode.lang?.split(/[-_]/)[0] !== 'ja') return true;
@@ -29,10 +36,11 @@ async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang'
   const sourceId=`captured:${episodeId}`;
   const key=revisionKey(token,sourceId);
   if(!key)return false;
+  if(isVocabularyRetired(token,episodeId))return false;
   const expectedRevision=readRevision(key);
   const {settings}=await api.getSettings();
   if (api.token!==token) return false;
-  if (settings.saviBackgroundReview?.value!==true) return true;
+  if (!preparationAllowed(settings)) return true;
   // Only transmit the user's captured transcript, never ambient audio or metadata
   // to analytics. No admission occurs until an explicit hover for the same line.
   const lines=preparationLines(episode,sidecar);
@@ -42,12 +50,13 @@ async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang'
   try {if(signature && localStorage.getItem(receiptKey)===signature)return true;} catch {/* No persistent storage. */}
   const analysisIds:string[]=[];
   for(let offset=0;offset<lines.length;offset+=100){
-    if(api.token!==token) return false;
+    const {settings:latestSettings}=await api.getSettings();
+    if(api.token!==token || !preparationAllowed(latestSettings) || isVocabularyRetired(token,episodeId)) return false;
     const receipt=await watchReviewRequest<{analysisIds:string[];contentVersioning?:number;status?:string}>('/prepare','POST',{staged:true,lines:lines.slice(offset,offset+100)});
     if (receipt.contentVersioning!==1 || receipt.status!=="staged" || !Array.isArray(receipt.analysisIds) || receipt.analysisIds.length !== Math.min(100, lines.length-offset)) throw new Error('Vocabulary preparation was not acknowledged');
     analysisIds.push(...receipt.analysisIds);
   }
-  if(api.token!==token)return false;
+  if(api.token!==token || isVocabularyRetired(token,episodeId))return false;
   const ids=[...new Set(analysisIds)].sort();
   type Manifest={sourceId:string;revision:number;analysisIds:string[];deleted?:boolean};
   const commit=(revision:number)=>watchReviewRequest<Manifest>('/content','PUT',{sourceId,episodeId,expectedRevision:revision,analysisIds:ids});
@@ -56,7 +65,7 @@ async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang'
   catch(error) {
     if(!(error instanceof ApiError)||error.status!==409)throw error;
     const current=await watchReviewRequest<Manifest|null>(`/content?sourceId=${encodeURIComponent(sourceId)}`);
-    if(api.token!==token)return false;
+    if(api.token!==token || isVocabularyRetired(token,episodeId))return false;
     if(!current || current.deleted || !current.analysisIds.every(id=>ids.includes(id)))throw new Error('This transcript conflicts with a newer or deleted source. Your saved reviews were kept; choose which recording to use before replacing it.');
     manifest=await commit(current.revision);
   }
@@ -66,28 +75,6 @@ async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang'
   try{if(signature)localStorage.setItem(receiptKey,signature);}catch{/* Receipt may be retried safely after restart. */}
   return true;
 }
-
-/** Explicit deletion is fenced before media removal, so an offline upload cannot revive it. */
-export async function retireEpisodeVocabulary(episode: Pick<LibraryEpisode,'id'|'captureId'|'lang'>):Promise<void> {
-  if(episode.lang?.split(/[-_]/)[0]!=='ja'||!api?.token)return;
-  const token=api.token;
-  const {settings}=await api.getSettings();
-  const active=settings.saviBackgroundReview?.value===true || settings.saviVocabularyBootstrapped?.value===true;
-  if(api.token!==token)throw new Error('Account changed before deleting vocabulary context');
-  const episodeId=episode.captureId??episode.id;
-  const sourceId=`captured:${episodeId}`;
-  let current:{revision:number}|null;
-  try{current=await watchReviewRequest<{revision:number}|null>(`/content?sourceId=${encodeURIComponent(sourceId)}`);}
-  catch(error){if(!active && error instanceof ApiError && error.status===404)return;throw error;}
-  if(!current&&!active)return;
-  if(api.token!==token)throw new Error('Account changed before deleting vocabulary context');
-  const manifest=await watchReviewRequest<{sourceId:string;revision:number;deleted:boolean}>('/content','PUT',{
-    sourceId,episodeId,expectedRevision:current?.revision??0,analysisIds:[],deleted:true,
-  });
-  if(api.token!==token||manifest.sourceId!==sourceId||manifest.deleted!==true)throw new Error('Vocabulary source deletion was not acknowledged; media has not been removed');
-  const key=revisionKey(token,sourceId);if(key){saveRevision(key,manifest.revision);try{localStorage.removeItem(key+':receipt');localStorage.removeItem(key+':metadata');}catch{/* no storage */}}
-}
-
 
 // Use raw adjacent source cues, including invalid-timing neighbors, exactly as
 // native preparation does. Filtering first would produce different job identities.
@@ -125,7 +112,7 @@ export function prepareLibraryVocabulary(episodes:LibraryEpisode[]):Promise<void
  const work=(async()=>{
   if(!token)return;
   const {settings}=await api.getSettings();
-  if(api.token!==token||settings.saviBackgroundReview?.value!==true)return;
+  if(api.token!==token||!preparationAllowed(settings))return;
   for(const episode of episodes){
    if(api.token!==token)return;
    if(episode.source==='daemon'||episode.lang?.split(/[-_]/)[0]!=='ja')continue;

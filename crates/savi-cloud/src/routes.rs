@@ -64,9 +64,11 @@ pub(crate) async fn ingest(
     user: &str,
     batch: EventBatch,
 ) -> Result<PushResponse, ApiError> {
+    let changes_knowledge = batch.actions.iter().any(crate::store::is_word_correction);
     let response = state.store.ingest(user, batch).await?;
     if response.stored > 0 {
         state.deck_cache.invalidate_user(user);
+        if changes_knowledge { state.deck_cache.invalidate_knowledge(user); }
     }
     Ok(response)
 }

@@ -85,6 +85,11 @@ fn persist_revisions<T:serde::Serialize>(
     file.sync_all()?;
     std::fs::rename(temporary, path)
 }
+fn upload_allowed(settings: &Value) -> bool {
+    settings["settings"]["saviBackgroundReview"]["value"] == true
+        && settings["settings"]["transcriptSync"]["value"]["enabled"] == true
+}
+
 pub fn spawn(
     app: AppHandle,
     daemon: String,
@@ -134,7 +139,7 @@ pub fn spawn(
                 );
                 continue;
             };
-            if settings["settings"]["saviBackgroundReview"]["value"] != true {
+            if !upload_allowed(&settings) {
                 let _ = app.emit("savi://review-preparation", json!({"status":"disabled"}));
                 continue;
             }
@@ -212,7 +217,9 @@ pub fn spawn(
             let expected = revisions.get(&revision_key).copied().unwrap_or(0);
             let mut ids = Vec::<String>::new();
             for batch in lines.chunks(100) {
-                if !state.matches(&session) {
+                // Consent can change while a long episode is being staged.
+                let consent = get(&client, format!("{}/v2/settings", session.cloud_base), &session.access_token).await;
+                if !state.matches(&session) || !consent.as_ref().is_ok_and(upload_allowed) {
                     ok = false;
                     break;
                 }
@@ -303,6 +310,19 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_transcripts_require_explicit_sync_consent() {
+        for consent in [Value::Null, json!({"enabled":false}), json!(true)] {
+            assert!(!upload_allowed(&json!({"settings":{
+                "saviBackgroundReview":{"value":true}, "transcriptSync":{"value":consent}
+            }})));
+        }
+        assert!(upload_allowed(&json!({"settings":{
+            "saviBackgroundReview":{"value":true}, "transcriptSync":{"value":{"enabled":true}}
+        }})));
+        assert!(!upload_allowed(&json!({"settings":{"transcriptSync":{"value":{"enabled":true}}}})));
+    }
+
     #[test]
     fn source_conflict_receipts_survive_restart_and_only_changed_content_retries() {
         let directory=tempfile::tempdir().unwrap();let path=directory.path().join("conflicts.json");

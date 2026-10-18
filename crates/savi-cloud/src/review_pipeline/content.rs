@@ -97,8 +97,8 @@ pub async fn commit(
     AuthUser(user): AuthUser,
     Json(body): Json<ContentCommit>,
 ) -> ApiResult<Json<Manifest>> {
-    if !body.deleted && !super::enabled(&s, &user).await? {
-        return Err(ApiError::bad_request("Background review is disabled"));
+    if !body.deleted && !super::captured_upload_allowed(&s, &user).await? {
+        return Err(ApiError::bad_request("Background review and transcript sync must both be enabled"));
     }
     if body.source_id.is_empty()
         || body.source_id.len() > 512

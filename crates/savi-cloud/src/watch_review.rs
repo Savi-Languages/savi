@@ -680,6 +680,7 @@ pub async fn rate(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
     if matches!(rating.as_str(), "already_known" | "learn" | "undo_known") {
         s.deck_cache.invalidate_user(&user);
+        s.deck_cache.invalidate_knowledge(&user);
     }
     Ok(Json(item))
 }

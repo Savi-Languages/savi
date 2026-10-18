@@ -874,7 +874,7 @@ pub trait Store: Send + Sync {
     async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
 }
 
-fn is_word_correction(a: &LearningAction) -> bool {
+pub(crate) fn is_word_correction(a: &LearningAction) -> bool {
     a.lang == "ja" && matches!(a.kind.as_str(), "marked_known" | "target_dismissed_known" | "mined" | "flagged")
 }
 fn memory_retired(i: &Inner, user: &str) -> HashSet<String> {
@@ -980,9 +980,11 @@ pub struct InMemoryStore {
     session_rows_served: std::sync::atomic::AtomicU64,
     review_snapshot_reads: std::sync::atomic::AtomicU64,
     vocabulary_snapshot_reads: std::sync::atomic::AtomicU64,
+    revision_reads: std::sync::atomic::AtomicU64,
 }
 
 impl InMemoryStore {
+    pub fn revision_reads(&self)->u64 {self.revision_reads.load(std::sync::atomic::Ordering::Relaxed)}
     pub fn review_snapshot_reads(&self)->u64 {self.review_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
     pub fn vocabulary_snapshot_reads(&self)->u64 {self.vocabulary_snapshot_reads.load(std::sync::atomic::Ordering::Relaxed)}
     /// How many times a caller fetched events to bring a fold up to date.
@@ -1277,6 +1279,7 @@ impl Store for InMemoryStore {
         Ok(crate::review_pipeline::hash(&serde_json::to_string(&(rows,i.watch_actions.get(user),manifests,context,knowledge))?))
     }
     async fn review_revision(&self, user: &str) -> anyhow::Result<i64> {
+        self.revision_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(*self
             .inner
             .lock()
