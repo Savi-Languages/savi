@@ -1,80 +1,29 @@
 // @vitest-environment jsdom
-import { useEffect } from "react";
-import { render, cleanup } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({
-  route: {} as any,
-  mounts: 0,
-  unmounts: 0,
-  pages: 0,
-  ep: { id: "ep", source: "drive", lang: "ja", title: "Episode", show: "Show" },
-}));
-vi.mock("./lib/navigation", async (original) => ({
-  ...(await original<any>()),
-  useRoute: () => state.route,
-  navigate: vi.fn(),
-  resetRoute: vi.fn(),
-}));
-vi.mock("./lib/nowPlaying", () => ({
-  useNowPlaying: () => ({ episode: state.ep, episodeQueue: [state.ep] }),
-  setNowPlaying: vi.fn(),
-  clearNowPlaying: vi.fn(),
-}));
-vi.mock("./lib/showLibrary", () => ({
-  ShowLibraryProvider: ({ children }: any) => children,
-  useShowLibrary: () => ({ episodes: [] }),
-}));
-vi.mock("./lib/instances", () => ({
-  drainSoon: vi.fn(),
-  drive: { clearToken: vi.fn() },
-}));
-vi.mock("./lib/ankiKnowledge", () => ({
-  startAnkiKnowledgeSync: () => () => {},
-  resetAnkiKnowledgeStatus: vi.fn(),
-}));
-vi.mock("./lib/audioSyncSettings", () => ({ resetAudioSync: vi.fn() }));
-vi.mock("./lib/transcriptSyncSettings", () => ({
-  resetTranscriptSync: vi.fn(),
-}));
-vi.mock("./lib/appLang", () => ({ useAppLang: () => "ja" }));
-vi.mock("./views/PlayerView", () => ({
-  default: ({ minimized }: any) => {
-    useEffect(() => {
-      state.mounts++;
-      return () => {
-        state.unmounts++;
-      };
-    }, []);
-    return (
-      <audio
-        data-testid="persistent-audio"
-        data-minimized={String(minimized)}
-      />
-    );
-  },
-}));
-vi.mock("./views/EpisodeList", () => ({
-  default: () => {
-    state.pages++;
-    return null;
-  },
-}));
-vi.mock("./views/MediaPage", () => ({ default: () => null }));
-vi.mock("./views/RelistenPage", () => ({
-  default: () => {
-    state.pages++;
-    return null;
-  },
-}));
-vi.mock("./views/ReviewPage", () => ({ default: () => null }));
-vi.mock("./views/ReadingShowsPage", () => ({ default: () => null }));
-vi.mock("./views/ReadingPage", () => ({ default: () => null }));
-vi.mock("./views/ReaderView", () => ({ default: () => null }));
-vi.mock("./views/SettingsPage", () => ({ default: () => null }));
-vi.mock("./views/StatsPage", () => ({ default: () => null }));
-vi.mock("./views/SynthesisView", () => ({ default: () => null }));
-vi.mock("./views/TakesView", () => ({ default: () => null }));
-import App from "./App";
+import {useEffect} from 'react';
+import {render,cleanup} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+const state=vi.hoisted(()=>({route:{} as any, mounts:0, unmounts:0, pages:0, ep:{id:'ep',source:'drive',lang:'ja',title:'Episode',show:'Show'}}));
+vi.mock('./lib/navigation',async original=>({...await original<any>(),useRoute:()=>state.route,navigate:vi.fn(),resetRoute:vi.fn()}));
+vi.mock('./lib/nowPlaying',()=>({useNowPlaying:()=>({episode:state.ep,episodeQueue:[state.ep]}),setNowPlaying:vi.fn(),clearNowPlaying:vi.fn()}));
+vi.mock('./lib/showLibrary',()=>({ShowLibraryProvider:({children}:any)=>children,useShowLibrary:()=>({episodes:[]})}));
+vi.mock('./lib/instances',()=>({api:{token:null},drainSoon:vi.fn(),drive:{clearToken:vi.fn()}}));
+vi.mock('./lib/ankiKnowledge',()=>({startAnkiKnowledgeSync:()=>()=>{},resetAnkiKnowledgeStatus:vi.fn()}));
+vi.mock('./lib/audioSyncSettings',()=>({resetAudioSync:vi.fn()}));
+vi.mock('./lib/transcriptSyncSettings',()=>({resetTranscriptSync:vi.fn()}));
+vi.mock('./lib/appLang',()=>({useAppLang:()=> 'ja'}));
+vi.mock('./views/PlayerView',()=>({default:({minimized}:any)=>{useEffect(()=>{state.mounts++;return()=>{state.unmounts++}},[]);return <audio data-testid="persistent-audio" data-minimized={String(minimized)}/>}}));
+vi.mock('./views/EpisodeList',()=>({default:()=>{state.pages++;return null}}));
+vi.mock('./views/MediaPage',()=>({default:()=>null}));
+vi.mock('./views/RelistenPage',()=>({default:()=>{state.pages++;return null}}));
+vi.mock('./views/ReviewPage',()=>({default:()=>null}));
+vi.mock('./views/ReadingShowsPage',()=>({default:()=>null}));
+vi.mock('./views/ReadingPage',()=>({default:()=>null}));
+vi.mock('./views/ReaderView',()=>({default:()=>null}));
+vi.mock('./views/SettingsPage',()=>({default:()=>null}));
+vi.mock('./views/StatsPage',()=>({default:()=>null}));
+vi.mock('./views/SynthesisView',()=>({default:()=>null}));
+vi.mock('./views/TakesView',()=>({default:()=>null}));
+import App from './App';
 afterEach(cleanup);
 it(
   "preserves the player and its audio node across full, compact, Reading " +
