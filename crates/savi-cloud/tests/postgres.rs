@@ -9,7 +9,8 @@
 #![cfg(feature = "postgres")]
 
 use savi_cloud::store::{
-    ApiKeyRow, ChatSessionRow, ChatTurnUpdate, PgStore, Store,
+    ApiKeyRow, ChatSessionRow, ChatTurnUpdate, ChatWrite, KeyCaps, PgStore,
+    Store,
 };
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::EventBatch;
@@ -500,6 +501,8 @@ async fn lemma_state_round_trips_on_real_postgres() {
         },
         // Mature now, since a specific instant (migration 0016).
         maturity: Some((true, 1_753_150_000_000)),
+        // Tapped in two scenes (migration 0032).
+        scene_lapses: vec!["scene-a".into(), "scene-b".into()],
     };
     let saved = savi_cloud::store::PersistedProjection {
         rows: vec![row.clone()],
@@ -537,6 +540,10 @@ async fn lemma_state_round_trips_on_real_postgres() {
         "a null source must stay None"
     );
     assert_eq!(got.review_days, vec![20_291, 20_293]);
+    assert_eq!(
+        got.scene_lapses, row.scene_lapses,
+        "the one-lapse-per-scene cap must survive a restore"
+    );
     assert_eq!(got.agg.exposures, 9);
     assert_eq!(got.agg.exposure_days, row.agg.exposure_days);
     assert_eq!(got.agg.first_seen_ms, Some(1_753_000_000_000));
@@ -709,6 +716,7 @@ async fn every_maturity_state_round_trips_on_real_postgres() {
                 bucket_since_ms: bucket_since,
             },
             maturity,
+            scene_lapses: Vec::new(),
         }
     };
     let saved = savi_cloud::store::PersistedProjection {
@@ -1102,6 +1110,7 @@ fn chat_row(id: &str, lang: &str, key: &str, parts: i32) -> ChatSessionRow {
         started_at_ms: 1,
         ended_at_ms: None,
         updated_at_ms: 1,
+        deleted_at_ms: None,
     }
 }
 
@@ -1131,8 +1140,10 @@ async fn chat_sessions_upsert_append_and_delete_on_real_postgres() {
     let after = store
         .chat_session_append(&user, "s1", turn(3))
         .await
-        .unwrap()
-        .expect("an existing scene takes the turn");
+        .unwrap();
+    let ChatWrite::Done(after) = after else {
+        panic!("an existing scene takes the turn: {after:?}");
+    };
     assert_eq!(after.part_count, 3);
     assert_eq!(after.covered_lemmas, "maleta");
 
@@ -1147,22 +1158,63 @@ async fn chat_sessions_upsert_append_and_delete_on_real_postgres() {
     assert_eq!(row.lang, "es");
     assert_eq!(row.object_key, "chat/new.json");
 
-    // An append never resurrects a deleted scene.
-    assert!(store.chat_session_delete(&user, "s1").await.unwrap());
-    assert!(store
-        .chat_session_append(&user, "s1", turn(4))
+    // Deleting leaves a tombstone with its text wiped, and it drops out of
+    // the list.
+    let tomb = store
+        .chat_session_tombstone(&user, "s1", 50)
         .await
         .unwrap()
-        .is_none());
-    assert!(store.chat_session(&user, "s1").await.unwrap().is_none());
+        .expect("the scene exists");
+    assert_eq!(tomb.deleted_at_ms, Some(50));
+    assert_eq!((tomb.title.as_str(), tomb.goal.as_str()), ("", ""));
+    assert_eq!(tomb.target_lemmas, "");
+    assert!(store.chat_sessions(&user, None).await.unwrap().is_empty());
+    // A repeated delete keeps the first stamp.
+    let again = store
+        .chat_session_tombstone(&user, "s1", 99)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.deleted_at_ms, Some(50));
+
+    // An append never resurrects it, but its part is COUNTED, so a retried
+    // delete still knows to remove the object.
+    assert_eq!(
+        store
+            .chat_session_append(&user, "s1", turn(4))
+            .await
+            .unwrap(),
+        ChatWrite::Deleted
+    );
+    let row = store.chat_session(&user, "s1").await.unwrap().unwrap();
+    assert_eq!(row.part_count, 4);
+    assert_eq!(row.title, "", "the refused append wrote no text");
+    // Nor does a head write.
+    assert_eq!(
+        store
+            .chat_session_put(&user, chat_row("s1", "es", "k", 0))
+            .await
+            .unwrap(),
+        ChatWrite::Deleted
+    );
+    let row = store.chat_session(&user, "s1").await.unwrap().unwrap();
+    assert_eq!(row.deleted_at_ms, Some(50));
+    assert_eq!(row.title, "");
 
     // And it is scoped: another user's id never matches.
     store
         .chat_session_put(&user, chat_row("s2", "es", "k", 0))
         .await
         .unwrap();
+    assert_eq!(
+        store
+            .chat_session_append("someone-else", "s2", turn(1))
+            .await
+            .unwrap(),
+        ChatWrite::Missing
+    );
     assert!(store
-        .chat_session_append("someone-else", "s2", turn(1))
+        .chat_session_tombstone("someone-else", "s2", 1)
         .await
         .unwrap()
         .is_none());
@@ -1185,7 +1237,10 @@ async fn api_keys_round_trip_on_real_postgres() {
         model: None,
         sealed: true,
     };
-    store.api_key_put(&user, row.clone()).await.unwrap();
+    assert!(store
+        .api_key_put(&user, row.clone(), KeyCaps::NONE)
+        .await
+        .unwrap());
     let rows = store.api_keys(&user, Some("anthropic")).await.unwrap();
     assert_eq!(rows, vec![row]);
     assert!(store
@@ -1196,6 +1251,72 @@ async fn api_keys_round_trip_on_real_postgres() {
     assert!(!store.api_key_delete("someone-else", "k1").await.unwrap());
     assert!(store.api_key_delete(&user, "k1").await.unwrap());
     assert!(store.api_keys(&user, None).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_key_inserts_cannot_exceed_the_caps_on_real_postgres() {
+    // The count and the insert were two statements, so sixteen simultaneous
+    // POSTs all counted zero and all inserted. The caps must hold for both
+    // the per-provider limit and the total.
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres integration test");
+        return;
+    };
+    // Eight stores, eight connections: the test store holds ONE connection,
+    // which would serialize every insert and prove nothing. Separate stores
+    // are also the case that matters, several cloud instances at once, which
+    // an in-process lock could never cover.
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let mut instances = vec![std::sync::Arc::new(store)];
+    for _ in 1..8 {
+        instances.push(std::sync::Arc::new(
+            PgStore::connect_for_tests(&url).await.unwrap(),
+        ));
+    }
+    let store = instances[0].clone();
+    let user = format!("itest-{}", uuid::Uuid::new_v4());
+    let caps = KeyCaps {
+        per_provider: 3,
+        total: 5,
+    };
+    let row = |i: usize, provider: &str| ApiKeyRow {
+        // Ids are the table's primary key on their own, so unique per run.
+        id: format!("{user}-{provider}{i}"),
+        provider: provider.into(),
+        key_value: "c2VhbGVk".into(),
+        label: None,
+        exhausted_until_ms: 0,
+        created_at_ms: i as i64,
+        model: None,
+        sealed: true,
+    };
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(32));
+    let mut tasks = Vec::new();
+    for i in 0..16 {
+        for (p, provider) in ["anthropic", "openai"].into_iter().enumerate() {
+            let store = instances[(i * 2 + p) % instances.len()].clone();
+            let (user, row) = (user.clone(), row(i, provider));
+            let barrier = barrier.clone();
+            tasks.push(tokio::spawn(async move {
+                barrier.wait().await;
+                store.api_key_put(&user, row, caps).await.unwrap()
+            }));
+        }
+    }
+    let mut accepted = 0;
+    for t in tasks {
+        accepted += usize::from(t.await.unwrap());
+    }
+    let held = store.api_keys(&user, None).await.unwrap();
+    assert_eq!(accepted, held.len());
+    assert_eq!(held.len(), 5, "the total cap");
+    for provider in ["anthropic", "openai"] {
+        let n = held.iter().filter(|r| r.provider == provider).count();
+        assert!(n <= 3, "{provider}: {n} keys over the per-provider cap");
+    }
+    for r in held {
+        store.api_key_delete(&user, &r.id).await.unwrap();
+    }
 }
 
 #[tokio::test]

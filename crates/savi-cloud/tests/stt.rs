@@ -163,13 +163,19 @@ async fn an_empty_body_is_400_not_a_provider_call() {
 #[tokio::test]
 async fn an_oversized_clip_is_413_before_it_reaches_a_provider() {
     let fake = Arc::new(FakeStt::new().with("groq", Ok("hola")));
-    let big = vec![0u8; savi_cloud::stt::MAX_AUDIO_BYTES + 1];
-    let (status, _) = send(
-        &app(configured(fake.clone())),
-        post("/v2/ai/transcribe", big),
-    )
-    .await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    // Both just over the line and well over it. The route's limit rejects
+    // these inside the body extractor, where axum's own answer was a
+    // plain-text 413 — the status was right and the documented fault was not.
+    for size in [savi_cloud::stt::MAX_AUDIO_BYTES + 1, 11 * 1024 * 1024] {
+        let (status, body) = send(
+            &app(configured(fake.clone())),
+            post("/v2/ai/transcribe", vec![0u8; size]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{size}");
+        assert_eq!(body["component"], "cloud.stt", "{size}: {body}");
+        assert_eq!(body["code"], "too_large", "{size}: {body}");
+    }
     assert!(fake.calls().is_empty());
 }
 

@@ -42,6 +42,7 @@
 | --- | --- |
 | `200 OK` | The saved metadata row (same shape as one element of [`GET /v2/chat/sessions`](./get-chat-sessions.md)). |
 | `400 Bad Request` | Missing `lang`, an `id` outside the allowed character set, or an unserializable transcript. |
+| `410 Gone` | `code: "scene_deleted"`: this scene was deleted (here or on another device). Nothing is written, and a head that raced the delete is removed again. **Do not retry** — a client that re-saves the head is how a deleted scene used to come back. |
 
 ## Re-planning a scene
 
@@ -56,7 +57,8 @@
 - **The object is written BEFORE the row.** A row pointing at nothing is a scene that lists but will not open; an object with no row is invisible and harmless. The ordering fails in the direction that leaves nothing broken on screen.
 - **Saved every turn, and at turn 0.** A turn is the unit a learner would be annoyed to lose, and it already costs a round trip, so one more is not felt. Saving at 0 means an abandoned scene still appears in the list.
 - **The client never awaits the save.** A scene that refused to continue because a save failed would be a worse outcome than losing the save.
-- The object key is `chat/<user_id>/<session_id>.json`, namespaced by owner so a listing or cleanup can never mix two people's conversations.
+- The object key is `chat/<user_id>/<session_id>/head.json`, namespaced by owner so a listing or cleanup can never mix two people's conversations.
+- **A deleted scene stays deleted.** The row write is an upsert that refuses a tombstone (`WHERE deleted_at_ms IS NULL`) in the same statement, so a head write racing a [`DELETE`](./delete-chat-sessions-id.md) either lands before it (and is deleted with the rest) or is refused with `410` and removes the object it had just put.
 
 ## Related
 

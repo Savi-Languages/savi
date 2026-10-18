@@ -43,6 +43,8 @@
 
 ## Behaviour
 
+- **Deleted scenes are not listed.** A delete leaves a text-free tombstone row (see [`chat_sessions`](../database/chat_sessions.md)); the query filters `deleted_at_ms IS NULL`.
+
 - **Newest first**, by `startedAtMs`. That is the order a resume list wants and the order the index is built for.
 - **No transcript rides along.** That is the entire reason the transcript lives in object storage: a listing of a hundred scenes would otherwise carry a hundred conversations.
 - Scoped to the caller's own `user_id`, taken from the verified JWT and never from the request.

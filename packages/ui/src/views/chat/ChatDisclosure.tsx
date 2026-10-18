@@ -7,9 +7,16 @@
 //
 // The wording avoids the trap of reassurance-by-omission. It names the second
 // party, says what is kept, and says what is not. It used to say the audio was
-// "discarded as soon as the words come back" — true of Savi, not of OpenAI,
-// which may keep API inputs for 30 days for abuse monitoring. Changing what
-// this says means bumping CHAT_CONSENT_VERSION, so it is shown again.
+// "discarded as soon as the words come back", which was true of Savi and not
+// promised by every provider. Retention is stated PER ENDPOINT, from each
+// provider's own data-controls page: OpenAI lists no abuse-monitoring or
+// application-state retention for `/v1/audio/transcriptions`, while Groq's
+// audio endpoints may keep inputs up to 30 days for reliability and abuse
+// monitoring unless the account has zero data retention. Which settings a
+// given account has (a learner's own key included) is not something this
+// screen can know, so it says "may", and verifies nothing. Changing what this
+// says means bumping CHAT_CONSENT_VERSION, so it is shown again (3 was this
+// correction).
 
 import { useState } from "react";
 import { acceptChatConsent } from "../../lib/chat/chatConsent";
@@ -78,10 +85,12 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
             saved by Savi.
           </p>
           <p className="mt-2 text-muted">
-            The provider handles it under its own terms, which can include
-            keeping it for a while. OpenAI, for example, may retain what is sent
-            to its API for up to 30 days to monitor for abuse, then deletes it.
-            If that is not acceptable to you, type instead; you always can.
+            Each provider handles it under its own terms, which depend on the
+            account it is sent with. Groq may keep transcription audio for up to
+            30 days for reliability and abuse monitoring, unless that account
+            has zero data retention turned on. OpenAI says its transcription
+            endpoint keeps nothing for abuse monitoring. If that is not
+            acceptable to you, type instead; you always can.
           </p>
         </div>
 

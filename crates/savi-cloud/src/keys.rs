@@ -39,7 +39,7 @@ use crate::auth::AuthUser;
 use crate::crypto::{self, TokenKey};
 use crate::error::{ApiError, ApiResult};
 use crate::savi_warn;
-use crate::store::ApiKeyRow;
+use crate::store::{ApiKeyRow, KeyCaps};
 use crate::AppState;
 
 /// Providers a key may be stored for. A new integration is one entry here —
@@ -283,17 +283,23 @@ pub async fn post_api_key(
         ));
     }
 
-    let held = state.store.api_keys(&user, None).await?;
-    let same = held.iter().filter(|r| r.provider == body.provider).count();
-    if same >= MAX_KEYS_PER_PROVIDER || held.len() >= MAX_KEYS_TOTAL {
-        return Err(ApiError::new(
+    let limit_reached = || {
+        ApiError::new(
             StatusCode::CONFLICT,
             format!(
                 "key limit reached: at most {MAX_KEYS_PER_PROVIDER} per \
                  provider and {MAX_KEYS_TOTAL} in all. Delete one first"
             ),
         )
-        .at("cloud.keys", "key_limit_reached"));
+        .at("cloud.keys", "key_limit_reached")
+    };
+    // An early answer only, so a user at the cap is not asked for a seal
+    // secret first. The store's own check is the one that holds under
+    // concurrency.
+    let held = state.store.api_keys(&user, None).await?;
+    let same = held.iter().filter(|r| r.provider == body.provider).count();
+    if same >= MAX_KEYS_PER_PROVIDER || held.len() >= MAX_KEYS_TOTAL {
+        return Err(limit_reached());
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -324,7 +330,13 @@ pub async fn post_api_key(
         sealed,
         model: model.map(str::to_string),
     };
-    state.store.api_key_put(&user, row.clone()).await?;
+    let caps = KeyCaps {
+        per_provider: MAX_KEYS_PER_PROVIDER,
+        total: MAX_KEYS_TOTAL,
+    };
+    if !state.store.api_key_put(&user, row.clone(), caps).await? {
+        return Err(limit_reached());
+    }
     // Without this the new key would sit unused for up to USER_CHAIN_TTL —
     // long enough for the user to conclude it didn't work.
     if let Some(ai) = state.ai.as_ref() {

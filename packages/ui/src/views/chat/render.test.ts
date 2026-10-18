@@ -264,11 +264,17 @@ describe("ChatDisclosure", () => {
   });
 
   it("names the providers and does not promise what they do not", () => {
-    // It promised the audio was discarded the moment the text came back,
-    // which OpenAI's 30-day abuse-monitoring retention makes untrue.
+    // It promised the audio was discarded the moment the text came back.
+    // Retention is per provider AND per endpoint: Groq's audio endpoints may
+    // keep inputs up to 30 days; OpenAI's transcription endpoint keeps none
+    // for abuse monitoring, so the general-API 30-day example misled.
     expect(html).toContain("Groq");
     expect(html).toContain("OpenAI");
-    expect(html).toMatch(/30 days/);
+    expect(html).toMatch(
+      /Groq may keep transcription audio for up to\s+30 days/,
+    );
+    expect(html).not.toMatch(/OpenAI[^.]*30 days/);
+    expect(html).toMatch(/depend on the\s+account/);
     expect(html).not.toMatch(/discarded as soon as/i);
   });
 

@@ -46,7 +46,8 @@ chat/<user_id>/<session_id>/t1.json
 
 - **Idempotent on `seq`.** Re-posting a turn replaces its object rather than adding one, so a retried save cannot double the conversation. Same rule the event log follows, keyed on the turn index instead of a UUID.
 - **`403 consent_required`** until the scene-practice disclosure is accepted on the account, as for [`POST /v2/chat/sessions`](./post-chat-sessions.md).
-- **A turn never brings back a deleted scene.** The row is updated, never upserted, so a `DELETE` that lands while a turn is in flight stays deleted: the turn answers `404` and the object it just wrote is removed.
+- **A turn never brings back a deleted scene, and never outlives it.** The row write is `UPDATE … WHERE deleted_at_ms IS NULL`, so a turn racing a [`DELETE`](./delete-chat-sessions-id.md) lands wholly before the delete's stamp (its part is counted, and the delete removes it) or wholly after: it answers **`410 scene_deleted`** and removes the object it just wrote, which may have landed after the delete's own cleanup. A refused turn still raises the tombstone's `part_count`, so if that removal fails (`500 scene_delete_incomplete`), repeating the `DELETE` finds the part.
+- **`404` and `410` mean different things to a client.** `404`: the scene does not exist, usually because its head has not landed yet, so writing the head and retrying is right. `410`: it was deleted on purpose, so nothing should recreate it.
 - **The scene must already exist** → `404` otherwise. A turn with no head is a transcript with no beginning, and creating one implicitly would hide a client that never saved the scene.
 - **Another user's scene is `404`, not `403`** — the same non-disclosure the rest of these routes follow.
 - **Object before row.** `part_count` is the *only* record of how many parts exist, so a count that outran its objects would make the whole scene unreadable; an object the count has not reached yet is simply not read.

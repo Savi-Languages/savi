@@ -183,7 +183,7 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
 ) {
     use savi_cloud::{
         opensubs::{FakeOpenSubtitles, FakeOutcome},
-        store::{ApiKeyRow, SubtitleUploadRow},
+        store::{ApiKeyRow, KeyCaps, SubtitleUploadRow},
     };
     let store = Arc::new(InMemoryStore::default());
     store
@@ -199,6 +199,7 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
                 model: None,
                 sealed: false,
             },
+            KeyCaps::NONE,
         )
         .await
         .unwrap();

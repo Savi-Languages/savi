@@ -396,6 +396,21 @@ pub struct ApiKeyRow {
     pub sealed: bool,
 }
 
+/// How many provider keys one user may hold.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyCaps {
+    pub per_provider: usize,
+    pub total: usize,
+}
+
+impl KeyCaps {
+    /// No limit — for seeding tests, never a handler.
+    pub const NONE: KeyCaps = KeyCaps {
+        per_provider: usize::MAX,
+        total: usize::MAX,
+    };
+}
+
 /// What appending one turn changes on a saved scene's row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatTurnUpdate {
@@ -442,6 +457,27 @@ pub struct ChatSessionRow {
     pub started_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub updated_at_ms: i64,
+    /// Set when the learner deleted the scene; the row is then a TOMBSTONE.
+    ///
+    /// A delete used to drop the row, and that is what made it racy: an
+    /// append or head write in flight could land a part after the delete had
+    /// snapshotted `part_count`, or recreate the row outright, and the
+    /// conversation was orphaned in the bucket with nothing pointing at it.
+    /// The tombstone is the marker every writer checks atomically, so a write
+    /// either landed before it (and the delete's re-read sees it) or is
+    /// refused (and the writer removes what it just put). Its text — title,
+    /// goal, lemmas — is wiped when it is set; what stays is bookkeeping.
+    pub deleted_at_ms: Option<i64>,
+}
+
+/// What a conditional write to a saved scene did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatWrite<T> {
+    Done(T),
+    /// The scene is a tombstone; nothing was written.
+    Deleted,
+    /// There is no such scene; nothing was written.
+    Missing,
 }
 
 /// One row of `subtitle_uploads` — a user-uploaded subtitle file cached under
@@ -912,11 +948,18 @@ pub trait Store: Send + Sync {
         provider: Option<&str>,
     ) -> anyhow::Result<Vec<ApiKeyRow>>;
 
+    /// Store one key unless the user already holds `caps` worth; `false`
+    /// when refused.
+    ///
+    /// The count and the insert are ONE operation. As a count in the handler
+    /// followed by an insert, sixteen simultaneous POSTs all counted zero and
+    /// all inserted — and every stored key is another provider attempt.
     async fn api_key_put(
         &self,
         user_id: &str,
         row: ApiKeyRow,
-    ) -> anyhow::Result<()>;
+        caps: KeyCaps,
+    ) -> anyhow::Result<bool>;
 
     /// True when a row was deleted (false = unknown id, or another user's).
     async fn api_key_delete(
@@ -935,15 +978,20 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<()>;
 
     /// Upsert one saved scene (SV-10). A scene is saved repeatedly as it is
-    /// played, so this replaces rather than inserts.
+    /// played, so this replaces rather than inserts — unless it is a
+    /// tombstone, which this never overwrites ([`ChatWrite::Deleted`]).
     async fn chat_session_put(
         &self,
         user_id: &str,
         row: ChatSessionRow,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<ChatWrite<()>>;
 
-    /// Record one appended turn on an EXISTING scene; `None` when there is
-    /// no such row.
+    /// Record one appended turn on an EXISTING, live scene.
+    ///
+    /// On a tombstone this only raises `part_count` to cover the turn, and
+    /// answers [`ChatWrite::Deleted`]: the caller removes the object it just
+    /// wrote, and if that fails, a repeated DELETE still knows the part is
+    /// there to remove.
     ///
     /// An update, never an upsert. Appending used to read the row, write the
     /// object, then upsert the whole row back — so a DELETE landing between
@@ -954,27 +1002,33 @@ pub trait Store: Send + Sync {
         user_id: &str,
         id: &str,
         turn: ChatTurnUpdate,
-    ) -> anyhow::Result<Option<ChatSessionRow>>;
+    ) -> anyhow::Result<ChatWrite<ChatSessionRow>>;
 
-    /// This user's scenes, newest first. `lang` filters when given.
+    /// This user's LIVE scenes, newest first. `lang` filters when given.
     async fn chat_sessions(
         &self,
         user_id: &str,
         lang: Option<&str>,
     ) -> anyhow::Result<Vec<ChatSessionRow>>;
 
+    /// One scene, tombstones INCLUDED — the handlers decide what a
+    /// tombstone means for their route.
     async fn chat_session(
         &self,
         user_id: &str,
         id: &str,
     ) -> anyhow::Result<Option<ChatSessionRow>>;
 
-    /// `true` when a row was removed. The caller deletes the object too.
-    async fn chat_session_delete(
+    /// Mark a scene deleted and wipe its text, answering the row as it now
+    /// stands; `None` when there is no such row. Idempotent: on a tombstone
+    /// it keeps the first `deleted_at_ms`, so a retried DELETE re-reads the
+    /// final `part_count` and finishes the object cleanup.
+    async fn chat_session_tombstone(
         &self,
         user_id: &str,
         id: &str,
-    ) -> anyhow::Result<bool>;
+        at_ms: i64,
+    ) -> anyhow::Result<Option<ChatSessionRow>>;
 
     /// REPLACE-upsert one uploaded subtitle file under its episode identity
     /// (user + lang + tmdb + season + episode) — the simulate flow's upload
@@ -1958,13 +2012,18 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
         row: ApiKeyRow,
-    ) -> anyhow::Result<()> {
-        self.inner
-            .lock()
-            .unwrap()
-            .api_keys
-            .push((user_id.to_string(), row));
-        Ok(())
+        caps: KeyCaps,
+    ) -> anyhow::Result<bool> {
+        // One lock across count and push, which is what makes it atomic.
+        let mut inner = self.inner.lock().unwrap();
+        let held = inner.api_keys.iter().filter(|(u, _)| u == user_id);
+        let total = held.clone().count();
+        let same = held.filter(|(_, r)| r.provider == row.provider).count();
+        if same >= caps.per_provider || total >= caps.total {
+            return Ok(false);
+        }
+        inner.api_keys.push((user_id.to_string(), row));
+        Ok(true)
     }
 
     async fn api_key_delete(
@@ -1984,7 +2043,7 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
         mut row: ChatSessionRow,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<ChatWrite<()>> {
         let mut inner = self.inner.lock().unwrap();
         // Mirrors the Postgres `GREATEST`: part_count never goes down, so a
         // re-plan that rewrites the head cannot strand the turns already
@@ -1994,6 +2053,9 @@ impl Store for InMemoryStore {
             .iter()
             .find(|(u, r)| u == user_id && r.id == row.id)
         {
+            if existing.deleted_at_ms.is_some() {
+                return Ok(ChatWrite::Deleted);
+            }
             row.part_count = row.part_count.max(existing.part_count);
             // As the Postgres upsert does: a scene keeps the language and the
             // start it was created with. The two used to differ here, so a
@@ -2004,8 +2066,9 @@ impl Store for InMemoryStore {
         inner
             .chat_sessions
             .retain(|(u, r)| !(u == user_id && r.id == row.id));
+        row.deleted_at_ms = None;
         inner.chat_sessions.push((user_id.to_string(), row));
-        Ok(())
+        Ok(ChatWrite::Done(()))
     }
 
     async fn chat_session_append(
@@ -2013,22 +2076,26 @@ impl Store for InMemoryStore {
         user_id: &str,
         id: &str,
         turn: ChatTurnUpdate,
-    ) -> anyhow::Result<Option<ChatSessionRow>> {
+    ) -> anyhow::Result<ChatWrite<ChatSessionRow>> {
         let mut inner = self.inner.lock().unwrap();
         let Some((_, row)) = inner
             .chat_sessions
             .iter_mut()
             .find(|(u, r)| u == user_id && r.id == id)
         else {
-            return Ok(None);
+            return Ok(ChatWrite::Missing);
         };
+        if row.deleted_at_ms.is_some() {
+            row.part_count = row.part_count.max(turn.part_count);
+            return Ok(ChatWrite::Deleted);
+        }
         row.covered_lemmas = turn.covered_lemmas;
         row.turn_count = turn.turn_count;
         row.outcome = turn.outcome;
         row.part_count = row.part_count.max(turn.part_count);
         row.ended_at_ms = turn.ended_at_ms;
         row.updated_at_ms = turn.updated_at_ms;
-        Ok(Some(row.clone()))
+        Ok(ChatWrite::Done(row.clone()))
     }
 
     async fn chat_sessions(
@@ -2040,7 +2107,11 @@ impl Store for InMemoryStore {
         let mut out: Vec<ChatSessionRow> = inner
             .chat_sessions
             .iter()
-            .filter(|(u, r)| u == user_id && lang.is_none_or(|l| r.lang == l))
+            .filter(|(u, r)| {
+                u == user_id
+                    && r.deleted_at_ms.is_none()
+                    && lang.is_none_or(|l| r.lang == l)
+            })
             .map(|(_, r)| r.clone())
             .collect();
         out.sort_by(|a, b| {
@@ -2062,17 +2133,26 @@ impl Store for InMemoryStore {
             .map(|(_, r)| r.clone()))
     }
 
-    async fn chat_session_delete(
+    async fn chat_session_tombstone(
         &self,
         user_id: &str,
         id: &str,
-    ) -> anyhow::Result<bool> {
+        at_ms: i64,
+    ) -> anyhow::Result<Option<ChatSessionRow>> {
         let mut inner = self.inner.lock().unwrap();
-        let before = inner.chat_sessions.len();
-        inner
+        let Some((_, row)) = inner
             .chat_sessions
-            .retain(|(u, r)| !(u == user_id && r.id == id));
-        Ok(inner.chat_sessions.len() < before)
+            .iter_mut()
+            .find(|(u, r)| u == user_id && r.id == id)
+        else {
+            return Ok(None);
+        };
+        row.deleted_at_ms = row.deleted_at_ms.or(Some(at_ms));
+        row.title.clear();
+        row.goal.clear();
+        row.target_lemmas.clear();
+        row.covered_lemmas.clear();
+        Ok(Some(row.clone()))
     }
 
     async fn api_key_mark_exhausted(
@@ -2394,6 +2474,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0030_rls_chat_sessions_api_keys.sql",
         include_str!("../migrations/0030_rls_chat_sessions_api_keys.sql"),
+    ),
+    (
+        "0031_chat_session_tombstones.sql",
+        include_str!("../migrations/0031_chat_session_tombstones.sql"),
+    ),
+    (
+        "0032_lemma_scene_lapse.sql",
+        include_str!("../migrations/0032_lemma_scene_lapse.sql"),
     ),
 ];
 
@@ -2972,6 +3060,7 @@ mod pg {
                 "lemma_form",
                 "lemma_exposure_day",
                 "lemma_review_day",
+                "lemma_scene_lapse",
                 "lemma_state_cursor",
             ] {
                 sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
@@ -4000,8 +4089,14 @@ mod pg {
             // none reads another's output; the stitching below is what joins
             // them, in memory. `.persistent(false)` keeps each self-contained
             // across the pooler's multiplexed backends.
-            let (state_rows, sense_rows, form_rows, exposures, review_rows) =
-                tokio::try_join!(
+            let (
+                state_rows,
+                sense_rows,
+                form_rows,
+                exposures,
+                review_rows,
+                lapse_rows,
+            ) = tokio::try_join!(
                 sqlx::query(
                     "SELECT lemma, surface_upper, surface_total, exposures,
                             first_seen_ms, last_seen_ms, latest_known_at, \
@@ -4048,6 +4143,14 @@ mod pg {
                 .bind(lang)
                 .persistent(false)
                 .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, scene_id FROM lemma_scene_lapse
+                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, scene_id",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
             )?;
 
             let mut rows: std::collections::BTreeMap<
@@ -4086,6 +4189,7 @@ mod pg {
                             bucket_since_ms: r.get("bucket_since_ms"),
                         },
                         maturity,
+                        scene_lapses: Vec::new(),
                     },
                 );
             }
@@ -4145,6 +4249,12 @@ mod pg {
                 }
             }
 
+            for r in &lapse_rows {
+                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
+                    row.scene_lapses.push(r.get("scene_id"));
+                }
+            }
+
             // A cursor claiming folded events while NO lemma rows exist is
             // torn state, not an empty deck — and serving it would be silently
             // catastrophic: the delta path would fold only events above that
@@ -4195,6 +4305,7 @@ mod pg {
                 "lemma_form",
                 "lemma_exposure_day",
                 "lemma_review_day",
+                "lemma_scene_lapse",
             ] {
                 sqlx::query(&format!(
                     "DELETE FROM {table} WHERE user_id = $1 AND lang = $2"
@@ -4370,6 +4481,27 @@ mod pg {
                     .execute(&mut *tx)
                     .await?;
                 }
+            }
+
+            let (mut ll, mut ls) = (Vec::new(), Vec::new());
+            for row in &projection.rows {
+                for scene in &row.scene_lapses {
+                    ll.push(row.lemma.clone());
+                    ls.push(scene.clone());
+                }
+            }
+            if !ll.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_scene_lapse (user_id, lang, lemma, \
+                     scene_id)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&ll)
+                .bind(&ls)
+                .execute(&mut *tx)
+                .await?;
             }
 
             sqlx::query(
@@ -4763,8 +4895,37 @@ mod pg {
             &self,
             user_id: &str,
             row: ApiKeyRow,
-        ) -> anyhow::Result<()> {
+            caps: KeyCaps,
+        ) -> anyhow::Result<bool> {
             self.deallocate_all().await?;
+            // A per-user transaction lock, held to COMMIT, around the count
+            // and the insert. Under READ COMMITTED a bare `INSERT … WHERE
+            // (SELECT count(*)) < n` lets concurrent inserts each count the
+            // others' rows as absent, and an in-process mutex would not cover
+            // a second Cloud Run instance. The lock is keyed by user, so two
+            // users never wait on each other.
+            let mut tx = self.pool.begin().await?;
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            )
+            .bind(format!("api_keys:{user_id}"))
+            .execute(&mut *tx)
+            .await?;
+            let (total, same): (i64, i64) = sqlx::query_as(
+                "SELECT count(*), count(*) FILTER (WHERE provider = $2)
+                 FROM api_keys WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .bind(&row.provider)
+            .fetch_one(&mut *tx)
+            .await?;
+            let over = |n: i64, cap: usize| {
+                usize::try_from(n).map_or(true, |n| n >= cap)
+            };
+            if over(same, caps.per_provider) || over(total, caps.total) {
+                tx.rollback().await?;
+                return Ok(false);
+            }
             sqlx::query(
                 "INSERT INTO api_keys
                    (id, user_id, provider, key_value, label, \
@@ -4780,20 +4941,23 @@ mod pg {
             .bind(row.created_at_ms)
             .bind(row.sealed)
             .bind(&row.model)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
-            Ok(())
+            tx.commit().await?;
+            Ok(true)
         }
 
         async fn chat_session_put(
             &self,
             user_id: &str,
             row: ChatSessionRow,
-        ) -> anyhow::Result<()> {
+        ) -> anyhow::Result<ChatWrite<()>> {
             self.deallocate_all().await?;
             // Upsert: a scene is saved repeatedly as it is played, so every
             // save after the first would otherwise collide on the primary key.
-            sqlx::query(
+            // The `WHERE` makes it refuse a tombstone in the same statement
+            // that would otherwise overwrite it: no rows affected = deleted.
+            let res = sqlx::query(
                 "INSERT INTO chat_sessions
                    (id, user_id, lang, title, goal, target_lemmas, \
                     covered_lemmas,
@@ -4818,7 +4982,8 @@ mod pg {
                    part_count = GREATEST(chat_sessions.part_count, \
                     EXCLUDED.part_count),
                    ended_at_ms = EXCLUDED.ended_at_ms,
-                   updated_at_ms = EXCLUDED.updated_at_ms",
+                   updated_at_ms = EXCLUDED.updated_at_ms
+                 WHERE chat_sessions.deleted_at_ms IS NULL",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -4836,7 +5001,11 @@ mod pg {
             .bind(row.updated_at_ms)
             .execute(&self.pool)
             .await?;
-            Ok(())
+            Ok(if res.rows_affected() > 0 {
+                ChatWrite::Done(())
+            } else {
+                ChatWrite::Deleted
+            })
         }
 
         async fn chat_session_append(
@@ -4844,7 +5013,7 @@ mod pg {
             user_id: &str,
             id: &str,
             turn: ChatTurnUpdate,
-        ) -> anyhow::Result<Option<ChatSessionRow>> {
+        ) -> anyhow::Result<ChatWrite<ChatSessionRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "UPDATE chat_sessions SET
@@ -4854,10 +5023,11 @@ mod pg {
                    part_count = GREATEST(part_count, $6),
                    ended_at_ms = $7,
                    updated_at_ms = $8
-                 WHERE user_id = $1 AND id = $2
+                 WHERE user_id = $1 AND id = $2 AND deleted_at_ms IS NULL
                  RETURNING id, lang, title, goal, target_lemmas, \
                    covered_lemmas, turn_count, outcome, object_key, \
-                   part_count, started_at_ms, ended_at_ms, updated_at_ms",
+                   part_count, started_at_ms, ended_at_ms, updated_at_ms, \
+                   deleted_at_ms",
             )
             .bind(user_id)
             .bind(id)
@@ -4869,7 +5039,27 @@ mod pg {
             .bind(turn.updated_at_ms)
             .fetch_optional(&self.pool)
             .await?;
-            Ok(row.as_ref().map(row_to_chat_session))
+            if let Some(row) = row {
+                return Ok(ChatWrite::Done(row_to_chat_session(&row)));
+            }
+            // Refused: a tombstone or no row at all. On a tombstone the part
+            // is still COUNTED, so a retried DELETE can remove it should the
+            // caller's own cleanup of the object fail.
+            let tomb = sqlx::query(
+                "UPDATE chat_sessions SET part_count = GREATEST(part_count, $3)
+                 WHERE user_id = $1 AND id = $2 AND deleted_at_ms IS NOT NULL
+                 RETURNING id",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(turn.part_count)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(if tomb.is_some() {
+                ChatWrite::Deleted
+            } else {
+                ChatWrite::Missing
+            })
         }
 
         async fn chat_sessions(
@@ -4882,9 +5072,10 @@ mod pg {
                 "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, \
                  turn_count,
                         outcome, object_key, part_count, started_at_ms, \
-                         ended_at_ms, updated_at_ms
+                         ended_at_ms, updated_at_ms, deleted_at_ms
                  FROM chat_sessions
-                 WHERE user_id = $1 AND ($2::text IS NULL OR lang = $2)
+                 WHERE user_id = $1 AND deleted_at_ms IS NULL
+                   AND ($2::text IS NULL OR lang = $2)
                  ORDER BY started_at_ms DESC, id ASC",
             )
             .bind(user_id)
@@ -4904,7 +5095,7 @@ mod pg {
                 "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, \
                  turn_count,
                         outcome, object_key, part_count, started_at_ms, \
-                         ended_at_ms, updated_at_ms
+                         ended_at_ms, updated_at_ms, deleted_at_ms
                  FROM chat_sessions WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id)
@@ -4914,20 +5105,34 @@ mod pg {
             Ok(row.as_ref().map(row_to_chat_session))
         }
 
-        async fn chat_session_delete(
+        async fn chat_session_tombstone(
             &self,
             user_id: &str,
             id: &str,
-        ) -> anyhow::Result<bool> {
+            at_ms: i64,
+        ) -> anyhow::Result<Option<ChatSessionRow>> {
             self.deallocate_all().await?;
-            let res = sqlx::query(
-                "DELETE FROM chat_sessions WHERE user_id = $1 AND id = $2",
+            // One statement, so a writer's conditional write is ordered
+            // entirely before or entirely after it — and RETURNING reads the
+            // `part_count` as of the stamp, which is every part a write that
+            // won the race managed to count.
+            let row = sqlx::query(
+                "UPDATE chat_sessions SET
+                   deleted_at_ms = COALESCE(deleted_at_ms, $3),
+                   title = '', goal = '',
+                   target_lemmas = '', covered_lemmas = ''
+                 WHERE user_id = $1 AND id = $2
+                 RETURNING id, lang, title, goal, target_lemmas, \
+                   covered_lemmas, turn_count, outcome, object_key, \
+                   part_count, started_at_ms, ended_at_ms, updated_at_ms, \
+                   deleted_at_ms",
             )
             .bind(user_id)
             .bind(id)
-            .execute(&self.pool)
+            .bind(at_ms)
+            .fetch_optional(&self.pool)
             .await?;
-            Ok(res.rows_affected() > 0)
+            Ok(row.as_ref().map(row_to_chat_session))
         }
 
         async fn api_key_delete(
@@ -5325,6 +5530,7 @@ mod pg {
             started_at_ms: row.get("started_at_ms"),
             ended_at_ms: row.get("ended_at_ms"),
             updated_at_ms: row.get("updated_at_ms"),
+            deleted_at_ms: row.get("deleted_at_ms"),
         }
     }
 
@@ -5750,7 +5956,7 @@ mod tests {
             sealed: false,
             model: None,
         };
-        store.api_key_put("u1", row).await.unwrap();
+        store.api_key_put("u1", row, KeyCaps::NONE).await.unwrap();
         store
             .api_key_mark_exhausted("u1", "k1", 99_000)
             .await

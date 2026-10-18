@@ -28,7 +28,7 @@
 | `200 OK` | The created row, same shape as one element of [`GET /v2/api-keys`](./get-api-keys.md)'s `keys`. |
 | `400 Bad Request` | Unknown provider, empty/oversized key, oversized label. |
 | `401 Unauthorized` | Missing/invalid JWT. |
-| `409 Conflict` | `code: "key_limit_reached"`: already 3 keys for this provider, or 12 in all. Every stored key is a hop in the user's chain, tried (and retried) on every call, so the count is capped. |
+| `409 Conflict` | `code: "key_limit_reached"`: already 3 keys for this provider, or 12 in all. Every stored key is a hop in the user's chain, tried (and retried) on every call, so the count is capped. **The cap holds under concurrency:** the count and the insert run in one transaction under a per-user advisory lock (`pg_advisory_xact_lock`), so simultaneous requests cannot each count the others' keys as absent. A count in the handler followed by a separate insert let 16 parallel POSTs store 16 keys. |
 | `501 Not Implemented` | An LLM provider key on a deployment with no `SAVI_KEY_SEAL_SECRET`. Nothing is stored — see Behaviour. |
 
 ## Behaviour

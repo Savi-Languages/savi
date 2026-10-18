@@ -1068,6 +1068,17 @@ pub struct HeardTextBody {
     focus_surface: Option<String>,
     /// Context for `focus_surface`. Ignored without it.
     focus_context: Option<savi_core::encounter::EncounterContext>,
+    /// Record ONLY the tokens with these surfaces (case-insensitive); absent
+    /// = every reportable token, as always.
+    ///
+    /// For a line that must be credited in parts — scene practice splits the
+    /// learner's own sentence into words recalled and words copied off the
+    /// screen, and each part has its own source. Posting each part as its own
+    /// text used to mean the analyzer read `昨日 、 学校 へ 行っ た 。`, a
+    /// string nobody said; sending the whole sentence with a filter keeps it
+    /// analyzing what was actually said.
+    #[serde(default)]
+    only_surfaces: Option<Vec<String>>,
 }
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
@@ -1094,9 +1105,19 @@ pub async fn post_heard(
     let lang = base_lang(&body.lang);
     let default_ctx = body.encounter_context.unwrap_or_default();
     let focus = body.focus_surface.as_deref().map(str::to_lowercase);
+    let only: Option<std::collections::HashSet<String>> = body
+        .only_surfaces
+        .as_ref()
+        .map(|list| list.iter().map(|s| s.to_lowercase()).collect());
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
+            if only
+                .as_ref()
+                .is_some_and(|o| !o.contains(&token.surface.to_lowercase()))
+            {
+                continue;
+            }
             let mut e =
                 TokenEncounter::new(&lang, &token.surface, body.source.clone());
             e.reading = token.reading;

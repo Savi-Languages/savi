@@ -14,7 +14,7 @@
 | --- | --- |
 | `200 OK` | The metadata fields of [`GET /v2/chat/sessions`](./get-chat-sessions.md), plus `transcript` (the head) and `parts` (the turns). |
 | `401 Unauthorized` | Missing/invalid JWT. |
-| `404 Not Found` | Unknown id, **or another user's scene**. |
+| `404 Not Found` | Unknown id, **another user's scene**, or a scene that was deleted (a tombstone reads as absent: its transcript is gone, and only writers need to know it was deleted on purpose). |
 | `501 Not Implemented` | No object store configured. |
 
 ## Behaviour

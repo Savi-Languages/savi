@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -25,13 +26,32 @@ use crate::AppState;
 /// rides on the header, where it already was. The route carries a body limit
 /// of [`MAX_AUDIO_BYTES`]; without it axum's 2 MB default answered first, with
 /// a plain-text 413 that carried no code.
+///
+/// The body is taken as a `Result` for the same reason. The limit rejects an
+/// oversized clip inside the extractor, before this function runs, and axum's
+/// own rejection is that plain-text 413 again — so the documented
+/// `cloud.stt/too_large` fault was unreachable for exactly the request it
+/// describes.
+fn too_large() -> ApiError {
+    ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "audio clip too large")
+        .at("cloud.stt", "too_large")
+}
+
 pub async fn transcribe(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Query(q): Query<TranscribeQuery>,
     headers: axum::http::HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> ApiResult<Json<TranscribeResponse>> {
+    let body = body.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            too_large()
+        } else {
+            ApiError::new(rejection.status(), rejection.body_text())
+                .at("cloud.stt", "audio_unreadable")
+        }
+    })?;
     let stt = state.stt.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::NOT_IMPLEMENTED,
@@ -44,12 +64,10 @@ pub async fn transcribe(
     if body.is_empty() {
         return Err(ApiError::bad_request("audio body must not be empty"));
     }
+    // Unreachable through the router, whose limit is the same number; kept so
+    // the handler states its own contract rather than borrowing the layer's.
     if body.len() > MAX_AUDIO_BYTES {
-        return Err(ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "audio clip too large",
-        )
-        .at("cloud.stt", "too_large"));
+        return Err(too_large());
     }
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)

@@ -15,6 +15,7 @@
 //! | `surface_case` | `lemma` |
 //! | `encountered_as` | `lemma` |
 //! | `review_day_words` | `(day, lemma)` |
+//! | `scene_lapses` | `(lemma, scene)` |
 //! | `LemmaAgg` | `lemma` |
 //!
 //! So `lemma_state` really is the state of a lemma — nothing in the projection
@@ -76,7 +77,15 @@ use serde::{Deserialize, Serialize};
 /// Never invalidate by deleting `lemma_form` rows instead. An empty table
 /// beside a live cursor restores a deck with an empty `encountered_as`,
 /// re-folds nothing, and every card silently loses its context entirely.
-pub const PROJECTION_VERSION: i32 = 6;
+///
+/// **7** — SV-10's one-lapse-per-scene cap (`Deck::scene_lapses`), now
+/// persisted in `lemma_scene_lapse` (migration 0032). It lived only on the
+/// in-memory deck, so a restored projection forgot which scenes had already
+/// lapsed a word, and the next tap in the same scene lapsed it again: warm
+/// and cold instances disagreed on stability and difficulty. Rows saved
+/// before carry no cap state at all, which is the same silent wrongness, so
+/// they are refolded.
+pub const PROJECTION_VERSION: i32 = 7;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]
@@ -103,6 +112,11 @@ pub struct LemmaRow {
     /// which is exactly what the gains row needs, and exactly what a full
     /// re-fold used to be for.
     pub maturity: Option<(bool, i64)>,
+    /// The scenes a tap has already lapsed this lemma in, sorted — the
+    /// one-lapse-per-scene cap. A restore without it lets the same scene lapse
+    /// the word a second time, which is the very thing the cap exists to stop.
+    #[serde(default)]
+    pub scene_lapses: Vec<String>,
 }
 
 /// Decompose a folded projection into one row per lemma.
@@ -124,6 +138,7 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
     // collect from there too, so no lemma's transition is silently dropped.
     lemmas.extend(deck.mature_since.keys().map(String::as_str));
     lemmas.extend(deck.de_matured_at.keys().map(String::as_str));
+    lemmas.extend(deck.scene_lapses.iter().map(|(l, _)| l.as_str()));
 
     lemmas
         .into_iter()
@@ -144,6 +159,13 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
                 .map(|(day, _)| *day)
                 .collect();
             review_days.sort_unstable();
+            let mut scene_lapses: Vec<String> = deck
+                .scene_lapses
+                .iter()
+                .filter(|(l, _)| l == lemma)
+                .map(|(_, scene)| scene.clone())
+                .collect();
+            scene_lapses.sort_unstable();
             LemmaRow {
                 lemma: lemma.to_string(),
                 cards,
@@ -157,6 +179,7 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
                 review_days,
                 agg: aggs.get(lemma).cloned().unwrap_or_default(),
                 maturity: deck.maturity_changed_at(lemma),
+                scene_lapses,
             }
         })
         .collect()
@@ -185,6 +208,9 @@ pub fn assemble(rows: Vec<LemmaRow>) -> (Deck, HashMap<String, LemmaAgg>) {
         }
         for day in row.review_days {
             deck.review_day_words.insert((day, row.lemma.clone()));
+        }
+        for scene in row.scene_lapses {
+            deck.scene_lapses.insert((row.lemma.clone(), scene));
         }
         match row.maturity {
             Some((true, at)) => {
@@ -373,6 +399,75 @@ mod tests {
         let (restored, _) = assemble(slice(&deck, &aggs));
 
         assert_eq!(restored.maturity_changed_at("gato"), Some(edge));
+    }
+
+    /// The one-lapse-per-scene cap, across a cold restore.
+    ///
+    /// Reproduces the reviewer's case with the real fold, slice, assemble and
+    /// `fold_more`: a word tapped in scene s1, the projection restored, then
+    /// the same word tapped in s1 again. A warm deck skips the second tap; a
+    /// restore that forgot the cap lapsed it again, and the two disagreed on
+    /// stability and difficulty for the same history.
+    #[test]
+    fn a_scene_tap_is_capped_after_a_restore_too() {
+        let tap = |at: i64| {
+            let mut e = TokenEncounter::new(
+                "es",
+                "palabra",
+                Some("chat:read:s1".into()),
+            );
+            e.encounter_context = EncounterContext::HoverGlossed;
+            e.gloss = Some("word".into());
+            e.occurred_at_ms = T0 + at;
+            e
+        };
+        let reviews: Vec<ReviewEvent> = [0, 3, 10]
+            .into_iter()
+            .map(|d| {
+                let mut r = ReviewEvent::new(
+                    "es",
+                    "palabra",
+                    "word",
+                    Direction::Comprehension,
+                    3,
+                );
+                r.occurred_at_ms = T0 + d * DAY;
+                r
+            })
+            .collect();
+        let lemmatize = |e: &TokenEncounter| Some(e.surface.to_lowercase());
+        let first = [tap(20 * DAY)];
+        let second = [tap(20 * DAY + 60_000)];
+
+        let mut warm = Deck::fold(
+            "es",
+            &first,
+            &reviews,
+            DepthWeights::default(),
+            lemmatize,
+        );
+        let (mut cold, _) = assemble(slice(&warm, &HashMap::new()));
+        assert_eq!(cold.scene_lapses, warm.scene_lapses);
+        assert!(
+            cold.scene_lapses
+                .contains(&("palabra".to_string(), "s1".to_string())),
+            "precondition: the first tap lapsed palabra in s1"
+        );
+
+        for deck in [&mut warm, &mut cold] {
+            deck.fold_more(
+                "es",
+                &second,
+                &[],
+                DepthWeights::default(),
+                lemmatize,
+            );
+        }
+        let key = ("palabra".to_string(), Direction::Comprehension);
+        assert_eq!(
+            cold.cards[&key].senses, warm.cards[&key].senses,
+            "a restored deck must cap the second tap exactly as a warm one"
+        );
     }
 
     /// A lemma with vocab evidence but no scheduled card (marked known, never

@@ -28,7 +28,7 @@ The **body is the audio itself** — a `MediaRecorder` blob, posted directly. No
 | `400 Bad Request` | Empty body. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `403 Forbidden` | `code: "consent_required"`: the scene-practice disclosure is not accepted on this account (`chatConsent` at the current version). Checked before any provider is called. |
-| `413 Payload Too Large` | Above 10 MB, with `code: "too_large"`. The route carries its own body limit; without it axum's 2 MB default answered first, in plain text. A minute of Opus is well under a megabyte. |
+| `413 Payload Too Large` | Above 10 MB, as the structured fault `component: "cloud.stt"`, `code: "too_large"`. The route carries its own body limit; without it axum's 2 MB default answered first, in plain text. The limit itself rejects inside the body extractor, so the handler takes that rejection and answers with the fault rather than axum's plain-text 413. A minute of Opus is well under a megabyte. |
 | `501 Not Implemented` | No speech provider configured on this deployment. The client hides the microphone and falls back to typing. |
 | `502 Bad Gateway` | Every provider failed. `code` is the cause, classified like the chat chain's (`ai_credit_exhausted`, `ai_key_rejected`, `ai_service_unavailable` when only savi's keys failed, …), and the message keeps each provider's own words. It used to be a bare "all speech providers failed". |
 

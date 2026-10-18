@@ -328,6 +328,68 @@ async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
 }
 
 #[tokio::test]
+async fn heard_text_credits_only_the_named_surfaces_in_context() {
+    // Scene practice credits the learner's sentence in parts: words recalled
+    // under one source, words copied off the screen under another. It used to
+    // post each part as its own text, `昨日 、 学校 へ 行っ た 。`, which the
+    // analyzer read as 行う. Now the sentence goes whole and the parts are a
+    // filter, so the analyzer reads what was said.
+    let app = app();
+    let line = "昨日、学校へ行った。";
+    let (status, spoken) = send(
+        &app,
+        post(
+            "/v2/events/heard",
+            serde_json::json!({
+                "lang": "ja",
+                "text": line,
+                "source": "chat:spoken:s1",
+                "onlySurfaces": ["行っ"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{spoken}");
+    assert_eq!(spoken["lemmas"], 1, "only the recalled word: {spoken}");
+    let (_, echoed) = send(
+        &app,
+        post(
+            "/v2/events/heard",
+            serde_json::json!({
+                "lang": "ja",
+                "text": line,
+                "source": "chat:echo:s1",
+                "onlySurfaces": ["昨日", "学校"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(echoed["lemmas"], 2, "only the copied words: {echoed}");
+
+    let (_, report) = send(&app, get("/v2/words/ja/report")).await;
+    let lemmas: Vec<&str> = ["new", "wordBox"]
+        .iter()
+        .flat_map(|k| report[k].as_array().unwrap().iter())
+        .filter_map(|s| s["lemma"].as_str())
+        .collect();
+    assert!(lemmas.contains(&"行く"), "{report}");
+    assert!(!lemmas.contains(&"行う"), "{report}");
+
+    // An empty filter records nothing, rather than everything.
+    let (_, none) = send(
+        &app,
+        post(
+            "/v2/events/heard",
+            serde_json::json!({
+                "lang": "ja", "text": line, "onlySurfaces": [],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(none["lemmas"], 0, "{none}");
+}
+
+#[tokio::test]
 async fn heard_text_requires_auth_and_ignores_unanalyzed_languages() {
     let app = app();
     // No auth → 401.
