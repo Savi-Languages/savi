@@ -1329,7 +1329,7 @@ async fn sv10_tables_have_row_level_security_on() {
     };
     let url = std::env::var("DATABASE_URL").unwrap();
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    for table in ["chat_sessions", "api_keys"] {
+    for table in ["chat_sessions", "api_keys", "lemma_scene_lapse"] {
         let on: bool = sqlx::query_scalar(
             "SELECT relrowsecurity FROM pg_class WHERE relname = $1",
         )

@@ -18,3 +18,8 @@ CREATE TABLE IF NOT EXISTS lemma_scene_lapse (
     scene_id TEXT NOT NULL,
     PRIMARY KEY (user_id, lang, lemma, scene_id)
 );
+
+-- RLS on, no policies, exactly as 0030: the cloud connects as the owner and
+-- is unaffected, while Supabase's Data API roles (the web bundle ships the
+-- anon key) see and write nothing. The row names scenes a user practised in.
+ALTER TABLE lemma_scene_lapse ENABLE ROW LEVEL SECURITY;
