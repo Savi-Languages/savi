@@ -1,4 +1,5 @@
 import { api } from './instances';
+import { ApiError } from './api';
 import { watchReviewRequest } from './watchReview';
 import type { LibraryEpisode } from './driveLibrary';
 
@@ -36,7 +37,7 @@ export async function retireEpisodeVocabulary(episode: Pick<LibraryEpisode, 'id'
 }
 
 const draining = new Map<string, Promise<void>>();
-export function drainVocabularyRetirements(): Promise<void> {
+export function drainVocabularyRetirements(retryUnsupported = false): Promise<void> {
   const token = api.token;
   const scope = token && owner(token);
   if (!token || !scope) return Promise.resolve();
@@ -50,7 +51,8 @@ export function drainVocabularyRetirements(): Promise<void> {
       const keys: string[] = [];
       for (let index = 0; index < localStorage.length; index++) {
         const key = localStorage.key(index);
-        if (key?.startsWith(prefix) && localStorage.getItem(key) === 'pending' && !attempted.has(key)) keys.push(key);
+        const status = key && localStorage.getItem(key);
+        if (key?.startsWith(prefix) && (status === 'pending' || (retryUnsupported && status === 'unsupported')) && !attempted.has(key)) keys.push(key);
       }
       if (!keys.length) {
         if (failures.length) throw failures[0];
@@ -78,7 +80,12 @@ export function drainVocabularyRetirements(): Promise<void> {
           const cursor = 'savi.review-content:' + JSON.stringify([...JSON.parse(scope), sourceId]);
           localStorage.removeItem(cursor + ':receipt');
           localStorage.removeItem(cursor + ':metadata');
-        } catch (error) { failures.push(error); }
+        } catch (error) {
+          // An older deployed backend may not implement this PR's content API.
+          // Preserve the fence, but retry 404s only at startup/account entry.
+          if (error instanceof ApiError && error.status === 404) localStorage.setItem(key, 'unsupported');
+          failures.push(error);
+        }
       }
     }
   })();
