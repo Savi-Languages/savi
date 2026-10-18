@@ -91,13 +91,18 @@ describe("learner production", () => {
     const out = playerSpokenPayloads(
       "es",
       "s1",
+      "Quiero facturar la maleta",
       [w("maleta"), w("facturar")],
       visible,
       1_010_000,
     );
-    const bySource = Object.fromEntries(out.map((p) => [p.source, p.text]));
-    expect(bySource["chat:echo:s1"]).toBe("maleta");
-    expect(bySource["chat:spoken:s1"]).toBe("facturar");
+    const bySource = Object.fromEntries(
+      out.map((p) => [p.source, p.onlySurfaces]),
+    );
+    expect(bySource["chat:echo:s1"]).toEqual(["maleta"]);
+    expect(bySource["chat:spoken:s1"]).toEqual(["facturar"]);
+    // Both carry the whole sentence the words were said in.
+    for (const p of out) expect(p.text).toBe("Quiero facturar la maleta");
   });
 
   it("never DROPS a production encounter, whichever modality it is", () => {
@@ -106,6 +111,7 @@ describe("learner production", () => {
     const out = playerSpokenPayloads(
       "es",
       "s1",
+      "la maleta",
       [w("maleta")],
       visible,
       1_010_000,
@@ -118,17 +124,45 @@ describe("learner production", () => {
     const out = playerSpokenPayloads(
       "es",
       "s1",
+      "Ya facturé.",
       [w("facturé", "facturar")],
       [],
       0,
     );
     expect(out[0].source).toBe("chat:spoken:s1");
-    // The SURFACE is posted — the cloud lemmatizes; Level 1 stores surfaces.
-    expect(out[0].text).toBe("facturé");
+    // The SURFACE is named — the cloud lemmatizes; Level 1 stores surfaces.
+    expect(out[0].onlySurfaces).toEqual(["facturé"]);
   });
 
   it("posts nothing for an empty utterance", () => {
-    expect(playerSpokenPayloads("es", "s1", [], [], 0)).toEqual([]);
+    expect(playerSpokenPayloads("es", "s1", "", [], [], 0)).toEqual([]);
+  });
+
+  it("keeps a Japanese sentence whole from gloss to event", () => {
+    // The gloss pass segments `昨日、学校へ行った。` server-side; what comes
+    // back is the analyzer's own surfaces. Rejoining them with spaces is a
+    // different sentence, which the analyzer read as 行う rather than 行く.
+    const said = "昨日、学校へ行った。";
+    const glossed = [
+      w("昨日", "昨日"),
+      w("学校", "学校"),
+      w("へ"),
+      w("行っ", "行く"),
+      w("た"),
+    ];
+    const out = playerSpokenPayloads(
+      "ja",
+      "s1",
+      said,
+      glossed,
+      [{ lemma: "学校", atMs: 1_000_000 }],
+      1_010_000,
+    );
+    expect(out.map((p) => p.text)).toEqual([said, said]);
+    const by = Object.fromEntries(out.map((p) => [p.source, p.onlySurfaces]));
+    expect(by["chat:echo:s1"]).toEqual(["学校"]);
+    expect(by["chat:spoken:s1"]).toContain("行っ");
+    expect(by["chat:spoken:s1"]).not.toContain("学校");
   });
 });
 

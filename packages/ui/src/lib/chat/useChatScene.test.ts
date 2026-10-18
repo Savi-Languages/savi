@@ -269,4 +269,169 @@ describe("useChatScene", () => {
     act(() => opts.onStart?.());
     expect(sources()).toContain("chat:heard:s1");
   });
+
+  // ── Saves belong to their own scene ──────────────────────────────────────
+
+  const turnResult = (state: SceneState, say: string) => ({
+    state,
+    beats: [said(`a${state.turn}-${state.id}`, "agent", say)],
+    glossed: {},
+    glossFault: null,
+    replan: null,
+    diagnostics: [],
+  });
+  const appendsTo = () =>
+    mocks.appendChatTurn.mock.calls.map(
+      (c) => [c[0] as string, JSON.stringify(c[1])] as const,
+    );
+
+  it("never sends one scene's turns under another's id", async () => {
+    // The reviewer's probe: hold A's head save, play a turn, leave A, start
+    // B, fail B's first append, then release A's head. A's pending flush read
+    // the hook's ONE queue — by then B's — and sent B's dialogue under A's
+    // id, deleting it from B's retries.
+    const headA = deferredTurn();
+    mocks.saveChatSession.mockReturnValueOnce(headA.promise);
+    const hook = await started();
+
+    mocks.applyTurn.mockResolvedValueOnce(
+      turnResult(scene({ turn: 1 }), "OLD SCENE"),
+    );
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    act(() => hook.result.current.reset());
+
+    mocks.planScene.mockResolvedValueOnce(scene({ id: "s2" }));
+    await act(() => hook.result.current.start({} as never, "es"));
+    mocks.appendChatTurn.mockRejectedValueOnce(new Error("offline"));
+    mocks.applyTurn.mockResolvedValueOnce(
+      turnResult(scene({ id: "s2", turn: 1 }), "NEW SCENE"),
+    );
+    await act(() => hook.result.current.act({ mode: "speech", text: "Sí" }));
+    await act(async () => {});
+    expect(hook.result.current.saveError?.code).toBe("scene_unsaved");
+
+    await act(async () => {
+      headA.resolve({});
+      await headA.promise;
+    });
+    await act(async () => {});
+
+    for (const [id, body] of appendsTo()) {
+      if (body.includes("NEW SCENE")) expect(id).toBe("s2");
+      if (body.includes("OLD SCENE")) expect(id).toBe("s1");
+    }
+    expect(appendsTo().some(([id, b]) => id === "s1" && /OLD/.test(b))).toBe(
+      true,
+    );
+    // A's late success says nothing about B: B's notice stays up...
+    expect(hook.result.current.saveError?.code).toBe("scene_unsaved");
+
+    // ...and B's failed turn is still B's, retried before its next one.
+    mocks.applyTurn.mockResolvedValueOnce(
+      turnResult(scene({ id: "s2", turn: 2 }), "NEXT"),
+    );
+    await act(() => hook.result.current.act({ mode: "speech", text: "Y" }));
+    await act(async () => {});
+    const b = appendsTo().filter(([id]) => id === "s2");
+    expect(b.filter(([, body]) => body.includes("NEW SCENE"))).toHaveLength(2);
+    expect(b.at(-1)?.[1]).toContain("NEXT");
+    expect(hook.result.current.saveError).toBeNull();
+  });
+
+  it("does not recreate a scene the server says was deleted", async () => {
+    // Every append 404 rewrote the head and retried — including the one a
+    // scene deleted on another device answers. The server now says 410.
+    const hook = await started();
+    expect(mocks.saveChatSession).toHaveBeenCalledOnce();
+    mocks.appendChatTurn.mockRejectedValueOnce(
+      Object.assign(new Error("gone"), { status: 410, code: "scene_deleted" }),
+    );
+    mocks.applyTurn.mockResolvedValueOnce(turnResult(scene({ turn: 1 }), "a"));
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    await act(async () => {});
+    expect(mocks.saveChatSession).toHaveBeenCalledOnce();
+    expect(hook.result.current.saveError?.code).toBe("scene_deleted");
+
+    // Nothing more of it is written, turn or head.
+    mocks.applyTurn.mockResolvedValueOnce(turnResult(scene({ turn: 2 }), "b"));
+    await act(() => hook.result.current.act({ mode: "speech", text: "Sí" }));
+    await act(async () => {});
+    expect(mocks.appendChatTurn).toHaveBeenCalledOnce();
+    expect(mocks.saveChatSession).toHaveBeenCalledOnce();
+  });
+
+  it("still rewrites a head that never landed (404)", async () => {
+    const hook = await started();
+    mocks.appendChatTurn.mockRejectedValueOnce(
+      Object.assign(new Error("no such scene"), { status: 404 }),
+    );
+    mocks.applyTurn.mockResolvedValueOnce(turnResult(scene({ turn: 1 }), "a"));
+    await act(() => hook.result.current.act({ mode: "speech", text: "Hola" }));
+    await act(async () => {});
+    expect(mocks.saveChatSession).toHaveBeenCalledTimes(2);
+    expect(mocks.appendChatTurn).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.saveError).toBeNull();
+  });
+
+  it("does nothing for a turn landing after the page is gone", async () => {
+    // The app's own navigation unmounts the page without calling `reset`,
+    // and a turn landing afterwards still spoke, recorded and appended.
+    mocks.planScene.mockResolvedValue(scene());
+    const hook = renderHook(() =>
+      useChatScene({ ...settings, voiceOut: true } as ChatSettings, langs),
+    );
+    await act(() => hook.result.current.start({} as never, "es"));
+    const turn = deferredTurn();
+    mocks.applyTurn.mockReturnValue(turn.promise);
+    let pending!: Promise<void>;
+    act(() => {
+      pending = hook.result.current.act({ mode: "speech", text: "Hola" });
+    });
+    hook.unmount();
+    mocks.enqueue.mockClear();
+    await act(async () => {
+      turn.resolve(turnResult(scene({ turn: 1 }), "¿Sí?"));
+      await pending;
+    });
+    expect(mocks.speak).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.appendChatTurn).not.toHaveBeenCalled();
+  });
+
+  it("drops a first plan that lands after the learner left", async () => {
+    // Reset during the initial plan let the plan restore the abandoned scene
+    // and save it to the resume list.
+    const plan = deferredTurn();
+    mocks.planScene.mockReturnValue(plan.promise);
+    const hook = renderHook(() => useChatScene(settings, langs));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = hook.result.current.start({} as never, "es");
+    });
+    act(() => hook.result.current.reset());
+    await act(async () => {
+      plan.resolve(scene());
+      await pending;
+    });
+    expect(hook.result.current.scene).toBeNull();
+    expect(hook.result.current.busy).toBe(false);
+    expect(mocks.saveChatSession).not.toHaveBeenCalled();
+  });
+
+  it("drops a resume that lands after the page is gone", async () => {
+    const read = deferredTurn();
+    mocks.getChatSession.mockReturnValue(read.promise);
+    const hook = renderHook(() => useChatScene(settings, langs));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = hook.result.current.resume("s1");
+    });
+    act(() => hook.result.current.reset());
+    await act(async () => {
+      read.resolve({});
+      await pending.catch(() => {});
+    });
+    expect(hook.result.current.scene).toBeNull();
+    expect(hook.result.current.error).toBeNull();
+  });
 });

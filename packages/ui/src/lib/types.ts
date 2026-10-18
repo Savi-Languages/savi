@@ -531,6 +531,10 @@ export interface HeardTextPayload {
   focusSurface?: string;
   /** Context for `focusSurface`. Ignored without it. */
   focusContext?: EncounterContext;
+  /** Record only the tokens with these surfaces (case-insensitive). Absent =
+   *  every reportable token. Lets one sentence be credited in parts while the
+   *  analyzer still reads the whole sentence it was said in. */
+  onlySurfaces?: string[];
 }
 
 export interface HeardTextResponse {

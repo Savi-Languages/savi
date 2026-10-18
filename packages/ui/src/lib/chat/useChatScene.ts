@@ -5,7 +5,7 @@
 // re-renders, the API client, the offline queue, TTS, and the engagement
 // clock. Keeping it thin is what keeps the scene loop testable without a DOM.
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fault, toSaviError } from "../saviError";
 import type { SaviError } from "../saviError";
 import { api, drainSoon, queue } from "../instances";
@@ -33,6 +33,8 @@ import {
 import type { PlannerInput } from "./prompt/planner";
 import type { TurnDiagnostic } from "./beat";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
+import { sceneSaver } from "./sceneSaver";
+import type { SceneSaver } from "./sceneSaver";
 import type { ReplanReason } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
@@ -116,9 +118,10 @@ export function useChatScene(
   const sceneToken = useRef(0);
   /** Resolves when the last thing we asked the platform to say has stopped. */
   const speechSettled = useRef<Promise<void>>(Promise.resolve());
-  /** The in-flight (or last) head write — `false` when it failed. An append
-   *  waits on it, because the server refuses a turn for an unknown scene. */
-  const headWrite = useRef<Promise<boolean>>(Promise.resolve(true));
+  /** The saves of the scene on screen — its own head, queue and deleted
+   *  flag (see sceneSaver.ts). Replaced, never reset, when the scene
+   *  changes: a write still in flight keeps the saver it started with. */
+  const saver = useRef<SceneSaver | null>(null);
   /** Why the scene is not being stored, if it is not. Shown quietly: it does
    *  not stop the scene, and it must not be discovered by finding an empty
    *  history weeks later. */
@@ -229,6 +232,31 @@ export function useChatScene(
     [settings.npcTextWithAudio, settings.voiceOut, voice],
   );
 
+  /** Start saving a scene, retiring whichever saver came before.
+   *
+   *  The retired one keeps running — its writes are its own scene's data —
+   *  but stops reporting, so its failures never land on this scene's
+   *  notice. */
+  const beginSaving = useCallback((id: string, headSaved: boolean) => {
+    saver.current?.detach();
+    const next = sceneSaver(
+      id,
+      {
+        saveHead: (body) => api.saveChatSession(body),
+        appendTurn: (sceneId, body) => api.appendChatTurn(sceneId, body),
+      },
+      (f) =>
+        // A null only clears a SAVE fault — the same slot carries a gloss
+        // outage, which a successful save says nothing about.
+        setSaveError(
+          (prev) => f ?? (prev?.component === "chat.save" ? null : prev),
+        ),
+      { headSaved },
+    );
+    saver.current = next;
+    return next;
+  }, []);
+
   /** Write the scene's HEAD — brief, opening lines, metadata.
    *
    *  Once at scene start, and again only when the scene is re-planned. Never
@@ -238,93 +266,31 @@ export function useChatScene(
    *  But never silent either. Swallowing this meant a deployment whose object
    *  store was unset or misconfigured looked exactly like one that was
    *  working — scenes played, nothing was stored, and the resume list read
-   *  "no earlier scenes yet" as though that were a fact about the learner.
-   *  The promise is kept in `headWrite` so an append cannot outrun it. */
-  /** Turns written to nobody yet, by `seq`, oldest retried first.
-   *
-   *  A failed append used to be forgotten the moment a LATER one succeeded:
-   *  that success cleared the notice, nothing ever went back for the missing
-   *  turn, and a probe ended up storing seqs [0, 2]. A part stays here until
-   *  the server has it, and the notice stays up until nothing is left. */
-  const unsaved = useRef<Map<number, Record<string, unknown>>>(new Map());
-
-  /** Clear the notice only if it is a SAVE fault — the same slot carries a
-   *  gloss outage, which a successful save says nothing about. */
-  const clearSaveFault = useCallback(() => {
-    if (unsaved.current.size > 0) return;
-    setSaveError((prev) => (prev?.component === "chat.save" ? null : prev));
-  }, []);
-
+   *  "no earlier scenes yet" as though that were a fact about the learner. */
   const saveHead = useCallback(
-    (state: SceneState, glosses: Record<string, GlossWord[]>) => {
-      headWrite.current = api
-        .saveChatSession(
-          toSaveBody(state, glosses, null) as unknown as Record<
-            string,
-            unknown
-          >,
-        )
-        .then(() => {
-          clearSaveFault();
-          return true;
-        })
-        .catch((e) => {
-          setSaveError(
-            toSaviError(e, { component: "chat.save", code: "scene_unsaved" }),
-          );
-          return false;
-        });
+    (
+      to: SceneSaver | null,
+      state: SceneState,
+      glosses: Record<string, GlossWord[]>,
+    ) => {
+      if (!to || to.id !== state.id) return;
+      to.head(
+        toSaveBody(state, glosses, null) as unknown as Record<string, unknown>,
+      );
     },
-    [clearSaveFault],
-  );
-
-  /** Send every outstanding part, oldest first, stopping at the first that
-   *  fails — it and everything after it stay queued for the next turn. */
-  const flush = useCallback(
-    async (state: SceneState, glosses: Record<string, GlossWord[]>) => {
-      for (const seq of [...unsaved.current.keys()].sort((a, b) => a - b)) {
-        const body = unsaved.current.get(seq);
-        if (!body) continue;
-        try {
-          await api.appendChatTurn(state.id, body);
-        } catch (e) {
-          // A 404 means the head is missing, not that the turn was bad.
-          // Write it and try once more.
-          let failure: unknown = e;
-          if ((e as { status?: number })?.status === 404) {
-            saveHead(state, glosses);
-            if ((await headWrite.current) === false) return;
-            try {
-              await api.appendChatTurn(state.id, body);
-              failure = null;
-            } catch (again) {
-              failure = again;
-            }
-          }
-          if (failure !== null) {
-            setSaveError(
-              toSaviError(failure, {
-                component: "chat.save",
-                code: "scene_unsaved",
-              }),
-            );
-            return;
-          }
-        }
-        unsaved.current.delete(seq);
-      }
-      clearSaveFault();
-    },
-    [saveHead, clearSaveFault],
+    [],
   );
 
   /** Append ONE turn.
    *
    *  Constant-size whatever the scene's length — the reason the transcript is
    *  stored in parts at all. `seq` is the turn index before it resolved, so a
-   *  retried save replaces its turn rather than adding one. */
+   *  retried save replaces its turn rather than adding one. The saver is the
+   *  one the turn STARTED under, passed in, never read from the ref here: by
+   *  the time this runs the learner may be in another scene. */
   const saveTurn = useCallback(
     async (
+      to: SceneSaver | null,
       state: SceneState,
       seq: number,
       lines: TranscriptLine[],
@@ -332,8 +298,9 @@ export function useChatScene(
       ended: boolean,
       diagnostics: TurnDiagnostic[] = [],
     ) => {
+      if (!to || to.id !== state.id) return;
       if (!shouldSave(state.turn, ended)) return;
-      unsaved.current.set(
+      await to.turn(
         seq,
         toTurnBody(
           state,
@@ -344,16 +311,8 @@ export function useChatScene(
           diagnostics,
         ) as unknown as Record<string, unknown>,
       );
-      // The server refuses a turn for a scene it has never seen. A head write
-      // that FAILED used to switch every later append off for the rest of the
-      // scene; it is retried here instead, and the turns wait in `unsaved`.
-      if ((await headWrite.current) === false) {
-        saveHead(state, glosses);
-        if ((await headWrite.current) === false) return;
-      }
-      await flush(state, glosses);
     },
-    [saveHead, flush],
+    [],
   );
 
   const start = useCallback(
@@ -363,12 +322,17 @@ export function useChatScene(
       setEnding(null);
       revealed.current = [];
       sceneToken.current += 1;
+      const token = sceneToken.current;
       setSettling(false);
       setSaveError(null);
-      headWrite.current = Promise.resolve(true);
-      unsaved.current = new Map();
+      saver.current?.detach();
+      saver.current = null;
       try {
         const next = await planScene(input, ports, lang);
+        // Back, or another scene, while the planner was out: this plan is
+        // for nothing on screen, and saving it would list a scene the
+        // learner walked away from before it existed.
+        if (sceneToken.current !== token) return;
         setScene(next);
         setBeats(next.transcript);
         setGlossed({});
@@ -376,8 +340,9 @@ export function useChatScene(
         // "I started something and walked away" is worth being able to
         // return to. It is also what every later turn appends ONTO: the
         // server refuses a turn for a scene it has never seen.
-        saveHead(next, {});
+        saveHead(beginSaving(next.id, false), next, {});
       } catch (e) {
+        if (sceneToken.current !== token) return;
         setError(
           toSaviError(e, {
             component: "chat.scene",
@@ -385,10 +350,10 @@ export function useChatScene(
           }),
         );
       } finally {
-        setBusy(false);
+        if (sceneToken.current === token) setBusy(false);
       }
     },
-    [ports, saveHead],
+    [ports, saveHead, beginSaving, setBusy],
   );
 
   /** Extend the scene in place: a new goal, the same conversation.
@@ -414,7 +379,7 @@ export function useChatScene(
       setSettling(false);
       // A re-plan replaces the brief, so the head is written again. The turns
       // already appended are untouched — the row's part_count never goes down.
-      saveHead(next, glossed);
+      saveHead(saver.current, next, glossed);
       return next;
     },
     [ports, saveHead, glossed],
@@ -436,6 +401,7 @@ export function useChatScene(
       // ended marker on the server.
       const token = sceneToken.current;
       const current = () => sceneToken.current === token;
+      const savesTo = saver.current;
       try {
         const result = await applyTurn(
           scene,
@@ -543,6 +509,7 @@ export function useChatScene(
           for (const payload of playerSpokenPayloads(
             scene.lang,
             scene.id,
+            actLine?.say ?? learnerAct.text,
             words,
             visible,
             actLine?.atMs ?? Date.now(),
@@ -566,6 +533,7 @@ export function useChatScene(
         // A resolved goal stamps the row ended, as the loop's endings always
         // did; a turn after Keep going carries null and clears it again.
         void saveTurn(
+          savesTo,
           result.state,
           scene.turn,
           result.beats,
@@ -583,7 +551,7 @@ export function useChatScene(
           toSaviError(e, { component: "chat.turn", code: "turn_failed" }),
         );
       } finally {
-        setBusy(false);
+        if (current()) setBusy(false);
       }
     },
     [scene, turnSettings, ports, land, glossed, saveTurn, extend, setBusy],
@@ -649,38 +617,48 @@ export function useChatScene(
     [scene, glossed, langNames.glossLang],
   );
 
-  const resume = useCallback(async (id: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const detail = await api.getChatSession(id);
-      const restored = fromSessionDetail(detail);
-      // The save state belongs to the scene being left. A failed head write
-      // there would otherwise refuse every append to this one, and its
-      // "not being saved" notice would sit over a scene that is.
-      headWrite.current = Promise.resolve(true);
-      unsaved.current = new Map();
-      setSaveError(null);
-      setScene(restored.scene);
-      setBeats(restored.scene.transcript);
-      setGlossed(restored.glossed);
-      setEnding(null);
-      revealed.current = [];
+  const resume = useCallback(
+    async (id: string) => {
+      setBusy(true);
+      setError(null);
       sceneToken.current += 1;
-      setSettling(false);
-    } catch (e) {
-      // `scene_unreadable` is only the ACTIVITY, and it is a fallback: a fault
-      // that already knows better passes straight through `toSaviError`, so a
-      // head that is gone reaches the learner AS `scene_head_missing` rather
-      // than under "the saved scene could not be reopened". This pair is what
-      // an un-faulted throw gets — a transport failure, most likely.
-      setError(
-        toSaviError(e, { component: "chat.history", code: "scene_unreadable" }),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+      const token = sceneToken.current;
+      try {
+        const detail = await api.getChatSession(id);
+        const restored = fromSessionDetail(detail);
+        if (sceneToken.current !== token) return;
+        // The save state belongs to the scene being left. A failed head write
+        // there would otherwise refuse every append to this one, and its
+        // "not being saved" notice would sit over a scene that is. The head is
+        // on the server already: that is where this scene was just read from.
+        beginSaving(restored.scene.id, true);
+        setSaveError(null);
+        setScene(restored.scene);
+        setBeats(restored.scene.transcript);
+        setGlossed(restored.glossed);
+        setEnding(null);
+        revealed.current = [];
+        setSettling(false);
+      } catch (e) {
+        if (sceneToken.current !== token) return;
+        // `scene_unreadable` is only the ACTIVITY, and it is a fallback: a
+        // fault that already knows better passes straight through
+        // `toSaviError`, so a head that is gone reaches the learner AS
+        // `scene_head_missing` rather than under "the saved scene could not
+        // be reopened". This pair is what an un-faulted throw gets — a
+        // transport failure, most likely.
+        setError(
+          toSaviError(e, {
+            component: "chat.history",
+            code: "scene_unreadable",
+          }),
+        );
+      } finally {
+        if (sceneToken.current === token) setBusy(false);
+      }
+    },
+    [beginSaving, setBusy],
+  );
 
   const finish = useCallback(() => {
     // Not mid-turn: the turn would land after this, reset the ending, and
@@ -701,7 +679,7 @@ export function useChatScene(
     // ending there is. An empty part at the current sequence carries the
     // timestamp; a later turn at the same sequence (after Keep going) simply
     // replaces it, which is what a retried save does anyway.
-    if (scene) void saveTurn(scene, scene.turn, [], {}, true);
+    if (scene) void saveTurn(saver.current, scene, scene.turn, [], {}, true);
   }, [scene, saveTurn]);
 
   const reset = useCallback(() => {
@@ -714,9 +692,25 @@ export function useChatScene(
     setSettling(false);
     revealed.current = [];
     sceneToken.current += 1;
-    // Keyed by `seq` alone, so they must not survive into the next scene,
-    // where a flush would append them under the wrong scene's id.
-    unsaved.current = new Map();
+    // Its writes still finish under its own id; they stop reporting here.
+    saver.current?.detach();
+    saver.current = null;
+    setBusy(false);
+  }, [silence, setBusy]);
+
+  /** Leaving the page by any road — the app's own navigation never calls
+   *  `reset`, only the in-scene Back button does. Without this a turn that
+   *  resolved after the page was gone still spoke its line, recorded its
+   *  encounters and appended itself. Everything pending checks the token;
+   *  the voice queue is stopped outright. */
+  useEffect(() => {
+    const voiceOut = spoken.current;
+    const token = sceneToken;
+    return () => {
+      token.current += 1;
+      voiceOut.stop();
+      saver.current?.detach();
+    };
   }, []);
 
   return {

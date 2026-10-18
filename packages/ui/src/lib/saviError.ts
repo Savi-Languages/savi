@@ -176,6 +176,9 @@ export const FAULT_SUMMARIES: Record<string, string> = {
     "object it pointed at, so the scene cannot be reopened; delete it",
   scene_head_malformed:
     "This scene's stored transcript is not the shape the app expects",
+  scene_deleted:
+    "This scene was deleted, here or on another device, so nothing more of " +
+    "it is saved",
 
   // ══ CAUSE: the microphone ══
   mic_too_short: "Didn't catch that. Hold the button down while you speak",

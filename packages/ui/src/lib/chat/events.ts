@@ -69,27 +69,38 @@ export function npcHeardPayload(
 
 /** The learner's own speech, split into recalled and copied.
  *
- *  Two payloads at most, because `/v2/events/heard` applies one context and
- *  one source to a whole line. Each carries only the words of its own
- *  modality, joined back into a string for the analyzer — which is why they
- *  are separate posts rather than one annotated line. */
+ *  Two payloads at most, because `/v2/events/heard` applies one source to a
+ *  post. Each carries the WHOLE sentence, with `onlySurfaces` naming the words
+ *  of its own modality.
+ *
+ *  Each used to carry only its own words, joined with spaces — and the
+ *  analyzer then read a sentence nobody said. In a language without spaces
+ *  that changes the analysis itself: `昨日、学校へ行った。` is 行く, while the
+ *  rejoined `昨日 、 学校 へ 行っ た 。` reads as 行う. The surfaces here come from
+ *  the same analyzer run over the same sentence (the gloss pass), so the
+ *  filter lines up with the tokens the cloud finds. */
 export function playerSpokenPayloads(
   lang: string,
   sceneId: string,
+  line: string,
   words: GlossWord[],
   visible: VisibleWord[],
   atMs: number,
 ): HeardTextPayload[] {
+  if (line.trim() === "") return [];
   const split = splitProduction(words, visible, atMs);
   const out: HeardTextPayload[] = [];
   for (const modality of ["spoken", "echo"] as const) {
-    const text = split[modality].map((w) => w.word).join(" ");
-    if (text.trim() === "") continue;
+    const surfaces = split[modality]
+      .map((w) => w.word)
+      .filter((w) => w.trim() !== "");
+    if (surfaces.length === 0) continue;
     out.push({
       lang,
-      text,
+      text: line,
       source: chatSource(modality, sceneId),
       occurredAtMs: atMs,
+      onlySurfaces: surfaces,
     });
   }
   return out;
