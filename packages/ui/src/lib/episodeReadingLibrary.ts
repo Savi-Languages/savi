@@ -1,3 +1,4 @@
+import { withRequestTimeout } from "./requestTimeout";
 import { daemonApi, drive } from "./instances";
 import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import { getAudioSync } from "./audioSyncSettings";
@@ -65,19 +66,21 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
   await repository.cache.put(cacheKey(repository), episodes);
   return { episodes, shows: buildShowLibrary(episodes).shows, warnings };
 }
-async function daemonResponse(ep: LibraryEpisode, suffix: string) {
-  const response = await daemonApi.fetchRaw(
-    `${daemonApi.baseUrl}/v2/episodes/${encodeURIComponent(ep.id)}${suffix}`,
-    {
-      headers: { authorization: `Bearer ${daemonApi.token ?? ""}` },
-      signal: AbortSignal.timeout(15000),
-    },
-  );
-  if (!response.ok)
-    throw Error(
-      `Episode ${suffix.includes("subtitles") ? "subtitles" : "metadata"} unavailable (${response.status}).`,
+async function daemonResponse<T>(ep: LibraryEpisode, suffix: string, read: (response: Response) => Promise<T>) {
+  return withRequestTimeout(async signal => {
+    const response = await daemonApi.fetchRaw(
+      `${daemonApi.baseUrl}/v2/episodes/${encodeURIComponent(ep.id)}${suffix}`,
+      {
+        headers: { authorization: `Bearer ${daemonApi.token ?? ""}` },
+        signal,
+      },
     );
-  return response;
+    if (!response.ok)
+      throw Error(
+        `Episode ${suffix.includes("subtitles") ? "subtitles" : "metadata"} unavailable (${response.status}).`,
+      );
+    return read(response);
+  });
 }
 async function audioRevision(ep: LibraryEpisode): Promise<string | null> {
   if (ep.source === "drive") {
@@ -91,9 +94,7 @@ async function audioRevision(ep: LibraryEpisode): Promise<string | null> {
     }
     return (await drive.getMetadata(ep.drive!.audioFileId)).md5Checksum ?? null;
   }
-  const m: SyncManifest = await (
-    await daemonResponse(ep, "/sync-manifest")
-  ).json();
+  const m = await daemonResponse<SyncManifest>(ep, "/sync-manifest", response => response.json());
   if (m.capturing) return null;
   return m.files.find((f) => f.kind === "audio")?.md5 ?? null;
 }
@@ -127,7 +128,7 @@ async function chooseAudioSource(
 async function subtitleTrack(ep: LibraryEpisode): Promise<string | null> {
   if (ep.source === "daemon") {
     try {
-      return await (await daemonResponse(ep, "/subtitles")).text();
+      return await daemonResponse(ep, "/subtitles", response => response.text());
     } catch {
       /* The full track may survive in the matching Drive copy. */
     }

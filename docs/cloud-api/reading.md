@@ -2,8 +2,8 @@
 
 Authenticated by the existing Savi Supabase JWT. All records are owned by the current user in the same Postgres database as learning events.
 
-- `GET /v2/reading`: `{books: Summary[], capabilities: ["episode-reading-v1"]}`, newest first. Summaries contain identity/title/author/language, sentence count, optional duration, progress, version and update time. Includes optional episode `source` and a 240-character `preview` at the current passage; never returns the full document in the list.
-- `POST /v2/reading`: immutable `{id: UUID,title,author,lang,sentences,chapters?,source?}`. Optional chapters `[{title,sentence}]` name ordered zero-based sentence boundaries (max 1,000); continuous audiobook playback crosses these boundaries naturally. Sentence `{text,startMs?,endMs?,words?,furigana?,sourceCue?}`; word `{text,reading?,startMs?,endMs?}`; ruby `{word,reading}`. Returns 201 and `{document,progress,version,updatedAtMs}`; retrying the same UUID/content returns 200. Different content under that UUID returns 409.
+- `GET /v2/reading`: `{books: Summary[], capabilities: string[]}`, newest first. Summaries contain identity/title/author/language, sentence count, optional duration, progress, version and update time. Includes optional episode `source`, device-capture `origin`, and a `preview` of at most 240 Unicode characters from the current sentence; never returns the full document text in the list.
+- `POST /v2/reading`: immutable `{id: UUID,title,author,lang,sentences,chapters?,source?,origin?}`. Optional chapters `[{title,sentence}]` name ordered zero-based sentence boundaries (max 1,000); continuous audiobook playback crosses these boundaries naturally. Sentence `{text,startMs?,endMs?,words?,furigana?,sourceCue?}`; word `{text,reading?,startMs?,endMs?}`; ruby `{word,reading}`. Returns 201 and `{document,progress,version,updatedAtMs}`; retrying the same UUID/content returns 200. Different content under that UUID returns 409.
 - `GET /v2/reading/{id}`: full record or 404 (including other users' records).
 - `PUT /v2/reading/{id}`: `{expectedVersion,progress}`. Progress `{sentence,audioMs,finished,archived,bookmarks,audioFileId,startedAtMs?,lastReadAtMs?}`. Compare-and-swap returns updated record or 409 on conflict. Archive is reversible; no hard-delete route. Device-local audio is never uploaded through this API; an optional file ID references the user's authorized Drive.
 
@@ -13,10 +13,54 @@ Progress is presentation state. Saving/importing/opening a reading never emits l
 
 `GET /v2/reading/{id}/evidence?offset=0&count=24` reads a bounded page (max 50) of text-preserving analyzed tokens with lemma, reading, reportable flag and known/studied/encountered/new-to-baseline/no-evidence status. Uses the existing cloud projections and fresh Anki snapshot, with the same 30-day evidence freshness and 21-day mature-card criteria as watch selection. No AI request and no learning mutation.
 
-## Episode readings (0.70.0)
 
-`source` is immutable provenance: `{kind:"episode", episodeKey, episodeId, captureId:null|string, showKey, showTitle, transcriptHash, sidecarHash, audioMd5:null|string, adapterVersion:1, transcriptScope:"raw-track"|"captured-only", audioCoverage:"complete"|"partial"|"none"}`. Hashes use lowercase SHA-256 (64 hex); audio uses the source MD5 (32 hex) only as a revision marker. This object contains no URLs or credentials. `sourceCue:{index,startMs,endMs}` stores original subtitle coordinates, separately from sentence times on the condensed audio. Missing sentence times mean unavailable audio alignment, never zero.
+## Captured transcript metadata and rollout
 
-The client derives a content-addressed UUID from all immutable fields, groups snapshots by capture/language, and only attaches timing when source index, source time and text agree with the sidecar. A changed transcript or audio revision creates a new snapshot and remaps the current passage only when its text and source time still agree. Original audio is resolved through the account's existing daemon/Drive library; it is not uploaded again as an audiobook. An explicit offline download is cached under the immutable snapshot ID.
+The collection advertises `episode-reading-v1` and `device-capture-reading-v1`.
+Clients must check the corresponding capability before sending captured text:
+older servers may silently omit unknown fields. Missing capability keeps the
+reading and its progress pending on the device. Ordinary book imports do not
+require these capabilities.
 
-Reading start/last-read times are optional nonnegative epoch milliseconds. An old client omitting them on PUT preserves existing values. Clients must check the list capability before POST/PUT of episode readings: old servers may silently discard unknown provenance. Without the capability, keep documents/progress local and indicate pending cloud sync. New fields live in the existing JSON payloads; this feature requires no additional migration beyond the Reading foundation's `0026_reading.sql`.
+Episode documents may have immutable `source`:
+
+```json
+{
+  "kind": "episode",
+  "episodeKey": "capture:ja",
+  "episodeId": "Show/Episode",
+  "captureId": "capture",
+  "showKey": "netflix:1",
+  "showTitle": "Show",
+  "transcriptHash": "<64 lowercase hex characters>",
+  "sidecarHash": "<64 lowercase hex characters>",
+  "audioMd5": null,
+  "adapterVersion": 1,
+  "transcriptScope": "raw-track",
+  "audioCoverage": "partial"
+}
+```
+
+`transcriptScope` is `raw-track` or `captured-only`; `audioCoverage` is
+`complete`, `partial`, or `none`. Episode/show keys and titles are nonempty,
+at most 2,048 UTF-8 bytes. `captureId` is null or at most 512 UTF-8 bytes;
+`audioMd5` is null or 32 lowercase hex characters. Both SHA-256 hashes are
+64 lowercase hex characters. Each sentence may preserve `sourceCue` as
+`{index,startMs,endMs}` with a nonnegative cue index and the same bounded,
+positive-length timing rules as other timestamp pairs. Cue identity is
+independent of the reading sentence index.
+
+Device recordings use immutable `origin: "device-capture"`; other origin
+values are rejected. This marker is preserved in full records and summaries,
+including after progress updates. It does not imply episode/show provenance.
+
+Savi clients hold episode and device-capture readings locally when transcript
+sync consent is off or unavailable. This client gate is checked again after
+capability discovery and before writes. Device-local audio is never uploaded
+by these routes. Existing documents from older clients that omitted all capture
+metadata cannot be reliably classified after the fact; this change does not
+retroactively delete or relabel cloud records.
+
+`startedAtMs` and `lastReadAtMs` are optional nonnegative safe-integer Unix
+milliseconds. An older client omitting them in a progress update preserves
+the saved values. They are presentation state and do not emit learning events.

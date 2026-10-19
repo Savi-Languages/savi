@@ -94,6 +94,33 @@ const respond = (body: unknown, status = 200) =>
     status,
     headers: { "content-type": "application/json" },
   });
+const localDictionary = import.meta.env.VITE_READING_DICTIONARY === "local";
+async function localStudy(path: string, body: unknown = {}) {
+  return fetch("/__qa/reading-study", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path, body }),
+  });
+}
+const tokenCache = new Map<string, Promise<unknown[]>>();
+function previewTokens(text: string): Promise<unknown[]> {
+  if (!tokenCache.has(text)) {
+    tokenCache.set(
+      text,
+      localStudy("/v2/tokenize", { lang: "ja", text })
+        .then(async (response) => {
+          if (!response.ok) throw Error("Local tokenizer unavailable");
+          const result = await response.json();
+          return result.tokens;
+        })
+        .catch((error) => {
+          tokenCache.delete(text);
+          throw error;
+        }),
+    );
+  }
+  return tokenCache.get(text)!;
+}
 const sampleFetch: typeof fetch = async (input, init) => {
   if (new URLSearchParams(location.search).has("studyOffline") && /\/v2\/(dict|ai\/translate)/.test(String(input)))
     return new Response(JSON.stringify({ error: "Study services offline" }), { status: 503, headers: { "content-type": "application/json" } });
@@ -162,6 +189,20 @@ const sampleFetch: typeof fetch = async (input, init) => {
     if (path.endsWith("/evidence")) {
       const offset = Number(url.searchParams.get("offset")),
         count = Number(url.searchParams.get("count"));
+      if (localDictionary) {
+        return respond({
+          sentences: await Promise.all(
+            record.document.sentences
+              .slice(offset, offset + count)
+              .map(async (s, i) => ({
+                index: offset + i,
+                tokens: await previewTokens(s.text),
+              })),
+          ),
+          baseline: "preview_no_learning_history",
+          ankiObservedAtMs: null,
+        });
+      }
       return respond({
         sentences: record.document.sentences
           .slice(offset, offset + count)
@@ -204,8 +245,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
       failDictionaryOnce = false;
       return respond({ error: "QA dictionary temporarily unavailable" }, 503);
     }
+    if (new URLSearchParams(location.search).get("emptyDictionary") === "1")
+      return respond({ entries: [] });
+    if (localDictionary) return localStudy(path);
     const term = decodeURIComponent(path.split("/").pop()!);
     const sample = dictionarySamples[term];
+    if (!sample)
+      return respond(
+        {
+          error:
+            "This test preview has a limited sample dictionary. Use the reading preview with its local dictionary for other words.",
+        },
+        503,
+      );
     return respond({
       lang: "ja",
       term,
@@ -221,6 +273,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/review/card") {
+    if (localDictionary) return localStudy(path, body);
     const sample = dictionarySamples[body.term ?? ""];
     const detailSample =
       body.term === "雨"

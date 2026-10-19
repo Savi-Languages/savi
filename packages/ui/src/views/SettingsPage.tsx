@@ -1,3 +1,4 @@
+import { accountSubject } from "../lib/accountSubject";
 import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
 import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
@@ -40,6 +41,10 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCapture }: Props) {
   const [queued, setQueued] = useState(0);
   const [retained, setRetained] = useState(0);
+  const [recoverable, setRecoverable] = useState(0);
+  const [ownsLegacy, setOwnsLegacy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryOwner] = useState(() => { try { return accountSubject(api.token); } catch { return ""; } });
   const [status, setStatus] = useState<string | null>(null);
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
@@ -55,6 +60,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
   useEffect(() => {
     void queue.count().then(setQueued);
     void queue.retainedCount().then(setRetained);
+    void queue.recoverableCount().then(setRecoverable);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
     api
       .getSettings()
@@ -252,11 +258,11 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
               const enabled = event.currentTarget.checked;
               setStatus("Saving transcript sync preference…");
               void updateTranscriptSync(api, enabled)
-                .then(() => setStatus(enabled ? "Captured show readings can sync across devices." : "Captured show readings stay on this device."))
-                .catch(() => setStatus("Transcript sync preference could not be saved. Captured show readings remain local."));
+                .then(() => setStatus(enabled ? "Captured transcripts can sync across devices." : "Captured transcripts stay on this device."))
+                .catch(() => setStatus("Transcript sync preference could not be saved. Captured transcripts remain local."));
             }}
           />
-          <span><span className="block text-text">Sync captured show transcript text</span>Off by default. When off—or while Savi is offline—show readings and their progress stay only on this device.</span>
+          <span><span className="block text-text">Sync captured transcript text</span>Off by default. When off—or while Savi is offline—new captured show and device-audio readings and their progress are saved locally. Turning this off does not delete previously synced copies. Translations you enable and explicit study actions may send selected passages.</span>
         </label>
       </section>
 
@@ -276,6 +282,22 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
         </button>
         {status && <p className="w-full text-sm text-muted">{status}</p>}
       </section>
+
+      {recoverable > 0 && <section className="rounded-card border border-border bg-surface p-4 space-y-2">
+        <h2 className="font-medium">Recover older offline activity</h2>
+        <p>{recoverable} older events on this device have no account recorded. Recover them only if they belong to you. Recovery adds them to this account’s sync queue.</p>
+        <label className="flex items-start gap-3"><input type="checkbox" checked={ownsLegacy} onChange={event => setOwnsLegacy(event.target.checked)} />This older activity belongs to me.</label>
+        <button type="button" disabled={!ownsLegacy || recovering} className="min-h-11 rounded-[10px] border border-border px-4 text-accent" onClick={() => {
+          setRecovering(true);
+          void queue.recoverLegacy(recoveryOwner).then(async count => {
+            setQueued(await queue.count());
+            setRetained(await queue.retainedCount());
+            setRecoverable(await queue.recoverableCount());
+            setStatus(`Recovered ${count} events. Choose Sync now to send them.`);
+          }).catch(e => setStatus(e instanceof Error ? e.message : "Recovery failed. Your activity is still stored."))
+            .finally(() => setRecovering(false));
+        }}>Recover my activity</button>
+      </section>}
 
       <TargetSettingsSection />
       <ScenePracticeSection />

@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build && vite build --config vite.sw.config.ts",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dev:reading": "SAVI_READING_DICTIONARY=1 vite --host 127.0.0.1 --port 5297"
   },
   "dependencies": {
     "@savi/ui": "workspace:*",

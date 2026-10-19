@@ -1126,6 +1126,15 @@ export function ReaderSession({
             <label>
               <input
                 type="checkbox"
+                checked={showEnglishSubtitle}
+                onChange={(e) => setShowEnglishSubtitle(e.target.checked)}
+              />
+              Show an English subtitle in the word dialog for this episode
+            </label>
+            {doc.origin === "device-capture" && <p className="reading-small">English subtitles send selected sentences for translation even when transcript sync is off.</p>}
+            <label>
+              <input
+                type="checkbox"
                 checked={prefs.night}
                 onChange={(e) => preferences({ night: e.target.checked })}
               />

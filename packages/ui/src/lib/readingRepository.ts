@@ -1,3 +1,4 @@
+import { RequestTimeoutError, withRequestTimeout } from "./requestTimeout";
 import { api } from "./instances";
 import { ApiError } from "./api";
 import {
@@ -334,9 +335,10 @@ export class ReadingRepository {
     // Captured-show readings contain subtitle text. With transcript sync off
     // (the default, and the state used when settings cannot load), keep the
     // exact same local pending record used offline and make no cloud request.
-    if (record.document.source && !getTranscriptSync().enabled) return c;
+    const captured = !!record.document.source || record.document.origin === "device-capture";
+    if (captured && !getTranscriptSync().enabled) return c;
     try {
-      if (record.document.source) {
+      if (captured) {
         const capabilities = await this.requestFn<{ capabilities?: string[] }>(
           "",
           "GET",
@@ -345,9 +347,11 @@ export class ReadingRepository {
         );
         // Do not send episode documents to an older server which would silently
         // strip their provenance. Keep the full local reading usable until rollout.
-        if (!capabilities.capabilities?.includes("episode-reading-v1"))
+        if ((record.document.source && !capabilities.capabilities?.includes("episode-reading-v1")) ||
+            (record.document.origin === "device-capture" && !capabilities.capabilities?.includes("device-capture-reading-v1")))
           return { record, pending: true };
       }
+      if (captured && !getTranscriptSync().enabled) return c;
       if (record.version === 0) {
         const created = await this.requestFn<ReadingRecord>(
           "",
@@ -389,6 +393,7 @@ export class ReadingRepository {
           },
         );
       }
+      if (captured && !getTranscriptSync().enabled) return { record, pending: true };
       let saved: ReadingRecord;
       try {
         saved = await this.requestFn<ReadingRecord>(
@@ -414,6 +419,7 @@ export class ReadingRepository {
           } else {
             record = { ...record, version: remote.version };
             try {
+              if (captured && !getTranscriptSync().enabled) return { record, pending: true };
               saved = await this.requestFn<ReadingRecord>(
                 "/" + record.document.id,
                 "PUT",
@@ -531,44 +537,52 @@ async function readingRequest<T>(
 ): Promise<T> {
   if (readingAccountScope() !== scope)
     throw new ApiError(401, "Account changed. Reopen your reading library.");
-  let response: Response;
   try {
-    response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
-      method,
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        authorization: `Bearer ${api.token}`,
-        "content-type": "application/json",
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    return await withRequestTimeout(async signal => {
+      let response: Response;
+      try {
+        response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
+          method,
+          signal,
+          headers: {
+            authorization: `Bearer ${api.token}`,
+            "content-type": "application/json",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch {
+        throw new ApiError(
+          0,
+          "Reading sync unavailable. Changes are saved on this device.",
+        );
+      }
+      if (readingAccountScope() !== scope)
+        throw new ApiError(401, "Account changed. Reopen your reading library.");
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        // A missing collection route means this server has not enabled reading.
+        // Preserve individual-book 404s and all auth/conflict errors as failures.
+        const missingService =
+          path === "" && (response.status === 404 || response.status === 405);
+        throw new ApiError(
+          response.status,
+          missingService
+            ? "Reading sync isn’t available yet. Please try again later."
+            : (detail?.error ?? "Could not sync reading."),
+        );
+      }
+      try {
+        return await response.json();
+      } catch {
+        throw new ApiError(
+          0,
+          "Reading service returned an unreadable response. Showing local data.",
+        );
+      }
     });
-  } catch {
-    throw new ApiError(
-      0,
-      "Reading sync unavailable. Changes are saved on this device.",
-    );
-  }
-  if (readingAccountScope() !== scope)
-    throw new ApiError(401, "Account changed. Reopen your reading library.");
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    // A missing collection route means this server has not enabled reading.
-    // Preserve individual-book 404s and all auth/conflict errors as failures.
-    const missingService =
-      path === "" && (response.status === 404 || response.status === 405);
-    throw new ApiError(
-      response.status,
-      missingService
-        ? "Reading sync isn’t available yet. Please try again later."
-        : (detail?.error ?? "Could not sync reading."),
-    );
-  }
-  try {
-    return await response.json();
-  } catch {
-    throw new ApiError(
-      0,
-      "Reading service returned an unreadable response. Showing local data.",
-    );
+  } catch (error) {
+    if (error instanceof RequestTimeoutError)
+      throw new ApiError(0, "Reading sync timed out. Changes are saved on this device.");
+    throw error;
   }
 }

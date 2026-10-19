@@ -4,6 +4,14 @@ Status: active parity work. The September 14 follow-up replaces transcript pagin
 Baseline: Savi `63c144ec` (main, PR #57), checked 2026-09-13.
 Reference: [Ondoku reader](https://ondoku-khaki.vercel.app), [owner repository](https://github.com/Gentle-mann/ondoku), local `codex/reading-mode` at `45565c0`. Remote main is `a7c4465`. Product identity is corroborated by Savi `docs/immersion-loop-design.md:54`. This is not ondoku3.com or ondoku.biz.
 
+## September 14 Mac app installation
+
+At the user's explicit request, built the combined native branch source `cc1eb06bc191e551df3180d326270a10fab699ea` and installed **Savi 0.69.0** at `/Applications/Savi.app`, preserving bundle identifier `dev.leoncao.savi`. This includes the latest reading controls, direct kanji/RTK section, alignment recovery and file-picker cancellation fix alongside the other integrated application features. No main merge or cloud deployment was performed.
+
+The build used the existing public Supabase configuration from `apps/.env`, passed through process environment, and the production Savi API URL. The missing desktop `.env` symlink was detected before installation; the initial bundle without authenticated UI was replaced by a complete rebuild. The final app includes the reader and offline dictionary assets plus ffmpeg/ffprobe. Ad-hoc signing and deep strict signature verification passed. Installed executable SHA-256: `dd23dd7b9098d76315cbc5fe918cde6239a61ccaf4200a5ea60d990745159fc1`. The previous 0.60.0 bundle and installation manifest are retained under this worktree's `.test-runtime/desktop-install/`.
+
+**Installed, not launch-verified:** the separate daemon on port 4030 reported an active Netflix capture before and after installation. It was not restarted, and the new app was not launched because its embedded daemon would use the same personal library/database. The existing daemon configuration remained unchanged. Installed iOS/Android direct-kanji checks were reported passing separately by the native task; those checks do not replace this deferred Mac launch check.
+
 ## September 14 fourth audit: import recovery
 
 Rechecked the public owner repository (remote main remains `a7c4465a20432b82f5ec0c2daba5dca27eefff32`), the live reader Settings and Add Book dialogs, and the owner checkout's `DictionarySheet`, `dictTypes`, `AddBookModal`, and `alignmentQueue`. Settings and import controls still match the inventory below. Source comparison found no additional implemented feature category to port in this pass. A type field alone is not evidence of a rendered feature: for example, `strokeCount` is declared but not displayed by the inspected reference kanji card. The reference displays at most three dictionary senses; Savi already displays up to ten. Personal/generated RTK stories remain excluded by the user's preference.
@@ -117,7 +125,7 @@ Acceptance for this increment:
 4. Risks: append/prepend scroll movement, stale jump targets, intensive boundary equality, partial imported token coverage, and short landscape viewports. Rendering a whole 50,000-passage document at once was rejected; opening/jumping loads nearby text and memoization limits audio-tick rendering to the active passage.
 5. Verification: failing regressions first for continuous flow, per-line clutter, adjacent sentence boundaries, and missing lookup in partially timed text; then multi-viewport browser checks and the real local episode's decoded audio. Native integration and production authentication remain separate verification steps. Revert this frontend milestone to restore the preceding reader without migrating data.
 
-The dictionary now places meanings before utility actions, keeps Save/Learn/Mark known reachable, and expands kanji/AI detail on request. Original text, word timings, furigana, bookmarks, review actions, and Anki export remain available. The production 404 is not resolved by these interface changes.
+The dictionary now places meanings before utility actions, keeps Save/Learn/Mark known reachable, and expands kanji/AI detail on request. Original text, word timings, furigana, bookmarks, review actions, and Anki export remain available. These interface changes alone did not resolve the production404; the separately approved backend deployment now resolves it (see [rollout evidence](reading-cloud-rollout.md)).
 
 ## Implementation plan and constraints
 
@@ -167,7 +175,7 @@ Not found in inspected reference: EPUB/DOCX import, generic TTS voice catalog, p
 - Confirmed clean isolated worktree; branch `codex/ondoku-reading` pushed with same-name upstream.
 - Inspected public library, add-book dialog, and reader controls; did not modify known-word state or submit reviews.
 - Native-mobile task owns cloud `/v2/tokenize`, `/v2/dict/...`, `/v2/review/card`; interface coordination sent.
-- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. Deployment and normal-app restart verification remain pending.
+- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. The backend deployed after explicit approval, with authenticated route checks before traffic switching. Normal Android import and playback saved4,960ms to production, and the normal iOS app synced and reopened the real episode text. Audio correctly stayed local until opt-in sync or attachment.
 - Local alignment runtime installed under the existing library `.reading-tools`; no recording processes restarted. Active Netflix capture preserved.
 - Native task owns the next global version bump and combined rollout. Spotify 0.60.0 and PR58 integration are required before final acceptance.
 

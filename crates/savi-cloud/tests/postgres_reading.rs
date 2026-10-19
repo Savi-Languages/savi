@@ -20,7 +20,7 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
     let document: Document = serde_json::from_value(serde_json::json!({
         "id": uuid::Uuid::new_v4().to_string(), "title": "Reading SQL check",
         "source": {"kind":"episode","episodeKey":"pg-capture:ja","episodeId":"Show/one","captureId":"pg-capture","showKey":"show","showTitle":"Show","transcriptHash":"a".repeat(64),"sidecarHash":"b".repeat(64),"audioMd5":"c".repeat(32),"adapterVersion":1,"transcriptScope":"raw-track","audioCoverage":"complete"},
-        "lang": "ja", "sentences": [{ "text": "猫が歩く。", "startMs": 0, "endMs": 1500 }]
+        "origin": "device-capture", "lang": "ja", "sentences": [{ "text": "猫が歩く。", "startMs": 0, "endMs": 1500 }]
     }))
     .unwrap();
     let id = document.id.clone();
@@ -59,6 +59,7 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
     let list = store.reading_list(&user).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].source, saved.document.source);
+    assert_eq!(list[0].origin.as_deref(), Some("device-capture"));
     assert_eq!(list[0].preview, "猫が歩く。");
     assert_eq!(list[0].progress.last_read_at_ms, Some(2000));
     assert_eq!(list[0].version, 2);

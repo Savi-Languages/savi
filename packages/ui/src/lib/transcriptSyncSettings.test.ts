@@ -45,3 +45,20 @@ it("does not apply an old account opt-in save after reset", async () => {
   await expect(pending).rejects.toThrow("Account changed");
   expect(getTranscriptSync().enabled).toBe(false);
 });
+
+it("does not expose a previous account's opt-in before the host resets settings", async () => {
+  const api = {baseUrl:"https://api.test",token:"dev:alice",getSettings:async()=>({settings:{transcriptSync:{value:{enabled:true}}}})};
+  await loadTranscriptSync(api as never);
+  expect(getTranscriptSync().enabled).toBe(true);
+  api.token="dev:bob";
+  expect(getTranscriptSync().enabled).toBe(false);
+});
+it("ignores an in-flight opt-in if the account changes without an explicit reset", async () => {
+  let finish!: (v: unknown) => void;
+  const api = {baseUrl:"https://api.test",token:"dev:alice",getSettings:()=>new Promise(r=>{finish=r;})};
+  const pending = loadTranscriptSync(api as never);
+  api.token="dev:bob";
+  finish({settings:{transcriptSync:{value:{enabled:true}}}});
+  await pending;
+  expect(getTranscriptSync().enabled).toBe(false);
+});

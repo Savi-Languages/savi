@@ -543,3 +543,13 @@ independently verified nonsilent above. iOS downloaded and loaded the current
 real episode and transcript without error; sign-in survived replacement builds
 on both platforms. The updated Reading unavailable state was visually checked
 on signed-in iOS. Production Reading sync still requires the separate rollout.
+
+
+### October 18 review correction
+
+PR #61 restores per-cue review flags while keeping timestamp playback. Local
+cues use the daemon flag route; synced/native cues use the existing analyzed
+lemma fan-out and account-owned flaggedWords queue. The earlier 0.62.0 device
+check is historical and does not replace new physical-device verification. Device-capture transcripts carry an immutable
+origin marker and wait locally for transcript-sync consent and server support.
+Previously uploaded copies are not removed by disabling sync.

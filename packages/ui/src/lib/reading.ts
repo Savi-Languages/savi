@@ -33,6 +33,7 @@ export interface ReadingSentence {
   furigana?: { word: string; reading: string }[];
 }
 export interface ReadingDocument {
+  origin?: "device-capture";
   source?: EpisodeReadingSource;
   id: string;
   title: string;
@@ -58,6 +59,7 @@ export interface ReadingRecord {
   updatedAtMs: number;
 }
 export interface ReadingSummary {
+  origin?: "device-capture";
   source?: EpisodeReadingSource;
   preview?: string;
   id: string;
@@ -208,6 +210,7 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
   }
   if (total > MAX_READING_CHARACTERS)
     throw Error("Reading exceeds two million characters.");
+  if (d.origin !== undefined && d.origin !== "device-capture") throw Error("Invalid reading origin.");
   if (d.source) validateEpisodeSource(d.source);
   return d;
 }

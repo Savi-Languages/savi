@@ -320,21 +320,24 @@ export class PlaybackPositions {
     return KEY_PREFIX + (this.account ? encodeURIComponent(this.account() ?? "signed-out") + ":" : "") + episodeId;
   }
 
-  /** Whose local rows to read and write — the auth gate sets it on sign-in
-   *  (null on sign-out). Each account sees only its own rows, plus legacy
-   *  unscoped ones, which the first account to open them adopts
-   *  ({@link loadLocal}). */
-  setUser(userId: string | null): void {
-    const user = userId || null;
-    if (user === this.user) return;
-    this.user = user;
-    this.lastRemoteAt.clear();
-    this.held.clear();
+  /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored
+   *  value instead (you've effectively restarted the episode). */
+  save(episodeId: string, positionMs: number): void {
+    if (!this.storage || (this.account && !this.account())) return;
+    if (!Number.isFinite(positionMs) || positionMs < MIN_RESUME_MS) {
+      this.clear(episodeId);
+      return;
+    }
+    try {
+      this.storage.setItem(this.key(episodeId), String(Math.round(positionMs)));
+    } catch {
+      // storage full / private mode — losing a resume point is non-fatal
+    }
   }
 
-  private async hashOf(episodeKey: string): Promise<string | null> {
-    if (this.hashes.has(episodeKey)) return this.hashes.get(episodeKey) ?? null;
-    let h: string | null = null;
+  /** Stored position in ms, or null if none worth restoring. */
+  load(episodeId: string): number | null {
+    if (!this.storage || (this.account && !this.account())) return null;
     try {
       h = await this.hash(episodeKey);
     } catch {
@@ -518,94 +521,35 @@ export class PlaybackPositions {
     }
   }
 
-  /**
-   * Ask the cloud where this episode was left. Resolves the row, `null` when
-   * the cloud has none, or `undefined` when it couldn't say (offline, signed
-   * out, not deployed). Never rejects and never times out —
-   * the caller applies a late answer itself. Until it settles (or
-   * {@link REMOTE_HOLD_MAX_MS} passes), cloud writes for this episode are held.
-   */
-  readRemote(episodeKey: string): Promise<StoredPosition | null | undefined> {
-    const remote = this.remote;
-    if (!remote) return Promise.resolve(undefined);
-    if (!this.held.has(episodeKey))
-      this.held.set(episodeKey, { row: null, keepalive: false });
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      const hold = this.held.get(episodeKey);
-      this.held.delete(episodeKey);
-      if (hold?.row) this.sendRemote(episodeKey, hold.row, hold.keepalive);
-    };
-    const cap = setTimeout(release, REMOTE_HOLD_MAX_MS);
-    return this.hashOf(episodeKey)
-      .then((h) => (h === null ? undefined : remote.get(h)))
-      .then(
-        (row) =>
-          row === undefined
-            ? undefined
-            : row === null
-              ? null
-              : (parseStored(JSON.stringify(row)) ?? undefined),
-        () => undefined,
-      )
-      .finally(() => {
-        clearTimeout(cap);
-        release();
-      });
+  /** Legacy values have no owner. Show recovery only for an explicitly opened
+   * episode; never silently attach a previous user's listening to a new user. */
+  legacyPosition(episodeId: string): number | null {
+    if (!this.storage || !this.account?.()) return null;
+    try {
+      const raw = this.storage.getItem(KEY_PREFIX + episodeId);
+      const ms = raw === null ? NaN : Number(raw);
+      return Number.isFinite(ms) && ms >= MIN_RESUME_MS ? ms : null;
+    } catch { return null; }
   }
 
-  /**
-   * Ask the cloud until it ACTUALLY answers — a row, or `null` for none — and
-   * hand that to `onAnswer`, once. "Couldn't say" is not an answer: a failed
-   * read, or one that hangs past {@link REMOTE_HOLD_MAX_MS}, is asked again
-   * after {@link REMOTE_RETRY_MS}. A caller deciding on "couldn't say" would
-   * treat its own provisional local row as the winner and send it over a
-   * newer position the cloud simply failed to report. Nothing is asked
-   * without a remote. Returns a cancel function.
-   */
-  readUntilAnswered(
-    episodeKey: string,
-    onAnswer: (row: StoredPosition | null) => void,
-  ): () => void {
-    let done = false;
-    let attempt = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    // At most one read is unanswered-and-not-yet-retried at a time.
-    let hangTimer: ReturnType<typeof setTimeout> | undefined;
-    const ask = () => {
-      if (done || !this.remote) return;
-      let retried = false;
-      const retry = () => {
-        if (done || retried) return;
-        retried = true;
-        retryTimer = setTimeout(
-          ask,
-          REMOTE_RETRY_MS[Math.min(attempt++, REMOTE_RETRY_MS.length - 1)],
-        );
-      };
-      // A hung read is asked again; if it answers after all, that still counts.
-      const hang = setTimeout(retry, REMOTE_HOLD_MAX_MS);
-      hangTimer = hang;
-      void this.readRemote(episodeKey).then((row) => {
-        clearTimeout(hang);
-        if (done) return;
-        if (row === undefined) {
-          retry();
-          return;
-        }
-        done = true;
-        clearTimeout(retryTimer);
-        onAnswer(row);
-      });
-    };
-    ask();
-    return () => {
-      done = true;
-      clearTimeout(retryTimer);
-      clearTimeout(hangTimer);
-    };
+  recoverLegacy(episodeId: string, expectedAccount: string): number | null {
+    if (!expectedAccount || this.account?.() !== expectedAccount)
+      throw Error("Account changed. Reopen this episode before recovering its position.");
+    const legacy = this.legacyPosition(episodeId);
+    if (legacy === null || !this.storage) return null;
+    // Remove only after durable write; quota failures leave the original intact.
+    this.storage.setItem(this.key(episodeId), String(legacy));
+    this.storage.removeItem(KEY_PREFIX + episodeId);
+    return legacy;
+  }
+
+  clear(episodeId: string): void {
+    if (!this.storage || (this.account && !this.account())) return;
+    try {
+      this.storage.removeItem(this.key(episodeId));
+    } catch {
+      // ignore
+    }
   }
 }
 

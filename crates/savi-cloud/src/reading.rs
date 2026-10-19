@@ -101,6 +101,8 @@ pub struct Chapter {
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<EpisodeSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<Chapter>,
@@ -137,6 +139,8 @@ pub struct Record {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<EpisodeSource>,
     #[serde(default)]
     pub preview: String,
@@ -153,6 +157,7 @@ pub struct Summary {
 impl Record {
     pub fn summary(&self) -> Summary {
         Summary {
+            origin: self.document.origin.clone(),
             source: self.document.source.clone(),
             preview: self
                 .document
@@ -195,6 +200,9 @@ impl Document {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-')
         {
             return Err("Invalid reading identity, title or language");
+        }
+        if self.origin.as_ref().is_some_and(|s| s != "device-capture") {
+            return Err("Invalid reading origin");
         }
         if self.source.as_ref().is_some_and(|s| !s.valid()) {
             return Err("Invalid episode reading source");
@@ -280,7 +288,7 @@ pub async fn list(
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     Ok(Json(
-        serde_json::json!({"books":s.store.reading_list(&user).await?, "capabilities":["episode-reading-v1"]}),
+        serde_json::json!({"books":s.store.reading_list(&user).await?, "capabilities":["episode-reading-v1", "device-capture-reading-v1"]}),
     ))
 }
 pub async fn get(

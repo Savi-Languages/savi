@@ -44,6 +44,10 @@ import { accountSubject } from "../lib/accountSubject";
 
 import TargetWordsPanel from "./TargetWordsPanel";
 import SleepTimerControl from "./SleepTimerControl";
+import { accountSubject } from "../lib/accountSubject";
+import { flagEpisodeLine } from "../lib/flagEpisodeLine";
+import LineFlagButton from "./LineFlagButton";
+import LegacyPositionRecovery from "./LegacyPositionRecovery";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -126,7 +130,7 @@ export default function PlayerView({
   const [flagLemmas,setFlagLemmas] = useState<ReadonlyMap<number,string[]>>(new Map());
   const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
-  const [flagNotice, setFlagNotice] = useState<string | null>(null);
+  const [flagLemmas, setFlagLemmas] = useState(new Map<number, {owner:string;lemmas:readonly string[]}>());
   const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
@@ -810,14 +814,20 @@ export default function PlayerView({
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
   useEffect(() => {
-    if (!sidecar || !studyEnabled) return;
+    setFlagLemmas(new Map());
+    if (!sidecar || !wordTools.enabled) {
+      setAnnotated(new Map());
+      setStudyError(null);
+      return;
+    }
     let cancelled = false;
     setStudyError(null);
     studyEpisode(episode, sidecar)
       .then(({annotated:r}) => {
         if (!cancelled) {
           setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
-          setFlagLemmas(new Map(r.lines.map(l=>[l.index,l.flagLemmas ?? []])));
+          const owner = accountSubject(api.token);
+          setFlagLemmas(new Map(r.lines.filter(line=>line.flagLemmas !== undefined).map(line=>[line.index,{owner,lemmas:line.flagLemmas!}])));
         }
       })
       .catch(() => { if (!cancelled) {
@@ -1466,48 +1476,11 @@ export default function PlayerView({
         <div className="center-state">Loading transcript…</div>
       )}
 
-      {shownError === null && sidecar !== null && (
-        <main
-          className="transcript"
-          onTouchMove={markUserScroll}
-          onWheel={markUserScroll}
-        >
-          <TargetWordsPanel
-            source={`capture:${episode.captureId ?? episode.id}`}
-            title={
-              episode.show ? `${episode.show}/${episode.title}` : episode.id
-            }
-            lang={episode.lang ?? appLang}
-            playing={playing}
-            onTargets={setTargetWords}
-          />
-          {annotated.size > 0 && (
-            <div className="transcript-tools">
-              <button
-                className={["chip", furigana ? "on" : ""]
-                  .filter(Boolean)
-                  .join(" ")}
-                aria-pressed={furigana}
-                onClick={() => setFurigana((v) => !v)}
-              >
-                Furigana
-              </button>
-              <button
-                className={["chip", wordColor ? "on" : ""]
-                  .filter(Boolean)
-                  .join(" ")}
-                aria-pressed={wordColor}
-                onClick={() => setWordColor((v) => !v)}
-              >
-                Colors
-              </button>
-            </div>
-          )}
-          {!studyEnabled && <div className="transcript-hint"><p>Analyze this synced transcript with Savi for furigana, definitions and word status. This does not record listening activity.</p><button className="chip" onClick={()=>setStudyEnabled(true)}>Load word tools</button></div>}
-          {studyError && <div className="transcript-hint" role="status">{studyError} <button className="linklike" onClick={()=>setStudyRevision(n=>n+1)}>Retry word tools</button></div>}
-          {flagNotice && <p className="transcript-hint" role="status">{flagNotice}</p>}
-          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
-          {sidecar.lines.map((line, i) => (
+      {error === null && sidecar !== null && (
+        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+          <LegacyPositionRecovery key={episode.id} episodeId={episode.id} onRecover={ms => seekToMs(resumePositionMs(ms, durationMs))} />
+          <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
+          {transcriptGroups.map((group) => (
             <div
               key={line.index}
               ref={(el) => {
@@ -1529,12 +1502,15 @@ export default function PlayerView({
               >
                 {formatDuration(line.startMs)}
               </button>
-              <span className="line-text">{renderLineText(line)}</span>
-              {flagged.has(line.index) && (
-                <span className="line-flag" aria-label="Flagged">
-                  <Icon name="flag" size={16} />
-                </span>
-              )}
+              <span className="line-text">
+                {group.lines.map((line, index) => (
+                  <Fragment key={line.index}>
+                    {index > 0 ? transcriptJoiner(group.lines[index - 1].text, line.text) : null}
+                    {renderLineText(line)}
+                    <LineFlagButton key={`${episode.id}:${line.index}`} episodeId={episode.id} lineId={line.index} onFlag={() => flagEpisodeLine(episode, sidecar, line.index, flagLemmas.get(line.index))} />
+                  </Fragment>
+                ))}
+              </span>
             </div>
           ))}
         </main>

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadTranscriptSync, resetTranscriptSync } from "./transcriptSyncSettings";
+afterEach(resetTranscriptSync);
+type Request = NonNullable<ConstructorParameters<typeof ReadingRepository>[2]>;
 import { ApiError } from "./api";
 import { ReadingRepository, type ReadingCache } from "./readingRepository";
 import {
@@ -185,7 +188,7 @@ it("keeps captured-show transcripts local when transcript sync is off", async ()
       audioCoverage: "partial",
     },
   };
-  const result = await new ReadingRepository("private", cache, request).add(episodeDocument);
+  const result = await new ReadingRepository("private", cache, request as Request).add(episodeDocument);
   expect(result.pending).toBe(true);
   expect((await cache.all("account:private:book:"))).toHaveLength(1);
 });
@@ -372,4 +375,42 @@ it("does not let a slow open overwrite a newer local checkpoint", async () => {
   release();
   expect((await opening).record.progress.sentence).toBe(1);
   expect((await r.open(doc.id)).pending).toBe(true);
+});
+
+
+it("keeps device-capture transcripts and later progress local without consent", async () => {
+  const cache = new Cache();
+  const request = vi.fn(async <T>() => { throw Error("must remain local"); return undefined as T; });
+  const repo = new ReadingRepository("capture", cache, request as Request);
+  const captureDoc = { ...doc, origin: "device-capture" as const };
+  expect((await repo.add(captureDoc)).pending).toBe(true);
+  await repo.save(doc.id, {...emptyReadingProgress(),sentence:1});
+  await new ReadingRepository("capture", cache, request as Request).syncAll();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("requires capture capability before upload (supported: %s)", async supported => {
+  await loadTranscriptSync({getSettings:async()=>({settings:{transcriptSync:{value:{enabled:true}}}})} as never);
+  const cache = new Cache(), s = server();
+  const request = vi.fn(async <T>(path:string,method:string,body:unknown) => {
+    if (method === "GET" && !path) return {capabilities:supported ? ["device-capture-reading-v1"] : ["episode-reading-v1"]} as T;
+    return s.request<T>(path,method,body);
+  });
+  const repo = new ReadingRepository("capture",cache,request as Request);
+  const saved = await repo.add({...doc,origin:"device-capture"});
+  expect(saved.pending).toBe(!supported);
+  expect(s.calls.includes("POST")).toBe(supported);
+  if (supported) {
+    resetTranscriptSync();
+    s.calls.length=0;
+    await new ReadingRepository("capture",cache,request as Request).save(doc.id,{...emptyReadingProgress(),sentence:1});
+    expect(s.calls).toEqual([]);
+  }
+});
+it("rechecks consent after a delayed capability response", async () => {
+  await loadTranscriptSync({getSettings:async()=>({settings:{transcriptSync:{value:{enabled:true}}}})} as never);
+  const request = vi.fn(async <T>() => { resetTranscriptSync(); return {capabilities:["device-capture-reading-v1"]} as T; });
+  const saved=await new ReadingRepository("capture",new Cache(),request as Request).add({...doc,origin:"device-capture"});
+  expect(saved.pending).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
 });

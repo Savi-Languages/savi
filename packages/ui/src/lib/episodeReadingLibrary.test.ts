@@ -203,3 +203,10 @@ it("uses the verified saved native audio revision without a Drive connection", a
   state.metadata.mockRejectedValue(Error("Drive disconnected"));
   expect((await resolveEpisodeReadingAudio(repository,nativeRecord)).url).toContain("saved.m4a");
 });
+
+it("verifies daemon audio on WebKit without AbortSignal.timeout", async () => {
+  vi.stubGlobal("AbortSignal",class {});
+  try {
+    expect((await resolveEpisodeReadingAudio(repository,record)).url).toBe("http://daemon/audio");
+  } finally { vi.unstubAllGlobals(); }
+});
