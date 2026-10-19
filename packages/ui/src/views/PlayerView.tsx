@@ -821,13 +821,17 @@ export default function PlayerView({
       return;
     }
     let cancelled = false;
+    let owner: string | null;
+    try { owner = accountSubject(api.token); } catch { owner = null; }
     setStudyError(null);
     studyEpisode(episode, sidecar)
       .then(({annotated:r}) => {
         if (!cancelled) {
           setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
-          const owner = accountSubject(api.token);
-          setFlagLemmas(new Map(r.lines.filter(line=>line.flagLemmas !== undefined).map(line=>[line.index,{owner,lemmas:line.flagLemmas!}])));
+          const flagLemmas = new Map<number, {owner: string; lemmas: readonly string[]}>();
+          if (owner !== null) for (const line of r.lines)
+            if (line.flagLemmas !== undefined) flagLemmas.set(line.index, {owner, lemmas: line.flagLemmas});
+          setFlagLemmas(flagLemmas);
         }
       })
       .catch(() => { if (!cancelled) {
