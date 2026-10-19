@@ -354,10 +354,65 @@ describe("ClipBytesCache", () => {
       return clip(1);
     });
     const key = ClipBytesCache.key("ep", 100, 200);
-    expect(await cache.get(key, load)).toBeNull();
+    await expect(cache.get(key, load)).rejects.toThrow("offline");
     live = true;
     expect(await cache.get(key, load)).not.toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands the caller the load's own error, so the failure reason survives the cache", async () => {
+    // PR #84 review: the cache used to turn every failure into `null`, which
+    // playLineClip reports as "clip not placeable" → `no_index`. A replaced
+    // file and a dropped request are not facts about the file's format.
+    const cache = new ClipBytesCache();
+    const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
+    const reasonFor = async (error: unknown) => {
+      const key = ClipBytesCache.key("ep", 60_000, 63_000);
+      const cached = cache.get(key, async () => {
+        throw error;
+      });
+      const played = playLineClip(meta, fetcherOver(fakeFile()), 60_000, 63_000, cached);
+      return clipFailureReason(await played.then(() => null, (e: unknown) => e));
+    };
+    expect(await reasonFor(new StaleAudioMetaError())).toBe("stale_index");
+    expect(await reasonFor(new TypeError("Failed to fetch"))).toBe("transport");
+    expect(await reasonFor(new Error("episode audio 503"))).toBe("http_error");
+  });
+
+  it("a speculative warm-up that fails leaves no unhandled rejection behind", async () => {
+    // Node's hook (vitest runs here); the UI tsconfig carries no Node types.
+    const process = (globalThis as unknown as {
+      process: { on(e: string, f: () => void): void; off(e: string, f: () => void): void };
+    }).process;
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const cache = new ClipBytesCache();
+      cache
+        .get(ClipBytesCache.key("ep", 1, 2), async () => {
+          throw new Error("offline");
+        })
+        .catch(() => {}); // what ReviewView's warm-up does
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("a failure does not evict a retry that already replaced it", async () => {
+    const cache = new ClipBytesCache();
+    const key = ClipBytesCache.key("ep", 100, 200);
+    let fail!: (e: Error) => void;
+    const first = cache.get(key, () => new Promise((_, reject) => (fail = reject)));
+    // Something else evicted the in-flight entry (LRU) and a retry took its key.
+    for (let i = 0; i < 4; i++) await cache.get(ClipBytesCache.key("other", i, i + 1), async () => clip(i));
+    const load = vi.fn(async () => clip(7));
+    await cache.get(key, load);
+    fail(new Error("late failure of the evicted request"));
+    await expect(first).rejects.toThrow();
+    await cache.get(key, load);
+    expect(load).toHaveBeenCalledTimes(1); // the retry's success is still cached
   });
 });
 

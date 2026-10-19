@@ -265,7 +265,13 @@ export class ClipBytesCache {
   }
 
   /** Fetch once per (episode, bounds). Concurrent callers — the prefetch and
-   *  an impatient keypress — share the one request rather than racing. */
+   *  an impatient keypress — share the one request rather than racing.
+   *
+   *  A failed load REJECTS, with the load's own error, and is not remembered.
+   *  This used to resolve `null`, which `playLineClip` can only read as "clip
+   *  not placeable" — so a replaced file (`StaleAudioMetaError`) or a dropped
+   *  request reached analytics as `no_index`, a claim about the file that the
+   *  file never made. Speculative callers swallow the rejection themselves. */
   get(key: string, load: () => Promise<ClipBytes | null>): Promise<ClipBytes | null> {
     const hit = this.entries.get(key);
     if (hit) {
@@ -275,11 +281,13 @@ export class ClipBytesCache {
       this.entries.set(key, hit);
       return hit;
     }
-    const task = load().catch(() => {
-      // A failed fetch must not be remembered as "no clip" — the next press
-      // should try again, exactly as the index probe does.
-      this.entries.delete(key);
-      return null;
+    const task = load();
+    // A failed fetch must not be remembered — the next press should try again,
+    // exactly as the index probe does. Only THIS entry: a retry that already
+    // replaced it stays. (This branch handles the rejection, so a warm-up
+    // nobody awaited cannot surface as an unhandled one through it.)
+    task.catch(() => {
+      if (this.entries.get(key) === task) this.entries.delete(key);
     });
     this.entries.set(key, task);
     while (this.entries.size > CLIP_CACHE_SIZE) {

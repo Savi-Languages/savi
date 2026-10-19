@@ -408,10 +408,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
       const probe = await clipCache.get(shownLine.episode.id, fetchRange);
       if (!probe.meta) return; // no index: playback will fall back to speech
       // Failures are swallowed: this is speculative, and the keypress path
-      // reports its own errors. Warming must never surface as one.
-      void clipBytes.get(shownClipKey, () =>
-        loadClip(clipCache, shownLine.episode.id, fetchRange, shownLine.startMs, shownLine.endMs),
-      );
+      // reports its own errors. Warming must never surface as one. (The cache
+      // rejects with the real cause so a keypress sharing this request can
+      // name it; only this caller discards it.)
+      clipBytes
+        .get(shownClipKey, () =>
+          loadClip(clipCache, shownLine.episode.id, fetchRange, shownLine.startMs, shownLine.endMs),
+        )
+        .catch(() => {});
     })();
     // `shownClipKey` identifies the clip; `shownLine` is a fresh object each
     // render and would re-fire this on every keystroke.

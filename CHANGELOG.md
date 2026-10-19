@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.13 — Review clips on web Drive survive the index upgrade
+
+- On the web, review clips from a Drive episode no longer fall back to synthetic speech after the desktop's background index upgrade replaces that episode's audio during an open session. The service worker remembered each Drive file's size for its whole lifetime, so it kept describing the upgraded file with the old size and the client never noticed the file had changed. It now confirms the size on every request, in parallel with the audio fetch, so an unchanged file costs no extra round trip; a changed size re-asks for the right bytes.
+- `clip_playback_failed` reports why a clip failed (`stale_index`, `transport`, `http_error`, …) instead of `no_index` whenever the failure passed through the clip-byte cache. A failed speculative warm-up is still silent.
+
 ## 0.76.12 — Resume points that can't be overwritten by a failed read or another account
 
 - A cloud read that fails or hangs no longer counts as an answer. The player used to treat "couldn't say" as "use the local copy": opening an episode while the read failed but writes worked replaced the other device's newer position with a provisional local one. The read is now retried (2 s, 5 s, 15 s, 30 s, then every minute), and the local row stays provisional until a real answer arrives or the listener seeks; the paused-player re-check works the same way.

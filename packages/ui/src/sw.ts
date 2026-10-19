@@ -26,7 +26,7 @@
 // hash; activate deletes stale shell caches but NEVER episode caches.
 
 import { driveAudioFileId } from "./lib/driveAudioPath";
-import { driveAudioHeaders, planDriveRange, upstreamRangeHeader } from "./lib/driveRange";
+import { createDriveAudioProxy } from "./lib/driveProxy";
 import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
 import { DRIVE_TOKEN, requestDriveToken, type TokenClients } from "./lib/swDriveToken";
@@ -122,7 +122,7 @@ sw.addEventListener("fetch", (event) => {
   // forwarding the Range header so <audio> scrubbing streams (206 passthrough).
   const driveFileId = driveAudioFileId(url.pathname);
   if (driveFileId) {
-    event.respondWith(serveDriveAudio(request, driveFileId, event.clientId));
+    event.respondWith(driveAudio.serve(request, driveFileId, event.clientId));
     return;
   }
 
@@ -147,32 +147,12 @@ sw.addEventListener("fetch", (event) => {
   event.respondWith(networkFirstShell(request));
 });
 
-/** Drive file sizes, memoized per worker lifetime. Needed because a 206 must
- *  state the total (`bytes start-end/TOTAL`) and the media response cannot get
- *  it from upstream — see lib/driveRange.ts. Only successes are cached, so a
- *  transient metadata failure retries on the next request rather than pinning
- *  the file to "unknown size" for the life of the worker. */
-const driveSizes = new Map<string, number>();
-
-async function driveFileSize(fileId: string, clientId: string): Promise<number | null> {
-  const memo = driveSizes.get(fileId);
-  if (memo !== undefined) return memo;
-  try {
-    const res = await driveFetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=size`,
-      {},
-      clientId,
-    );
-    if (res === null || !res.ok) return null;
-    const body = (await res.json()) as { size?: unknown };
-    const size = Number(body.size);
-    if (!Number.isFinite(size) || size <= 0) return null;
-    driveSizes.set(fileId, size);
-    return size;
-  } catch {
-    return null;
-  }
-}
+/** The /drive-audio proxy (lib/driveProxy.ts). Its per-file state — the last
+ *  size seen, the lookup in flight — lives as long as this worker. */
+const driveAudio = createDriveAudioProxy({
+  driveFetch,
+  hasToken: async (clientId) => (await driveTokenFor(clientId, false)) !== null,
+});
 
 /** The pull in flight, shared: a restarted worker typically sees several
  *  range requests at once, and each must not make the page mint its own. */
@@ -197,58 +177,17 @@ async function driveFetch(
   url: string,
   headers: Record<string, string>,
   clientId: string,
+  signal?: AbortSignal,
 ): Promise<Response | null> {
   let token = await driveTokenFor(clientId, false);
   if (!token) return null;
-  let res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` } });
+  let res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
   if (res.status === 401) {
     token = await driveTokenFor(clientId, true);
     if (!token) return res;
-    res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` } });
+    res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
   }
   return res;
-}
-
-/**
- * Drive media proxy. The token rides ONLY as an Authorization header here (never
- * a query string — a token in a URL leaks into logs/history); the <audio>
- * element requests the token-free /drive-audio/<id> URL. 401 only when no open
- * page can supply a token (see driveTokenFor).
- *
- * The response is built from scratch, NOT cloned from Drive's: `Content-Range`
- * is invisible on a cross-origin response, so cloning shipped a 206 that had
- * lost it and <audio> refused the source. See lib/driveRange.ts.
- */
-async function serveDriveAudio(request: Request, fileId: string, clientId: string): Promise<Response> {
-  // Resolve the token BEFORE sizing: a tokenless size lookup would fail, and a
-  // failed lookup silently degrades the answer to a whole-file 200.
-  if (!(await driveTokenFor(clientId, false))) {
-    return new Response("drive token unavailable", { status: 401 });
-  }
-  const total = await driveFileSize(fileId, clientId);
-  const plan = planDriveRange(request.headers.get("range"), total);
-
-  if (plan.kind === "unsatisfiable") {
-    return new Response(null, { status: 416, headers: { "content-range": `bytes */${plan.total}` } });
-  }
-
-  const headers: Record<string, string> = {};
-  const range = upstreamRangeHeader(plan);
-  if (range) headers.range = range;
-  const upstream = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
-  const res = await driveFetch(upstream, headers, clientId);
-  if (res === null) return new Response("drive token unavailable", { status: 401 });
-  if (res.status !== 200 && res.status !== 206) {
-    return new Response(`drive audio ${res.status}`, { status: res.status });
-  }
-
-  // Drive may ignore the Range and answer 200 with the whole file; describe what
-  // actually came back, never what we asked for.
-  const served = plan.kind === "range" && res.status === 206 ? plan : ({ kind: "full" } as const);
-  return new Response(res.body, {
-    status: served.kind === "range" ? 206 : 200,
-    headers: driveAudioHeaders(served, total),
-  });
 }
 
 /**
