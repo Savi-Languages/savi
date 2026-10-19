@@ -57,6 +57,8 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
     if ((failed.current?.attempt === attempt && Date.now() < failed.current.retryAt) || busy.current?.attempt === attempt) return;
     const current = lifetime.current;
     const previous = cache.current;
+    let owner: string | null;
+    try { owner = accountSubject(api.token); } catch { owner = null; }
     const explicit = !!previous && (previous.revision !== revision || previous.retry !== retry);
     const work = {attempt}; busy.current = work;
     const task = previous
@@ -64,9 +66,12 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
       : studyEpisode(input.episode, input.sidecar).then(r => r.annotated);
     task.then(annotated => {
       if (current.cancelled) return;
+      const flagLemmas = new Map<number, {owner: string; lemmas: readonly string[]}>();
+      if (owner !== null) for (const line of annotated.lines)
+        if (line.flagLemmas !== undefined) flagLemmas.set(line.index, {owner, lemmas: line.flagLemmas});
       failed.current = null;
       cache.current = {key: cacheKey, annotated, revision, retry};
-      setState({key: cacheKey, flagLemmas: new Map(annotated.lines.filter(line => line.flagLemmas !== undefined).map(line => [line.index, {owner: accountSubject(api.token), lemmas: line.flagLemmas!}])), annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
+      setState({key: cacheKey, flagLemmas, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
       if (!current.cancelled) failed.current = {attempt, retryAt: !previous || explicit ? Infinity : Date.now() + 300_000};
       if (!current.cancelled) setState({key: cacheKey, flagLemmas: new Map(), annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
