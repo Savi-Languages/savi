@@ -30,6 +30,7 @@ import {
   playbackCheckpointDue,
   playbackDisplayDurationMs,
   resolveResumePositionMs,
+  resumePositionMs,
 } from "../lib/playbackPosition";
 import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
@@ -61,6 +62,9 @@ import { useWordToolsPreference } from "../lib/wordToolsPreference";
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
 import SleepTimerControl from "./SleepTimerControl";
+import { flagEpisodeLine } from "../lib/flagEpisodeLine";
+import LineFlagButton from "./LineFlagButton";
+import LegacyPositionRecovery from "./LegacyPositionRecovery";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -195,7 +199,7 @@ export default function PlayerView({
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
   const [studyRevision, setStudyRevision] = useState(0);
-  const {annotated, studyError} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
+  const {annotated, studyError, flagLemmas} = useEpisodeStudy(episode, sidecar, wordTools.enabled, studyRevision, !minimized);
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
   const [showTranslations, setShowTranslations] = useState(() =>
@@ -1261,6 +1265,7 @@ export default function PlayerView({
           onTouchMove={markUserScroll}
           onWheel={markUserScroll}
         >
+          <LegacyPositionRecovery key={episode.id} episodeId={episode.id} onRecover={ms => seekToMs(resumePositionMs(ms, durationMs))} />
           <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
           {transcriptGroups.map((group) => (
             <div
@@ -1296,6 +1301,7 @@ export default function PlayerView({
                         ? transcriptJoiner(group.lines[index - 1].text, line.text)
                         : null}
                       {renderLineText(line, group)}
+                      <LineFlagButton key={`${episode.id}:${line.index}`} episodeId={episode.id} lineId={line.index} onFlag={() => flagEpisodeLine(episode, sidecar, line.index, flagLemmas.get(line.index))} />
                     </Fragment>
                   ))}
                 </span>

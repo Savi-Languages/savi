@@ -1231,6 +1231,7 @@ export function ReaderSession({
                 <small>Show the full sentence in English in Reading and Re-listen</small>
               </span>
             </label>
+            {doc.origin === "device-capture" && <p className="reading-small">English subtitles send selected sentences for translation even when transcript sync is off.</p>}
             <label>
               <input
                 aria-label="Color words by learning status"

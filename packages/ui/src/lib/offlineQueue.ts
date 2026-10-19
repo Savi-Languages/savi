@@ -65,6 +65,7 @@ export type QueuedEvent = {
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
   readonly token?: string | null;
+  readonly hasBaseUrl?: boolean;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -80,6 +81,14 @@ export interface QueueStore {
   getAll(): Promise<QueuedEvent[]>;
   delete(id: string): Promise<void>;
   count(): Promise<number>;
+  claimLegacy(account: string): Promise<number>;
+}
+
+function eventOwner(event: QueuedEvent): string | undefined {
+  if (event.account) return event.account;
+  if (event.kind === "netflixImport" || event.kind === "targetFeedback" || event.kind === "flaggedWords")
+    return event.payload.account;
+  return undefined;
 }
 
 function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
@@ -94,6 +103,15 @@ export class MemoryQueueStore implements QueueStore {
 
   async put(event: QueuedEvent): Promise<void> {
     this.map.set(event.id, event);
+  }
+  async claimLegacy(account: string): Promise<number> {
+    let claimed = 0;
+    for (const [id, event] of this.map) {
+      if (eventOwner(event)) continue;
+      this.map.set(id, { ...event, account });
+      claimed++;
+    }
+    return claimed;
   }
 
   async getAll(): Promise<QueuedEvent[]> {
@@ -166,6 +184,28 @@ export class IndexedDbQueueStore implements QueueStore {
 
   async delete(id: string): Promise<void> {
     await this.withStore("readwrite", (s) => s.delete(id));
+  }
+
+  // One readwrite transaction also serializes recovery from different tabs.
+  async claimLegacy(account: string): Promise<number> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const request = tx.objectStore(STORE_NAME).openCursor();
+      let claimed = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const event = cursor.value as QueuedEvent;
+        if (!eventOwner(event)) {
+          cursor.update({ ...event, account });
+          claimed++;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(claimed);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
   }
 
   async count(): Promise<number> {
@@ -269,7 +309,18 @@ export class OfflineQueue {
   async count(): Promise<number> {
     if (!this.account) return this.store.count();
     const owner=this.account();
-    return (await this.store.getAll()).filter(event=>owner && event.account===owner).length;
+    return (await this.store.getAll()).filter(event=>owner && eventOwner(event)===owner).length;
+  }
+
+  async recoverableCount(): Promise<number> {
+    return (await this.store.getAll()).filter(event => !eventOwner(event)).length;
+  }
+
+  /** User-confirmed ownership only. Preserve original IDs, ordering and payloads. */
+  async recoverLegacy(expectedAccount: string): Promise<number> {
+    if (!expectedAccount || this.account?.() !== expectedAccount)
+      throw Error("Account changed. Reopen Settings before recovering activity.");
+    return this.store.claimLegacy(expectedAccount);
   }
 
   /** Preserved events with unknown ownership or belonging to another account. */
@@ -299,7 +350,14 @@ export class OfflineQueue {
       let waitingForServer = 0;
       for (const event of events) {
         // Legacy unowned events are retained but never attributed to a new user.
-        if (this.account && (!event.account || event.account !== this.account())) continue;
+        if (this.account && (!eventOwner(event) || eventOwner(event) !== this.account())) continue;
+        if (this.account) {
+          try { if (accountSubject(cloudApi.token) !== eventOwner(event)) continue; }
+          catch { continue; }
+        }
+        // A mobile/web host cannot deliver a legacy daemon event. Retain it
+        // for desktop without blocking cloud-bound activity behind it.
+        if ((event.kind === "heard" || event.kind === "flag") && daemonApi.hasBaseUrl === false) continue;
         if (event.kind === "heardText" && heardRetryExpired(event.payload.occurredAtMs)) {
           await this.store.delete(event.id); expired += 1; continue;
         }

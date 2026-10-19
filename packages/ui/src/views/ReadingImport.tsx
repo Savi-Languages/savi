@@ -46,6 +46,7 @@ export default function ReadingImport({
   onClose,
   onAdded,
   initialAudio,
+  origin,
   draftId,
   heading = "Add a book",
 }: {
@@ -55,6 +56,7 @@ export default function ReadingImport({
   onAdded: (id: string) => void;
   /** Native captures keep their corrections separate from ordinary imports. */
   initialAudio?: File;
+  origin?: ReadingDocument["origin"];
   draftId?: string;
   /** What the dialog calls itself. A device recording arrives here to be
    *  reviewed, so "Add a book" does not describe what the user just tapped. */
@@ -159,6 +161,7 @@ export default function ReadingImport({
       controller.signal.throwIfAborted();
       doc = {
         ...doc,
+        ...(origin ? { origin } : {}),
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
@@ -246,8 +249,9 @@ export default function ReadingImport({
       }}
     >
       <p>
-        Your text syncs to your Savi account. Audio stays on this device until
-        you choose Drive sync.
+        {origin === "device-capture"
+          ? "This transcript is saved locally unless transcript sync is enabled in Settings. Translations you enable and explicit study actions may send selected passages."
+          : "Your text syncs to your Savi account."} Audio stays on this device until you choose Drive sync.
       </p>
       {draft && (
         <p className="reading-small">

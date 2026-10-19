@@ -1,6 +1,6 @@
-import {accountScope} from "./accountSubject";
+import {accountSubject, accountScope} from "./accountSubject";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
-import {daemonApi} from './instances';
+import {api, daemonApi} from './instances';
 import {studyEpisode, refreshEpisodeCoverage, studyAccountScope, type StudyEpisodeIdentity, type StudyTranscript} from './episodeStudy';
 import {knowledgeRevision, subscribeKnowledge} from './knowledgeChanges';
 import type {LibraryEpisode} from './driveLibrary';
@@ -26,7 +26,7 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
   const cacheKey = useMemo(() => JSON.stringify([key, scope]), [key, scope]);
   const failed = useRef<{attempt: string; retryAt: number} | null>(null);
   const cache = useRef<{key: string; annotated: AnnotatedResponse; revision: number; retry: number} | null>(null);
-  const [state, setState] = useState({key: '', annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
+  const [state, setState] = useState({key: '', flagLemmas: new Map<number, {owner: string; lemmas: readonly string[]}>(), annotated: new Map<number, AnnotatedToken[]>(), studyError: null as string | null});
   useEffect(() => {
     const onVisibility = () => { if(!document.hidden) lastWake.current=Date.now(); setVisible(!document.hidden); };
     document.addEventListener('visibilitychange', onVisibility);
@@ -66,12 +66,12 @@ export function useEpisodeStudy(episode: LibraryEpisode, sidecar: Sidecar | null
       if (current.cancelled) return;
       failed.current = null;
       cache.current = {key: cacheKey, annotated, revision, retry};
-      setState({key: cacheKey, annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
+      setState({key: cacheKey, flagLemmas: new Map(annotated.lines.filter(line => line.flagLemmas !== undefined).map(line => [line.index, {owner: accountSubject(api.token), lemmas: line.flagLemmas!}])), annotated: new Map(annotated.lines.map(line => [line.index, line.tokens])), studyError: null});
     }).catch(() => {
       if (!current.cancelled) failed.current = {attempt, retryAt: !previous || explicit ? Infinity : Date.now() + 300_000};
-      if (!current.cancelled) setState({key: cacheKey, annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
+      if (!current.cancelled) setState({key: cacheKey, flagLemmas: new Map(), annotated: previous ? new Map(previous.annotated.lines.map(line => [line.index, line.tokens])) : new Map(),
         studyError: 'Word tools could not refresh. You can still listen to the recording.'});
     }).finally(() => { if (busy.current === work) busy.current = null; });
   }, [input, enabled, active, visible, cacheKey, revision, retry, wake]);
-  return enabled && state.key === cacheKey ? state : {annotated: new Map<number, AnnotatedToken[]>(), studyError: null};
+  return enabled && state.key === cacheKey ? state : {flagLemmas: new Map<number, {owner: string; lemmas: readonly string[]}>(), annotated: new Map<number, AnnotatedToken[]>(), studyError: null};
 }

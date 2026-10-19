@@ -91,7 +91,7 @@ export class PlaybackPositions {
   /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored
    *  value instead (you've effectively restarted the episode). */
   save(episodeId: string, positionMs: number, accountId?: string): void {
-    if (!this.storage) return;
+    if (!this.storage || (!accountId && this.account && !this.account())) return;
     if (!Number.isFinite(positionMs) || positionMs < MIN_RESUME_MS) {
       this.clear(episodeId, accountId);
       return;
@@ -105,7 +105,7 @@ export class PlaybackPositions {
 
   /** Stored position in ms, or null if none worth restoring. */
   load(episodeId: string, accountId?: string): number | null {
-    if (!this.storage) return null;
+    if (!this.storage || (!accountId && this.account && !this.account())) return null;
     try {
       const raw = this.storage.getItem(this.key(episodeId, accountId));
       if (raw === null) return null;
@@ -116,8 +116,30 @@ export class PlaybackPositions {
     }
   }
 
+  /** Legacy values have no owner. Show recovery only for an explicitly opened
+   * episode; never silently attach a previous user's listening to a new user. */
+  legacyPosition(episodeId: string): number | null {
+    if (!this.storage || !this.account?.()) return null;
+    try {
+      const raw = this.storage.getItem(KEY_PREFIX + episodeId);
+      const ms = raw === null ? NaN : Number(raw);
+      return Number.isFinite(ms) && ms >= MIN_RESUME_MS ? ms : null;
+    } catch { return null; }
+  }
+
+  recoverLegacy(episodeId: string, expectedAccount: string): number | null {
+    if (!expectedAccount || this.account?.() !== expectedAccount)
+      throw Error("Account changed. Reopen this episode before recovering its position.");
+    const legacy = this.legacyPosition(episodeId);
+    if (legacy === null || !this.storage) return null;
+    // Remove only after durable write; quota failures leave the original intact.
+    this.storage.setItem(this.key(episodeId), String(legacy));
+    this.storage.removeItem(KEY_PREFIX + episodeId);
+    return legacy;
+  }
+
   clear(episodeId: string, accountId?: string): void {
-    if (!this.storage) return;
+    if (!this.storage || (!accountId && this.account && !this.account())) return;
     try {
       this.storage.removeItem(this.key(episodeId, accountId));
     } catch {

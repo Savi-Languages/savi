@@ -4,7 +4,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 const study=vi.hoisted(()=>vi.fn());
 const coverage=vi.hoisted(()=>vi.fn());
 vi.mock('./episodeStudy',()=>({studyEpisode:study, refreshEpisodeCoverage:coverage,studyAccountScope:()=> 'account'}));
-vi.mock('./instances',()=>({api:{baseUrl:'test',token:'test'},daemonApi:{baseUrl:'local',token:'local'}}));
+vi.mock('./instances',()=>({api:{baseUrl:'test',token:'dev:alice'},daemonApi:{baseUrl:'local',token:'local'}}));
 import {useEpisodeStudy} from './useEpisodeStudy';
 import {notifyKnowledgeChanged} from './knowledgeChanges';
 const episode={source:'drive',id:'test',lang:'ja'} as any;
@@ -94,4 +94,13 @@ it('recovers a transient automatic overlay failure after a five-minute backoff',
  await act(async()=>window.dispatchEvent(new Event('focus')));expect(coverage).toHaveBeenCalledTimes(1);
  for(let n=0;n<4;n++)await act(async()=>{vi.advanceTimersByTime(60000);window.dispatchEvent(new Event('focus'))});expect(coverage).toHaveBeenCalledTimes(1);
  await act(async()=>{vi.advanceTimersByTime(60000);window.dispatchEvent(new Event('focus'))});expect(coverage).toHaveBeenCalledTimes(2);expect(study).toHaveBeenCalledTimes(1);
+});
+
+
+it('exposes cached flag lemmas without reanalyzing the episode', async () => {
+ study.mockResolvedValue({annotated:{lang:'ja',lines:[{index:1,tokens:[],flagLemmas:['食べる']}]}});
+ const {result,rerender}=renderHook(()=>useEpisodeStudy(episode,sidecar,true,0));
+ await waitFor(()=>expect(result.current.flagLemmas.get(1)).toEqual({owner:'alice',lemmas:['食べる']}));
+ rerender();
+ expect(study).toHaveBeenCalledTimes(1);
 });

@@ -177,6 +177,7 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
           repository={repository}
           lang={lang}
           initialAudio={review.file}
+          origin="device-capture"
           draftId={"capture-" + review.id}
           heading="Review recording"
           onClose={() => setReview(null)}

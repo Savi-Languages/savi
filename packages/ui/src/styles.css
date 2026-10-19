@@ -651,6 +651,18 @@ button.line-translation.retry {
   flex-shrink: 0;
 }
 
+.line-flag-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: 4px;
+  color: var(--muted);
+}
+.line-flag-button[aria-pressed="true"] { color: var(--flag); }
+
 /* ── Player controls ───────────────────────────────────────────────── */
 
 .controls {

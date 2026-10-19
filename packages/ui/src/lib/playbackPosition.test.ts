@@ -167,3 +167,32 @@ describe("playbackCheckpointDue", () => {
     expect(playbackCheckpointDue(8_000, 15_001, 10_000)).toBe(true);
   });
 });
+
+describe("legacy position recovery", () => {
+  it("requires an explicit claim and moves a resume point only to the selected account", () => {
+    const store = new MemoryStorage();
+    store.setItem("savi.pos:show/episode", "65000");
+    let owner: string | null = "alice";
+    const positions = new PlaybackPositions(store, () => owner);
+    expect(positions.load("show/episode")).toBeNull();
+    expect(positions.legacyPosition("show/episode")).toBe(65000);
+    expect(positions.recoverLegacy("show/episode", "alice")).toBe(65000);
+    expect(positions.load("show/episode")).toBe(65000);
+    owner = "bob";
+    expect(positions.load("show/episode")).toBeNull();
+    expect(positions.legacyPosition("show/episode")).toBeNull();
+  });
+  it("preserves legacy data on account change or failed storage and honors an explicit restore after autosave", () => {
+    const store = new MemoryStorage();
+    store.setItem("savi.pos:ep", "65000");
+    const positions = new PlaybackPositions(store, () => "bob");
+    expect(() => positions.recoverLegacy("ep", "alice")).toThrow(/account/i);
+    positions.save("ep", 120000);
+    expect(positions.recoverLegacy("ep", "bob")).toBe(65000);
+    expect(positions.load("ep")).toBe(65000);
+    store.setItem("savi.pos:ep", "65000");
+    const failing = new PlaybackPositions({ ...store, getItem: store.getItem.bind(store), removeItem: store.removeItem.bind(store), setItem: () => { throw Error("full"); } }, () => "alice");
+    expect(() => failing.recoverLegacy("ep", "alice")).toThrow("full");
+    expect(store.getItem("savi.pos:ep")).toBe("65000");
+  });
+});
