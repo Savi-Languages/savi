@@ -4,10 +4,11 @@ const mocks = vi.hoisted(() => ({
   api: { baseUrl: "https://cloud", token: "dev:a", getReviewSession: vi.fn(), postJson: vi.fn() },
   queue: { enqueue: vi.fn(), pendingReviews: vi.fn() },
   drainSoon: vi.fn(), watch: vi.fn(),
+  library: vi.fn(),
 }));
 vi.mock("./instances", () => mocks);
 vi.mock("./watchReview", () => ({ watchReviewRequest: mocks.watch }));
-vi.mock("./immersion", () => ({ immersionLibrary: vi.fn().mockResolvedValue({ episodes: [], warnings: [] }) }));
+vi.mock("./immersion", () => ({ immersionLibrary: mocks.library }));
 import { loadToday, loadTodayDetails, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade, todayScope } from "./todayReviewClient";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
@@ -29,6 +30,7 @@ beforeEach(() => {
   mocks.queue.enqueue.mockResolvedValue({});
   mocks.queue.pendingReviews.mockResolvedValue([]);
   mocks.api.getReviewSession.mockResolvedValue({ cards: [] });
+  mocks.library.mockResolvedValue({ episodes: [], warnings: [] });
   mocks.watch.mockImplementation(async () => ({ items: [episodeItem] }));
 });
 it("writes word grades through the original outbox with exact identity and stable retry IDs", async () => {
@@ -109,6 +111,17 @@ it("reads the outbox before starting the server session request", async () => {
   resolve([]);
   await loading;
   expect(mocks.api.getReviewSession).toHaveBeenCalledTimes(1);
+});
+it("publishes available episode items while vocabulary or recording metadata is still loading", async () => {
+  let finish!: (v: unknown) => void;
+  mocks.api.getReviewSession.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+  mocks.library.mockImplementationOnce(() => new Promise(() => {}));
+  const progress = vi.fn();
+  const loading = loadToday(todayScope(), "ja", "comprehension", progress);
+  await vi.waitFor(() => expect(progress).toHaveBeenCalledWith(expect.objectContaining({ items: [episodeItem] })));
+  expect(progress.mock.calls.at(-1)![0].loadingSources).toContain("Vocabulary");
+  finish({ cards: [] });
+  await expect(loading).resolves.toMatchObject({ loadingSources: ["Recording details"] });
 });
 it("does not replay a lost episode grade after another path advances its schedule", async () => {
   const scope = todayScope();

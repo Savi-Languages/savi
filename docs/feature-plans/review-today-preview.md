@@ -54,7 +54,7 @@ version bump is deferred until a release is requested.
 
 ## Verification
 
-- 102 focused tests across the Today adapters/cards/session and existing
+- 103 focused tests across the Today adapters/cards/session and existing
   vocabulary session, outbox, episode readiness, and library boundaries.
 - TypeScript checks passed for shared UI, web, and mobile. Web production build
   passed. Browser scenarios passed at 320px, desktop, and iPhone-sized WebKit:
@@ -70,3 +70,7 @@ version bump is deferred until a release is requested.
 - The episode preflight detects schedules already changed elsewhere. A
   simultaneous cross-device change between GET and PUT still needs a future
   server-side revision precondition; this preview does not change that API.
+- The installed-app check exposed a slow-source loading barrier. Today now
+  publishes each available source immediately; recording metadata can finish
+  in the background. Starting a session freezes its items while other sources
+  continue loading.

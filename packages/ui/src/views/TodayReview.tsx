@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAppLang } from "../lib/appLang";
 import { knowledgeRevision, subscribeKnowledge } from "../lib/knowledgeChanges";
-import { composeToday, repeatTodayWord, todayEpisodes, type TodayPrompt } from "../lib/todayReview";
+import { composeToday, episodeKey, repeatTodayWord, todayEpisodes, type TodayPrompt } from "../lib/todayReview";
 import {
   discardTodayEpisode, loadToday, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade,
   todayScope, type TodayGrade, type TodayPool,
@@ -38,13 +38,18 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     let current = true;
-    setLoading(true); setError(""); setPool(null);
+    setLoading(true); setError(""); setPool(null); setEpisodeId("");
     setReceiptError(false);
     try { setReceipt(!!pendingTodayEpisode(scope)); }
     catch { setReceipt(false); setReceiptError(true); setError("A pending episode grade could not be read. Vocabulary review is still available."); }
-    void loadToday(scope, lang, direction).then(result => {
-      if (current) { setPool(result); setEpisodeId(""); }
-    }).catch(e => { if (current) setError(e instanceof Error ? e.message : "Today could not load."); })
+    const accept = (result: TodayPool) => {
+      if (current) {
+        setPool(result); setLoading(false);
+        setEpisodeId(id => id ? episodeKey(id, result.library) : "");
+      }
+    };
+    void loadToday(scope, lang, direction, accept).then(accept)
+      .catch(e => { if (current) setError(e instanceof Error ? e.message : "Today could not load."); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [scope, lang, direction, revision]);
@@ -137,6 +142,9 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
       </div>
       {direction === "production" && <p className="text-sm text-muted">Production uses your existing vocabulary production history. Episode listening grades remain separate.</p>}
       {pool?.warnings.map(w => <p key={w} role="status" className="text-sm text-muted">{w}</p>)}
+      {!!pool?.loadingSources?.length && <p role="status" className="text-sm text-muted">
+        Still loading: {pool.loadingSources.join(", ")}. You can start with the available items.
+      </p>}
       {loading ? <p role="status">Loading your review batch…</p> :
         <p>{prompts.length ? `${prompts.length} prompts in this batch` : "No prompts available for this selection."}</p>}
       <div className="flex flex-wrap gap-3">

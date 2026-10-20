@@ -31,38 +31,42 @@ export interface TodayPool {
   pendingWords: Set<string>;
   warnings: string[];
   library: LibraryEpisode[];
+  loadingSources: string[];
 }
-export async function loadToday(scope: string, lang: string, direction: ReviewDirection): Promise<TodayPool> {
+export async function loadToday(scope: string, lang: string, direction: ReviewDirection, onProgress?: (pool: TodayPool) => void): Promise<TodayPool> {
   assertTodayScope(scope);
+  let cards: ReviewCard[] = [], items: WatchReviewItem[] = [], library: LibraryEpisode[] = [];
+  let pendingWords = new Set<string>();
+  let wordsReady = false, episodesReady = false;
+  const warnings: string[] = [];
+  const loading = new Set(["Vocabulary", "Recording details", ...(direction === "production" ? [] : ["Episode reviews"])]);
+  const snapshot = (): TodayPool => ({ cards, items, library, pendingWords, warnings: [...warnings], loadingSources: [...loading] });
+  const publish = () => { if (todayScope() === scope) onProgress?.(snapshot()); };
   // Capture pending writes before asking the server. Anything already removed
   // from the outbox was acknowledged before this subsequent session request.
-  const wordsAndPending = (async () => {
+  const vocabulary = (async () => {
     const pending = await queue.pendingReviews();
     assertTodayScope(scope);
     const words = await api.getReviewSession(lang, 100, direction);
-    return { words, pending };
-  })();
-  const [vocabulary, episodes, library] = await Promise.allSettled([
-    wordsAndPending,
-    direction === "production" ? Promise.resolve({ items: [] as WatchReviewItem[] }) : watchReviewRequest<{ items: WatchReviewItem[] }>(),
-    immersionLibrary({ prepareReview: false }),
-  ]);
+    cards = words.cards;
+    pendingWords = new Set(pending.map(({ review: r }) => wordReviewKey(r.lang, r.lemma, r.direction, r.senseKey)));
+    wordsReady = true;
+  })().catch(() => { warnings.push("Vocabulary reviews could not load. Retry to include them."); })
+    .finally(() => { loading.delete("Vocabulary"); publish(); });
+  const episodes = direction === "production" ? Promise.resolve() :
+    watchReviewRequest<{ items: WatchReviewItem[] }>().then(result => { items = result.items; episodesReady = true; })
+      .catch(() => { warnings.push("Episode reviews could not load. Retry to include them."); })
+      .finally(() => { loading.delete("Episode reviews"); publish(); });
+  // Audio metadata must never hold the review batch hostage. It can improve
+  // episode aliases after the first source appears, without changing a session
+  // that the learner has already started.
+  void immersionLibrary({ prepareReview: false }).then(result => { library = result.episodes; })
+    .catch(() => { warnings.push("Recording details are unavailable. Some episode aliases may be separate."); })
+    .finally(() => { loading.delete("Recording details"); publish(); });
+  await Promise.all([vocabulary, episodes]);
   assertTodayScope(scope);
-  // Without the outbox snapshot, already-saved offline grades could be offered
-  // again. Fail closed for vocabulary, while episode review remains usable.
-  const wordReady = vocabulary.status === "fulfilled";
-  if (!wordReady && episodes.status === "rejected") throw Error("Today could not load. Check your connection and retry.");
-  return {
-    cards: wordReady ? vocabulary.value.words.cards : [],
-    library: library.status === "fulfilled" ? library.value.episodes : [],
-    items: episodes.status === "fulfilled" ? episodes.value.items : [],
-    pendingWords: new Set(wordReady ? vocabulary.value.pending.map(({ review: r }) =>
-      wordReviewKey(r.lang, r.lemma, r.direction, r.senseKey)) : []),
-    warnings: [
-      ...(!wordReady ? ["Vocabulary reviews could not load. Retry to include them."] : []),
-      ...(episodes.status === "rejected" ? ["Episode reviews could not load. Retry to include them."] : []),
-    ],
-  };
+  if (!wordsReady && !episodesReady) throw Error("Today could not load. Check your connection and retry.");
+  return snapshot();
 }
 
 export interface TodayGrade {
