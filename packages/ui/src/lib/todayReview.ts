@@ -12,7 +12,7 @@ interface Prompt {
 }
 export type TodayPrompt =
   | (Prompt & { owner: "word"; card: ReviewCard; sense: ReviewSense; context?: ReviewCardContext;
-      recallSenses?: ReviewSense[]; continueRevealed?: boolean })
+      recallSenses?: ReviewSense[]; continueRevealed?: boolean; relearning?: boolean })
   | (Prompt & { owner: "episode"; item: WatchReviewItem });
 
 export function wordReviewKey(lang: string, lemma: string, direction: ReviewDirection, sense: string): string {
@@ -102,7 +102,7 @@ export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], opti
     const prompt = group[0];
     const keys = [prompt.target, ...(prompt.owner === "episode" && prompt.item.learningPoint
       ? [prompt.item.learningPoint.term, ...prompt.item.learningPoint.forms] : [])]
-      .map(s => s.normalize("NFKC").trim()).filter(Boolean);
+      .map(s => s.normalize("NFKC").trim().toLocaleLowerCase(prompt.lang)).filter(Boolean);
     if (keys.some(key => targets.has(key))) return false;
     keys.forEach(key => targets.add(key));
     return true;
@@ -114,9 +114,19 @@ export function repeatTodayWord(prompts: TodayPrompt[], pos: number, rating: num
   const prompt = prompts[pos];
   if (rating !== 1 || prompt?.owner !== "word" || prompts.slice(pos + 1).some(p => p.id === prompt.id)) return prompts;
   const next = [...prompts];
+  const existing = next.findIndex((p, index) => index > pos && p.owner === "word" && p.relearning && !p.continueRevealed
+    && p.card.lemma === prompt.card.lemma && p.card.direction === prompt.card.direction);
+  if (existing >= 0 && prompt.card.direction === "comprehension") {
+    let end = existing + 1;
+    while (end < next.length && next[end].owner === "word" && (next[end] as Extract<TodayPrompt, { owner: "word" }>).continueRevealed) end++;
+    const group = [...next.slice(existing, end), { ...prompt, relearning: true }] as Extract<TodayPrompt, { owner: "word" }>[];
+    const recallSenses = group.map(p => p.sense);
+    next.splice(existing, end - existing, ...group.map((p, index) => ({ ...p, recallSenses, continueRevealed: index > 0 })));
+    return next;
+  }
   let target = Math.min(pos + 1 + RELEARN_GAP, next.length);
   // Do not insert a repeat inside another word's revealed sibling grades.
   while (target < next.length && next[target].owner === "word" && (next[target] as Extract<TodayPrompt, { owner: "word" }>).continueRevealed) target++;
-  next.splice(target, 0, { ...prompt, continueRevealed: false });
+  next.splice(target, 0, { ...prompt, continueRevealed: false, recallSenses: [prompt.sense], relearning: true });
   return next;
 }

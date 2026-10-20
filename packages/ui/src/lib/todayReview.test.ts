@@ -84,6 +84,11 @@ describe("Today composition", () => {
     expect(result[index + 1]).toMatchObject({ continueRevealed: true, sense: senses[1] });
     const repeated = repeatTodayWord(result, index, 1);
     expect(repeated.at(-1)).toMatchObject({ sense: senses[0], continueRevealed: false });
+    const merged = repeatTodayWord(repeated, index + 1, 1);
+    expect(merged.slice(-2)).toMatchObject([
+      { sense: senses[0], continueRevealed: false, recallSenses: senses },
+      { sense: senses[1], continueRevealed: true, recallSenses: senses },
+    ]);
   });
   it("retains the exploration share when a large batch is shortened", () => {
     const cards = Array.from({ length: 100 }, (_, i) => ({ ...word, lemma: `word${i}`, exploration: i >= 90 }));

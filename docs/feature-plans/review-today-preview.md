@@ -51,3 +51,22 @@ Start from `436436480ad33d660fc4af9cd9cbd115c8f50351`, verified as the installed
 installation. No production deployment or merge is part of this work.
 This is an unreleased local preview on the installed version line; a release
 version bump is deferred until a release is requested.
+
+## Verification
+
+- 102 focused tests across the Today adapters/cards/session and existing
+  vocabulary session, outbox, episode readiness, and library boundaries.
+- TypeScript checks passed for shared UI, web, and mobile. Web production build
+  passed. Browser scenarios passed at 320px, desktop, and iPhone-sized WebKit:
+  reveal/details, source-specific grades, lost-reply retries, missing listening
+  audio, and no horizontal overflow. Synthetic accounts only.
+- Actual `claude-opus-5-5` reviewed the implementation and verified the fixes.
+  Confirmed issues addressed: ambiguous multi-sense prompts, answer priming
+  across owners, outbox refresh ordering, durable episode retry recovery,
+  changed-schedule confirmations, and grouped relearning repeats.
+- Native audio was checked against the existing bridge's absolute timeline and
+  `loadedmetadata`/`playing` events. Physical phone verification is deferred at
+  the user's request, not substituted with a browser viewport.
+- The episode preflight detects schedules already changed elsewhere. A
+  simultaneous cross-device change between GET and PUT still needs a future
+  server-side revision precondition; this preview does not change that API.

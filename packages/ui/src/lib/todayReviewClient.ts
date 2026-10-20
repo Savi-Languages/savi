@@ -86,7 +86,7 @@ export function prepareTodayGrade(scope: string, prompt: TodayPrompt, rating: nu
     }, prompt.lang, Date.now(), id, actionId()) } : {}),
   };
 }
-export async function saveTodayGrade(grade: TodayGrade): Promise<"queued" | "saved"> {
+export async function saveTodayGrade(grade: TodayGrade): Promise<"queued" | "saved" | "superseded"> {
   assertTodayScope(grade.scope);
   if (grade.prompt.owner === "word") {
     if (!grade.payload) throw Error("Missing vocabulary grade.");
@@ -102,8 +102,7 @@ export async function saveTodayGrade(grade: TodayGrade): Promise<"queued" | "sav
   // Persist the tiny receipt intent before sending. No transcript or credential
   // is stored. A lost reply/reload must not turn one attempt into two grades.
   localStorage.setItem(pendingKey(grade.scope), JSON.stringify(pending));
-  await retryTodayEpisode(grade.scope);
-  return "saved";
+  return await retryTodayEpisode(grade.scope);
 }
 
 interface PendingEpisodeGrade { itemId: string; rating: number; actionId: string; dueAtMs: number; reviews: number }
@@ -117,10 +116,10 @@ export function pendingTodayEpisode(scope: string): PendingEpisodeGrade | null {
     throw Error("The pending grade could not be read. Your review history is unchanged.");
   return value;
 }
-export async function retryTodayEpisode(scope: string): Promise<void> {
+export async function retryTodayEpisode(scope: string): Promise<"saved" | "superseded"> {
   assertTodayScope(scope);
   const pending = pendingTodayEpisode(scope);
-  if (!pending) return;
+  if (!pending) return "superseded";
   const { items } = await watchReviewRequest<{ items: WatchReviewItem[] }>();
   assertTodayScope(scope);
   const item = items.find(i => i.id === pending.itemId);
@@ -129,7 +128,7 @@ export async function retryTodayEpisode(scope: string): Promise<void> {
   if (!item || item.dismissed || item.feedback === "already_known" || (item.state ?? "scheduled") !== "scheduled"
     || item.dueAtMs !== pending.dueAtMs || (item.schedule?.reviews ?? 0) !== pending.reviews) {
     discardTodayEpisode(scope);
-    return;
+    return "superseded";
   }
   await watchReviewRequest(`/${encodeURIComponent(pending.itemId)}`, "PUT", {
     rating: ["", "again", "hard", "good", "easy"][pending.rating], actionId: pending.actionId,
@@ -137,6 +136,7 @@ export async function retryTodayEpisode(scope: string): Promise<void> {
   // The old account owns this receipt even if sign-out happened in flight.
   const saved = localStorage.getItem(pendingKey(scope));
   if (saved === JSON.stringify(pending)) localStorage.removeItem(pendingKey(scope));
+  return "saved";
 }
 export function discardTodayEpisode(scope: string): void {
   assertTodayScope(scope);

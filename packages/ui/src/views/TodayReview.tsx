@@ -63,8 +63,10 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
       const outcome = await saveTodayGrade(pending.current);
       if (!current()) return;
       pending.current = null; setReceipt(false);
-      setNotice(outcome === "queued" ? "Word grade saved on this device for sync." : "Episode grade saved.");
-      setSession(s => s ? { ...s, prompts: repeatTodayWord(s.prompts, s.pos, rating), pos: s.pos + 1, reviewed: s.reviewed + 1 } : null);
+      setNotice(outcome === "queued" ? "Word grade saved on this device for sync."
+        : outcome === "saved" ? "Episode grade saved." : "Episode schedule changed. No new grade was sent.");
+      setSession(s => s ? { ...s, prompts: repeatTodayWord(s.prompts, s.pos, rating), pos: s.pos + 1,
+        reviewed: s.reviewed + (outcome === "superseded" ? 0 : 1), skipped: s.skipped + (outcome === "superseded" ? 1 : 0) } : null);
     } catch {
       if (current()) setError("We could not confirm this grade was saved. Retry saving the same grade before continuing.");
     } finally {
@@ -76,8 +78,9 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
     try {
-      await retryTodayEpisode(scope);
-      if (current()) { setReceipt(false); setNotice("Previous episode grade confirmed."); setRevision(n => n + 1); }
+      const outcome = await retryTodayEpisode(scope);
+      if (current()) { setReceipt(false); setNotice(outcome === "saved" ? "Previous episode grade confirmed."
+        : "Episode schedule changed. Retry cleared without sending another grade."); setRevision(n => n + 1); }
     } catch {
       if (current()) setError("The previous episode grade could not be confirmed. Reconnect and retry.");
     } finally { inFlight.current = false; if (current()) setBusy(false); }

@@ -77,7 +77,7 @@ it("recovers an uncertain episode grade after reopening with the original action
   expect(pendingTodayEpisode(todayScope())).toBeNull();
   await expect(retryTodayEpisode(scope)).rejects.toThrow("account changed");
   mocks.api.token = "dev:a";
-  await retryTodayEpisode(scope);
+  await expect(retryTodayEpisode(scope)).resolves.toBe("saved");
   expect(mocks.watch.mock.calls[1]).toEqual(mocks.watch.mock.calls[3]);
   expect(pendingTodayEpisode(scope)).toBeNull();
 });
@@ -118,7 +118,7 @@ it("does not replay a lost episode grade after another path advances its schedul
   });
   await expect(saveTodayGrade(prepareTodayGrade(scope, episode, 3))).rejects.toThrow();
   mocks.watch.mockClear().mockResolvedValue({ items: [{ ...episodeItem, dueAtMs: 1000 }] });
-  await retryTodayEpisode(scope);
+  await expect(retryTodayEpisode(scope)).resolves.toBe("superseded");
   expect(mocks.watch).toHaveBeenCalledTimes(1);
   expect(mocks.watch).toHaveBeenCalledWith();
   expect(pendingTodayEpisode(scope)).toBeNull();
