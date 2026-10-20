@@ -77,3 +77,21 @@ version bump is deferred until a release is requested.
 - Vocabulary requests use the selected batch size rather than prefetching 100;
   the existing endpoint may generate missing glosses sequentially, so excess
   prefetching can hit its request deadline.
+
+## Local desktop delivery
+
+- Installed normal `/Applications/Savi.app`, version 0.81.1, feature source
+  `7cd2ab9440ee79358e103e327b3389c2f0fad858`. Running `/v2/info` confirmed
+  `7cd2ab9440ee`, built 2026-10-20T19:12:03Z.
+- The final bundle was locally ad-hoc signed and passed deep/strict signature
+  verification. Installed executable SHA-256:
+  `c4192f8784ce5fe4b3399acac8f68a47559a8ff6d819f3bc710c4e25603c42dd`.
+- Original app preserved under
+  `~/Library/Application Support/Savi App Backups/20261020-120500-before-today/`.
+  Application data, credentials, recordings, and review history were retained.
+- Native checks: all four review menu entries; successful mixed episode and
+  vocabulary batch; answer reveal; dictionary/kanji details; original audio
+  entering playback; skip advances with zero reviewed. No personal test grades
+  submitted. The final app was left on Today setup.
+- Capture was idle before each restart. One permanent checkout remains.
+  No PR opened, merge performed, or production deployment made.
