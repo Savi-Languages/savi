@@ -33,7 +33,7 @@ export interface TodayPool {
   library: LibraryEpisode[];
   loadingSources: string[];
 }
-export async function loadToday(scope: string, lang: string, direction: ReviewDirection, onProgress?: (pool: TodayPool) => void): Promise<TodayPool> {
+export async function loadToday(scope: string, lang: string, direction: ReviewDirection, onProgress?: (pool: TodayPool) => void, size = 20): Promise<TodayPool> {
   assertTodayScope(scope);
   let cards: ReviewCard[] = [], items: WatchReviewItem[] = [], library: LibraryEpisode[] = [];
   let pendingWords = new Set<string>();
@@ -47,7 +47,9 @@ export async function loadToday(scope: string, lang: string, direction: ReviewDi
   const vocabulary = (async () => {
     const pending = await queue.pendingReviews();
     assertTodayScope(scope);
-    const words = await api.getReviewSession(lang, 100, direction);
+    // Missing labels are generated sequentially by the existing endpoint.
+    // Prefetching 100 for a 20-card session can exceed its request deadline.
+    const words = await api.getReviewSession(lang, size, direction);
     cards = words.cards;
     pendingWords = new Set(pending.map(({ review: r }) => wordReviewKey(r.lang, r.lemma, r.direction, r.senseKey)));
     wordsReady = true;

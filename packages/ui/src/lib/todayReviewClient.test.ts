@@ -92,7 +92,7 @@ it("keeps a successful source usable and does not fetch Anki", async () => {
   mocks.watch.mockRejectedValueOnce(Error("offline"));
   const result = await loadToday(todayScope(), "ja", "comprehension");
   expect(result.warnings).toEqual(["Episode reviews could not load. Retry to include them."]);
-  expect(mocks.api.getReviewSession).toHaveBeenCalledWith("ja", 100, "comprehension");
+  expect(mocks.api.getReviewSession).toHaveBeenCalledWith("ja", 20, "comprehension");
 });
 it("rejects late session data after account switches", async () => {
   let finish!: (v: unknown) => void;

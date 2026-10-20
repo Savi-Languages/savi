@@ -74,3 +74,6 @@ version bump is deferred until a release is requested.
   publishes each available source immediately; recording metadata can finish
   in the background. Starting a session freezes its items while other sources
   continue loading.
+- Vocabulary requests use the selected batch size rather than prefetching 100;
+  the existing endpoint may generate missing glosses sequentially, so excess
+  prefetching can hit its request deadline.

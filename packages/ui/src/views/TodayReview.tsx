@@ -48,11 +48,11 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
         setEpisodeId(id => id ? episodeKey(id, result.library) : "");
       }
     };
-    void loadToday(scope, lang, direction, accept).then(accept)
+    void loadToday(scope, lang, direction, accept, limit).then(accept)
       .catch(e => { if (current) setError(e instanceof Error ? e.message : "Today could not load."); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [scope, lang, direction, revision]);
+  }, [scope, lang, direction, limit, revision]);
   const options = useMemo(() => pool ? todayEpisodes(pool.cards, pool.items, lang, pool.library) : [], [pool, lang]);
   const prompts = useMemo(() => pool ? composeToday(pool.cards, receiptError ? [] : pool.items, {
     lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, library: pool.library,
