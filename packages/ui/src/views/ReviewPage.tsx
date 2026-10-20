@@ -6,10 +6,12 @@ import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 import Icon, { type IconName } from "./Icon";
+import TodayReview from "./TodayReview";
 
-type ReviewOptionId = "watching" | "words" | "immersion";
+type ReviewOptionId = "today" | "watching" | "words" | "immersion";
 
 const OPTION_ICONS: Record<ReviewOptionId, IconName> = {
+  today: "cards",
   watching: "captions",
   words: "cards",
   immersion: "waveform",
@@ -55,6 +57,7 @@ export default function ReviewPage() {
   const lang = useAppLang();
   const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");
 
+  if (open === "today") return <TodayReview onBack={() => setOpen("menu")} />;
   if (open === "immersion")
     return <ImmersionStudio onBack={() => setOpen("menu")} />;
 
@@ -72,6 +75,12 @@ export default function ReviewPage() {
       <UrgencyCurve lang={lang} mode="comprehension" />
 
       <ul className="flex flex-col gap-3">
+        <ReviewOption
+          option="today"
+          title="Today · Preview"
+          description="Try shared cards and one queue for vocabulary and due episode items. Your review history is preserved."
+          onClick={() => setOpen("today")}
+        />
         <ReviewOption
           option="watching"
           title="Review by episode"

@@ -8,6 +8,7 @@ vi.mock("./UrgencyCurve", () => ({ default: () => null }));
 vi.mock("./ImmersionStudio", () => ({ default: () => null }));
 vi.mock("./WatchingReview", () => ({ default: () => null }));
 vi.mock("./ReviewView", () => ({ default: () => null }));
+vi.mock("./TodayReview", () => ({ default: () => null }));
 
 afterEach(cleanup);
 
@@ -17,6 +18,7 @@ it("renders every review option through one card style, with an SVG icon and no 
   render(<ReviewPage />);
   const options = screen.getAllByRole("button");
   expect(options.map((b) => b.textContent)).toEqual([
+    expect.stringContaining("Today · Preview"),
     expect.stringContaining("Review by episode"),
     expect.stringContaining("Flashcards"),
     expect.stringContaining("Keep the language close"),

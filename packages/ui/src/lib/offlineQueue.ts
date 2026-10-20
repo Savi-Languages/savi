@@ -316,6 +316,15 @@ export class OfflineQueue {
     return (await this.store.getAll()).filter(event => !eventOwner(event)).length;
   }
 
+  /** Read-only pending vocabulary grades, so Today does not re-offer a card
+   * while its existing outbox write is waiting for the cloud. */
+  async pendingReviews(): Promise<ReviewRatePayload[]> {
+    const owner = this.account?.();
+    if (!owner) return [];
+    return (await this.store.getAll()).flatMap(event =>
+      event.kind === "review" && eventOwner(event) === owner ? [event.payload] : []);
+  }
+
   /** User-confirmed ownership only. Preserve original IDs, ordering and payloads. */
   async recoverLegacy(expectedAccount: string): Promise<number> {
     if (!expectedAccount || this.account?.() !== expectedAccount)

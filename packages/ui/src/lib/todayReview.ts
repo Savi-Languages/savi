@@ -1,0 +1,122 @@
+import { captureIdOf, parseLineRef } from "./encounterLine";
+import { contextsOf, RELEARN_GAP } from "./reviewSession";
+import { isWatchReviewReady, type WatchReviewItem } from "./watchReview";
+import type { ReviewCard, ReviewCardContext, ReviewDirection, ReviewSense } from "./types";
+import type { LibraryEpisode } from "./driveLibrary";
+
+interface Prompt {
+  id: string;
+  lang: string;
+  target: string;
+  answer: string;
+}
+export type TodayPrompt =
+  | (Prompt & { owner: "word"; card: ReviewCard; sense: ReviewSense; context?: ReviewCardContext;
+      recallSenses?: ReviewSense[]; continueRevealed?: boolean })
+  | (Prompt & { owner: "episode"; item: WatchReviewItem });
+
+export function wordReviewKey(lang: string, lemma: string, direction: ReviewDirection, sense: string): string {
+  return JSON.stringify([lang, lemma, direction, sense]);
+}
+export function episodeKey(id: string, library: readonly LibraryEpisode[] = []): string {
+  return library.find(e => e.id === id || e.captureId === id || e.captureId === captureIdOf(id))?.id ?? id;
+}
+export function contextEpisode(context: ReviewCardContext, library: readonly LibraryEpisode[] = []): string | undefined {
+  const ref = parseLineRef(context.source);
+  const id = ref?.kind === "library" ? ref.episodeId : ref?.platformId;
+  return id ? episodeKey(id, library) : undefined;
+}
+export function todayEpisodes(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []) {
+  const episodes = new Map<string, string>();
+  for (const card of cards) for (const context of contextsOf(card)) {
+    const id = contextEpisode(context, library);
+    if (id) episodes.set(id, id);
+  }
+  for (const item of items) if (item.lang === lang) {
+    episodes.set(episodeKey(item.episodeId, library), [item.show, item.episodeTitle].filter(Boolean).join(" · ") || item.episodeId);
+  }
+  return [...episodes].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Presentation only. Never invent, merge, or modify a scheduling identity. */
+export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], options: {
+  lang: string; now: number; limit: number; episodeId?: string; pendingWords?: ReadonlySet<string>; library?: readonly LibraryEpisode[];
+}): TodayPrompt[] {
+  const { lang, now, episodeId, pendingWords } = options;
+  const seen = new Set<string>();
+  const library = options.library ?? [];
+  const words: TodayPrompt[][] = [];
+  for (const card of cards) {
+    // An episode-restricted sample is not the scheduler's unbiased sample.
+    if (episodeId && card.exploration) continue;
+    const context = contextsOf(card).find(c => !episodeId || contextEpisode(c, library) === episodeId);
+    if (episodeId && !context) continue;
+    const group: Extract<TodayPrompt, { owner: "word" }>[] = [];
+    for (const sense of card.senses) {
+      const key = wordReviewKey(lang, card.lemma, card.direction, sense.senseKey);
+      if (seen.has(key) || pendingWords?.has(key)) continue;
+      seen.add(key);
+      group.push({ owner: "word", id: `word:${key}`, lang, target: card.lemma, answer: sense.gloss, card, sense, context });
+    }
+    // One recall, then per-sense grades. Never re-hide a sibling answer that
+    // the learner has just seen or ask an ambiguous hidden-sense question.
+    if (card.direction === "comprehension") {
+      const recallSenses = group.map(p => p.sense);
+      group.forEach((p, index) => { p.recallSenses = recallSenses; p.continueRevealed = index > 0; });
+      if (group.length) words.push(group);
+    } else words.push(...group.map(p => [p]));
+  }
+  // Legacy known-focus behaviour is deliberately scoped, matching episode review.
+  const known = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known" && !i.learningPoint && i.learningKind !== "listening")
+    .map(i => i.focus.trim()).filter(Boolean));
+  const episodes: TodayPrompt[] = items
+    .filter(i => i.lang === lang && isWatchReviewReady(i, now) && (!episodeId || episodeKey(i.episodeId, library) === episodeId)
+      && (i.learningPoint || i.learningKind === "listening" || !known.has(i.focus.trim())))
+    .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs)
+    .flatMap(item => {
+      const id = `episode:${item.id}`;
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return [{ owner: "episode" as const, id, lang, target: item.focus, answer: item.meaning, item }];
+    });
+  const limit = Math.max(0, Math.min(100, Math.floor(options.limit)));
+  const wordQuota = Math.min(words.length, limit - Math.min(episodes.length, Math.ceil(limit / 2)));
+  const ranked = words.filter(g => g[0].owner === "word" && !g[0].card.exploration);
+  const exploration = words.filter(g => g[0].owner === "word" && g[0].card.exploration);
+  // The server puts exploration last. Reserve its share before truncation so
+  // a short Today session does not silently discard the calibration sample.
+  const exploreCount = Math.min(exploration.length, Math.round(wordQuota * .1));
+  const selectedWords = ranked.slice(0, wordQuota - exploreCount);
+  selectedWords.push(...exploration.slice(0, wordQuota - selectedWords.length));
+  selectedWords.push(...ranked.filter(g => !selectedWords.includes(g)).slice(0, wordQuota - selectedWords.length));
+  const selectedEpisodes = episodes.slice(0, limit - selectedWords.length);
+  const mixed: TodayPrompt[][] = [];
+  for (let i = 0; i < Math.max(selectedWords.length, selectedEpisodes.length); i++) {
+    if (selectedEpisodes[i]) mixed.push([selectedEpisodes[i]]);
+    if (selectedWords[i]) mixed.push(selectedWords[i]);
+  }
+  // A revealed answer must not prime another owner's grade in this batch.
+  // Defer matching targets, without merging or grading their histories.
+  const targets = new Set<string>();
+  return mixed.filter(group => {
+    const prompt = group[0];
+    const keys = [prompt.target, ...(prompt.owner === "episode" && prompt.item.learningPoint
+      ? [prompt.item.learningPoint.term, ...prompt.item.learningPoint.forms] : [])]
+      .map(s => s.normalize("NFKC").trim()).filter(Boolean);
+    if (keys.some(key => targets.has(key))) return false;
+    keys.forEach(key => targets.add(key));
+    return true;
+  }).flat();
+}
+
+/** Preserve the vocabulary reviewer's Again loop, with a fresh graded attempt. */
+export function repeatTodayWord(prompts: TodayPrompt[], pos: number, rating: number): TodayPrompt[] {
+  const prompt = prompts[pos];
+  if (rating !== 1 || prompt?.owner !== "word" || prompts.slice(pos + 1).some(p => p.id === prompt.id)) return prompts;
+  const next = [...prompts];
+  let target = Math.min(pos + 1 + RELEARN_GAP, next.length);
+  // Do not insert a repeat inside another word's revealed sibling grades.
+  while (target < next.length && next[target].owner === "word" && (next[target] as Extract<TodayPrompt, { owner: "word" }>).continueRevealed) target++;
+  next.splice(target, 0, { ...prompt, continueRevealed: false });
+  return next;
+}

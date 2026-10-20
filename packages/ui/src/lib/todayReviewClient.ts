@@ -1,0 +1,157 @@
+import { accountSubject } from "./accountSubject";
+import { api, drainSoon, queue } from "./instances";
+import { buildRatePayload } from "./reviewSession";
+import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
+import { wordReviewKey, type TodayPrompt } from "./todayReview";
+import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "./types";
+import type { RichReviewCard } from "./reviewCard";
+import { immersionLibrary } from "./immersion";
+import type { LibraryEpisode } from "./driveLibrary";
+
+function actionId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // LAN HTTP still has getRandomValues. The server requires an actual UUID.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const h = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export function todayScope(): string {
+  try { return JSON.stringify([api.baseUrl, accountSubject(api.token)]); }
+  catch { return ""; }
+}
+export function assertTodayScope(scope: string): void {
+  if (!scope || todayScope() !== scope) throw Error("Your account changed. Reopen Today to continue.");
+}
+export interface TodayPool {
+  cards: ReviewCard[];
+  items: WatchReviewItem[];
+  pendingWords: Set<string>;
+  warnings: string[];
+  library: LibraryEpisode[];
+}
+export async function loadToday(scope: string, lang: string, direction: ReviewDirection): Promise<TodayPool> {
+  assertTodayScope(scope);
+  // Capture pending writes before asking the server. Anything already removed
+  // from the outbox was acknowledged before this subsequent session request.
+  const wordsAndPending = (async () => {
+    const pending = await queue.pendingReviews();
+    assertTodayScope(scope);
+    const words = await api.getReviewSession(lang, 100, direction);
+    return { words, pending };
+  })();
+  const [vocabulary, episodes, library] = await Promise.allSettled([
+    wordsAndPending,
+    direction === "production" ? Promise.resolve({ items: [] as WatchReviewItem[] }) : watchReviewRequest<{ items: WatchReviewItem[] }>(),
+    immersionLibrary({ prepareReview: false }),
+  ]);
+  assertTodayScope(scope);
+  // Without the outbox snapshot, already-saved offline grades could be offered
+  // again. Fail closed for vocabulary, while episode review remains usable.
+  const wordReady = vocabulary.status === "fulfilled";
+  if (!wordReady && episodes.status === "rejected") throw Error("Today could not load. Check your connection and retry.");
+  return {
+    cards: wordReady ? vocabulary.value.words.cards : [],
+    library: library.status === "fulfilled" ? library.value.episodes : [],
+    items: episodes.status === "fulfilled" ? episodes.value.items : [],
+    pendingWords: new Set(wordReady ? vocabulary.value.pending.map(({ review: r }) =>
+      wordReviewKey(r.lang, r.lemma, r.direction, r.senseKey)) : []),
+    warnings: [
+      ...(!wordReady ? ["Vocabulary reviews could not load. Retry to include them."] : []),
+      ...(episodes.status === "rejected" ? ["Episode reviews could not load. Retry to include them."] : []),
+    ],
+  };
+}
+
+export interface TodayGrade {
+  scope: string;
+  prompt: TodayPrompt;
+  rating: number;
+  actionId: string;
+  payload?: ReviewRatePayload;
+}
+/** Create exactly once per attempt; retries reuse both IDs and the original grade. */
+export function prepareTodayGrade(scope: string, prompt: TodayPrompt, rating: number): TodayGrade {
+  assertTodayScope(scope);
+  if (![1, 2, 3, 4].includes(rating)) throw Error("Choose a valid grade.");
+  const id = actionId();
+  return {
+    scope, prompt, rating, actionId: id,
+    ...(prompt.owner === "word" ? { payload: buildRatePayload({
+      lemma: prompt.card.lemma, direction: prompt.card.direction,
+      senseKey: prompt.sense.senseKey, gloss: prompt.sense.gloss, rating,
+      selection: prompt.card.exploration ? "exploration" : "urgency",
+    }, prompt.lang, Date.now(), id, actionId()) } : {}),
+  };
+}
+export async function saveTodayGrade(grade: TodayGrade): Promise<"queued" | "saved"> {
+  assertTodayScope(grade.scope);
+  if (grade.prompt.owner === "word") {
+    if (!grade.payload) throw Error("Missing vocabulary grade.");
+    await queue.enqueue("review", grade.payload, { id: grade.actionId, ts: grade.payload.review.occurredAtMs });
+    drainSoon();
+    return "queued";
+  }
+  const pending = { itemId: grade.prompt.item.id, rating: grade.rating, actionId: grade.actionId,
+    dueAtMs: grade.prompt.item.dueAtMs, reviews: grade.prompt.item.schedule?.reviews ?? 0 };
+  const existing = pendingTodayEpisode(grade.scope);
+  if (existing && JSON.stringify(existing) !== JSON.stringify(pending))
+    throw Error("Resolve the previous episode grade before grading another item.");
+  // Persist the tiny receipt intent before sending. No transcript or credential
+  // is stored. A lost reply/reload must not turn one attempt into two grades.
+  localStorage.setItem(pendingKey(grade.scope), JSON.stringify(pending));
+  await retryTodayEpisode(grade.scope);
+  return "saved";
+}
+
+interface PendingEpisodeGrade { itemId: string; rating: number; actionId: string; dueAtMs: number; reviews: number }
+function pendingKey(scope: string) { return `savi.today.pending:${scope}`; }
+export function pendingTodayEpisode(scope: string): PendingEpisodeGrade | null {
+  const raw = localStorage.getItem(pendingKey(scope));
+  if (!raw) return null;
+  const value = JSON.parse(raw);
+  if (typeof value?.itemId !== "string" || typeof value?.actionId !== "string" || ![1, 2, 3, 4].includes(value.rating)
+    || !Number.isFinite(value.dueAtMs) || !Number.isFinite(value.reviews))
+    throw Error("The pending grade could not be read. Your review history is unchanged.");
+  return value;
+}
+export async function retryTodayEpisode(scope: string): Promise<void> {
+  assertTodayScope(scope);
+  const pending = pendingTodayEpisode(scope);
+  if (!pending) return;
+  const { items } = await watchReviewRequest<{ items: WatchReviewItem[] }>();
+  assertTodayScope(scope);
+  const item = items.find(i => i.id === pending.itemId);
+  // A confirmed receipt or a newer grade in another review path supersedes
+  // this attempt. Never replay it on top of a changed schedule.
+  if (!item || item.dismissed || item.feedback === "already_known" || (item.state ?? "scheduled") !== "scheduled"
+    || item.dueAtMs !== pending.dueAtMs || (item.schedule?.reviews ?? 0) !== pending.reviews) {
+    discardTodayEpisode(scope);
+    return;
+  }
+  await watchReviewRequest(`/${encodeURIComponent(pending.itemId)}`, "PUT", {
+    rating: ["", "again", "hard", "good", "easy"][pending.rating], actionId: pending.actionId,
+  });
+  // The old account owns this receipt even if sign-out happened in flight.
+  const saved = localStorage.getItem(pendingKey(scope));
+  if (saved === JSON.stringify(pending)) localStorage.removeItem(pendingKey(scope));
+}
+export function discardTodayEpisode(scope: string): void {
+  assertTodayScope(scope);
+  localStorage.removeItem(pendingKey(scope));
+}
+
+/** Cloud Savi content only: never the desktop endpoint that searches Anki. */
+export async function loadTodayDetails(scope: string, prompt: TodayPrompt, line: string): Promise<RichReviewCard> {
+  assertTodayScope(scope);
+  const result = await api.postJson<RichReviewCard>("/v2/review/card", {
+    lang: prompt.lang, term: prompt.target, lineText: line, enrich: false,
+    episodeId: prompt.owner === "episode" ? prompt.item.episodeId : prompt.context?.source ?? "review:word",
+    context: prompt.owner === "episode" ? prompt.item.context ?? [] : [],
+  });
+  assertTodayScope(scope);
+  if (result.source !== "savi") throw Error("Savi details are unavailable.");
+  return result;
+}

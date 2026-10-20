@@ -1,0 +1,51 @@
+// Development-only synthetic account. All API traffic is answered in memory.
+import { createRoot } from "react-dom/client";
+import "../src/index.css";
+import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
+import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import { setAppLang } from "../../../packages/ui/src/lib/appLang";
+import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
+
+const params = new URLSearchParams(location.search);
+const calls: { path: string; method: string; body: unknown }[] = [];
+Object.assign(window, { todayQaCalls: calls });
+const base: WatchReviewItem = {
+  id: "qa-moment", lang: "ja", episodeId: "qa-episode", show: "Synthetic show",
+  episodeTitle: "Episode with a long title to check narrow screens",
+  lineStartMs: 1000, lineEndMs: 2000, lineText: "もう帰らなきゃ。", focus: "帰る",
+  meaning: "to go home; to return", reason: "Saved dialogue", kind: "learn",
+  state: "scheduled", dueAtMs: 1, createdAtMs: 1, dismissed: false,
+  ...(params.has("listening") ? { learningKind: "listening" as const } : {}),
+};
+const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+let lostReply = params.has("lostReply");
+const sampleFetch: typeof fetch = async (input, init) => {
+  const url = new URL(String(input), location.origin), path = url.pathname;
+  const method = init?.method ?? "GET";
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+  calls.push({ path, method, body });
+  if (path === "/v2/review/ja/session") return respond({ cards: [{
+    lemma: "秩序", direction: url.searchParams.get("mode"), exploration: true, urgency: 1,
+    senses: [{ senseKey: "order", gloss: "order; regularity", generated: false, urgency: 1, retrievability: .4 }],
+  }] });
+  if (path === "/v2/watch-review") return respond({ items: [base, { ...base, id: "bookmark", state: "bookmark" }] });
+  if (path === "/v2/watch-review/qa-moment" && method === "PUT") {
+    if (lostReply) { lostReply = false; throw Error("Synthetic lost reply"); }
+    return respond({ ...base, dueAtMs: Date.now() + 86400000 });
+  }
+  if (path === "/v2/review/card") return respond({ source: "savi", enriched: false, media: {},
+    html: '<div class="reading">かえる</div><div class="section"><div class="section-title">Meaning</div><p>Dictionary definition of returning home, with additional context to exercise wrapping on narrow screens.</p></div>',
+  });
+  if (path === "/v2/episodes") return respond({ episodes: [] });
+  if (path === "/v2/settings") return respond({ settings: {} });
+  if (path === "/v2/events" || path === "/v2/review/rate") return respond({ accepted: 1 });
+  if (path === "/v2/review/ja/overview") return respond({ total: 0, due: 0, histogram: [] });
+  return respond({ error: `Unexpected synthetic API call: ${method} ${path}` }, 404);
+};
+api.setBaseUrl(location.origin);
+api.setToken("dev:today-qa");
+api.setFetchFn(sampleFetch);
+daemonApi.setBaseUrl(location.origin);
+daemonApi.setFetchFn(sampleFetch);
+setAppLang("ja");
+createRoot(document.getElementById("root")!).render(<ReviewPage />);

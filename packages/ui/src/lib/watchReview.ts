@@ -67,7 +67,7 @@ export function locateReviewAudio(
   const line = sidecar.lines.find((l) => l.sourceStartMs === sourceStartMs);
   return line ? { startMs: line.startMs, endMs: line.endMs } : null;
 }
-export async function reviewAudio(item: WatchReviewItem): Promise<{
+export async function reviewAudio(item: WatchReviewItem, options: { prepareReview?: boolean } = {}): Promise<{
   url: string;
   startMs: number;
   endMs: number;
@@ -88,7 +88,7 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
     e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   // A local clip must not wait on an unavailable Drive account.
   const local = !daemonApi.hasBaseUrl ? undefined : await daemonApi.getEpisodes().then(r => r.episodes.find(matches)).catch(() => undefined);
-  const episode = local ? { ...local, source: "daemon" as const } : (await immersionLibrary()).episodes.find(matches);
+  const episode = local ? { ...local, source: "daemon" as const } : (await immersionLibrary(options)).episodes.find(matches);
   if (!episode) return null;
   const span = locateReviewAudio(
     await resolveSidecar(episode),

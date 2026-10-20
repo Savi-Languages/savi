@@ -8,7 +8,7 @@ import {
 import { compareEpisodesLatestFirst } from "./episodeDisplay";
 import type { SidecarLine } from "./types";
 export type ImmersionMode = "watch" | "explore" | "listen";
-export async function immersionLibrary(): Promise<{
+export async function immersionLibrary(options: { prepareReview?: boolean } = {}): Promise<{
   episodes: LibraryEpisode[];
   warnings: string[];
 }> {
@@ -28,7 +28,8 @@ export async function immersionLibrary(): Promise<{
     : [];
   const episodes=mergeLibrary(local,remote).sort((a,b)=>compareEpisodesLatestFirst(b,a));
   // Reuse this metadata arrival; preparation does not hold up the library.
-  void import('./reviewPreparation').then(m=>m.prepareLibraryVocabulary(episodes)).catch(()=>{});
+  if (options.prepareReview !== false)
+    void import('./reviewPreparation').then(m=>m.prepareLibraryVocabulary(episodes)).catch(()=>{});
   return {episodes,warnings};
 }
 /** Keep actual dialogue on either side, never cross a large source-time gap. */

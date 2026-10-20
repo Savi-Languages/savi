@@ -1,0 +1,132 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import type { TodayPrompt } from "./todayReview";
+const mocks = vi.hoisted(() => ({
+  api: { baseUrl: "https://cloud", token: "dev:a", getReviewSession: vi.fn(), postJson: vi.fn() },
+  queue: { enqueue: vi.fn(), pendingReviews: vi.fn() },
+  drainSoon: vi.fn(), watch: vi.fn(),
+}));
+vi.mock("./instances", () => mocks);
+vi.mock("./watchReview", () => ({ watchReviewRequest: mocks.watch }));
+vi.mock("./immersion", () => ({ immersionLibrary: vi.fn().mockResolvedValue({ episodes: [], warnings: [] }) }));
+import { loadToday, loadTodayDetails, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade, todayScope } from "./todayReviewClient";
+const word: TodayPrompt = {
+  owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
+  card: { lemma: "帰る", direction: "production", urgency: 1, exploration: true, senses: [] },
+  sense: { senseKey: "home", gloss: "go home", generated: false, urgency: 1, retrievability: .5 },
+};
+const episodeItem = { id: "episode/1", dueAtMs: 10, state: "scheduled", dismissed: false };
+const episode = { ...word, owner: "episode", item: episodeItem } as unknown as TodayPrompt;
+beforeEach(() => {
+  vi.clearAllMocks();
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: vi.fn((key: string) => storage.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => storage.set(key, value)),
+    removeItem: vi.fn((key: string) => storage.delete(key)),
+  });
+  mocks.api.token = "dev:a";
+  mocks.api.baseUrl = "https://cloud";
+  mocks.queue.enqueue.mockResolvedValue({});
+  mocks.queue.pendingReviews.mockResolvedValue([]);
+  mocks.api.getReviewSession.mockResolvedValue({ cards: [] });
+  mocks.watch.mockImplementation(async () => ({ items: [episodeItem] }));
+});
+it("writes word grades through the original outbox with exact identity and stable retry IDs", async () => {
+  const grade = prepareTodayGrade(todayScope(), word, 3);
+  await saveTodayGrade(grade);
+  await saveTodayGrade(grade);
+  expect(mocks.queue.enqueue.mock.calls[0]).toEqual(mocks.queue.enqueue.mock.calls[1]);
+  expect(mocks.queue.enqueue.mock.calls[0][1].review).toMatchObject({
+    lemma: "帰る", senseKey: "home", gloss: "go home", direction: "production", rating: 3, selection: "exploration",
+  });
+  expect(mocks.watch).not.toHaveBeenCalled();
+});
+it("retries the same episode action without admitting it or emitting a word grade", async () => {
+  const grade = prepareTodayGrade(todayScope(), episode, 1);
+  let first = true;
+  mocks.watch.mockImplementation(async (path?: string) => {
+    if (path && first) { first = false; throw Error("lost reply"); }
+    return { items: [episodeItem] };
+  });
+  await expect(saveTodayGrade(grade)).rejects.toThrow("lost reply");
+  await saveTodayGrade(grade);
+  expect(mocks.watch.mock.calls[1]).toEqual(mocks.watch.mock.calls[3]);
+  expect(mocks.watch).toHaveBeenLastCalledWith("/episode%2F1", "PUT", { rating: "again", actionId: grade.actionId });
+  expect(mocks.queue.enqueue).not.toHaveBeenCalled();
+});
+it("rejects a prepared grade after account or backend changes", async () => {
+  const grade = prepareTodayGrade(todayScope(), word, 3);
+  mocks.api.token = "dev:b";
+  await expect(saveTodayGrade(grade)).rejects.toThrow("account changed");
+  mocks.api.token = "dev:a";
+  mocks.api.baseUrl = "https://other";
+  await expect(saveTodayGrade(grade)).rejects.toThrow("account changed");
+  expect(mocks.queue.enqueue).not.toHaveBeenCalled();
+});
+it("recovers an uncertain episode grade after reopening with the original action ID", async () => {
+  const scope = todayScope();
+  const grade = prepareTodayGrade(scope, episode, 3);
+  let first = true;
+  mocks.watch.mockImplementation(async (path?: string) => {
+    if (path && first) { first = false; throw Error("lost reply"); }
+    return { items: [episodeItem] };
+  });
+  await expect(saveTodayGrade(grade)).rejects.toThrow();
+  expect(pendingTodayEpisode(scope)).toEqual({ itemId: "episode/1", rating: 3, actionId: grade.actionId, dueAtMs: 10, reviews: 0 });
+  mocks.api.token = "dev:b";
+  expect(pendingTodayEpisode(todayScope())).toBeNull();
+  await expect(retryTodayEpisode(scope)).rejects.toThrow("account changed");
+  mocks.api.token = "dev:a";
+  await retryTodayEpisode(scope);
+  expect(mocks.watch.mock.calls[1]).toEqual(mocks.watch.mock.calls[3]);
+  expect(pendingTodayEpisode(scope)).toBeNull();
+});
+it("does not send an episode grade when its recovery receipt cannot be stored", async () => {
+  vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw Error("storage full"); });
+  await expect(saveTodayGrade(prepareTodayGrade(todayScope(), episode, 3))).rejects.toThrow("storage full");
+  expect(mocks.watch).not.toHaveBeenCalled();
+});
+it("keeps a successful source usable and does not fetch Anki", async () => {
+  mocks.watch.mockRejectedValueOnce(Error("offline"));
+  const result = await loadToday(todayScope(), "ja", "comprehension");
+  expect(result.warnings).toEqual(["Episode reviews could not load. Retry to include them."]);
+  expect(mocks.api.getReviewSession).toHaveBeenCalledWith("ja", 100, "comprehension");
+});
+it("rejects late session data after account switches", async () => {
+  let finish!: (v: unknown) => void;
+  mocks.api.getReviewSession.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const loading = loadToday(todayScope(), "ja", "comprehension");
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  mocks.api.token = "dev:b";
+  finish({ cards: [] });
+  await expect(loading).rejects.toThrow("account changed");
+});
+it("reads the outbox before starting the server session request", async () => {
+  let resolve!: (v: unknown[]) => void;
+  mocks.queue.pendingReviews.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+  const loading = loadToday(todayScope(), "ja", "comprehension");
+  expect(mocks.api.getReviewSession).not.toHaveBeenCalled();
+  resolve([]);
+  await loading;
+  expect(mocks.api.getReviewSession).toHaveBeenCalledTimes(1);
+});
+it("does not replay a lost episode grade after another path advances its schedule", async () => {
+  const scope = todayScope();
+  mocks.watch.mockImplementation(async (path?: string) => {
+    if (path) throw Error("lost reply");
+    return { items: [episodeItem] };
+  });
+  await expect(saveTodayGrade(prepareTodayGrade(scope, episode, 3))).rejects.toThrow();
+  mocks.watch.mockClear().mockResolvedValue({ items: [{ ...episodeItem, dueAtMs: 1000 }] });
+  await retryTodayEpisode(scope);
+  expect(mocks.watch).toHaveBeenCalledTimes(1);
+  expect(mocks.watch).toHaveBeenCalledWith();
+  expect(pendingTodayEpisode(scope)).toBeNull();
+});
+it("loads optional Savi details without generating AI or consulting the daemon", async () => {
+  mocks.api.postJson.mockResolvedValueOnce({ html: "", source: "savi", enriched: false, media: {} });
+  await loadTodayDetails(todayScope(), word, "");
+  expect(mocks.api.postJson).toHaveBeenCalledWith("/v2/review/card", expect.objectContaining({
+    enrich: false, term: "帰る", lang: "ja",
+  }));
+});

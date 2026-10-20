@@ -63,6 +63,22 @@ const heard = (lineId: number): HeardPayload => ({
   mediaTimeMs: lineId * 1000,
 });
 
+it("reads only the current account's pending review payloads without changing the outbox", async () => {
+  const store = new MemoryQueueStore();
+  let account = "a";
+  const queue = new OfflineQueue(store, () => account);
+  const payload = { review: { id: "review-a" }, encounter: { id: "encounter-a" } } as ReviewRatePayload;
+  await queue.enqueue("review", payload);
+  account = "b";
+  await queue.enqueue("review", { ...payload, review: { ...payload.review, id: "review-b" } });
+  await queue.enqueue("markKnown", { lang: "ja", lemma: "別" });
+  const before = await store.getAll();
+  expect((await queue.pendingReviews()).map(p => p.review.id)).toEqual(["review-b"]);
+  account = "a";
+  expect(await queue.pendingReviews()).toEqual([payload]);
+  expect(await store.getAll()).toEqual(before);
+});
+
 it("drops expired listening retries without re-keying or blocking new activity", async () => {
   const queue = new OfflineQueue(new MemoryQueueStore());
   await queue.enqueue("heardText", {eventId:"old-listen",lang:"es",text:"gato",occurredAtMs:Date.now()-31*86_400_000});
