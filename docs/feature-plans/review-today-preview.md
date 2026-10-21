@@ -474,3 +474,21 @@ version bump is deferred until a release is requested.
   cancellation issues; both were reproduced and fixed, then independently
   verified with 22 focused tests. No additional finding. Physical phone testing
   remains deferred. Desktop delivery evidence follows after installation.
+- Installed source `3836b9857e10` at `/Applications/Savi.app`. The live daemon
+  build identity, process path, executable hash, and strict code signature agree.
+  Build completed successfully under CPU contention; no other apps were paused.
+- Native QA used the available 検出 vocabulary card from the same 99.9 Criminal
+  Lawyer S01E08 recording; 情報 was not in the current filtered batch. Before
+  replacement it still showed Loading at the 7.1-second observation. With the
+  update, first playback was visible at 4.5 seconds; cached replay was already
+  playing at the 0.64-second observation. These are UI observation bounds,
+  not instrumented network timing or an exact benchmark of the reported card.
+  Playback stopped at the sentence boundary, and Finish returned to setup.
+- No grades, removals, or AI generation were submitted. Review still shows
+  zero words reviewed today. Returned to the Review menu, with Card display
+  collapsed and both original modes present. No active capture was interrupted.
+- Executable SHA-256: `b78ebe190c08a75b93d260355607a5c9456275d289c863c9d2354537dd67a432`.
+  Previous and ready bundles, build metadata, and restore instructions are at
+  `~/Library/Application Support/Savi App Backups/20261021-110320-today-audio/`.
+  Persistent app data is unchanged. Code pushed; no PR, merge, or production
+  deployment. Physical phone QA remains deferred. One permanent checkout remains.
