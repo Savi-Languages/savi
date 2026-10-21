@@ -72,7 +72,7 @@ export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: 
     const numbered = new Map<string, TodayShow["episodes"][number]>();
     show.episodes = show.episodes.filter(ep => {
       const marker = ep.label.match(/^S(\d+)E(\d+)$/i);
-      if (!marker) return true;
+      if (!marker || show.id === "other-sources") return true;
       const key = JSON.stringify([show.id, Number(marker[1]), Number(marker[2])]);
       const previous = numbered.get(key);
       if (previous) { previous.sourceIds!.push(ep.id); return false; }

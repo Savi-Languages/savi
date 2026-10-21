@@ -38,6 +38,11 @@ describe("Today composition", () => {
     const groups = todayShows([word], [{ ...moment, episodeId: "saved-only" }], "ja");
     expect(groups).toContainEqual({ id: "other-sources", label: "Other sources", episodes: [{ id: "netflix:1", label: "Netflix recording 1" }] });
     expect(groups.find(g => g.label === "Example")?.episodes).toEqual([{ id: "saved-only", label: "Episode 1" }]);
+    const unrelated = todayShows([], [
+      { ...moment, episodeId: "unknown-a", show: "", episodeTitle: "S01E01" },
+      { ...moment, episodeId: "unknown-b", show: "", episodeTitle: "S01E01" },
+    ], "ja");
+    expect(unrelated[0].episodes.map(ep => ep.id)).toEqual(["unknown-a", "unknown-b"]);
   });
   it("offers one numbered episode across multiple recordings without merging their histories", () => {
     const library = ["netflix_1", "netflix_2"].map((captureId, index) => ({ id: "Show/S01E01", title: "S01E01", captureId, lang: "ja", source: index === 0 ? "drive" : "daemon" })) as LibraryEpisode[];
