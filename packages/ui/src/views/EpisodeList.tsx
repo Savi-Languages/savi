@@ -24,6 +24,7 @@ import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
 import { accountSubject } from "../lib/accountSubject";
 import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
 import { nativeEpisodeDownloads, withSavedEpisodes } from "../lib/episodeDownloads";
+import { navigate } from "../lib/navigation";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
@@ -393,6 +394,10 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                     </span>
                   )}
                 </span>
+              </button>
+              <button className="takes-btn" aria-label={`Read English transcript: ${episodeLabel(ep)}`} title="English transcript"
+                onClick={() => navigate({page:"relisten",episode:ep,view:"english",showKey})}>
+                <Icon name="book" size={17} /><span>English</span>
               </button>
               {/* Takes + offline download are daemon-only (a Drive episode has
                   no local take store and streams from Drive). */}

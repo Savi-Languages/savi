@@ -400,9 +400,34 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       // watching half an episode per day converges on the whole thing. On any
       // merge failure, never upload past it: that would clobber cloud audio
       // this device doesn't have.
-      const localAudio = manifest.files.find((f) => f.kind === "audio");
+      let localAudio = manifest.files.find((f) => f.kind === "audio");
       const cloudAudio = index.get(indexKey(captureKey, "audio"));
       const cloudSidecar = index.get(indexKey(captureKey, "sidecar"));
+      // English is independent of audio coverage. Preserve a cloud companion even
+      // when audio is identical or a local take already covers every cloud span.
+      let cloudSidecarJson: string | undefined;
+      const localSidecarFile = manifest.files.find(f => f.kind === "sidecar");
+      if (manifest.captureId && cloudSidecar && cloudSidecar.md5Checksum !== localSidecarFile?.md5) {
+        const remote = await deps.drive.getMedia(cloudSidecar.id);
+        if (!remote.ok) throw new Error(`cloud sidecar download failed (Drive ${remote.status})`);
+        cloudSidecarJson = await remote.text();
+        const companion = JSON.parse(cloudSidecarJson).englishSubtitles;
+        if (companion) {
+          const adopted = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/english-subtitles`, {
+            method: "POST", headers: { ...daemonAuth, "content-type": "application/json" }, body: JSON.stringify(companion),
+          });
+          if (!adopted.ok || (await adopted.json()).englishAccepted !== true)
+            throw new Error("Saved English subtitles could not be retained; keeping the cloud copy.");
+          const fresh = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`, { headers: daemonAuth });
+          if (!fresh.ok) throw new Error("Could not refresh subtitle metadata after retention");
+          const retainedManifest = await fresh.json() as SyncManifest;
+          if (retainedManifest.captureId !== manifest.captureId || retainedManifest.episodeId !== manifest.episodeId)
+            throw new Error("Episode identity changed while retaining English subtitles");
+          manifest = retainedManifest;
+          localAudio = manifest.files.find(f => f.kind === "audio");
+          if (manifest.capturing) { result.waiting += 1; continue; }
+        }
+      }
       const checksumsDiffer =
         manifest.captureId !== undefined &&
         localAudio !== undefined &&
@@ -415,9 +440,12 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         // captured another take. The sidecar says what the cloud copy actually
         // COVERS — the question the merge-back is really asking — and reading
         // it costs kilobytes instead of downloading the whole episode.
-        const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
-        if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
-        const sidecarJson = await sidecarRes.text();
+        if (cloudSidecarJson === undefined) {
+          const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
+          if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
+          cloudSidecarJson = await sidecarRes.text();
+        }
+        const sidecarJson = cloudSidecarJson;
 
         const cloudSpans = sidecarSpans(sidecarJson);
         let addedMs = Number.POSITIVE_INFINITY; // unreadable → import; never lose coverage

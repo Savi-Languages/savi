@@ -33,6 +33,7 @@ import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
+import EpisodeEnglishView from "./views/EpisodeEnglishView";
 import ReadingShowsPage from "./views/ReadingShowsPage";
 import ReadingPage from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
@@ -319,6 +320,7 @@ function AppContent({
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
+      {routeEpisode?.view === "english" && <EpisodeEnglishView key={`${routeEpisode.episode.source}:${routeEpisode.episode.id}`} episode={routeEpisode.episode} onBack={goBack} />}
       {routeEpisode?.view === "takes" && (
         <TakesView episode={routeEpisode.episode} onBack={goBack} />
       )}

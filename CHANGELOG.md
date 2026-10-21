@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.82.0 — English reading companions
+
+- Retain authored platform English alongside future Japanese captures and prefer aligned English for Today sentence meanings. Contextual machine translation remains a labeled, cached fallback.
+- Add an English transcript reader to every episode, with bounded page-by-page translation for older recordings. Preserve English across recapture, rebuild, and Drive merge-back without changing review history.
+
 ## 0.81.0
 
 - Prepare Japanese reviews in the background, using a one-time Savi vocabulary baseline and synchronized Known/Learn/Undo decisions. Preserve bounded database reads and playback caching.

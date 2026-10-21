@@ -1,3 +1,4 @@
+import { navigate } from "../lib/navigation";
 import {
   playbackResumeCheckpoint,
   setNextPlayback,
@@ -1446,6 +1447,9 @@ export default function PlayerView({
               <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
 
               <section className="player-settings-section player-settings-actions" aria-label="Episode actions">
+                <button type="button" onClick={() => { setPlayerSettingsOpen(false); navigate({page:"relisten",episode,view:"english"}); }}>
+                  <Icon name="book" size={18} /> English transcript
+                </button>
                 <button type="button" onClick={() => { setPlayerSettingsOpen(false); onSynthesis(); }}>
                   <Icon name="book" size={18} /> Study report
                 </button>

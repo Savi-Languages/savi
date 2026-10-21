@@ -23,7 +23,7 @@ export class ReadingStudyCache {
     this.checkAccount();
     return rows.find((row) => row.key === JSON.stringify(parts))?.value as T | undefined;
   }
-  private async save(kind: string, parts: string[], value: Row["value"], limit: number): Promise<boolean> {
+  private async save(kind: string, parts: string[], value: Row["value"], limit: number, maxBytes = 1_000_000): Promise<boolean> {
     this.checkAccount();
     const key = this.key(kind);
     return withReadingLock(key, async () => {
@@ -35,7 +35,7 @@ export class ReadingStudyCache {
         const rows = [...old.filter((row) => row.key !== id), { key: id, value }].slice(-limit);
         // Bound bytes as well as entry count; unusually long entries remain online-only.
         if (JSON.stringify(rows[rows.length - 1]).length > 100_000) return false;
-        while (JSON.stringify(rows).length > 1_000_000) rows.shift();
+        while (JSON.stringify(rows).length > maxBytes) rows.shift();
         await this.repository.cache.put(key, rows);
         this.snapshots.set(key, Promise.resolve(rows));
         this.checkAccount();
@@ -45,6 +45,10 @@ export class ReadingStudyCache {
         return false;
       }
     });
+  }
+  sentenceMeaning(key: string) { return this.read<string>("sentence-meanings-v2", [key]); }
+  saveSentenceMeaning(key: string, value: string) {
+    return value.trim() ? this.save("sentence-meanings-v2", [key], value, 10000, 8_000_000) : Promise.resolve(false);
   }
   dictionary(lang: string, word: string) { return this.read<DictResponse>("dictionary", [lang, word]); }
   saveDictionary(lang: string, word: string, value: DictResponse) {

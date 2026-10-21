@@ -3,7 +3,9 @@ import { contextsOf } from "./reviewSession";
 import type { TodayPrompt } from "./todayReview";
 import { hasReviewTiming } from "./spotifySource";
 
-export interface TodayOrigin { label: string; line: ResolvedLine | null; source?: string }
+import type { LibraryEpisode } from "./driveLibrary";
+
+export interface TodayOrigin { episode?: LibraryEpisode; sourceStartMs?: number; label: string; line: ResolvedLine | null; source?: string }
 
 /** Keep provenance, transcript and clip tied to one actual encounter. */
 export async function resolveTodayOrigin(prompt: TodayPrompt, cache: SidecarCache): Promise<TodayOrigin> {
@@ -17,7 +19,7 @@ export async function resolveTodayOrigin(prompt: TodayPrompt, cache: SidecarCach
     const episode = cache.episodeFor(ref);
     const sidecar = episode ? await cache.get(ref) : null;
     const line = sidecar?.lines?.find(l => l.sourceStartMs === item.lineStartMs);
-    return { label, line: episode && line ? { episode, text: line.text, startMs: line.startMs, endMs: line.endMs } : null };
+    return { label, episode, sourceStartMs:item.lineStartMs, line: episode && line ? { episode, text: line.text, startMs: line.startMs, endMs: line.endMs, sourceStartMs:line.sourceStartMs } : null };
   }
   const contexts = prompt.originContexts ?? contextsOf(prompt.card);
   let fallback = "Origin not recorded";

@@ -29,7 +29,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
   calls.push({ path, method, body });
-  if (path === "/v2/ai/translate") {
+  if (path === "/v2/ai/chat") {
     if (failMeaning) { failMeaning = false; return respond({ error: "Synthetic translation failure" }, 503); }
     return respond({ text: "I have to go home now." });
   }

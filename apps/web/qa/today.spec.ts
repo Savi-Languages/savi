@@ -199,7 +199,7 @@ test("Today supports word lookup, highlighted readings, saved display choices an
 });
 
 test("sentence meanings stay on the back, retry without blocking grades, and survive reload from cache", async ({ page }, info) => {
-  const translations = () => page.evaluate(() => (window as any).todayQaCalls.filter((c: any) => c.path === "/v2/ai/translate"));
+  const translations = () => page.evaluate(() => (window as any).todayQaCalls.filter((c: any) => c.path === "/v2/ai/chat"));
   await openToday(page, "?failMeaning");
   expect(await translations()).toHaveLength(0);
   await page.getByRole("button", { name: "Show answer" }).click();
@@ -207,8 +207,8 @@ test("sentence meanings stay on the back, retry without blocking grades, and sur
   await expect(page.getByRole("button", { name: "Good", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Retry sentence meaning" }).click();
   await expect(page.getByRole("region", { name: "Sentence meaning", exact: true })).toContainText("I have to go home now.");
-  await expect(page.getByText("Machine translation of the original sentence")).toBeVisible();
-  expect((await translations()).every((c: any) => c.body.text === "もう帰らなきゃ。" && c.body.targetLang === "en")).toBe(true);
+  await expect(page.getByText(/Machine translation · surrounding dialogue/)).toBeVisible();
+  expect((await translations()).every((c: any) => JSON.parse(c.body.messages[1].content).targetText === "もう帰らなきゃ。")).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("today-sentence-meaning.png"), fullPage: true });
   // Reload resets the fixture's network log and failure flag, retaining IndexedDB.

@@ -90,6 +90,8 @@ pub struct Sidecar {
     /// out of the JSON for episodes whose provenance we don't know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_trust: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub english_subtitles: Option<crate::english_subtitles::EnglishSubtitles>,
     pub spans: Vec<SidecarSpan>,
     pub lines: Vec<SidecarLine>,
 }
@@ -457,6 +459,7 @@ pub fn build_sidecar_clamped(
         caption_trust: meta.caption_trust,
         show: None,
         show_id: None,
+        english_subtitles: None,
         spans: sidecar_spans,
         lines: sidecar_lines,
     })
@@ -514,6 +517,7 @@ pub fn build_sidecar(
         show: None,
         show_id: None,
         caption_trust: meta.caption_trust,
+        english_subtitles: None,
         spans: sidecar_spans,
         lines: sidecar_lines,
     })

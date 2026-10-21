@@ -93,6 +93,12 @@ export interface SidecarLine {
 /// it — but it is part of the wire enum.
 export type CaptionTrust = "human" | "auto" | "autoTranslated";
 
+export interface SourceSubtitleCue { startMs: number; endMs: number; text: string }
+export interface EnglishSubtitles {
+  version: number; language: string; provider: string; sourceId: string; trackId: string;
+  sourceOffsetMs?: number; sourceCues: SourceSubtitleCue[]; cues: SourceSubtitleCue[];
+}
+
 export interface Sidecar {
   title: string;
   source: string;
@@ -102,6 +108,7 @@ export interface Sidecar {
   show?: string | null;
   showId?: string | null;
   captionTrust?: CaptionTrust;
+  englishSubtitles?: EnglishSubtitles;
   spans: SidecarSpan[];
   lines: SidecarLine[];
 }

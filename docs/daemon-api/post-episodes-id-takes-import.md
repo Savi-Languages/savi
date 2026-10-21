@@ -46,3 +46,5 @@ The client-side trigger lives in the desktop's Drive sync loop (`apps/desktop/sr
 ## Local diagnostics
 
 This operation records local save/rebuild/cleanup diagnostics; see [capture diagnostics](../capture-diagnostics.md). Request and response contracts are unchanged.
+
+A matching `englishSubtitles` companion in the imported sidecar is adopted before rebuilding when the local episode has none. Metadata retention during Drive sync also uses [the independent English retention route](post-episodes-id-english-subtitles.md), since matching audio or redundant coverage can skip take import.

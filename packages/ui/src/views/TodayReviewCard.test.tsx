@@ -40,7 +40,7 @@ beforeEach(() => {
   });
   mocks.lookup.mockImplementation(async (_url, init) => ({ ok: true, json: async () => ({ tokens: [{ text: JSON.parse(init.body).text }] }) }));
   mocks.scope = "account-a";
-  mocks.sentenceMeaning.mockResolvedValue("I have to go home now.");
+  mocks.sentenceMeaning.mockResolvedValue({text:"I have to go home now.",source:"generated",contextual:false});
   mocks.japanese.mockResolvedValue([{ word: "帰る", pos: "動詞", glosses: ["元の場所に戻る。"] }]);
   mocks.origin.mockResolvedValue({ label: "Origin not recorded", line: null });
   mocks.details.mockResolvedValue({ source: "savi", html: "", enriched: false, media: {} });
@@ -244,9 +244,9 @@ it("translates the full vocabulary encounter only after reveal, independently of
   expect(mocks.sentenceMeaning).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
   await screen.findByText("I have to go home now.");
-  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ。");
+  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ。", expect.any(Object));
   expect(screen.queryByRole("region", { name: "Original sentence" })).toBeNull();
-  expect(screen.getByText("Machine translation of the original sentence")).toBeTruthy();
+  expect(screen.getByText("Machine translation · surrounding dialogue unavailable")).toBeTruthy();
 });
 it("uses the episode's saved sentence and lets grading continue after translation failure", async () => {
   mocks.sentenceMeaning.mockRejectedValueOnce(Error("offline"));
@@ -254,7 +254,7 @@ it("uses the episode's saved sentence and lets grading continue after translatio
   const { onGrade } = card(episode);
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
   await screen.findByText("Sentence meaning is unavailable. You can keep reviewing.");
-  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ");
+  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ", expect.any(Object));
   fireEvent.click(screen.getByRole("button", { name: "Good" })); expect(onGrade).toHaveBeenCalledWith(3);
   fireEvent.click(screen.getByRole("button", { name: "Retry sentence meaning" }));
   await screen.findByText("I have to go home now.");

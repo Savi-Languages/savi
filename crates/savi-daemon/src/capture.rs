@@ -731,6 +731,11 @@ impl CaptureManager {
         content: String,
         format: String,
     ) -> Result<bool, CaptureError> {
+        self.set_subtitles_with_english(capture_id, content, format, None).map(|v|v.0)
+    }
+
+    pub fn set_subtitles_with_english(&self, capture_id: &str, content: String, format: String,
+        english: Option<crate::english_subtitles::Input>) -> Result<(bool, Option<bool>), CaptureError> {
         // start() assigns safe(episode_id) as the capture id, also used by
         // EpisodeStore and take_for_finish. There is no per-take session key.
         let track_dir = self.root.parent().unwrap_or(&self.root).join(".episodes").join(capture_id);
@@ -751,12 +756,17 @@ impl CaptureManager {
         if let crate::subtitle_guard::Decision::Keep(_) = decision {
             if session.subtitles.is_none() { session.subtitles = saved; }
             write_manifest(session)?;
-            return Ok(false);
+            return Ok((false, english.map(|_|false)));
         }
-        session.subtitles = Some((content, format));
+        let companion = english.map(|v| crate::english_subtitles::EnglishSubtitles::from_input(capture_id, &content, v));
+        session.subtitles = Some((content.clone(), format));
         write_manifest(session)?;
+        drop(sessions);
+        // Optional English cannot block the primary recording. Kept outside the
+        // session directory, so both restart and transcript-only finish retain it.
+        let english_accepted = companion.map(|v| v.and_then(|v| crate::english_subtitles::save_guarded(&track_dir, capture_id, &content, &v)).unwrap_or(false));
         self.stamp(capture_id);
-        Ok(true)
+        Ok((true, english_accepted))
     }
 
     /// The manager's `.capture` root (fixed at first `global()` call —
@@ -1576,6 +1586,28 @@ mod tests {
             (b.delay_ms, b.trim_start_ms, b.trim_end_ms, b.atempo),
             (5000, 800, 4000, Some(1.0 / 1.25))
         );
+    }
+
+    #[test]
+    fn english_companion_survives_restart_omission_and_invalid_replacement() {
+        use crate::english_subtitles::{Input,load};
+        let tmp=tempfile::tempdir().unwrap(); let mgr=manager_at(tmp.path());
+        let id=mgr.start("netflix:123".into(),None,None,Some("Test".into()),Some("ja".into()),None,None).unwrap();
+        let primary="1\n00:00:01,000 --> 00:00:03,000\n帰ろう。\n\n2\n00:10:00,000 --> 00:10:02,000\n雨です。\n";
+        let english="1\n00:00:01,000 --> 00:00:03,000\nLet's go home.\n\n2\n00:10:00,000 --> 00:10:02,000\nIt is raining.\n";
+        let input=||Input{content:english.into(),format:"srt".into(),language:"en".into(),provider:"netflix".into(),source_id:"netflix:123".into(),track_id:"en".into(),source_offset_ms:0};
+        assert_eq!(mgr.set_subtitles_with_english(&id,primary.into(),"srt".into(),Some(input())).unwrap(),(true,Some(true)));
+        let dir=tmp.path().join(".episodes").join(&id); let saved=load(&dir,&id,primary).unwrap();
+        let mut partial=input();partial.content="1\n00:00:01,000 --> 00:00:03,000\nLet's go home.\n".into();
+        assert_eq!(mgr.set_subtitles_with_english(&id,primary.into(),"srt".into(),Some(partial)).unwrap(),(true,Some(false)));
+        let mut invalid=input();invalid.source_offset_ms=i64::MIN;
+        assert_eq!(mgr.set_subtitles_with_english(&id,primary.into(),"srt".into(),Some(invalid)).unwrap(),(true,Some(false)));
+        assert!(mgr.set_subtitles(&id,primary.into(),"srt".into()).unwrap());
+        assert_eq!(load(&dir,&id,primary),Some(saved.clone()));
+        drop(mgr);let recovered=manager_at(tmp.path());recovered.reload().unwrap();
+        let session=recovered.take(&id).unwrap();assert_eq!(session.subtitles.unwrap().0,primary);
+        assert_eq!(load(&dir,&id,primary),Some(saved));
+        assert!(recovered.set_subtitles_with_english(&id,primary.into(),"srt".into(),Some(input())).is_err());
     }
 
     #[test]

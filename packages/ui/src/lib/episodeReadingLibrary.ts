@@ -135,7 +135,7 @@ async function chooseAudioSource(
   }
   return { episode: ep, revision: firstRevision };
 }
-async function subtitleTrack(ep: LibraryEpisode): Promise<string | null> {
+export async function subtitleTrack(ep: LibraryEpisode): Promise<string | null> {
   if (ep.source === "daemon") {
     try {
       return await daemonResponse(ep, "/subtitles", response => response.text());

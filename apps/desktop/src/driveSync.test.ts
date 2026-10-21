@@ -540,6 +540,31 @@ describe("driveSyncCycle merge-back", () => {
       ),
     });
 
+  it.each([true,false])("preserves cloud English independently of audio equality (%s)", async (sameAudio) => {
+    const files=cloudFiles(); if(sameAudio) files[0].md5Checksum=md5For("audio");
+    const local=sidecarOf([span(0,5000)]), companion={version:1,sourceId:"netflix:81"};
+    const cloud=JSON.stringify({spans:[span(0,5000)],englishSubtitles:companion});
+    const drive=new FakeDrive({list:files,media:{...media,"cloud-sidecar":cloud}});
+    const fake=daemonFetch({localSidecarJson:local,manifests:{"Show/Ep1":manifestWithSidecar(local)}});
+    let adopted=0;
+    const fetchFn=(async(input:any,init:any)=>{
+      if(String(input).endsWith("/english-subtitles")){adopted++;expect(JSON.parse(init.body)).toEqual(companion);return res({englishAccepted:true});}
+      return fake.fetchFn(input,init);
+    }) as typeof fetch;
+    const result=await driveSyncCycle(deps({drive,fetchFn}));
+    expect(adopted).toBe(1);expect(fake.importBodies).toHaveLength(0);expect(result.failed).toBe(0);
+    expect(fake.calls.filter(c=>c.url.includes("/sync-manifest"))).toHaveLength(2);
+  });
+
+  it("keeps both copies if the daemon cannot explicitly acknowledge English retention",async()=>{
+    const cloud=JSON.stringify({spans:[],englishSubtitles:{version:1}});
+    const drive=new FakeDrive({list:cloudFiles(),media:{...media,"cloud-sidecar":cloud}});
+    const fake=daemonFetch({});
+    const fetchFn=(async(input:any,init:any)=>String(input).endsWith("/english-subtitles")?res({ok:true}):fake.fetchFn(input,init)) as typeof fetch;
+    const result=await driveSyncCycle(deps({drive,fetchFn}));
+    expect(result.failed).toBe(1);expect(drive.updated).toHaveLength(0);expect(fake.calls.some(c=>c.method==='DELETE')).toBe(false);
+  });
+
   it("does NOT re-import our own stale upload as a duplicate take", async () => {
     // The regression: a differing audio md5 means "cloud ≠ local", which is
     // ALSO true the moment we capture another take — our own upload goes stale

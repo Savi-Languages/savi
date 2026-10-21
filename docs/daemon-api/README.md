@@ -111,3 +111,5 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
 
 > Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.
+
+- [`POST /v2/episodes/{id}/english-subtitles`](post-episodes-id-english-subtitles.md) — retain English companion metadata independently of audio merge-back.

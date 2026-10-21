@@ -31,6 +31,7 @@ pub mod capture;
 pub mod capture_audio;
 mod capture_diagnostics;
 mod subtitle_guard;
+pub mod english_subtitles;
 pub mod card;
 mod library_sources;
 pub mod condense;
@@ -803,6 +804,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/capture/playback-state", post(post_capture_playback_state))
         .route("/v2/capture/finish", post(post_capture_finish))
         .route("/v2/episode/transcript", post(post_episode_transcript))
+        .route("/v2/episodes/{id}/english-subtitles", post(post_episode_english).layer(axum::extract::DefaultBodyLimit::max(4_000_000)))
         .route("/v2/episodes/{id}/takes", get(get_takes))
         // Merge a synced (cloud) deliverable back in as a take, so a partial
         // re-capture EXPANDS what the cloud already holds instead of replacing
@@ -1727,6 +1729,7 @@ async fn post_take_import(
                 let take = scratch.join("take.m4a");
                 trace.stage("reconstruct_import", serde_json::json!({"audioBytes":audio.len()}));
                 let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
+                store.adopt_english_subtitles(sidecar.english_subtitles.as_ref())?;
                 let take_id =
                     store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
                 episode_store::rebuild_deliverable_with_origin(&store, &library, "sync_import_request")?;
@@ -3174,6 +3177,8 @@ struct CaptureSubtitlesBody {
     capture_id: String,
     content: String,
     format: String,
+    #[serde(default)]
+    english: Option<english_subtitles::Input>,
 }
 
 async fn post_capture_subtitles(
@@ -3185,13 +3190,38 @@ async fn post_capture_subtitles(
         other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
     };
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let accepted = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
+    let (accepted, english_accepted) = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
         if let subtitle_guard::Decision::Keep(reason) = subtitle_guard::decide(None, &body.content) {
             return Err(ApiError::bad_request(reason));
         }
-        manager.set_subtitles(&body.capture_id, body.content, format).map_err(ApiError::from)
+        manager.set_subtitles_with_english(&body.capture_id, body.content, format, body.english).map_err(ApiError::from)
     }).await.map_err(|e| ApiError::internal(format!("subtitle task: {e}")))??;
-    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted })))
+    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted, "englishAccepted":english_accepted })))
+}
+
+/// Adopt companion metadata independently of audio coverage during Drive merge-back.
+async fn post_episode_english(
+    State(state): State<Arc<AppState>>, Path(id): Path<String>,
+    Json(value): Json<english_subtitles::EnglishSubtitles>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) { return Err(ApiError::bad_request("invalid episode id")); }
+    let library=state.config.library_dir.clone();
+    let sidecar_path=state.sidecar_path(&id);
+    let accepted=tokio::task::spawn_blocking(move || -> Result<bool,ApiError> {
+        let store=episode_store::EpisodeStore::find_by_library_id(&library,&id)?.ok_or_else(||ApiError::bad_request("episode store unavailable"))?;
+        let lock=episode_store::store_lock(store.capture_id()); let _serialized=lock.lock();
+        if capture::CaptureManager::global(&library).is_active(store.capture_id()) { return Err(ApiError::bad_request("episode is being captured")); }
+        store.adopt_english_subtitles(Some(&value))?;
+        let Some(retained)=store.english_subtitles() else { return Ok(false); };
+        let mut sidecar:serde_json::Value=serde_json::from_slice(&std::fs::read(&sidecar_path).map_err(capture::CaptureError::from)?).map_err(capture::CaptureError::from)?;
+        if !sidecar.is_object() { return Err(ApiError::bad_request("invalid saved sidecar")); }
+        sidecar["englishSubtitles"]=serde_json::to_value(retained).map_err(capture::CaptureError::from)?;
+        let tmp=sidecar_path.with_extension(format!("english-{}.tmp",uuid::Uuid::new_v4()));
+        std::fs::write(&tmp,serde_json::to_vec(&sidecar).map_err(capture::CaptureError::from)?).map_err(capture::CaptureError::from)?;
+        std::fs::rename(tmp,sidecar_path).map_err(capture::CaptureError::from)?;
+        Ok(true)
+    }).await.map_err(|e|ApiError::internal(format!("English adoption: {e}")))??;
+    Ok(Json(serde_json::json!({"englishAccepted":accepted})))
 }
 
 #[derive(Deserialize)]

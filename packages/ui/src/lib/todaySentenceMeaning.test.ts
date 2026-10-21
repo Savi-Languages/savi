@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "./instances";
 import { todayScope } from "./todayReviewClient";
 import { createTodaySentenceMeaningLoader, loadTodaySentenceMeaning } from "./todaySentenceMeaning";
-import type { TranslateResponse } from "./types";
+type Translation = { text: string; truncated: boolean };
 
 beforeEach(() => { vi.restoreAllMocks(); api.setToken("dev:alice"); });
 function cache() {
@@ -15,12 +15,13 @@ function cache() {
   };
 }
 it("translates the full source sentence once, then reuses its saved meaning across loaders", async () => {
-  const saved = cache(), translate = vi.spyOn(api, "translate").mockResolvedValue({ text: "I have to go home now.", provider: "deepl" });
+  const saved = cache(), translate = vi.spyOn(api, "postJson").mockResolvedValue({ text: "I have to go home now.", truncated: false });
   const scope = todayScope(), load = createTodaySentenceMeaningLoader(scope, saved);
   expect(await Promise.all([load("ja", "もう帰らなきゃ。"), load("ja", "もう帰らなきゃ。")]))
     .toEqual(["I have to go home now.", "I have to go home now."]);
   expect(translate).toHaveBeenCalledTimes(1);
-  expect(translate).toHaveBeenCalledWith("もう帰らなきゃ。", "en", "ja");
+  expect(translate.mock.calls[0][0]).toBe("/v2/ai/chat");
+  expect(JSON.stringify(translate.mock.calls[0][1])).toContain("もう帰らなきゃ。");
   await createTodaySentenceMeaningLoader(scope, saved)("ja", "もう帰らなきゃ。");
   expect(translate).toHaveBeenCalledTimes(1);
   await load("ja", "彼は帰った。");
@@ -29,30 +30,52 @@ it("translates the full source sentence once, then reuses its saved meaning acro
 it("does not send a sentence under a different account after a slow cache read", async () => {
   const saved = cache(); let done!: (value: undefined) => void;
   saved.translation.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
-  const translate = vi.spyOn(api, "translate");
+  const translate = vi.spyOn(api, "postJson");
   const request = createTodaySentenceMeaningLoader(todayScope(), saved)("ja", "秘密。");
+  await vi.waitFor(() => expect(saved.translation).toHaveBeenCalled());
   api.setToken("dev:bob"); done(undefined);
   await expect(request).rejects.toThrow("account changed");
   expect(translate).not.toHaveBeenCalled();
 });
 it("does not save a late translation after the account changes", async () => {
-  const saved = cache(); let done!: (value: TranslateResponse) => void;
-  const translate = vi.spyOn(api, "translate").mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
+  const saved = cache(); let done!: (value: Translation) => void;
+  const translate = vi.spyOn(api, "postJson").mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
   const request = createTodaySentenceMeaningLoader(todayScope(), saved)("ja", "秘密。");
   await vi.waitFor(() => expect(translate).toHaveBeenCalled());
-  api.setToken("dev:bob"); done({ text: "Secret.", provider: "deepl" });
+  api.setToken("dev:bob"); done({ text: "Secret.", truncated: false });
   await expect(request).rejects.toThrow("account changed");
   expect(saved.saveTranslation).not.toHaveBeenCalled();
 });
 it("keeps English source sentences as-is and never translates a missing sentence", async () => {
-  const translate = vi.spyOn(api, "translate"), load = createTodaySentenceMeaningLoader(todayScope(), cache());
+  const translate = vi.spyOn(api, "postJson"), load = createTodaySentenceMeaningLoader(todayScope(), cache());
   expect(await load("en-US", "Time to go home.")).toBe("Time to go home.");
   await expect(load("ja", "  ")).rejects.toThrow("sentence");
   expect(translate).not.toHaveBeenCalled();
 });
 it("rejects asynchronously when signed out before a new loader is created", async () => {
   const scope = todayScope(); api.setToken("");
-  let request: Promise<string> | undefined;
+  let request: ReturnType<typeof loadTodaySentenceMeaning> | undefined;
   expect(() => { request = loadTodaySentenceMeaning(scope, "ja", "帰る。"); }).not.toThrow();
   await expect(request).rejects.toThrow("account changed");
+});
+
+it("separates contexts and rejects incomplete translations before caching", async () => {
+ const saved=cache(), request=vi.spyOn(api,"postJson").mockResolvedValue({text:"Translation.",truncated:false});
+ const load=createTodaySentenceMeaningLoader(todayScope(),saved);
+ await load("ja","そうです。","Context A"); await load("ja","そうです。","Context B");
+ expect(request).toHaveBeenCalledTimes(2);
+ expect(JSON.stringify(request.mock.calls[0][1])).toContain("Context A");
+ request.mockResolvedValueOnce({text:"Cut off",truncated:true});
+ await expect(load("ja","別の文。","Context C")).rejects.toThrow("incomplete");
+ expect(saved.saveTranslation).toHaveBeenCalledTimes(2);
+});
+
+it('uses matched platform English without invoking generation',async()=>{
+  const english=await import('./episodeEnglish');
+  const cue={startMs:1000,endMs:3000,text:'帰ろう。'};
+  vi.spyOn(english,'loadEpisodeEnglishSource').mockResolvedValue({scope:'full',cues:[cue],english:{version:1,provider:'netflix',sourceId:'netflix:123',trackId:'en',language:'en',sourceCues:[cue],cues:[{...cue,text:"Let's go home."}]}});
+  const generate=vi.spyOn(api,'postJson');
+  const result=await loadTodaySentenceMeaning(todayScope(),'ja',cue.text,{episode:{id:'Test',source:'daemon',captureId:'netflix_123'},sourceStartMs:1000} as any);
+  expect(result).toEqual({text:"Let's go home.",source:'platform',contextual:true});
+  expect(generate).not.toHaveBeenCalled();
 });

@@ -19,7 +19,7 @@ export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "se
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
-export type EpisodeView = "player" | "synthesis" | "takes";
+export type EpisodeView = "player" | "synthesis" | "takes" | "english";
 
 export type Route =
   /** The shows grid — the Re-listen landing. */

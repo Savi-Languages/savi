@@ -20,18 +20,22 @@ JSON body (`CaptureSubtitlesBody`):
 | `content` | string | Yes | The full subtitle file content. |
 | `format` | string | Yes | Must be `"srt"` or `"vtt"`; any other value is rejected with `400`. |
 
+Optional `english` object: `{content, format, language, provider, sourceId, trackId, sourceOffsetMs}`. `format` is SRT/VTT; language is English, provider Netflix/YouTube, sourceId the platform episode identity, and trackId a bounded opaque identifier (never a download URL). English times remain in platform time; `sourceOffsetMs` records any primary display offset. Capture acquisition only supplies authored, non-CC English from the same verified platform source.
+
+English is bound to the exact accepted primary cues. Its failure is optional: primary recording continues and `englishAccepted` is false. Omitting it preserves a matching saved companion; shortened replacements cannot erase a richer track. Late submissions after finish return unknown-session. The companion is persisted with the episode and embedded as `englishSubtitles` in its deliverable sidecar, so existing Drive upload/restore carries it.
+
 ## Response
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ "ok": true, "accepted": true }`; `accepted: false` preserves a prior track. |
+| `200 OK` | Body `{ "ok": true, "accepted": true, "englishAccepted": null }`; `accepted: false` preserves a prior track. |
 | `400 Bad Request` | Invalid/unparseable track or unsupported `format` (`{ "error": "unsupported format '<other>'" }`). |
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
 | `500 Internal Server Error` | Manifest write failure. |
 
 ```json
-{ "ok": true, "accepted": true }
+{ "ok": true, "accepted": true, "englishAccepted": null }
 ```
 
 ## Behaviour

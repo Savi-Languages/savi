@@ -405,6 +405,7 @@ mod tests {
 
     fn sidecar_with_lines(lines: &[(usize, i64, i64)]) -> Sidecar {
         Sidecar {
+            english_subtitles: None,
             title: Some("ep".into()),
             source: None,
             lang: Some("xx".into()),

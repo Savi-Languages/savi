@@ -37,6 +37,8 @@ Body is the `Sidecar` struct (camelCase):
 | `spans` | array | Kept spans: `{ sourceStartMs, sourceEndMs, condensedStartMs }` — the condensed↔source offset remap. Also drive the [take-import reconstruction](./post-episodes-id-takes-import.md). |
 | `lines` | array | Subtitle lines: `{ index, text, startMs, endMs, sourceStartMs }`. `startMs`/`endMs` are the line's padded window in CONDENSED time; `sourceStartMs` is its unpadded start in SOURCE time. |
 
+Optional `englishSubtitles` contains `{version:1, language, provider, sourceId, trackId, sourceOffsetMs, sourceCues, cues}`. Each cue is `{startMs,endMs,text}`. `sourceCues` is the complete accepted primary source timeline; `cues` is the English platform timeline. Subtract the primary `sourceOffsetMs` before temporal alignment. Never pair by array index. Missing/ambiguous matches use clearly labeled contextual machine translation. Old episodes may omit this object.
+
 ## Behaviour
 
 Reads and deserializes `<library>/<id>.sidecar.json` via `AppState::load_sidecar` (which also performs the `valid_id` traversal guard). Read-only; no event-store access. This is the raw timing/text map the player loads to highlight lines against the condensed audio.

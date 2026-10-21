@@ -541,6 +541,20 @@ impl EpisodeStore {
         Ok(accepted)
     }
 
+    pub fn english_subtitles(&self) -> Option<crate::english_subtitles::EnglishSubtitles> {
+        let primary=std::fs::read_to_string(self.subtitles_path()).ok()?;
+        crate::english_subtitles::load(&self.dir,self.capture_id(),&primary)
+    }
+    /// Retain a verified remote companion before rebuilding a recaptured take.
+    pub fn adopt_english_subtitles(&self, value: Option<&crate::english_subtitles::EnglishSubtitles>) -> Result<(),CaptureError> {
+        let lock=store_lock(self.capture_id()); let _serialized=lock.lock();
+        if self.english_subtitles().is_some() { return Ok(()); }
+        if let (Some(value),Ok(primary))=(value,std::fs::read_to_string(self.subtitles_path())) {
+            if value.matches(self.capture_id(),&primary) { crate::english_subtitles::save(&self.dir,value)?; }
+        }
+        Ok(())
+    }
+
     /// Append a new take: copy its media-time-true audio into the store, write
     /// its record, and add it to the end of the priority order (lowest
     /// priority — existing takes still win their overlaps). Returns the new
@@ -788,6 +802,17 @@ pub(crate) fn rebuild_deliverable_with_origin(
     let show_dir = library_dir.join(&show);
     std::fs::create_dir_all(&show_dir)?;
 
+    // A restored deliverable may predate this local take store. Adopt its
+    // verified companion before condense replaces the old sidecar.
+    if store.english_subtitles().is_none() {
+        let prior=show_dir.join(format!("{episode}.sidecar.json"));
+        if let Ok(raw)=std::fs::read(&prior) {
+            if let Ok(sidecar)=serde_json::from_slice::<Sidecar>(&raw) {
+                store.adopt_english_subtitles(sidecar.english_subtitles.as_ref())?;
+            }
+        }
+    }
+
     // Stitch the chosen take audio onto the media timeline, then condense.
     //
     // The intermediate is UNIQUE per rebuild. It used to be a fixed
@@ -822,6 +847,7 @@ pub(crate) fn rebuild_deliverable_with_origin(
     let sidecar_path = show_dir.join(format!("{episode}.sidecar.json"));
     if let Ok(raw) = std::fs::read_to_string(&sidecar_path) {
         if let Ok(mut sidecar) = serde_json::from_str::<Sidecar>(&raw) {
+            sidecar.english_subtitles = store.english_subtitles();
             sidecar.title = Some(store.title().map(str::to_string).unwrap_or_else(|| episode.clone()));
             if store.lang().is_some() {
                 sidecar.lang = store.lang().map(str::to_string);
@@ -1182,6 +1208,7 @@ mod tests {
         // 2 s from source 30–32 s.
         let condensed = tone(tmp.path(), "condensed.m4a", 440, 4);
         let sidecar = Sidecar {
+            english_subtitles: None,
             title: None,
             source: None,
             lang: None,
@@ -1217,6 +1244,7 @@ mod tests {
     fn reconstruct_media_true_rejects_an_empty_span_map() {
         let tmp = tempfile::tempdir().unwrap();
         let sidecar = Sidecar {
+            english_subtitles: None,
             title: None,
             source: None,
             lang: None,
@@ -1344,6 +1372,28 @@ mod tests {
             Err(CaptureError::NoEnabledTakes)
         ));
     }
+    #[test]
+    fn english_companion_is_adopted_from_restored_sidecar_before_rebuild() {
+        if !ffmpeg_available() { return; }
+        let tmp=tempfile::tempdir().unwrap();let lib=tmp.path().join("library");
+        let audio=tone(tmp.path(),"test.m4a",440,4);
+        let mut store=EpisodeStore::open_or_create(&lib,"netflix_123","netflix:123",Some("Show".into()),None,Some("Episode".into()),Some("ja".into()),"srt").unwrap();
+        let primary="1\n00:00:01,000 --> 00:00:03,000\n帰ろう。\n";
+        store.write_subtitles(primary,"srt").unwrap();store.add_take(&audio,vec![(0,4000)],1).unwrap();
+        let english=crate::english_subtitles::EnglishSubtitles::from_input("netflix_123",primary,crate::english_subtitles::Input{
+            content:"1\n00:00:01,000 --> 00:00:03,000\nLet's go home.\n".into(),format:"srt".into(),language:"en".into(),provider:"netflix".into(),source_id:"netflix:123".into(),track_id:"en".into(),source_offset_ms:0,
+        }).unwrap();
+        rebuild_deliverable(&store,&lib).unwrap();
+        let path=lib.join(format!("{}.sidecar.json",store.library_id()));
+        let mut prior:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        prior["englishSubtitles"]=serde_json::to_value(&english).unwrap();std::fs::write(&path,serde_json::to_vec(&prior).unwrap()).unwrap();
+        assert!(store.english_subtitles().is_none());
+        rebuild_deliverable(&store,&lib).unwrap();
+        let restored:Sidecar=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(restored.english_subtitles,Some(english.clone()));assert_eq!(store.english_subtitles(),Some(english));
+        assert_eq!(store.take_ids().len(),1);
+    }
+
     #[test]
     fn diagnostics_preserve_real_ffmpeg_failure_after_take_cleanup() {
         if !ffmpeg_available() { return; }
