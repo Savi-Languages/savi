@@ -32,3 +32,12 @@ it("keeps the episode filter's encounter selection instead of borrowing a differ
   expect(origin.line).toBeNull();
   expect(origin.label).toBe("Missing");
 });
+it("resolves episode cards against the session sidecar once with condensed bounds", async () => {
+  const cache = new SidecarCache([episode]);
+  const card = { owner: "episode", item: { episodeId: "netflix:42", lineStartMs: 4000,
+    show: "Origin show", episodeTitle: "Episode 2" } } as Extract<TodayPrompt, { owner: "episode" }>;
+  const first = await resolveTodayOrigin(card, cache);
+  expect(first.line).toMatchObject({ startMs: 1000, endMs: 2500, episode });
+  expect((await resolveTodayOrigin({ ...card, item: { ...card.item, episodeId: episode.id } } as TodayPrompt, cache)).line).toEqual(first.line);
+  expect(sidecar).toHaveBeenCalledTimes(1);
+});

@@ -443,3 +443,34 @@ version bump is deferred until a release is requested.
   deployment. Phone hardware testing remains deferred.
 - Restored the QA toggle to its default off and the source filter to All shows;
   left Review with Card display collapsed. One permanent checkout remains.
+
+
+## Faster original audio in Today (21 October)
+
+- The reported 情報 card from 99.9 Criminal Lawyer episode 8 exposed a slow
+  retrieval path: Today resolved whole Drive recordings into blobs on each
+  click instead of using the existing fragment index. That recording is not
+  among the nine current local daemon episodes; the exact ten-second delay
+  was user-reported, not a measured baseline in this change.
+- Resolve episode and vocabulary origins through the session sidecar cache,
+  prewarm only the visible card's short original clip, and retain four clips
+  and sixteen recording indexes in bounded session memory. Keys include account,
+  source, file identity, and audio revision. No whole-episode speculative fetch.
+  Replay and concurrent requests reuse bytes; failed fetches remain retryable.
+- Preserve native phone/offline playback and original-source fallback for older
+  files, unavailable range access, and decoder errors. The fallback recording
+  is retained for replay on the current card. No persistent cache or schedule,
+  history, database, backend, or Anki changes.
+- Cancellation prevents stale audio after leaving a card/account or timing out.
+  Shared fetches survive moving between cards from the same episode. Playback
+  retains relative MSE timestamps and exact sentence bounds; stop explicitly
+  resets the button even when WebKit suppresses its queued pause event.
+- 61 relevant unit/component tests and UI typecheck passed. Browser validation
+  passed all 27 cases across desktop, 320px, and iPhone WebKit, including real
+  AAC playback, automatic stop, no-network replay, and no grade writes. One
+  initial WebKit run hit the overall 30-second test deadline under CPU load;
+  the isolated rerun passed with a 60-second fixture/playback budget.
+- An independent bounded audit identified range-error fallback and shared-fetch
+  cancellation issues; both were reproduced and fixed, then independently
+  verified with 22 focused tests. No additional finding. Physical phone testing
+  remains deferred. Desktop delivery evidence follows after installation.

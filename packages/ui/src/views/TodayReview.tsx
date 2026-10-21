@@ -3,6 +3,7 @@ import { useAppLang } from "../lib/appLang";
 import { knowledgeRevision, subscribeKnowledge } from "../lib/knowledgeChanges";
 import { composeToday, episodeKey, repeatTodayWord, removeTodayTarget, todayShows, type TodayPrompt } from "../lib/todayReview";
 import { SidecarCache } from "../lib/encounterLine";
+import { TodayAudioCache } from "../lib/todayAudio";
 import {
   discardTodayEpisode, loadToday, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade,
   todayScope, type TodayGrade, type TodayPool,
@@ -78,6 +79,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
   const wordCount = readyCards.filter(p => p.owner === "word").length;
   const episodeCount = readyCards.length - wordCount;
   const sidecars = useMemo(() => new SidecarCache(pool?.library ?? []), [pool?.library]);
+  const clips = useMemo(() => new TodayAudioCache(scope, () => alive.current && todayScope() === scope), [scope]);
   const locked = !!pending.current || !!pendingRemoval.current;
   const current = () => alive.current && todayScope() === scope;
   async function grade(rating: number) {
@@ -247,7 +249,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         </div>
       </details>
     </> : item ? <>
-      <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={locked} sidecars={sidecars}
+      <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={locked} sidecars={sidecars} clips={clips}
         onGrade={rating => void grade(rating)} onRemove={() => void remove()} />
     </> : <section className="today-complete">
       <span className="today-complete-icon"><Icon name="check" size={30} /></span>

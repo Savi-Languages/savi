@@ -59,7 +59,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
     { id: "qa-ten", title: "S01E10 Episode 10", show: "Synthetic show", showId: "show-a", lang: "ja" },
     { id: "qa-one", title: "S01E01 Episode 1", show: "Synthetic show", showId: "show-a", lang: "ja" },
     { id: "other-one", title: "S01E01", show: "Another show with a very long name for narrow screens", showId: "show-b", lang: "ja" },
-  ] : [] });
+  ] : params.has("audio") ? [{ id: "qa-episode", title: "Episode 1", show: "Synthetic show", lang: "ja", durationMs: 60_000 }] : [] });
+  if (params.has("audio") && path === "/v2/episodes/qa-episode") return respond({ lines: [
+    { index: 0, sourceStartMs: 1000, startMs: 5000, endMs: 7000, text: base.lineText },
+  ] });
+  if (params.has("audio") && path.includes("/audio")) return fetch("/qa-fixture-audio", { headers: init?.headers });
   if (path === "/v2/settings") return respond({ settings: {} });
   if (path === "/v2/events") { for (const action of body?.actions ?? []) if (action.kind === "marked_known") known.add(action.lemma); return respond({ accepted: 1 }); }
   if (path === "/v2/review/rate") return respond({ accepted: 1 });

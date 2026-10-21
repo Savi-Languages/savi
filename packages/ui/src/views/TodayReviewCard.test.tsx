@@ -12,7 +12,7 @@ vi.mock("../lib/immersion", () => ({ immersionLibrary: vi.fn() }));
 vi.mock("../lib/todayOrigin", () => ({ resolveTodayOrigin: mocks.origin }));
 import { SidecarCache } from "../lib/encounterLine";
 vi.mock("../lib/audioSource", () => ({ resolveAudioUrl: mocks.audio }));
-vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, disposePlaybackAudio: mocks.dispose }));
+vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, disposePlaybackAudio: mocks.dispose, hasNativePlayback: () => true }));
 // The separate rich-card sanitizer tests own the HTML trust boundary.
 vi.mock("./ReviewCardDetails", () => ({ safeCardNode: () => null }));
 vi.mock("../lib/studyApi", () => ({ studyApi: () => ({ baseUrl: "http://dictionary", fetchRaw: mocks.lookup }) }));
@@ -23,6 +23,7 @@ vi.mock("../lib/japaneseDefinitions", () => ({
 }));
 import TodayReviewCard from "./TodayReviewCard";
 import { readTodayCardDisplay, saveTodayCardDisplay } from "../lib/todayCardDisplay";
+import { TodayAudioCache } from "../lib/todayAudio";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
   card: { lemma: "帰る", direction: "production", urgency: 1, exploration: false, senses: [] },
@@ -97,10 +98,40 @@ it("discards audio resolved after leaving without starting it", async () => {
   mocks.reviewAudio.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
   const { unmount } = card(listening);
   fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
+  await waitFor(() => expect(mocks.reviewAudio).toHaveBeenCalled());
   unmount();
   await act(async () => resolve({ url: "blob:late", revoke: mocks.revoke }));
   expect(mocks.create).not.toHaveBeenCalled();
   expect(mocks.revoke).toHaveBeenCalledTimes(1);
+});
+it("reuses a resolved fallback recording for replay without downloading it again", async () => {
+  const player = Object.assign(new EventTarget(), { currentTime: 0, load: vi.fn(), play: vi.fn().mockResolvedValue(undefined), pause: vi.fn(), removeAttribute: vi.fn() });
+  mocks.reviewAudio.mockResolvedValue({ url: "blob:clip", startMs: 1000, endMs: 2500, revoke: mocks.revoke });
+  mocks.create.mockReturnValue(player);
+  const { unmount } = card(listening);
+  fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+  act(() => player.dispatchEvent(new Event("playing")));
+  act(() => player.dispatchEvent(new Event("ended")));
+  fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(2));
+  expect(mocks.reviewAudio).toHaveBeenCalledTimes(1);
+  expect(mocks.revoke).not.toHaveBeenCalled();
+  unmount(); expect(mocks.revoke).toHaveBeenCalledTimes(1);
+});
+it("falls back to original recording audio when range preparation fails", async () => {
+  const prepare = vi.spyOn(TodayAudioCache.prototype, "prepare").mockRejectedValue(Error("range response without Content-Range"));
+  const episode = { id: "remote" };
+  mocks.origin.mockResolvedValue({ label: "Origin", line: { text: "帰る。", episode, startMs: 1000, endMs: 2500 } });
+  mocks.audio.mockResolvedValue({ url: "blob:full", revoke: mocks.revoke });
+  const player = Object.assign(new EventTarget(), { currentTime: 0, load: vi.fn(), pause: vi.fn() });
+  mocks.create.mockReturnValue(player);
+  const { unmount } = card(listening);
+  await waitFor(() => expect(prepare).toHaveBeenCalled());
+  expect(mocks.audio).not.toHaveBeenCalled(); // prefetch failure must not download a full recording
+  fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledWith("blob:full", { startMs: 1000, endMs: 2500 }));
+  unmount(); prepare.mockRestore();
 });
 it("continues sibling meaning grades from the same revealed recall", () => {
   const senses = [word.sense, { ...word.sense, senseKey: "return", gloss: "return" }];

@@ -12,15 +12,17 @@ import ReviewSentence from "./ReviewSentence";
 import { GRADES } from "../lib/reviewSession";
 import Icon from "./Icon";
 import JapaneseWordDefinition from "./JapaneseWordDefinition";
+import { TodayAudioCache } from "../lib/todayAudio";
+import { playClip, type PlayingClip } from "../lib/clipPlayback";
 
 const buttonBase = "inline-flex items-center justify-center gap-2 min-h-11 rounded-xl border border-border px-4 py-3 text-sm font-medium hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-50";
 export const todayButton = `${buttonBase} bg-surface-2`;
 export const todayPrimaryButton = `${buttonBase} bg-accent text-accent-ink`;
 
 /** The same prompt/answer/details shell for both existing schedule owners. */
-export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars, onGrade, onRemove }: {
+export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars, clips, onGrade, onRemove }: {
   prompt: TodayPrompt; scope: string; busy: boolean; locked: boolean;
-  sidecars: SidecarCache; onGrade: (rating: number) => void; onRemove: () => void;
+  sidecars: SidecarCache; clips?: TodayAudioCache; onGrade: (rating: number) => void; onRemove: () => void;
 }) {
   const listening = prompt.owner === "episode" && prompt.item.learningKind === "listening";
   const production = prompt.owner === "word" && prompt.card.direction === "production";
@@ -34,11 +36,19 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
   const [heard, setHeard] = useState(false);
   const [audioError, setAudioError] = useState("");
   const audio = useRef<HTMLAudioElement | null>(null);
+  const [ownClips] = useState(() => new TodayAudioCache(scope, () => todayScope() === scope));
+  const audioCache = clips ?? ownClips;
+  const playingClip = useRef<PlayingClip | null>(null);
+  const cancellation = useRef<AbortController | null>(null);
+  const loadingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const fallback = useRef<Awaited<ReturnType<typeof reviewAudio>>>(null);
+  const originTask = useRef<Promise<TodayOrigin> | null>(null);
   const revoke = useRef<(() => void) | undefined>(undefined);
   const generation = useRef(0);
   useEffect(() => {
     let alive = true;
-    void resolveTodayOrigin(prompt, sidecars)
+    originTask.current = resolveTodayOrigin(prompt, sidecars);
+    void originTask.current
       .then(result => { if (alive && todayScope() === scope) setOrigin(result); })
       .catch(() => { if (alive && todayScope() === scope) setOrigin({ label: "Origin recording unavailable", line: null }); });
     return () => { alive = false; };
@@ -46,39 +56,92 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
   useEffect(() => {
     return () => {
       generation.current++;
+      clearTimeout(loadingTimer.current); cancellation.current?.abort(); playingClip.current?.stop();
       disposePlaybackAudio(audio.current); revoke.current?.();
+      if (audio.current && !('dispose' in audio.current)) { audio.current.removeAttribute?.("src"); audio.current.load(); }
     };
   }, [prompt, scope]);
   const line = origin?.line;
+  useEffect(() => {
+    let alive = true;
+    if (line && (display.front.audio || display.back.audio || listening))
+      void audioCache.prepare(line, () => alive && todayScope() === scope).catch(() => {});
+    return () => { alive = false; };
+  }, [line, audioCache, scope, display, listening]);
   const sentence = prompt.owner === "episode" ? prompt.item.lineText : line?.text ?? "";
   async function play() {
     if (audioState === "loading" || todayScope() !== scope) return;
     if (audioState === "playing") { audio.current?.pause(); setAudioState("idle"); return; }
     const request = ++generation.current;
+    cancellation.current?.abort(); playingClip.current?.stop(); playingClip.current = null;
+    disposePlaybackAudio(audio.current);
+    if (audio.current && !('dispose' in audio.current)) { audio.current.removeAttribute?.("src"); audio.current.load(); }
+    const controller = new AbortController(); cancellation.current = controller;
+    const active = () => request === generation.current && todayScope() === scope && !controller.signal.aborted;
+    clearTimeout(loadingTimer.current);
+    loadingTimer.current = setTimeout(() => {
+      if (!active()) return;
+      controller.abort(); disposePlaybackAudio(audio.current);
+      setAudioState("idle"); setAudioError("Audio took too long to load. Try again.");
+    }, 15_000);
     setAudioState("loading"); setAudioError("");
     try {
-      const clip = prompt.owner === "episode" ? await reviewAudio(prompt.item, { prepareReview: false })
-        : line ? { ...await resolveAudioUrl(line.episode), startMs: line.startMs, endMs: line.endMs } : null;
-      if (request !== generation.current || todayScope() !== scope) { clip?.revoke?.(); return; }
+      const resolved = origin ?? await originTask.current;
+      if (!active()) return;
+      const resolvedLine = resolved?.line;
+      const failed = () => { if (active()) { clearTimeout(loadingTimer.current); setAudioState("idle"); setAudioError("Audio could not play. Try again or finish this session."); } };
+      const connect = (player: HTMLAudioElement) => {
+        audio.current = player;
+        player.addEventListener("playing", () => { if (active()) { clearTimeout(loadingTimer.current); setAudioState("playing"); setHeard(true); } });
+        player.addEventListener("pause", () => { if (active()) setAudioState("idle"); });
+        player.addEventListener("ended", () => { if (active()) setAudioState("idle"); });
+        player.addEventListener("error", failed);
+      };
+      // Range access and AAC MSE support can differ from whole-file playback
+      // (notably Drive CORS without a service worker). Keep the working source
+      // fallback if either preparation or decoding fails.
+      if (resolvedLine) {
+        try {
+          const bytes = await audioCache.prepare(resolvedLine, active);
+          if (!active()) return;
+          if (bytes) {
+            const player = createPlaybackAudio(""); connect(player);
+            playingClip.current = await playClip(bytes, resolvedLine.startMs, resolvedLine.endMs, player, {
+              signal: controller.signal, current: active,
+              onStop: () => { if (active()) setAudioState("idle"); },
+            });
+            return;
+          }
+        } catch {
+          if (!active()) return;
+          disposePlaybackAudio(audio.current);
+          setAudioState("loading"); setAudioError("");
+        }
+      }
+      // Native engines and fallback recordings retain their source for this
+      // card, so a replay never repeats a whole-recording download.
+      let clip = fallback.current;
+      if (!clip) {
+        clip = await (resolvedLine ? resolveAudioUrl(resolvedLine.episode)
+          .then(source => ({ ...source, startMs: resolvedLine.startMs, endMs: resolvedLine.endMs }))
+          : prompt.owner === "episode" ? reviewAudio(prompt.item, { prepareReview: false }) : Promise.resolve(null));
+        if (!active()) { clip?.revoke?.(); return; }
+        fallback.current = clip; revoke.current = clip?.revoke;
+      }
+      if (!active()) return;
       if (!clip) throw Error("missing audio");
-      disposePlaybackAudio(audio.current); revoke.current?.(); revoke.current = clip.revoke;
       const player = createPlaybackAudio(clip.url, { startMs: clip.startMs, endMs: clip.endMs });
-      audio.current = player;
-      const active = () => request === generation.current && todayScope() === scope;
-      const failed = () => { if (active()) { setAudioState("idle"); setAudioError("Audio could not play. Try again or finish this session."); } };
-      player.addEventListener("playing", () => { if (active()) { setAudioState("playing"); setHeard(true); } });
-      player.addEventListener("pause", () => { if (active()) setAudioState("idle"); });
-      player.addEventListener("ended", () => { if (active()) setAudioState("idle"); });
-      player.addEventListener("error", failed);
+      connect(player);
       player.addEventListener("loadedmetadata", () => {
         if (!active()) return;
-        player.currentTime = clip.startMs / 1000;
+        player.currentTime = clip!.startMs / 1000;
         void player.play().catch(failed);
       }, { once: true });
-      player.addEventListener("timeupdate", () => { if (player.currentTime >= clip.endMs / 1000) player.pause(); });
+      player.addEventListener("timeupdate", () => { if (player.currentTime >= clip!.endMs / 1000) player.pause(); });
       player.load();
     } catch {
-      if (request === generation.current && todayScope() === scope) {
+      if (active()) {
+        clearTimeout(loadingTimer.current);
         setAudioState("idle"); setAudioError("Original audio is unavailable. Try again or finish this session.");
       }
     }

@@ -226,13 +226,21 @@ export class ClipBytesCache {
   }
 }
 
-function onceEvent(target: EventTarget, name: string): Promise<void> {
-  return new Promise((resolve) => target.addEventListener(name, () => resolve(), { once: true }));
+function onceEvent(target: EventTarget, name: string, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const clear = () => { target.removeEventListener?.(name, done); signal?.removeEventListener("abort", cancelled); };
+    const done = () => { clear(); resolve(); };
+    const cancelled = () => { clear(); reject(new DOMException("Playback cancelled", "AbortError")); };
+    if (signal?.aborted) { cancelled(); return; }
+    signal?.addEventListener("abort", cancelled, { once: true });
+    target.addEventListener(name, done, { once: true });
+  });
 }
 
-async function appendChunk(sb: SourceBuffer, chunk: Uint8Array): Promise<void> {
+async function appendChunk(sb: SourceBuffer, chunk: Uint8Array, signal?: AbortSignal): Promise<void> {
+  const updated = onceEvent(sb, "updateend", signal);
   sb.appendBuffer(chunk as unknown as BufferSource);
-  await onceEvent(sb, "updateend");
+  await updated;
 }
 
 /** A prepared, playing clip. `stop()` is idempotent. */
@@ -253,18 +261,23 @@ export async function playClip(
   startMs: number,
   endMs: number,
   audio: HTMLAudioElement = new Audio(),
+  options: { signal?: AbortSignal; current?: () => boolean; onStop?: () => void } = {},
 ): Promise<PlayingClip> {
   const ctor = sourceConstructor();
   if (!ctor) throw new Error("Clip playback is unavailable on this device");
   audio.disableRemotePlayback = true;
   const media = new ctor();
   const url = URL.createObjectURL(media);
-  audio.src = url;
+  const { signal } = options;
+  const guard = () => {
+    if (signal?.aborted || options.current?.() === false) throw new DOMException("Playback cancelled", "AbortError");
+  };
 
   let stopped = false;
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
+    signal?.removeEventListener("abort", cleanup);
     audio.pause();
     // RELEASE the element, don't just pause it.
     //
@@ -279,77 +292,93 @@ export async function playClip(
     audio.removeAttribute("src");
     audio.load();
     URL.revokeObjectURL(url);
+    options.onStop?.();
   };
 
-  await onceEvent(media, "sourceopen");
-  const sb = media.addSourceBuffer(CLIP_MIME);
-
-  // PUT THE CLIP AT TIME ZERO.
-  //
-  // A fragment from 91 seconds into an episode carries presentation timestamps
-  // of ~91 s. Appended as-is the buffer holds two seconds of audio behind a
-  // 91-second void, and WebKit — far stricter about leading gaps than
-  // Chromium — tries to play the hole and breaks up unintelligibly.
-  //
-  // `sequence` mode is the right tool: the buffer lays each appended segment
-  // down starting at `timestampOffset` (0) and IGNORES the timestamps inside
-  // it. A negative `timestampOffset` in the default `segments` mode expresses
-  // the same intent but depends on the arithmetic landing exactly — undershoot
-  // by a hair and the leading frames get adjusted to a negative time and are
-  // DROPPED, which is silence, not a stutter, and no error to fall back from.
+  signal?.addEventListener("abort", cleanup, { once: true });
   try {
-    sb.mode = "sequence";
-  } catch {
-    // Some implementations refuse; the offset is the fallback expression.
-    sb.timestampOffset = -clip.fragmentStartMs / 1000;
-  }
+    guard();
+    // Subscribe before assigning src: a cached MediaSource may open immediately.
+    const opened = onceEvent(media, "sourceopen", signal);
+    audio.src = url;
+    await opened;
+    guard();
+    const sb = media.addSourceBuffer(CLIP_MIME);
 
-  await appendChunk(sb, clip.init);
-  await appendChunk(sb, clip.fragments);
-  if (media.readyState === "open") media.endOfStream();
-
-  // An empty buffer here means every frame was dropped. That must be an ERROR
-  // and not silent success: the caller can only fall back to speech if it is
-  // told something went wrong, and "no sound at all, no fallback" is a worse
-  // failure than the stutter this replaced.
-  if (sb.buffered.length === 0) {
-    cleanup();
-    throw new Error("clip decoded to an empty buffer");
-  }
-
-  // Times relative to the clip, which `sequence` mode placed at 0. The fetched
-  // fragment starts at or before the line, so the offset is normally a
-  // fraction of a second.
-  const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
-  const from = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
-  audio.currentTime = from;
-
-  // Stop at the end of the LINE, not of the fetched fragments — the range
-  // overshoots on both sides deliberately.
-  //
-  // But NEVER let the stop point land at or before the start. If the seek got
-  // clamped, or the arithmetic is off, `timeupdate` fires once and pauses
-  // immediately: no sound, no error, and a promise that resolved successfully
-  // so the caller has nothing to fall back from. The floor makes the
-  // pathological case a short clip instead of a silent one.
-  const MIN_PLAY_SEC = 0.2;
-  const endSec = Math.min(
-    Math.max((endMs - clip.fragmentStartMs) / 1000, from + MIN_PLAY_SEC),
-    bufferedEnd,
-  );
-  const onTime = () => {
-    if (audio.currentTime >= endSec) {
-      audio.removeEventListener("timeupdate", onTime);
-      cleanup();
+    // PUT THE CLIP AT TIME ZERO.
+    //
+    // A fragment from 91 seconds into an episode carries presentation timestamps
+    // of ~91 s. Appended as-is the buffer holds two seconds of audio behind a
+    // 91-second void, and WebKit — far stricter about leading gaps than
+    // Chromium — tries to play the hole and breaks up unintelligibly.
+    //
+    // `sequence` mode is the right tool: the buffer lays each appended segment
+    // down starting at `timestampOffset` (0) and IGNORES the timestamps inside
+    // it. A negative `timestampOffset` in the default `segments` mode expresses
+    // the same intent but depends on the arithmetic landing exactly — undershoot
+    // by a hair and the leading frames get adjusted to a negative time and are
+    // DROPPED, which is silence, not a stutter, and no error to fall back from.
+    try {
+      sb.mode = "sequence";
+    } catch {
+      // Some implementations refuse; the offset is the fallback expression.
+      sb.timestampOffset = -clip.fragmentStartMs / 1000;
     }
-  };
-  audio.addEventListener("timeupdate", onTime);
-  audio.addEventListener("ended", cleanup, { once: true });
-  // play() rejects under an autoplay policy — several awaits after the user's
-  // keypress, WebKit may no longer count this as user-initiated. Let it
-  // propagate so the caller falls back to speech rather than going quiet.
-  await audio.play();
-  return { stop: cleanup };
+
+    await appendChunk(sb, clip.init, signal);
+    guard();
+    await appendChunk(sb, clip.fragments, signal);
+    guard();
+    if (media.readyState === "open") media.endOfStream();
+
+    // An empty buffer here means every frame was dropped. That must be an ERROR
+    // and not silent success: the caller can only fall back to speech if it is
+    // told something went wrong, and "no sound at all, no fallback" is a worse
+    // failure than the stutter this replaced.
+    if (sb.buffered.length === 0) {
+      cleanup();
+      throw new Error("clip decoded to an empty buffer");
+    }
+
+    // Times relative to the clip, which `sequence` mode placed at 0. The fetched
+    // fragment starts at or before the line, so the offset is normally a
+    // fraction of a second.
+    const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
+    const from = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
+    audio.currentTime = from;
+
+    // Stop at the end of the LINE, not of the fetched fragments — the range
+    // overshoots on both sides deliberately.
+    //
+    // But NEVER let the stop point land at or before the start. If the seek got
+    // clamped, or the arithmetic is off, `timeupdate` fires once and pauses
+    // immediately: no sound, no error, and a promise that resolved successfully
+    // so the caller has nothing to fall back from. The floor makes the
+    // pathological case a short clip instead of a silent one.
+    const MIN_PLAY_SEC = 0.2;
+    const endSec = Math.min(
+      Math.max((endMs - clip.fragmentStartMs) / 1000, from + MIN_PLAY_SEC),
+      bufferedEnd,
+    );
+    const onTime = () => {
+      if (audio.currentTime >= endSec) {
+        audio.removeEventListener("timeupdate", onTime);
+        cleanup();
+      }
+    };
+    audio.addEventListener("timeupdate", onTime);
+    audio.addEventListener("ended", cleanup, { once: true });
+    // play() rejects under an autoplay policy — several awaits after the user's
+    // keypress, WebKit may no longer count this as user-initiated. Let it
+    // propagate so the caller falls back to speech rather than going quiet.
+    guard();
+    await audio.play();
+    guard();
+    return { stop: cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /** Longest we will wait for a clip before giving up and letting the caller
