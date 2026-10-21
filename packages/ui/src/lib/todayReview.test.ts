@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeToday, repeatTodayWord, removeTodayTarget, todayEpisodes, wordReviewKey } from "./todayReview";
+import { composeToday, repeatTodayWord, removeTodayTarget, todayEpisodes, todayShows, wordReviewKey } from "./todayReview";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { ReviewCard } from "./types";
 import type { WatchReviewItem } from "./watchReview";
@@ -16,6 +16,49 @@ export const moment: WatchReviewItem = {
 };
 
 describe("Today composition", () => {
+  it("lists library episodes even when none are in the current review batch", () => {
+    const library = [{ id: "Example/S01E02", title: "S01E02 Episode 2", show: "Example", lang: "ja" }] as LibraryEpisode[];
+    expect(todayEpisodes([], [], "ja", library).map(e => e.id)).toEqual(["Example/S01E02"]);
+  });
+  it("groups the full library by show, resolves aliases and sorts episodes naturally", () => {
+    const library = [
+      { id: "Example/S01E10", title: "S01E10 Episode 10", show: "Example", showId: "series-1", lang: "ja" },
+      { id: "Example/S01E2", title: "S01E2 Episode 2", captureId: "netflix_1", lang: "ja" },
+      { id: "restored", title: "S02E01", show: "Example", lang: null },
+      { id: "Film", title: "A film", lang: "ja" },
+      { id: "Spanish/S01E01", title: "S01E01", lang: "es" },
+    ] as LibraryEpisode[];
+    const groups = todayShows([word], [{ ...moment, show: "Old show name" }], "ja", library);
+    expect(groups.map(g => g.label)).toEqual(["A film", "Example"]);
+    expect(groups[1].episodes).toEqual([
+      { id: "Example/S01E2", label: "S01E2" }, { id: "Example/S01E10", label: "S01E10" }, { id: "restored", label: "S02E01" },
+    ]);
+  });
+  it("retains unmatched saved sources with useful labels", () => {
+    const groups = todayShows([word], [{ ...moment, episodeId: "saved-only" }], "ja");
+    expect(groups).toContainEqual({ id: "other-sources", label: "Other sources", episodes: [{ id: "netflix:1", label: "Netflix recording 1" }] });
+    expect(groups.find(g => g.label === "Example")?.episodes).toEqual([{ id: "saved-only", label: "Episode 1" }]);
+  });
+  it("keeps distinct captures with identical paths and labels independently selectable", () => {
+    const library = ["netflix_1", "netflix_2"].map((captureId, index) => ({ id: "Show/S01E01", title: "S01E01", captureId, lang: "ja", source: index === 0 ? "drive" : "daemon" })) as LibraryEpisode[];
+    const episodes = todayShows([], [], "ja", library)[0].episodes;
+    expect(episodes).toEqual([{ id: "netflix_1", label: "S01E01 · recording 1" }, { id: "netflix_2", label: "S01E01 · recording 2" }]);
+    expect(composeToday([word], [moment, { ...moment, id: "second", episodeId: "netflix:2", focus: "別" }], {
+      lang: "ja", now: 100, limit: 20, episodeIds: new Set(["netflix_2"]), library,
+    }).map(p => p.id)).toEqual(["episode:second"]);
+    const pathItem = { ...moment, episodeId: "Show/S01E01" };
+    expect(todayShows([], [pathItem], "ja", library)[0].episodes).toHaveLength(2);
+    expect(composeToday([], [pathItem], { lang: "ja", now: 100, limit: 20, library, episodeIds: new Set(["netflix_2"]) })).toMatchObject([{ item: pathItem }]);
+  });
+  it("filters both owners to a show and never widens an empty selection", () => {
+    const card = { ...word, contexts: [{ source: "episode:elsewhere:line:0", surface: "帰る", atMs: 0 }, word.context!] };
+    const options = { lang: "ja", now: 100, limit: 20, episodeIds: new Set(["netflix:1", "netflix:2"]) };
+    const items = [moment, { ...moment, id: "second", episodeId: "netflix:2", focus: "別" }, { ...moment, id: "other", episodeId: "other", focus: "外" }];
+    const result = composeToday([card, { ...word, lemma: "sample", exploration: true }], items, options);
+    expect(result.map(p => p.id)).toEqual(["episode:saved-1", expect.stringContaining("word:"), "episode:second"]);
+    expect(result.find(p => p.owner === "word")).toMatchObject({ context: word.context });
+    expect(composeToday([word], items, { ...options, episodeIds: new Set() })).toEqual([]);
+  });
   it("excludes known targets in both word directions and vocabulary episodes, retaining listening", () => {
     const items = [{ ...moment, focus: word.lemma }, { ...moment, id: "listen", focus: word.lemma, learningKind: "listening" as const }];
     const result = composeToday([word, { ...word, direction: "production" }], items,

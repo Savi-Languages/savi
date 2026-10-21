@@ -281,3 +281,32 @@ version bump is deferred until a release is requested.
   Prior and ready bundles are preserved under
   `~/Library/Application Support/Savi App Backups/20261021-100235-today-understanding-only/`.
   One permanent checkout remains; no PR, merge, or production deployment.
+
+## Today show and episode selection (21 October)
+
+- Replaced the incomplete flat episode menu with Show → Episode selectors.
+  The catalog starts from the full language-matching library (including legacy
+  unknown-language entries and native saved copies), then supplements saved
+  review sources. Show identities and aliases reuse the library's grouping;
+  episode labels sort naturally by season/episode number. Authoritative library
+  titles outrank stale saved-review labels; unmatched sources remain selectable.
+- Selecting a show filters both owners to that show's episodes. Episode choices
+  include recordings absent from the current batch. Changing shows resets the
+  episode; refreshing or changing batch size retains the selection. A missing
+  selected source remains empty instead of silently widening to all sources.
+- Distinct captures sharing a display path remain separate options. Explicit
+  library-path contexts follow the current daemon recording, while durable
+  capture/platform contexts retain their original recording identity.
+- Metadata loading disables the selectors without delaying an unfiltered
+  review session. Source failures warn that the catalog may be incomplete.
+  Vocabulary still filters the selected global batch: no oversized prefetch,
+  new source-filter backend, schedule migration, or review-history rewrite.
+  An empty scoped batch says “No matching review cards in this batch.”
+- Reproduced the original library-only episode omission in a failing test,
+  then passed all 46 affected composition/client/component tests, UI typecheck,
+  and 24 Today browser checks across desktop, 320px, and iPhone WebKit. Inspected
+  desktop and narrow-screen screenshots. A bounded read-only second review
+  found the shared-path issue; its fix was independently rechecked.
+- Local desktop build and installation pending below; physical phone testing
+  remains deferred by the user. Existing review modes and removed Producing
+  words entry-point behavior are preserved.

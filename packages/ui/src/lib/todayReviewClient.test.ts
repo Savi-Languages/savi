@@ -4,11 +4,12 @@ const mocks = vi.hoisted(() => ({
   api: { baseUrl: "https://cloud", token: "dev:a", getReviewSession: vi.fn(), postJson: vi.fn(), wordsBuckets: vi.fn() },
   queue: { enqueue: vi.fn(), pendingReviews: vi.fn(), pendingKnownWords: vi.fn() },
   drainSoon: vi.fn(), watch: vi.fn(),
-  library: vi.fn(),
+  library: vi.fn(), saved: vi.fn(),
 }));
 vi.mock("./instances", () => mocks);
 vi.mock("./watchReview", () => ({ watchReviewRequest: mocks.watch }));
 vi.mock("./immersion", () => ({ immersionLibrary: mocks.library }));
+vi.mock("./episodeDownloads", async importOriginal => ({ ...await importOriginal<typeof import("./episodeDownloads")>(), nativeEpisodeDownloads: () => ({ list: mocks.saved }) }));
 import { loadToday, loadTodayDetails, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade, todayScope, prepareTodayRemoval, saveTodayRemoval } from "./todayReviewClient";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
@@ -33,7 +34,36 @@ beforeEach(() => {
   mocks.api.wordsBuckets.mockResolvedValue({ buckets: {} });
   mocks.api.getReviewSession.mockResolvedValue({ cards: [] });
   mocks.library.mockResolvedValue({ episodes: [], warnings: [] });
+  mocks.saved.mockResolvedValue([]);
   mocks.watch.mockImplementation(async () => ({ items: [episodeItem] }));
+});
+it("includes saved mobile recordings and reports missing remote catalogs without preparing review", async () => {
+  const saved = { captureId: "netflix_1", episodeId: "Example/S01E01", title: "S01E01", lang: "ja", audioRevision: "saved-revision" };
+  mocks.saved.mockResolvedValue([saved]);
+  mocks.library.mockResolvedValue({ episodes: [], warnings: ["Drive recordings are unavailable."] });
+  const progress = vi.fn();
+  await loadToday(todayScope(), "ja", "comprehension", progress);
+  await vi.waitFor(() => expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({
+    library: [expect.objectContaining({ id: saved.episodeId, captureId: saved.captureId, drive: saved })],
+    warnings: ["Drive recordings are unavailable. The show list may be incomplete."], loadingSources: [],
+  })));
+  expect(mocks.library).toHaveBeenCalledWith({ prepareReview: false });
+  expect(mocks.api.getReviewSession).toHaveBeenCalledExactlyOnceWith("ja", 20, "comprehension");
+});
+it("uses an explicitly saved revision over its remote twin while keeping local recordings", async () => {
+  const remote = { captureId: "netflix_1", episodeId: "Show/one", title: "S01E01", lang: "ja", audioRevision: "remote" };
+  const saved = { ...remote, audioRevision: "saved" };
+  mocks.saved.mockResolvedValue([saved]);
+  mocks.library.mockResolvedValue({ episodes: [
+    { id: remote.episodeId, source: "drive", captureId: remote.captureId, drive: remote },
+    { id: "Other/one", title: "Other", source: "daemon", lang: "ja" },
+  ], warnings: [] });
+  const progress = vi.fn();
+  await loadToday(todayScope(), "ja", "comprehension", progress);
+  await vi.waitFor(() => expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ library: [
+    expect.objectContaining({ id: "Other/one", source: "daemon" }),
+    expect.objectContaining({ id: remote.episodeId, drive: saved }),
+  ] })));
 });
 it("removes words with a stable append-only known correction, never a grade or deletion", async () => {
   const removal = prepareTodayRemoval(todayScope(), word);

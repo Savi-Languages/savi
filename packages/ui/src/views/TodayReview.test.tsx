@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ save: vi.fn(), prepare: vi.fn(), load: vi.fn(), receipt: vi.fn(), discard: vi.fn(), remove: vi.fn(), prepareRemove: vi.fn() }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
@@ -31,6 +31,51 @@ async function start() {
   await screen.findByText("1 prompt in this batch");
   fireEvent.click(screen.getByRole("button", { name: "Start review" }));
 }
+it("lists shows before episodes, keeps filters across reloads, and resets the episode on show changes", async () => {
+  const library = [
+    { id: "Alpha/10", title: "S01E10", lang: "ja" }, { id: "Alpha/2", title: "S01E02", lang: "ja" },
+    { id: "Beta/1", title: "S01E01", lang: "ja" },
+  ];
+  const pool = { cards: [{ lemma: "帰る", direction: "comprehension", context: { source: "episode:Alpha/2:line:0" },
+    senses: [{ senseKey: "home", gloss: "go home" }] }], items: [], library, pendingWords: new Set(), warnings: [], loadingSources: [] };
+  mocks.load.mockResolvedValue(pool);
+  render(<TodayReview onBack={vi.fn()} />);
+  await screen.findByText("1 prompt in this batch");
+  const show = screen.getByRole("combobox", { name: "Show" });
+  const episode = screen.getByRole("combobox", { name: "Episode" });
+  expect((episode as HTMLSelectElement).disabled).toBe(true);
+  fireEvent.change(show, { target: { value: "Alpha" } });
+  expect(within(episode).getAllByRole("option").map(o => o.textContent)).toEqual(["All episodes in this show", "S01E02", "S01E10"]);
+  fireEvent.change(episode, { target: { value: "Alpha/10" } });
+  expect(screen.getByText("No matching review cards in this batch.")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("radio", { name: /^10$/ }));
+  await waitFor(() => expect((show as HTMLSelectElement).disabled).toBe(false));
+  expect((show as HTMLSelectElement).value).toBe("Alpha");
+  expect((episode as HTMLSelectElement).value).toBe("Alpha/10");
+  fireEvent.change(show, { target: { value: "Beta" } });
+  expect((episode as HTMLSelectElement).value).toBe("");
+  expect(within(episode).queryByText("S01E10")).toBeNull();
+  fireEvent.change(show, { target: { value: "" } });
+  await screen.findByText("1 prompt in this batch");
+});
+it("waits for catalog metadata before offering show choices and keeps a disappeared selection scoped", async () => {
+  const pool = { cards: [{ lemma: "帰る", direction: "comprehension", senses: [{ senseKey: "home", gloss: "home" }] }],
+    items: [], library: [], pendingWords: new Set(), warnings: [], loadingSources: ["Recording details"] };
+  let publish: (value: unknown) => void = () => {};
+  mocks.load.mockImplementation(async (_scope, _lang, _mode, progress) => { publish = progress; return pool; });
+  render(<TodayReview onBack={vi.fn()} />);
+  await screen.findByText("1 prompt in this batch");
+  const show = screen.getByRole("combobox", { name: "Show" });
+  expect((show as HTMLSelectElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(false);
+  act(() => publish({ ...pool, library: [{ id: "Alpha/1", title: "S01E01", lang: "ja" }], loadingSources: [] }));
+  fireEvent.change(show, { target: { value: "Alpha" } });
+  act(() => publish({ ...pool, loadingSources: [] }));
+  expect((show as HTMLSelectElement).value).toBe("Alpha");
+  expect(screen.getByText("Selected show unavailable")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(true);
+});
 it("distinguishes starting cards from the separate grades of a multi-meaning word", async () => {
   mocks.load.mockResolvedValue({ cards: [{ lemma: "帰る", direction: "comprehension", urgency: 1,
     senses: [{ senseKey: "home", gloss: "go home" }, { senseKey: "return", gloss: "return" }] }],

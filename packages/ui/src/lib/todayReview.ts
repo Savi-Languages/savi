@@ -3,6 +3,7 @@ import { contextsOf, RELEARN_GAP } from "./reviewSession";
 import { isWatchReviewReady, type WatchReviewItem } from "./watchReview";
 import type { ReviewCard, ReviewCardContext, ReviewDirection, ReviewSense } from "./types";
 import type { LibraryEpisode } from "./driveLibrary";
+import { episodeLabel, showGroups } from "./episodeDisplay";
 
 interface Prompt {
   id: string;
@@ -20,40 +21,82 @@ export function wordReviewKey(lang: string, lemma: string, direction: ReviewDire
   return JSON.stringify([lang, lemma, direction, sense]);
 }
 export function episodeKey(id: string, library: readonly LibraryEpisode[] = []): string {
-  return library.find(e => e.id === id || e.captureId === id || e.captureId === captureIdOf(id))?.id ?? id;
+  const captured = library.find(e => e.captureId && (e.captureId === id || e.captureId === captureIdOf(id)));
+  if (captured) return catalogEpisodeKey(captured, library);
+  // Library-path provenance refers to the current local recording, just like
+  // playback. Explicit capture provenance can still select an older twin.
+  const byPath = library.find(e => e.id === id && e.source === "daemon") ?? library.find(e => e.id === id);
+  if (byPath) return catalogEpisodeKey(byPath, library);
+  return id;
+}
+function catalogEpisodeKey(ep: LibraryEpisode, library: readonly LibraryEpisode[]): string {
+  // A display path can be reused by a distinct capture. Keep both selectable.
+  return ep.captureId && library.some(other => other.id === ep.id && other.captureId !== ep.captureId) ? ep.captureId : ep.id;
 }
 export function contextEpisode(context: ReviewCardContext, library: readonly LibraryEpisode[] = []): string | undefined {
   const ref = parseLineRef(context.source);
   const id = ref?.kind === "library" ? ref.episodeId : ref?.platformId;
   return id ? episodeKey(id, library) : undefined;
 }
-export function todayEpisodes(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []) {
-  const episodes = new Map<string, string>();
-  for (const card of cards) for (const context of contextsOf(card)) {
-    const id = contextEpisode(context, library);
-    if (id) episodes.set(id, id);
+export interface TodayShow { id: string; label: string; episodes: { id: string; label: string }[] }
+export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []): TodayShow[] {
+  type Source = { id: string; title: string; show?: string | null; showId?: string | null; captureId?: string | null; library?: boolean };
+  const episodes = new Map<string, Source>();
+  const fallback = (id: string) => id.replace(/^(netflix|youtube)[:_]/i, (_, platform: string) => `${platform === "netflix" ? "Netflix" : "YouTube"} recording `);
+  for (const ep of library) if (ep.lang == null || ep.lang === lang) {
+    episodes.set(catalogEpisodeKey(ep, library), { ...ep, title: ep.title || ep.id.split("/").at(-1)!, library: true });
   }
   for (const item of items) if (item.lang === lang) {
-    episodes.set(episodeKey(item.episodeId, library), [item.show, item.episodeTitle].filter(Boolean).join(" · ") || item.episodeId);
+    const id = episodeKey(item.episodeId, library);
+    if (!episodes.has(id)) episodes.set(id, { id, title: item.episodeTitle || fallback(id), show: item.show });
   }
-  return [...episodes].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
+  for (const card of cards) for (const context of contextsOf(card)) {
+    const id = contextEpisode(context, library);
+    if (id && !episodes.has(id)) episodes.set(id, { id, title: fallback(id) });
+  }
+  const groups = showGroups([...episodes.values()]);
+  const shows = new Map<string, TodayShow>();
+  for (const [id, ep] of episodes) {
+    const group = groups.keyFor(ep);
+    const key = group ?? (ep.library ? `episode:${id}` : "other-sources");
+    const label = groups.labelFor(ep) ?? (ep.library ? episodeLabel(ep) : "Other sources");
+    const show = shows.get(key) ?? { id: key, label, episodes: [] };
+    show.episodes.push({ id, label: episodeLabel(ep) });
+    shows.set(key, show);
+  }
+  const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+  for (const show of shows.values()) {
+    show.episodes.sort((a, b) => compare(a.label, b.label) || compare(a.id, b.id));
+    const labels = show.episodes.map(ep => ep.label);
+    const counts = new Map<string, number>();
+    for (const ep of show.episodes) if (labels.filter(label => label === ep.label).length > 1) {
+      const count = (counts.get(ep.label) ?? 0) + 1;
+      counts.set(ep.label, count);
+      ep.label += ` · recording ${count}`;
+    }
+  }
+  return [...shows.values()].sort((a, b) => compare(a.label, b.label) || compare(a.id, b.id));
+}
+export function todayEpisodes(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []) {
+  return todayShows(cards, items, lang, library).flatMap(show => show.episodes.map(ep => ({ id: ep.id, label: `${show.label} · ${ep.label}` })));
 }
 
 /** Presentation only. Never invent, merge, or modify a scheduling identity. */
 export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], options: {
-  lang: string; now: number; limit: number; episodeId?: string; pendingWords?: ReadonlySet<string>; knownWords?: ReadonlySet<string>; library?: readonly LibraryEpisode[];
+  lang: string; now: number; limit: number; episodeId?: string; episodeIds?: ReadonlySet<string>; pendingWords?: ReadonlySet<string>; knownWords?: ReadonlySet<string>; library?: readonly LibraryEpisode[];
 }): TodayPrompt[] {
   const { lang, now, episodeId, pendingWords } = options;
   const seen = new Set<string>();
   const library = options.library ?? [];
+  const allowed = episodeId ? new Set([episodeKey(episodeId, library)]) : options.episodeIds;
   const words: TodayPrompt[][] = [];
   for (const card of cards) {
     if (options.knownWords?.has(card.lemma)) continue;
     // An episode-restricted sample is not the scheduler's unbiased sample.
-    if (episodeId && card.exploration) continue;
-    const originContexts = contextsOf(card).filter(c => !episodeId || contextEpisode(c, library) === episodeId);
+    if (allowed && card.exploration) continue;
+    const originContexts = contextsOf(card).filter(c => !allowed || allowed.has(contextEpisode(c, library) ?? ""));
     const context = originContexts[0];
-    if (episodeId && !context) continue;
+    if (allowed && !context) continue;
     const group: Extract<TodayPrompt, { owner: "word" }>[] = [];
     for (const sense of card.senses) {
       const key = wordReviewKey(lang, card.lemma, card.direction, sense.senseKey);
@@ -73,7 +116,7 @@ export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], opti
   const known = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known" && !i.learningPoint && i.learningKind !== "listening")
     .map(i => i.focus.trim()).filter(Boolean));
   const episodes: TodayPrompt[] = items
-    .filter(i => i.lang === lang && isWatchReviewReady(i, now) && (!episodeId || episodeKey(i.episodeId, library) === episodeId)
+    .filter(i => i.lang === lang && isWatchReviewReady(i, now) && (!allowed || allowed.has(episodeKey(i.episodeId, library)))
       && (i.learningKind === "listening" || !options.knownWords?.has(i.learningPoint?.term ?? i.focus.trim()))
       && (i.learningPoint || i.learningKind === "listening" || !known.has(i.focus.trim())))
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs)

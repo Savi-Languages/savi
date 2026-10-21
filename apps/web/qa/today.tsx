@@ -53,7 +53,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
         + (savedExplanation ? '<div class="section"><div class="section-title">In Context</div><p>In this scene, the speaker realizes it is time to go home.</p></div>' : ''),
     });
   }
-  if (path === "/v2/episodes") return respond({ episodes: [] });
+  if (path === "/v2/episodes") return respond({ episodes: params.has("catalog") ? [
+    { id: "qa-episode", title: "S01E02 Episode 2", show: "Synthetic show", showId: "show-a", lang: "ja" },
+    { id: "qa-ten", title: "S01E10 Episode 10", show: "Synthetic show", showId: "show-a", lang: "ja" },
+    { id: "qa-one", title: "S01E01 Episode 1", show: "Synthetic show", showId: "show-a", lang: "ja" },
+    { id: "other-one", title: "S01E01", show: "Another show with a very long name for narrow screens", showId: "show-b", lang: "ja" },
+  ] : [] });
   if (path === "/v2/settings") return respond({ settings: {} });
   if (path === "/v2/events") { for (const action of body?.actions ?? []) if (action.kind === "marked_known") known.add(action.lemma); return respond({ accepted: 1 }); }
   if (path === "/v2/review/rate") return respond({ accepted: 1 });

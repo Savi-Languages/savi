@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAppLang } from "../lib/appLang";
 import { knowledgeRevision, subscribeKnowledge } from "../lib/knowledgeChanges";
-import { composeToday, episodeKey, repeatTodayWord, removeTodayTarget, todayEpisodes, type TodayPrompt } from "../lib/todayReview";
+import { composeToday, episodeKey, repeatTodayWord, removeTodayTarget, todayShows, type TodayPrompt } from "../lib/todayReview";
 import { SidecarCache } from "../lib/encounterLine";
 import {
   discardTodayEpisode, loadToday, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade,
@@ -23,6 +23,7 @@ export default function TodayReview({ onBack, onMode }: { onBack: () => void; on
 function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: string; onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
   const [pool, setPool] = useState<TodayPool | null>(null);
   const [episodeId, setEpisodeId] = useState("");
+  const [showId, setShowId] = useState("");
   const [limit, setLimit] = useState(20);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -40,7 +41,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     let current = true;
-    setLoading(true); setError(""); setPool(null); setEpisodeId("");
+    setLoading(true); setError(""); setPool(null);
     setReceiptError(false);
     try { setReceipt(!!pendingTodayEpisode(scope)); }
     catch { setReceipt(false); setReceiptError(true); setError("A pending episode grade could not be read. Vocabulary review is still available."); }
@@ -55,10 +56,15 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [scope, lang, limit, revision]);
-  const options = useMemo(() => pool ? todayEpisodes(pool.cards, pool.items, lang, pool.library) : [], [pool, lang]);
+  const shows = useMemo(() => pool ? todayShows(pool.cards, pool.items, lang, pool.library) : [], [pool, lang]);
+  const selectedShow = shows.find(show => show.id === showId);
+  const catalogLoading = loading || !!pool?.loadingSources?.includes("Recording details");
+  const selectionLoading = loading || (!!showId && catalogLoading);
   const prompts = useMemo(() => pool ? composeToday(pool.cards, receiptError ? [] : pool.items, {
-    lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
-  }) : [], [pool, lang, limit, episodeId, receiptError]);
+    lang, now: Date.now(), limit, episodeIds: showId ? new Set(selectedShow?.episodes
+      .filter(ep => !episodeId || ep.id === episodeId).map(ep => ep.id) ?? []) : undefined,
+    pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
+  }) : [], [pool, lang, limit, showId, selectedShow, episodeId, receiptError]);
   const item = session?.prompts[session.pos];
   const readyCards = prompts.filter(p => p.owner === "episode" || !p.continueRevealed);
   const wordCount = readyCards.filter(p => p.owner === "word").length;
@@ -162,18 +168,29 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         <div className="today-ready-top">
           <div>
             <p className="today-eyebrow">Your next session</p>
-            <div className="today-ready-count"><strong>{loading ? "—" : readyCards.length}</strong><span>{readyCards.length === 1 ? "card" : "cards"}<br />available now</span></div>
+            <div className="today-ready-count"><strong>{selectionLoading ? "—" : readyCards.length}</strong><span>{readyCards.length === 1 ? "card" : "cards"}<br />available now</span></div>
             <p className="today-ready-caption">A little practice with words and moments you’ve met.</p>
           </div>
           <div className="today-mix" aria-label="Session mix">
-            <div><span className="today-mix-icon"><Icon name="cards" size={20} /></span><span>Vocabulary</span><strong>{loading ? "—" : wordCount}</strong></div>
-            <div><span className="today-mix-icon episode"><Icon name="captions" size={20} /></span><span>Due episode items</span><strong>{loading ? "—" : episodeCount}</strong></div>
+            <div><span className="today-mix-icon"><Icon name="cards" size={20} /></span><span>Vocabulary</span><strong>{selectionLoading ? "—" : wordCount}</strong></div>
+            <div><span className="today-mix-icon episode"><Icon name="captions" size={20} /></span><span>Due episode items</span><strong>{selectionLoading ? "—" : episodeCount}</strong></div>
           </div>
         </div>
         <div className="today-options">
+          <label className="today-source"><span>Show</span>
+            <select className="savi-select" value={showId} disabled={catalogLoading || busy || receipt} onChange={e => {
+              setShowId(e.target.value); setEpisodeId("");
+            }}>
+              <option value="">{catalogLoading ? "Loading shows…" : "All shows and sources"}</option>
+              {showId && !selectedShow && <option value={showId}>Selected show unavailable</option>}
+              {shows.map(show => <option key={show.id} value={show.id}>{show.label}</option>)}
+            </select>
+          </label>
           <label className="today-source"><span>Episode</span>
-            <select className="savi-select" value={episodeId} disabled={loading || busy || receipt} onChange={e => setEpisodeId(e.target.value)}>
-              <option value="">All episodes and sources</option>{options.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
+            <select className="savi-select" value={episodeId} disabled={!selectedShow || catalogLoading || busy || receipt} onChange={e => setEpisodeId(e.target.value)}>
+              <option value="">{showId ? "All episodes in this show" : "Choose a show first"}</option>
+              {episodeId && !selectedShow?.episodes.some(ep => ep.id === episodeId) && <option value={episodeId}>Selected episode unavailable</option>}
+              {selectedShow?.episodes.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
           </label>
           <fieldset className="today-size"><legend>Starting cards</legend>
@@ -182,15 +199,16 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
                 disabled={busy || receipt} onChange={() => setLimit(n)} /><span>{n}</span></label>)}
             </div>
           </fieldset>
+          <p className="today-source-hint">Browse your library by show, then episode. Choices include episodes with no cards in this batch.</p>
         </div>
         <div className="today-start-row">
           <div className="today-start-info" role="status">
-            {loading ? <p>Loading your review batch…</p> : <p>{prompts.length ? `${prompts.length} ${prompts.length === 1 ? "prompt" : "prompts"} in this batch` : "No prompts available for this selection."}</p>}
+            {selectionLoading ? <p>Loading your review batch…</p> : <p>{prompts.length ? `${prompts.length} ${prompts.length === 1 ? "prompt" : "prompts"} in this batch` : showId ? "No matching review cards in this batch." : "No prompts available for this selection."}</p>}
             <span>Recall first. Reveal, then rate.</span>
           </div>
           <div className="today-start-actions">
             <button className="today-refresh" disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
-            <button className={`${todayPrimaryButton} today-start`} disabled={loading || busy || receipt || !prompts.length}
+            <button className={`${todayPrimaryButton} today-start`} disabled={selectionLoading || busy || receipt || !prompts.length}
               onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(""); }}>
               Start review<Icon name="chevron-right" size={18} />
             </button>

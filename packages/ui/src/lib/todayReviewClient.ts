@@ -6,7 +6,8 @@ import { wordReviewKey, type TodayPrompt } from "./todayReview";
 import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "./types";
 import type { RichReviewCard } from "./reviewCard";
 import { immersionLibrary } from "./immersion";
-import type { LibraryEpisode } from "./driveLibrary";
+import { mergeLibrary, type LibraryEpisode } from "./driveLibrary";
+import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 
 function actionId(): string {
@@ -93,7 +94,16 @@ export async function loadToday(scope: string, lang: string, direction: ReviewDi
   // Audio metadata must never hold the review batch hostage. It can improve
   // episode aliases after the first source appears, without changing a session
   // that the learner has already started.
-  void immersionLibrary({ prepareReview: false }).then(result => { library = result.episodes; })
+  void Promise.all([
+    immersionLibrary({ prepareReview: false }),
+    (nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([])).catch(() => {
+      warnings.push("Saved recordings are unavailable. The show list may be incomplete."); return [];
+    }),
+  ]).then(([result, saved]) => {
+    warnings.push(...result.warnings.map(w => `${w} The show list may be incomplete.`));
+    library = mergeLibrary(result.episodes.filter(ep => ep.source === "daemon"),
+      withSavedEpisodes(result.episodes.flatMap(ep => ep.drive ? [ep.drive] : []), saved));
+  })
     .catch(() => { warnings.push("Recording details are unavailable. Some episode aliases may be separate."); })
     .finally(() => { loading.delete("Recording details"); publish(); });
   await Promise.all([knowledge, vocabulary, episodes]);

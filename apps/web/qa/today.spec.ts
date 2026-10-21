@@ -98,6 +98,40 @@ test("setup has keyboard-operable choices and remains readable with larger text"
   await page.screenshot({ path: info.outputPath("today-setup-large-text.png"), fullPage: true });
 });
 
+test("show selection exposes its complete ordered episode catalog and filters the batch", async ({ page }, info) => {
+  await page.goto("/qa/today.html?catalog");
+  await page.getByRole("button", { name: /Today · Preview/ }).click();
+  const show = page.getByRole("combobox", { name: "Show", exact: true });
+  const episode = page.getByRole("combobox", { name: "Episode", exact: true });
+  await expect(show).toBeEnabled();
+  await expect(episode).toBeDisabled();
+  await expect(show.locator("option")).toHaveText(["All shows and sources", "Another show with a very long name for narrow screens", "Synthetic show"]);
+  await show.selectOption("show-a");
+  await expect(episode.locator("option")).toHaveText(["All episodes in this show", "S01E01", "S01E02", "S01E10"]);
+  await expect(page.getByText("1 prompt in this batch")).toBeVisible();
+  await episode.selectOption("qa-ten");
+  await expect(page.getByText("No matching review cards in this batch.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start review" })).toBeDisabled();
+  await page.getByRole("radio", { name: "10", exact: true }).check();
+  await expect(show).toBeEnabled();
+  await expect(show).toHaveValue("show-a");
+  await expect(episode).toHaveValue("qa-ten");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(episode).toBeEnabled();
+  await expect(episode).toHaveValue("qa-ten");
+  await show.selectOption("show-b");
+  await expect(episode).toHaveValue("");
+  await expect(episode.locator("option")).toHaveText(["All episodes in this show", "S01E01"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("today-show-episode.png"), fullPage: true });
+  await show.selectOption("show-a");
+  await episode.selectOption("qa-episode");
+  await page.getByRole("button", { name: "Start review" }).click();
+  await expect(page.getByText("Prompt 1 of 1 · 0 reviewed")).toBeVisible();
+  const calls = await page.evaluate(() => (window as any).todayQaCalls);
+  expect(calls.some((c: any) => c.method === "PUT" || c.path === "/v2/review/rate")).toBe(false);
+});
+
 
 test("Today supports word lookup, highlighted readings, saved display choices and explicit AI retry", async ({ page }, info) => {
   await openToday(page, "?failAI");
