@@ -129,3 +129,21 @@ version bump is deferred until a release is requested.
 - Details use the same resolved encounter as the sentence. The reported
   missing episode knowledge notification was a false positive: the existing
   watchReviewRequest helper already emits it for already_known.
+
+### Refinement delivery state
+
+- Feature source `91a8e446f3867ba5c13c845cb62dc6d64954e53a` is committed and
+  pushed. Focused tests passed (two CPU-contention timeouts passed on isolated
+  rerun), UI/web/mobile typechecks passed, and all 15 browser checks passed
+  again after review fixes.
+- The normal desktop bundle built successfully and passed deep/strict signing
+  verification. Its executable contains `91a8e446f386`; SHA-256 is
+  `b0bdb50e0d109c5daa794f4c371776505e58027f2d05e6f00411e56928c2182c`.
+- Both the prior app and the ready build are preserved under
+  `~/Library/Application Support/Savi App Backups/20261020-212624-before-today-refinements/`.
+  The new bundle is named `Ready-91a8e446f-Savi.app`.
+- Installation and native verification are pending the user's choice about
+  ending the active Today session. The current app is still running source
+  `7cd2ab9440ee`; its last observed session had eight saved reviews. No
+  production writes were made for QA, no learner data was deleted, and no
+  merge or production deployment occurred. One permanent checkout remains.
