@@ -166,3 +166,18 @@ version bump is deferred until a release is requested.
   keyboard choice changes and enlarged text. Screenshot review found no material
   layout or contrast defect. These use a synthetic account; native-shell
   verification follows installation. Phone hardware testing remains deferred.
+
+### Visual refinement delivery state
+
+- UI source `6c4cf7c33cfe` is committed and pushed; the release desktop build
+  succeeded and its normal-identifier bundle passed deep/strict signing checks.
+  Executable SHA-256:
+  `3be5204e2809607194e916253218ed0458077a3363e44092079e4506cb799ecf`.
+- Ready bundle, screenshots, and installation notes are preserved under
+  `~/Library/Application Support/Savi App Backups/20261020-231818-today-design/`.
+  Bundle name: `Ready-6c4cf7c33-Savi.app`. This supersedes the earlier ready build.
+- The user remained in an Antihero episode review with its dictionary open, so
+  the app was not restarted. Live `/v2/info` still reports `7cd2ab9440ee`; capture
+  state is empty. Installation and native-shell verification remain pending a
+  safe restart. Existing app data and the active review were not changed.
+- No PR, merge, or production deployment. One permanent checkout remains.
