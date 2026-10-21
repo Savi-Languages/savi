@@ -361,3 +361,27 @@ version bump is deferred until a release is requested.
   `~/Library/Application Support/Savi App Backups/20261021-102649-remove-immersion/`.
   Code pushed; one permanent checkout remains. No PR, merge, or production
   deployment. Physical phone validation remains deferred.
+
+## Focused Today study page (21 October)
+
+- Active review now begins with a compact prompt counter, thin progress bar,
+  and Finish session control, immediately followed by the card. Setup title,
+  Preview badge, tagline, alternate-mode navigation, and switching explanation
+  stay outside the active session. Finishing returns to setup, where the two
+  original modes remain available.
+- Ordinary comprehension cards keep the origin, target, original audio,
+  reveal, grading, optional details, display settings, and Remove from review.
+  Removed redundant Meaning recall badges and repeated instructions; listening
+  and multiple-meaning prompts retain the guidance needed for their task.
+- Routine save confirmations remain available to assistive technology without
+  shifting the next card. Save failures, uncertain receipts, retry controls,
+  superseded schedules, and exit locks remain visible and unchanged. Advancing
+  returns scroll and keyboard focus to the top of the new prompt.
+- All 19 affected component tests, UI typecheck, and 24 Today browser checks
+  passed across desktop, 320px, and iPhone WebKit. The browser checks verify
+  card placement, reveal visibility, stable layout after grading, focus, and
+  returning through Finish session to the original modes. Inspected front/back
+  screenshots at desktop and narrow widths. A bounded read-only audit found no
+  concrete issue with focus, retry, or scheduling preservation.
+- Local normal-app build and delivery follow below. No schema, scheduling,
+  history, backend, or Anki changes. Physical phone testing remains deferred.

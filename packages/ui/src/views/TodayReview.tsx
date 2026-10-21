@@ -33,7 +33,9 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
   const [receipt, setReceipt] = useState(false);
   const [receiptError, setReceiptError] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; important?: boolean } | null>(null);
+  const pageStart = useRef<HTMLDivElement>(null);
+  const studyStart = useRef<HTMLElement>(null);
   const inFlight = useRef(false);
   const pending = useRef<TodayGrade | null>(null);
   const pendingRemoval = useRef<TodayRemoval | null>(null);
@@ -66,6 +68,12 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
     pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
   }) : [], [pool, lang, limit, showId, selectedShow, episodeId, receiptError]);
   const item = session?.prompts[session.pos];
+  useEffect(() => {
+    if (!session) return;
+    const start = studyStart.current ?? pageStart.current;
+    start?.scrollIntoView?.({ block: "start" });
+    start?.focus({ preventScroll: true });
+  }, [session?.pos]);
   const readyCards = prompts.filter(p => p.owner === "episode" || !p.continueRevealed);
   const wordCount = readyCards.filter(p => p.owner === "word").length;
   const episodeCount = readyCards.length - wordCount;
@@ -81,8 +89,8 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       const outcome = await saveTodayGrade(pending.current);
       if (!current()) return;
       pending.current = null; setReceipt(false);
-      setNotice(outcome === "queued" ? "Word grade saved on this device for sync."
-        : outcome === "saved" ? "Episode grade saved." : "Episode schedule changed. No new grade was sent.");
+      setNotice({ text: outcome === "queued" ? "Word grade saved on this device for sync."
+        : outcome === "saved" ? "Episode grade saved." : "Episode schedule changed. No new grade was sent.", important: outcome === "superseded" });
       setSession(s => s ? { ...s, prompts: repeatTodayWord(s.prompts, s.pos, rating), pos: s.pos + 1,
         reviewed: s.reviewed + (outcome === "superseded" ? 0 : 1), skipped: s.skipped + (outcome === "superseded" ? 1 : 0) } : null);
     } catch {
@@ -101,8 +109,8 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       const outcome = await saveTodayRemoval(pendingRemoval.current);
       if (!current()) return;
       pendingRemoval.current = null;
-      setNotice(outcome === "queued" ? "Marked known on this device; waiting to sync. Removed from Today."
-        : "Marked known and removed from Today. Past reviews are kept.");
+      setNotice({ text: outcome === "queued" ? "Marked known on this device; waiting to sync. Removed from Today."
+        : "Marked known and removed from Today. Past reviews are kept." });
       setSession(s => s ? { ...s, prompts: removeTodayTarget(s.prompts, s.pos), pos: s.pos + 1, removed: s.removed + 1 } : null);
     } catch {
       if (current()) setError("We could not confirm removal. Retry to save the same known action before continuing.");
@@ -113,8 +121,8 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
     inFlight.current = true; setBusy(true); setError("");
     try {
       const outcome = await retryTodayEpisode(scope);
-      if (current()) { setReceipt(false); setNotice(outcome === "saved" ? "Previous episode grade confirmed."
-        : "Episode schedule changed. Retry cleared without sending another grade."); setRevision(n => n + 1); }
+      if (current()) { setReceipt(false); setNotice({ text: outcome === "saved" ? "Previous episode grade confirmed."
+        : "Episode schedule changed. Retry cleared without sending another grade.", important: true }); setRevision(n => n + 1); }
     } catch {
       if (current()) setError("The previous episode grade could not be confirmed. Reconnect and retry.");
     } finally { inFlight.current = false; if (current()) setBusy(false); }
@@ -129,19 +137,29 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       pending.current = null;
       setReceipt(false); setReceiptError(false); setConfirmDiscard(false); setError("");
       setSession(null); setRevision(n => n + 1);
-      setNotice("Retry stopped. Any grade already saved on the server remains in your history.");
+      setNotice({ text: "Retry stopped. Any grade already saved on the server remains in your history.", important: true });
     } catch { setError("This device could not clear the retry. Vocabulary review remains available after reopening Today."); }
   }
-  return <div className="today-page">
-    <header className="today-heading">
+  return <div ref={pageStart} tabIndex={session ? -1 : undefined} className={`today-page${session ? " today-study" : ""}`}>
+    {!session && <header className="today-heading">
       <button className="today-back" disabled={busy || locked} onClick={onBack}>
         <Icon name="chevron-left" size={16} />Back to Review
       </button>
       <div className="today-title-row"><h1>Today</h1><span className="today-preview">Preview</span></div>
       <p>Keep what you learn within reach.</p>
-    </header>
-    {session && onMode && <ReviewModes onMode={onMode} disabled={busy || locked} compact />}
-    {notice && <p role="status" className="today-notice"><Icon name="check" size={16} />{notice}</p>}
+    </header>}
+    {session && <h1 className="sr-only">Review session</h1>}
+    {session && item && <section ref={studyStart} tabIndex={-1} className="today-session-progress" aria-label="Session progress">
+      <div>
+        <p aria-label={`Prompt ${session.pos + 1} of ${session.prompts.length}`}><strong>{session.pos + 1}</strong><span aria-hidden="true"> / </span>{session.prompts.length}</p>
+        <button className="today-finish" disabled={busy || locked} onClick={finish}>Finish session<Icon name="x" size={15} /></button>
+      </div>
+      <progress aria-label="Prompts completed" max={session.prompts.length} value={session.pos} />
+    </section>}
+    {session && !item && <button className="today-back" onClick={onBack}><Icon name="chevron-left" size={16} />Back to Review</button>}
+    {notice && <p role="status" aria-atomic="true" className={session && !notice.important ? "sr-only" : "today-notice"}>
+      <Icon name="check" size={16} />{notice.text}
+    </p>}
     {error && <p role="alert" className="today-alert"><Icon name="warning" size={18} />{error}</p>}
     {pending.current && !busy && <button className={todayButton} onClick={() => void grade(pending.current!.rating)}>Retry saving grade</button>}
     {pendingRemoval.current && !busy && <div className="today-recovery">
@@ -149,7 +167,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       <p>You can stop retrying and end this session. If removal already reached the server, stopping will not undo it.</p>
       <button className={todayButton} onClick={() => {
         pendingRemoval.current = null; setError(""); setSession(null); setRevision(n => n + 1);
-        setNotice("Removal retry stopped. Any saved knowledge and review history are kept.");
+        setNotice({ text: "Removal retry stopped. Any saved knowledge and review history are kept.", important: true });
       }}>Stop retrying removal</button>
     </div>}
     {(receipt || receiptError || pending.current?.prompt.owner === "episode") && !busy && <div className="today-recovery">
@@ -209,7 +227,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
           <div className="today-start-actions">
             <button className="today-refresh" disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
             <button className={`${todayPrimaryButton} today-start`} disabled={selectionLoading || busy || receipt || !prompts.length}
-              onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(""); }}>
+              onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(null); }}>
               Start review<Icon name="chevron-right" size={18} />
             </button>
           </div>
@@ -229,11 +247,6 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         </div>
       </details>
     </> : item ? <>
-      <section className="today-session-progress" aria-label="Session progress">
-        <div><p>Prompt <strong>{session.pos + 1}</strong> of {session.prompts.length}<span> · {session.reviewed} reviewed</span></p>
-          <button className="today-refresh" disabled={busy || locked} onClick={finish}>Finish session</button></div>
-        <progress aria-label="Prompts completed" max={session.prompts.length} value={session.pos} />
-      </section>
       <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={locked} sidecars={sidecars}
         onGrade={rating => void grade(rating)} onRemove={() => void remove()} />
     </> : <section className="today-complete">
@@ -247,19 +260,18 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
   </div>;
 }
 
-function ReviewModes({ onMode, disabled, compact = false }: {
-  onMode: (mode: "watching" | "words") => void; disabled: boolean; compact?: boolean;
+function ReviewModes({ onMode, disabled }: {
+  onMode: (mode: "watching" | "words") => void; disabled: boolean;
 }) {
   const modes = [
     { id: "watching", title: "Review by episode", detail: "Return to a specific story.", icon: "captions" },
     { id: "words", title: "Flashcards", detail: "Your familiar word practice.", icon: "cards" },
   ] as const;
-  return <nav className={compact ? "today-modes compact" : "today-modes"} aria-label="Other review modes">
-    {!compact && <div className="today-modes-heading"><h2>More ways to review</h2><span>Your original modes</span></div>}
+  return <nav className="today-modes" aria-label="Other review modes">
+    <div className="today-modes-heading"><h2>More ways to review</h2><span>Your original modes</span></div>
     <div className="today-mode-links">{modes.map(mode => <button key={mode.id} disabled={disabled} onClick={() => onMode(mode.id)}>
-      <Icon name={mode.icon} size={20} /><span><strong>{mode.title}</strong>{!compact && <small>{mode.detail}</small>}</span>
-      {!compact && <Icon name="chevron-right" size={16} />}
+      <Icon name={mode.icon} size={20} /><span><strong>{mode.title}</strong><small>{mode.detail}</small></span>
+      <Icon name="chevron-right" size={16} />
     </button>)}</div>
-    {compact && <p>Switching modes ends this session and keeps saved reviews.</p>}
   </nav>;
 }

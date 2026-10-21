@@ -87,11 +87,11 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
   const showAudio = (revealed ? display.back.audio : (!production && (listening || display.front.audio)));
   const grades = allGrades ? GRADES : GRADES.filter(g => g.rating === 1 || g.rating === 3);
   return <article className="today-card space-y-5 border border-border bg-surface p-5 sm:p-8" aria-label="Today review card">
-    <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+    {(shown.origin || listening || production) && <div className="today-card-meta flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
       {shown.origin && <span className="today-card-origin"><Icon name="captions" size={18} /><span>{prompt.owner === "episode" ? [prompt.item.show, prompt.item.episodeTitle].filter(Boolean).join(" · ") || "Origin not recorded" : origin?.label ?? "Loading origin…"}</span></span>}
-      <span className="today-card-kind">{listening ? "Listening" : production ? "Production" : "Meaning recall"}</span>
-    </div>
-    <p className="text-sm text-muted">{listening ? "Listen, then recall the meaning." : production ? "Recall the word." : multipleMeanings ? "Recall as many meanings as you can, then grade each meaning." : "Recall the meaning of this target."}</p>
+      {(listening || production) && <span className="today-card-kind">{listening ? "Listening" : "Production"}</span>}
+    </div>}
+    {(listening || production || multipleMeanings) && <p className="text-sm text-muted">{listening ? "Listen, then recall the meaning." : production ? "Recall the word." : "Recall as many meanings as you can, then grade each meaning."}</p>}
     {!listening && <p className="today-card-target break-words font-medium" lang={production ? undefined : prompt.lang}>{production ? prompt.answer : prompt.target || sentence}</p>}
     {!revealed && !listening && !production && display.front.sentence && sentence && <section aria-label="Original sentence hint" className="rounded-xl bg-surface-2 p-4">
       <p className="mb-2 text-xs text-muted">Sentence hint</p><p className="whitespace-pre-wrap break-words text-lg" lang={prompt.lang}>{sentence}</p>
@@ -119,7 +119,6 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
             ? <ReviewSentence key={`${scope}:${sentence}`} text={sentence} lang={prompt.lang} highlight={prompt.target} />
             : <p className="whitespace-pre-wrap break-words text-lg" lang={prompt.lang}>{sentence}</p>}</div>
         </section> : <p className="text-sm text-muted">{origin ? "The original sentence is not available for this saved encounter." : "Loading original sentence…"}</p>)}
-        <p className="text-sm text-muted">Rate what you recalled before revealing the answer.</p>
         <div className={`grid gap-2 ${allGrades ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
           {grades.map(g => <button key={g.rating} className={g.rating === 3 ? todayPrimaryButton : todayButton}
             disabled={busy || locked} onClick={() => onGrade(g.rating)}>{g.label}</button>)}
@@ -136,8 +135,10 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
       </section>}
     <TodayCardDisplayOptions value={display} richDetails={prompt.lang === "ja"} onChange={value => { setDisplay(value); saveTodayCardDisplay(scope, value); }} />
     <div className="today-card-remove border-t border-border pt-4">
-      <button className={todayButton} disabled={busy || locked} onClick={onRemove}><Icon name="check" size={16} />Remove from review</button>
-      <p className="text-xs text-muted">Mark {listening ? "this listening item" : "this target"} as known and stop including it in Today. Your past reviews are kept.</p>
+      <button className={todayButton} disabled={busy || locked} onClick={onRemove}
+        title={`Mark ${listening ? "this listening item" : "this target"} as known. Your past reviews are kept.`}>
+        <Icon name="check" size={16} />Remove from review
+      </button>
     </div>
   </article>;
 }

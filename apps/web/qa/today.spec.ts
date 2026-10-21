@@ -17,6 +17,15 @@ async function openToday(page: import("@playwright/test").Page, query = "") {
 }
 test("shared cards reveal optional details, preserve owner writes, and fit the viewport", async ({ page }, info) => {
   await openToday(page);
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Other review modes" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Back to Review" })).toHaveCount(0);
+  await expect(page.getByText("Recall the meaning of this target.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show answer" })).toBeInViewport();
+  const card = page.getByRole("article", { name: "Today review card" });
+  const initialTop = (await card.boundingBox())!.y;
+  expect(initialTop).toBeLessThan(110);
+  await page.screenshot({ path: info.outputPath("today-focused-front.png"), fullPage: true });
   await expect(page.getByText("to go home; to return", { exact: true })).toBeHidden();
   await page.getByRole("button", { name: "Show answer" }).click();
   await page.getByText("More details", { exact: true }).click();
@@ -25,6 +34,8 @@ test("shared cards reveal optional details, preserve owner writes, and fit the v
   await page.screenshot({ path: info.outputPath("today-shared-card.png"), fullPage: true });
   await page.getByRole("button", { name: "Good", exact: true }).click();
   await expect(page.getByText("秩序", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Session progress" })).toBeFocused();
+  expect(Math.abs((await card.boundingBox())!.y - initialTop)).toBeLessThan(4);
   await page.getByRole("button", { name: "Show answer" }).click();
   await page.getByRole("button", { name: "Good", exact: true }).click();
   await expect(page.getByText("Session complete", { exact: true })).toBeVisible();
@@ -73,10 +84,12 @@ test("removed words stay out of a reopened Today batch without recording grades"
   expect(calls.some(c => c.path === "/v2/review/rate")).toBe(false);
   expect(calls.filter(c => c.path === "/v2/watch-review/qa-moment").every(c => c.body.rating === "already_known")).toBe(true);
 });
-test("Today keeps Flashcards and episode review without the removed immersion mode", async ({ page }) => {
+test("Today keeps alternate modes on setup and returns there through Finish session", async ({ page }) => {
   await openToday(page);
-  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button")).toHaveText(["Review by episode", "Flashcards"]);
-  await page.getByRole("button", { name: "Flashcards", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Other review modes" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button")).toHaveCount(2);
+  await page.getByRole("button", { name: /^Flashcards/ }).click();
   await expect(page.getByRole("heading", { name: "Flashcards", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Back/ }).first().click();
   await expect(page.getByRole("button", { name: /Review by episode/ })).toBeVisible();
@@ -129,7 +142,7 @@ test("show selection exposes its complete ordered episode catalog and filters th
   await show.selectOption("show-a");
   await episode.selectOption({ label: "S01E02" });
   await page.getByRole("button", { name: "Start review" }).click();
-  await expect(page.getByText("Prompt 1 of 1 · 0 reviewed")).toBeVisible();
+  await expect(page.getByLabel("Prompt 1 of 1", { exact: true })).toBeVisible();
   const calls = await page.evaluate(() => (window as any).todayQaCalls);
   expect(calls.some((c: any) => c.method === "PUT" || c.path === "/v2/review/rate")).toBe(false);
 });
