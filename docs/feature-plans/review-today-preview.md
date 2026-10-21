@@ -385,3 +385,15 @@ version bump is deferred until a release is requested.
   concrete issue with focus, retry, or scheduling preservation.
 - Local normal-app build and delivery follow below. No schema, scheduling,
   history, backend, or Anki changes. Physical phone testing remains deferred.
+- Installed source `48c7dacc8025` at `/Applications/Savi.app`. Live `/v2/info`,
+  running process path, strict signature verification, and executable hash agree.
+  Native QA confirmed the compact progress/card front, preserved show origin and
+  original-audio control, answer and original sentence, and Finish returning to
+  setup with the original modes. Zero grades/removals were submitted during QA.
+  App replacement happened from idle setup with no capture.
+- Executable SHA-256:
+  `2f07597c8151344ba8291c9988d247dc24b1c2999b72931f37ed2a756ceff81e`.
+  Prior/ready bundles, build metadata, and restoration instructions are under
+  `~/Library/Application Support/Savi App Backups/20261021-103344-focused-review/`.
+  Existing data and history are retained. Code pushed; one permanent checkout
+  remains. No PR, merge, or production deployment. Phone hardware QA deferred.
