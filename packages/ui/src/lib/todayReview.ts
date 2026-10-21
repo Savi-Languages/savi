@@ -44,7 +44,7 @@ export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: 
   const episodes = new Map<string, Source>();
   const fallback = (id: string) => id.replace(/^(netflix|youtube)[:_]/i, (_, platform: string) => `${platform === "netflix" ? "Netflix" : "YouTube"} recording `);
   for (const ep of library) if (ep.lang == null || ep.lang === lang) {
-    episodes.set(catalogEpisodeKey(ep, library), { ...ep, title: ep.title || ep.id.split("/").at(-1)!, library: true });
+    episodes.set(catalogEpisodeKey(ep, library), { ...ep, title: ep.title || ep.id.split("/").pop()!, library: true });
   }
   for (const item of items) if (item.lang === lang) {
     const id = episodeKey(item.episodeId, library);
