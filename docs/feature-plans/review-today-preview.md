@@ -270,3 +270,14 @@ version bump is deferred until a release is requested.
   3 setup/keyboard/large-text browser checks passed (desktop, 320px, iPhone WebKit),
   and UI typecheck passed. Inspected desktop and enlarged-text narrow screenshots.
   Local app rebuild/installation follows; physical phone testing remains deferred.
+
+- Local delivery completed after explicit restart approval: installed source
+  `40c54e07091a` at `/Applications/Savi.app`; live `/v2/info`, process path,
+  executable hash and strict signature checks agree. Native Today setup no
+  longer has a Practice selector, and starting a session shows the Japanese
+  target with Meaning recall. Finished the test session with zero grades or
+  removals and returned to Today. All three original review modes remain visible.
+- Installed executable SHA-256: `0fbf9b3a28dd41ddfcd2451ad93327a4d8967b1f7f3694d218b1729a39384d31`.
+  Prior and ready bundles are preserved under
+  `~/Library/Application Support/Savi App Backups/20261021-100235-today-understanding-only/`.
+  One permanent checkout remains; no PR, merge, or production deployment.
