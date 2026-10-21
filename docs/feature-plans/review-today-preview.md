@@ -319,3 +319,17 @@ version bump is deferred until a release is requested.
   passed after that refinement. The first desktop build also caught an ES
   target mismatch in the title fallback; using `pop()` fixed it and the release
   build passed. No browser-only validation is claimed as phone hardware QA.
+- Final local delivery: source `de0988bf69fa` installed at `/Applications/Savi.app`.
+  Strict signing verification, executable hash, live `/v2/info`, and running
+  process path agree. Executable SHA-256:
+  `c6a8d7194259dd9bd60cfffcf7bb7733f72ce557daf9b3872b87c0c2f15d8684`.
+  Native QA confirmed grouped show names, ordered Antihero episode choices
+  without duplicate recordings, and S01E02 producing 14 prompts. Started that
+  filtered session, verified the first card's Antihero/S01E02 origin, and
+  finished with zero grades/removals. User approved closing the earlier active
+  session before installation; capture state was empty at both replacements.
+- Recoverable prior/intermediate/final bundles are under
+  `~/Library/Application Support/Savi App Backups/20261021-101514-today-show-episode/`.
+  Existing learner data, credentials, recordings, and histories were retained.
+  One permanent checkout remains. Code pushed; no PR, merge, or production
+  deployment. Phone hardware validation remains deferred.
