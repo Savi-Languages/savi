@@ -86,10 +86,12 @@ test("setup has keyboard-operable choices and remains readable with larger text"
   await page.getByRole("button", { name: /Today · Preview/ }).click();
   await expect(page.getByText("2 prompts in this batch")).toBeVisible();
   await page.screenshot({ path: info.outputPath("today-setup.png"), fullPage: true });
-  await page.getByRole("radio", { name: "Understanding" }).focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("radio", { name: "Producing words" })).toBeChecked();
-  await expect(page.getByText("1 prompt in this batch")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Practice" })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Producing words" })).toHaveCount(0);
+  await page.getByRole("radio", { name: "20", exact: true }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("radio", { name: "10", exact: true })).toBeChecked();
+  await expect(page.getByText("2 prompts in this batch")).toBeVisible();
   await page.addStyleTag({ content: "html { font-size: 20px; }" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByRole("button", { name: "Start review" })).toBeEnabled();

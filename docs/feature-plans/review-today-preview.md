@@ -257,3 +257,16 @@ version bump is deferred until a release is requested.
   testing remains deferred. No PR, merge, or production deployment; exactly
   one permanent checkout remains. Subsequent documentation-only commits do not
   change the installed application source revision above.
+
+## Remove Producing words from Today (21 October)
+
+- At the user's request, Today now always loads understanding/comprehension
+  practice. Removed the Practice selector and production-specific setup/display
+  guidance, and changed the desktop options row to two columns. Episode filter,
+  starting-card choices, mixed vocabulary/episode queue, and legacy modes remain.
+- Production history, schedules, APIs, and shared-card support are preserved;
+  this is a reversible Today entry-point change with no data migration.
+- Updated existing component and browser expectations: 7 component tests passed,
+  3 setup/keyboard/large-text browser checks passed (desktop, 320px, iPhone WebKit),
+  and UI typecheck passed. Inspected desktop and enlarged-text narrow screenshots.
+  Local app rebuild/installation follows; physical phone testing remains deferred.

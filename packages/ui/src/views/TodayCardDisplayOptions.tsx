@@ -12,7 +12,7 @@ export default function TodayCardDisplayOptions({ value, onChange, richDetails }
           <input type="checkbox" checked={value.front[key as keyof typeof todayFrontSections]}
             onChange={e => onChange({ ...value, front: { ...value.front, [key]: e.target.checked } })} />{label}
         </label>)}
-        <p>The sentence hint is for meaning recall. Listening always uses audio and hides the text; production keeps the original text and audio hidden until reveal.</p>
+        <p>The sentence hint is for meaning recall. Listening always uses audio and hides the text until reveal.</p>
       </fieldset>
       <fieldset><legend>Back · after reveal</legend>
         {Object.entries(todayBackSections).filter(([key]) => richDetails || key in todayFrontSections).map(([key, label]) => <label key={key}>

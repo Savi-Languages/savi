@@ -39,11 +39,11 @@ it("distinguishes starting cards from the separate grades of a multi-meaning wor
   await screen.findByText("2 prompts in this batch");
   const session = screen.getByRole("region", { name: "Your next session" });
   expect(session.querySelector(".today-ready-count strong")?.textContent).toBe("1");
-  expect((screen.getByRole("radio", { name: "Understanding" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(screen.getByRole("radio", { name: "Producing words" }));
-  await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 20));
+  expect(screen.queryByRole("group", { name: "Practice" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Producing words" })).toBeNull();
+  expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "comprehension", expect.any(Function), 20);
   fireEvent.click(screen.getByRole("radio", { name: "10" }));
-  await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 10));
+  await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "comprehension", expect.any(Function), 10));
 });
 it("locks navigation after an uncertain save and retries the original grade before advancing", async () => {
   mocks.save.mockRejectedValueOnce(Error("network"));

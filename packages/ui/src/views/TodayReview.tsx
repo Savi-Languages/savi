@@ -8,7 +8,6 @@ import {
   todayScope, type TodayGrade, type TodayPool,
   prepareTodayRemoval, saveTodayRemoval, type TodayRemoval,
 } from "../lib/todayReviewClient";
-import type { ReviewDirection } from "../lib/types";
 import Icon from "./Icon";
 import "../todayReview.css";
 import TodayReviewCard, { todayButton, todayPrimaryButton } from "./TodayReviewCard";
@@ -23,7 +22,6 @@ export default function TodayReview({ onBack, onMode }: { onBack: () => void; on
 
 function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: string; onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
   const [pool, setPool] = useState<TodayPool | null>(null);
-  const [direction, setDirection] = useState<ReviewDirection>("comprehension");
   const [episodeId, setEpisodeId] = useState("");
   const [limit, setLimit] = useState(20);
   const [loading, setLoading] = useState(true);
@@ -52,11 +50,11 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         setEpisodeId(id => id ? episodeKey(id, result.library) : "");
       }
     };
-    void loadToday(scope, lang, direction, accept, limit).then(accept)
+    void loadToday(scope, lang, "comprehension", accept, limit).then(accept)
       .catch(e => { if (current) setError(e instanceof Error ? e.message : "Today could not load."); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [scope, lang, direction, limit, revision]);
+  }, [scope, lang, limit, revision]);
   const options = useMemo(() => pool ? todayEpisodes(pool.cards, pool.items, lang, pool.library) : [], [pool, lang]);
   const prompts = useMemo(() => pool ? composeToday(pool.cards, receiptError ? [] : pool.items, {
     lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
@@ -173,14 +171,6 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
           </div>
         </div>
         <div className="today-options">
-          <fieldset className="today-practice">
-            <legend>Practice</legend>
-            <div className="today-segments">
-              {([['comprehension', 'Understanding'], ['production', 'Producing words']] as const).map(([value, label]) =>
-                <label key={value}><input type="radio" name="today-practice" value={value} checked={direction === value}
-                  disabled={busy || receipt} onChange={() => setDirection(value)} /><span>{label}</span></label>)}
-            </div>
-          </fieldset>
           <label className="today-source"><span>Episode</span>
             <select className="savi-select" value={episodeId} disabled={loading || busy || receipt} onChange={e => setEpisodeId(e.target.value)}>
               <option value="">All episodes and sources</option>{options.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
@@ -196,7 +186,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         <div className="today-start-row">
           <div className="today-start-info" role="status">
             {loading ? <p>Loading your review batch…</p> : <p>{prompts.length ? `${prompts.length} ${prompts.length === 1 ? "prompt" : "prompts"} in this batch` : "No prompts available for this selection."}</p>}
-            <span>{direction === "production" ? "Recall the word from its meaning." : "Recall first. Reveal, then rate."}</span>
+            <span>Recall first. Reveal, then rate.</span>
           </div>
           <div className="today-start-actions">
             <button className="today-refresh" disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
@@ -217,7 +207,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
         <div>
           <p>Today combines priority vocabulary with due episode items. Some vocabulary may not be due yet. A card with several meanings has separate prompts after one recall; Again brings a word back later in the session.</p>
           <p>Matching targets appear once per batch. Your existing schedules and review history are kept, and Anki stays separate. Saved bookmarks are not automatically added to review.</p>
-          <p>Episode grades need a connection. Word grades save on this device and sync when connected. Producing words uses your existing production history. You can finish at any time.</p>
+          <p>Episode grades need a connection. Word grades save on this device and sync when connected. You can finish at any time.</p>
         </div>
       </details>
     </> : item ? <>
