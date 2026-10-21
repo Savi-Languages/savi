@@ -15,7 +15,7 @@ export default function TodayCardDisplayOptions({ value, onChange, richDetails }
         <p>The sentence hint is for meaning recall. Listening always uses audio and hides the text until reveal.</p>
       </fieldset>
       <fieldset><legend>Back · after reveal</legend>
-        {Object.entries(todayBackSections).filter(([key]) => richDetails || key in todayFrontSections).map(([key, label]) => <label key={key}>
+        {Object.entries(todayBackSections).filter(([key]) => richDetails || key in todayFrontSections || key === "sentenceMeaning").map(([key, label]) => <label key={key}>
           <input type="checkbox" checked={value.back[key as keyof typeof todayBackSections]}
             onChange={e => onChange({ ...value, back: { ...value.back, [key]: e.target.checked } })} />{label}
         </label>)}

@@ -492,3 +492,37 @@ version bump is deferred until a release is requested.
   `~/Library/Application Support/Savi App Backups/20261021-110320-today-audio/`.
   Persistent app data is unchanged. Code pushed; no PR, merge, or production
   deployment. Physical phone QA remains deferred. One permanent checkout remains.
+
+### Sentence meaning on Today card backs (2026-10-21)
+
+- Evidence: Savi captures one original-language subtitle track. A read-only check
+  of 16 local capture directories found no English companion track; ASB capture
+  and hover upload serialize track 0. The Drive contract also exposes one subtitle
+  asset. Existing cards cannot recover an official translated track from these
+  saved assets. Khalifa authorized translating and caching the exact sentence as
+  the fallback; capturing official companion tracks later is outside this change.
+- Success criteria: every Today card back offers Sentence meaning, default on in
+  the universal Card display setting. Episode cards use their saved lineText;
+  vocabulary cards use the resolved original encounter sentence. Cards without a
+  source sentence say so rather than substituting a word gloss. No request before
+  reveal; meanings are clearly machine-labeled, plain text, and separate from the
+  target definition. English source text is returned unchanged.
+- Minimal path: reuse the existing translation API and account-scoped device
+  ReadingStudyCache, including saved player translations. Exact source/target/text
+  keys, bounded/deduplicated requests, fresh cache readers, and checks around async
+  boundaries protect account changes. Cache survives reload; first use requires
+  connectivity. Grading stays usable during loading/failure, with explicit retry.
+- Blast radius: Today display and study-aid cache only. No schema/backend change,
+  official-track claim, schedule/history mutation, legacy-mode change, or Anki
+  integration. Cache-first generated meaning is feasible now; official subtitle
+  alignment would require separately acquiring the correct edition's second track.
+- Verification: three component regressions failed before integration and pass
+  afterward. 38 focused tests passed, then the independent audit reproduced a
+  synchronous sign-out initialization error; the async wrapper regression now
+  passes (5 helper tests total). UI typecheck passed. Browser scenarios passed in
+  desktop Chromium, narrow Chromium, and WebKit: 25 initially passed; two WebKit
+  cases were interrupted by Vite reload during the helper edit and passed in an
+  isolated rerun. Coverage includes reveal-only requests, full-sentence input,
+  failure/retry without grading lock, persisted cache reuse with zero requests
+  after reload, default setting and opt-out, and no horizontal overflow.
+- Native delivery and physical-device boundaries will be recorded after the build.

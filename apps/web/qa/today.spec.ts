@@ -197,3 +197,31 @@ test("Today supports word lookup, highlighted readings, saved display choices an
   await expect(page.getByRole("checkbox", { name: "Word reading", exact: true })).not.toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Word definition in Japanese", exact: true })).toBeChecked();
 });
+
+test("sentence meanings stay on the back, retry without blocking grades, and survive reload from cache", async ({ page }, info) => {
+  const translations = () => page.evaluate(() => (window as any).todayQaCalls.filter((c: any) => c.path === "/v2/ai/translate"));
+  await openToday(page, "?failMeaning");
+  expect(await translations()).toHaveLength(0);
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await expect(page.getByText("Sentence meaning is unavailable. You can keep reviewing.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Good", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Retry sentence meaning" }).click();
+  await expect(page.getByRole("region", { name: "Sentence meaning", exact: true })).toContainText("I have to go home now.");
+  await expect(page.getByText("Machine translation of the original sentence")).toBeVisible();
+  expect((await translations()).every((c: any) => c.body.text === "もう帰らなきゃ。" && c.body.targetLang === "en")).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("today-sentence-meaning.png"), fullPage: true });
+  // Reload resets the fixture's network log and failure flag, retaining IndexedDB.
+  await openToday(page, "?failMeaning");
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await expect(page.getByRole("region", { name: "Sentence meaning", exact: true })).toContainText("I have to go home now.");
+  expect(await translations()).toHaveLength(0);
+  await page.goto("/qa/today.html");
+  await page.locator("summary").filter({ hasText: /^Card display$/ }).click();
+  const setting = page.getByRole("checkbox", { name: "Sentence meaning", exact: true });
+  await expect(setting).toBeChecked(); await setting.uncheck();
+  await openToday(page);
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await expect(page.getByRole("region", { name: "Sentence meaning", exact: true })).toHaveCount(0);
+  expect(await translations()).toHaveLength(0);
+});

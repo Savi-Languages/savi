@@ -12,6 +12,7 @@ import ReviewSentence from "./ReviewSentence";
 import { GRADES } from "../lib/reviewSession";
 import Icon from "./Icon";
 import JapaneseWordDefinition from "./JapaneseWordDefinition";
+import TodaySentenceMeaning from "./TodaySentenceMeaning";
 import { TodayAudioCache } from "../lib/todayAudio";
 import { playClip, type PlayingClip } from "../lib/clipPlayback";
 
@@ -183,6 +184,8 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
             ? <ReviewSentence key={`${scope}:${sentence}`} text={sentence} lang={prompt.lang} highlight={prompt.target} />
             : <p className="whitespace-pre-wrap break-words text-lg" lang={prompt.lang}>{sentence}</p>}</div>
         </section> : <p className="text-sm text-muted">{origin ? "The original sentence is not available for this saved encounter." : "Loading original sentence…"}</p>)}
+        {display.back.sentenceMeaning && <TodaySentenceMeaning key={`${scope}:${prompt.lang}:${sentence}`}
+          scope={scope} lang={prompt.lang} sentence={sentence} pending={prompt.owner === "word" && !origin} />}
         <div className={`grid gap-2 ${allGrades ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
           {grades.map(g => <button key={g.rating} className={g.rating === 3 ? todayPrimaryButton : todayButton}
             disabled={busy || locked} onClick={() => onGrade(g.rating)}>{g.label}</button>)}

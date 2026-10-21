@@ -33,3 +33,14 @@ it("adds Japanese definitions opt-in without losing existing saved choices", () 
   expect(readTodayCardDisplay("a").back.japaneseDefinition).toBe(true);
   expect(readTodayCardDisplay("b").back.japaneseDefinition).toBe(false);
 });
+
+it("enables sentence meaning on existing card backs and preserves a saved opt-out", () => {
+  localStorage.setItem("savi.today.cardDisplay.v1:a", JSON.stringify({ back: { sentence: false, kanji: false } }));
+  const prefs = readTodayCardDisplay("a");
+  expect(prefs.back.sentenceMeaning).toBe(true);
+  expect(prefs.back.sentence).toBe(false);
+  expect(prefs.back.kanji).toBe(false);
+  saveTodayCardDisplay("a", { ...prefs, back: { ...prefs.back, sentenceMeaning: false } });
+  expect(readTodayCardDisplay("a").back.sentenceMeaning).toBe(false);
+  expect(readTodayCardDisplay("b").back.sentenceMeaning).toBe(true);
+});

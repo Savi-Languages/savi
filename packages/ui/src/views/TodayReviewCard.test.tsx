@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TodayPrompt } from "../lib/todayReview";
 const mocks = vi.hoisted(() => ({
   details: vi.fn(), reviewAudio: vi.fn(), create: vi.fn(), dispose: vi.fn(),
-  japanese: vi.fn(), lookup: vi.fn(), scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
+  japanese: vi.fn(), sentenceMeaning: vi.fn(), lookup: vi.fn(), scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
 }));
 vi.mock("../lib/todayReviewClient", () => ({ todayScope: () => mocks.scope, loadTodayDetails: mocks.details }));
 vi.mock("../lib/watchReview", () => ({ reviewAudio: mocks.reviewAudio }));
 vi.mock("../lib/immersion", () => ({ immersionLibrary: vi.fn() }));
 vi.mock("../lib/todayOrigin", () => ({ resolveTodayOrigin: mocks.origin }));
+vi.mock("../lib/todaySentenceMeaning", () => ({ loadTodaySentenceMeaning: mocks.sentenceMeaning }));
 import { SidecarCache } from "../lib/encounterLine";
 vi.mock("../lib/audioSource", () => ({ resolveAudioUrl: mocks.audio }));
 vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, disposePlaybackAudio: mocks.dispose, hasNativePlayback: () => true }));
@@ -31,7 +32,7 @@ const word: TodayPrompt = {
 };
 const listening = { ...word, owner: "episode", item: {
   id: "episode:1", learningKind: "listening", lineText: "もう帰らなきゃ", show: "Example", episodeTitle: "Episode 1",
-} } as unknown as TodayPrompt;
+} } as unknown as Extract<TodayPrompt, { owner: "episode" }>;
 beforeEach(() => {
   vi.clearAllMocks(); const stored = new Map<string, string>(); vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -39,6 +40,7 @@ beforeEach(() => {
   });
   mocks.lookup.mockImplementation(async (_url, init) => ({ ok: true, json: async () => ({ tokens: [{ text: JSON.parse(init.body).text }] }) }));
   mocks.scope = "account-a";
+  mocks.sentenceMeaning.mockResolvedValue("I have to go home now.");
   mocks.japanese.mockResolvedValue([{ word: "帰る", pos: "動詞", glosses: ["元の場所に戻る。"] }]);
   mocks.origin.mockResolvedValue({ label: "Origin not recorded", line: null });
   mocks.details.mockResolvedValue({ source: "savi", html: "", enriched: false, media: {} });
@@ -232,4 +234,40 @@ it("does not fetch Japanese definitions when off or for other languages", () => 
   card({ ...word, lang: "es", target: "casa" });
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
   expect(mocks.japanese).not.toHaveBeenCalled();
+});
+
+it("translates the full vocabulary encounter only after reveal, independently of the sentence display", async () => {
+  mocks.origin.mockResolvedValue({ label: "Origin", line: { text: "もう帰らなきゃ。", episode: {}, startMs: 1, endMs: 2 } });
+  const display = readTodayCardDisplay("account-a"); display.back.sentence = false;
+  saveTodayCardDisplay("account-a", display);
+  card(); await screen.findByText("Origin");
+  expect(mocks.sentenceMeaning).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  await screen.findByText("I have to go home now.");
+  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ。");
+  expect(screen.queryByRole("region", { name: "Original sentence" })).toBeNull();
+  expect(screen.getByText("Machine translation of the original sentence")).toBeTruthy();
+});
+it("uses the episode's saved sentence and lets grading continue after translation failure", async () => {
+  mocks.sentenceMeaning.mockRejectedValueOnce(Error("offline"));
+  const episode = { ...listening, item: { ...listening.item, learningKind: "vocabulary" } } as TodayPrompt;
+  const { onGrade } = card(episode);
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  await screen.findByText("Sentence meaning is unavailable. You can keep reviewing.");
+  expect(mocks.sentenceMeaning).toHaveBeenCalledWith("account-a", "ja", "もう帰らなきゃ");
+  fireEvent.click(screen.getByRole("button", { name: "Good" })); expect(onGrade).toHaveBeenCalledWith(3);
+  fireEvent.click(screen.getByRole("button", { name: "Retry sentence meaning" }));
+  await screen.findByText("I have to go home now.");
+});
+it("does not invent a sentence from a vocabulary word, or load when the option is off", async () => {
+  const view = card(); fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  await screen.findByText("No original sentence was saved for this card.");
+  expect(mocks.sentenceMeaning).not.toHaveBeenCalled(); view.unmount();
+  const display = readTodayCardDisplay("account-a"); display.back.sentenceMeaning = false;
+  saveTodayCardDisplay("account-a", display);
+  mocks.origin.mockResolvedValue({ label: "Origin", line: { text: "もう帰る。", episode: {}, startMs: 1, endMs: 2 } });
+  card(); await screen.findByText("Origin");
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(screen.queryByRole("region", { name: "Sentence meaning" })).toBeNull();
+  expect(mocks.sentenceMeaning).not.toHaveBeenCalled();
 });

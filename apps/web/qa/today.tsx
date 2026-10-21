@@ -20,6 +20,7 @@ const base: WatchReviewItem = {
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 let lostReply = params.has("lostReply");
 let failAI = params.has("failAI");
+let failMeaning = params.has("failMeaning");
 let savedExplanation = false;
 const known = new Set<string>();
 const removed = new Set<string>();
@@ -28,6 +29,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
   calls.push({ path, method, body });
+  if (path === "/v2/ai/translate") {
+    if (failMeaning) { failMeaning = false; return respond({ error: "Synthetic translation failure" }, 503); }
+    return respond({ text: "I have to go home now." });
+  }
   if (path === "/v2/review/ja/session") return respond({ cards: [{
     lemma: "秩序", direction: url.searchParams.get("mode"), exploration: true, urgency: 1,
     senses: [{ senseKey: "order", gloss: "order; regularity", generated: false, urgency: 1, retrievability: .4 }],
