@@ -31,7 +31,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   calls.push({ path, method, body });
   if (path === "/v2/ai/chat") {
     if (failMeaning) { failMeaning = false; return respond({ error: "Synthetic translation failure" }, 503); }
-    return respond({ text: "I have to go home now." });
+    return respond({ text: JSON.stringify({ translation: "I have to go home now." }) });
   }
   if (path === "/v2/review/ja/session") return respond({ cards: [{
     lemma: "秩序", direction: url.searchParams.get("mode"), exploration: true, urgency: 1,

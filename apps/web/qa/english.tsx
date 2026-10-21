@@ -40,7 +40,7 @@ const fake: typeof fetch = async (input, init) => {
   calls.push({ path, body: init?.body });
   if (path === "/v2/episodes/Test%2FEpisode") return respond(sidecar);
   if (path.endsWith("/subtitles")) return new Response("");
-  if (path === "/v2/ai/chat") return respond({ text: "The rain was getting stronger, so we decided to return home." });
+  if (path === "/v2/ai/chat") return respond({ text: JSON.stringify({ translation: "The rain was getting stronger, so we decided to return home." }) });
   return respond(sidecar);
 };
 api.setBaseUrl(location.origin);

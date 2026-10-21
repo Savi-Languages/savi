@@ -1377,12 +1377,14 @@ mod tests {
         if !ffmpeg_available() { return; }
         let tmp=tempfile::tempdir().unwrap();let lib=tmp.path().join("library");
         let audio=tone(tmp.path(),"test.m4a",440,4);
-        let mut store=EpisodeStore::open_or_create(&lib,"netflix_123","netflix:123",Some("Show".into()),None,Some("Episode".into()),Some("ja".into()),"srt").unwrap();
+        let mut store=EpisodeStore::open_or_create(&lib,"netflix:123","netflix_123",Some("Show".into()),None,Some("Episode".into()),Some("ja".into()),"srt").unwrap();
         let primary="1\n00:00:01,000 --> 00:00:03,000\n帰ろう。\n";
         store.write_subtitles(primary,"srt").unwrap();store.add_take(&audio,vec![(0,4000)],1).unwrap();
         let english=crate::english_subtitles::EnglishSubtitles::from_input("netflix_123",primary,crate::english_subtitles::Input{
             content:"1\n00:00:01,000 --> 00:00:03,000\nLet's go home.\n".into(),format:"srt".into(),language:"en".into(),provider:"netflix".into(),source_id:"netflix:123".into(),track_id:"en".into(),source_offset_ms:0,
         }).unwrap();
+        assert_eq!(store.capture_id(), "netflix_123");
+        assert!(english.matches(store.capture_id(), primary));
         rebuild_deliverable(&store,&lib).unwrap();
         let path=lib.join(format!("{}.sidecar.json",store.library_id()));
         let mut prior:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
