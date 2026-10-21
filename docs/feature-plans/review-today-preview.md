@@ -119,3 +119,13 @@ version bump is deferred until a release is requested.
   account isolation, durable removal retries, reopened-queue exclusion, and
   legacy navigation. All 15 browser scenarios passed on desktop, small-phone,
   and iPhone WebKit. Phone hardware testing remains deferred by the user.
+- Opus 5.5 reviewed this bounded change. Confirmed fixes: replenish batches
+  containing known production words with up to three incremental requests
+  (server cap 100), and allow stopping an uncertain removal without claiming
+  it was undone. If the legacy endpoint still supplies too few eligible words,
+  Today explicitly explains that more items may exist rather than claiming the
+  learner has no remaining reviews. Server-side production exclusion can
+  remove this sampling limit in a future merged backend change.
+- Details use the same resolved encounter as the sentence. The reported
+  missing episode knowledge notification was a false positive: the existing
+  watchReviewRequest helper already emits it for already_known.

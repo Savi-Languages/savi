@@ -2,7 +2,7 @@ import { parseLineRef, resolveEncounterLine, type ResolvedLine, type SidecarCach
 import { contextsOf } from "./reviewSession";
 import type { TodayPrompt } from "./todayReview";
 
-export interface TodayOrigin { label: string; line: ResolvedLine | null }
+export interface TodayOrigin { label: string; line: ResolvedLine | null; source?: string }
 
 /** Keep provenance, transcript and clip tied to one actual encounter. */
 export async function resolveTodayOrigin(prompt: TodayPrompt, cache: SidecarCache): Promise<TodayOrigin> {
@@ -17,7 +17,7 @@ export async function resolveTodayOrigin(prompt: TodayPrompt, cache: SidecarCach
       : ref.kind === "library" ? ref.episodeId : "Origin recording unavailable";
     if (fallback === "Origin not recorded" || episode) fallback = label;
     const line = await resolveEncounterLine(context.source, cache);
-    if (line) return { label, line };
+    if (line) return { label, line, source: context.source };
   }
   return { label: fallback, line: null };
 }

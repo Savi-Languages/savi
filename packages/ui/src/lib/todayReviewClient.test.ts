@@ -63,6 +63,14 @@ it("does not offer stale cards when known status cannot be checked", async () =>
   await expect(loadToday(todayScope(), "ja", "comprehension", progress)).rejects.toThrow("knowledge unavailable");
   expect(progress).not.toHaveBeenCalled();
 });
+it("replenishes a production batch when known words occupy the requested slots", async () => {
+  mocks.api.wordsBuckets.mockResolvedValue({ buckets: { "帰る": "known" } });
+  mocks.api.getReviewSession.mockResolvedValueOnce({ cards: [word.card] })
+    .mockResolvedValueOnce({ cards: [word.card, { ...word.card, lemma: "別" }] });
+  const result = await loadToday(todayScope(), "ja", "production", undefined, 1);
+  expect(mocks.api.getReviewSession.mock.calls.map(c => c[1])).toEqual([1, 2]);
+  expect(result.cards.map(c => c.lemma)).toContain("別");
+});
 it("writes word grades through the original outbox with exact identity and stable retry IDs", async () => {
   const grade = prepareTodayGrade(todayScope(), word, 3);
   await saveTodayGrade(grade);
@@ -172,4 +180,9 @@ it("loads optional Savi details without generating AI or consulting the daemon",
   expect(mocks.api.postJson).toHaveBeenCalledWith("/v2/review/card", expect.objectContaining({
     enrich: false, term: "帰る", lang: "ja",
   }));
+});
+it("uses the resolved encounter for details when the first context is ambient", async () => {
+  mocks.api.postJson.mockResolvedValue({ source: "savi" });
+  await loadTodayDetails(todayScope(), { ...word, context: { surface: "帰る", source: "ambient:Browser", atMs: 1 } }, "もう帰る。", "watch:netflix:42:1000");
+  expect(mocks.api.postJson).toHaveBeenCalledWith("/v2/review/card", expect.objectContaining({ episodeId: "watch:netflix:42:1000", lineText: "もう帰る。" }));
 });

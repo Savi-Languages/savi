@@ -87,3 +87,13 @@ it("keeps removal retry separate from grades and locks navigation until acknowle
   expect(mocks.remove.mock.calls[0]).toEqual(mocks.remove.mock.calls[1]);
   expect(mocks.save).not.toHaveBeenCalled();
 });
+it("can stop an uncertain removal without claiming it was undone or grading the target", async () => {
+  mocks.remove.mockRejectedValueOnce(Error("offline"));
+  await start();
+  fireEvent.click(screen.getByRole("button", { name: "Remove from review" }));
+  await screen.findByRole("button", { name: "Stop retrying removal" });
+  fireEvent.click(screen.getByRole("button", { name: "Stop retrying removal" }));
+  await screen.findByText("Removal retry stopped. Any saved knowledge and review history are kept.");
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(screen.queryByText("Session complete")).toBeNull();
+});

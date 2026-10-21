@@ -14,17 +14,17 @@ const buttonBase = "min-h-11 rounded-xl border border-border px-4 py-3 text-sm h
 export const todayButton = `${buttonBase} bg-surface-2`;
 export const todayPrimaryButton = `${buttonBase} bg-accent text-accent-ink`;
 
-function TodayDetails({ prompt, line, scope }: { prompt: TodayPrompt; line: string; scope: string }) {
+function TodayDetails({ prompt, line, scope, source }: { prompt: TodayPrompt; line: string; scope: string; source?: string }) {
   const [card, setCard] = useState<RichReviewCard | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let alive = true;
     setError(false);
-    loadTodayDetails(scope, prompt, line).then(result => { if (alive) setCard(result); })
+    loadTodayDetails(scope, prompt, line, source).then(result => { if (alive) setCard(result); })
       .catch(() => { if (alive) setError(true); });
     return () => { alive = false; };
-  }, [prompt, line, scope, retry]);
+  }, [prompt, line, scope, source, retry]);
   if (error) return <div role="status">
     <p>Extra details could not load. You can still rate your original recall.</p>
     <button className={todayButton} onClick={() => setRetry(n => n + 1)}>Retry details</button>
@@ -147,7 +147,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
         </label>
         {prompt.lang === "ja" && prompt.target.trim() && <details onToggle={e => setDetails(e.currentTarget.open)} className="border-t border-border pt-3">
           <summary className="min-h-11 cursor-pointer py-3 text-accent">More details</summary>
-          {details && <TodayDetails prompt={prompt} line={sentence} scope={scope} />}
+          {details && <TodayDetails prompt={prompt} line={sentence} scope={scope} source={origin?.source} />}
         </details>}
       </section>}
     <div className="space-y-2 border-t border-border pt-4">

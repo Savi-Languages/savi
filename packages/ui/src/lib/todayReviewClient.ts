@@ -66,6 +66,24 @@ export async function loadToday(scope: string, lang: string, direction: ReviewDi
     cards = words.cards;
     pendingWords = new Set(pending.map(({ review: r }) => wordReviewKey(r.lang, r.lemma, r.direction, r.senseKey)));
     wordsReady = true;
+    // The legacy production scheduler includes known words. Replenish only
+    // when those occupy this batch, in small bounded requests; ordinary
+    // comprehension must not return to the slow 100-card prefetch path.
+    await knowledge;
+    let requested = size;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const excluded = cards.filter(c => knownWords.has(c.lemma)).length;
+      if (!excluded || cards.length - excluded >= size || cards.length < requested) break;
+      const next = Math.min(100, requested + Math.min(size, excluded));
+      if (next <= requested) break;
+      try {
+        const extra = await api.getReviewSession(lang, next, direction);
+        assertTodayScope(scope);
+        cards = extra.cards; requested = next;
+      } catch { break; }
+    }
+    if (cards.some(c => knownWords.has(c.lemma)) && cards.filter(c => !knownWords.has(c.lemma)).length < size)
+      warnings.push("Known words were excluded from this batch. More review items may exist; try a larger starting-card count.");
   })().catch(() => { warnings.push("Vocabulary reviews could not load. Retry to include them."); })
     .finally(() => { loading.delete("Vocabulary"); publish(); });
   const episodes = direction === "production" ? Promise.resolve() :
@@ -185,11 +203,11 @@ export function discardTodayEpisode(scope: string): void {
 }
 
 /** Cloud Savi content only: never the desktop endpoint that searches Anki. */
-export async function loadTodayDetails(scope: string, prompt: TodayPrompt, line: string): Promise<RichReviewCard> {
+export async function loadTodayDetails(scope: string, prompt: TodayPrompt, line: string, originSource?: string): Promise<RichReviewCard> {
   assertTodayScope(scope);
   const result = await api.postJson<RichReviewCard>("/v2/review/card", {
     lang: prompt.lang, term: prompt.target, lineText: line, enrich: false,
-    episodeId: prompt.owner === "episode" ? prompt.item.episodeId : prompt.context?.source ?? "review:word",
+    episodeId: prompt.owner === "episode" ? prompt.item.episodeId : originSource ?? prompt.context?.source ?? "review:word",
     context: prompt.owner === "episode" ? prompt.item.context ?? [] : [],
   });
   assertTodayScope(scope);

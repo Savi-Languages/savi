@@ -139,7 +139,14 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
     {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
     {error && <p role="alert" className="rounded-xl border border-border p-3 text-sm">{error}</p>}
     {pending.current && !busy && <button className={todayButton} onClick={() => void grade(pending.current!.rating)}>Retry saving grade</button>}
-    {pendingRemoval.current && !busy && <button className={todayButton} onClick={() => void remove()}>Retry removal</button>}
+    {pendingRemoval.current && !busy && <div className="space-y-2">
+      <button className={todayButton} onClick={() => void remove()}>Retry removal</button>
+      <p className="text-sm text-muted">You can stop retrying and end this session. If removal already reached the server, stopping will not undo it.</p>
+      <button className={todayButton} onClick={() => {
+        pendingRemoval.current = null; setError(""); setSession(null); setRevision(n => n + 1);
+        setNotice("Removal retry stopped. Any saved knowledge and review history are kept.");
+      }}>Stop retrying removal</button>
+    </div>}
     {(receipt || receiptError || pending.current?.prompt.owner === "episode") && !busy && <div className="space-y-2">
       {!confirmDiscard ? <button className={todayButton} onClick={() => setConfirmDiscard(true)}>Stop retrying this episode grade</button> : <>
         <p className="text-sm text-muted">This removes only the local retry. The grade may already be saved; existing history will not be undone.</p>
