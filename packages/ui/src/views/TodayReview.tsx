@@ -9,7 +9,8 @@ import {
   prepareTodayRemoval, saveTodayRemoval, type TodayRemoval,
 } from "../lib/todayReviewClient";
 import type { ReviewDirection } from "../lib/types";
-import PageHeader from "./PageHeader";
+import Icon from "./Icon";
+import "../todayReview.css";
 import TodayReviewCard, { todayButton, todayPrimaryButton } from "./TodayReviewCard";
 
 export default function TodayReview({ onBack, onMode }: { onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
@@ -61,6 +62,9 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
     lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
   }) : [], [pool, lang, limit, episodeId, receiptError]);
   const item = session?.prompts[session.pos];
+  const readyCards = prompts.filter(p => p.owner === "episode" || !p.continueRevealed);
+  const wordCount = readyCards.filter(p => p.owner === "word").length;
+  const episodeCount = readyCards.length - wordCount;
   const sidecars = useMemo(() => new SidecarCache(pool?.library ?? []), [pool?.library]);
   const locked = !!pending.current || !!pendingRemoval.current;
   const current = () => alive.current && todayScope() === scope;
@@ -124,89 +128,131 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
       setNotice("Retry stopped. Any grade already saved on the server remains in your history.");
     } catch { setError("This device could not clear the retry. Vocabulary review remains available after reopening Today."); }
   }
-  return <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 md:p-6">
-    <PageHeader title="Today" subtitle="Preview · shared review" />
-    <button className={`${todayButton} self-start`} disabled={busy || locked} onClick={onBack}>Back to Review</button>
-    {onMode && <nav aria-label="Other review modes" className="space-y-2">
-      <p className="text-sm text-muted">Your existing review modes are still available{session ? ". Switching modes ends this session and keeps saved reviews." : ":"}</p>
-      <div className="flex flex-wrap gap-2">
-        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("watching")}>Review by episode</button>
-        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("words")}>Flashcards</button>
-        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("immersion")}>Keep the language close</button>
-      </div>
-    </nav>}
-    {!session && <p className="text-sm text-muted">Priority vocabulary and due episode items in one session. Vocabulary includes some words not yet due. Your existing review history is used; Anki stays separate.</p>}
-    {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
-    {error && <p role="alert" className="rounded-xl border border-border p-3 text-sm">{error}</p>}
+  return <div className="today-page">
+    <header className="today-heading">
+      <button className="today-back" disabled={busy || locked} onClick={onBack}>
+        <Icon name="chevron-left" size={16} />Back to Review
+      </button>
+      <div className="today-title-row"><h1>Today</h1><span className="today-preview">Preview</span></div>
+      <p>Keep what you learn within reach.</p>
+    </header>
+    {session && onMode && <ReviewModes onMode={onMode} disabled={busy || locked} compact />}
+    {notice && <p role="status" className="today-notice"><Icon name="check" size={16} />{notice}</p>}
+    {error && <p role="alert" className="today-alert"><Icon name="warning" size={18} />{error}</p>}
     {pending.current && !busy && <button className={todayButton} onClick={() => void grade(pending.current!.rating)}>Retry saving grade</button>}
-    {pendingRemoval.current && !busy && <div className="space-y-2">
+    {pendingRemoval.current && !busy && <div className="today-recovery">
       <button className={todayButton} onClick={() => void remove()}>Retry removal</button>
-      <p className="text-sm text-muted">You can stop retrying and end this session. If removal already reached the server, stopping will not undo it.</p>
+      <p>You can stop retrying and end this session. If removal already reached the server, stopping will not undo it.</p>
       <button className={todayButton} onClick={() => {
         pendingRemoval.current = null; setError(""); setSession(null); setRevision(n => n + 1);
         setNotice("Removal retry stopped. Any saved knowledge and review history are kept.");
       }}>Stop retrying removal</button>
     </div>}
-    {(receipt || receiptError || pending.current?.prompt.owner === "episode") && !busy && <div className="space-y-2">
+    {(receipt || receiptError || pending.current?.prompt.owner === "episode") && !busy && <div className="today-recovery">
       {!confirmDiscard ? <button className={todayButton} onClick={() => setConfirmDiscard(true)}>Stop retrying this episode grade</button> : <>
-        <p className="text-sm text-muted">This removes only the local retry. The grade may already be saved; existing history will not be undone.</p>
+        <p>This removes only the local retry. The grade may already be saved; existing history will not be undone.</p>
         <button className={todayButton} onClick={discard}>Confirm stop retrying</button>
         <button className={todayButton} onClick={() => setConfirmDiscard(false)}>Keep retry</button>
       </>}
     </div>}
-    {receipt && !session && <div className="space-y-2 rounded-xl border border-border p-4">
+    {receipt && !session && <div className="today-recovery">
       <p>A previous episode grade is awaiting confirmation. Resolve it before starting another session.</p>
       <button className={todayButton} disabled={busy} onClick={() => void recover()}>Retry previous grade</button>
     </div>}
     {!session ? <>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <label className="space-y-2"><span className="block text-sm">Practice</span>
-          <select className="min-h-11 w-full min-w-0 rounded-xl border border-border bg-surface p-3 text-base" value={direction}
-            disabled={busy || receipt} onChange={e => setDirection(e.target.value as ReviewDirection)}>
-            <option value="comprehension">Understanding</option><option value="production">Producing words</option>
-          </select>
-        </label>
-        <label className="space-y-2"><span className="block text-sm">Episode</span>
-          <select className="min-h-11 w-full min-w-0 rounded-xl border border-border bg-surface p-3 text-base" value={episodeId}
-            disabled={loading || busy || receipt} onChange={e => setEpisodeId(e.target.value)}>
-            <option value="">All episodes and sources</option>{options.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
-          </select>
-        </label>
-        <label className="space-y-2"><span className="block text-sm">Starting cards</span>
-          <select className="min-h-11 w-full min-w-0 rounded-xl border border-border bg-surface p-3 text-base" value={limit}
-            onChange={e => setLimit(Number(e.target.value))}>{[10, 20, 40].map(n => <option key={n}>{n}</option>)}</select>
-        </label>
-      </div>
-      {direction === "production" && <p className="text-sm text-muted">Production uses your existing vocabulary production history. Episode listening grades remain separate.</p>}
-      {pool?.warnings.map(w => <p key={w} role="status" className="text-sm text-muted">{w}</p>)}
-      {!!pool?.loadingSources?.length && <p role="status" className="text-sm text-muted">
-        Still loading: {pool.loadingSources.join(", ")}. You can start with the available items.
-      </p>}
-      {loading ? <p role="status">Loading your review batch…</p> :
-        <p>{prompts.length ? `${prompts.length} prompts in this batch` : "No prompts available for this selection."}</p>}
-      <div className="flex flex-wrap gap-3">
-        <button className={todayPrimaryButton} disabled={loading || busy || receipt || !prompts.length}
-          onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(""); }}>
-          Start review
-        </button>
-        <button className={todayButton} disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
-      </div>
-      <p className="text-xs text-muted">Words with several meanings have separate grades after one recall. Again brings a word back later in the session. You can finish at any time.</p>
-      <p className="text-xs text-muted">Matching targets appear once per batch. Other matching items keep their own schedules for a later session.</p>
-      <p className="text-xs text-muted">Episode grades need a connection. Word grades use the existing offline sync queue. This preview does not merge schedules or add saved bookmarks to review.</p>
+      <section className="today-ready" aria-label="Your next session">
+        <div className="today-ready-top">
+          <div>
+            <p className="today-eyebrow">Your next session</p>
+            <div className="today-ready-count"><strong>{loading ? "—" : readyCards.length}</strong><span>{readyCards.length === 1 ? "card" : "cards"}<br />available now</span></div>
+            <p className="today-ready-caption">A little practice with words and moments you’ve met.</p>
+          </div>
+          <div className="today-mix" aria-label="Session mix">
+            <div><span className="today-mix-icon"><Icon name="cards" size={20} /></span><span>Vocabulary</span><strong>{loading ? "—" : wordCount}</strong></div>
+            <div><span className="today-mix-icon episode"><Icon name="captions" size={20} /></span><span>Due episode items</span><strong>{loading ? "—" : episodeCount}</strong></div>
+          </div>
+        </div>
+        <div className="today-options">
+          <fieldset className="today-practice">
+            <legend>Practice</legend>
+            <div className="today-segments">
+              {([['comprehension', 'Understanding'], ['production', 'Producing words']] as const).map(([value, label]) =>
+                <label key={value}><input type="radio" name="today-practice" value={value} checked={direction === value}
+                  disabled={busy || receipt} onChange={() => setDirection(value)} /><span>{label}</span></label>)}
+            </div>
+          </fieldset>
+          <label className="today-source"><span>Episode</span>
+            <select className="savi-select" value={episodeId} disabled={loading || busy || receipt} onChange={e => setEpisodeId(e.target.value)}>
+              <option value="">All episodes and sources</option>{options.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
+            </select>
+          </label>
+          <fieldset className="today-size"><legend>Starting cards</legend>
+            <div className="today-segments">
+              {[10, 20, 40].map(n => <label key={n}><input type="radio" name="today-size" value={n} checked={limit === n}
+                disabled={busy || receipt} onChange={() => setLimit(n)} /><span>{n}</span></label>)}
+            </div>
+          </fieldset>
+        </div>
+        <div className="today-start-row">
+          <div className="today-start-info" role="status">
+            {loading ? <p>Loading your review batch…</p> : <p>{prompts.length ? `${prompts.length} ${prompts.length === 1 ? "prompt" : "prompts"} in this batch` : "No prompts available for this selection."}</p>}
+            <span>{direction === "production" ? "Recall the word from its meaning." : "Recall first. Reveal, then rate."}</span>
+          </div>
+          <div className="today-start-actions">
+            <button className="today-refresh" disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
+            <button className={`${todayPrimaryButton} today-start`} disabled={loading || busy || receipt || !prompts.length}
+              onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(""); }}>
+              Start review<Icon name="chevron-right" size={18} />
+            </button>
+          </div>
+        </div>
+      </section>
+      {(!!pool?.warnings.length || !!pool?.loadingSources?.length) && <div className="today-source-status">
+        {pool?.warnings.map(w => <p key={w} role="status">{w}</p>)}
+        {!!pool?.loadingSources?.length && <p role="status">Still loading: {pool.loadingSources.join(", ")}. You can start with the available items.</p>}
+      </div>}
+      {onMode && <ReviewModes onMode={onMode} disabled={busy || locked} />}
+      <details className="today-explainer">
+        <summary>How Today works</summary>
+        <div>
+          <p>Today combines priority vocabulary with due episode items. Some vocabulary may not be due yet. A card with several meanings has separate prompts after one recall; Again brings a word back later in the session.</p>
+          <p>Matching targets appear once per batch. Your existing schedules and review history are kept, and Anki stays separate. Saved bookmarks are not automatically added to review.</p>
+          <p>Episode grades need a connection. Word grades save on this device and sync when connected. Producing words uses your existing production history. You can finish at any time.</p>
+        </div>
+      </details>
     </> : item ? <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">Prompt {session.pos + 1} of {session.prompts.length} · {session.reviewed} reviewed</p>
-        <button className={todayButton} disabled={busy || locked} onClick={finish}>Finish session</button>
-      </div>
+      <section className="today-session-progress" aria-label="Session progress">
+        <div><p>Prompt <strong>{session.pos + 1}</strong> of {session.prompts.length}<span> · {session.reviewed} reviewed</span></p>
+          <button className="today-refresh" disabled={busy || locked} onClick={finish}>Finish session</button></div>
+        <progress aria-label="Prompts completed" max={session.prompts.length} value={session.pos} />
+      </section>
       <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={locked} sidecars={sidecars}
-        onGrade={rating => void grade(rating)}
-        onRemove={() => void remove()} />
-    </> : <div className="space-y-4 rounded-card border border-border bg-surface p-6">
-      <h2 className="text-xl font-medium">Session complete</h2>
+        onGrade={rating => void grade(rating)} onRemove={() => void remove()} />
+    </> : <section className="today-complete">
+      <span className="today-complete-icon"><Icon name="check" size={30} /></span>
+      <p className="today-eyebrow">A moment well spent</p>
+      <h2>Session complete</h2>
       <p>{session.reviewed} reviewed · {session.removed} removed{session.skipped ? ` · ${session.skipped} superseded` : ""}</p>
-      <p className="text-sm text-muted">Each grade went to its existing review history. Removed targets are marked known; their past reviews are kept.</p>
-      <button className={todayButton} onClick={finish}>Back to Today</button>
-    </div>}
+      <p className="today-complete-caption">Your saved reviews stay in your history. Removed targets are marked known.</p>
+      <button className={todayPrimaryButton} onClick={finish}>Back to Today<Icon name="chevron-right" size={18} /></button>
+    </section>}
   </div>;
+}
+
+function ReviewModes({ onMode, disabled, compact = false }: {
+  onMode: (mode: "watching" | "words" | "immersion") => void; disabled: boolean; compact?: boolean;
+}) {
+  const modes = [
+    { id: "watching", title: "Review by episode", detail: "Return to a specific story.", icon: "captions" },
+    { id: "words", title: "Flashcards", detail: "Your familiar word practice.", icon: "cards" },
+    { id: "immersion", title: "Keep the language close", detail: "Listen, explore, and speak.", icon: "waveform" },
+  ] as const;
+  return <nav className={compact ? "today-modes compact" : "today-modes"} aria-label="Other review modes">
+    {!compact && <div className="today-modes-heading"><h2>More ways to review</h2><span>Your original modes</span></div>}
+    <div className="today-mode-links">{modes.map(mode => <button key={mode.id} disabled={disabled} onClick={() => onMode(mode.id)}>
+      <Icon name={mode.icon} size={20} /><span><strong>{mode.title}</strong>{!compact && <small>{mode.detail}</small>}</span>
+      {!compact && <Icon name="chevron-right" size={16} />}
+    </button>)}</div>
+    {compact && <p>Switching modes ends this session and keeps saved reviews.</p>}
+  </nav>;
 }

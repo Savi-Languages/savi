@@ -147,3 +147,22 @@ version bump is deferred until a release is requested.
   `7cd2ab9440ee`; its last observed session had eight saved reviews. No
   production writes were made for QA, no learner data was deleted, and no
   merge or production deployment occurred. One permanent checkout remains.
+
+## Today visual refinement (20 October)
+
+- Rebuilt the setup screen around an actual available-card count and vocabulary /
+  due-episode mix. Multi-sense meanings remain separate grade prompts but count
+  as one initial recall card. Practice and batch size use keyboard-operable
+  native radio groups, with the episode selector and a clear primary action.
+- Original review modes remain visible as three navigation tiles. Detailed
+  scheduling and offline explanations move into an optional disclosure; save
+  failures and recovery actions remain prominent.
+- Shared cards, session progress, and completion now use the same scoped Today
+  styling. Source metadata wraps, text uses relative sizes, controls retain
+  visible focus and 44px targets, and entry motion respects reduced motion.
+- Scheduling, grading, removal, review history, and Anki behavior are unchanged
+  by this visual refinement. UI typecheck and 16 focused component tests passed.
+  All 18 browser checks passed across desktop, 320px, and iPhone WebKit, including
+  keyboard choice changes and enlarged text. Screenshot review found no material
+  layout or contrast defect. These use a synthetic account; native-shell
+  verification follows installation. Phone hardware testing remains deferred.

@@ -28,9 +28,23 @@ beforeEach(() => {
 afterEach(cleanup);
 async function start() {
   render(<TodayReview onBack={vi.fn()} />);
-  await screen.findByText("1 prompts in this batch");
+  await screen.findByText("1 prompt in this batch");
   fireEvent.click(screen.getByRole("button", { name: "Start review" }));
 }
+it("distinguishes starting cards from the separate grades of a multi-meaning word", async () => {
+  mocks.load.mockResolvedValue({ cards: [{ lemma: "帰る", direction: "comprehension", urgency: 1,
+    senses: [{ senseKey: "home", gloss: "go home" }, { senseKey: "return", gloss: "return" }] }],
+    items: [], pendingWords: new Set(), warnings: [] });
+  render(<TodayReview onBack={vi.fn()} />);
+  await screen.findByText("2 prompts in this batch");
+  const session = screen.getByRole("region", { name: "Your next session" });
+  expect(session.querySelector(".today-ready-count strong")?.textContent).toBe("1");
+  expect((screen.getByRole("radio", { name: "Understanding" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(screen.getByRole("radio", { name: "Producing words" }));
+  await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 20));
+  fireEvent.click(screen.getByRole("radio", { name: "10", exact: true }));
+  await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 10));
+});
 it("locks navigation after an uncertain save and retries the original grade before advancing", async () => {
   mocks.save.mockRejectedValueOnce(Error("network"));
   await start();
@@ -66,7 +80,7 @@ it("keeps vocabulary usable when an episode receipt is unreadable", async () => 
 it("requires an explicit local-discard confirmation without writing a new grade", async () => {
   mocks.receipt.mockReturnValue({ itemId: "episode-1" });
   render(<TodayReview onBack={vi.fn()} />);
-  await screen.findByText("1 prompts in this batch");
+  await screen.findByText("1 prompt in this batch");
   expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Stop retrying this episode grade" }));
   expect(mocks.discard).not.toHaveBeenCalled();

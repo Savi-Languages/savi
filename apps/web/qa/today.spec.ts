@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     return url.hostname === "127.0.0.1" || url.hostname === "localhost" ? route.continue() : route.abort();
@@ -79,4 +80,18 @@ test("Today keeps direct access to all three original review modes", async ({ pa
   await expect(page.getByRole("heading", { name: "Flashcards", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Back/ }).first().click();
   await expect(page.getByRole("button", { name: /Review by episode/ })).toBeVisible();
+});
+test("setup has keyboard-operable choices and remains readable with larger text", async ({ page }, info) => {
+  await page.goto("/qa/today.html");
+  await page.getByRole("button", { name: /Today · Preview/ }).click();
+  await expect(page.getByText("2 prompts in this batch")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("today-setup.png"), fullPage: true });
+  await page.getByRole("radio", { name: "Understanding" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Producing words" })).toBeChecked();
+  await expect(page.getByText("1 prompt in this batch")).toBeVisible();
+  await page.addStyleTag({ content: "html { font-size: 20px; }" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.getByRole("button", { name: "Start review" })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("today-setup-large-text.png"), fullPage: true });
 });

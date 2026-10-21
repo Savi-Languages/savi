@@ -9,8 +9,9 @@ import type { TodayPrompt } from "../lib/todayReview";
 import { cardSections, splitCardSections, type RichReviewCard } from "../lib/reviewCard";
 import { safeCardNode } from "./ReviewCardDetails";
 import { GRADES } from "../lib/reviewSession";
+import Icon from "./Icon";
 
-const buttonBase = "min-h-11 rounded-xl border border-border px-4 py-3 text-sm hover:border-accent disabled:opacity-50";
+const buttonBase = "inline-flex items-center justify-center gap-2 min-h-11 rounded-xl border border-border px-4 py-3 text-sm font-medium hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-50";
 export const todayButton = `${buttonBase} bg-surface-2`;
 export const todayPrimaryButton = `${buttonBase} bg-accent text-accent-ink`;
 
@@ -110,21 +111,22 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
     }
   }
   const grades = allGrades ? GRADES : GRADES.filter(g => g.rating === 1 || g.rating === 3);
-  return <article className="space-y-5 rounded-card border border-border bg-surface p-4 sm:p-6" aria-label="Today review card">
+  return <article className="today-card space-y-5 border border-border bg-surface p-5 sm:p-8" aria-label="Today review card">
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-      <span>{prompt.owner === "episode" ? [prompt.item.show, prompt.item.episodeTitle].filter(Boolean).join(" · ") || "Origin not recorded" : origin?.label ?? "Loading origin…"}</span>
-      <span>{listening ? "Listening" : production ? "Production" : "Meaning recall"}</span>
+      <span className="today-card-origin"><Icon name="captions" size={18} /><span>{prompt.owner === "episode" ? [prompt.item.show, prompt.item.episodeTitle].filter(Boolean).join(" · ") || "Origin not recorded" : origin?.label ?? "Loading origin…"}</span></span>
+      <span className="today-card-kind">{listening ? "Listening" : production ? "Production" : "Meaning recall"}</span>
     </div>
     <p className="text-sm text-muted">{listening ? "Listen, then recall the meaning." : production ? "Recall the word." : multipleMeanings ? "Recall as many meanings as you can, then grade each meaning." : "Recall the meaning of this target."}</p>
-    {!listening && <p className="break-words text-3xl font-medium" lang={production ? undefined : prompt.lang}>{production ? prompt.answer : prompt.target || sentence}</p>}
+    {!listening && <p className="today-card-target break-words font-medium" lang={production ? undefined : prompt.lang}>{production ? prompt.answer : prompt.target || sentence}</p>}
     {(!production || revealed) && (prompt.owner === "episode" || line) && <button
-      className={todayButton} onClick={() => void play()} disabled={audioState === "loading" || busy || locked}>
+      className={`${todayButton} today-card-audio`} onClick={() => void play()} disabled={audioState === "loading" || busy || locked}>
+      <Icon name={audioState === "playing" ? "pause" : "play"} size={16} />
       {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "Play original audio"}
     </button>}
     {prompt.owner === "word" && !line && <p className="text-xs text-muted">{origin ? "Original sentence audio is unavailable for this saved encounter." : "Looking for the original sentence and audio…"}</p>}
     {audioError && <p role="status" className="text-sm text-muted">{audioError}</p>}
-    {!revealed ? <button className={`${todayPrimaryButton} w-full`} disabled={busy || locked || (listening && !heard)}
-      onClick={() => setRevealed(true)}>Show answer</button> :
+    {!revealed ? <button className={`${todayPrimaryButton} today-card-reveal w-full`} disabled={busy || locked || (listening && !heard)}
+      onClick={() => setRevealed(true)}>Show answer<Icon name="chevron-right" size={18} /></button> :
       <section aria-label="Answer" className="space-y-4 border-t border-border pt-5">
         {(production || listening) && <p className="break-words text-2xl font-medium" lang={prompt.lang}>{prompt.target}</p>}
         {multipleMeanings && prompt.owner === "word" && <ul className="space-y-2" aria-label="Meanings from this recall">
@@ -150,8 +152,8 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
           {details && <TodayDetails prompt={prompt} line={sentence} scope={scope} source={origin?.source} />}
         </details>}
       </section>}
-    <div className="space-y-2 border-t border-border pt-4">
-      <button className={todayButton} disabled={busy || locked} onClick={onRemove}>Remove from review</button>
+    <div className="today-card-remove border-t border-border pt-4">
+      <button className={todayButton} disabled={busy || locked} onClick={onRemove}><Icon name="check" size={16} />Remove from review</button>
       <p className="text-xs text-muted">Mark {listening ? "this listening item" : "this target"} as known and stop including it in Today. Your past reviews are kept.</p>
     </div>
   </article>;
