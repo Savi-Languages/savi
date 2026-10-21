@@ -50,3 +50,19 @@ space after player dismissal. Both App audio-identity tests and UI typecheck
 passed. The feature-bug-rigor skill now requires actual-shell bottom-control
 checks with a restored/paused mini-player, narrow and short layouts, and no
 visibility-only substitutes. Native installation verification follows below.
+
+Native closeout: normal desktop build passed; installed and code-signature
+verified at `/Applications/Savi.app`, version 0.82.0, source `62fdddad373a`.
+`/v2/info` and the running executable path confirmed the intended installed
+build. Executable SHA256:
+`c7347146e207220499eac2c0d6c9c41793ce40bfb906c2e66a32836cf8c44690`.
+In the actual MrFuji reader, scrolled to the end with the existing paused player
+visible, confirmed the full pagination above the player, clicked Next to page
+2/42 and Previous back to cached page 1/42. Left that page's controls visible.
+Capture state remained empty. Browser/phone viewport QA is not a physical phone
+test; the previously deferred physical check remains deferred. No production
+release or extension replacement was performed.
+
+Recoverable app backup and restoration instructions:
+`~/Library/Application Support/Savi App Backups/20261021-162219-transcript-pagination`.
+App data, recordings, credentials and review history were preserved.
