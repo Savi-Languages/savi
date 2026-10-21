@@ -427,3 +427,19 @@ version bump is deferred until a release is requested.
 - No schema, scheduling, Anki, history, or backend changes. Desktop delivery is
   recorded below after the normal app is built and checked. Physical phone
   testing remains deferred.
+- Installed source `f0dfc93eec50` at `/Applications/Savi.app`. Live `/v2/info`,
+  running process path, strict signature check, and executable SHA-256 agree:
+  `88bbb72083e2aa300bc13ef421c0764e6be848fc6764e9b4417bc0680313d1a2`.
+  Native QA confirmed the central collapsed settings, preserved prior options,
+  no per-card controls, reveal-only Japanese definitions for Antihero's 退店,
+  source attribution, and an honest missing-entry state for ～を食い物にする.
+  The preference applied across both ungraded sessions. No grades, removals,
+  or AI generation were submitted. Installation occurred from idle setup with
+  empty capture state; all persistent app data was preserved.
+- Prior/ready bundles and restoration instructions are in
+  `~/Library/Application Support/Savi App Backups/20261021-104651-review-settings/`.
+  The dataset/importer fix was independently verified against raw source and
+  manifest-checked generated assets. Code pushed; no PR, merge, or production
+  deployment. Phone hardware testing remains deferred.
+- Restored the QA toggle to its default off and the source filter to All shows;
+  left Review with Card display collapsed. One permanent checkout remains.
