@@ -526,3 +526,25 @@ version bump is deferred until a release is requested.
   failure/retry without grading lock, persisted cache reuse with zero requests
   after reload, default setting and opt-out, and no horizontal overflow.
 - Native delivery and physical-device boundaries will be recorded after the build.
+- Independent follow-up verified the sign-out fix with all five helper tests; no
+  remaining issue in the bounded audit.
+- Built and installed source `2068303dd859` at `/Applications/Savi.app` (native
+  compilation 2m31s). Strict code-sign verification, executable source marker,
+  hash, live `/v2/info`, and process path all agree. Executable SHA-256:
+  `76cd5c99c7dd9aca3c93f84a6cd2955a986a50171c82293951c198c8c939ae69`.
+- Native check: Card display showed Sentence meaning enabled by default. A real
+  Trillion Game S01E10 card for ～を食い物にする revealed its full original sentence
+  国民の税金を食い物に太り続けている and the separate English meaning, labeled Machine
+  translation of the original sentence. First reveal showed loading followed by
+  text with grading available. A new session on the same ungraded card displayed
+  the saved meaning by the first observation after reveal. Browser tests supply
+  the explicit zero-network and reload evidence; native QA did not change global
+  connectivity. The sentence/translation layout was visually checked after scroll.
+- No real grade or removal was submitted. Returned to Review with zero words
+  reviewed today, Card display collapsed, and both original modes available.
+  No capture was interrupted. Persistent history, credentials, and recordings
+  were preserved; only the app bundle and requested study-aid cache changed.
+- Recovery bundles and metadata:
+  `~/Library/Application Support/Savi App Backups/20261021-113327-today-sentence-meaning/`.
+  Code pushed to the existing feature branch. No merge or production deployment.
+  Physical phone QA remains deferred at Khalifa's request. One permanent checkout.
