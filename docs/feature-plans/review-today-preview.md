@@ -232,3 +232,28 @@ version bump is deferred until a release is requested.
   Original terms, source identities, saved explanations, and schedules remain
   unchanged. Focused tests cover suffixes, lemma forms, repeated phrases,
   reading preservation, and larger ruby words containing only a substring.
+
+### Final local installation
+
+- Installed and live-verified source `7e9a0b2299c9` in the regular Savi app.
+  Release build passed, as did deep/strict signature verification. Executable
+  SHA-256: `5753c80b5e04280ba257f87b239fff03413322d28406891d1771b0c4af9985c0`.
+- All 25 directly affected tests passed with one worker, after the parallel run
+  hit timing failures under severe machine load. UI typecheck passed. The full
+  study browser scenario also passed on all three browser projects after the
+  phrase-highlighting addition; the earlier 21-check browser run remains valid.
+- In the installed native app, verified the phrase highlighted in both the
+  interactive original sentence and ruby sentence reading. Reopened the saved
+  AI explanation without generating again. The disabled Example sentences
+  preference survived restart; restored it to enabled and confirmed its section
+  returned. Card display and More details start collapsed.
+- Verified original audio reached the Pause audio playback state. Finished the
+  zero-grade test session, which disposed its playback, and returned to Today
+  setup. No grades or known/removal actions were submitted during native QA.
+  The one saved AI explanation is retained. Existing review modes remain visible.
+- Prior bundles and the exact installed build are recoverable in
+  `~/Library/Application Support/Savi App Backups/20261020-232651-today-study/`.
+  Learner data, recordings and credentials were preserved. Phone hardware
+  testing remains deferred. No PR, merge, or production deployment; exactly
+  one permanent checkout remains. Subsequent documentation-only commits do not
+  change the installed application source revision above.
