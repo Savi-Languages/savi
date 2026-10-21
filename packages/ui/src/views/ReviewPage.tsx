@@ -6,6 +6,9 @@ import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 import Icon, { type IconName } from "./Icon";
 import TodayReview from "./TodayReview";
+import TodayCardDisplayOptions from "./TodayCardDisplayOptions";
+import { readTodayCardDisplay, saveTodayCardDisplay } from "../lib/todayCardDisplay";
+import { todayScope } from "../lib/todayReviewClient";
 
 type ReviewOptionId = "today" | "watching" | "words";
 
@@ -90,6 +93,19 @@ export default function ReviewPage() {
           onClick={() => setOpen("words")}
         />
       </ul>
+      <ReviewSettings key={todayScope()} lang={lang} />
     </div>
   );
+}
+
+function ReviewSettings({ lang }: { lang: string }) {
+  const scope = todayScope();
+  const [display, setDisplay] = useState(() => readTodayCardDisplay(scope ?? ""));
+  if (!scope) return null;
+  return <section aria-label="Review settings" className="space-y-3">
+    <h2 className="flex items-center gap-2 text-sm font-medium text-muted"><Icon name="settings" size={16} />Review settings</h2>
+    <TodayCardDisplayOptions value={display} richDetails={lang === "ja"} onChange={value => {
+      setDisplay(value); saveTodayCardDisplay(scope, value);
+    }} />
+  </section>;
 }

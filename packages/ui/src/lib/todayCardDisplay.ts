@@ -5,14 +5,14 @@ const { audio: _audio, screenshot: _screenshot, ...details } = cardSections;
 export const todayDetailSections = details;
 export type TodayDetailSection = keyof typeof todayDetailSections;
 export const todayFrontSections = { origin: "Show and episode", audio: "Original audio", sentence: "Original sentence hint" };
-export const todayBackSections = { origin: "Show and episode", audio: "Original audio", sentence: "Original sentence", ...todayDetailSections };
+export const todayBackSections = { origin: "Show and episode", audio: "Original audio", sentence: "Original sentence", japaneseDefinition: "Word definition in Japanese", ...todayDetailSections };
 export interface TodayCardDisplay {
   front: Record<keyof typeof todayFrontSections, boolean>;
   back: Record<keyof typeof todayBackSections, boolean>;
 }
 const defaults: TodayCardDisplay = {
   front: { origin: true, audio: true, sentence: false },
-  back: { origin: true, audio: true, sentence: true, reading: true, pitch: true, meaning: true,
+  back: { origin: true, audio: true, sentence: true, japaneseDefinition: false, reading: true, pitch: true, meaning: true,
     kanji: true, examples: true, similar: true, opposites: true, note: true, furigana: true, context: true },
 };
 const key = (scope: string) => `savi.today.cardDisplay.v1:${scope}`;

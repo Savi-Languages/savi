@@ -22,3 +22,14 @@ it("ignores malformed saved values and still works when persistence is unavailab
   expect(readTodayCardDisplay("a").front.sentence).toBe(false);
   expect(readTodayCardDisplay("a").back.sentence).toBe(true);
 });
+
+it("adds Japanese definitions opt-in without losing existing saved choices", () => {
+  localStorage.setItem("savi.today.cardDisplay.v1:a", JSON.stringify({ front: { audio: false }, back: { kanji: false } }));
+  const prefs = readTodayCardDisplay("a");
+  expect(prefs.back.japaneseDefinition).toBe(false);
+  expect(prefs.front.audio).toBe(false);
+  expect(prefs.back.kanji).toBe(false);
+  saveTodayCardDisplay("a", { ...prefs, back: { ...prefs.back, japaneseDefinition: true } });
+  expect(readTodayCardDisplay("a").back.japaneseDefinition).toBe(true);
+  expect(readTodayCardDisplay("b").back.japaneseDefinition).toBe(false);
+});

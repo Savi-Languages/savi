@@ -397,3 +397,33 @@ version bump is deferred until a release is requested.
   `~/Library/Application Support/Savi App Backups/20261021-103344-focused-review/`.
   Existing data and history are retained. Code pushed; one permanent checkout
   remains. No PR, merge, or production deployment. Phone hardware QA deferred.
+
+
+## Shared Card display and Japanese definitions (21 October)
+
+- Moved Card display into a collapsed Review settings section on the main Review
+  page. Its existing account/device preferences now clearly apply to every Today
+  vocabulary and episode card. Removed the repeated controls from individual
+  cards. Existing choices are retained; original review modes retain their own
+  settings while the Today preview remains additive.
+- Added an opt-in Back option, “Word definition in Japanese,” defaulting off.
+  It loads after reveal and never changes the original answer, selected sense,
+  grade, schedule, or history. Empty coverage and retryable errors remain visible
+  without blocking grading. Account changes and stale responses are guarded.
+- Savi's existing dictionaries provide English glosses. Added a real Japanese
+  Wiktionary dataset extracted by Kaikki/Wiktextract, attributed per entry under
+  CC BY-SA 4.0. The pinned public source and reproducible importer produce
+  127,944 indexed forms in 64 gzip shards (6,417,795 bytes). Native bundles include
+  these assets; lookup needs no external dictionary query or backend release.
+  Web clients still need the static asset available. Coverage is incomplete for
+  some expressions; no AI fallback silently invents a definition.
+- Display tests failed before relocation, then 32 relevant UI tests and typecheck
+  passed. All 24 Today browser checks passed across desktop, 320px, and iPhone
+  WebKit; screenshots checked the central settings and Japanese card backs.
+  Five importer tests and two actual-asset loader tests pass. The bounded audit
+  caught spelling restrictions lost across nested source senses and 【】 labels;
+  failing regressions reproduced both, and the corrected importer/shards exclude
+  診る/看る definitions from 見る and 換える child meanings from 変える.
+- No schema, scheduling, Anki, history, or backend changes. Desktop delivery is
+  recorded below after the normal app is built and checked. Physical phone
+  testing remains deferred.

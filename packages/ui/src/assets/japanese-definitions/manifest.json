@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "source": "Japanese Wiktionary contributors via Kaikki / Wiktextract",
+  "sourceUrl": "https://kaikki.org/dictionary/downloads/ja/ja-extract.jsonl.gz",
+  "sourceSha256": "92b85a0c09e2013e9bad4258de9e0226d23e0a20011cb66c3ba7fed33d39ee90",
+  "license": "CC BY-SA 4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "forms": 127944,
+  "shards": {
+    "00.bin": {
+      "sha256": "dd99516512a0d2752ce4dcc42d7dcb68625e81cf179eeb8c27811bc37fcf2135",
+      "bytes": 112245,
+      "uncompressedBytes": 366881
+    },
+    "01.bin": {
+      "sha256": "25657c81c48fee5ab7963cb8c27e20874d05fdea6b1199c816339526b5ec94d2",
+      "bytes": 96757,
+      "uncompressedBytes": 313986
+    },
+    "02.bin": {
+      "sha256": "fcc63a9e1917c2aff20c852d9658f48728a3375516c1079656245a7b1557f6ea",
+      "bytes": 99727,
+      "uncompressedBytes": 322147
+    },
+    "03.bin": {
+      "sha256": "2d6bdfb69d81d80f9b5e6fc0625652bf292922bfa9046e1cfc266b583a77509f",
+      "bytes": 102187,
+      "uncompressedBytes": 331060
+    },
+    "04.bin": {
+      "sha256": "5d0b4a064139239ea63e680d1bac3a93ddfa805088e183344008bb474af8d78e",
+      "bytes": 100487,
+      "uncompressedBytes": 323395
+    },
+    "05.bin": {
+      "sha256": "4e1eeefb867538c880191c1a5df8740814dcd859a5cf45a9ac5c04cbacea8e1a",
+      "bytes": 101801,
+      "uncompressedBytes": 321994
+    },
+    "06.bin": {
+      "sha256": "4ce63e03272f323815aa5e16377fd3994fc1b7929f3de3c9f5c188fbfe73f15c",
+      "bytes": 96783,
+      "uncompressedBytes": 314466
+    },
+    "07.bin": {
+      "sha256": "ee1e050ade3bb02e9df1aafc59261ef1e63781c2a6ea17fc73c7f86d0e1e011f",
+      "bytes": 101484,
+      "uncompressedBytes": 325836
+    },
+    "08.bin": {
+      "sha256": "bf3c13ed5149a0b53cb778258ceca0717268575d01e90e3a3f85e09c8ecee418",
+      "bytes": 98440,
+      "uncompressedBytes": 316507
+    },
+    "09.bin": {
+      "sha256": "604300ac9d893f9a24649f64d9181f161ddafff8c6c45da011cf0ee1cae930fe",
+      "bytes": 95392,
+      "uncompressedBytes": 306504
+    },
+    "10.bin": {
+      "sha256": "25f332a645e4b46af7534472dae34f4a5df23a8e445f3b47943504a57e07253e",
+      "bytes": 101927,
+      "uncompressedBytes": 329116
+    },
+    "11.bin": {
+      "sha256": "73a66ddc62b920732147cdf974e795c4cbb2f277a9a51a0b695e86e73204d31a",
+      "bytes": 105320,
+      "uncompressedBytes": 339087
+    },
+    "12.bin": {
+      "sha256": "682847320213f3878396eff1e245fbeaffb7ed39b42d3b2322aa587c437b01a4",
+      "bytes": 104331,
+      "uncompressedBytes": 332205
+    },
+    "13.bin": {
+      "sha256": "c85fbe593b59b73642c210a7207978ac9757c91d376a5aefd7b9625e5ad569d1",
+      "bytes": 98274,
+      "uncompressedBytes": 318372
+    },
+    "14.bin": {
+      "sha256": "16aa37cd0d37c2531dc21a8e09018444e97baf27f4377cb742bd03e890e5a334",
+      "bytes": 102062,
+      "uncompressedBytes": 326775
+    },
+    "15.bin": {
+      "sha256": "bc5906624576ff42fe57f8b3659501536a224f945fc81684b6f335b87939f5f6",
+      "bytes": 101660,
+      "uncompressedBytes": 321579
+    },
+    "16.bin": {
+      "sha256": "ece957f4e644a4130cc2e6a4ff84aac6437f3f3de2577e91d5b541d749717261",
+      "bytes": 92443,
+      "uncompressedBytes": 300540
+    },
+    "17.bin": {
+      "sha256": "a502d1b50958c36ae60c75f1782506f8a3325d543f4406a443daedfa0dd80e3e",
+      "bytes": 102566,
+      "uncompressedBytes": 331048
+    },
+    "18.bin": {
+      "sha256": "975f9a17235a1d057da186b647cb3f047ba6dca86fbc2e7ac5acbe03c62cec6c",
+      "bytes": 96655,
+      "uncompressedBytes": 313134
+    },
+    "19.bin": {
+      "sha256": "e8506474b17b8242f598ac7dbb3037fa2f3c779e4bbea303f1d33c8b92c7945f",
+      "bytes": 102441,
+      "uncompressedBytes": 326976
+    },
+    "20.bin": {
+      "sha256": "d04bbc4d4ec2f7c1a892f8f6dce484b331e4a831566472ef50d8f93b07be8bd8",
+      "bytes": 101634,
+      "uncompressedBytes": 327713
+    },
+    "21.bin": {
+      "sha256": "0764b249e1323bc9ba769977f77566da7e29c5c79405ddddca387349ac2b9c6b",
+      "bytes": 97879,
+      "uncompressedBytes": 316723
+    },
+    "22.bin": {
+      "sha256": "57ee9ef39e1329f74c5be55ed0cb9cff73bbdd0a03253abdf11e2c37872b75e5",
+      "bytes": 98943,
+      "uncompressedBytes": 318662
+    },
+    "23.bin": {
+      "sha256": "3b857a569b86b9366f5d582858c44275867e7a3e2d45ee454125a7e357171b57",
+      "bytes": 100396,
+      "uncompressedBytes": 322793
+    },
+    "24.bin": {
+      "sha256": "7b0d7e0a3d6646439a9d7d4d05e132e123f9caae1f94a7ad7400eb793ad73060",
+      "bytes": 99286,
+      "uncompressedBytes": 318673
+    },
+    "25.bin": {
+      "sha256": "360a61795fcdac3841c6d692baf99d9561100ea2a1f7f975a599359201994f83",
+      "bytes": 100597,
+      "uncompressedBytes": 322308
+    },
+    "26.bin": {
+      "sha256": "6346b18cb4466b773ebf3821c566b6d2053eebf8986af8423b11d42fcb0dd23f",
+      "bytes": 103796,
+      "uncompressedBytes": 334510
+    },
+    "27.bin": {
+      "sha256": "5c3fc2987bb23fff8a598b9ea0e4507c3cf689690405ae15b60b79031d9f5f80",
+      "bytes": 102076,
+      "uncompressedBytes": 326759
+    },
+    "28.bin": {
+      "sha256": "b7eb905a92a45b0937ace04e4142be660d7a18e83c0cc6712d979b543a5b6910",
+      "bytes": 99554,
+      "uncompressedBytes": 317719
+    },
+    "29.bin": {
+      "sha256": "4fc10265d4d59c6aa1f187f3d9f41b2cd7768036cbe2d8d4432e3d2e3369fb3f",
+      "bytes": 103661,
+      "uncompressedBytes": 330268
+    },
+    "30.bin": {
+      "sha256": "868adea21abaef36e17248c55b8c9426891ca0f2d325d84e85c83e2fe4be7b98",
+      "bytes": 105479,
+      "uncompressedBytes": 338318
+    },
+    "31.bin": {
+      "sha256": "4c4d2e82f735e18a1899ec2c916e206c10c4acf14dc7ef021fd2029d0fcdbbab",
+      "bytes": 99710,
+      "uncompressedBytes": 320206
+    },
+    "32.bin": {
+      "sha256": "67605ffe8eb4e6481c5321f306c632a7209c893f7d26e7d8526deeb1aa8fa983",
+      "bytes": 112631,
+      "uncompressedBytes": 369453
+    },
+    "33.bin": {
+      "sha256": "85583d9d50d2e8fb46f79c6dc088b6c46c39dc6114925f4d8cb49a87d2737b92",
+      "bytes": 105883,
+      "uncompressedBytes": 337977
+    },
+    "34.bin": {
+      "sha256": "f2e9f5b042fbcba1dad23812be44edee26e8b58f48107bc3c6890867ce289381",
+      "bytes": 95353,
+      "uncompressedBytes": 306556
+    },
+    "35.bin": {
+      "sha256": "eb933abdb9a62ffe06f62bc53322b790201c953456719851516e5b5a4c7b76cf",
+      "bytes": 102597,
+      "uncompressedBytes": 327434
+    },
+    "36.bin": {
+      "sha256": "8d17b64df1a187f99390bae9c4a79b1528edf18fa2269c6bf2a3fa89300f668c",
+      "bytes": 97314,
+      "uncompressedBytes": 315203
+    },
+    "37.bin": {
+      "sha256": "0150542d6ba4635474491c6b4854ca41202c2b5c8567a951b11341f51fd6f777",
+      "bytes": 97507,
+      "uncompressedBytes": 312914
+    },
+    "38.bin": {
+      "sha256": "9fbe17e8bc4aa0cd4188840994eac8a4e177e3be398bcbf937583fc94f626680",
+      "bytes": 105762,
+      "uncompressedBytes": 340294
+    },
+    "39.bin": {
+      "sha256": "d0be7fe6ca6ecd0a4abf3c70dfe49231a6c859d508b5a8171cf7d495274be325",
+      "bytes": 100189,
+      "uncompressedBytes": 321566
+    },
+    "40.bin": {
+      "sha256": "6f81a33eb7f8e114454a10343851343c5a395e648e9cb4ad1caeaf970fdeb43d",
+      "bytes": 98377,
+      "uncompressedBytes": 315835
+    },
+    "41.bin": {
+      "sha256": "988c145e9f5c07cb8b674cd1bc430dc3484a5b8a8cf109eef83be055655a31f3",
+      "bytes": 96240,
+      "uncompressedBytes": 307871
+    },
+    "42.bin": {
+      "sha256": "955c10b85badbfc9bd8ae63425600ed436770c5bf7d5c4f31bf650d2e98b072c",
+      "bytes": 101475,
+      "uncompressedBytes": 323770
+    },
+    "43.bin": {
+      "sha256": "48e27a98ea6d0c2328995689408fd0f5c25a479e3c1b9838f295b49893e0dd81",
+      "bytes": 100870,
+      "uncompressedBytes": 328422
+    },
+    "44.bin": {
+      "sha256": "b5695e496f8a702c2a52ee09980828ba92249155bcc77f817ebc3241cfb2c0b2",
+      "bytes": 105359,
+      "uncompressedBytes": 339211
+    },
+    "45.bin": {
+      "sha256": "54e72fd8fb764de56a1552fc28d34dd9728d5e770ea325e9322d3395ae57bad4",
+      "bytes": 98841,
+      "uncompressedBytes": 317750
+    },
+    "46.bin": {
+      "sha256": "d5ae3f67392adc6ccf59e9e6bdbeb1e71e9e564e84c47449bb8133d076d47179",
+      "bytes": 95914,
+      "uncompressedBytes": 307807
+    },
+    "47.bin": {
+      "sha256": "5f8baff03a2648d06f0f4768abe0828d9943eb90b2f832d67ea4f25b4ccb0ae7",
+      "bytes": 96282,
+      "uncompressedBytes": 309383
+    },
+    "48.bin": {
+      "sha256": "1dc833df189292635ef8b043c808fc0e9ad1132af42af874583216c346c93a65",
+      "bytes": 99703,
+      "uncompressedBytes": 319703
+    },
+    "49.bin": {
+      "sha256": "51b0cb5e9d5d7a921d747d2b2d09b8069ca20b9584746886c442b6a087d745eb",
+      "bytes": 98216,
+      "uncompressedBytes": 315868
+    },
+    "50.bin": {
+      "sha256": "ddd38bb7ab8f9671432db42e6ec56bf090a1fcb09203c27f08128e5f823d305f",
+      "bytes": 98504,
+      "uncompressedBytes": 318206
+    },
+    "51.bin": {
+      "sha256": "7748679e1a13a93a9c4104770ca2897de907b5bb81e17a0573f6c61eaa238475",
+      "bytes": 98028,
+      "uncompressedBytes": 313350
+    },
+    "52.bin": {
+      "sha256": "294f0399ad9e14f8349d63c0617f4e22d4d094fa03744ded9dd6ff897175129a",
+      "bytes": 101584,
+      "uncompressedBytes": 325210
+    },
+    "53.bin": {
+      "sha256": "9211f3b92dadae8ef9a30b853cffb90f5fb6a52952cf6cd6a6080586457c61a4",
+      "bytes": 95912,
+      "uncompressedBytes": 307278
+    },
+    "54.bin": {
+      "sha256": "da66875c51565d3adf50077391b91bb551e7bb8019857abbc8eabaeb87dfca96",
+      "bytes": 95913,
+      "uncompressedBytes": 306876
+    },
+    "55.bin": {
+      "sha256": "f538f2c74bb704dd54da6d2882df36fcca0d1cefc22e896580dad9a0dec81fca",
+      "bytes": 97784,
+      "uncompressedBytes": 313883
+    },
+    "56.bin": {
+      "sha256": "811a49b26a03ac58f197f5887bdf50ee46f113f46d5eb6343a3b84f5cf9cde78",
+      "bytes": 98712,
+      "uncompressedBytes": 318597
+    },
+    "57.bin": {
+      "sha256": "c9088ffd21822b364383a63cb5686193bc1a7eff3a93ad92d43ce30456940cfb",
+      "bytes": 100771,
+      "uncompressedBytes": 321623
+    },
+    "58.bin": {
+      "sha256": "9f5ee9c0d9e38ef55899114ae10d14fcb0000596f0940faa41f8865ae5d13bfc",
+      "bytes": 95260,
+      "uncompressedBytes": 309536
+    },
+    "59.bin": {
+      "sha256": "ff4b9ed97d43d18965611ab42299b09153fcd002909892bdedc853cd999ab018",
+      "bytes": 96763,
+      "uncompressedBytes": 310830
+    },
+    "60.bin": {
+      "sha256": "c34bb5fa4812c1f7f0cbee0ee022707690e669375990e43f73a4af82968c420e",
+      "bytes": 96686,
+      "uncompressedBytes": 310277
+    },
+    "61.bin": {
+      "sha256": "c125c56c35f9219b506d666401c1f600c0559702d33365402cea369487362a05",
+      "bytes": 103622,
+      "uncompressedBytes": 331984
+    },
+    "62.bin": {
+      "sha256": "cffb1ff6cfc657f3cb4563b247561283b0eafc18b88acbee38a33f4380ab4f0a",
+      "bytes": 99529,
+      "uncompressedBytes": 323197
+    },
+    "63.bin": {
+      "sha256": "bffeace983bb364b3c3bf870c69b0b27f9e95bc28f28672d7c68d6b52f155a03",
+      "bytes": 104221,
+      "uncompressedBytes": 333152
+    }
+  }
+}

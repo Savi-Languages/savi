@@ -6,12 +6,12 @@ import { resolveTodayOrigin, type TodayOrigin } from "../lib/todayOrigin";
 import { resolveAudioUrl } from "../lib/audioSource";
 import { todayScope } from "../lib/todayReviewClient";
 import type { TodayPrompt } from "../lib/todayReview";
-import { readTodayCardDisplay, saveTodayCardDisplay } from "../lib/todayCardDisplay";
-import TodayCardDisplayOptions from "./TodayCardDisplayOptions";
+import { readTodayCardDisplay } from "../lib/todayCardDisplay";
 import TodayCardDetails from "./TodayCardDetails";
 import ReviewSentence from "./ReviewSentence";
 import { GRADES } from "../lib/reviewSession";
 import Icon from "./Icon";
+import JapaneseWordDefinition from "./JapaneseWordDefinition";
 
 const buttonBase = "inline-flex items-center justify-center gap-2 min-h-11 rounded-xl border border-border px-4 py-3 text-sm font-medium hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-50";
 export const todayButton = `${buttonBase} bg-surface-2`;
@@ -27,7 +27,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
   const [revealed, setRevealed] = useState(prompt.owner === "word" && !!prompt.continueRevealed);
   const multipleMeanings = prompt.owner === "word" && (prompt.recallSenses?.length ?? 0) > 1;
   const [details, setDetails] = useState(false);
-  const [display, setDisplay] = useState(() => readTodayCardDisplay(scope));
+  const [display] = useState(() => readTodayCardDisplay(scope));
   const [allGrades, setAllGrades] = useState(false);
   const [origin, setOrigin] = useState<TodayOrigin | null>(null);
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">("idle");
@@ -113,6 +113,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
         {multipleMeanings && <p className="text-sm text-muted">Grade this meaning from your original recall:</p>}
         <p className="text-lg">{prompt.answer || "Explain the meaning in your own words, then check the details if needed."}</p>
         {prompt.owner === "word" && prompt.sense.generated && <p className="text-xs text-muted">Suggested meaning</p>}
+        {prompt.lang === "ja" && display.back.japaneseDefinition && prompt.target.trim() && <JapaneseWordDefinition target={prompt.target} scope={scope} />}
         {display.back.sentence && (sentence ? <section aria-label="Original sentence" className="space-y-2">
           <h3 className="text-sm text-muted">Original sentence</h3>
           <div className="rounded-xl bg-surface-2 p-4">{prompt.lang === "ja"
@@ -133,7 +134,6 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars,
             : <p role="status">Loading original context…</p>)}
         </details>}
       </section>}
-    <TodayCardDisplayOptions value={display} richDetails={prompt.lang === "ja"} onChange={value => { setDisplay(value); saveTodayCardDisplay(scope, value); }} />
     <div className="today-card-remove border-t border-border pt-4">
       <button className={todayButton} disabled={busy || locked} onClick={onRemove}
         title={`Mark ${listening ? "this listening item" : "this target"} as known. Your past reviews are kept.`}>

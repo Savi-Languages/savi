@@ -139,5 +139,6 @@
 .today-display legend { color: var(--color-accent); font-weight: 500; margin-bottom: 8px; }
 .today-display label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .today-display input { flex: 0 0 auto; accent-color: var(--color-accent); }
+.today-display summary:focus-visible, .today-display input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
 .today-details-action { min-height: 44px; border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 16px; color: var(--color-accent); background: var(--color-accent-dim); font-size: .875rem; }
 @media (max-width: 600px) { .today-display-sides { grid-template-columns: 1fr; gap: 20px; } }

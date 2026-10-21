@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TodayPrompt } from "../lib/todayReview";
 const mocks = vi.hoisted(() => ({
   details: vi.fn(), reviewAudio: vi.fn(), create: vi.fn(), dispose: vi.fn(),
-  lookup: vi.fn(), scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
+  japanese: vi.fn(), lookup: vi.fn(), scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
 }));
 vi.mock("../lib/todayReviewClient", () => ({ todayScope: () => mocks.scope, loadTodayDetails: mocks.details }));
 vi.mock("../lib/watchReview", () => ({ reviewAudio: mocks.reviewAudio }));
@@ -16,7 +16,13 @@ vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, di
 // The separate rich-card sanitizer tests own the HTML trust boundary.
 vi.mock("./ReviewCardDetails", () => ({ safeCardNode: () => null }));
 vi.mock("../lib/studyApi", () => ({ studyApi: () => ({ baseUrl: "http://dictionary", fetchRaw: mocks.lookup }) }));
+vi.mock("../lib/japaneseDefinitions", () => ({
+  lookupJapaneseDefinition: mocks.japanese,
+  japaneseDefinitionUrl: (word: string) => `https://ja.wiktionary.org/wiki/${word}`,
+  japaneseDefinitionSource: { name: "日本語 Wiktionary", license: "CC BY-SA 4.0", licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/" },
+}));
 import TodayReviewCard from "./TodayReviewCard";
+import { readTodayCardDisplay, saveTodayCardDisplay } from "../lib/todayCardDisplay";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
   card: { lemma: "帰る", direction: "production", urgency: 1, exploration: false, senses: [] },
@@ -32,6 +38,7 @@ beforeEach(() => {
   });
   mocks.lookup.mockImplementation(async (_url, init) => ({ ok: true, json: async () => ({ tokens: [{ text: JSON.parse(init.body).text }] }) }));
   mocks.scope = "account-a";
+  mocks.japanese.mockResolvedValue([{ word: "帰る", pos: "動詞", glosses: ["元の場所に戻る。"] }]);
   mocks.origin.mockResolvedValue({ label: "Origin not recorded", line: null });
   mocks.details.mockResolvedValue({ source: "savi", html: "", enriched: false, media: {} });
 });
@@ -138,26 +145,22 @@ it("ignores an origin that resolves after the account changes", async () => {
   expect(screen.queryByText("Private old sentence")).toBeNull();
 });
 
-it("keeps Card display collapsed, persists front/back choices, and keeps lookups behind reveal", async () => {
+it("uses shared preferences without card settings and keeps lookups behind reveal", async () => {
+  const prefs = readTodayCardDisplay("account-a");
+  saveTodayCardDisplay("account-a", { ...prefs, front: { ...prefs.front, sentence: true }, back: { ...prefs.back, sentence: false } });
   mocks.origin.mockResolvedValue({ label: "Origin show", line: { text: "もう帰る。", episode: {}, startMs: 1, endMs: 2 } });
   const { unmount } = card({ ...word, card: { ...word.card, direction: "comprehension" } });
   await screen.findByText("Origin show");
-  const options = screen.getByText("Card display").closest("details")!;
-  expect(options.open).toBe(false);
-  fireEvent.click(screen.getByLabelText("Original sentence hint"));
+  expect(screen.queryByText("Card display")).toBeNull();
   expect(screen.getByRole("region", { name: "Original sentence hint" }).textContent).toContain("もう帰る。");
   expect(screen.queryByRole("button", { name: /Look up/ })).toBeNull();
   expect(mocks.lookup).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
-  expect(await screen.findByRole("button", { name: "Look up もう帰る。" })).toBeTruthy();
-  fireEvent.click(screen.getByLabelText("Original sentence", { exact: true, selector: "input" }));
   expect(screen.queryByRole("region", { name: "Original sentence" })).toBeNull();
   unmount();
-  card(); // A production card must ignore the front sentence-hint preference.
+  card(); // Production still ignores the shared front hint.
   await screen.findByText("Origin show");
   expect(screen.queryByRole("region", { name: "Original sentence hint" })).toBeNull();
-  expect((screen.getByLabelText("Original sentence hint") as HTMLInputElement).checked).toBe(true);
-  expect((screen.getByLabelText("Original sentence", { exact: true, selector: "input" }) as HTMLInputElement).checked).toBe(false);
   expect(screen.queryByRole("button", { name: "Play original audio" })).toBeNull();
 });
 
@@ -171,4 +174,31 @@ it("preserves non-Japanese sentences without offering unsupported dictionary or 
   expect(screen.queryByLabelText("Kanji and mnemonics")).toBeNull();
   expect(mocks.lookup).not.toHaveBeenCalled();
   expect(mocks.details).not.toHaveBeenCalled();
+});
+
+it("loads opted-in Japanese definitions only after reveal and keeps grading available on failure", async () => {
+  const prefs = readTodayCardDisplay("account-a");
+  saveTodayCardDisplay("account-a", { ...prefs, back: { ...prefs.back, japaneseDefinition: true } });
+  mocks.japanese.mockRejectedValueOnce(Error("unavailable"));
+  const { onGrade } = card();
+  expect(mocks.japanese).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  const retry = await screen.findByRole("button", { name: "Retry definition" });
+  expect((screen.getByRole("button", { name: "Good" }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(retry);
+  await screen.findByText("元の場所に戻る。");
+  expect(mocks.japanese).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Good" }));
+  expect(onGrade).toHaveBeenCalledWith(3);
+});
+it("does not fetch Japanese definitions when off or for other languages", () => {
+  const first = card();
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(mocks.japanese).not.toHaveBeenCalled();
+  first.unmount();
+  const prefs = readTodayCardDisplay("account-a");
+  saveTodayCardDisplay("account-a", { ...prefs, back: { ...prefs.back, japaneseDefinition: true } });
+  card({ ...word, lang: "es", target: "casa" });
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(mocks.japanese).not.toHaveBeenCalled();
 });

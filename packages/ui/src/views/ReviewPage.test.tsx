@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ReviewPage from "./ReviewPage";
 
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "es" }));
+vi.mock("../lib/todayReviewClient", () => ({ todayScope: () => "account-a" }));
 vi.mock("./UrgencyCurve", () => ({ default: () => null }));
 vi.mock("./WatchingReview", () => ({ default: () => null }));
 vi.mock("./ReviewView", () => ({ default: () => null }));
 vi.mock("./TodayReview", () => ({ default: () => null }));
 
+beforeEach(() => { const stored = new Map<string, string>(); vi.stubGlobal("localStorage", {
+  getItem: (key: string) => stored.get(key) ?? null,
+  setItem: (key: string, value: string) => { stored.set(key, value); },
+}); });
 afterEach(cleanup);
 
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
@@ -38,4 +43,14 @@ it("renders every review option through one card style, with an SVG icon and no 
     expect(b.textContent ?? "").not.toMatch(EMOJI);
     expect(b.textContent).toContain("›");
   }
+});
+
+it("edits shared card preferences once on Review and retains them after reopening", () => {
+  const { unmount } = render(<ReviewPage />);
+  const settings = screen.getByRole("region", { name: "Review settings" });
+  expect(settings.textContent).toContain("Card display");
+  fireEvent.click(screen.getByLabelText("Original sentence hint"));
+  unmount();
+  render(<ReviewPage />);
+  expect((screen.getByLabelText("Original sentence hint") as HTMLInputElement).checked).toBe(true);
 });
