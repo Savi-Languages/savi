@@ -12,7 +12,7 @@ import Icon from "./Icon";
 import "../todayReview.css";
 import TodayReviewCard, { todayButton, todayPrimaryButton } from "./TodayReviewCard";
 
-export default function TodayReview({ onBack, onMode }: { onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
+export default function TodayReview({ onBack, onMode }: { onBack: () => void; onMode?: (mode: "watching" | "words") => void }) {
   useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
   const scope = todayScope();
   const lang = useAppLang();
@@ -20,7 +20,7 @@ export default function TodayReview({ onBack, onMode }: { onBack: () => void; on
   return <TodaySession key={`${scope}:${lang}`} scope={scope} lang={lang} onBack={onBack} onMode={onMode} />;
 }
 
-function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: string; onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
+function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: string; onBack: () => void; onMode?: (mode: "watching" | "words") => void }) {
   const [pool, setPool] = useState<TodayPool | null>(null);
   const [episodeId, setEpisodeId] = useState("");
   const [showId, setShowId] = useState("");
@@ -248,12 +248,11 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
 }
 
 function ReviewModes({ onMode, disabled, compact = false }: {
-  onMode: (mode: "watching" | "words" | "immersion") => void; disabled: boolean; compact?: boolean;
+  onMode: (mode: "watching" | "words") => void; disabled: boolean; compact?: boolean;
 }) {
   const modes = [
     { id: "watching", title: "Review by episode", detail: "Return to a specific story.", icon: "captions" },
     { id: "words", title: "Flashcards", detail: "Your familiar word practice.", icon: "cards" },
-    { id: "immersion", title: "Keep the language close", detail: "Listen, explore, and speak.", icon: "waveform" },
   ] as const;
   return <nav className={compact ? "today-modes compact" : "today-modes"} aria-label="Other review modes">
     {!compact && <div className="today-modes-heading"><h2>More ways to review</h2><span>Your original modes</span></div>}

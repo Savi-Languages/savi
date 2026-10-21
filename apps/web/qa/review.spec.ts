@@ -197,7 +197,7 @@ test('the review menu renders every option in one card style',async({page},info)
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/qa/?surface=menu');
   const options=page.getByRole('list').getByRole('button');
-  await expect(options).toHaveText([/Review by episode/,/Flashcards/,/Keep the language close/]);
+  await expect(options).toHaveText([/Today · Preview/,/Review by episode/,/Flashcards/]);
   // One class list across the three cards, an inline SVG icon in each, and no
   // emoji — emoji render with a different font on each webview we ship on.
   expect(new Set(await options.evaluateAll(els=>els.map(el=>el.className))).size).toBe(1);

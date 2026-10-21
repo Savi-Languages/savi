@@ -1,20 +1,18 @@
 import { useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import PageHeader from "./PageHeader";
-import ImmersionStudio from "./ImmersionStudio";
 import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 import Icon, { type IconName } from "./Icon";
 import TodayReview from "./TodayReview";
 
-type ReviewOptionId = "today" | "watching" | "words" | "immersion";
+type ReviewOptionId = "today" | "watching" | "words";
 
 const OPTION_ICONS: Record<ReviewOptionId, IconName> = {
   today: "cards",
   watching: "captions",
   words: "cards",
-  immersion: "waveform",
 };
 
 /** One card style for every review option: icon, title + description, and a
@@ -58,8 +56,6 @@ export default function ReviewPage() {
   const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");
 
   if (open === "today") return <TodayReview onBack={() => setOpen("menu")} onMode={setOpen} />;
-  if (open === "immersion")
-    return <ImmersionStudio onBack={() => setOpen("menu")} />;
 
   if (open === "watching")
     return <WatchingReview onBack={() => setOpen("menu")} />;
@@ -92,12 +88,6 @@ export default function ReviewPage() {
           title="Flashcards"
           description="Anki-style flashcards over the words you've met, scheduled by urgency."
           onClick={() => setOpen("words")}
-        />
-        <ReviewOption
-          option="immersion"
-          title="Keep the language close"
-          description="Familiar audio, scene search, connected watching, and optional speaking practice."
-          onClick={() => setOpen("immersion")}
         />
       </ul>
     </div>

@@ -73,18 +73,20 @@ test("removed words stay out of a reopened Today batch without recording grades"
   expect(calls.some(c => c.path === "/v2/review/rate")).toBe(false);
   expect(calls.filter(c => c.path === "/v2/watch-review/qa-moment").every(c => c.body.rating === "already_known")).toBe(true);
 });
-test("Today keeps direct access to all three original review modes", async ({ page }) => {
+test("Today keeps Flashcards and episode review without the removed immersion mode", async ({ page }) => {
   await openToday(page);
-  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button", { name: "Keep the language close" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button")).toHaveText(["Review by episode", "Flashcards"]);
   await page.getByRole("button", { name: "Flashcards", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Flashcards", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Back/ }).first().click();
   await expect(page.getByRole("button", { name: /Review by episode/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Keep the language close/ })).toHaveCount(0);
 });
 test("setup has keyboard-operable choices and remains readable with larger text", async ({ page }, info) => {
   await page.goto("/qa/today.html");
   await page.getByRole("button", { name: /Today · Preview/ }).click();
   await expect(page.getByText("2 prompts in this batch")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("today-setup.png"), fullPage: true });
   await expect(page.getByRole("group", { name: "Practice" })).toHaveCount(0);
   await expect(page.getByRole("radio", { name: "Producing words" })).toHaveCount(0);

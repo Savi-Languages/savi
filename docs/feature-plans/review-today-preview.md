@@ -333,3 +333,20 @@ version bump is deferred until a release is requested.
   Existing learner data, credentials, recordings, and histories were retained.
   One permanent checkout remains. Code pushed; no PR, merge, or production
   deployment. Phone hardware validation remains deferred.
+
+## Remove Keep the language close (21 October)
+
+- At the user's request, removed the Immersion Studio entry from the Review
+  menu, Today setup, and Today's in-session navigation. Review now offers
+  Today, Review by episode, and Flashcards. Today's two alternate modes fill
+  a two-column row on desktop and stack on narrow screens.
+- The removed screen provided recorded-scene listening, dialogue reveal,
+  expression search, and optional AI response practice, not another scheduler.
+  Shared immersion library/audio helpers and existing saved settings, bookmarks,
+  review histories, and backend endpoints remain intact. No data migration.
+- Updated the existing menu/component/browser checks. The menu expectation
+  failed before implementation; all 10 affected component tests, UI typecheck,
+  and 9 focused browser checks passed across desktop, 320px, and iPhone WebKit.
+  Inspected desktop Today and narrow Review menu screenshots. A read-only
+  dependency audit confirmed no other production entry point and identified
+  shared helpers to retain. Local desktop installation follows below.
