@@ -12,6 +12,7 @@ interface Prompt {
 }
 export type TodayPrompt =
   | (Prompt & { owner: "word"; card: ReviewCard; sense: ReviewSense; context?: ReviewCardContext;
+      originContexts?: ReviewCardContext[];
       recallSenses?: ReviewSense[]; continueRevealed?: boolean; relearning?: boolean })
   | (Prompt & { owner: "episode"; item: WatchReviewItem });
 
@@ -40,23 +41,25 @@ export function todayEpisodes(cards: ReviewCard[], items: WatchReviewItem[], lan
 
 /** Presentation only. Never invent, merge, or modify a scheduling identity. */
 export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], options: {
-  lang: string; now: number; limit: number; episodeId?: string; pendingWords?: ReadonlySet<string>; library?: readonly LibraryEpisode[];
+  lang: string; now: number; limit: number; episodeId?: string; pendingWords?: ReadonlySet<string>; knownWords?: ReadonlySet<string>; library?: readonly LibraryEpisode[];
 }): TodayPrompt[] {
   const { lang, now, episodeId, pendingWords } = options;
   const seen = new Set<string>();
   const library = options.library ?? [];
   const words: TodayPrompt[][] = [];
   for (const card of cards) {
+    if (options.knownWords?.has(card.lemma)) continue;
     // An episode-restricted sample is not the scheduler's unbiased sample.
     if (episodeId && card.exploration) continue;
-    const context = contextsOf(card).find(c => !episodeId || contextEpisode(c, library) === episodeId);
+    const originContexts = contextsOf(card).filter(c => !episodeId || contextEpisode(c, library) === episodeId);
+    const context = originContexts[0];
     if (episodeId && !context) continue;
     const group: Extract<TodayPrompt, { owner: "word" }>[] = [];
     for (const sense of card.senses) {
       const key = wordReviewKey(lang, card.lemma, card.direction, sense.senseKey);
       if (seen.has(key) || pendingWords?.has(key)) continue;
       seen.add(key);
-      group.push({ owner: "word", id: `word:${key}`, lang, target: card.lemma, answer: sense.gloss, card, sense, context });
+      group.push({ owner: "word", id: `word:${key}`, lang, target: card.lemma, answer: sense.gloss, card, sense, context, originContexts });
     }
     // One recall, then per-sense grades. Never re-hide a sibling answer that
     // the learner has just seen or ask an ambiguous hidden-sense question.
@@ -71,6 +74,7 @@ export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], opti
     .map(i => i.focus.trim()).filter(Boolean));
   const episodes: TodayPrompt[] = items
     .filter(i => i.lang === lang && isWatchReviewReady(i, now) && (!episodeId || episodeKey(i.episodeId, library) === episodeId)
+      && (i.learningKind === "listening" || !options.knownWords?.has(i.learningPoint?.term ?? i.focus.trim()))
       && (i.learningPoint || i.learningKind === "listening" || !known.has(i.focus.trim())))
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs)
     .flatMap(item => {
@@ -107,6 +111,18 @@ export function composeToday(cards: ReviewCard[], items: WatchReviewItem[], opti
     keys.forEach(key => targets.add(key));
     return true;
   }).flat();
+}
+
+function knownTarget(prompt: TodayPrompt): string | undefined {
+  return prompt.owner === "word" ? prompt.card.lemma : prompt.item.learningKind === "listening" ? undefined
+    : prompt.item.learningPoint?.term ?? prompt.item.focus.trim();
+}
+
+/** Keep completed attempts intact; retire every future occurrence of this target. */
+export function removeTodayTarget(prompts: TodayPrompt[], pos: number): TodayPrompt[] {
+  const removed = prompts[pos];
+  const target = knownTarget(removed);
+  return prompts.filter((p, index) => index <= pos || (target ? p.lang !== removed.lang || knownTarget(p) !== target : p.id !== removed.id));
 }
 
 /** Preserve the vocabulary reviewer's Again loop, with a fresh graded attempt. */

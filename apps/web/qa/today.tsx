@@ -19,6 +19,8 @@ const base: WatchReviewItem = {
 };
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 let lostReply = params.has("lostReply");
+const known = new Set<string>();
+const removed = new Set<string>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), location.origin), path = url.pathname;
   const method = init?.method ?? "GET";
@@ -28,9 +30,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
     lemma: "秩序", direction: url.searchParams.get("mode"), exploration: true, urgency: 1,
     senses: [{ senseKey: "order", gloss: "order; regularity", generated: false, urgency: 1, retrievability: .4 }],
   }] });
-  if (path === "/v2/watch-review") return respond({ items: [base, { ...base, id: "bookmark", state: "bookmark" }] });
+  if (path === "/v2/words/ja/buckets") return respond({ buckets: Object.fromEntries([...known].map(lemma => [lemma, "known"])) });
+  if (path === "/v2/watch-review") return respond({ items: [{ ...base, ...(removed.has(base.id) ? { feedback: "already_known" } : {}) }, { ...base, id: "bookmark", state: "bookmark" }] });
   if (path === "/v2/watch-review/qa-moment" && method === "PUT") {
     if (lostReply) { lostReply = false; throw Error("Synthetic lost reply"); }
+    if (body?.rating === "already_known") { removed.add(base.id); if (base.learningKind !== "listening") known.add(base.focus); }
     return respond({ ...base, dueAtMs: Date.now() + 86400000 });
   }
   if (path === "/v2/review/card") return respond({ source: "savi", enriched: false, media: {},
@@ -38,7 +42,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
   });
   if (path === "/v2/episodes") return respond({ episodes: [] });
   if (path === "/v2/settings") return respond({ settings: {} });
-  if (path === "/v2/events" || path === "/v2/review/rate") return respond({ accepted: 1 });
+  if (path === "/v2/events") { for (const action of body?.actions ?? []) if (action.kind === "marked_known") known.add(action.lemma); return respond({ accepted: 1 }); }
+  if (path === "/v2/review/rate") return respond({ accepted: 1 });
   if (path === "/v2/review/ja/overview") return respond({ total: 0, due: 0, histogram: [] });
   return respond({ error: `Unexpected synthetic API call: ${method} ${path}` }, 404);
 };

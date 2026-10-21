@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeToday, repeatTodayWord, todayEpisodes, wordReviewKey } from "./todayReview";
+import { composeToday, repeatTodayWord, removeTodayTarget, todayEpisodes, wordReviewKey } from "./todayReview";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { ReviewCard } from "./types";
 import type { WatchReviewItem } from "./watchReview";
@@ -16,6 +16,19 @@ export const moment: WatchReviewItem = {
 };
 
 describe("Today composition", () => {
+  it("excludes known targets in both word directions and vocabulary episodes, retaining listening", () => {
+    const items = [{ ...moment, focus: word.lemma }, { ...moment, id: "listen", focus: word.lemma, learningKind: "listening" as const }];
+    const result = composeToday([word, { ...word, direction: "production" }], items,
+      { lang: "ja", now: 100, limit: 20, knownWords: new Set([word.lemma]) });
+    expect(result.map(p => p.id)).toEqual(["episode:listen"]);
+  });
+  it("removes all future senses and relearning of a known word without changing earlier history", () => {
+    const prompts = composeToday([{ ...word, senses: [...word.senses, { ...word.senses[0], senseKey: "return" }] }], [], { lang: "ja", now: 100, limit: 20 });
+    const repeated = repeatTodayWord(prompts, 0, 1);
+    const result = removeTodayTarget(repeated, 1);
+    expect(result).toEqual(repeated.slice(0, 2));
+    expect(result[0]).toBe(repeated[0]);
+  });
   it("combines original owners without changing, admitting, or merging histories", () => {
     const items = [
       moment,

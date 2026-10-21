@@ -325,6 +325,24 @@ export class OfflineQueue {
       event.kind === "review" && eventOwner(event) === owner ? [event.payload] : []);
   }
 
+  /** Known corrections awaiting acknowledgment must also hide Today cards. */
+  async pendingKnownWords(lang: string): Promise<Set<string>> {
+    const owner = this.account?.();
+    const known = new Set<string>();
+    if (!owner) return known;
+    for (const event of await this.store.getAll()) {
+      if (eventOwner(event) !== owner) continue;
+      if (event.kind === "markKnown" && event.payload.lang === lang) known.add(event.payload.lemma);
+      if (event.kind !== "flaggedWords" && event.kind !== "targetFeedback") continue;
+      for (const raw of event.payload.actions) {
+        if (!raw || typeof raw !== "object") continue;
+        const a = raw as Record<string, unknown>;
+        if (a.lang === lang && typeof a.lemma === "string" && ["marked_known", "target_dismissed_known"].includes(String(a.kind))) known.add(a.lemma);
+      }
+    }
+    return known;
+  }
+
   /** User-confirmed ownership only. Preserve original IDs, ordering and payloads. */
   async recoverLegacy(expectedAccount: string): Promise<number> {
     if (!expectedAccount || this.account?.() !== expectedAccount)

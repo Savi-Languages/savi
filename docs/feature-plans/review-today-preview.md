@@ -95,3 +95,27 @@ version bump is deferred until a release is requested.
   submitted. The final app was left on Today setup.
 - Capture was idle before each restart. One permanent checkout remains.
   No PR opened, merge performed, or production deployment made.
+
+## User-requested card refinements (20 October)
+
+- Word cards now choose a resolvable recorded encounter from their saved
+  contexts, constrained to the selected episode. A shared session sidecar cache
+  supplies the show/episode header, full original sentence on the back, and
+  original sentence clip together. Missing recordings are stated explicitly;
+  no synthetic speech or invented provenance is substituted. Production hides
+  sentence/audio until reveal.
+- Remove from review replaces Skip. Vocabulary removal appends an idempotent
+  marked-known action to the existing account outbox; episode removal uses its
+  existing already-known action. Neither deletes reviews or invents a grade.
+  Today filters canonical known buckets plus pending known writes in both
+  directions and removes remaining sibling senses/repeats from the session.
+  Listening removal affects only that listening item. A failed save retains
+  its action ID and locks navigation until retried.
+- The original three review modes remain unchanged, with direct navigation
+  from Today. Switching ends the current session while retaining saved grades.
+  Legacy Flashcards' production policy remains unchanged; the additional known
+  filter belongs to Today during this additive preview.
+- Validation includes original-sentence clip bounds, production reveal gating,
+  account isolation, durable removal retries, reopened-queue exclusion, and
+  legacy navigation. All 15 browser scenarios passed on desktop, small-phone,
+  and iPhone WebKit. Phone hardware testing remains deferred by the user.

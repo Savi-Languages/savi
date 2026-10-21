@@ -1,15 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TodayPrompt } from "./todayReview";
 const mocks = vi.hoisted(() => ({
-  api: { baseUrl: "https://cloud", token: "dev:a", getReviewSession: vi.fn(), postJson: vi.fn() },
-  queue: { enqueue: vi.fn(), pendingReviews: vi.fn() },
+  api: { baseUrl: "https://cloud", token: "dev:a", getReviewSession: vi.fn(), postJson: vi.fn(), wordsBuckets: vi.fn() },
+  queue: { enqueue: vi.fn(), pendingReviews: vi.fn(), pendingKnownWords: vi.fn() },
   drainSoon: vi.fn(), watch: vi.fn(),
   library: vi.fn(),
 }));
 vi.mock("./instances", () => mocks);
 vi.mock("./watchReview", () => ({ watchReviewRequest: mocks.watch }));
 vi.mock("./immersion", () => ({ immersionLibrary: mocks.library }));
-import { loadToday, loadTodayDetails, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade, todayScope } from "./todayReviewClient";
+import { loadToday, loadTodayDetails, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade, todayScope, prepareTodayRemoval, saveTodayRemoval } from "./todayReviewClient";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
   card: { lemma: "帰る", direction: "production", urgency: 1, exploration: true, senses: [] },
@@ -29,9 +29,39 @@ beforeEach(() => {
   mocks.api.baseUrl = "https://cloud";
   mocks.queue.enqueue.mockResolvedValue({});
   mocks.queue.pendingReviews.mockResolvedValue([]);
+  mocks.queue.pendingKnownWords.mockResolvedValue(new Set());
+  mocks.api.wordsBuckets.mockResolvedValue({ buckets: {} });
   mocks.api.getReviewSession.mockResolvedValue({ cards: [] });
   mocks.library.mockResolvedValue({ episodes: [], warnings: [] });
   mocks.watch.mockImplementation(async () => ({ items: [episodeItem] }));
+});
+it("removes words with a stable append-only known correction, never a grade or deletion", async () => {
+  const removal = prepareTodayRemoval(todayScope(), word);
+  await saveTodayRemoval(removal);
+  await saveTodayRemoval(removal);
+  expect(mocks.queue.enqueue.mock.calls[0]).toEqual(mocks.queue.enqueue.mock.calls[1]);
+  expect(mocks.queue.enqueue).toHaveBeenLastCalledWith("flaggedWords", { account: "a", actions: [expect.objectContaining({ id: removal.actionId, kind: "marked_known", lang: "ja", lemma: "帰る", source: "review:today" })] }, expect.objectContaining({ id: removal.actionId }));
+  expect(mocks.watch).not.toHaveBeenCalled();
+});
+it("removes episode items with their original known action and stable retry identity", async () => {
+  const removal = prepareTodayRemoval(todayScope(), episode);
+  await saveTodayRemoval(removal);
+  expect(mocks.watch).toHaveBeenCalledWith("/episode%2F1", "PUT", { rating: "already_known", actionId: removal.actionId });
+  expect(mocks.queue.enqueue).not.toHaveBeenCalled();
+  mocks.api.token = "dev:b";
+  await expect(saveTodayRemoval(removal)).rejects.toThrow("account changed");
+});
+it("combines pending known writes with acknowledged knowledge before offering a new batch", async () => {
+  mocks.queue.pendingKnownWords.mockResolvedValue(new Set(["帰る"]));
+  mocks.api.wordsBuckets.mockResolvedValue({ buckets: { "秩序": "known", "別": "word_box" } });
+  const pool = await loadToday(todayScope(), "ja", "production");
+  expect(pool.knownWords).toEqual(new Set(["帰る", "秩序"]));
+});
+it("does not offer stale cards when known status cannot be checked", async () => {
+  mocks.api.wordsBuckets.mockRejectedValueOnce(Error("knowledge unavailable"));
+  const progress = vi.fn();
+  await expect(loadToday(todayScope(), "ja", "comprehension", progress)).rejects.toThrow("knowledge unavailable");
+  expect(progress).not.toHaveBeenCalled();
 });
 it("writes word grades through the original outbox with exact identity and stable retry IDs", async () => {
   const grade = prepareTodayGrade(todayScope(), word, 3);

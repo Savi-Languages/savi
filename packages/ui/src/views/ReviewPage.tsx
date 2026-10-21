@@ -57,7 +57,7 @@ export default function ReviewPage() {
   const lang = useAppLang();
   const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");
 
-  if (open === "today") return <TodayReview onBack={() => setOpen("menu")} />;
+  if (open === "today") return <TodayReview onBack={() => setOpen("menu")} onMode={setOpen} />;
   if (open === "immersion")
     return <ImmersionStudio onBack={() => setOpen("menu")} />;
 

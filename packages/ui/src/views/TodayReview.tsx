@@ -1,24 +1,26 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAppLang } from "../lib/appLang";
 import { knowledgeRevision, subscribeKnowledge } from "../lib/knowledgeChanges";
-import { composeToday, episodeKey, repeatTodayWord, todayEpisodes, type TodayPrompt } from "../lib/todayReview";
+import { composeToday, episodeKey, repeatTodayWord, removeTodayTarget, todayEpisodes, type TodayPrompt } from "../lib/todayReview";
+import { SidecarCache } from "../lib/encounterLine";
 import {
   discardTodayEpisode, loadToday, pendingTodayEpisode, prepareTodayGrade, retryTodayEpisode, saveTodayGrade,
   todayScope, type TodayGrade, type TodayPool,
+  prepareTodayRemoval, saveTodayRemoval, type TodayRemoval,
 } from "../lib/todayReviewClient";
 import type { ReviewDirection } from "../lib/types";
 import PageHeader from "./PageHeader";
 import TodayReviewCard, { todayButton, todayPrimaryButton } from "./TodayReviewCard";
 
-export default function TodayReview({ onBack }: { onBack: () => void }) {
+export default function TodayReview({ onBack, onMode }: { onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
   useSyncExternalStore(subscribeKnowledge, knowledgeRevision);
   const scope = todayScope();
   const lang = useAppLang();
   if (!scope) return <div className="p-6"><p>Sign in to start Today.</p><button className={todayButton} onClick={onBack}>Back to Review</button></div>;
-  return <TodaySession key={`${scope}:${lang}`} scope={scope} lang={lang} onBack={onBack} />;
+  return <TodaySession key={`${scope}:${lang}`} scope={scope} lang={lang} onBack={onBack} onMode={onMode} />;
 }
 
-function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; onBack: () => void }) {
+function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: string; onBack: () => void; onMode?: (mode: "watching" | "words" | "immersion") => void }) {
   const [pool, setPool] = useState<TodayPool | null>(null);
   const [direction, setDirection] = useState<ReviewDirection>("comprehension");
   const [episodeId, setEpisodeId] = useState("");
@@ -26,7 +28,7 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [session, setSession] = useState<{ prompts: TodayPrompt[]; pos: number; reviewed: number; skipped: number } | null>(null);
+  const [session, setSession] = useState<{ prompts: TodayPrompt[]; pos: number; reviewed: number; skipped: number; removed: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(false);
   const [receiptError, setReceiptError] = useState(false);
@@ -34,6 +36,7 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
   const [notice, setNotice] = useState("");
   const inFlight = useRef(false);
   const pending = useRef<TodayGrade | null>(null);
+  const pendingRemoval = useRef<TodayRemoval | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -55,12 +58,14 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
   }, [scope, lang, direction, limit, revision]);
   const options = useMemo(() => pool ? todayEpisodes(pool.cards, pool.items, lang, pool.library) : [], [pool, lang]);
   const prompts = useMemo(() => pool ? composeToday(pool.cards, receiptError ? [] : pool.items, {
-    lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, library: pool.library,
+    lang, now: Date.now(), limit, episodeId: episodeId || undefined, pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
   }) : [], [pool, lang, limit, episodeId, receiptError]);
   const item = session?.prompts[session.pos];
+  const sidecars = useMemo(() => new SidecarCache(pool?.library ?? []), [pool?.library]);
+  const locked = !!pending.current || !!pendingRemoval.current;
   const current = () => alive.current && todayScope() === scope;
   async function grade(rating: number) {
-    if (!item || inFlight.current) return;
+    if (!item || inFlight.current || pendingRemoval.current) return;
     try { pending.current ??= prepareTodayGrade(scope, item, rating); }
     catch (e) { setError((e as Error).message); return; }
     inFlight.current = true; setBusy(true); setError("");
@@ -79,6 +84,22 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
       if (current()) setBusy(false);
     }
   }
+  async function remove() {
+    if (!item || inFlight.current || pending.current) return;
+    try { pendingRemoval.current ??= prepareTodayRemoval(scope, item); }
+    catch (e) { setError((e as Error).message); return; }
+    inFlight.current = true; setBusy(true); setError("");
+    try {
+      const outcome = await saveTodayRemoval(pendingRemoval.current);
+      if (!current()) return;
+      pendingRemoval.current = null;
+      setNotice(outcome === "queued" ? "Marked known on this device; waiting to sync. Removed from Today."
+        : "Marked known and removed from Today. Past reviews are kept.");
+      setSession(s => s ? { ...s, prompts: removeTodayTarget(s.prompts, s.pos), pos: s.pos + 1, removed: s.removed + 1 } : null);
+    } catch {
+      if (current()) setError("We could not confirm removal. Retry to save the same known action before continuing.");
+    } finally { inFlight.current = false; if (current()) setBusy(false); }
+  }
   async function recover() {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
@@ -91,7 +112,7 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
     } finally { inFlight.current = false; if (current()) setBusy(false); }
   }
   function finish() {
-    if (pending.current || inFlight.current) return;
+    if (pending.current || pendingRemoval.current || inFlight.current) return;
     setSession(null); setRevision(n => n + 1);
   }
   function discard() {
@@ -105,11 +126,20 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
   }
   return <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 md:p-6">
     <PageHeader title="Today" subtitle="Preview · shared review" />
-    <button className={`${todayButton} self-start`} disabled={busy || !!pending.current} onClick={onBack}>Back to Review</button>
+    <button className={`${todayButton} self-start`} disabled={busy || locked} onClick={onBack}>Back to Review</button>
+    {onMode && <nav aria-label="Other review modes" className="space-y-2">
+      <p className="text-sm text-muted">Your existing review modes are still available{session ? ". Switching modes ends this session and keeps saved reviews." : ":"}</p>
+      <div className="flex flex-wrap gap-2">
+        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("watching")}>Review by episode</button>
+        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("words")}>Flashcards</button>
+        <button className={todayButton} disabled={busy || locked} onClick={() => onMode("immersion")}>Keep the language close</button>
+      </div>
+    </nav>}
     {!session && <p className="text-sm text-muted">Priority vocabulary and due episode items in one session. Vocabulary includes some words not yet due. Your existing review history is used; Anki stays separate.</p>}
     {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
     {error && <p role="alert" className="rounded-xl border border-border p-3 text-sm">{error}</p>}
     {pending.current && !busy && <button className={todayButton} onClick={() => void grade(pending.current!.rating)}>Retry saving grade</button>}
+    {pendingRemoval.current && !busy && <button className={todayButton} onClick={() => void remove()}>Retry removal</button>}
     {(receipt || receiptError || pending.current?.prompt.owner === "episode") && !busy && <div className="space-y-2">
       {!confirmDiscard ? <button className={todayButton} onClick={() => setConfirmDiscard(true)}>Stop retrying this episode grade</button> : <>
         <p className="text-sm text-muted">This removes only the local retry. The grade may already be saved; existing history will not be undone.</p>
@@ -149,7 +179,7 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
         <p>{prompts.length ? `${prompts.length} prompts in this batch` : "No prompts available for this selection."}</p>}
       <div className="flex flex-wrap gap-3">
         <button className={todayPrimaryButton} disabled={loading || busy || receipt || !prompts.length}
-          onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0 }); setError(""); setNotice(""); }}>
+          onClick={() => { setSession({ prompts, pos: 0, reviewed: 0, skipped: 0, removed: 0 }); setError(""); setNotice(""); }}>
           Start review
         </button>
         <button className={todayButton} disabled={loading || busy} onClick={() => setRevision(n => n + 1)}>Refresh</button>
@@ -160,27 +190,15 @@ function TodaySession({ scope, lang, onBack }: { scope: string; lang: string; on
     </> : item ? <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">Prompt {session.pos + 1} of {session.prompts.length} · {session.reviewed} reviewed</p>
-        <button className={todayButton} disabled={busy || !!pending.current} onClick={finish}>Finish session</button>
+        <button className={todayButton} disabled={busy || locked} onClick={finish}>Finish session</button>
       </div>
-      <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={!!pending.current}
+      <TodayReviewCard key={`${session.pos}:${item.id}`} prompt={item} scope={scope} busy={busy} locked={locked} sidecars={sidecars}
         onGrade={rating => void grade(rating)}
-        onSkip={() => {
-          if (!inFlight.current && !pending.current) setSession(s => {
-            if (!s) return null;
-            let pos = s.pos + 1;
-            // Skipping the recall skips its remaining sense grades too.
-            while (pos < s.prompts.length) {
-              const p = s.prompts[pos];
-              if (p.owner !== "word" || !p.continueRevealed) break;
-              pos++;
-            }
-            return { ...s, pos, skipped: s.skipped + pos - s.pos };
-          });
-        }} />
+        onRemove={() => void remove()} />
     </> : <div className="space-y-4 rounded-card border border-border bg-surface p-6">
       <h2 className="text-xl font-medium">Session complete</h2>
-      <p>{session.reviewed} reviewed · {session.skipped} skipped</p>
-      <p className="text-sm text-muted">Each grade went to its existing review history. Skipped items were not graded.</p>
+      <p>{session.reviewed} reviewed · {session.removed} removed{session.skipped ? ` · ${session.skipped} superseded` : ""}</p>
+      <p className="text-sm text-muted">Each grade went to its existing review history. Removed targets are marked known; their past reviews are kept.</p>
       <button className={todayButton} onClick={finish}>Back to Today</button>
     </div>}
   </div>;

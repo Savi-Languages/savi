@@ -7,6 +7,7 @@ import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "./types";
 import type { RichReviewCard } from "./reviewCard";
 import { immersionLibrary } from "./immersion";
 import type { LibraryEpisode } from "./driveLibrary";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 
 function actionId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -29,6 +30,7 @@ export interface TodayPool {
   cards: ReviewCard[];
   items: WatchReviewItem[];
   pendingWords: Set<string>;
+  knownWords: Set<string>;
   warnings: string[];
   library: LibraryEpisode[];
   loadingSources: string[];
@@ -37,11 +39,22 @@ export async function loadToday(scope: string, lang: string, direction: ReviewDi
   assertTodayScope(scope);
   let cards: ReviewCard[] = [], items: WatchReviewItem[] = [], library: LibraryEpisode[] = [];
   let pendingWords = new Set<string>();
+  let knownWords = new Set<string>();
+  let knowledgeReady = false;
   let wordsReady = false, episodesReady = false;
   const warnings: string[] = [];
   const loading = new Set(["Vocabulary", "Recording details", ...(direction === "production" ? [] : ["Episode reviews"])]);
-  const snapshot = (): TodayPool => ({ cards, items, library, pendingWords, warnings: [...warnings], loadingSources: [...loading] });
-  const publish = () => { if (todayScope() === scope) onProgress?.(snapshot()); };
+  const snapshot = (): TodayPool => ({ cards, items, library, pendingWords, knownWords, warnings: [...warnings], loadingSources: [...loading] });
+  const publish = () => { if (knowledgeReady && todayScope() === scope) onProgress?.(snapshot()); };
+  const knowledge = (async () => {
+    const pending = await queue.pendingKnownWords(lang);
+    assertTodayScope(scope);
+    const acknowledged = await api.wordsBuckets(lang);
+    assertTodayScope(scope);
+    knownWords = new Set([...pending, ...Object.entries(acknowledged.buckets).filter(([, bucket]) => bucket === "known").map(([lemma]) => lemma)]);
+    knowledgeReady = true;
+    if (wordsReady || episodesReady) publish();
+  })();
   // Capture pending writes before asking the server. Anything already removed
   // from the outbox was acknowledged before this subsequent session request.
   const vocabulary = (async () => {
@@ -65,10 +78,32 @@ export async function loadToday(scope: string, lang: string, direction: ReviewDi
   void immersionLibrary({ prepareReview: false }).then(result => { library = result.episodes; })
     .catch(() => { warnings.push("Recording details are unavailable. Some episode aliases may be separate."); })
     .finally(() => { loading.delete("Recording details"); publish(); });
-  await Promise.all([vocabulary, episodes]);
+  await Promise.all([knowledge, vocabulary, episodes]);
   assertTodayScope(scope);
   if (!wordsReady && !episodesReady) throw Error("Today could not load. Check your connection and retry.");
   return snapshot();
+}
+
+export interface TodayRemoval { scope: string; prompt: TodayPrompt; actionId: string; atMs: number }
+export function prepareTodayRemoval(scope: string, prompt: TodayPrompt): TodayRemoval {
+  assertTodayScope(scope);
+  return { scope, prompt, actionId: actionId(), atMs: Date.now() };
+}
+export async function saveTodayRemoval(removal: TodayRemoval): Promise<"queued" | "saved"> {
+  const { scope, prompt, actionId: id, atMs } = removal;
+  assertTodayScope(scope);
+  if (prompt.owner === "episode") {
+    await watchReviewRequest(`/${encodeURIComponent(prompt.item.id)}`, "PUT", { rating: "already_known", actionId: id });
+    assertTodayScope(scope);
+    return "saved";
+  }
+  await queue.enqueue("flaggedWords", { account: accountSubject(api.token), actions: [{
+    id, kind: "marked_known", lang: prompt.lang, lemma: prompt.card.lemma, pos: null, intervalDays: null,
+    source: "review:today", occurredAtMs: atMs, createdAtMs: atMs,
+  }] }, { id, ts: atMs });
+  drainSoon();
+  notifyKnowledgeChanged();
+  return "queued";
 }
 
 export interface TodayGrade {

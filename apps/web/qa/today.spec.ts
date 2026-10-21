@@ -39,7 +39,7 @@ test("a lost episode reply locks the card and retries the same action", async ({
   await page.getByRole("button", { name: "Show answer" }).click();
   await page.getByRole("button", { name: "Good", exact: true }).click();
   await expect(page.getByRole("button", { name: "Retry saving grade" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Skip without grading" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Remove from review" })).toBeDisabled();
   await page.getByRole("button", { name: "Retry saving grade" }).click();
   await expect(page.getByText("秩序", { exact: true })).toBeVisible();
   const calls = await page.evaluate(() => (window as unknown as { todayQaCalls: { path: string; body: unknown }[] }).todayQaCalls);
@@ -52,9 +52,31 @@ test("unavailable listening audio never exposes the answer or records a grade", 
   await expect(page.getByRole("button", { name: "Show answer" })).toBeDisabled();
   await expect(page.getByText("帰る", { exact: true })).toBeHidden();
   await page.getByRole("button", { name: "Play original audio" }).click();
-  await expect(page.getByText("Original audio is unavailable. Retry or skip this item.")).toBeVisible();
+  await expect(page.getByText("Original audio is unavailable. Try again or finish this session.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Show answer" })).toBeDisabled();
-  await page.getByRole("button", { name: "Skip without grading" }).click();
+  await page.getByRole("button", { name: "Finish session" }).click();
   const calls = await page.evaluate(() => (window as unknown as { todayQaCalls: { method: string }[] }).todayQaCalls);
   expect(calls.some(c => c.method === "PUT")).toBe(false);
+});
+
+test("removed words stay out of a reopened Today batch without recording grades", async ({ page }) => {
+  await openToday(page);
+  await page.getByRole("button", { name: "Remove from review" }).click();
+  await expect(page.getByText("秩序", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove from review" }).click();
+  await expect(page.getByText("0 reviewed · 2 removed")).toBeVisible();
+  await page.getByRole("button", { name: "Back to Review" }).click();
+  await page.getByRole("button", { name: /Today · Preview/ }).click();
+  await expect(page.getByText("No prompts available for this selection.")).toBeVisible();
+  const calls = await page.evaluate(() => (window as unknown as { todayQaCalls: { path: string; body: Record<string, unknown> }[] }).todayQaCalls);
+  expect(calls.some(c => c.path === "/v2/review/rate")).toBe(false);
+  expect(calls.filter(c => c.path === "/v2/watch-review/qa-moment").every(c => c.body.rating === "already_known")).toBe(true);
+});
+test("Today keeps direct access to all three original review modes", async ({ page }) => {
+  await openToday(page);
+  await expect(page.getByRole("navigation", { name: "Other review modes" }).getByRole("button", { name: "Keep the language close" })).toBeVisible();
+  await page.getByRole("button", { name: "Flashcards", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Flashcards", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Back/ }).first().click();
+  await expect(page.getByRole("button", { name: /Review by episode/ })).toBeVisible();
 });

@@ -4,13 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TodayPrompt } from "../lib/todayReview";
 const mocks = vi.hoisted(() => ({
   details: vi.fn(), reviewAudio: vi.fn(), create: vi.fn(), dispose: vi.fn(),
-  scope: "account-a", revoke: vi.fn(),
+  scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
 }));
 vi.mock("../lib/todayReviewClient", () => ({ todayScope: () => mocks.scope, loadTodayDetails: mocks.details }));
 vi.mock("../lib/watchReview", () => ({ reviewAudio: mocks.reviewAudio }));
 vi.mock("../lib/immersion", () => ({ immersionLibrary: vi.fn() }));
-vi.mock("../lib/encounterLine", () => ({ resolveEncounterLine: vi.fn(), SidecarCache: vi.fn() }));
-vi.mock("../lib/audioSource", () => ({ resolveAudioUrl: vi.fn() }));
+vi.mock("../lib/todayOrigin", () => ({ resolveTodayOrigin: mocks.origin }));
+import { SidecarCache } from "../lib/encounterLine";
+vi.mock("../lib/audioSource", () => ({ resolveAudioUrl: mocks.audio }));
 vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, disposePlaybackAudio: mocks.dispose }));
 // The separate rich-card sanitizer tests own the HTML trust boundary.
 vi.mock("./ReviewCardDetails", () => ({ safeCardNode: () => null }));
@@ -26,12 +27,13 @@ const listening = { ...word, owner: "episode", item: {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.scope = "account-a";
+  mocks.origin.mockResolvedValue({ label: "Origin not recorded", line: null });
   mocks.details.mockResolvedValue({ source: "savi", html: "", enriched: false, media: {} });
 });
 afterEach(cleanup);
 function card(prompt = word) {
-  const onGrade = vi.fn(), onSkip = vi.fn();
-  return { ...render(<TodayReviewCard prompt={prompt} scope="account-a" busy={false} locked={false} onGrade={onGrade} onSkip={onSkip} />), onGrade, onSkip };
+  const onGrade = vi.fn(), onRemove = vi.fn();
+  return { ...render(<TodayReviewCard prompt={prompt} scope="account-a" busy={false} locked={false} sidecars={new SidecarCache([])} onGrade={onGrade} onRemove={onRemove} />), onGrade, onRemove };
 }
 it("hides production answers and details until reveal; fetches optional details only when expanded", async () => {
   const { onGrade } = card();
@@ -48,17 +50,17 @@ it("hides production answers and details until reveal; fetches optional details 
   fireEvent.click(screen.getByRole("button", { name: "Good" }));
   expect(onGrade).toHaveBeenCalledWith(3);
 });
-it("requires actual listening playback, never exposes the transcript on failure, and permits skipping", async () => {
+it("requires actual listening playback, never exposes the transcript on failure, and permits removal", async () => {
   mocks.reviewAudio.mockResolvedValue(null);
-  const { onSkip, onGrade } = card(listening);
+  const { onRemove, onGrade } = card(listening);
   const reveal = screen.getByRole("button", { name: "Show answer" }) as HTMLButtonElement;
   expect(reveal.disabled).toBe(true);
   expect(screen.queryByText("もう帰らなきゃ")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
-  await screen.findByText("Original audio is unavailable. Retry or skip this item.");
+  await screen.findByText("Original audio is unavailable. Try again or finish this session.");
   expect(reveal.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Skip without grading" }));
-  expect(onSkip).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Remove from review" }));
+  expect(onRemove).toHaveBeenCalledTimes(1);
   expect(onGrade).not.toHaveBeenCalled();
 });
 it("uses the native-capable clip factory and disposes playback and blob URLs on leaving", async () => {
@@ -95,4 +97,38 @@ it("continues sibling meaning grades from the same revealed recall", () => {
   expect(screen.queryByRole("button", { name: "Show answer" })).toBeNull();
   expect(screen.getByRole("list", { name: "Meanings from this recall" }).textContent).toContain("go home");
   expect(screen.getByRole("button", { name: "Good" })).toBeTruthy();
+});
+
+it("shows the word origin and plays its full sentence, revealing the sentence on the back only", async () => {
+  const episode = { id: "example" };
+  mocks.origin.mockResolvedValue({ label: "Origin show · Episode 2", line: { text: "彼はもう帰らなきゃ。", episode, startMs: 1200, endMs: 3500 } });
+  mocks.audio.mockResolvedValue({ url: "blob:sentence" });
+  const player = Object.assign(new EventTarget(), { currentTime: 0, load: vi.fn(), pause: vi.fn() });
+  mocks.create.mockReturnValue(player);
+  card({ ...word, card: { ...word.card, direction: "comprehension" } });
+  await screen.findByText("Origin show · Episode 2");
+  expect(screen.queryByText("彼はもう帰らなきゃ。")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Play original audio" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledWith("blob:sentence", { startMs: 1200, endMs: 3500 }));
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(screen.getByRole("region", { name: "Original sentence" }).textContent).toContain("彼はもう帰らなきゃ。");
+});
+it("hides original sentence and audio for production until the answer is revealed", async () => {
+  mocks.origin.mockResolvedValue({ label: "Origin show", line: { text: "もう帰る。", episode: {}, startMs: 1, endMs: 2 } });
+  card();
+  await screen.findByText("Origin show");
+  expect(screen.queryByText("もう帰る。")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Play original audio" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(screen.getByText("もう帰る。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Play original audio" })).toBeTruthy();
+});
+it("ignores an origin that resolves after the account changes", async () => {
+  let resolve!: (value: unknown) => void;
+  mocks.origin.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+  card();
+  mocks.scope = "account-b";
+  await act(async () => resolve({ label: "Private old show", line: { text: "Private old sentence" } }));
+  expect(screen.queryByText("Private old show")).toBeNull();
+  expect(screen.queryByText("Private old sentence")).toBeNull();
 });

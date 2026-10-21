@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
 import { reviewAudio } from "../lib/watchReview";
-import { immersionLibrary } from "../lib/immersion";
-import { resolveEncounterLine, SidecarCache, type ResolvedLine } from "../lib/encounterLine";
+import { SidecarCache } from "../lib/encounterLine";
+import { resolveTodayOrigin, type TodayOrigin } from "../lib/todayOrigin";
 import { resolveAudioUrl } from "../lib/audioSource";
 import { loadTodayDetails, todayScope } from "../lib/todayReviewClient";
 import type { TodayPrompt } from "../lib/todayReview";
@@ -45,9 +45,9 @@ function TodayDetails({ prompt, line, scope }: { prompt: TodayPrompt; line: stri
 }
 
 /** The same prompt/answer/details shell for both existing schedule owners. */
-export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, onSkip }: {
+export default function TodayReviewCard({ prompt, scope, busy, locked, sidecars, onGrade, onRemove }: {
   prompt: TodayPrompt; scope: string; busy: boolean; locked: boolean;
-  onGrade: (rating: number) => void; onSkip: () => void;
+  sidecars: SidecarCache; onGrade: (rating: number) => void; onRemove: () => void;
 }) {
   const listening = prompt.owner === "episode" && prompt.item.learningKind === "listening";
   const production = prompt.owner === "word" && prompt.card.direction === "production";
@@ -55,7 +55,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
   const multipleMeanings = prompt.owner === "word" && (prompt.recallSenses?.length ?? 0) > 1;
   const [details, setDetails] = useState(false);
   const [allGrades, setAllGrades] = useState(false);
-  const [line, setLine] = useState<ResolvedLine | null>(null);
+  const [origin, setOrigin] = useState<TodayOrigin | null>(null);
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">("idle");
   const [heard, setHeard] = useState(false);
   const [audioError, setAudioError] = useState("");
@@ -64,15 +64,18 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
   const generation = useRef(0);
   useEffect(() => {
     let alive = true;
-    if (prompt.owner === "word" && prompt.context?.source) {
-      void immersionLibrary({ prepareReview: false }).then(library => resolveEncounterLine(prompt.context?.source, new SidecarCache(library.episodes)))
-        .then(result => { if (alive && todayScope() === scope) setLine(result); }).catch(() => {});
-    }
+    void resolveTodayOrigin(prompt, sidecars)
+      .then(result => { if (alive && todayScope() === scope) setOrigin(result); })
+      .catch(() => { if (alive && todayScope() === scope) setOrigin({ label: "Origin recording unavailable", line: null }); });
+    return () => { alive = false; };
+  }, [prompt, scope, sidecars]);
+  useEffect(() => {
     return () => {
-      alive = false; generation.current++;
+      generation.current++;
       disposePlaybackAudio(audio.current); revoke.current?.();
     };
   }, [prompt, scope]);
+  const line = origin?.line;
   const sentence = prompt.owner === "episode" ? prompt.item.lineText : line?.text ?? "";
   async function play() {
     if (audioState === "loading" || todayScope() !== scope) return;
@@ -88,7 +91,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
       const player = createPlaybackAudio(clip.url, { startMs: clip.startMs, endMs: clip.endMs });
       audio.current = player;
       const active = () => request === generation.current && todayScope() === scope;
-      const failed = () => { if (active()) { setAudioState("idle"); setAudioError("Audio could not play. Retry or skip this item."); } };
+      const failed = () => { if (active()) { setAudioState("idle"); setAudioError("Audio could not play. Try again or finish this session."); } };
       player.addEventListener("playing", () => { if (active()) { setAudioState("playing"); setHeard(true); } });
       player.addEventListener("pause", () => { if (active()) setAudioState("idle"); });
       player.addEventListener("ended", () => { if (active()) setAudioState("idle"); });
@@ -102,14 +105,14 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
       player.load();
     } catch {
       if (request === generation.current && todayScope() === scope) {
-        setAudioState("idle"); setAudioError("Original audio is unavailable. Retry or skip this item.");
+        setAudioState("idle"); setAudioError("Original audio is unavailable. Try again or finish this session.");
       }
     }
   }
   const grades = allGrades ? GRADES : GRADES.filter(g => g.rating === 1 || g.rating === 3);
   return <article className="space-y-5 rounded-card border border-border bg-surface p-4 sm:p-6" aria-label="Today review card">
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-      <span>{prompt.owner === "episode" ? [prompt.item.show, prompt.item.episodeTitle].filter(Boolean).join(" · ") : "Vocabulary"}</span>
+      <span>{prompt.owner === "episode" ? [prompt.item.show, prompt.item.episodeTitle].filter(Boolean).join(" · ") || "Origin not recorded" : origin?.label ?? "Loading origin…"}</span>
       <span>{listening ? "Listening" : production ? "Production" : "Meaning recall"}</span>
     </div>
     <p className="text-sm text-muted">{listening ? "Listen, then recall the meaning." : production ? "Recall the word." : multipleMeanings ? "Recall as many meanings as you can, then grade each meaning." : "Recall the meaning of this target."}</p>
@@ -118,6 +121,7 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
       className={todayButton} onClick={() => void play()} disabled={audioState === "loading" || busy || locked}>
       {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "Play original audio"}
     </button>}
+    {prompt.owner === "word" && !line && <p className="text-xs text-muted">{origin ? "Original sentence audio is unavailable for this saved encounter." : "Looking for the original sentence and audio…"}</p>}
     {audioError && <p role="status" className="text-sm text-muted">{audioError}</p>}
     {!revealed ? <button className={`${todayPrimaryButton} w-full`} disabled={busy || locked || (listening && !heard)}
       onClick={() => setRevealed(true)}>Show answer</button> :
@@ -129,7 +133,10 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
         {multipleMeanings && <p className="text-sm text-muted">Grade this meaning from your original recall:</p>}
         <p className="text-lg">{prompt.answer || "Explain the meaning in your own words, then check the details if needed."}</p>
         {prompt.owner === "word" && prompt.sense.generated && <p className="text-xs text-muted">Suggested meaning</p>}
-        {sentence && <p className="whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 text-lg" lang={prompt.lang}>{sentence}</p>}
+        {sentence ? <section aria-label="Original sentence" className="space-y-2">
+          <h3 className="text-sm text-muted">Original sentence</h3>
+          <p className="whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 text-lg" lang={prompt.lang}>{sentence}</p>
+        </section> : <p className="text-sm text-muted">{origin ? "The original sentence is not available for this saved encounter." : "Loading original sentence…"}</p>}
         <p className="text-sm text-muted">Rate what you recalled before revealing the answer.</p>
         <div className={`grid gap-2 ${allGrades ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
           {grades.map(g => <button key={g.rating} className={g.rating === 3 ? todayPrimaryButton : todayButton}
@@ -143,6 +150,9 @@ export default function TodayReviewCard({ prompt, scope, busy, locked, onGrade, 
           {details && <TodayDetails prompt={prompt} line={sentence} scope={scope} />}
         </details>}
       </section>}
-    <button className={todayButton} disabled={busy || locked} onClick={onSkip}>Skip without grading</button>
+    <div className="space-y-2 border-t border-border pt-4">
+      <button className={todayButton} disabled={busy || locked} onClick={onRemove}>Remove from review</button>
+      <p className="text-xs text-muted">Mark {listening ? "this listening item" : "this target"} as known and stop including it in Today. Your past reviews are kept.</p>
+    </div>
   </article>;
 }

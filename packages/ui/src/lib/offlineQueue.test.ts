@@ -63,6 +63,21 @@ const heard = (lineId: number): HeardPayload => ({
   mediaTimeMs: lineId * 1000,
 });
 
+it("reads pending known corrections only for this account and language without consuming them", async () => {
+  const store = new MemoryQueueStore();
+  let account = "a";
+  const queue = new OfflineQueue(store, () => account);
+  await queue.enqueue("flaggedWords", { account, actions: [{ kind: "marked_known", lang: "ja", lemma: "帰る" }, { kind: "flagged", lang: "ja", lemma: "別" }] });
+  await queue.enqueue("markKnown", { lang: "es", lemma: "gato" });
+  account = "b";
+  await queue.enqueue("flaggedWords", { account, actions: [{ kind: "marked_known", lang: "ja", lemma: "秩序" }] });
+  const before = await store.getAll();
+  expect(await queue.pendingKnownWords("ja")).toEqual(new Set(["秩序"]));
+  account = "a";
+  expect(await queue.pendingKnownWords("ja")).toEqual(new Set(["帰る"]));
+  expect(await store.getAll()).toEqual(before);
+});
+
 it("reads only the current account's pending review payloads without changing the outbox", async () => {
   const store = new MemoryQueueStore();
   let account = "a";

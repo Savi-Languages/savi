@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ save: vi.fn(), prepare: vi.fn(), load: vi.fn(), receipt: vi.fn(), discard: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), prepare: vi.fn(), load: vi.fn(), receipt: vi.fn(), discard: vi.fn(), remove: vi.fn(), prepareRemove: vi.fn() }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/knowledgeChanges", () => ({ knowledgeRevision: () => 0, subscribeKnowledge: () => () => {} }));
 vi.mock("../lib/todayReviewClient", () => ({
   todayScope: () => "account-a", pendingTodayEpisode: mocks.receipt, retryTodayEpisode: vi.fn(), discardTodayEpisode: mocks.discard,
-  loadToday: mocks.load, prepareTodayGrade: mocks.prepare, saveTodayGrade: mocks.save,
+  prepareTodayRemoval: mocks.prepareRemove, saveTodayRemoval: mocks.remove, loadToday: mocks.load, prepareTodayGrade: mocks.prepare, saveTodayGrade: mocks.save,
 }));
 vi.mock("./TodayReviewCard", () => ({
   todayButton: "", todayPrimaryButton: "",
-  default: ({ onGrade, onSkip, busy, locked }: { onGrade: (n: number) => void; onSkip: () => void; busy: boolean; locked: boolean }) =>
-    <div><button disabled={busy || locked} onClick={() => onGrade(3)}>Good</button><button disabled={busy || locked} onClick={onSkip}>Skip without grading</button></div>,
+  default: ({ onGrade, onRemove, busy, locked }: { onGrade: (n: number) => void; onRemove: () => void; busy: boolean; locked: boolean }) =>
+    <div><button disabled={busy || locked} onClick={() => onGrade(3)}>Good</button><button disabled={busy || locked} onClick={onRemove}>Remove from review</button></div>,
 }));
 import TodayReview from "./TodayReview";
 beforeEach(() => {
@@ -22,6 +22,8 @@ beforeEach(() => {
   }], items: [], pendingWords: new Set(), warnings: [] });
   mocks.prepare.mockImplementation((_scope, prompt, rating) => ({ prompt, rating, actionId: "same-id" }));
   mocks.save.mockResolvedValue("queued");
+  mocks.remove.mockResolvedValue("queued");
+  mocks.prepareRemove.mockImplementation((_scope, prompt) => ({ prompt, actionId: "known-id" }));
 });
 afterEach(cleanup);
 async function start() {
@@ -35,15 +37,17 @@ it("locks navigation after an uncertain save and retries the original grade befo
   fireEvent.click(screen.getByRole("button", { name: "Good" }));
   await screen.findByRole("button", { name: "Retry saving grade" });
   expect((screen.getByRole("button", { name: "Finish session" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Skip without grading" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Remove from review" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Retry saving grade" }));
   await screen.findByText("Session complete");
   expect(mocks.prepare).toHaveBeenCalledTimes(1);
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
 });
-it("does not write when skipping or finishing and ignores a double tap while saving", async () => {
+it("removal marks known once without a grade and ignores a double tap while saving", async () => {
   await start();
-  fireEvent.click(screen.getByRole("button", { name: "Skip without grading" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove from review" }));
+  await screen.findByText("Session complete");
+  expect(mocks.remove).toHaveBeenCalledTimes(1);
   expect(mocks.save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Back to Today" }));
   await waitFor(() => expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(false));
@@ -68,5 +72,18 @@ it("requires an explicit local-discard confirmation without writing a new grade"
   expect(mocks.discard).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Confirm stop retrying" }));
   expect(mocks.discard).toHaveBeenCalledWith("account-a");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("keeps removal retry separate from grades and locks navigation until acknowledged", async () => {
+  mocks.remove.mockRejectedValueOnce(Error("lost reply"));
+  await start();
+  fireEvent.click(screen.getByRole("button", { name: "Remove from review" }));
+  await screen.findByRole("button", { name: "Retry removal" });
+  expect((screen.getByRole("button", { name: "Finish session" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Good" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Retry removal" }));
+  await screen.findByText("0 reviewed · 1 removed");
+  expect(mocks.remove.mock.calls[0]).toEqual(mocks.remove.mock.calls[1]);
   expect(mocks.save).not.toHaveBeenCalled();
 });
