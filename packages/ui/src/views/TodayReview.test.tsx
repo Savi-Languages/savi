@@ -46,13 +46,13 @@ it("lists shows before episodes, keeps filters across reloads, and resets the ep
   expect((episode as HTMLSelectElement).disabled).toBe(true);
   fireEvent.change(show, { target: { value: "Alpha" } });
   expect(within(episode).getAllByRole("option").map(o => o.textContent)).toEqual(["All episodes in this show", "S01E02", "S01E10"]);
-  fireEvent.change(episode, { target: { value: "Alpha/10" } });
+  fireEvent.change(episode, { target: { value: '["Alpha",1,10]' } });
   expect(screen.getByText("No matching review cards in this batch.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Start review" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: /^10$/ }));
   await waitFor(() => expect((show as HTMLSelectElement).disabled).toBe(false));
   expect((show as HTMLSelectElement).value).toBe("Alpha");
-  expect((episode as HTMLSelectElement).value).toBe("Alpha/10");
+  expect((episode as HTMLSelectElement).value).toBe('["Alpha",1,10]');
   fireEvent.change(show, { target: { value: "Beta" } });
   expect((episode as HTMLSelectElement).value).toBe("");
   expect(within(episode).queryByText("S01E10")).toBeNull();

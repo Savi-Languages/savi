@@ -294,9 +294,12 @@ version bump is deferred until a release is requested.
   include recordings absent from the current batch. Changing shows resets the
   episode; refreshing or changing batch size retains the selection. A missing
   selected source remains empty instead of silently widening to all sources.
-- Distinct captures sharing a display path remain separate options. Explicit
-  library-path contexts follow the current daemon recording, while durable
-  capture/platform contexts retain their original recording identity.
+- Multiple recordings with the same season/episode number within a show share
+  one episode choice; its filter includes all original capture IDs without
+  merging schedules or histories. Explicit library-path contexts follow the
+  current daemon recording, while durable capture/platform contexts retain
+  their original recording identity. Markerless titles alone do not merge
+  distinct recordings.
 - Metadata loading disables the selectors without delaying an unfiltered
   review session. Source failures warn that the catalog may be incomplete.
   Vocabulary still filters the selected global batch: no oversized prefetch,
@@ -310,3 +313,9 @@ version bump is deferred until a release is requested.
 - Local desktop build and installation pending below; physical phone testing
   remains deferred by the user. Existing review modes and removed Producing
   words entry-point behavior are preserved.
+- Initial native QA exposed repeated S01E01 choices for Antihero's multiple
+  recordings, prompting the display-only filter union above. All 25 affected
+  pure/component tests, UI typecheck, and the three browser hierarchy checks
+  passed after that refinement. The first desktop build also caught an ES
+  target mismatch in the title fallback; using `pop()` fixed it and the release
+  build passed. No browser-only validation is claimed as phone hardware QA.

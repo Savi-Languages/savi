@@ -38,7 +38,7 @@ export function contextEpisode(context: ReviewCardContext, library: readonly Lib
   const id = ref?.kind === "library" ? ref.episodeId : ref?.platformId;
   return id ? episodeKey(id, library) : undefined;
 }
-export interface TodayShow { id: string; label: string; episodes: { id: string; label: string }[] }
+export interface TodayShow { id: string; label: string; episodes: { id: string; label: string; sourceIds?: string[] }[] }
 export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []): TodayShow[] {
   type Source = { id: string; title: string; show?: string | null; showId?: string | null; captureId?: string | null; library?: boolean };
   const episodes = new Map<string, Source>();
@@ -67,6 +67,19 @@ export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: 
   const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   for (const show of shows.values()) {
     show.episodes.sort((a, b) => compare(a.label, b.label) || compare(a.id, b.id));
+    // Multiple recordings of a numbered episode belong under one choice.
+    // This is only a filter union: every item still grades its original owner.
+    const numbered = new Map<string, TodayShow["episodes"][number]>();
+    show.episodes = show.episodes.filter(ep => {
+      const marker = ep.label.match(/^S(\d+)E(\d+)$/i);
+      if (!marker) return true;
+      const key = JSON.stringify([show.id, Number(marker[1]), Number(marker[2])]);
+      const previous = numbered.get(key);
+      if (previous) { previous.sourceIds!.push(ep.id); return false; }
+      numbered.set(key, ep);
+      ep.sourceIds = [ep.id]; ep.id = key;
+      return true;
+    });
     const labels = show.episodes.map(ep => ep.label);
     const counts = new Map<string, number>();
     for (const ep of show.episodes) if (labels.filter(label => label === ep.label).length > 1) {
@@ -78,7 +91,8 @@ export function todayShows(cards: ReviewCard[], items: WatchReviewItem[], lang: 
   return [...shows.values()].sort((a, b) => compare(a.label, b.label) || compare(a.id, b.id));
 }
 export function todayEpisodes(cards: ReviewCard[], items: WatchReviewItem[], lang: string, library: readonly LibraryEpisode[] = []) {
-  return todayShows(cards, items, lang, library).flatMap(show => show.episodes.map(ep => ({ id: ep.id, label: `${show.label} · ${ep.label}` })));
+  return todayShows(cards, items, lang, library).flatMap(show => show.episodes.flatMap(ep => (ep.sourceIds ?? [ep.id])
+    .map(id => ({ id, label: `${show.label} · ${ep.label}` }))));
 }
 
 /** Presentation only. Never invent, merge, or modify a scheduling identity. */

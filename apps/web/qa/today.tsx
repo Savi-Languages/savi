@@ -55,6 +55,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/episodes") return respond({ episodes: params.has("catalog") ? [
     { id: "qa-episode", title: "S01E02 Episode 2", show: "Synthetic show", showId: "show-a", lang: "ja" },
+    { id: "qa-episode-copy", title: "S01E02 Episode 2", show: "Synthetic show", showId: "show-a", lang: "ja" },
     { id: "qa-ten", title: "S01E10 Episode 10", show: "Synthetic show", showId: "show-a", lang: "ja" },
     { id: "qa-one", title: "S01E01 Episode 1", show: "Synthetic show", showId: "show-a", lang: "ja" },
     { id: "other-one", title: "S01E01", show: "Another show with a very long name for narrow screens", showId: "show-b", lang: "ja" },

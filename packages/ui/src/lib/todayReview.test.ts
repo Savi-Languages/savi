@@ -30,8 +30,8 @@ describe("Today composition", () => {
     ] as LibraryEpisode[];
     const groups = todayShows([word], [{ ...moment, show: "Old show name" }], "ja", library);
     expect(groups.map(g => g.label)).toEqual(["A film", "Example"]);
-    expect(groups[1].episodes).toEqual([
-      { id: "Example/S01E2", label: "S01E2" }, { id: "Example/S01E10", label: "S01E10" }, { id: "restored", label: "S02E01" },
+    expect(groups[1].episodes).toMatchObject([
+      { sourceIds: ["Example/S01E2"], label: "S01E2" }, { sourceIds: ["Example/S01E10"], label: "S01E10" }, { sourceIds: ["restored"], label: "S02E01" },
     ]);
   });
   it("retains unmatched saved sources with useful labels", () => {
@@ -39,16 +39,19 @@ describe("Today composition", () => {
     expect(groups).toContainEqual({ id: "other-sources", label: "Other sources", episodes: [{ id: "netflix:1", label: "Netflix recording 1" }] });
     expect(groups.find(g => g.label === "Example")?.episodes).toEqual([{ id: "saved-only", label: "Episode 1" }]);
   });
-  it("keeps distinct captures with identical paths and labels independently selectable", () => {
+  it("offers one numbered episode across multiple recordings without merging their histories", () => {
     const library = ["netflix_1", "netflix_2"].map((captureId, index) => ({ id: "Show/S01E01", title: "S01E01", captureId, lang: "ja", source: index === 0 ? "drive" : "daemon" })) as LibraryEpisode[];
     const episodes = todayShows([], [], "ja", library)[0].episodes;
-    expect(episodes).toEqual([{ id: "netflix_1", label: "S01E01 · recording 1" }, { id: "netflix_2", label: "S01E01 · recording 2" }]);
+    expect(episodes).toEqual([{ id: '["Show",1,1]', label: "S01E01", sourceIds: ["netflix_1", "netflix_2"] }]);
     expect(composeToday([word], [moment, { ...moment, id: "second", episodeId: "netflix:2", focus: "別" }], {
       lang: "ja", now: 100, limit: 20, episodeIds: new Set(["netflix_2"]), library,
     }).map(p => p.id)).toEqual(["episode:second"]);
     const pathItem = { ...moment, episodeId: "Show/S01E01" };
-    expect(todayShows([], [pathItem], "ja", library)[0].episodes).toHaveLength(2);
+    expect(todayShows([], [pathItem], "ja", library)[0].episodes).toHaveLength(1);
     expect(composeToday([], [pathItem], { lang: "ja", now: 100, limit: 20, library, episodeIds: new Set(["netflix_2"]) })).toMatchObject([{ item: pathItem }]);
+    const items = [moment, { ...moment, id: "second", episodeId: "netflix:2", focus: "別" }];
+    const result = composeToday([], items, { lang: "ja", now: 100, limit: 20, library, episodeIds: new Set(episodes[0].sourceIds) });
+    expect(result.map(p => p.owner === "episode" && p.item)).toEqual(items);
   });
   it("filters both owners to a show and never widens an empty selection", () => {
     const card = { ...word, contexts: [{ source: "episode:elsewhere:line:0", surface: "帰る", atMs: 0 }, word.context!] };

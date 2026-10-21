@@ -62,7 +62,7 @@ function TodaySession({ scope, lang, onBack, onMode }: { scope: string; lang: st
   const selectionLoading = loading || (!!showId && catalogLoading);
   const prompts = useMemo(() => pool ? composeToday(pool.cards, receiptError ? [] : pool.items, {
     lang, now: Date.now(), limit, episodeIds: showId ? new Set(selectedShow?.episodes
-      .filter(ep => !episodeId || ep.id === episodeId).map(ep => ep.id) ?? []) : undefined,
+      .filter(ep => !episodeId || ep.id === episodeId).flatMap(ep => ep.sourceIds ?? [ep.id]) ?? []) : undefined,
     pendingWords: pool.pendingWords, knownWords: pool.knownWords, library: pool.library,
   }) : [], [pool, lang, limit, showId, selectedShow, episodeId, receiptError]);
   const item = session?.prompts[session.pos];
