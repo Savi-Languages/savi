@@ -17,8 +17,8 @@ import type { LibraryEpisode } from "./driveLibrary";
 /** The five sidebar destinations. */
 export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
-/** Which drill-down of an episode is open. These render OUTSIDE the shell —
- *  they are full-bleed and own their own back affordance. */
+/** Episode drill-downs own their back affordance and hide global navigation.
+ * English reading retains the shell's reserved compact-player row. */
 export type EpisodeView = "player" | "synthesis" | "takes" | "english";
 
 export type Route =

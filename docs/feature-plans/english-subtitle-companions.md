@@ -31,3 +31,22 @@ User scope: retain available platform English alongside Japanese on future captu
 - Native MrFuji English reader opened a 42-page full saved transcript. Valid contextual translations rendered; failed upstream completions appeared as retryable errors rather than classifier text. Retrying preserved the already translated lines; all 20 first-page lines ultimately rendered. After quitting and relaunching the normal app (new process 27069), all 20 lines reappeared from the device cache with no translating/error placeholders. Reader remains open; compact player paused; `/v2/capture/state` empty.
 - A second paused MrFuji upload (`2KhB3zo0lng`) only offered auto-generated English, confirming that an authored bilingual-track scenario cannot be established from these two uploads. No second capture was started. Both task-created Edge tabs were closed; regular extension remains enabled at 0.82.0.
 - No phone test (explicitly deferred), merge, or production deployment. No temporary QA server remains. Exactly one checkout remains in each repository. Original app/extension and restoration instructions are preserved in `~/Library/Application Support/Savi App Backups/20261021-123931-english-companions/`.
+
+
+## Transcript pagination overlap repair (2026-10-21)
+
+The installed reader's compact player covered Previous/Next at the bottom of
+the transcript. English was classified as full-bleed, making the persistent
+player a fixed overlay. The original isolated reader fixture omitted that
+composition. English now uses the existing stable AppShell hierarchy without
+global navigation, reserving a separate row for the compact player and its safe
+area. Audio stays mounted across route changes; no guessed footer padding.
+
+The new real-App fixture reproduced the overlap before the change (pagination
+bottom 860.4px versus player control top 843px). Afterward, all 9 English-reader
+Playwright cases passed across desktop, iPhone WebKit and short landscape; the
+regression checks bounds, hit targets, Next navigation/scroll reset, and reclaimed
+space after player dismissal. Both App audio-identity tests and UI typecheck
+passed. The feature-bug-rigor skill now requires actual-shell bottom-control
+checks with a restored/paused mini-player, narrow and short layouts, and no
+visibility-only substitutes. Native installation verification follows below.

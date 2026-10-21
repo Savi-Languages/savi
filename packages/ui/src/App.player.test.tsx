@@ -6,7 +6,7 @@ const state=vi.hoisted(()=>({route:{} as any, mounts:0, unmounts:0, pages:0, ep:
 vi.mock('./lib/navigation',async original=>({...await original<any>(),useRoute:()=>state.route,navigate:vi.fn(),resetRoute:vi.fn()}));
 vi.mock('./lib/nowPlaying',()=>({useNowPlaying:()=>({episode:state.ep,episodeQueue:[state.ep]}),setNowPlaying:vi.fn(),clearNowPlaying:vi.fn()}));
 vi.mock('./lib/showLibrary',()=>({ShowLibraryProvider:({children}:any)=>children,useShowLibrary:()=>({episodes:[]})}));
-vi.mock('./lib/instances',()=>({drainSoon:vi.fn(),drive:{clearToken:vi.fn()}}));
+vi.mock('./lib/instances',()=>({api:{token:null},drainSoon:vi.fn(),drive:{clearToken:vi.fn()}}));
 vi.mock('./lib/ankiKnowledge',()=>({startAnkiKnowledgeSync:()=>()=>{},resetAnkiKnowledgeStatus:vi.fn()}));
 vi.mock('./lib/audioSyncSettings',()=>({resetAudioSync:vi.fn()}));
 vi.mock('./lib/transcriptSyncSettings',()=>({resetTranscriptSync:vi.fn()}));
@@ -23,12 +23,13 @@ vi.mock('./views/SettingsPage',()=>({default:()=>null}));
 vi.mock('./views/StatsPage',()=>({default:()=>null}));
 vi.mock('./views/SynthesisView',()=>({default:()=>null}));
 vi.mock('./views/TakesView',()=>({default:()=>null}));
+vi.mock('./views/EpisodeEnglishView',()=>({default:()=> <div>English transcript</div>}));
 import App from './App';
 afterEach(cleanup);
 it('preserves the player and its audio node across full, compact, Reading and settings navigation',()=>{
  state.mounts=0;state.unmounts=0;state.route={page:'relisten',episode:state.ep,view:'player'};
  const view=render(<App accountId="a"/>);const audio=view.getByTestId('persistent-audio');
- for(const route of [{page:'relisten'},{page:'settings'},{page:'reading',bookId:'book'},{page:'relisten',episode:state.ep,view:'player'}]){
+ for(const route of [{page:'relisten'},{page:'relisten',episode:state.ep,view:'english'},{page:'relisten',episode:state.ep,view:'player'},{page:'relisten',episode:state.ep,view:'english'},{page:'settings'},{page:'reading',bookId:'book'},{page:'relisten',episode:state.ep,view:'player'}]){
   state.route=route;view.rerender(<App accountId="a"/>);expect(view.getByTestId('persistent-audio')).toBe(audio);
  }
  expect(state.mounts).toBe(1);expect(state.unmounts).toBe(0);

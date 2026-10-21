@@ -147,8 +147,10 @@ function AppContent({
     routeOwner.episode.id === owner.episode.id &&
     routeOwner.episode.source === owner.episode.source;
   const readingDocumentOnScreen = isReadingDocument(route);
-  const fullBleed = routeEpisode !== null || readingDocumentOnScreen;
+  const englishOnScreen = routeEpisode?.view === "english";
+  const fullBleed = (routeEpisode !== null && !englishOnScreen) || readingDocumentOnScreen;
   const shellVisible = routeEpisode === null && !readingDocumentOnScreen;
+  const dockedPlayer = shellVisible || englishOnScreen;
 
   const libraryContainsOwner = owner !== null && continuousQueue.some((candidate) =>
     candidate.id === owner.episode.id && candidate.source === owner.episode.source,
@@ -212,7 +214,7 @@ function AppContent({
       autoPlay={owner.autoPlay === true}
       minimized={!ownerOnScreen}
       hideCompactControls={readingDocumentOnScreen}
-      withSidebar={shellVisible}
+      withSidebar={dockedPlayer}
       onBack={goBack}
       onExpand={() =>
         navigate({
@@ -277,50 +279,56 @@ function AppContent({
     >
         <AppShell
           route={route}
-          fullBleed={!shellVisible}
+          fullBleed={fullBleed}
+          hideNavigation={englishOnScreen}
           nowPlaying={player}
         >
-          {route.page === "relisten" &&
-            ("showKey" in route ? (
-              <EpisodeList
-                showKey={route.showKey}
-                onBack={goBack}
-                onOpen={(episode, episodeQueue) =>
-                  navigate({
-                    page: "relisten",
-                    episode,
-                    view: "player",
-                    showKey: route.showKey,
-                    episodeQueue,
-                  })
-                }
-                onOpenTakes={(episode) =>
-                  navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
-                }
-              />
-            ) : (
-              <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
-            ))}
+          {englishOnScreen ? (
+            <EpisodeEnglishView key={`${routeEpisode.episode.source}:${routeEpisode.episode.id}`} episode={routeEpisode.episode} onBack={goBack} />
+          ) : (
+            <>
+              {route.page === "relisten" &&
+                ("showKey" in route ? (
+                  <EpisodeList
+                    showKey={route.showKey}
+                    onBack={goBack}
+                    onOpen={(episode, episodeQueue) =>
+                      navigate({
+                        page: "relisten",
+                        episode,
+                        view: "player",
+                        showKey: route.showKey,
+                        episodeQueue,
+                      })
+                    }
+                    onOpenTakes={(episode) =>
+                      navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
+                    }
+                  />
+                ) : (
+                  <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
+                ))}
 
-          {route.page === "reading" &&
-            (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
-          {route.page === "review" && <ReviewPage />}
-          {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-          {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
-          {route.page === "settings" && (
-            <SettingsPage
-              mobileCapture={mobileCapture}
-              mobile={mobile}
-              onSignOut={onSignOut}
-              openExternal={openExternal}
-            />
+              {route.page === "reading" &&
+                (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
+              {route.page === "review" && <ReviewPage />}
+              {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
+              {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
+              {route.page === "settings" && (
+                <SettingsPage
+                  mobileCapture={mobileCapture}
+                  mobile={mobile}
+                  onSignOut={onSignOut}
+                  openExternal={openExternal}
+                />
+              )}
+            </>
           )}
         </AppShell>
 
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
-      {routeEpisode?.view === "english" && <EpisodeEnglishView key={`${routeEpisode.episode.source}:${routeEpisode.episode.id}`} episode={routeEpisode.episode} onBack={goBack} />}
       {routeEpisode?.view === "takes" && (
         <TakesView episode={routeEpisode.episode} onBack={goBack} />
       )}
