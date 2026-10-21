@@ -350,3 +350,14 @@ version bump is deferred until a release is requested.
   Inspected desktop Today and narrow Review menu screenshots. A read-only
   dependency audit confirmed no other production entry point and identified
   shared helpers to retain. Local desktop installation follows below.
+- Installed and verified source `cc8e61d57d52` in `/Applications/Savi.app`.
+  Live `/v2/info`, process path, and deep/strict signature verification agree.
+  Native Review shows exactly Today, Review by episode, and Flashcards; Today
+  setup shows only the latter two alternate links. No grades or removals were
+  submitted during QA. Installation occurred from idle setup with no capture.
+- Executable SHA-256:
+  `4c5ac1aaa106c773ddc3f4e90e9a036c01221b4211fe2cbf45a12309df1f6568`.
+  Previous/final bundles and restore instructions are preserved in
+  `~/Library/Application Support/Savi App Backups/20261021-102649-remove-immersion/`.
+  Code pushed; one permanent checkout remains. No PR, merge, or production
+  deployment. Physical phone validation remains deferred.
