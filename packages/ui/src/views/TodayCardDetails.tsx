@@ -3,6 +3,7 @@ import type { TodayPrompt } from "../lib/todayReview";
 import { loadTodayDetails, todayScope } from "../lib/todayReviewClient";
 import { splitCardSections, type RichReviewCard } from "../lib/reviewCard";
 import { todayDetailSections, type TodayCardDisplay, type TodayDetailSection } from "../lib/todayCardDisplay";
+import { highlightCardSentence } from "../lib/reviewTargetHighlight";
 import { safeCardNode } from "./ReviewCardDetails";
 
 export default function TodayCardDetails({ prompt, line, scope, source, display }: {
@@ -40,7 +41,11 @@ export default function TodayCardDetails({ prompt, line, scope, source, display 
       if (id === request.current && todayScope() === scope) { inFlight.current = false; setGenerating(false); }
     }
   }
-  const sections = useMemo(() => card ? splitCardSections(card.html) : {}, [card?.html]);
+  const sections = useMemo(() => {
+    const result = card ? splitCardSections(card.html) : {};
+    highlightCardSentence(result.furigana, prompt.target);
+    return result;
+  }, [card?.html, prompt.target]);
   if (error) return <div role="status">
     <p>Extra details could not load. You can still rate your original recall.</p>
     <button className="today-details-action" onClick={() => setRetry(n => n + 1)}>Retry details</button>

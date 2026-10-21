@@ -215,3 +215,20 @@ version bump is deferred until a release is requested.
   no material defects. Confirmed the cloud tokenize/dictionary routes exist,
   verified hover/kanji/highlight tests, and addressed the language-options
   concern with the non-Japanese guard and focused regression check.
+
+### Native study-tool verification and phrase highlighting
+
+- With the user's restart approval, installed source `bc992e58f185` in the
+  regular `/Applications/Savi.app`; strict signing and live `/v2/info` verified
+  the exact build. Prior app bundles remain in Savi App Backups.
+- A zero-grade Today session on a real Trillion Game episode card confirmed
+  interactive dictionary lookup, kanji components/readings/RTK stories, and
+  successful explicit AI explanation generation. The explanation was saved
+  by the existing cloud endpoint; no test grades or removals were submitted.
+- Native QA exposed a presentation gap for targets carrying a kana reading
+  suffix, such as `裏を取る（うらをとる）`. The display-only helper strips that
+  suffix for highlighting, supports consecutive token/ruby phrases, preserves
+  existing inflected server highlights, and rejects partial ruby-word matches.
+  Original terms, source identities, saved explanations, and schedules remain
+  unchanged. Focused tests cover suffixes, lemma forms, repeated phrases,
+  reading preservation, and larger ruby words containing only a substring.
