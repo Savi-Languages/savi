@@ -42,7 +42,7 @@ it("distinguishes starting cards from the separate grades of a multi-meaning wor
   expect((screen.getByRole("radio", { name: "Understanding" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: "Producing words" }));
   await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 20));
-  fireEvent.click(screen.getByRole("radio", { name: "10", exact: true }));
+  fireEvent.click(screen.getByRole("radio", { name: "10" }));
   await waitFor(() => expect(mocks.load).toHaveBeenLastCalledWith("account-a", "ja", "production", expect.any(Function), 10));
 });
 it("locks navigation after an uncertain save and retries the original grade before advancing", async () => {

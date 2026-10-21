@@ -95,3 +95,44 @@ test("setup has keyboard-operable choices and remains readable with larger text"
   await expect(page.getByRole("button", { name: "Start review" })).toBeEnabled();
   await page.screenshot({ path: info.outputPath("today-setup-large-text.png"), fullPage: true });
 });
+
+
+test("Today supports word lookup, highlighted readings, saved display choices and explicit AI retry", async ({ page }, info) => {
+  await openToday(page, "?failAI");
+  const settings = page.locator("details").filter({ has: page.locator("summary", { hasText: /^Card display$/ }) });
+  await expect(settings).not.toHaveAttribute("open");
+  await settings.locator("summary").click();
+  await page.getByRole("checkbox", { name: "Original sentence hint", exact: true }).check();
+  await expect(page.getByRole("region", { name: "Original sentence hint" })).toContainText("もう帰らなきゃ。");
+  await expect(page.getByRole("button", { name: "Look up 帰ら" })).toHaveCount(0);
+  await settings.locator("summary").click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const target = page.getByRole("button", { name: "Look up 帰ら" });
+  await expect(target).toHaveClass(/review-word-target/);
+  await target.click();
+  await expect(page.getByRole("heading", { name: "Kanji breakdown" })).toBeVisible();
+  await expect(page.getByText("homecoming", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Kanji breakdown" })).toContainText("broom · cloth");
+  await page.getByText("More details", { exact: true }).click();
+  const reading = page.getByRole("region", { name: "Sentence reading" });
+  await expect(reading.locator("ruby rt")).toHaveText("かえ");
+  await expect(reading.locator(".text-accent ruby")).toHaveCount(1);
+  const before = await page.evaluate(() => (window as any).todayQaCalls.filter((c: any) => c.path === "/v2/review/card"));
+  expect(before.every((c: any) => c.body.enrich === false)).toBe(true);
+  await page.getByRole("button", { name: "Generate explanation with AI" }).click();
+  await expect(page.getByRole("alert")).toContainText("dictionary details are still available");
+  await page.getByRole("button", { name: "Retry AI explanation" }).click();
+  await expect(page.getByRole("region", { name: "In-context explanation" })).toContainText("time to go home");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("today-interactive-details.png"), fullPage: true });
+  await settings.locator("summary").click();
+  await page.getByRole("checkbox", { name: "Word reading", exact: true }).uncheck();
+  await expect(page.getByRole("region", { name: "Word reading" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("today-display-options.png"), fullPage: true });
+  await page.reload();
+  await page.getByRole("button", { name: /Today · Preview/ }).click();
+  await page.getByRole("button", { name: "Start review" }).click();
+  await page.getByText("Card display", { exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Original sentence hint", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Word reading", exact: true })).not.toBeChecked();
+});

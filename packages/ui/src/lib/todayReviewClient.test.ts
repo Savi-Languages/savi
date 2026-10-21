@@ -186,3 +186,19 @@ it("uses the resolved encounter for details when the first context is ambient", 
   await loadTodayDetails(todayScope(), { ...word, context: { surface: "帰る", source: "ambient:Browser", atMs: 1 } }, "もう帰る。", "watch:netflix:42:1000");
   expect(mocks.api.postJson).toHaveBeenCalledWith("/v2/review/card", expect.objectContaining({ episodeId: "watch:netflix:42:1000", lineText: "もう帰る。" }));
 });
+
+it("generates details only on explicit request using the resolved Savi origin", async () => {
+  mocks.api.postJson.mockResolvedValue({ source: "savi", enriched: true });
+  await loadTodayDetails(todayScope(), word, "もう帰る。", "watch:resolved:1", true);
+  expect(mocks.api.postJson).toHaveBeenCalledWith("/v2/review/card", expect.objectContaining({
+    enrich: true, episodeId: "watch:resolved:1", lineText: "もう帰る。", term: "帰る",
+  }));
+});
+it("rejects details that return after the account changes", async () => {
+  let resolve!: (value: unknown) => void;
+  mocks.api.postJson.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+  const pending = loadTodayDetails(todayScope(), word, "もう帰る。", "watch:resolved:1", true);
+  mocks.api.token = "dev:b";
+  resolve({ source: "savi", enriched: true });
+  await expect(pending).rejects.toThrow("account changed");
+});

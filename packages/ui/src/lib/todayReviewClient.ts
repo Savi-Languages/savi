@@ -203,10 +203,10 @@ export function discardTodayEpisode(scope: string): void {
 }
 
 /** Cloud Savi content only: never the desktop endpoint that searches Anki. */
-export async function loadTodayDetails(scope: string, prompt: TodayPrompt, line: string, originSource?: string): Promise<RichReviewCard> {
+export async function loadTodayDetails(scope: string, prompt: TodayPrompt, line: string, originSource?: string, enrich = false): Promise<RichReviewCard> {
   assertTodayScope(scope);
   const result = await api.postJson<RichReviewCard>("/v2/review/card", {
-    lang: prompt.lang, term: prompt.target, lineText: line, enrich: false,
+    lang: prompt.lang, term: prompt.target, lineText: line, enrich,
     episodeId: prompt.owner === "episode" ? prompt.item.episodeId : originSource ?? prompt.context?.source ?? "review:word",
     context: prompt.owner === "episode" ? prompt.item.context ?? [] : [],
   });

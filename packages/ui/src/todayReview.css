@@ -135,3 +135,14 @@
 }
 
 .today-card-origin > span { min-width: 0; overflow-wrap: anywhere; }
+
+.today-display { border: 1px solid var(--color-border); border-radius: 12px; padding: 0 16px; font-size: .8125rem; }
+.today-display summary { cursor: pointer; padding: 14px 0; min-height: 48px; font-weight: 500; }
+.today-display p { color: var(--color-muted); font-size: .75rem; line-height: 1.7; }
+.today-display-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 16px 0; }
+.today-display fieldset { min-width: 0; }
+.today-display legend { color: var(--color-accent); font-weight: 500; margin-bottom: 8px; }
+.today-display label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.today-display input { flex: 0 0 auto; accent-color: var(--color-accent); }
+.today-details-action { min-height: 44px; border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 16px; color: var(--color-accent); background: var(--color-accent-dim); font-size: .875rem; }
+@media (max-width: 600px) { .today-display-sides { grid-template-columns: 1fr; gap: 20px; } }

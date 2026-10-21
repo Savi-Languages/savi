@@ -19,6 +19,8 @@ const base: WatchReviewItem = {
 };
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 let lostReply = params.has("lostReply");
+let failAI = params.has("failAI");
+let savedExplanation = false;
 const known = new Set<string>();
 const removed = new Set<string>();
 const sampleFetch: typeof fetch = async (input, init) => {
@@ -37,9 +39,20 @@ const sampleFetch: typeof fetch = async (input, init) => {
     if (body?.rating === "already_known") { removed.add(base.id); if (base.learningKind !== "listening") known.add(base.focus); }
     return respond({ ...base, dueAtMs: Date.now() + 86400000 });
   }
-  if (path === "/v2/review/card") return respond({ source: "savi", enriched: false, media: {},
-    html: '<div class="reading">かえる</div><div class="section"><div class="section-title">Meaning</div><p>Dictionary definition of returning home, with additional context to exercise wrapping on narrow screens.</p></div>',
+  if (path === "/v2/tokenize") return respond({ tokens: body.text === base.lineText
+    ? [{ text: "もう" }, { text: "帰ら", lemma: "帰る", reading: "かえら" }, { text: "なきゃ" }, { text: "。" }]
+    : [{ text: body.text }] });
+  if (path.startsWith("/v2/dict/ja/")) return respond({ entries: [{ readings: ["かえる"], senses: [{ pos: ["verb"], glosses: ["return home"] }] }],
+    kanji: [{ kanji: "帰", keyword: "homecoming", on: ["キ"], kun: ["かえ.る"], components: ["broom", "cloth"], communityStory: "A sample RTK memory aid." }],
   });
+  if (path === "/v2/review/card") {
+    if (body.enrich && failAI) { failAI = false; return respond({ error: "Synthetic AI failure" }, 503); }
+    if (body.enrich) savedExplanation = true;
+    return respond({ source: "savi", enriched: savedExplanation, media: {},
+      html: '<div class="reading">かえる</div><div class="section"><div class="section-title">Meaning</div><p>Dictionary definition of returning home, with additional context to exercise wrapping on narrow screens.</p></div><div class="section"><div class="section-title">読み方</div><p class="furigana">もう<span class="furigana-target"><ruby>帰<rt>かえ</rt></ruby>ら</span>なきゃ。</p></div>'
+        + (savedExplanation ? '<div class="section"><div class="section-title">In Context</div><p>In this scene, the speaker realizes it is time to go home.</p></div>' : ''),
+    });
+  }
   if (path === "/v2/episodes") return respond({ episodes: [] });
   if (path === "/v2/settings") return respond({ settings: {} });
   if (path === "/v2/events") { for (const action of body?.actions ?? []) if (action.kind === "marked_known") known.add(action.lemma); return respond({ accepted: 1 }); }

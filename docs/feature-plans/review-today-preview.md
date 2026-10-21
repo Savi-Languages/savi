@@ -181,3 +181,37 @@ version bump is deferred until a release is requested.
   state is empty. Installation and native-shell verification remain pending a
   safe restart. Existing app data and the active review were not changed.
 - No PR, merge, or production deployment. One permanent checkout remains.
+
+## Episode study tools in Today (20 October)
+
+- Revealed Japanese origin sentences reuse ReviewSentence for hover, keyboard,
+  and tap lookup, including dictionary senses, kanji readings/components, and
+  RTK stories. The target is highlighted by surface or lemma, including a
+  conjugated form. Rich sentence reading retains ruby and target highlighting
+  through the existing inert HTML renderer.
+- Card display starts collapsed, with separate front/back choices persisted
+  per account on this device under a Today-specific versioned key. Legacy
+  display preferences are unchanged. Front sentence hints apply only to
+  meaning recall; listening retains its audio requirement and production hides
+  original Japanese/audio until reveal. The core prompt, answer, and grading
+  controls cannot be hidden. Rich Japanese fields remain in More details,
+  which also starts collapsed.
+- Generate explanation with AI explicitly calls the existing authenticated
+  cloud endpoint with enrich=true. Loading/reveal/preferences do not generate.
+  Dictionary details survive failure, Retry is explicit, and responses from
+  an old card/source/account are ignored. Collapsing More details preserves
+  the loaded explanation. Cloud explanations retain the resolved source, term,
+  and exact sentence identity. This path never calls Anki.
+- Non-Japanese cards retain plain original sentences; unsupported Japanese
+  dictionary/AI options are hidden. No scheduler, grade, removal, API contract,
+  database, or legacy review changes. Exact session resume remains a separate
+  unfinished feature; this change does not add it.
+- Validation: 61 focused component/client tests passed across the final runs;
+  21 browser checks passed on desktop, 320px, and iPhone WebKit. Inspected
+  revealed cards and expanded settings at desktop and narrow widths. UI, web,
+  and mobile typechecks passed. Browser tests use synthetic data; physical
+  phone checks remain deferred by the user.
+- claude-opus-5-5 independently reviewed the bounded implementation and found
+  no material defects. Confirmed the cloud tokenize/dictionary routes exist,
+  verified hover/kanji/highlight tests, and addressed the language-options
+  concern with the non-Japanese guard and focused regression check.

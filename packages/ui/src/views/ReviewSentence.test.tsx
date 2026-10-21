@@ -65,3 +65,15 @@ it('shows kanji meanings, readings and components with RTK stories only, includi
  expect(await screen.findByText('tenderness')).toBeTruthy();
  expect(fetchRaw).toHaveBeenCalledTimes(2);
 });
+
+it('highlights a conjugated target by lemma without changing its visible sentence',async()=>{
+ const sentence='もう帰らなきゃ。';
+ fetchRaw.mockImplementation(async(url:string)=>response(url.endsWith('tokenize')?{tokens:[{text:'もう'},{text:'帰ら',lemma:'帰る',reading:'かえら'},{text:'なきゃ'},{text:'。'}]}:entry('go home')));
+ render(<ReviewSentence text={sentence} lang="ja" highlight="帰る"/>);
+ const target=await screen.findByRole('button',{name:'Look up 帰ら'});
+ expect(target.className).toContain('review-word-target');
+ expect(target.closest('p')?.textContent).toBe(sentence);
+ expect(screen.getByRole('button',{name:'Look up もう'}).className).not.toContain('review-word-target');
+ fireEvent.click(target);
+ expect(await screen.findByText('go home')).toBeTruthy();
+});

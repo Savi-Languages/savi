@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TodayPrompt } from "../lib/todayReview";
 const mocks = vi.hoisted(() => ({
   details: vi.fn(), reviewAudio: vi.fn(), create: vi.fn(), dispose: vi.fn(),
-  scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
+  lookup: vi.fn(), scope: "account-a", revoke: vi.fn(), origin: vi.fn(), audio: vi.fn(),
 }));
 vi.mock("../lib/todayReviewClient", () => ({ todayScope: () => mocks.scope, loadTodayDetails: mocks.details }));
 vi.mock("../lib/watchReview", () => ({ reviewAudio: mocks.reviewAudio }));
@@ -15,6 +15,7 @@ vi.mock("../lib/audioSource", () => ({ resolveAudioUrl: mocks.audio }));
 vi.mock("../lib/playbackElement", () => ({ createPlaybackAudio: mocks.create, disposePlaybackAudio: mocks.dispose }));
 // The separate rich-card sanitizer tests own the HTML trust boundary.
 vi.mock("./ReviewCardDetails", () => ({ safeCardNode: () => null }));
+vi.mock("../lib/studyApi", () => ({ studyApi: () => ({ baseUrl: "http://dictionary", fetchRaw: mocks.lookup }) }));
 import TodayReviewCard from "./TodayReviewCard";
 const word: TodayPrompt = {
   owner: "word", id: "word:1", lang: "ja", target: "帰る", answer: "go home",
@@ -25,7 +26,11 @@ const listening = { ...word, owner: "episode", item: {
   id: "episode:1", learningKind: "listening", lineText: "もう帰らなきゃ", show: "Example", episodeTitle: "Episode 1",
 } } as unknown as TodayPrompt;
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.clearAllMocks(); const stored = new Map<string, string>(); vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+  });
+  mocks.lookup.mockImplementation(async (_url, init) => ({ ok: true, json: async () => ({ tokens: [{ text: JSON.parse(init.body).text }] }) }));
   mocks.scope = "account-a";
   mocks.origin.mockResolvedValue({ label: "Origin not recorded", line: null });
   mocks.details.mockResolvedValue({ source: "savi", html: "", enriched: false, media: {} });
@@ -75,7 +80,7 @@ it("uses the native-capable clip factory and disposes playback and blob URLs on 
   expect(player.currentTime).toBe(1);
   act(() => player.dispatchEvent(new Event("playing")));
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
-  expect(screen.getByText("もう帰らなきゃ")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Original sentence" }).textContent).toContain("もう帰らなきゃ");
   unmount();
   expect(mocks.dispose).toHaveBeenLastCalledWith(player);
   expect(mocks.revoke).toHaveBeenCalledTimes(1);
@@ -120,7 +125,7 @@ it("hides original sentence and audio for production until the answer is reveale
   expect(screen.queryByText("もう帰る。")).toBeNull();
   expect(screen.queryByRole("button", { name: "Play original audio" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
-  expect(screen.getByText("もう帰る。")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Original sentence" }).textContent).toContain("もう帰る。");
   expect(screen.getByRole("button", { name: "Play original audio" })).toBeTruthy();
 });
 it("ignores an origin that resolves after the account changes", async () => {
@@ -131,4 +136,39 @@ it("ignores an origin that resolves after the account changes", async () => {
   await act(async () => resolve({ label: "Private old show", line: { text: "Private old sentence" } }));
   expect(screen.queryByText("Private old show")).toBeNull();
   expect(screen.queryByText("Private old sentence")).toBeNull();
+});
+
+it("keeps Card display collapsed, persists front/back choices, and keeps lookups behind reveal", async () => {
+  mocks.origin.mockResolvedValue({ label: "Origin show", line: { text: "もう帰る。", episode: {}, startMs: 1, endMs: 2 } });
+  const { unmount } = card({ ...word, card: { ...word.card, direction: "comprehension" } });
+  await screen.findByText("Origin show");
+  const options = screen.getByText("Card display").closest("details")!;
+  expect(options.open).toBe(false);
+  fireEvent.click(screen.getByLabelText("Original sentence hint"));
+  expect(screen.getByRole("region", { name: "Original sentence hint" }).textContent).toContain("もう帰る。");
+  expect(screen.queryByRole("button", { name: /Look up/ })).toBeNull();
+  expect(mocks.lookup).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(await screen.findByRole("button", { name: "Look up もう帰る。" })).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Original sentence", { exact: true, selector: "input" }));
+  expect(screen.queryByRole("region", { name: "Original sentence" })).toBeNull();
+  unmount();
+  card(); // A production card must ignore the front sentence-hint preference.
+  await screen.findByText("Origin show");
+  expect(screen.queryByRole("region", { name: "Original sentence hint" })).toBeNull();
+  expect((screen.getByLabelText("Original sentence hint") as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByLabelText("Original sentence", { exact: true, selector: "input" }) as HTMLInputElement).checked).toBe(false);
+  expect(screen.queryByRole("button", { name: "Play original audio" })).toBeNull();
+});
+
+it("preserves non-Japanese sentences without offering unsupported dictionary or AI controls", async () => {
+  mocks.origin.mockResolvedValue({ label: "Origin show", line: { text: "Voy a casa.", episode: {}, startMs: 1, endMs: 2 } });
+  card({ ...word, lang: "es", target: "casa", answer: "house" });
+  await screen.findByText("Origin show");
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  expect(screen.getByRole("region", { name: "Original sentence" }).textContent).toContain("Voy a casa.");
+  expect(screen.queryByText("More details")).toBeNull();
+  expect(screen.queryByLabelText("Kanji and mnemonics")).toBeNull();
+  expect(mocks.lookup).not.toHaveBeenCalled();
+  expect(mocks.details).not.toHaveBeenCalled();
 });

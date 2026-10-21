@@ -17,7 +17,7 @@ async function request(path: string, body?: unknown) {
 }
 
 /** Read-only dictionary lookup. Mount per review item to clear pending results. */
-export default function ReviewSentence({ text, lang }: { text: string; lang: string }) {
+export default function ReviewSentence({ text, lang, highlight }: { text: string; lang: string; highlight?: string }) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [lookup, setLookup] = useState<Lookup | null>(null);
@@ -58,7 +58,7 @@ export default function ReviewSentence({ text, lang }: { text: string; lang: str
     <p lang={lang} className="whitespace-pre-wrap text-xl font-medium leading-relaxed sm:text-2xl">
       {tokens.length ? tokens.map((t, index) => /[\p{L}\p{N}]/u.test(t.text)
         ? <button key={index} type="button" aria-label={`Look up ${t.text}`} aria-expanded={active === index} aria-controls={active === index ? panelId : undefined}
-            className={`review-word inline max-w-full rounded text-left transition-colors hover:bg-accent/15 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${active === index ? 'bg-accent/15 text-accent' : ''}`}
+            className={`review-word inline max-w-full rounded text-left transition-colors hover:bg-accent/15 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${highlight && (t.lemma === highlight || t.text === highlight) ? 'review-word-target text-accent underline decoration-accent/40 underline-offset-4' : ''} ${active === index ? 'bg-accent/15 text-accent' : ''}`}
             onMouseEnter={() => setActive(index)} onFocus={() => setActive(index)} onClick={() => { setActive(index); if (error) setLookupAttempt(n => n + 1); }}>{t.text}</button>
         : <span key={index}>{t.text}</span>) : text}
     </p>
