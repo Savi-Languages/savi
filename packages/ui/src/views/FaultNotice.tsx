@@ -39,7 +39,10 @@ export default function FaultNotice({
           <summary
             className={
               "cursor-pointer list-none text-xs text-muted transition-colors " +
-              "hover:text-accent"
+              "hover:text-accent " +
+              // A finger needs 44px; a pointer gets the compact line.
+              "pointer-coarse:flex pointer-coarse:min-h-11 " +
+              "pointer-coarse:items-center"
             }
           >
             <span className="group-open:hidden">Details</span>
@@ -66,7 +69,8 @@ export default function FaultNotice({
                 .catch(() => setCopied(false));
             }}
             className={
-              "mt-1 text-xs text-muted transition-colors hover:text-accent"
+              "mt-1 text-xs text-muted transition-colors hover:text-accent " +
+              "pointer-coarse:min-h-11 pointer-coarse:px-2"
             }
           >
             {copied ? "Copied" : "Copy"}

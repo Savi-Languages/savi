@@ -466,3 +466,81 @@ test("the player draws its controls as icons, not glyphs", async ({
     fullPage: true,
   });
 });
+
+/** A microphone that always works and always records enough to send. */
+async function fakeMicrophone(page: Page) {
+  await page.addInitScript(() => {
+    const stream = { getTracks: () => [{ stop() {} }] };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => stream },
+    });
+    class FakeRecorder {
+      state = "inactive";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported = () => true;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(4096)]) });
+        this.onstop?.();
+      }
+    }
+    (window as unknown as { MediaRecorder: unknown }).MediaRecorder =
+      FakeRecorder;
+  });
+}
+
+test("the composer says it is transcribing until the words land", async ({
+  page,
+}, info) => {
+  // The box looked exactly like idle while the transcript was on its way, so
+  // the wait read as a failure.
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await fakeMicrophone(page);
+  await page.goto("/qa/?surface=composer");
+  // One element held across the press: its accessible name changes from
+  // "Hold to speak" to "Release to send" the moment it is pressed.
+  const mic = await page
+    .getByRole("button", { name: "Hold to speak" })
+    .elementHandle();
+  await mic!.dispatchEvent("mousedown");
+  await mic!.dispatchEvent("mouseup");
+
+  await expect(page.getByRole("status")).toHaveText(
+    "Transcribing what you said…",
+  );
+  const box = page.getByRole("textbox");
+  await expect(box).toHaveAttribute("aria-busy", "true");
+  await expect(box).toHaveAttribute("readonly", "");
+  await expect(
+    page.getByRole("button", { name: "Transcribing" }),
+  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await checkLayout(page, info, "composer-transcribing");
+
+  await expect(box).toHaveValue("Quiero comprar un martillo");
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test("a debrief that could not be written says so, with a retry", async ({
+  page,
+}, info) => {
+  // An unusable reply was dropped as null: the waiting line vanished and the
+  // screen just had less on it.
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/qa/?surface=debrief");
+  await expect(page.getByText("You met")).toBeVisible();
+  await expect(page.getByText(/could not be written/i).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Try the look back again" }),
+  ).toBeVisible();
+  await checkLayout(page, info, "debrief-failed");
+  expect(errors).toEqual([]);
+});

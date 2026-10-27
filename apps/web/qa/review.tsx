@@ -14,6 +14,9 @@ import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
+import ChatComposer from "../../../packages/ui/src/views/chat/ChatComposer";
+import SceneDebrief from "../../../packages/ui/src/views/chat/SceneDebrief";
+import type { SceneState } from "../../../packages/ui/src/lib/chat/types";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
 
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
@@ -127,6 +130,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
           },
         },
       },
+    });
+  // Scene practice: a transcript that takes long enough to SEE the wait,
+  // and a debrief reply that is not usable.
+  if (path === "/v2/ai/transcribe") {
+    await new Promise((r) => setTimeout(r, 1500));
+    return respond({ text: "Quiero comprar un martillo", provider: "qa" });
+  }
+  if (path === "/v2/ai/chat")
+    return respond({
+      text: "I'm sorry, I can't help with that.",
+      truncated: false,
+      provider: "qa",
+      model: "qa",
     });
   if (path === "/v2/settings/saviEpisodeDiscoveries")
     discoveriesEnabled = body.value;
@@ -398,6 +414,29 @@ function ImportPreviewSample() {
   );
 }
 const surface = new URLSearchParams(location.search).get("surface");
+
+/** The scene from the bug report: ended, words met, nothing produced. */
+const debriefScene = {
+  id: "qa-scene",
+  lang: "es",
+  brief: {
+    title: "Buying Tools for a DIY House",
+    goal:
+      "You purchase the necessary tools and materials to start building a " +
+      "simple wooden frame.",
+    setting: "",
+    opening: "",
+    cast: [],
+    beats: [],
+    targets: [],
+    lexicon: ["clavar", "herramienta", "precio"],
+  },
+  transcript: [],
+  coverage: {
+    lexicon: ["clavar", "herramienta", "precio"],
+    surfaced: { clavar: "npc", herramienta: "npc", precio: "npc" },
+  },
+} as unknown as SceneState;
 const playerEpisode: LibraryEpisode = {
   id: "sample-ep2",
   title: "S01E02 Episode 2",
@@ -425,6 +464,30 @@ createRoot(document.getElementById("root")!).render(
         <div className="mx-auto flex max-w-4xl flex-col gap-4 p-3">
           <NetflixImportSection />
           <ImportPreviewSample />
+        </div>
+      ) : surface === "composer" ? (
+        <div className="mx-auto max-w-4xl p-3">
+          <ChatComposer
+            lang="es"
+            busy={false}
+            sttAvailable
+            speakByDefault
+            onAct={() => {}}
+            onAskHow={() => {}}
+            onSttUnavailable={() => {}}
+          />
+        </div>
+      ) : surface === "debrief" ? (
+        <div className="mx-auto max-w-4xl p-3">
+          <SceneDebrief
+            scene={debriefScene}
+            ending={{ outcome: "abandoned" }}
+            targetLangName="Spanish"
+            narrationLangName="English"
+            busy={false}
+            onKeepGoing={() => {}}
+            onNewScene={() => {}}
+          />
         </div>
       ) : surface === "targets" ? (
         <div className="mx-auto max-w-4xl p-3">

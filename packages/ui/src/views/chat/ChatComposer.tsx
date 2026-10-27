@@ -23,6 +23,7 @@ import Icon from "../Icon";
 import type { LearnerAct } from "../../lib/chat/types";
 import type { SaviError } from "../../lib/saviError";
 import FaultNotice from "../FaultNotice";
+import ReviewLoadingIndicator from "../ReviewLoadingIndicator";
 
 interface Props {
   lang: string;
@@ -50,6 +51,11 @@ export default function ChatComposer({
   /** The other kind, added below it. `null` = not offered yet. */
   const [extra, setExtra] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  /** Released, and waiting for the words to come back. Without its own
+   *  state this looked exactly like nothing happening at all — the button
+   *  went back to a microphone, the box sat empty — so learners took the
+   *  wait for a failure and spoke again. */
+  const [transcribing, setTranscribing] = useState(false);
   const [micError, setMicError] = useState<SaviError | null>(null);
   // The press and the release talk through this rather than through whatever
   // the recorder happens to be doing — see pushToTalk.ts for the race it
@@ -84,11 +90,20 @@ export default function ChatComposer({
    *  added one in Do mode. The microphone follows it, because speech is the
    *  only half worth transcribing. */
   const speechValue = mode === "speech" ? text : (extra ?? "");
-  const setSpeechValue = (next: string) =>
-    mode === "speech" ? setText(next) : setExtra(next);
+
+  /** Append transcribed words to the field the recording was made FOR.
+   *
+   *  Functional updates, and the target fixed at release: the transcript
+   *  arrives seconds later, and building it from the value as it was at
+   *  release overwrote whatever had changed since. */
+  const appendSpeech = (target: "text" | "extra", words: string) => {
+    const join = (prev: string) => (prev ? `${prev} ${words}` : words);
+    if (target === "text") setText(join);
+    else setExtra((prev) => join(prev ?? ""));
+  };
 
   const submit = () => {
-    if (busy) return;
+    if (busy || transcribing) return;
     const act = composeAct(mode, text, extra ?? "");
     if (!act) return;
     onAct(act);
@@ -155,11 +170,13 @@ export default function ChatComposer({
       );
       return;
     }
+    const target = mode === "speech" ? "text" : "extra";
+    setTranscribing(true);
     try {
       const res = await api.transcribe(out.blob, lang);
       // Into the box, not straight out. An STT slip the learner cannot fix
       // before sending is worse than typing the sentence themselves.
-      setSpeechValue(speechValue ? `${speechValue} ${res.text}` : res.text);
+      appendSpeech(target, res.text);
     } catch (e) {
       // 501 is not a transient failure: this deployment has no speech
       // provider, so hide the microphone rather than let it fail again.
@@ -173,6 +190,8 @@ export default function ChatComposer({
           toSaviError(e, { component: "ui.chatComposer", code: "stt_failed" }),
         );
       }
+    } finally {
+      setTranscribing(false);
     }
   };
 
@@ -210,6 +229,9 @@ export default function ChatComposer({
   const micButton = canSpeak("speech", sttAvailable) && (
     <button
       type="button"
+      // One recording at a time: a second press while the first is still
+      // being transcribed would race it into the box.
+      disabled={transcribing}
       onMouseDown={startMic}
       onMouseUp={() => void stopMic()}
       onMouseLeave={() => void stopMic()}
@@ -223,12 +245,21 @@ export default function ChatComposer({
       }}
       onTouchCancel={cancelMic}
       onPointerCancel={cancelMic}
-      aria-label={recording ? "Release to send" : "Hold to speak"}
+      aria-label={
+        recording
+          ? "Release to send"
+          : transcribing
+            ? "Transcribing"
+            : "Hold to speak"
+      }
       className={
         "min-h-11 rounded-[10px] border px-3 text-[15px] transition-colors " +
         (recording
           ? "border-danger bg-danger/10 text-danger"
-          : "border-border text-muted hover:border-accent hover:text-accent")
+          : transcribing
+            ? "border-accent bg-accent-dim text-accent"
+            : "border-border text-muted hover:border-accent " +
+              "hover:text-accent")
       }
     >
       {recording ? (
@@ -236,11 +267,38 @@ export default function ChatComposer({
           <RecordingIcon size={10} />
           Listening
         </span>
+      ) : transcribing ? (
+        <span className="flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={
+              "h-3 w-3 animate-spin rounded-full border-2 border-accent/30 " +
+              "border-t-accent motion-reduce:animate-none"
+            }
+          />
+          {/* The spinner alone on a phone, where the label squeezed the box
+              to half its width; the button's name says it either way. */}
+          <span className="hidden sm:inline">Transcribing</span>
+        </span>
       ) : (
         <MicIcon size={18} />
       )}
     </button>
   );
+
+  /** The field the transcript is about to land in. */
+  const awaiting = (field: "text" | "extra") =>
+    transcribing && (mode === "speech" ? "text" : "extra") === field;
+  /** Border and placeholder colours, SWAPPED rather than stacked: two
+   *  `border-*` classes have equal specificity, so appending `border-accent`
+   *  after `border-border` did nothing visible — the stylesheet's order
+   *  decides, not the class list's. */
+  const fieldTone = (field: "text" | "extra") =>
+    awaiting(field)
+      ? " border-accent placeholder:text-accent cursor-progress"
+      : " border-border placeholder:text-muted";
+  /** The banner says what is happening; the box says where it will land. */
+  const awaitingPlaceholder = "Your words will appear here…";
 
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-bg pt-3">
@@ -269,7 +327,8 @@ export default function ChatComposer({
             disabled={busy}
             className={
               "ml-auto text-xs text-muted transition-colors " +
-              "hover:text-accent disabled:opacity-50"
+              "hover:text-accent disabled:opacity-50 " +
+              "pointer-coarse:min-h-11 pointer-coarse:px-2"
             }
           >
             How do I say…?
@@ -278,6 +337,9 @@ export default function ChatComposer({
       </div>
 
       {micError !== null && <FaultNotice fault={micError} />}
+      {transcribing && (
+        <ReviewLoadingIndicator label="Transcribing what you said…" />
+      )}
 
       <form
         className="flex flex-col gap-2"
@@ -292,15 +354,22 @@ export default function ChatComposer({
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeys}
             rows={2}
-            placeholder={labels[mode].placeholder}
+            placeholder={
+              awaiting("text") ? awaitingPlaceholder : labels[mode].placeholder
+            }
             disabled={busy}
+            // Read-only, not disabled: it stays legible and focusable, but
+            // nothing typed now can be overwritten by the words arriving.
+            readOnly={awaiting("text")}
+            aria-busy={awaiting("text")}
             className={
-              "min-h-11 flex-1 resize-none rounded-md border border-border " +
+              "min-h-11 flex-1 resize-none rounded-md border " +
               "bg-surface px-3 py-2 text-[15px] text-text " +
-              "placeholder:text-muted disabled:opacity-50 " +
+              "disabled:opacity-50 " +
               // An action reads in italics in the transcript; it should look
               // the same while it is being written.
-              (mode === "action" ? "italic" : "")
+              (mode === "action" ? "italic" : "") +
+              fieldTone("text")
             }
           />
           {mode === "speech" && micButton}
@@ -316,16 +385,21 @@ export default function ChatComposer({
               onKeyDown={onKeys}
               autoFocus
               placeholder={
-                other === "speech"
-                  ? "…and you say…"
-                  : "…while you — wave, hand over the ticket…"
+                awaiting("extra")
+                  ? awaitingPlaceholder
+                  : other === "speech"
+                    ? "…and you say…"
+                    : "…while you — wave, hand over the ticket…"
               }
               disabled={busy}
+              readOnly={awaiting("extra")}
+              aria-busy={awaiting("extra")}
               className={
-                "min-h-11 flex-1 rounded-md border border-border bg-surface " +
-                "px-3 py-2 text-[15px] text-text placeholder:text-muted " +
+                "min-h-11 flex-1 rounded-md border bg-surface " +
+                "px-3 py-2 text-[15px] text-text " +
                 "disabled:opacity-50 " +
-                (other === "action" ? "italic text-sm" : "")
+                (other === "action" ? "italic text-sm" : "") +
+                fieldTone("extra")
               }
             />
             {other === "speech" && micButton}
@@ -345,7 +419,7 @@ export default function ChatComposer({
 
         <button
           type="submit"
-          disabled={busy || text.trim() === ""}
+          disabled={busy || transcribing || text.trim() === ""}
           className={
             "min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] " +
             "font-medium text-accent-ink transition-opacity hover:opacity-90 " +
@@ -382,6 +456,7 @@ function ModeTab({
       title={title}
       className={
         "min-h-9 rounded-[10px] px-3 text-sm transition-colors " +
+        "pointer-coarse:min-h-11 " +
         (active ? "bg-surface-2 text-text" : "text-muted hover:text-text")
       }
     >

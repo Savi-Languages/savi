@@ -9,7 +9,7 @@
 // carry on.
 
 import { useEffect, useState } from "react";
-import { toSaviError } from "../../lib/saviError";
+import { fault, toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import { cloudLlm } from "../../lib/chat/llm";
@@ -22,6 +22,7 @@ import type { Debrief } from "../../lib/chat/prompt/debrief";
 import type { Ending } from "../../lib/chat/scene";
 import type { SceneState } from "../../lib/chat/types";
 import FaultNotice from "../FaultNotice";
+import ReviewLoadingIndicator from "../ReviewLoadingIndicator";
 
 interface Props {
   scene: SceneState;
@@ -48,10 +49,17 @@ export default function SceneDebrief({
   const [debrief, setDebrief] = useState<Debrief | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
+  /** Bumped by Retry. The usual reason a debrief fails is every provider
+   *  being rate-limited or out of credit for a moment, which a retry a few
+   *  seconds later often gets past. */
+  const [attempt, setAttempt] = useState(0);
   const report = wordReport(scene.coverage);
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);
+    setError(null);
+    setDebrief(null);
     cloudLlm(api, model)
       .complete(
         buildDebriefPrompt({
@@ -63,14 +71,43 @@ export default function SceneDebrief({
           narrationLangName,
         }),
       )
-      .then((reply) => alive && setDebrief(parseDebrief(reply.text)))
+      .then((reply) => {
+        if (!alive) return;
+        const parsed = parseDebrief(reply.text);
+        if (parsed) {
+          setDebrief(parsed);
+          return;
+        }
+        // A reply that came back but could not be used — not JSON, cut off,
+        // or neither a summary nor a note. This used to be `null` and
+        // nothing else: the waiting line vanished and the screen simply had
+        // less on it, with no way to tell a failure from a scene with
+        // nothing to say.
+        setError(
+          fault({
+            component: "ui.sceneDebrief",
+            code: "debrief_failed",
+            cause: fault({
+              component: "chat.debrief",
+              // Truncation rides in `facts`: `brief_truncated` names the
+              // PLANNER's token ceiling, which is not this call's.
+              code: "ai_reply_unusable",
+              detail: `${reply.provider}/${reply.model}:\n${reply.text}`,
+              facts: {
+                truncated: reply.truncated,
+                replyChars: reply.text.length,
+              },
+            }),
+          }),
+        );
+      })
       .catch(
         (e) =>
           alive &&
           setError(
             toSaviError(e, {
               component: "ui.sceneDebrief",
-              code: "save_failed",
+              code: "debrief_failed",
             }),
           ),
       )
@@ -78,7 +115,14 @@ export default function SceneDebrief({
     return () => {
       alive = false;
     };
-  }, [scene, ending.outcome, targetLangName, narrationLangName, model]);
+  }, [
+    scene,
+    ending.outcome,
+    targetLangName,
+    narrationLangName,
+    model,
+    attempt,
+  ]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -113,8 +157,25 @@ export default function SceneDebrief({
         />
       </section>
 
-      {loading && <p className="text-sm text-muted">Looking back over it…</p>}
-      {error !== null && <FaultNotice fault={error} />}
+      {loading && (
+        <ReviewLoadingIndicator label="Looking back over the scene…" />
+      )}
+      {error !== null && (
+        <div className="flex flex-col items-start gap-2">
+          <FaultNotice fault={error} />
+          <button
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+            className={
+              "min-h-11 rounded-[10px] border border-border px-3 text-sm " +
+              "text-text transition-colors hover:border-accent " +
+              "hover:text-accent"
+            }
+          >
+            Try the look back again
+          </button>
+        </div>
+      )}
 
       {debrief && (
         <section
