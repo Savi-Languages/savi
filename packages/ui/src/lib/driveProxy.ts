@@ -18,7 +18,11 @@
 // planned against the known size, and its response is used as long as the
 // lookup confirms that size. Only a changed size pays a second round trip.
 
-import { driveAudioHeaders, planDriveRange, upstreamRangeHeader } from "./driveRange";
+import {
+  driveAudioHeaders,
+  planDriveRange,
+  upstreamRangeHeader,
+} from "./driveRange";
 
 export interface DriveProxyDeps {
   /** GET a Drive URL with the bearer (retrying once on a 401 with a fresh
@@ -45,12 +49,19 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
    *  once settled, so the NEXT request asks again. */
   const lookups = new Map<string, Promise<number | null>>();
 
-  function lookupSize(fileId: string, clientId: string): Promise<number | null> {
+  function lookupSize(
+    fileId: string,
+    clientId: string,
+  ): Promise<number | null> {
     const inFlight = lookups.get(fileId);
     if (inFlight) return inFlight;
     const task = (async () => {
       try {
-        const res = await deps.driveFetch(`${API}${encodeURIComponent(fileId)}?fields=size`, {}, clientId);
+        const res = await deps.driveFetch(
+          `${API}${encodeURIComponent(fileId)}?fields=size`,
+          {},
+          clientId,
+        );
         if (res === null || !res.ok) return null;
         const body = (await res.json()) as { size?: unknown };
         const size = Number(body.size);
@@ -67,10 +78,20 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
     return task;
   }
 
-  function fetchMedia(fileId: string, rangeHeader: string | null, clientId: string, signal?: AbortSignal) {
+  function fetchMedia(
+    fileId: string,
+    rangeHeader: string | null,
+    clientId: string,
+    signal?: AbortSignal,
+  ) {
     const headers: Record<string, string> = {};
     if (rangeHeader) headers.range = rangeHeader;
-    return deps.driveFetch(`${API}${encodeURIComponent(fileId)}?alt=media`, headers, clientId, signal);
+    return deps.driveFetch(
+      `${API}${encodeURIComponent(fileId)}?alt=media`,
+      headers,
+      clientId,
+      signal,
+    );
   }
 
   /**
@@ -79,13 +100,17 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
    * element requests the token-free /drive-audio/<id> URL. 401 only when no
    * open page can supply a token.
    *
-   * The response is built from scratch, NOT cloned from Drive's: `Content-Range`
-   * is invisible on a cross-origin response, so cloning shipped a 206 that had
-   * lost it and <audio> refused the source. See driveRange.ts.
+   * The response is built from scratch, NOT cloned from Drive's:
+   * `Content-Range` is invisible on a cross-origin response, so cloning shipped
+   * a 206 that had lost it and <audio> refused the source. See driveRange.ts.
    */
-  async function serve(request: Request, fileId: string, clientId: string): Promise<Response> {
-    // Resolve the token BEFORE sizing: a tokenless size lookup would fail, and a
-    // failed lookup silently degrades the answer to a whole-file 200.
+  async function serve(
+    request: Request,
+    fileId: string,
+    clientId: string,
+  ): Promise<Response> {
+    // Resolve the token BEFORE sizing: a tokenless size lookup would fail, and
+    // a failed lookup silently degrades the answer to a whole-file 200.
     if (!(await deps.hasToken(clientId))) {
       return new Response("drive token unavailable", { status: 401 });
     }
@@ -99,7 +124,12 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
     // `undefined` = it threw (or was aborted): not an answer, so re-ask below.
     const speculative =
       guess.kind === "range"
-        ? fetchMedia(fileId, upstreamRangeHeader(guess), clientId, abort.signal).catch(() => undefined)
+        ? fetchMedia(
+            fileId,
+            upstreamRangeHeader(guess),
+            clientId,
+            abort.signal,
+          ).catch(() => undefined)
         : null;
 
     // A failed lookup falls back to the last size seen rather than to a
@@ -108,7 +138,10 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
     const plan = planDriveRange(rangeHeader, total);
     if (plan.kind === "unsatisfiable") {
       abort.abort();
-      return new Response(null, { status: 416, headers: { "content-range": `bytes */${plan.total}` } });
+      return new Response(null, {
+        status: 416,
+        headers: { "content-range": `bytes */${plan.total}` },
+      });
     }
 
     let res: Response | null | undefined;
@@ -117,15 +150,20 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
     // The file changed under us (or there was no size to plan with, or the
     // speculative request failed): the guess may cut the new file in the
     // wrong place. Ask for what the confirmed size says.
-    if (res === undefined) res = await fetchMedia(fileId, upstreamRangeHeader(plan), clientId);
-    if (res === null) return new Response("drive token unavailable", { status: 401 });
+    if (res === undefined)
+      res = await fetchMedia(fileId, upstreamRangeHeader(plan), clientId);
+    if (res === null)
+      return new Response("drive token unavailable", { status: 401 });
     if (res.status !== 200 && res.status !== 206) {
       return new Response(`drive audio ${res.status}`, { status: res.status });
     }
 
     // Drive may ignore the Range and answer 200 with the whole file; describe
     // what actually came back, never what we asked for.
-    const served = plan.kind === "range" && res.status === 206 ? plan : ({ kind: "full" } as const);
+    const served =
+      plan.kind === "range" && res.status === 206
+        ? plan
+        : ({ kind: "full" } as const);
     return new Response(res.body, {
       status: served.kind === "range" ? 206 : 200,
       headers: driveAudioHeaders(served, total),

@@ -1658,14 +1658,16 @@ mod tests {
 
     #[test]
     fn is_indexed_fragmented_mp4_wants_a_sidx_before_the_first_fragment() {
-        let indexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08sidx\x00\x00\x00\x08moof";
+        let indexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\
+            \x00\x00\x00\x08sidx\x00\x00\x00\x08moof";
         assert!(is_indexed_fragmented_mp4(indexed));
         // Fragmented but unindexed — the 0.29.0 format every old episode has.
         let unindexed =
             b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
         assert!(!is_indexed_fragmented_mp4(unindexed));
         // A sidx AFTER the fragments indexes nothing a streaming reader sees.
-        let late = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof\x00\x00\x00\x08sidx";
+        let late = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\
+            \x00\x00\x00\x08moof\x00\x00\x00\x08sidx";
         assert!(!is_indexed_fragmented_mp4(late));
         // A plain file with a sidx is not fragmented.
         let plain =
@@ -1680,7 +1682,10 @@ mod tests {
     #[test]
     fn fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly: no ffmpeg");
+            eprintln!(
+                "skipping fragment_audio_bytes_indexes_an_unindexed_\
+                 fragmented_file_losslessly: no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("fragindex");

@@ -43,7 +43,9 @@ const USER_KEY_PREFIX = "savi.pos.u:";
 /** How long to wait before asking the cloud again after it couldn't answer
  *  (the last delay repeats). An unavailable answer decides nothing — see
  *  {@link PlaybackPositions.readUntilAnswered}. */
-export const REMOTE_RETRY_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000, 60_000];
+export const REMOTE_RETRY_MS: readonly number[] = [
+  2_000, 5_000, 15_000, 30_000, 60_000,
+];
 
 /**
  * Below this, a position isn't worth remembering — you'd barely have started.
@@ -102,7 +104,11 @@ export interface RemotePositions {
   get(keyHash: string): Promise<StoredPosition | null>;
   /** `keepalive` asks the transport to let the request outlive the page —
    *  the pagehide/freeze flush is exactly when the page is going away. */
-  put(keyHash: string, row: StoredPosition, opts: { keepalive: boolean }): Promise<unknown>;
+  put(
+    keyHash: string,
+    row: StoredPosition,
+    opts: { keepalive: boolean },
+  ): Promise<unknown>;
 }
 
 /**
@@ -117,10 +123,16 @@ export interface RemotePositions {
  * session: every call fails at once with the same error. Otherwise each
  * episode open and every 30 s of playback would add a 404 to the cloud logs.
  */
-export function noticeMissingRoute(remote: RemotePositions, onMissing: () => void): RemotePositions {
+export function noticeMissingRoute(
+  remote: RemotePositions,
+  onMissing: () => void,
+): RemotePositions {
   let missing: unknown = null;
   const check = (e: unknown): never => {
-    if (missing === null && (e as { status?: unknown } | null)?.status === 404) {
+    if (
+      missing === null &&
+      (e as { status?: unknown } | null)?.status === 404
+    ) {
       missing = e;
       try {
         onMissing();
@@ -131,15 +143,23 @@ export function noticeMissingRoute(remote: RemotePositions, onMissing: () => voi
     throw e;
   };
   return {
-    get: (keyHash) => (missing !== null ? Promise.reject(missing) : remote.get(keyHash).catch(check)),
-    put: (keyHash, row, opts) => (missing !== null ? Promise.reject(missing) : remote.put(keyHash, row, opts).catch(check)),
+    get: (keyHash) =>
+      missing !== null
+        ? Promise.reject(missing)
+        : remote.get(keyHash).catch(check),
+    put: (keyHash, row, opts) =>
+      missing !== null
+        ? Promise.reject(missing)
+        : remote.put(keyHash, row, opts).catch(check),
   };
 }
 
 /** SHA-256 hex of an episode identity — the key the cloud sees. Computed
  *  synchronously (`sha256Hex`), so it works on a plain-http LAN host with no
  *  WebCrypto; async only to keep the store's injectable `hash` signature. */
-export async function playbackKeyHash(identity: string): Promise<string | null> {
+export async function playbackKeyHash(
+  identity: string,
+): Promise<string | null> {
   return sha256Hex(identity);
 }
 
@@ -178,7 +198,9 @@ export function parseStored(raw: string | null): StoredPosition | null {
   if (raw === null) return null;
   const bare = Number(raw);
   if (raw.trim() !== "" && Number.isFinite(bare)) {
-    return bare >= 0 ? { positionMs: bare, durationMs: null, updatedAtMs: 0 } : null;
+    return bare >= 0
+      ? { positionMs: bare, durationMs: null, updatedAtMs: 0 }
+      : null;
   }
   try {
     const v = JSON.parse(raw) as Partial<StoredPosition> | null;
@@ -193,10 +215,20 @@ export function parseStored(raw: string | null): StoredPosition | null {
       const p = v.provisional;
       return {
         positionMs: v.positionMs,
-        durationMs: typeof v.durationMs === "number" && Number.isFinite(v.durationMs) ? v.durationMs : null,
+        durationMs:
+          typeof v.durationMs === "number" && Number.isFinite(v.durationMs)
+            ? v.durationMs
+            : null,
         updatedAtMs: v.updatedAtMs,
-        ...(p && Number.isFinite(p.anchorMs) && Number.isFinite(p.baseUpdatedAtMs)
-          ? { provisional: { anchorMs: p.anchorMs, baseUpdatedAtMs: p.baseUpdatedAtMs } }
+        ...(p &&
+        Number.isFinite(p.anchorMs) &&
+        Number.isFinite(p.baseUpdatedAtMs)
+          ? {
+              provisional: {
+                anchorMs: p.anchorMs,
+                baseUpdatedAtMs: p.baseUpdatedAtMs,
+              },
+            }
           : {}),
       };
     }
@@ -246,7 +278,12 @@ export function openingPosition(
 ): StoredPosition | null {
   if (!cloud) return local;
   if (!local?.provisional) return newerPosition(local, cloud);
-  return followsCloud(cloud, local.provisional.baseUpdatedAtMs, local.positionMs, local.provisional.anchorMs)
+  return followsCloud(
+    cloud,
+    local.provisional.baseUpdatedAtMs,
+    local.positionMs,
+    local.provisional.anchorMs,
+  )
     ? cloud
     : local;
 }
@@ -264,7 +301,10 @@ export class PlaybackPositions {
   private readonly hashes = new Map<string, string | null>();
   /** Episodes whose cloud read hasn't settled: their writes wait here
    *  (latest only) and go out when it does. */
-  private readonly held = new Map<string, { row: StoredPosition | null; keepalive: boolean }>();
+  private readonly held = new Map<
+    string,
+    { row: StoredPosition | null; keepalive: boolean }
+  >();
   /** The signed-in account whose local rows these are (null: unscoped). */
   private user: string | null = null;
 
@@ -315,7 +355,9 @@ export class PlaybackPositions {
   }
 
   private key(episodeKey: string): string {
-    return this.user === null ? KEY_PREFIX + episodeKey : `${USER_KEY_PREFIX}${this.user}:${episodeKey}`;
+    return this.user === null
+      ? KEY_PREFIX + episodeKey
+      : `${USER_KEY_PREFIX}${this.user}:${episodeKey}`;
   }
 
   /**
@@ -323,30 +365,51 @@ export class PlaybackPositions {
    * the per-episode throttle has elapsed. Positions below {@link MIN_RESUME_MS}
    * are stored as 0 (you've effectively restarted the episode).
    */
-  save(episodeKey: string, positionMs: number, durationMs: number | null = null, opts: SaveOptions = {}): void {
+  save(
+    episodeKey: string,
+    positionMs: number,
+    durationMs: number | null = null,
+    opts: SaveOptions = {},
+  ): void {
     if (!Number.isFinite(positionMs)) return;
     const now = this.now();
     const restarted = positionMs < MIN_RESUME_MS;
     const row: StoredPosition = {
       positionMs: restarted ? 0 : Math.round(positionMs),
-      durationMs: durationMs !== null && Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : null,
-      updatedAtMs: opts.observedAtMs !== undefined ? Math.min(opts.observedAtMs, now) : now,
+      durationMs:
+        durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
+          ? Math.round(durationMs)
+          : null,
+      updatedAtMs:
+        opts.observedAtMs !== undefined
+          ? Math.min(opts.observedAtMs, now)
+          : now,
       ...(opts.provisional ? { provisional: opts.provisional } : {}),
     };
     // A near-zero position stays on this device. Sent to the cloud it would
     // read as "start fresh" with a new clock and wipe the other device's
     // spot — exactly what a first open + quick Play produces. Only `finish()`
     // tells other devices to start over.
-    this.write(episodeKey, row, opts, !restarted && !opts.localOnly && !opts.provisional);
+    this.write(
+      episodeKey,
+      row,
+      opts,
+      !restarted && !opts.localOnly && !opts.provisional,
+    );
   }
 
-  /** The episode played to the end: the next open, on any device, starts fresh. */
+  /**
+   * The episode played to the end: the next open, on any device, starts fresh.
+   */
   finish(episodeKey: string, durationMs: number | null = null): void {
     this.write(
       episodeKey,
       {
         positionMs: 0,
-        durationMs: durationMs !== null && Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : null,
+        durationMs:
+          durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
+            ? Math.round(durationMs)
+            : null,
         updatedAtMs: this.now(),
       },
       { flush: true },
@@ -354,7 +417,12 @@ export class PlaybackPositions {
     );
   }
 
-  private write(episodeKey: string, row: StoredPosition, opts: SaveOptions, toCloud: boolean): void {
+  private write(
+    episodeKey: string,
+    row: StoredPosition,
+    opts: SaveOptions,
+    toCloud: boolean,
+  ): void {
     if (this.storage) {
       try {
         this.storage.setItem(this.key(episodeKey), JSON.stringify(row));
@@ -364,7 +432,12 @@ export class PlaybackPositions {
     }
     if (!this.remote || !toCloud) return;
     const last = this.lastRemoteAt.get(episodeKey);
-    if (!opts.flush && last !== undefined && row.updatedAtMs - last < REMOTE_INTERVAL_MS) return;
+    if (
+      !opts.flush &&
+      last !== undefined &&
+      row.updatedAtMs - last < REMOTE_INTERVAL_MS
+    )
+      return;
     this.lastRemoteAt.set(episodeKey, row.updatedAtMs);
     const keepalive = opts.keepalive ?? false;
     const hold = this.held.get(episodeKey);
@@ -380,11 +453,19 @@ export class PlaybackPositions {
     this.sendRemote(episodeKey, row, keepalive);
   }
 
-  private sendRemote(episodeKey: string, stored: StoredPosition, keepalive: boolean): void {
+  private sendRemote(
+    episodeKey: string,
+    stored: StoredPosition,
+    keepalive: boolean,
+  ): void {
     const remote = this.remote;
     if (!remote) return;
     // The wire row: `provisional` is this device's bookkeeping only.
-    const row: StoredPosition = { positionMs: stored.positionMs, durationMs: stored.durationMs, updatedAtMs: stored.updatedAtMs };
+    const row: StoredPosition = {
+      positionMs: stored.positionMs,
+      durationMs: stored.durationMs,
+      updatedAtMs: stored.updatedAtMs,
+    };
     const swallow = () => {
       // offline / signed out / cloud down — the local copy still resumes this
       // device, and the next save supersedes this one anyway
@@ -392,7 +473,8 @@ export class PlaybackPositions {
     const cached = this.hashes.get(episodeKey);
     if (cached !== undefined) {
       // Synchronous on purpose: see `hashes`.
-      if (cached !== null) void remote.put(cached, row, { keepalive }).catch(swallow);
+      if (cached !== null)
+        void remote.put(cached, row, { keepalive }).catch(swallow);
       return;
     }
     void this.hashOf(episodeKey)
@@ -417,7 +499,8 @@ export class PlaybackPositions {
       const own = parseStored(storage.getItem(this.key(episodeKey)));
       if (own) return own;
       const legacyKeys = [KEY_PREFIX + episodeKey];
-      if (legacyId !== undefined && legacyId !== episodeKey) legacyKeys.push(KEY_PREFIX + legacyId);
+      if (legacyId !== undefined && legacyId !== episodeKey)
+        legacyKeys.push(KEY_PREFIX + legacyId);
       if (this.user === null) {
         // Unscoped: the legacy rows ARE this store's rows.
         for (const k of legacyKeys.slice(1)) {
@@ -429,10 +512,16 @@ export class PlaybackPositions {
       let adopted: StoredPosition | null = null;
       for (const k of legacyKeys) {
         const row = parseStored(storage.getItem(k));
-        if (row && !adopted) adopted = { positionMs: row.positionMs, durationMs: row.durationMs, updatedAtMs: 0 };
+        if (row && !adopted)
+          adopted = {
+            positionMs: row.positionMs,
+            durationMs: row.durationMs,
+            updatedAtMs: 0,
+          };
         if (row) storage.removeItem(k);
       }
-      if (adopted) storage.setItem(this.key(episodeKey), JSON.stringify(adopted));
+      if (adopted)
+        storage.setItem(this.key(episodeKey), JSON.stringify(adopted));
       return adopted;
     } catch {
       return null;
@@ -449,7 +538,8 @@ export class PlaybackPositions {
   readRemote(episodeKey: string): Promise<StoredPosition | null | undefined> {
     const remote = this.remote;
     if (!remote) return Promise.resolve(undefined);
-    if (!this.held.has(episodeKey)) this.held.set(episodeKey, { row: null, keepalive: false });
+    if (!this.held.has(episodeKey))
+      this.held.set(episodeKey, { row: null, keepalive: false });
     let released = false;
     const release = () => {
       if (released) return;
@@ -462,7 +552,12 @@ export class PlaybackPositions {
     return this.hashOf(episodeKey)
       .then((h) => (h === null ? undefined : remote.get(h)))
       .then(
-        (row) => (row === undefined ? undefined : row === null ? null : (parseStored(JSON.stringify(row)) ?? undefined)),
+        (row) =>
+          row === undefined
+            ? undefined
+            : row === null
+              ? null
+              : (parseStored(JSON.stringify(row)) ?? undefined),
         () => undefined,
       )
       .finally(() => {
@@ -480,7 +575,10 @@ export class PlaybackPositions {
    * newer position the cloud simply failed to report. Nothing is asked
    * without a remote. Returns a cancel function.
    */
-  readUntilAnswered(episodeKey: string, onAnswer: (row: StoredPosition | null) => void): () => void {
+  readUntilAnswered(
+    episodeKey: string,
+    onAnswer: (row: StoredPosition | null) => void,
+  ): () => void {
     let done = false;
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -492,7 +590,10 @@ export class PlaybackPositions {
       const retry = () => {
         if (done || retried) return;
         retried = true;
-        retryTimer = setTimeout(ask, REMOTE_RETRY_MS[Math.min(attempt++, REMOTE_RETRY_MS.length - 1)]);
+        retryTimer = setTimeout(
+          ask,
+          REMOTE_RETRY_MS[Math.min(attempt++, REMOTE_RETRY_MS.length - 1)],
+        );
       };
       // A hung read is asked again; if it answers after all, that still counts.
       const hang = setTimeout(retry, REMOTE_HOLD_MAX_MS);

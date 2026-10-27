@@ -233,7 +233,8 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
             .ok_or(IndexError::Unsupported("no timescale"))?;
     let trex_default = child(b, moov, b"mvex")
         .and_then(|m| child(b, m, b"trex"))
-        .and_then(|t| read_u32(b, t.body() + 12)); // v/f, track_ID, desc_index, duration
+        // v/f, track_ID, desc_index, duration
+        .and_then(|t| read_u32(b, t.body() + 12));
 
     // Fragments: (moof offset, end of its mdat, start time). Anything other
     // than moof+mdat pairs between the first moof and the end (bar a trailing
@@ -301,7 +302,8 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
     sidx.extend_from_slice(&0u16.to_be_bytes());
     sidx.extend_from_slice(&(refs.len() as u16).to_be_bytes());
     for (size, duration) in refs {
-        sidx.extend_from_slice(&(size & 0x7fff_ffff).to_be_bytes()); // reference_type 0: media
+        // reference_type 0: media
+        sidx.extend_from_slice(&(size & 0x7fff_ffff).to_be_bytes());
         sidx.extend_from_slice(&duration.to_be_bytes());
         // starts_with_SAP = 1, SAP_type = 1 (every AAC frame is a sync sample).
         sidx.extend_from_slice(&((1u32 << 31) | (1 << 28)).to_be_bytes());
@@ -385,7 +387,8 @@ mod tests {
             .unwrap_or(false)
     }
 
-    /// An unindexed CMAF file of `secs` seconds, exactly as 0.29.0–0.76.5 wrote.
+    /// An unindexed CMAF file of `secs` seconds, exactly as 0.29.0–0.76.5
+    /// wrote.
     fn old_format(secs: u32) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("old.m4a");
@@ -442,7 +445,10 @@ mod tests {
     #[test]
     fn a_long_episode_gets_a_grouped_index_old_clients_can_read_past() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping a_long_episode_gets_a_grouped_index_old_clients_can_read_past: no ffmpeg");
+            eprintln!(
+                "skipping a_long_episode_gets_a_grouped_index_old_clients_\
+                 can_read_past: no ffmpeg"
+            );
             return;
         }
         // 20 minutes = ~600 fragments: ffmpeg's per-fragment index would be
@@ -501,7 +507,10 @@ mod tests {
     #[test]
     fn the_index_covers_the_whole_duration() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping the_index_covers_the_whole_duration: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping the_index_covers_the_whole_duration: no \
+                 ffmpeg/ffprobe"
+            );
             return;
         }
         let old = old_format(95);

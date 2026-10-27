@@ -43,10 +43,16 @@ export const positions = new PlaybackPositions(undefined, {
       // Resume still works on each device; only the cross-device half is off.
       // Most likely the cloud is older than this app — compare /v2/info.
       console.warn(
-        "savi: playback positions are NOT syncing across devices — the cloud has no /v2/playback-positions (HTTP 404). " +
-          "Resume works per device only. Check /v2/info: the cloud is probably older than this app (a PR web preview talks to the live cloud).",
+        "savi: playback positions are NOT syncing across devices — the " +
+          "cloud has no /v2/playback-positions (HTTP 404). " +
+          "Resume works per device only. Check /v2/info: the cloud is " +
+          "probably older than this app (a PR web preview talks to the " +
+          "live cloud).",
       );
-      trackAnalyticsEvent({ event: "playback_position_sync_unavailable", properties: { status: 404 } });
+      trackAnalyticsEvent({
+        event: "playback_position_sync_unavailable",
+        properties: { status: 404 },
+      });
     },
   ),
 });

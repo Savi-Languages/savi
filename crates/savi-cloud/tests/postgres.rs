@@ -134,24 +134,60 @@ async fn playback_position_lww_on_real_postgres() {
     use savi_cloud::store::PlaybackPositionRow;
 
     let Some(store) = connect().await else {
-        eprintln!("DATABASE_URL unset — skipping Postgres playback-position test");
+        eprintln!(
+            "DATABASE_URL unset — skipping Postgres playback-position test"
+        );
         return;
     };
     let user = format!("itest-{}", uuid::Uuid::new_v4());
-    let key = "3b0e1a1f6d3cc2c5f4c1bb0e3ea3d1f9d3f9d2a7c3d4e5f60718293a4b5c6d7e";
+    let key =
+        "3b0e1a1f6d3cc2c5f4c1bb0e3ea3d1f9d3f9d2a7c3d4e5f60718293a4b5c6d7e";
     assert_eq!(store.playback_position(&user, key).await.unwrap(), None);
 
-    let first = PlaybackPositionRow { position_ms: 90_000, duration_ms: Some(600_000), updated_at_ms: 2000 };
-    assert_eq!(store.put_playback_position(&user, key, first.clone()).await.unwrap(), first);
+    let first = PlaybackPositionRow {
+        position_ms: 90_000,
+        duration_ms: Some(600_000),
+        updated_at_ms: 2000,
+    };
+    assert_eq!(
+        store
+            .put_playback_position(&user, key, first.clone())
+            .await
+            .unwrap(),
+        first
+    );
 
     // A stale write is ignored and the winner comes back.
-    let stale = PlaybackPositionRow { position_ms: 1000, duration_ms: None, updated_at_ms: 1000 };
-    assert_eq!(store.put_playback_position(&user, key, stale).await.unwrap(), first);
+    let stale = PlaybackPositionRow {
+        position_ms: 1000,
+        duration_ms: None,
+        updated_at_ms: 1000,
+    };
+    assert_eq!(
+        store
+            .put_playback_position(&user, key, stale)
+            .await
+            .unwrap(),
+        first
+    );
 
     // A tie accepts.
-    let tie = PlaybackPositionRow { position_ms: 95_000, duration_ms: None, updated_at_ms: 2000 };
-    assert_eq!(store.put_playback_position(&user, key, tie.clone()).await.unwrap(), tie);
-    assert_eq!(store.playback_position(&user, key).await.unwrap(), Some(tie));
+    let tie = PlaybackPositionRow {
+        position_ms: 95_000,
+        duration_ms: None,
+        updated_at_ms: 2000,
+    };
+    assert_eq!(
+        store
+            .put_playback_position(&user, key, tie.clone())
+            .await
+            .unwrap(),
+        tie
+    );
+    assert_eq!(
+        store.playback_position(&user, key).await.unwrap(),
+        Some(tie)
+    );
 }
 
 #[tokio::test]
@@ -501,7 +537,7 @@ async fn lemma_state_round_trips_on_real_postgres() {
         },
         // Mature now, since a specific instant (migration 0016).
         maturity: Some((true, 1_753_150_000_000)),
-        // Tapped in two scenes (migration 0032).
+        // Tapped in two scenes (migration 0033).
         scene_lapses: vec!["scene-a".into(), "scene-b".into()],
     };
     let saved = savi_cloud::store::PersistedProjection {

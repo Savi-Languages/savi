@@ -354,7 +354,9 @@ export function redactRoutePath(pathname: string): string {
   if (route.page !== "relisten") return routeToPath(route);
   if ("pendingEpisode" in route) {
     const { view, showToken: show } = route.pendingEpisode;
-    return `${show !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
+    const base = show !== undefined ? "/relisten/show/:show" : "/relisten";
+    const tail = view === "player" ? "" : `/${view}`;
+    return `${base}/episode/:episode${tail}`;
   }
   return "pendingShow" in route ? "/relisten/show/:show" : "/relisten";
 }
@@ -362,7 +364,8 @@ export function redactRoutePath(pathname: string): string {
 // ── The store ────────────────────────────────────────────────────────────
 
 /** Shows and episodes this session has opened, by URL token, so history
- *  back/forward to their URLs lands straight on them instead of re-resolving. */
+ *  back/forward to their URLs lands straight on them instead of re-resolving.
+ */
 const knownShows = new Map<string, string>();
 const knownEpisodes = new Map<string, LibraryEpisode>();
 

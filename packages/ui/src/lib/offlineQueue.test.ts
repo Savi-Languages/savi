@@ -287,27 +287,32 @@ describe("engagement sessions route to the cloud", () => {
     ]);
   });
 
-  it("posts whole milliseconds for a session queued with fractional times", async () => {
-    // 0.76.4 previews queued rows like this; the server 422s them and the
-    // queue stops at the first failure, so they must be repaired on the way
-    // out or everything queued behind them stays stuck.
-    const cloud = stubPoster();
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("session", {
-      ...session("s1"),
-      engagedMs: 59_999.6,
-      startedAtMs: 1_753_189_200_000.4,
-      endedAtMs: 1_753_189_260_885.01,
-    });
+  it(
+    "posts whole milliseconds for a " + "session queued with fractional times",
+    async () => {
+      // 0.76.4 previews queued rows like this; the server 422s them and the
+      // queue stops at the first failure, so they must be repaired on the way
+      // out or everything queued behind them stays stuck.
+      const cloud = stubPoster();
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("session", {
+        ...session("s1"),
+        engagedMs: 59_999.6,
+        startedAtMs: 1_753_189_200_000.4,
+        endedAtMs: 1_753_189_260_885.01,
+      });
 
-    await queue.drain(cloud.poster, stubPoster().poster);
+      await queue.drain(cloud.poster, stubPoster().poster);
 
-    expect((cloud.posted[0].payload as EventBatchPayload).sessions?.[0]).toMatchObject({
-      engagedMs: 60_000,
-      startedAtMs: 1_753_189_200_000,
-      endedAtMs: 1_753_189_260_885,
-    });
-  });
+      expect(
+        (cloud.posted[0].payload as EventBatchPayload).sessions?.[0],
+      ).toMatchObject({
+        engagedMs: 60_000,
+        startedAtMs: 1_753_189_200_000,
+        endedAtMs: 1_753_189_260_885,
+      });
+    },
+  );
 
   it("keeps the session queued when the push fails", async () => {
     const cloud = stubPoster((rec) => rec.kind === "session");

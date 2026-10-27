@@ -5,7 +5,7 @@
 > Saved situation-practice scenes (SV-10) — **metadata only**. The transcript itself lives in object storage under `object_key`.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0028_chat_sessions.sql` (+ `0029` parts, `0030` RLS, `0031` tombstones)
+- **Defined in:** `crates/savi-cloud/migrations/0029_chat_sessions.sql` (+ `0030` parts, `0031` RLS, `0032` tombstones)
 - **Status:** active
 - **Append-only / mutable:** **mutable** — a scene is saved repeatedly as it is played. See Semantics for why that does not conflict with hard constraint #3.
 
@@ -23,11 +23,11 @@
 | `turn_count` | INTEGER | no (default `0`) | Completed learner turns. |
 | `outcome` | TEXT | yes | `succeeded` \| `failed` \| `abandoned`. `NULL` while the scene is still in play. |
 | `object_key` | TEXT | no | Where the scene's HEAD lives: `chat/<user_id>/<id>/head.json`. Rows written before the transcript was split point at a single whole-transcript object (`chat/<user_id>/<id>.json`) and carry `part_count = 0`. **Informational only: the cloud never reads it.** Reads and deletes derive both keys from the verified user id (see Semantics). Updated on re-save, so it does not lie either. |
-| `part_count` | INTEGER | no (default `0`) | How many per-turn objects sit beside the head under the scene's prefix (`t0.json`, `t1.json`, …). Added by `0029_chat_session_parts.sql`. |
+| `part_count` | INTEGER | no (default `0`) | How many per-turn objects sit beside the head under the scene's prefix (`t0.json`, `t1.json`, …). Added by `0030_chat_session_parts.sql`. |
 | `started_at_ms` | BIGINT | no | When the scene opened. The resume list's sort key. |
 | `ended_at_ms` | BIGINT | yes | `NULL` until it ends. |
 | `updated_at_ms` | BIGINT | no | Server-stamped on every save. |
-| `deleted_at_ms` | BIGINT | yes | Set when the learner deleted the scene; the row is then a **tombstone** (see Semantics). `NULL` = live. Added by `0031_chat_session_tombstones.sql`. |
+| `deleted_at_ms` | BIGINT | yes | Set when the learner deleted the scene; the row is then a **tombstone** (see Semantics). `NULL` = live. Added by `0032_chat_session_tombstones.sql`. |
 
 ## Indexes
 
@@ -42,7 +42,7 @@
 - **Keys are derived, never read from the row.** `object_key` is a column, and a column is only as trustworthy as whoever can write the table: read from the row, a row pointed at another user's `head.json` would let its owner read and delete that scene through the API. Reads try `head.json`, then the legacy `<id>.json`; deletes remove both, because a scene saved before the split and re-saved after it has both.
 - **Appending is an UPDATE, never an upsert** (`Store::chat_session_append`). It used to read the row, write the turn object, then upsert the whole row back, so a DELETE landing in between was undone and the deleted scene came back.
 - **A delete leaves a tombstone, and every writer checks it atomically.** Removing the row raced the writers both ways: an append could land a part after the delete had read `part_count` (both answered 200, `GET` answered 404, and the turn stayed in the bucket), and a head write in flight could recreate the scene. Now `DELETE` stamps `deleted_at_ms` and wipes `title`, `goal` and both lemma lists in **one** statement, and only then deletes objects up to the `part_count` that statement returned. The append is `UPDATE … WHERE deleted_at_ms IS NULL` and the head write is an upsert with the same `WHERE`, so each lands wholly before the stamp (its part is counted, and deleted) or wholly after it (refused with `410 scene_deleted`, and the writer removes the object it had just put). A refused append still raises `part_count` on the tombstone, so if the writer's own cleanup fails, a repeated `DELETE` finds the part. The row is kept for exactly these two reasons; it holds no text of the scene. Tombstones are excluded from the list and read as `404` on `GET`.
-- **Row-level security is on, with no policies** (`0030_rls_chat_sessions_api_keys.sql`). The cloud connects as the table owner, which RLS does not apply to, so nothing it does changes. Supabase's Data API roles (`anon`, `authenticated`) see no rows and can write none, which matters because the web bundle ships the anon key.
+- **Row-level security is on, with no policies** (`0031_rls_chat_sessions_api_keys.sql`). The cloud connects as the table owner, which RLS does not apply to, so nothing it does changes. Supabase's Data API roles (`anon`, `authenticated`) see no rows and can write none, which matters because the web bundle ships the anon key.
 - **Delete removes the transcript.** [`DELETE /v2/chat/sessions/{id}`](../cloud-api/delete-chat-sessions-id.md) tombstones the row, then deletes every object; a failure part-way leaves the tombstone, and repeating the `DELETE` finishes the cleanup. Deleting a scene does **not** remove the encounters it produced — the disclosure promises the transcript is deletable, not that vocabulary progress is undone.
 - **A row can outlive its object** (a failed write, a manual cleanup). Reads answer `transcript: null` rather than 500, and the client reports the scene as unopenable.
 - **The id is a path segment, so it is validated.** Every key is built from `chat/<user_id>/<id>`, and both halves must be 1–64 characters of `[A-Za-z0-9_-]`. Without that check an id of `../<other-user>/scene` resolves out of the caller's prefix and overwrites somebody else's transcript — a cross-tenant write, not merely a malformed key.

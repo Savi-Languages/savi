@@ -154,14 +154,18 @@ function concat(...parts: Uint8Array[]): Uint8Array {
 const MOOF = new Uint8Array([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]);
 
 describe("indexed files (0.76.6: ftyp | moov | sidx | moof …)", () => {
-  it("the init segment ends where the sidx begins — the sidx is not init data", () => {
-    const head = concat(
-      REAL_INIT,
-      sidxBox(REAL_TIMESCALE, [88200, 88200]),
-      MOOF,
-    );
-    expect(initSegmentEnd(head)).toBe(709);
-  });
+  it(
+    "the init segment ends where the sidx " +
+      "begins — the sidx is not init data",
+    () => {
+      const head = concat(
+        REAL_INIT,
+        sidxBox(REAL_TIMESCALE, [88200, 88200]),
+        MOOF,
+      );
+      expect(initSegmentEnd(head)).toBe(709);
+    },
+  );
 
   it("old files still end the init at the first moof", () => {
     expect(initSegmentEnd(concat(REAL_INIT, MOOF))).toBe(709);
@@ -176,9 +180,12 @@ describe("indexed files (0.76.6: ftyp | moov | sidx | moof …)", () => {
     expect(sidxDuration(head)).toEqual({ ticks: 904050, timescale: 44100 });
   });
 
-  it("sidxDuration is null with no sidx, or one cut off by the head read", () => {
-    expect(sidxDuration(concat(REAL_INIT, MOOF))).toBeNull();
-    const full = concat(REAL_INIT, sidxBox(44100, [441000, 441000]), MOOF);
-    expect(sidxDuration(full.subarray(0, 709 + 40))).toBeNull();
-  });
+  it(
+    "sidxDuration is null with no sidx, " + "or one cut off by the head read",
+    () => {
+      expect(sidxDuration(concat(REAL_INIT, MOOF))).toBeNull();
+      const full = concat(REAL_INIT, sidxBox(44100, [441000, 441000]), MOOF);
+      expect(sidxDuration(full.subarray(0, 709 + 40))).toBeNull();
+    },
+  );
 });

@@ -5679,8 +5679,7 @@ async fn post_fragment(env: &TestEnv, bytes: Vec<u8>) -> (StatusCode, Vec<u8>) {
 }
 
 #[tokio::test]
-async fn audio_fragment_indexes_old_fragmented_input_and_returns_indexed_input_untouched(
-) {
+async fn audio_fragment_indexes_old_fragmented_input_and_keeps_indexed_input() {
     if !ffmpeg_available() {
         eprintln!("skipping audio_fragment route test: ffmpeg not on PATH");
         return;

@@ -44,7 +44,8 @@ export interface UseEngagementClockOptions {
    *  credited by how far the media actually advanced instead of discarded. */
   mediaTimeMs?: () => number | undefined;
   /** Not paused and not ended — playing or MEANT to be, through a buffering
-   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`. */
+   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`.
+   */
   mediaActive?: () => boolean;
   playbackRate?: () => number;
   /** Master switch — a paused/idle surface still needs the clock mounted so it

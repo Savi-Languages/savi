@@ -163,9 +163,9 @@ export class EpisodeAudioCache {
     return task;
   }
 
-  /** Forget a probe whose bytes were replaced (see {@link StaleAudioMetaError}),
-   *  so the next `get` reads the new file. Only that probe: one a concurrent
-   *  caller already re-ran is kept. */
+  /** Forget a probe whose bytes were replaced (see
+   *  {@link StaleAudioMetaError}), so the next `get` reads the new file. Only
+   *  that probe: one a concurrent caller already re-ran is kept. */
   invalidate(key: string, stale: Promise<EpisodeAudioProbe>): void {
     if (this.pending.get(key) === stale) this.pending.delete(key);
   }

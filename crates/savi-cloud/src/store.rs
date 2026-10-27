@@ -2445,43 +2445,44 @@ const MIGRATIONS: &[(&str, &str)] = &[
     // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
     // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
     // recorded the old name in `schema_migrations` just applies it once more,
-    // harmlessly, under the new one.
+    // harmlessly, under the new one. Shifted by one again when main's SV-59
+    // took 0026 for playback positions: 0026–0032 became 0027–0033.
     //
     // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
     // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
     // database unchanged.
     (
-        "0026_api_keys_sealed.sql",
-        include_str!("../migrations/0026_api_keys_sealed.sql"),
+        "0027_api_keys_sealed.sql",
+        include_str!("../migrations/0027_api_keys_sealed.sql"),
     ),
     // Which model a user's own provider key is spent on (SV-10). Nullable, so
     // "my billing, savi's model choice" is the default posture.
     (
-        "0027_api_keys_model.sql",
-        include_str!("../migrations/0027_api_keys_model.sql"),
+        "0028_api_keys_model.sql",
+        include_str!("../migrations/0028_api_keys_model.sql"),
     ),
     // Saved situation-practice scenes (SV-10). Metadata only — the transcript
     // lives in object storage; see the file for why this is not an event table.
     (
-        "0028_chat_sessions.sql",
-        include_str!("../migrations/0028_chat_sessions.sql"),
+        "0029_chat_sessions.sql",
+        include_str!("../migrations/0029_chat_sessions.sql"),
     ),
     // Per-turn transcript objects (SV-10).
     (
-        "0029_chat_session_parts.sql",
-        include_str!("../migrations/0029_chat_session_parts.sql"),
+        "0030_chat_session_parts.sql",
+        include_str!("../migrations/0030_chat_session_parts.sql"),
     ),
     (
-        "0030_rls_chat_sessions_api_keys.sql",
-        include_str!("../migrations/0030_rls_chat_sessions_api_keys.sql"),
+        "0031_rls_chat_sessions_api_keys.sql",
+        include_str!("../migrations/0031_rls_chat_sessions_api_keys.sql"),
     ),
     (
-        "0031_chat_session_tombstones.sql",
-        include_str!("../migrations/0031_chat_session_tombstones.sql"),
+        "0032_chat_session_tombstones.sql",
+        include_str!("../migrations/0032_chat_session_tombstones.sql"),
     ),
     (
-        "0032_lemma_scene_lapse.sql",
-        include_str!("../migrations/0032_lemma_scene_lapse.sql"),
+        "0033_lemma_scene_lapse.sql",
+        include_str!("../migrations/0033_lemma_scene_lapse.sql"),
     ),
 ];
 
@@ -4645,7 +4646,8 @@ mod pg {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "SELECT position_ms, duration_ms, updated_at_ms
-                 FROM playback_positions WHERE user_id = $1 AND episode_key = $2",
+                 FROM playback_positions WHERE user_id = $1 AND episode_key = \
+                  $2",
             )
             .bind(user_id)
             .bind(episode_key)
@@ -4665,13 +4667,15 @@ mod pg {
             // so two devices racing can't interleave a read and a write.
             sqlx::query(
                 "INSERT INTO playback_positions
-                     (user_id, episode_key, position_ms, duration_ms, updated_at_ms)
+                     (user_id, episode_key, position_ms, duration_ms, \
+                      updated_at_ms)
                  VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT (user_id, episode_key) DO UPDATE SET
                      position_ms = EXCLUDED.position_ms,
                      duration_ms = EXCLUDED.duration_ms,
                      updated_at_ms = EXCLUDED.updated_at_ms
-                 WHERE playback_positions.updated_at_ms <= EXCLUDED.updated_at_ms",
+                 WHERE playback_positions.updated_at_ms <= \
+                  EXCLUDED.updated_at_ms",
             )
             .bind(user_id)
             .bind(episode_key)
@@ -4682,7 +4686,8 @@ mod pg {
             .await?;
             let winner = sqlx::query(
                 "SELECT position_ms, duration_ms, updated_at_ms
-                 FROM playback_positions WHERE user_id = $1 AND episode_key = $2",
+                 FROM playback_positions WHERE user_id = $1 AND episode_key = \
+                  $2",
             )
             .bind(user_id)
             .bind(episode_key)

@@ -1211,7 +1211,8 @@ pub async fn put_setting(
 /// segment), can exceed any sane length, and names the show and episode in
 /// every request log. A fixed-shape hash has none of those problems.
 fn valid_episode_key(key: &str) -> bool {
-    key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    key.len() == 64
+        && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `GET /v2/playback-positions/{episodeKey}` — where this user left the
@@ -1223,9 +1224,13 @@ pub async fn get_playback_position(
     Path(episode_key): Path<String>,
 ) -> ApiResult<Json<Option<PlaybackPositionRow>>> {
     if !valid_episode_key(&episode_key) {
-        return Err(ApiError::bad_request("invalid episode key (expected sha-256 hex)"));
+        return Err(ApiError::bad_request(
+            "invalid episode key (expected sha-256 hex)",
+        ));
     }
-    Ok(Json(state.store.playback_position(&user, &episode_key).await?))
+    Ok(Json(
+        state.store.playback_position(&user, &episode_key).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1252,17 +1257,27 @@ pub async fn put_playback_position(
     Json(body): Json<PutPlaybackPositionBody>,
 ) -> ApiResult<Json<PlaybackPositionRow>> {
     if !valid_episode_key(&episode_key) {
-        return Err(ApiError::bad_request("invalid episode key (expected sha-256 hex)"));
+        return Err(ApiError::bad_request(
+            "invalid episode key (expected sha-256 hex)",
+        ));
     }
-    if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) || body.updated_at_ms < 0 {
-        return Err(ApiError::bad_request("positions and timestamps must be non-negative"));
+    if body.position_ms < 0
+        || body.duration_ms.is_some_and(|d| d < 0)
+        || body.updated_at_ms < 0
+    {
+        return Err(ApiError::bad_request(
+            "positions and timestamps must be non-negative",
+        ));
     }
     let row = PlaybackPositionRow {
         position_ms: body.position_ms,
         duration_ms: body.duration_ms,
         updated_at_ms: body.updated_at_ms.min(now_ms()),
     };
-    let row = state.store.put_playback_position(&user, &episode_key, row).await?;
+    let row = state
+        .store
+        .put_playback_position(&user, &episode_key, row)
+        .await?;
     Ok(Json(row))
 }
 

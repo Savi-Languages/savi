@@ -209,8 +209,12 @@ function localIdentity(id: string, captureId?: string | null): string {
 }
 
 /** An episode's durable identity — what its resume point is keyed on, so a
- *  daemon episode and its Drive copy (and the phone and the desktop) share one. */
-export function episodeKey(episode: { id: string; captureId?: string | null }): string {
+ *  daemon episode and its Drive copy (and the phone and the desktop) share one.
+ */
+export function episodeKey(episode: {
+  id: string;
+  captureId?: string | null;
+}): string {
   return localIdentity(episode.id, episode.captureId);
 }
 

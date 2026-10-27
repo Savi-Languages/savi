@@ -5,7 +5,7 @@
 > The **materialised Level-2 projection** (SV-26): one row per lemma holding its complete folded state, plus a per-`(user, lang)` cursor saying how far the event log has been folded.
 
 - **Surface:** cloud (savi-cloud) — Postgres
-- **Migrations:** `0014_lemma_state.sql` (original), `0015_lemma_state_normalized.sql` (replaced its JSONB columns with the child tables below), `0016_lemma_state_bucket_entries.sql` (bucket-entry instants), `0017_lemma_form_multiple_lines.sql` (`lemma_form`'s key moves to `position`), `0032_lemma_scene_lapse.sql` (the per-scene tap cap)
+- **Migrations:** `0014_lemma_state.sql` (original), `0015_lemma_state_normalized.sql` (replaced its JSONB columns with the child tables below), `0016_lemma_state_bucket_entries.sql` (bucket-entry instants), `0017_lemma_form_multiple_lines.sql` (`lemma_form`'s key moves to `position`), `0033_lemma_scene_lapse.sql` (the per-scene tap cap)
 - **Slicing / reassembly:** `crates/savi-cloud/src/lemma_state.rs`
 
 ## These are a cache, not a source of truth
@@ -78,7 +78,7 @@ Deploy order is safe in both directions. `migrate()` runs before the router is b
 
 Bump it when **any input to the fold changes meaning**: the analyzer or its lemmatization table, `DepthWeights`, the FSRS weights, `MATURE_STABILITY_DAYS`, or the stopword list. Rows stamped with an older version are ignored and re-folded.
 
-Currently **7**. History: 1 → the original JSONB shape; 2 → migration 0015's relational columns; 3 → migration 0016's bucket-entry instants, which older rows cannot supply at all (a restored projection without them reports every gain as zero — silent wrongness, which is precisely what this version converts into a rebuild); 4 → the ES lemmatization fix, which changes the **lemma** every row is keyed by; 5 → migration 0017's several-lines-per-form retention, where older rows are thin rather than wrong (see above); 6 → target feedback, where `target_dismissed_known` became known-word evidence in the vocab fold; 7 → migration 0032's per-scene tap cap, which older rows do not carry, so a restore let one scene lapse a word twice.
+Currently **7**. History: 1 → the original JSONB shape; 2 → migration 0015's relational columns; 3 → migration 0016's bucket-entry instants, which older rows cannot supply at all (a restored projection without them reports every gain as zero — silent wrongness, which is precisely what this version converts into a rebuild); 4 → the ES lemmatization fix, which changes the **lemma** every row is keyed by; 5 → migration 0017's several-lines-per-form retention, where older rows are thin rather than wrong (see above); 6 → target feedback, where `target_dismissed_known` became known-word evidence in the vocab fold; 7 → migration 0033's per-scene tap cap, which older rows do not carry, so a restore let one scene lapse a word twice.
 
 This is a real trade, not a formality. Today a projection change re-derives for free — un-stopwording nine words (v0.16.0) fixed every affected lemma with no migration, because Level 2 is recomputed at read time. A stored fold would silently keep the old answer. The version check turns *silently stale* into *rebuilt*.
 

@@ -79,7 +79,7 @@ use serde::{Deserialize, Serialize};
 /// re-folds nothing, and every card silently loses its context entirely.
 ///
 /// **7** — SV-10's one-lapse-per-scene cap (`Deck::scene_lapses`), now
-/// persisted in `lemma_scene_lapse` (migration 0032). It lived only on the
+/// persisted in `lemma_scene_lapse` (migration 0033). It lived only on the
 /// in-memory deck, so a restored projection forgot which scenes had already
 /// lapsed a word, and the next tap in the same scene lapsed it again: warm
 /// and cold instances disagreed on stability and difficulty. Rows saved

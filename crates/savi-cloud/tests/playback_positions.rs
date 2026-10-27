@@ -30,11 +30,17 @@ fn app() -> axum::Router {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     });
     build_router(state)
 }
 
-async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+async fn send(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -49,7 +55,10 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
 /// The client sends the SHA-256 hex of the episode's durable identity.
 fn key(identity: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(identity.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(identity.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn uri(key: &str) -> String {
@@ -78,7 +87,11 @@ fn get(user: &str, key: &str) -> Request<Body> {
 async fn positions_require_auth() {
     let app = app();
     let k = key("cap-1");
-    let res = app.clone().oneshot(Request::builder().uri(uri(&k)).body(Body::empty()).unwrap()).await.unwrap();
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri(uri(&k)).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     let res = app
         .oneshot(
@@ -86,7 +99,9 @@ async fn positions_require_auth() {
                 .method("PUT")
                 .uri(uri(&k))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "positionMs": 1, "updatedAtMs": 1 }).to_string()))
+                .body(Body::from(
+                    json!({ "positionMs": 1, "updatedAtMs": 1 }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -108,7 +123,11 @@ async fn missing_position_is_200_null_not_404() {
 async fn put_then_get_roundtrips() {
     let app = app();
     let k = key("cap-1");
-    let body = json!({ "positionMs": 65_000, "durationMs": 1_200_000, "updatedAtMs": 1000 });
+    let body = json!({
+        "positionMs": 65_000,
+        "durationMs": 1_200_000,
+        "updatedAtMs": 1000
+    });
     let (status, row) = send(&app, put("leon", &k, body.clone())).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(row, body);
@@ -120,24 +139,58 @@ async fn put_then_get_roundtrips() {
 #[tokio::test]
 async fn duration_is_optional() {
     let app = app();
-    let (status, row) =
-        send(&app, put("leon", &key("cap-1"), json!({ "positionMs": 9000, "updatedAtMs": 5 }))).await;
+    let (status, row) = send(
+        &app,
+        put(
+            "leon",
+            &key("cap-1"),
+            json!({ "positionMs": 9000, "updatedAtMs": 5 }),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(row, json!({ "positionMs": 9000, "durationMs": null, "updatedAtMs": 5 }));
+    assert_eq!(
+        row,
+        json!({ "positionMs": 9000, "durationMs": null, "updatedAtMs": 5 })
+    );
 }
 
 #[tokio::test]
 async fn stale_write_loses_and_returns_the_winner() {
     let app = app();
     let k = key("cap-1");
-    send(&app, put("leon", &k, json!({ "positionMs": 90_000, "updatedAtMs": 2000 }))).await;
+    send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 90_000, "updatedAtMs": 2000 }),
+        ),
+    )
+    .await;
     // An older device flushing late must not drag the position backwards.
-    let (status, row) = send(&app, put("leon", &k, json!({ "positionMs": 10_000, "updatedAtMs": 1000 }))).await;
+    let (status, row) = send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 10_000, "updatedAtMs": 1000 }),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(row["positionMs"], 90_000);
     assert_eq!(row["updatedAtMs"], 2000);
     // Ties accept, as settings do.
-    let (_, row) = send(&app, put("leon", &k, json!({ "positionMs": 91_000, "updatedAtMs": 2000 }))).await;
+    let (_, row) = send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 91_000, "updatedAtMs": 2000 }),
+        ),
+    )
+    .await;
     assert_eq!(row["positionMs"], 91_000);
 }
 
@@ -145,9 +198,29 @@ async fn stale_write_loses_and_returns_the_winner() {
 async fn finished_tombstone_beats_an_older_position() {
     let app = app();
     let k = key("cap-1");
-    send(&app, put("leon", &k, json!({ "positionMs": 90_000, "updatedAtMs": 1000 }))).await;
-    send(&app, put("leon", &k, json!({ "positionMs": 0, "updatedAtMs": 3000 }))).await;
-    let (_, row) = send(&app, put("leon", &k, json!({ "positionMs": 50_000, "updatedAtMs": 2000 }))).await;
+    send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 90_000, "updatedAtMs": 1000 }),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        put("leon", &k, json!({ "positionMs": 0, "updatedAtMs": 3000 })),
+    )
+    .await;
+    let (_, row) = send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 50_000, "updatedAtMs": 2000 }),
+        ),
+    )
+    .await;
     assert_eq!(row["positionMs"], 0);
 }
 
@@ -156,22 +229,55 @@ async fn a_future_clock_is_clamped_to_the_server_clock() {
     // A device whose clock reads 2100 must not pin the row forever.
     let app = app();
     let k = key("cap-1");
-    let (_, row) =
-        send(&app, put("leon", &k, json!({ "positionMs": 5000, "updatedAtMs": i64::MAX }))).await;
+    let (_, row) = send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 5000, "updatedAtMs": i64::MAX }),
+        ),
+    )
+    .await;
     let now = savi_core::event::now_ms();
     let stored = row["updatedAtMs"].as_i64().unwrap();
-    assert!(stored <= now && now - stored < 60_000, "stored {stored}, now {now}");
+    assert!(
+        stored <= now && now - stored < 60_000,
+        "stored {stored}, now {now}"
+    );
     // A normal write a moment later wins.
-    let (_, row) =
-        send(&app, put("leon", &k, json!({ "positionMs": 9000, "updatedAtMs": now + 1000 }))).await;
+    let (_, row) = send(
+        &app,
+        put(
+            "leon",
+            &k,
+            json!({ "positionMs": 9000, "updatedAtMs": now + 1000 }),
+        ),
+    )
+    .await;
     assert_eq!(row["positionMs"], 9000);
 }
 
 #[tokio::test]
 async fn positions_are_per_user_and_per_episode() {
     let app = app();
-    send(&app, put("leon", &key("cap-1"), json!({ "positionMs": 10_000, "updatedAtMs": 1 }))).await;
-    send(&app, put("leon", &key("cap-2"), json!({ "positionMs": 20_000, "updatedAtMs": 1 }))).await;
+    send(
+        &app,
+        put(
+            "leon",
+            &key("cap-1"),
+            json!({ "positionMs": 10_000, "updatedAtMs": 1 }),
+        ),
+    )
+    .await;
+    send(
+        &app,
+        put(
+            "leon",
+            &key("cap-2"),
+            json!({ "positionMs": 20_000, "updatedAtMs": 1 }),
+        ),
+    )
+    .await;
     let (_, body) = send(&app, get("khalifa", &key("cap-1"))).await;
     assert_eq!(body, serde_json::Value::Null);
     let (_, row) = send(&app, get("leon", &key("cap-2"))).await;
@@ -209,6 +315,7 @@ async fn rejects_bad_bodies() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
     // Missing the LWW clock is a malformed body, not a silent epoch write.
-    let (status, _) = send(&app, put("leon", &k, json!({ "positionMs": 1 }))).await;
+    let (status, _) =
+        send(&app, put("leon", &k, json!({ "positionMs": 1 }))).await;
     assert!(status.is_client_error());
 }

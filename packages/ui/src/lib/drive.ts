@@ -269,7 +269,8 @@ export class DriveClient {
     const value = captureId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     return this.listWhere(
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
-        `appProperties has { key='saviCaptureId' and value='${value}' } and trashed = false`,
+        `appProperties has { key='saviCaptureId' and value='${value}' } and ` +
+        `trashed = false`,
     );
   }
 
@@ -279,11 +280,13 @@ export class DriveClient {
     fileId: string,
   ): Promise<DriveFile & { trashed?: boolean }> {
     const fields =
-      "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
+      "id,name,description,size,md5Checksum,appProperties," +
+      "createdTime,modifiedTime,parents,trashed";
     const file = await this.json<
       DriveFile & { trashed?: boolean; size?: number | string }
     >(
-      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(fields)}`,
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}` +
+        `?fields=${encodeURIComponent(fields)}`,
       { method: "GET" },
     );
     return {

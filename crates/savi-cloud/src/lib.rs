@@ -213,7 +213,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // phone picks up where the desktop stopped, and vice versa.
         .route(
             "/v2/playback-positions/{episode_key}",
-            get(routes::get_playback_position).put(routes::put_playback_position),
+            get(routes::get_playback_position)
+                .put(routes::put_playback_position),
         )
         // The user's own third-party API keys (SV-30): OpenSubtitles today.
         // Their credentials, roamed to their own clients — see keys.rs for

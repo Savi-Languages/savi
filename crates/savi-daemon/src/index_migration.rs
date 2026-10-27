@@ -216,7 +216,8 @@ pub fn spawn(library_dir: PathBuf) {
         if let Ok(r) = report {
             if r.converted + r.failed + r.too_recent > 0 {
                 eprintln!(
-                    "savi: audio index migration — {} converted, {} already indexed, {} deferred (recent), {} failed",
+                    "savi: audio index migration — {} converted, {} already \
+                         indexed, {} deferred (recent), {} failed",
                     r.converted, r.already_indexed, r.too_recent, r.failed
                 );
             }
@@ -302,7 +303,11 @@ mod tests {
     #[test]
     fn converts_only_the_old_fragmented_format_and_keeps_the_audio() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping converts_only_the_old_fragmented_format_and_keeps_the_audio: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping \
+                 converts_only_the_old_fragmented_format_and_keeps_the_audio: \
+                 no ffmpeg/ffprobe"
+            );
             return;
         }
         let (dir, old, indexed, plain) = library();
@@ -361,7 +366,10 @@ mod tests {
     #[test]
     fn leaves_recent_files_for_a_later_run() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping leaves_recent_files_for_a_later_run: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping leaves_recent_files_for_a_later_run: no \
+                 ffmpeg/ffprobe"
+            );
             return;
         }
         let (dir, old, _, _) = library();
@@ -374,7 +382,11 @@ mod tests {
     #[test]
     fn a_failed_conversion_leaves_the_original_untouched() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping a_failed_conversion_leaves_the_original_untouched: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping \
+                 a_failed_conversion_leaves_the_original_untouched: no \
+                 ffmpeg/ffprobe"
+            );
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -398,7 +410,10 @@ mod tests {
         // ftyp, then a "large size" free box (size field 1 + 64-bit size 24),
         // then sidx, then moof.
         let mut b = b"\x00\x00\x00\x0cftypM4A ".to_vec();
-        b.extend_from_slice(b"\x00\x00\x00\x01free\x00\x00\x00\x00\x00\x00\x00\x18\x00\x00\x00\x00\x00\x00\x00\x00");
+        b.extend_from_slice(
+            b"\x00\x00\x00\x01free\x00\x00\x00\x00\x00\x00\x00\x18\
+              \x00\x00\x00\x00\x00\x00\x00\x00",
+        );
         b.extend_from_slice(b"\x00\x00\x00\x08sidx\x00\x00\x00\x08moof");
         fs::write(&p, &b).unwrap();
         assert_eq!(layout_of(&p).unwrap(), Layout::Indexed);
