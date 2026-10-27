@@ -124,7 +124,7 @@ test("clean <N> removes only that preview; bare clean removes the rest", (t) => 
   git(proj, "branch", "previewer"); // shares the word, not the prefix
   git(proj, "branch", "preview-pr-70"); // a branch with no worktree
 
-  const one = run(join(root, "proj-preview-pr-7"), "clean", "7"); // from inside the preview itself
+  const one = run(proj, "clean", "7");
   assert.equal(one.status, 0, one.stderr);
   assert.equal(existsSync(join(root, "proj-preview-pr-7")), false);
   assert.equal(existsSync(join(root, "proj-preview-pr-8")), true);
@@ -142,6 +142,23 @@ test("clean <N> removes only that preview; bare clean removes the rest", (t) => 
 
   assert.match(run(proj, "clean").stdout, /No PR previews to clean/);
 });
+
+// Windows refuses to delete a directory that is any process's working
+// directory — here the script's own, and in real use the shell's and pnpm's
+// too — so there a preview can only be cleaned from outside it.
+test(
+  "clean can remove the preview it is run from",
+  { skip: process.platform === "win32" && "Windows cannot delete a process's working directory" },
+  (t) => {
+    const { root, proj } = fixture(t);
+    run(proj, "setup", "7");
+    const wt = join(root, "proj-preview-pr-7");
+    const r = run(wt, "clean", "7");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(wt), false);
+    assert.equal(git(proj, "branch", "--list", "preview-pr-7"), "");
+  },
+);
 
 test("bad arguments print usage", (t) => {
   const { proj } = fixture(t);
