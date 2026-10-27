@@ -5,14 +5,25 @@
 // list plus its drill-downs; it stops working the moment Stats wants to say
 // "you watched 40 minutes of Go! Live Your Way" and link to that show.
 //
-// Deliberately NOT react-router: it buys URL sync we have no use for (there
-// are no deep links, and a Tauri webview's history is its own question), and
-// costs a dependency plus a provider. A `useSyncExternalStore` singleton is
-// ~40 lines and matches the pattern already used by appLang, audioSyncSettings,
-// driveSyncStatus, and libraryRevision.
+// Deliberately NOT react-router: a `useSyncExternalStore` singleton matches the
+// pattern already used by appLang, audioSyncSettings, driveSyncStatus, and
+// libraryRevision, and costs no dependency or provider.
+//
+// URLs (0.76.4). Every screen has its own PATH (`/relisten/show/<key>/episode/
+// <id>`), mirrored into the browser history. Chrome on Android discards a
+// backgrounded tab to reclaim memory, and reopening it reloads the page: with
+// the route held only in memory that landed the listener on the home screen
+// every time. The browser restores a discarded tab's URL, so the route now
+// survives — and the phone's back gesture walks the app's own screens.
+// Real paths rather than `#/...`: every host already answers unknown paths with
+// index.html (Firebase's `**` rewrite, Vite's dev fallback, Tauri's asset
+// resolver), and a hash route would collide with Supabase's `#access_token=`
+// redirect the day a magic-link/OAuth login lands. App paths must never start
+// with `/v2/`, `/assets/`, `/drive-audio`, or name a real file (`/sw.js`).
 
 import { useSyncExternalStore } from "react";
-import type { LibraryEpisode } from "./driveLibrary";
+import { episodeKey, type LibraryEpisode } from "./driveLibrary";
+import { sha256Hex } from "./sha256";
 
 /** The five sidebar destinations. */
 export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
@@ -28,6 +39,12 @@ export type Route =
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  /** A show reached by URL alone (a reload, a restored tab, history forward):
+   *  the URL carries only an opaque token, resolved against the library. */
+  | { page: "relisten"; pendingShow: string }
+  /** An episode drill-down reached by URL alone, likewise unresolved. App
+   *  resolves it against the library and replaces it with the real route. */
+  | { page: "relisten"; pendingEpisode: PendingEpisode }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -37,6 +54,14 @@ export type Route =
   | { page: "settings" };
 
 export type StatsTab = "time" | "words";
+
+/** What a URL says about an episode before the library is loaded: opaque
+ *  tokens (see `episodeToken` / `showToken`), never ids or titles. */
+export interface PendingEpisode {
+  token: string;
+  view: EpisodeView;
+  showToken?: string;
+}
 
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
@@ -72,6 +97,12 @@ export function backTarget(route: Route): Route | null {
   }
   if (route.page !== "relisten") return null;
 
+  if ("pendingEpisode" in route) {
+    const { showToken } = route.pendingEpisode;
+    return showToken !== undefined ? { page: "relisten", pendingShow: showToken } : { page: "relisten" };
+  }
+  if ("pendingShow" in route) return { page: "relisten" };
+
   if (isEpisodeView(route)) {
     // Synthesis sits ON TOP of a still-playing player; leaving it must not
     // tear the audio down.
@@ -87,24 +118,324 @@ export function backTarget(route: Route): Route | null {
   return null;
 }
 
+// ── URLs ─────────────────────────────────────────────────────────────────
+//
+// A URL never carries a show key or an episode id: those hold show and
+// episode TITLES (`Go Live Your Way/S01E15 Episode 15 - es - …`, folder
+// names, `legacy-show:<name>`), and an address lands in browser history,
+// address-bar suggestions, Chrome Sync (the user's Google account) and the
+// back stack the next person on a shared device sees. Each segment is an
+// opaque token instead, resolved back against the library (or this session's
+// memory of what it opened):
+//   - shows, and episodes with no Drive copy: a truncated, per-user salted
+//     SHA-256 of the value;
+//   - Drive episodes (0.76.9): the audio file's Drive id — opaque already,
+//     and resolvable by itself (`episodeByDriveFile`) without listing the
+//     whole library or hashing it. NOT the capture id: that is the platform
+//     id or a title slug (`netflix_80209013`), i.e. what was watched.
+
+const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
+const STATS_TABS: readonly StatsTab[] = ["time", "words"];
+const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
+const TOKEN_RE = /^[0-9a-f]{16}$/;
+/** A Drive file id: URL-safe, and never 16 lowercase hex like a hash token. */
+const DRIVE_TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
+
+/** Is this episode token a Drive file id (vs a hashed token)? */
+export function isDriveFileToken(token: string): boolean {
+  return DRIVE_TOKEN_RE.test(token) && !TOKEN_RE.test(token);
+}
+
+/** Per-user salt (the signed-in user's id), so a token can't be reversed
+ *  against a public catalogue — `show:netflix:80209013` is guessable, the
+ *  same keyed by a user id is not — while staying stable across that user's
+ *  own devices, which is what lets a URL reopen anywhere they're signed in. */
+let routeSalt = "";
+
+/** Set by the auth gate on sign-in ("" on sign-out). */
+export function setRouteSalt(salt: string): void {
+  routeSalt = salt;
+}
+
+/** 64 bits of SHA-256: opaque, URL-safe, and collision-free at library size. */
+function routeToken(value: string): string {
+  return sha256Hex(routeSalt ? `${routeSalt}\u0000${value}` : value).slice(0, 16);
+}
+
+/** The URL token for a show-grid key (`showGroups` key or `episode:<id>`). */
+export function showToken(showKey: string): string {
+  return routeToken(`show:${showKey}`);
+}
+
+/** The URL token for an episode: its audio file's Drive id when it is a Drive
+ *  episode (see the URLs note above), else a hash of its DURABLE identity. */
+type TokenEpisode = {
+  id: string;
+  captureId?: string | null;
+  source?: string;
+  drive?: { audioFileId?: string } | null;
+};
+
+export function episodeToken(episode: TokenEpisode): string {
+  const fileId = episode.source === "drive" ? episode.drive?.audioFileId : undefined;
+  if (fileId && isDriveFileToken(fileId)) return fileId;
+  return hashedEpisodeToken(episode);
+}
+
+function hashedEpisodeToken(episode: TokenEpisode): string {
+  return routeToken(`episode:${episodeKey(episode)}`);
+}
+
+/** Every token that names this episode. Links are made on different devices
+ *  and versions: a hashed one (before 0.76.9, or from a device that has only
+ *  the daemon copy) must still find the episode when this listing returns its
+ *  Drive copy, and a Drive-id one must find it when its Drive copy is listed
+ *  under any source. Both name the same durable identity. */
+export function episodeTokens(episode: TokenEpisode): string[] {
+  const tokens = [hashedEpisodeToken(episode)];
+  const fileId = episode.drive?.audioFileId;
+  if (fileId && isDriveFileToken(fileId)) tokens.unshift(fileId);
+  return tokens;
+}
+
+function episodePath(token: string, view: EpisodeView, showTok?: string): string {
+  const base = showTok !== undefined ? `/relisten/show/${showTok}` : "/relisten";
+  return `${base}/episode/${token}${view === "player" ? "" : `/${view}`}`;
+}
+
+/** The path for a route. Pure; `parsePath` is its inverse up to resolution
+ *  (it gives back tokens, which `hydrate` or the resolver turn into data). */
+export function routeToPath(route: Route): string {
+  switch (route.page) {
+    case "relisten":
+      if ("pendingEpisode" in route) {
+        const p = route.pendingEpisode;
+        return episodePath(p.token, p.view, p.showToken);
+      }
+      if ("pendingShow" in route) return `/relisten/show/${route.pendingShow}`;
+      if ("episode" in route) {
+        return episodePath(
+          episodeToken(route.episode),
+          route.view,
+          route.showKey !== undefined ? showToken(route.showKey) : undefined,
+        );
+      }
+      if ("showKey" in route) return `/relisten/show/${showToken(route.showKey)}`;
+      return "/relisten";
+    case "review":
+      return "/review";
+    // A default tab is the bare page: `/media` and `/media/shows` are one
+    // screen and must be one URL, or switching to it adds a history entry
+    // that "back" walks through without anything changing.
+    case "media":
+      return route.tab && route.tab !== "shows" ? `/media/${route.tab}` : "/media";
+    case "stats":
+      if (route.browse) return "/stats/words/browse";
+      return route.tab && route.tab !== "time" ? `/stats/${route.tab}` : "/stats";
+    case "settings":
+      return "/settings";
+  }
+}
+
+/** The route a path names. Anything unrecognised — including `/` and a
+ *  malformed token — is the landing page, so a stale or mistyped URL never
+ *  strands the app. Shows and episodes come back PENDING: a URL carries only
+ *  their tokens. Pure. */
+export function parsePath(pathname: string): Route {
+  const parts = pathname.split("/").filter((p) => p !== "");
+  const [head, ...rest] = parts;
+  switch (head) {
+    case "review":
+      return { page: "review" };
+    case "settings":
+      return { page: "settings" };
+    case "media": {
+      const tab = rest[0] as MediaTab | undefined;
+      return tab && tab !== "shows" && MEDIA_TABS.includes(tab) ? { page: "media", tab } : { page: "media" };
+    }
+    case "stats": {
+      const tab = rest[0] as StatsTab | undefined;
+      if (!tab || !STATS_TABS.includes(tab)) return { page: "stats" };
+      if (tab === "words" && rest[1] === "browse") return { page: "stats", tab, browse: true };
+      return tab === "time" ? { page: "stats" } : { page: "stats", tab };
+    }
+    case "relisten": {
+      let i = 0;
+      let showTok: string | undefined;
+      if (rest[i] === "show") {
+        if (!TOKEN_RE.test(rest[i + 1] ?? "")) return { page: "relisten" };
+        showTok = rest[i + 1];
+        i += 2;
+      }
+      if (rest[i] === "episode") {
+        const tok = rest[i + 1] ?? "";
+        if (!TOKEN_RE.test(tok) && !isDriveFileToken(tok)) {
+          return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
+        }
+        const v = rest[i + 2] as EpisodeView | undefined;
+        const view = v && VIEWS.includes(v) ? v : "player";
+        return {
+          page: "relisten",
+          pendingEpisode: { token: rest[i + 1], view, ...(showTok !== undefined ? { showToken: showTok } : {}) },
+        };
+      }
+      return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
+    }
+    default:
+      return { page: "relisten" };
+  }
+}
+
+/**
+ * The path with every per-user segment replaced by a placeholder —
+ * `/relisten/show/:show/episode/:episode` — for anything that leaves the
+ * device. The tokens are opaque, but they are still stable per-user ids, and
+ * analytics may only carry codes (hard constraint #2). Anything not an app
+ * route collapses to `/:other`, since an unknown path is unknown content. Pure.
+ */
+export function redactRoutePath(pathname: string): string {
+  const head = pathname.split("/").filter((p) => p !== "")[0];
+  if (head === undefined) return "/";
+  if (head !== "relisten" && head !== "review" && head !== "media" && head !== "stats" && head !== "settings") {
+    return "/:other";
+  }
+  const route = parsePath(pathname);
+  if (route.page !== "relisten") return routeToPath(route);
+  if ("pendingEpisode" in route) {
+    const { view, showToken: show } = route.pendingEpisode;
+    return `${show !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
+  }
+  return "pendingShow" in route ? "/relisten/show/:show" : "/relisten";
+}
+
 // ── The store ────────────────────────────────────────────────────────────
 
-let current: Route = { page: "relisten" };
+/** Shows and episodes this session has opened, by URL token, so history
+ *  back/forward to their URLs lands straight on them instead of re-resolving. */
+const knownShows = new Map<string, string>();
+const knownEpisodes = new Map<string, LibraryEpisode>();
+
+function remember(route: Route): void {
+  if (route.page !== "relisten") return;
+  if ("showKey" in route && route.showKey !== undefined) knownShows.set(showToken(route.showKey), route.showKey);
+  if ("episode" in route) for (const tok of episodeTokens(route.episode)) knownEpisodes.set(tok, route.episode);
+}
+
+/** A pending show/episode this session already holds becomes the real route. */
+function hydrate(route: Route): Route {
+  if (route.page !== "relisten") return route;
+  if ("pendingShow" in route) {
+    const showKey = knownShows.get(route.pendingShow);
+    return showKey !== undefined ? { page: "relisten", showKey } : route;
+  }
+  if ("pendingEpisode" in route) {
+    const { token, view, showToken: showTok } = route.pendingEpisode;
+    const episode = knownEpisodes.get(token);
+    const showKey = showTok !== undefined ? knownShows.get(showTok) : undefined;
+    // Both halves must be known, or the back target would silently change.
+    if (episode && (showTok === undefined || showKey !== undefined)) {
+      return { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) };
+    }
+  }
+  return route;
+}
+
+/** The browser half, absent under node (tests) — the store then stays purely
+ *  in memory, exactly as before URLs existed. */
+function browser(): { location: Location; history: History } | null {
+  if (typeof window === "undefined" || typeof history === "undefined") return null;
+  return { location: window.location, history };
+}
+
+/** What we stamp into each history entry we create: the path of the entry
+ *  beneath it, so `goBack` can tell when "back" in the app IS browser back. */
+interface EntryState {
+  saviPrev: string;
+}
+
+let current: Route = (() => {
+  const b = browser();
+  if (!b) return { page: "relisten" };
+  const route = parsePath(b.location.pathname);
+  // Canonicalise the address the app booted on (`/` → `/relisten`,
+  // `/stats/time` → `/stats`), in place: a second entry for the same screen
+  // would be a back press that does nothing.
+  // Only the app's own paths (and `/`): an unknown path — the /qa/ harness, a
+  // future static page — renders as the landing route but keeps its address.
+  const canonical = routeToPath(route);
+  const ownPath = b.location.pathname === "/" || redactRoutePath(b.location.pathname) !== "/:other";
+  if (ownPath && canonical !== b.location.pathname) {
+    try {
+      b.history.replaceState(b.history.state, "", canonical + b.location.search + b.location.hash);
+    } catch {
+      // a host that refuses history writes still works in memory
+    }
+  }
+  return route;
+})();
 const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const l of listeners) l();
 }
 
-export function navigate(route: Route): void {
+if (typeof window !== "undefined") {
+  // Browser back/forward (or the Android back gesture): the URL already
+  // moved; follow it.
+  window.addEventListener("popstate", () => {
+    current = hydrate(parsePath(window.location.pathname));
+    emit();
+  });
+}
+
+export interface NavigateOptions {
+  /** Replace the current history entry instead of adding one — for
+   *  corrections (a resolved or vanished episode), not user navigation. */
+  replace?: boolean;
+}
+
+export function navigate(route: Route, opts: NavigateOptions = {}): void {
+  remember(route);
+  route = hydrate(route);
   current = route;
+  const b = browser();
+  if (b) {
+    const path = routeToPath(route);
+    const here = b.location.pathname;
+    if (path !== here) {
+      try {
+        if (opts.replace) {
+          b.history.replaceState(b.history.state, "", path);
+        } else {
+          const state: EntryState = { saviPrev: here };
+          b.history.pushState(state, "", path);
+        }
+      } catch {
+        // A host that refuses history writes still navigates in memory.
+      }
+    }
+  }
   emit();
 }
 
-/** Go back, or no-op at a root. */
+/** Go back, or no-op at a root. When the entry beneath this one IS the back
+ *  target, this is browser back — so the app's back button and the phone's
+ *  back gesture agree and history doesn't grow. Otherwise (opened from a URL,
+ *  nothing beneath) the target replaces this entry. */
 export function goBack(): void {
   const target = backTarget(current);
-  if (target) navigate(target);
+  if (!target) return;
+  const b = browser();
+  const prev = (b?.history.state as Partial<EntryState> | null)?.saviPrev;
+  if (b && prev === routeToPath(target)) {
+    // Update in memory now (keeps the episode object for synthesis → player);
+    // the popstate that follows re-parses the same path.
+    current = target;
+    emit();
+    b.history.back();
+    return;
+  }
+  navigate(target, { replace: true });
 }
 
 export function getRoute(): Route {
@@ -114,8 +445,9 @@ export function getRoute(): Route {
 /** Reset to the landing route — called on sign-out so the next user doesn't
  *  land inside the previous one's episode. */
 export function resetRoute(): void {
-  current = { page: "relisten" };
-  emit();
+  knownEpisodes.clear();
+  knownShows.clear();
+  navigate({ page: "relisten" }, { replace: true });
 }
 
 /** Register for route changes. Exported because `useSyncExternalStore` needs

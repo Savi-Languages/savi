@@ -34,6 +34,8 @@ pub mod condense;
 pub mod dict;
 mod enrichment;
 pub mod episode_store;
+mod fmp4_index;
+mod index_migration;
 pub mod kanji;
 pub mod proc;
 pub mod recap;
@@ -854,6 +856,8 @@ pub async fn serve(
     static_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     start_ambient_if_configured(&state);
+    // One-off per start: give old-format local audio its up-front index.
+    index_migration::spawn(state.config.library_dir.clone());
     // Orphan sweep: a browser quit/crash mid-capture never sends finish; the
     // session would otherwise stay "capturing" (and its episode unsyncable)
     // until the daemon restarts. See ORPHAN_IDLE.
@@ -2973,7 +2977,8 @@ async fn post_capture_chunk(
     Ok(Json(serde_json::json!({ "bytes": written })))
 }
 
-/// `POST /v2/audio/fragment` — remux audio bytes into a **fragmented** MP4.
+/// `POST /v2/audio/fragment` — bring audio bytes to the current format: a
+/// **fragmented** MP4 with an up-front `sidx` index.
 ///
 /// Bytes in, bytes out. Deliberately stateless and episode-agnostic, because
 /// the caller is migrating audio that lives in the user's Google Drive and has
@@ -2982,8 +2987,11 @@ async fn post_capture_chunk(
 /// downloads, hands the bytes here, and uploads the result back. The
 /// credential stays where it belongs and the daemon just runs ffmpeg.
 ///
-/// A stream copy: no re-encode, no quality loss. Already-fragmented input is
-/// returned untouched, so a re-run costs one structural check.
+/// No re-encode, no quality loss. Input already in the current format
+/// (fragmented AND indexed with a `sidx`) is returned untouched, so a re-run
+/// costs one structural check. Fragmented input WITHOUT the index — the
+/// 0.29.0–0.76.5 format — gets it inserted, bit-preserving (0.76.6); anything
+/// else is stream-copy remuxed and then indexed (`condense::fragment_audio_bytes`).
 async fn post_audio_fragment(
     body: axum::body::Bytes,
 ) -> Result<axum::response::Response, ApiError> {
@@ -2991,7 +2999,7 @@ async fn post_audio_fragment(
     if body.is_empty() {
         return Err(ApiError::bad_request("empty body"));
     }
-    if condense::is_fragmented_mp4(&body) {
+    if condense::is_indexed_fragmented_mp4(&body) {
         return Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], body).into_response());
     }
     let out = tokio::task::spawn_blocking(move || condense::fragment_audio_bytes(&body))

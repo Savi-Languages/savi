@@ -205,7 +205,9 @@ fn build_reel_batched(
         }
     }
     if plan.len() <= batch_size {
-        return assemble_single_pass(condensed_audio, plan, out_m4a);
+        assemble_single_pass(condensed_audio, plan, out_m4a)?;
+        crate::condense::index_in_place(out_m4a);
+        return Ok(());
     }
 
     // Batch temp files live NEXT TO the output (not the OS temp dir): same
@@ -219,7 +221,9 @@ fn build_reel_batched(
     fs::create_dir_all(&work_dir).map_err(|e| io_err(&work_dir, e))?;
     let result = assemble_in_batches(condensed_audio, plan, out_m4a, batch_size, &work_dir);
     let _ = fs::remove_dir_all(&work_dir); // best-effort cleanup on both paths
-    result
+    result?;
+    crate::condense::index_in_place(out_m4a);
+    Ok(())
 }
 
 fn assemble_in_batches(
@@ -660,6 +664,8 @@ mod tests {
         assert_eq!(out.words, vec!["hola".to_string(), "bien".to_string()]);
         assert_eq!(out.missing, vec![]);
         assert_eq!(out.planned_duration_ms, 7700);
+        // Streamed like an episode, so indexed like one (FRAGMENT_ARGS).
+        assert!(crate::condense::is_indexed_fragmented_mp4(&fs::read(&out.audio_path).unwrap()));
 
         let actual = out.actual_duration_ms.expect("ffprobe present → actual duration");
         assert!(
@@ -697,6 +703,8 @@ mod tests {
         ];
         let out = dir.join("reel.m4a");
         build_reel_batched(&condensed, &plan, &out, 3).unwrap();
+        // The concat stitch is the pass that writes the final file.
+        assert!(crate::condense::is_indexed_fragmented_mp4(&fs::read(&out).unwrap()));
 
         let actual = probe_duration_ms(&out).expect("probe batched reel");
         assert!((actual - 4600).abs() <= 400, "batched reel duration was {actual} ms");

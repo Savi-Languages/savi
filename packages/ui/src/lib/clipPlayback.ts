@@ -22,6 +22,7 @@ import {
   mediaTimescale,
   mfraSizeFromTail,
   parseMfra,
+  sidxDuration,
   type FragmentIndex,
 } from "./mp4Index";
 
@@ -44,6 +45,8 @@ const HEAD_BYTES = 4 * 1024;
 export type RangeFetcher = (
   start: number,
   end: number,
+  /** Cancels the request (the streaming player abandons a chunk on a seek). */
+  signal?: AbortSignal,
 ) => Promise<{ bytes: Uint8Array; totalSize: number }>;
 
 export interface EpisodeAudioMeta {
@@ -54,6 +57,8 @@ export interface EpisodeAudioMeta {
    *  The index is not audio, and a clip in the final fragment would otherwise
    *  append the table of contents to the SourceBuffer. */
   mediaEnd: number;
+  /** The length the file's up-front `sidx` declares (0.76.6+), or null. */
+  sidx?: { ticks: number; timescale: number } | null;
 }
 
 /** Is clip playback usable in this runtime at all? */
@@ -79,17 +84,23 @@ export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<Ep
   if (timescale === null) return null;
 
   const total = head.totalSize;
-  const tailStart = Math.max(initEnd, total - TAIL_BYTES);
-  const tail = await fetchRange(tailStart, total - 1);
+  let tailStart = Math.max(initEnd, total - TAIL_BYTES);
+  let tail = await fetchRange(tailStart, total - 1);
+  const mfraSize = mfraSizeFromTail(tail.bytes);
+  if (mfraSize !== null && mfraSize > tail.bytes.byteLength && total - mfraSize >= initEnd) {
+    // A long episode's index outgrows the tail read: fetch it at its size.
+    tailStart = total - mfraSize;
+    tail = await fetchRange(tailStart, total - 1);
+  }
   const index = parseMfra(tail.bytes, tailStart, timescale);
   if (!index) return null; // no random-access index; cannot seek cheaply
 
-  const mfraSize = mfraSizeFromTail(tail.bytes);
   return {
     init: head.bytes.subarray(0, initEnd),
     index,
     totalSize: total,
     mediaEnd: mfraSize === null ? total : total - mfraSize,
+    sidx: sidxDuration(head.bytes),
   };
 }
 
@@ -145,6 +156,31 @@ export class EpisodeAudioCache {
     this.pending.set(key, task);
     return task;
   }
+
+  /** Forget a probe whose bytes were replaced (see {@link StaleAudioMetaError}),
+   *  so the next `get` reads the new file. Only that probe: one a concurrent
+   *  caller already re-ran is kept. */
+  invalidate(key: string, stale: Promise<EpisodeAudioProbe>): void {
+    if (this.pending.get(key) === stale) this.pending.delete(key);
+  }
+}
+
+/**
+ * The file is no longer the one the cached metadata describes: its size
+ * changed. The background index migration (0.76.6) rewrites an episode in
+ * place — the daemon renames the indexed copy over the same path, the
+ * desktop's Drive pass updates the same file id — and inserting the `sidx`
+ * shifts every fragment, so the cached index's byte offsets now point into
+ * the middle of other boxes, and the clip "decodes to an empty buffer".
+ * The insertion always grows the file (as would any re-condense, in
+ * practice), and every range response carries the total size, so the
+ * mismatch is free to detect on the clip fetch itself.
+ */
+export class StaleAudioMetaError extends Error {
+  constructor() {
+    super("episode audio changed since it was indexed");
+    this.name = "StaleAudioMetaError";
+  }
 }
 
 export interface ClipBytes {
@@ -165,8 +201,37 @@ export async function fetchClip(
 ): Promise<ClipBytes | null> {
   const range = clipByteRange(meta.index, meta.mediaEnd, startMs, endMs);
   if (!range) return null;
-  const { bytes } = await fetchRange(range.start, range.end - 1);
+  const { bytes, totalSize } = await fetchRange(range.start, range.end - 1);
+  if (totalSize !== meta.totalSize) throw new StaleAudioMetaError();
   return { init: meta.init, fragments: bytes, fragmentStartMs: range.fragmentStartMs };
+}
+
+/**
+ * A line's clip bytes through the per-episode index cache, re-probing ONCE if
+ * the file was replaced since that index was read (an open review session
+ * outlives the background index migration). `null`: the file has no index.
+ * Throws the probe's own failure, so callers can still tell a failed request
+ * from a fact about the file.
+ */
+export async function loadClip(
+  cache: EpisodeAudioCache,
+  key: string,
+  fetchRange: RangeFetcher,
+  startMs: number,
+  endMs: number,
+): Promise<ClipBytes | null> {
+  for (let attempt = 0; ; attempt++) {
+    const probing = cache.get(key, fetchRange);
+    const probe = await probing;
+    if (probe.error) throw probe.error;
+    if (!probe.meta) return null;
+    try {
+      return await fetchClip(probe.meta, fetchRange, startMs, endMs);
+    } catch (e) {
+      if (!(e instanceof StaleAudioMetaError) || attempt > 0) throw e;
+      cache.invalidate(key, probing);
+    }
+  }
 }
 
 /** How many clips' bytes to keep. A card on screen plus the couple just
@@ -200,7 +265,13 @@ export class ClipBytesCache {
   }
 
   /** Fetch once per (episode, bounds). Concurrent callers — the prefetch and
-   *  an impatient keypress — share the one request rather than racing. */
+   *  an impatient keypress — share the one request rather than racing.
+   *
+   *  A failed load REJECTS, with the load's own error, and is not remembered.
+   *  This used to resolve `null`, which `playLineClip` can only read as "clip
+   *  not placeable" — so a replaced file (`StaleAudioMetaError`) or a dropped
+   *  request reached analytics as `no_index`, a claim about the file that the
+   *  file never made. Speculative callers swallow the rejection themselves. */
   get(key: string, load: () => Promise<ClipBytes | null>): Promise<ClipBytes | null> {
     const hit = this.entries.get(key);
     if (hit) {
@@ -210,11 +281,13 @@ export class ClipBytesCache {
       this.entries.set(key, hit);
       return hit;
     }
-    const task = load().catch(() => {
-      // A failed fetch must not be remembered as "no clip" — the next press
-      // should try again, exactly as the index probe does.
-      this.entries.delete(key);
-      return null;
+    const task = load();
+    // A failed fetch must not be remembered — the next press should try again,
+    // exactly as the index probe does. Only THIS entry: a retry that already
+    // replaced it stays. (This branch handles the rejection, so a warm-up
+    // nobody awaited cannot surface as an unhandled one through it.)
+    task.catch(() => {
+      if (this.entries.get(key) === task) this.entries.delete(key);
     });
     this.entries.set(key, task);
     while (this.entries.size > CLIP_CACHE_SIZE) {

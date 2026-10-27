@@ -147,6 +147,9 @@ describe("listSaviFiles", () => {
       "key='saviV' and value='1'",
     );
     expect(decodeURIComponent(calls[0].url)).toContain("description");
+    // The largest page Drive allows: each episode is several files, and every
+    // page is a sequential round trip the "Opening episode…" screen waits on.
+    expect(new URL(calls[0].url).searchParams.get("pageSize")).toBe("1000");
   });
 });
 
@@ -255,5 +258,28 @@ describe("DriveError classification", () => {
     const { DriveError } = await import("./drive");
     expect(new DriveError(429, "x").rateLimited).toBe(true);
     expect(new DriveError(500, "x").rateLimited).toBe(false);
+  });
+});
+
+describe("single-episode lookups (restored episode links)", () => {
+  it("getFileMeta reads one file's properties by id", async () => {
+    const { fetchFn, calls } = scriptedFetch([() => jsonRes({ id: "f1", name: "a.m4a", appProperties: { saviCaptureId: "cap" } })]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    const meta = await drive.getFileMeta("f1");
+    expect(meta.appProperties?.saviCaptureId).toBe("cap");
+    expect(calls[0].url).toContain("/files/f1?");
+    expect(decodeURIComponent(calls[0].url)).toContain("appProperties");
+    expect(decodeURIComponent(calls[0].url)).toContain("trashed");
+  });
+
+  it("listCaptureFiles asks for one capture's files only, with the value escaped", async () => {
+    const { fetchFn, calls } = scriptedFetch([() => jsonRes({ files: [{ id: "a" }, { id: "b" }] })]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    const files = await drive.listCaptureFiles("it's\\odd");
+    expect(files.map((f) => f.id)).toEqual(["a", "b"]);
+    const q = new URL(calls[0].url).searchParams.get("q")!;
+    expect(q).toContain("key='saviV' and value='1'");
+    expect(q).toContain("key='saviCaptureId' and value='it\\'s\\\\odd'");
+    expect(q).toContain("trashed = false");
   });
 });

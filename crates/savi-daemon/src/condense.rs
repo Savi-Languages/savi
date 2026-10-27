@@ -545,7 +545,9 @@ fn condense_audio_batched(
         return Err(CondenseError::NoSpans);
     }
     if spans.len() <= batch_size {
-        return condense_single_pass(input_audio, spans, out_m4a);
+        condense_single_pass(input_audio, spans, out_m4a)?;
+        index_in_place(out_m4a);
+        return Ok(());
     }
 
     // Batch temp files live NEXT TO the output (not the OS temp dir): same
@@ -559,7 +561,9 @@ fn condense_audio_batched(
     fs::create_dir_all(&work_dir).map_err(|e| io_err(&work_dir, e))?;
     let result = condense_in_batches(input_audio, spans, out_m4a, batch_size, &work_dir);
     let _ = fs::remove_dir_all(&work_dir); // best-effort cleanup on both paths
-    result
+    result?;
+    index_in_place(out_m4a);
+    Ok(())
 }
 
 /// ffmpeg flags that make an output a **fragmented** MP4 (CMAF).
@@ -579,6 +583,11 @@ fn condense_audio_batched(
 ///
 /// 2 s fragments: ~32 KB each, which keeps per-clip waste low without bloating
 /// the index or multiplying requests.
+///
+/// The output still needs its up-front `sidx` (0.76.6): every writer runs
+/// [`index_in_place`] on the finished file. Not ffmpeg's `+global_sidx`,
+/// whose per-fragment index outgrows what older clients read — see
+/// `fmp4_index`.
 pub(crate) const FRAGMENT_ARGS: &[&str] = &["-movflags", "+cmaf", "-frag_duration", "2000000"];
 
 /// Does this MP4 already carry fragments (`moof`)?
@@ -602,11 +611,62 @@ pub fn is_fragmented_mp4(bytes: &[u8]) -> bool {
     false
 }
 
-/// Remux audio bytes into a fragmented MP4, stream-copied.
+/// Is this a fragmented MP4 that ALSO carries a `sidx` before its first
+/// fragment — the format [`FRAGMENT_ARGS`] writes since 0.76.6? Structural, for
+/// the same reason as [`is_fragmented_mp4`]: the migration that adds the index
+/// must never be convinced by anything but the bytes that it is done.
+pub fn is_indexed_fragmented_mp4(bytes: &[u8]) -> bool {
+    let mut off = 0usize;
+    let mut sidx = false;
+    while off + 8 <= bytes.len() {
+        let sz = u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+            as usize;
+        match &bytes[off + 4..off + 8] {
+            b"sidx" => sidx = true,
+            b"moof" => return sidx,
+            _ => {}
+        }
+        if sz < 8 {
+            return false;
+        }
+        off += sz;
+    }
+    false
+}
+
+/// Give a finished fragmented file its up-front `sidx`, in place. Best effort:
+/// a file the inserter refuses stays as it is — still a valid fragmented MP4
+/// that plays exactly as before, only without the index.
+pub fn index_in_place(path: &Path) {
+    let Ok(bytes) = fs::read(path) else { return };
+    match crate::fmp4_index::insert_sidx(&bytes) {
+        Ok(indexed) => {
+            let tmp = path.with_extension("indexing.tmp");
+            if fs::write(&tmp, &indexed).and_then(|()| fs::rename(&tmp, path)).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+        Err(crate::fmp4_index::IndexError::NotApplicable) => {}
+        Err(crate::fmp4_index::IndexError::Unsupported(why)) => {
+            eprintln!("savi: left an audio file unindexed ({why})");
+        }
+    }
+}
+
+/// Bring audio bytes to the current format — fragmented AND indexed — losslessly.
 ///
-/// ffmpeg cannot remux MP4 through a pipe — the muxer seeks — so this goes via
-/// temp files rather than stdin/stdout.
+/// Already current: returned as is. Fragmented without the index (0.29.0 –
+/// 0.76.5): the `sidx` is inserted directly, no ffmpeg. Anything else (a plain
+/// MP4, or a fragmented layout the inserter refuses): remuxed through ffmpeg,
+/// stream-copied, then indexed. ffmpeg cannot remux MP4 through a pipe — the
+/// muxer seeks — so that path goes via temp files rather than stdin/stdout.
 pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
+    if is_indexed_fragmented_mp4(input) {
+        return Ok(input.to_vec());
+    }
+    if let Ok(indexed) = crate::fmp4_index::insert_sidx(input) {
+        return Ok(indexed);
+    }
     let dir = std::env::temp_dir().join(format!("savi-frag-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
     let result = (|| {
@@ -620,7 +680,9 @@ pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
             .args(FRAGMENT_ARGS)
             .arg(&dst);
         run_ffmpeg(cmd)?;
-        fs::read(&dst).map_err(|e| io_err(&dst, e))
+        let out = fs::read(&dst).map_err(|e| io_err(&dst, e))?;
+        crate::fmp4_index::insert_sidx(&out)
+            .map_err(|e| CondenseError::Parse(format!("could not index the remuxed audio: {e:?}")))
     })();
     let _ = fs::remove_dir_all(&dir);
     result
@@ -1310,6 +1372,12 @@ mod tests {
         // giant fragment would be a plain file wearing a moof.
         let n = boxes.iter().filter(|b| *b == "moof").count();
         assert!(n >= 2, "expected multiple ~2s fragments, got {n}: {boxes:?}");
+        // And INDEXED up front: without a `sidx` between the init and the
+        // first fragment, Chrome cannot learn the duration (the empty CMAF
+        // moov says 0) or seek ahead without reading every fragment first.
+        let sidx = boxes.iter().position(|b| b == "sidx").expect("no sidx — duration unknowable up front");
+        assert!(moov < sidx && sidx < moof, "sidx must sit between moov and the first moof: {boxes:?}");
+        assert!(is_indexed_fragmented_mp4(&fs::read(&out).unwrap()));
     }
 
     #[test]
@@ -1329,6 +1397,61 @@ mod tests {
     }
 
     #[test]
+    fn is_indexed_fragmented_mp4_wants_a_sidx_before_the_first_fragment() {
+        let indexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08sidx\x00\x00\x00\x08moof";
+        assert!(is_indexed_fragmented_mp4(indexed));
+        // Fragmented but unindexed — the 0.29.0 format every old episode has.
+        let unindexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
+        assert!(!is_indexed_fragmented_mp4(unindexed));
+        // A sidx AFTER the fragments indexes nothing a streaming reader sees.
+        let late = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof\x00\x00\x00\x08sidx";
+        assert!(!is_indexed_fragmented_mp4(late));
+        // A plain file with a sidx is not fragmented.
+        let plain = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08sidx\x00\x00\x00\x08mdat";
+        assert!(!is_indexed_fragmented_mp4(plain));
+        assert!(!is_indexed_fragmented_mp4(b""));
+        assert!(!is_indexed_fragmented_mp4(b"\x00\x00\x00\x00sidx\x00\x00\x00\x08moof"));
+    }
+
+    #[test]
+    fn fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly() {
+        if !tool_on_path("ffmpeg") {
+            eprintln!("skipping fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly: no ffmpeg");
+            return;
+        }
+        let dir = test_scratch_dir("fragindex");
+        let tone = gen_tone(&dir, 8);
+        // The pre-index format: what every already-migrated episode is.
+        let old = dir.join("old.m4a");
+        let status = crate::proc::tool("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-y", "-i"])
+            .arg(&tone)
+            .args(["-c", "copy", "-movflags", "+cmaf", "-frag_duration", "2000000"])
+            .arg(&old)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let old_bytes = fs::read(&old).unwrap();
+        assert!(is_fragmented_mp4(&old_bytes) && !is_indexed_fragmented_mp4(&old_bytes));
+
+        let out = fragment_audio_bytes(&old_bytes).expect("index");
+        assert!(is_indexed_fragmented_mp4(&out), "output must carry a sidx up front");
+        // Same audio: a stream copy decodes to identical PCM.
+        let pcm = |bytes: &[u8], name: &str| {
+            let p = dir.join(name);
+            fs::write(&p, bytes).unwrap();
+            crate::proc::tool("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&p)
+                .args(["-f", "s16le", "-ac", "1", "-"])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert_eq!(pcm(&old_bytes, "a.m4a"), pcm(&out, "b.m4a"), "the remux changed the audio");
+    }
+
+    #[test]
     fn fragment_audio_bytes_converts_and_is_idempotent() {
         if !tool_on_path("ffmpeg") {
             eprintln!("skipping fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg");
@@ -1341,6 +1464,7 @@ mod tests {
 
         let out = fragment_audio_bytes(&plain).expect("fragment");
         assert!(is_fragmented_mp4(&out), "output must carry fragments");
+        assert!(is_indexed_fragmented_mp4(&out), "and an up-front index");
         // A stream copy, so it stays about the same size — a re-encode or a
         // truncation would show up here as a large swing.
         let ratio = out.len() as f64 / plain.len() as f64;

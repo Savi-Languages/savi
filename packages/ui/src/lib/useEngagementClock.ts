@@ -38,6 +38,15 @@ export interface UseEngagementClockOptions {
    *  listening to it. */
   everPlayed?: () => boolean;
   ended?: () => boolean;
+  /** Media position (ms) and playback rate. Supplying them lets a long
+   *  sampling gap — a phone with its screen off stretches timers and
+   *  `timeupdate` far apart while the audio keeps playing (SV-59) — be
+   *  credited by how far the media actually advanced instead of discarded. */
+  mediaTimeMs?: () => number | undefined;
+  /** Not paused and not ended — playing or MEANT to be, through a buffering
+   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`. */
+  mediaActive?: () => boolean;
+  playbackRate?: () => number;
   /** Master switch — a paused/idle surface still needs the clock mounted so it
    *  can flush, so this gates accrual rather than the hook itself. */
   enabled?: boolean;
@@ -110,6 +119,9 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
         lastInteractionAt,
         everPlayed: o.everPlayed?.(),
         ended: o.ended?.(),
+        mediaTimeMs: o.mediaTimeMs?.(),
+        mediaActive: o.mediaActive?.(),
+        playbackRate: o.playbackRate?.(),
       });
     };
     sampleRef.current = sample;

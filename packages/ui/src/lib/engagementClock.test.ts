@@ -305,6 +305,144 @@ describe("EngagementClock", () => {
   });
 });
 
+describe("EngagementClock — media-anchored credit across long gaps (SV-59)", () => {
+  // A phone with its screen off keeps the audio playing but stretches the
+  // page's timers and `timeupdate` far past maxTickDeltaMs. Every one of those
+  // gaps used to be discarded: ~10 minutes played, 2 logged.
+  const bg = (mediaTimeMs: number, over: Partial<ClockInputs> = {}): ClockInputs =>
+    inputs({ playing: true, visible: false, mediaTimeMs, ...over });
+
+  it("credits a long gap by how far the media really advanced", () => {
+    const { c, flushes } = clock({ backgroundKind: "relisten" });
+    // Ticks 40 s apart while the audio plays straight through for 4 minutes.
+    for (let t = 0; t <= 240_000; t += 40_000) c.tick(t, WALL0 + t, bg(t));
+    c.flush();
+    expect(flushes).toHaveLength(1);
+    expect(flushes[0]).toMatchObject({ kind: "relisten", engagedMs: 240_000 });
+  });
+
+  it("still discards the gap when the media did NOT advance — the slept laptop", () => {
+    // Sleep stops the audio as well, so its position stands still.
+    const { c } = clock();
+    c.tick(0, WALL0, bg(60_000));
+    const eightHours = 8 * 60 * 60_000;
+    c.tick(eightHours, WALL0 + eightHours, bg(60_000));
+    expect(c.openMs).toBe(0);
+  });
+
+  it("never credits more than the wall time, however far the media jumped", () => {
+    // A lock-screen seek or a condensed-playback skip moves the position
+    // further than the time that passed.
+    const { c } = clock();
+    c.tick(0, WALL0, bg(0));
+    c.tick(30_000, WALL0 + 30_000, bg(600_000));
+    expect(c.openMs).toBe(30_000);
+  });
+
+  it("credits nothing for a gap that STARTED paused", () => {
+    const { c } = clock();
+    c.tick(0, WALL0, bg(10_000, { playing: false, visible: true, lastInteractionAt: 0 }));
+    c.tick(30_000, WALL0 + 30_000, bg(40_000));
+    expect(c.openMs).toBe(0);
+  });
+
+  it("credits a frozen stretch reported by the pause that ends it", () => {
+    // The lock-screen pause button is often the first event after a long
+    // freeze; it arrives as a NOT-playing tick carrying the final position.
+    const { c, flushes } = clock({ backgroundKind: "relisten" });
+    c.tick(0, WALL0, bg(0));
+    c.tick(90_000, WALL0 + 90_000, bg(85_000, { playing: false }));
+    expect(flushes.map((f) => f.engagedMs)).toEqual([85_000]);
+  });
+
+  it("converts media advance back to wall time at the playback rate", () => {
+    const { c } = clock();
+    c.tick(0, WALL0, bg(0, { playbackRate: 2 }));
+    c.tick(60_000, WALL0 + 60_000, bg(120_000, { playbackRate: 2 }));
+    expect(c.openMs).toBe(60_000);
+  });
+
+  it("a rewind is credited as nothing rather than negative time", () => {
+    const { c } = clock();
+    c.tick(0, WALL0, bg(100_000));
+    c.tick(30_000, WALL0 + 30_000, bg(20_000));
+    expect(c.openMs).toBe(0);
+  });
+
+  it("chunks one long anchored gap into rows the server accepts unchanged", () => {
+    // A single 12-minute gap must not become a 12-minute row: ingest clamps to
+    // MAX_SESSION_MS and the excess would be silently lost.
+    const { c, flushes } = clock({ backgroundKind: "relisten" });
+    c.tick(0, WALL0, bg(0));
+    c.tick(720_000, WALL0 + 720_000, bg(720_000));
+    c.flush();
+    expect(flushes.map((f) => f.engagedMs)).toEqual([300_000, 300_000, 120_000]);
+    for (const f of flushes) {
+      expect(f.engagedMs).toBeLessThanOrEqual(f.endedAtMs - f.startedAtMs);
+    }
+    // The chunks tile the span without overlapping.
+    expect(flushes[0].endedAtMs).toBeLessThanOrEqual(flushes[1].startedAtMs);
+    expect(flushes[1].endedAtMs).toBeLessThanOrEqual(flushes[2].startedAtMs);
+    expect(flushes[2].endedAtMs).toBe(WALL0 + 720_000);
+  });
+
+  it("stamps whole-millisecond times even when the media position is fractional", () => {
+    // `currentTime * 1000` is a float and never advances in exact step with
+    // the wall clock, so a chunk boundary inside a gap lands between
+    // milliseconds. The server reads these as integers and 422s the row —
+    // which then blocked the whole offline queue behind it.
+    const { c, flushes } = clock({ backgroundKind: "relisten" });
+    for (let t = 0; t <= 1_200_000; t += 47_000) {
+      c.tick(t, WALL0 + t, bg(1_234.5678 + t * 0.99731));
+    }
+    c.flush();
+    expect(flushes.length).toBeGreaterThan(1);
+    for (const f of flushes) {
+      expect(Number.isInteger(f.startedAtMs)).toBe(true);
+      expect(Number.isInteger(f.endedAtMs)).toBe(true);
+      expect(Number.isInteger(f.engagedMs)).toBe(true);
+    }
+  });
+
+  it("keeps the anchor through a buffering stall, so the next screen-off gap still counts", () => {
+    // A stretched tick lands during a 1 s stall (readyState < 2: not
+    // `playing`, but `mediaActive`). Playback resumes at once; the next tick
+    // is 30 s later. That whole gap used to be thrown away.
+    const { c, flushes } = clock({ backgroundKind: "relisten" });
+    c.tick(0, WALL0, bg(0));
+    c.tick(30_000, WALL0 + 30_000, bg(30_000, { playing: false, mediaActive: true }));
+    c.tick(60_000, WALL0 + 60_000, bg(59_000));
+    c.flush();
+    expect(flushes.map((f) => f.engagedMs)).toEqual([59_000]);
+  });
+
+  it("a long stall earns nothing — short ticks during it are credited by media advance only", () => {
+    const { c } = clock({ foregroundKind: "relisten" });
+    const stalled = (t: number) => inputs({ playing: false, mediaActive: true, mediaTimeMs: 10_000, lastInteractionAt: t });
+    c.tick(0, WALL0, inputs({ playing: true, mediaTimeMs: 10_000 }));
+    for (let t = 1_000; t <= 120_000; t += 1_000) c.tick(t, WALL0 + t, stalled(t));
+    // 1 s of "playing" before the first stalled tick, then nothing for the
+    // 119 s of stall.
+    expect(c.openMs).toBe(1_000);
+  });
+
+  it("a paused tick still drops the anchor (mediaActive false)", () => {
+    const { c } = clock();
+    c.tick(0, WALL0, bg(0));
+    c.tick(30_000, WALL0 + 30_000, bg(30_000, { playing: false, mediaActive: false }));
+    c.tick(60_000, WALL0 + 60_000, bg(60_000));
+    // The first gap is credited (it started playing); the second started paused.
+    expect(c.openMs).toBe(0);
+  });
+
+  it("without mediaTimeMs, behaviour is exactly as before (surfaces that omit it)", () => {
+    const { c } = clock();
+    c.tick(0, WALL0, inputs({ playing: true }));
+    c.tick(30_000, WALL0 + 30_000, inputs({ playing: true }));
+    expect(c.openMs).toBe(0);
+  });
+});
+
 /** Small deterministic PRNG so the fuzz case is reproducible. */
 function mulberry32(seed: number): () => number {
   let a = seed;

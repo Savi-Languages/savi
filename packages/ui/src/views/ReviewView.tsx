@@ -27,7 +27,7 @@ import {
   CLIP_MIME,
   ClipBytesCache,
   EpisodeAudioCache,
-  fetchClip,
+  loadClip,
   isSupported,
   playLineClip,
   type PlayingClip,
@@ -87,6 +87,7 @@ export function clipFailureReason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if (/not fragmented|not placeable/i.test(text)) return "no_index";
   if (/empty buffer/i.test(text)) return "decode";
+  if (/changed since it was indexed/i.test(text)) return "stale_index";
   if (/timed out/i.test(text)) return "timeout";
   // A CORS rejection surfaces as a bare TypeError ("Load failed" in WebKit,
   // "Failed to fetch" in Chromium) — no status, no detail.
@@ -407,10 +408,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
       const probe = await clipCache.get(shownLine.episode.id, fetchRange);
       if (!probe.meta) return; // no index: playback will fall back to speech
       // Failures are swallowed: this is speculative, and the keypress path
-      // reports its own errors. Warming must never surface as one.
-      void clipBytes.get(shownClipKey, () =>
-        fetchClip(probe.meta!, fetchRange, shownLine.startMs, shownLine.endMs),
-      );
+      // reports its own errors. Warming must never surface as one. (The cache
+      // rejects with the real cause so a keypress sharing this request can
+      // name it; only this caller discards it.)
+      clipBytes
+        .get(shownClipKey, () =>
+          loadClip(clipCache, shownLine.episode.id, fetchRange, shownLine.startMs, shownLine.endMs),
+        )
+        .catch(() => {});
     })();
     // `shownClipKey` identifies the clip; `shownLine` is a fresh object each
     // render and would re-fire this on every keystroke.
@@ -515,8 +520,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
             // Share the prefetch rather than racing it: if the warm-up for
             // this exact clip is still in flight, await THAT request instead
             // of opening a second one on the same slow link.
+            // Through the index cache, so audio the migration replaced since
+            // the index was read is re-probed rather than mis-sliced.
             clipBytes.get(ClipBytesCache.key(line.episode.id, line.startMs, line.endMs), () =>
-              fetchClip(meta, fetchRange, line.startMs, line.endMs),
+              loadClip(clipCache, line.episode.id, fetchRange, line.startMs, line.endMs),
             ),
           );
           // Timing, because "it takes about five seconds" is not something the

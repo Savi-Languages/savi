@@ -1,6 +1,8 @@
 import { daemonApi, drive } from "./instances";
-import { getAudioSync } from "./audioSyncSettings";
+import { getAudioSync, isAudioSyncLoadFailed } from "./audioSyncSettings";
 import {
+  assembleDriveEpisodes,
+  episodeKey,
   loadDriveLibrary,
   mergeLibrary,
   type LibraryEpisode,
@@ -27,6 +29,51 @@ export async function immersionLibrary(): Promise<{
       })
     : [];
   return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+}
+/** The merged library plus whether every source answered — for callers that
+ *  must not mistake "a source failed" for "not in the library"
+ *  (EpisodeResolver). A host with no daemon configured (web) has one source
+ *  fewer, not a failed one. */
+export async function libraryListing(): Promise<{ episodes: LibraryEpisode[]; complete: boolean }> {
+  let complete = true;
+  const local = daemonApi.hasBaseUrl
+    ? await daemonApi
+        .getEpisodes()
+        .then((r) => r.episodes)
+        .catch(() => {
+          complete = false;
+          return [];
+        })
+    : [];
+  // The audio-sync setting itself failed to load: whether Drive should be
+  // listed is unknown, so the listing can't be complete.
+  if (isAudioSyncLoadFailed()) complete = false;
+  const remote = getAudioSync().enabled
+    ? await loadDriveLibrary(drive).catch(() => {
+        complete = false;
+        return [];
+      })
+    : [];
+  return { episodes: mergeLibrary(local, remote), complete };
+}
+/**
+ * The library episode whose audio is this Drive file — from that episode's
+ * own files (two small requests), not the whole library: what a restored
+ * episode link resolves through. `null` when the file is gone, trashed or no
+ * Savi episode's audio; throws when Drive couldn't answer. On a host with a
+ * daemon, its local copy of the same episode wins, as in the full listing.
+ */
+export async function episodeByDriveFile(fileId: string): Promise<LibraryEpisode | null> {
+  const meta = await drive.getFileMeta(fileId);
+  const captureId = meta.appProperties?.saviCaptureId;
+  if (!captureId || meta.trashed) return null;
+  const files = await drive.listCaptureFiles(captureId);
+  const remote = assembleDriveEpisodes(files).find((ep) => ep.audioFileId === fileId);
+  if (!remote) return null;
+  const local = daemonApi.hasBaseUrl ? await daemonApi.getEpisodes().then((r) => r.episodes).catch(() => []) : [];
+  const merged = mergeLibrary(local, [remote]);
+  const key = episodeKey({ id: remote.episodeId, captureId: remote.captureId });
+  return merged.find((ep) => episodeKey(ep) === key) ?? null;
 }
 /** Keep actual dialogue on either side, never cross a large source-time gap. */
 export function coherentScene(

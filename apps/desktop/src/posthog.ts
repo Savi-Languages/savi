@@ -9,7 +9,7 @@
 // `analyticsEnabled`.
 
 import posthog from "posthog-js";
-import { analyticsEnabled } from "@savi/ui";
+import { analyticsEnabled, POSTHOG_PRIVACY_CONFIG } from "@savi/ui";
 
 /** Whether this build talks to PostHog at all. Silent in development unless
  *  `VITE_POSTHOG_ENABLE_IN_DEV=1`, which `pnpm dev:local:* --db` sets. */
@@ -17,6 +17,9 @@ export const analyticsOn = analyticsEnabled(import.meta.env);
 
 if (analyticsOn) {
   posthog.init(import.meta.env.VITE_POSTHOG_KEY!, {
+    // URLs carry show/episode titles since every screen has one; autocapture
+    // would send clicked text. Redact both — see lib/analyticsPrivacy.ts.
+    ...POSTHOG_PRIVACY_CONFIG,
     api_host: import.meta.env.VITE_POSTHOG_HOST,
     capture_exceptions: {
       capture_unhandled_errors: true,
@@ -25,9 +28,9 @@ if (analyticsOn) {
       // Diagnostics reach PostHog as explicit events with reason CODES.
       capture_console_errors: false,
     },
-    // The desktop webview has no meaningful URL — it is always the same local
-    // document — so autocaptured pageviews would be one repeated meaningless
-    // row. Navigation here is in-app state, reported as events if at all.
+    // Pageviews stay off: navigation is in-app history, not page loads. (The
+    // webview DOES have meaningful URLs since 0.76.4 — every screen has one,
+    // carrying titles — which `before_send` redacts to route templates.)
     capture_pageview: false,
   });
 

@@ -288,6 +288,62 @@ Existing libraries are converted in place by
 a stream copy, verified per file, idempotent, and it leaves the original in
 place on any failure.
 
+### The up-front index (0.76.6)
+
+CMAF writes its `moov` before the length is known — duration 0 — and its only
+index (`mfra`) sits at the end, where a streaming `<audio>` never looks. So
+browsers could not learn an episode's length or seek ahead without reading
+every fragment: Android Chrome grew the duration as fragments arrived and
+clamped every seek to it (which also defeated resume), and desktop Chrome
+waited for the whole file before reporting any metadata.
+
+Every fragmented file now also carries a **grouped `sidx`** between `moov`
+and the first `moof` (`savi_daemon::fmp4_index`, applied by
+`condense::index_in_place` to every new deliverable). It is standard
+ISO/IEC 14496-12, at most 200 references (init + index < 3 KB, so clients up
+to 0.76.5 still find the first fragment in their 4 KB head read), and
+lossless: every byte kept, the `mfra` offsets shifted to match. Chrome then
+knows the full duration from the first few KB and seeks by fetching from the
+right fragment.
+
+- **Migration:** local files — the daemon, in the background, once per start
+  (`index_migration.rs`); Drive files — the desktop client's audio upgrade pass
+  (`apps/desktop/src/fragmentMigration.ts`, via
+  [`POST /v2/audio/fragment`](daemon-api/post-audio-fragment.md); done-stamp in
+  the `audioIndexMigration` settings row).
+- **Unmigrated files still play.** The streaming player (below) works from the
+  `mfra`, which every fragmented file has; on the `<audio src>` fallback the
+  player takes the episode's length from the library and holds a resume point
+  or a seek beyond what the element knows yet until it can reach it.
+
+### The streaming player (0.76.7)
+
+`<audio src>` leaves loading to each browser, and with fragmented MP4 each
+engine fails differently: desktop Chrome and WebKit download the whole file
+before playing, Android Chrome grows the duration as fragments arrive, and
+Firefox reports the full length but can only seek into what it has scanned.
+So the re-listen player streams episodes itself, over Media Source Extensions
+(`packages/ui/src/lib/streamingAudio.ts`; the standard `MediaSource`, or
+Apple's `ManagedMediaSource` on iPhone/iPad), on every platform — web,
+desktop (macOS WKWebView, Windows WebView2), phone:
+
+- **Layout first**: the head (init + `sidx` length) and the tail (`mfra`
+  fragment index) — the same reads review clips use (`readEpisodeAudioMeta`).
+  The full duration is declared to the element before any audio arrives.
+- **Fetch from the playhead**: one fragment first (sound within a round trip),
+  then chunks that grow with the cushion (64 → 256 KB), up to 2 minutes ahead
+  (5 while the page is hidden, for screen-off listening); audio more than 60 s
+  behind is evicted. A seek abandons the chunk in flight and fetches at the
+  target. Every decision is a pure function of what is actually buffered
+  (`streamSchedule.ts`), so seeks and the browser's own evictions are handled
+  alike.
+- **Every source** through the same range fetcher (`episodeRangeFetcher`): the
+  local daemon, Drive via the service worker, Drive from the desktop.
+- **Fallback** to `<audio src>` when the browser has no MSE, the file is a
+  plain MP4, the stream can't start, or fetches keep failing mid-play (then at
+  the same spot, still playing). Recovery (`recoverAudio`, Retry) restarts the
+  stream rather than `load()`-ing a MediaSource URL.
+
 **The remux is not bit-identical, and that is expected.** Re-muxing a file that
 carries an AAC edit list makes the decoder emit the primed samples it had been
 trimming: the output gains exactly one run of digital silence (measured: 1024

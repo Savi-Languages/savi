@@ -130,7 +130,7 @@ The clip diagnostics are the worked example. The console keeps the detail
 ```
 
 `reason` comes from `clipFailureReason`, which maps an error to one of
-`transport | no_index | decode | timeout | http_error | other` — never the
+`transport | no_index | decode | stale_index | timeout | http_error | other` — never the
 message, which can carry an episode id or a URL. That distinction is not
 theoretical: `transport` vs `no_index` is precisely what took four rounds to
 work out by hand when local episodes silently fell back to speech.

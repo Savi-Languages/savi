@@ -1,0 +1,1156 @@
+// @vitest-environment jsdom
+//
+// The resume-point rules in PlayerView, driven through the real component with
+// a scripted <audio> element (jsdom has no media pipeline) and a real
+// PlaybackPositions over in-memory storage + a fake cloud. Each test is one of
+// the ways a GOOD resume point used to get overwritten with a fresh clock
+// (PR #84 review): saving before metadata, re-saving a paused position on
+// every hide, saving the 0 a recovery `load()` produces, losing the unmount
+// flush, and a late cloud answer yanking the playhead after Play.
+
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import type { PositionStore, RemotePositions, StoredPosition } from "../lib/playbackPosition";
+
+const h = vi.hoisted(() => {
+  class MemoryStorage {
+    map = new Map<string, string>();
+    getItem(k: string) {
+      return this.map.get(k) ?? null;
+    }
+    setItem(k: string, v: string) {
+      this.map.set(k, v);
+    }
+    removeItem(k: string) {
+      this.map.delete(k);
+    }
+  }
+  const state = {
+    storage: new MemoryStorage(),
+    cloud: new Map<string, unknown>(),
+    puts: [] as { key: string; positionMs: number; keepalive: boolean }[],
+    /** When set, cloud reads wait on this until the test releases them. */
+    gate: null as Promise<void> | null,
+    /** Cloud reads fail (offline, a 5xx) while writes still go through. */
+    getFails: false,
+    remote: null as unknown,
+    /** engagement.sample() calls, as media positions (s) at the time. */
+    clockSamples: [] as number[],
+    audio: null as HTMLAudioElement | null,
+    /** Events the player queued for the cloud (heard lines etc.). */
+    enqueued: [] as { kind: string; payload: unknown }[],
+    /** Where the first dialogue line starts (ms) — a long intro for the
+     *  condensed-skip tests. */
+    introMs: 1_000,
+    /** The streaming player stand-in: off by default, so the other tests run
+     *  the <audio src> path exactly as before. */
+    stream: {
+      supported: false,
+      startResult: true as boolean | "throw",
+      instances: [] as Array<{ opts: { knownDurationMs: number; onFatal: (e: unknown) => void } }>,
+      restarts: 0,
+      destroyed: 0,
+    },
+  };
+  return { state, MemoryStorage };
+});
+
+vi.mock("../lib/instances", async () => {
+  const { PlaybackPositions } = await import("../lib/playbackPosition");
+  const remote: RemotePositions = {
+    async get(key: string) {
+      if (h.state.gate) await h.state.gate;
+      if (h.state.getFails) throw new Error("GET failed");
+      return (h.state.cloud.get(key) as StoredPosition | undefined) ?? null;
+    },
+    async put(key: string, row: StoredPosition, opts: { keepalive: boolean }) {
+      h.state.puts.push({ key, positionMs: row.positionMs, keepalive: opts.keepalive });
+      // Last-write-wins, ties accept — the server's rule.
+      const cur = h.state.cloud.get(key) as StoredPosition | undefined;
+      if (cur && row.updatedAtMs < cur.updatedAtMs) return cur;
+      h.state.cloud.set(key, row);
+      return row;
+    },
+  };
+  h.state.remote = remote;
+  return {
+    positions: new PlaybackPositions(h.state.storage as unknown as PositionStore, {
+      remote,
+      hash: async (k: string) => `h(${k})`,
+      // Read the clock at CALL time, so the store and the test's fake clock
+      // (vi.setSystemTime) agree — a captured real Date.now made every cloud
+      // row look newer, and would start failing these tests in 2027.
+      now: () => Date.now(),
+    }),
+    daemonApi: { getAnnotated: () => Promise.reject(new Error("no daemon")) },
+    drainSoon: () => {},
+    queue: {
+      enqueue: (kind: string, payload: unknown) => {
+        h.state.enqueued.push({ kind, payload });
+        return Promise.resolve();
+      },
+    },
+  };
+});
+
+vi.mock("../lib/audioSource", () => ({
+  resolveAudioUrl: () => Promise.resolve({ url: "blob:episode" }),
+  resolveSidecar: () =>
+    Promise.resolve({
+      title: "Ep",
+      source: "test",
+      lang: "es",
+      spans: [],
+      // A line every 10 s across the whole 20-minute episode, so any span the
+      // tracker wrongly treats as listening fires lines.
+      lines: Array.from({ length: 120 }, (_, i) => ({
+        index: i,
+        text: i === 0 ? "hola" : `line ${i}`,
+        startMs: i * 10_000 + h.state.introMs,
+        endMs: i * 10_000 + h.state.introMs + 4_000,
+        sourceStartMs: i * 10_000 + h.state.introMs,
+      })),
+    }),
+  primeServiceWorkerToken: () => Promise.resolve(),
+  episodeRangeFetcher: () => async () => ({ bytes: new Uint8Array(), totalSize: 0 }),
+}));
+
+vi.mock("../lib/streamingAudio", () => ({
+  StreamingAudio: class {
+    static supported() {
+      return h.state.stream.supported;
+    }
+    opts: { knownDurationMs: number; onFatal: (e: unknown) => void };
+    constructor(_audio: HTMLAudioElement, _fetch: unknown, opts: { knownDurationMs: number; onFatal: (e: unknown) => void }) {
+      this.opts = opts;
+      h.state.stream.instances.push(this);
+    }
+    async start() {
+      if (h.state.stream.startResult === "throw") throw new Error("head fetch failed");
+      return h.state.stream.startResult;
+    }
+    restart() {
+      h.state.stream.restarts++;
+    }
+    destroy() {
+      h.state.stream.destroyed++;
+    }
+  },
+}));
+
+vi.mock("../lib/useEngagementClock", () => ({
+  useEngagementClock: () => ({ sample: () => h.state.clockSamples.push(h.state.audio?.currentTime ?? -1) }),
+}));
+vi.mock("./TargetWordsPanel", () => ({ default: () => null }));
+
+import PlayerView from "./PlayerView";
+import { positions } from "../lib/instances";
+import { setCondensedPlayback } from "../lib/condensedPlayback";
+import type { ApiClient } from "../lib/api";
+
+const settingsApi = { putSetting: () => Promise.resolve() } as unknown as ApiClient;
+
+const episode = {
+  id: "Show/Ep 1",
+  captureId: "cap-1",
+  title: "Ep 1",
+  lang: "es",
+  lineCount: 1,
+  durationMs: 1_200_000,
+  takeCount: 1,
+  source: "drive",
+} as unknown as LibraryEpisode;
+const KEY = "h(cap-1)";
+const DUR_S = 1200;
+
+/** Script the <audio> element jsdom renders but can't play. */
+function fakeMedia(el: HTMLAudioElement) {
+  const m = {
+    readyState: 0,
+    currentTime: 0,
+    paused: true,
+    ended: false,
+    error: null as MediaError | null,
+    /** What the element reports once it has metadata. An unindexed fragmented
+     *  file reveals its length as fragments arrive (`grow`). */
+    duration: DUR_S,
+    /** End of the buffered range, for "the whole file has been read". */
+    bufferedEnd: 0,
+  };
+  Object.defineProperties(el, {
+    readyState: { get: () => m.readyState, configurable: true },
+    // Like a real element: a seek fires `timeupdate` (asynchronously), and is
+    // clamped to the duration the element knows.
+    currentTime: {
+      get: () => m.currentTime,
+      set: (v: number) => {
+        m.currentTime = m.readyState >= 1 ? Math.min(v, m.duration) : v;
+        queueMicrotask(() => el.dispatchEvent(new Event("timeupdate")));
+      },
+      configurable: true,
+    },
+    duration: { get: () => (m.readyState >= 1 ? m.duration : NaN), configurable: true },
+    buffered: {
+      get: () => ({ length: m.bufferedEnd > 0 ? 1 : 0, start: () => 0, end: () => m.bufferedEnd }),
+      configurable: true,
+    },
+    paused: { get: () => m.paused, configurable: true },
+    ended: { get: () => m.ended, configurable: true },
+    error: { get: () => m.error, configurable: true },
+    played: { get: () => ({ length: m.paused ? 0 : 1 }), configurable: true },
+  });
+  el.play = vi.fn(async () => {
+    m.paused = false;
+    el.dispatchEvent(new Event("play"));
+  });
+  el.pause = vi.fn(() => {
+    m.paused = true;
+    el.dispatchEvent(new Event("pause"));
+  });
+  // What Chromium does: load() snaps the position to 0, drops readiness, and
+  // fires timeupdate — with no pause event for an errored element.
+  el.load = vi.fn(() => {
+    m.error = null;
+    m.readyState = 0;
+    m.currentTime = 0;
+    m.paused = true; // load() sets paused, without a pause event
+    // Queued, like a real element — so a play() right after load() runs
+    // before it, and it sees paused === false.
+    queueMicrotask(() => el.dispatchEvent(new Event("timeupdate")));
+  });
+  return {
+    m,
+    metadata() {
+      m.readyState = 1;
+      el.dispatchEvent(new Event("loadedmetadata"));
+    },
+    /** What Chrome does when a MediaSource gets its init segment: readiness
+     *  first, then `durationchange`, THEN `loadedmetadata`. */
+    streamMetadata() {
+      m.readyState = 1;
+      el.dispatchEvent(new Event("durationchange"));
+      el.dispatchEvent(new Event("loadedmetadata"));
+    },
+    at(seconds: number) {
+      m.currentTime = seconds;
+      vi.setSystemTime(Date.now() + 200); // past the 100 ms sample throttle
+      el.dispatchEvent(new Event("timeupdate"));
+    },
+    /** The element learns more of an unindexed file's length. */
+    grow(seconds: number) {
+      m.duration = seconds;
+      el.dispatchEvent(new Event("durationchange"));
+    },
+    /** The whole file has been read: its length is final. */
+    fullyBuffered() {
+      m.bufferedEnd = m.duration;
+      el.dispatchEvent(new Event("progress"));
+    },
+    fail(code = 4) {
+      m.error = { code, message: "Format error" } as MediaError;
+      el.dispatchEvent(new Event("error"));
+    },
+    /** Playback reaches the end. Per the spec, `ended` is already true when
+     *  the element fires `pause`, and `ended` follows. */
+    end() {
+      m.currentTime = DUR_S;
+      m.paused = true;
+      m.ended = true;
+      el.dispatchEvent(new Event("pause"));
+      el.dispatchEvent(new Event("ended"));
+    },
+  };
+}
+
+const flush = () => act(async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+});
+
+function setVisibility(v: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function mount() {
+  const view = render(<PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />);
+  const media = fakeMedia(view.container.querySelector("audio")!);
+  h.state.audio = view.container.querySelector("audio");
+  await flush();
+  return { ...view, media };
+}
+
+const heard = () => h.state.enqueued.filter((e) => e.kind === "heardText").length;
+const local = () => JSON.parse(h.state.storage.getItem("savi.pos:cap-1") ?? "null") as StoredPosition | null;
+const play = () => fireEvent.click(screen.getByRole("button", { name: "Play" }));
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(1_800_000_000_000);
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  // jsdom has no layout; the transcript auto-scroll calls this.
+  Element.prototype.scrollIntoView = () => {};
+  h.state.storage.map.clear();
+  // One store instance for the whole file: reset its throttle + hold state.
+  positions.setRemote(h.state.remote as RemotePositions);
+  h.state.cloud.clear();
+  h.state.puts.length = 0;
+  h.state.gate = null;
+  h.state.getFails = false;
+  positions.setUser(null);
+  h.state.clockSamples.length = 0;
+  h.state.enqueued.length = 0;
+  h.state.introMs = 1_000;
+  h.state.stream.supported = false;
+  h.state.stream.startResult = true;
+  h.state.stream.instances.length = 0;
+  h.state.stream.restarts = 0;
+  h.state.stream.destroyed = 0;
+  setCondensedPlayback(settingsApi, false);
+  setVisibility("visible");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("PlayerView resume points", () => {
+  it("Play before metadata saves nothing — then resumes at the other device's spot", async () => {
+    // Another device left this episode at 10:00.
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: 1_799_999_000_000 });
+    const { media } = await mount();
+    play();
+    media.at(0); // metadata not in: the element's 0 is not the listener's
+    await flush();
+    expect(h.state.puts).toEqual([]);
+    expect(local()).toBeNull();
+    media.metadata();
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("a hide after a pause does not re-save the paused position with a fresh clock", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(100);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    const puts = h.state.puts.length;
+    expect(h.state.puts.at(-1)?.positionMs).toBe(100_000);
+    // Paused, the listener carries on on the phone; this tab is hidden later.
+    vi.setSystemTime(Date.now() + 60_000);
+    setVisibility("hidden");
+    window.dispatchEvent(new Event("pagehide"));
+    document.dispatchEvent(new Event("freeze"));
+    await flush();
+    expect(h.state.puts.length).toBe(puts);
+  });
+
+  it("coming back to a paused player follows a newer position from the other device", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(900);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    // The phone moved on to 16:40 after this pause.
+    h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: Date.now() + 5_000 });
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(media.m.currentTime).toBe(1_000);
+  });
+
+  it("a recovery reload's 0 is never saved, and leaving still saves the real spot", async () => {
+    const { media, unmount } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    media.fail(); // auto-recovery: load() → currentTime 0 → timeupdate
+    await flush();
+    expect(media.m.currentTime).toBe(0);
+    media.at(0);
+    await flush();
+    expect(local()?.positionMs).toBe(300_000);
+    expect(h.state.puts.every((p) => p.positionMs !== 0)).toBe(true);
+    unmount();
+    await flush();
+    expect(h.state.puts.at(-1)?.positionMs).toBe(300_000);
+  });
+
+  it("leaving the player flushes the last position to the cloud (the ref is gone by then)", async () => {
+    const { media, unmount } = await mount();
+    media.metadata();
+    play();
+    media.at(50); // first save: local + cloud
+    media.at(52); // inside the 5 s throttle: not saved yet
+    await flush();
+    expect(h.state.puts.map((p) => p.positionMs)).toEqual([50_000]);
+    unmount();
+    await flush();
+    expect(h.state.puts.at(-1)?.positionMs).toBe(52_000);
+  });
+
+  it("a slow first open: a late answer still moves the playhead after a quick Play, and the 0:00 never reaches the cloud", async () => {
+    // Second device, nothing local, cloud read slow (cold start). The
+    // listener taps Play at 0:00 before the answer arrives.
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    release();
+    await flush();
+    expect(media.m.currentTime).toBe(600); // followed the other device
+    expect(h.state.puts.every((p) => p.positionMs !== 0)).toBe(true);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("slow first open: Play 5 s, Pause, late 10:00 answer, reopen — 10:00 survives everywhere", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5); // 5 s in: past the 3 s near-zero rule, inside the 10 s window
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    // Nothing reached the cloud while the answer was undecided.
+    expect(h.state.puts).toEqual([]);
+    release();
+    await flush();
+    expect(first.media.m.currentTime).toBe(600); // followed
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    first.unmount();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    // Reopen: the stored row matches what the screen showed.
+    expect(local()?.positionMs).toBe(600_000);
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+  });
+
+  it("slow first open with the screen locked: the keepalive flush can't beat the GET with 0:05", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(3);
+    media.at(5);
+    setVisibility("hidden"); // lock screen → keepalive flush while the read is pending
+    document.dispatchEvent(new Event("freeze"));
+    await flush();
+    expect(h.state.puts).toEqual([]);
+    release();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("when the late answer is NOT followed, what was held back is sent once it's decided", async () => {
+    // This device's local copy is newer than the cloud's: nothing to follow.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: Date.now() - 1_000 }));
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(101);
+    media.at(105);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect(h.state.puts).toEqual([]); // undecided: held back
+    release();
+    await flush();
+    expect(media.m.currentTime).toBe(105); // not followed
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(105_000); // and now sent
+  });
+
+  it("a late cloud answer never moves the playhead after a seek, or after real listening", async () => {
+    for (const how of ["seek", "listened"] as const) {
+      cleanup();
+      h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: 1 }));
+      let release!: () => void;
+      h.state.gate = new Promise((r) => (release = r));
+      h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: 2 });
+      const { media } = await mount();
+      media.metadata();
+      expect(media.m.currentTime).toBe(100); // local copy, at once
+      if (how === "seek") fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "200000" } });
+      else {
+        play();
+        media.at(115); // listened on past the 10 s window
+      }
+      const at = media.m.currentTime;
+      release();
+      await flush();
+      expect(media.m.currentTime, how).toBe(at);
+    }
+  });
+
+  it("following the other device logs NOTHING as heard here", async () => {
+    // Pause at 1:00, the phone sits in a pocket for 30 minutes while the
+    // desktop listens on to 9:00, then the phone comes back.
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(60);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    const before = heard();
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    h.state.cloud.set(KEY, { positionMs: 540_000, durationMs: null, updatedAtMs: Date.now() });
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(media.m.currentTime).toBe(540);
+    expect(heard()).toBe(before); // was ~48 lines before the re-anchor fix
+  });
+
+  it("does not follow a cloud position OLDER than this device's pause", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(900);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    h.state.cloud.set(KEY, { positionMs: 300_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("a stalled (unpaused but frozen) player never re-saves its frozen spot", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(100);
+    media.at(101);
+    await flush();
+    const puts = h.state.puts.length;
+    // Offline / buffering: still "playing", position stuck at 101 s for minutes.
+    for (let i = 0; i < 20; i++) {
+      vi.setSystemTime(Date.now() + 30_000);
+      media.at(101);
+    }
+    setVisibility("hidden");
+    await flush();
+    expect(h.state.puts.length).toBeLessThanOrEqual(puts + 1); // at most the one real flush
+    expect(h.state.puts.slice(puts).every((p) => p.positionMs === 101_000)).toBe(true);
+  });
+
+  it("an errored player flushes at once — a hide minutes later can't outrank the other device", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    media.at(301); // inside the 5 s save throttle: only the flush can send it
+    media.fail(2); // network error; auto-recovery runs and fails to help
+    await flush();
+    // Flushed at once, before any hide.
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(301_000);
+    const errorAt = Date.now();
+    // The phone saves 10 minutes later.
+    vi.setSystemTime(errorAt + 600_000);
+    h.state.cloud.set(KEY, { positionMs: 700_000, durationMs: null, updatedAtMs: Date.now() });
+    setVisibility("hidden");
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(700_000);
+  });
+
+  it("finishing writes the start-fresh marker everywhere, and a hide afterwards re-saves nothing", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(1_190);
+    media.end();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(0);
+    expect(local()?.positionMs).toBe(0);
+    const puts = h.state.puts.length;
+    vi.setSystemTime(Date.now() + 60_000);
+    setVisibility("hidden");
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(h.state.puts.length).toBe(puts);
+  });
+
+  it("a reload's snap back to 0 is not movement: tapping Play on an errored player can't overwrite the other device", async () => {
+    const { media } = await mount();
+    media.metadata();
+    await flush(); // cloud read settled (nothing stored): decided
+    play();
+    media.at(300);
+    media.fail(1); // aborted: shown, not auto-recovered; flushed at 5:00 now
+    await flush();
+    // Ten minutes later the other device saves 9:00.
+    vi.setSystemTime(Date.now() + 600_000);
+    h.state.cloud.set(KEY, { positionMs: 540_000, durationMs: null, updatedAtMs: Date.now() });
+    // The user taps Play (Space → togglePlay → recoverAudio(true)): load()
+    // then play() at once, so load()'s queued timeupdate sees paused=false.
+    vi.setSystemTime(Date.now() + 1_000);
+    fireEvent.keyDown(window, { key: " " });
+    await flush();
+    media.metadata(); // the reload loads, but never actually plays on
+    await flush();
+    setVisibility("hidden");
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(540_000);
+  });
+
+  it("the recovery guard is released even when the reloaded play() never settles", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(30);
+    const el = h.state.audio!;
+    // After the reload, play() hangs forever (a network error after
+    // metadata never settles the pending promise).
+    el.play = vi.fn(() => new Promise<void>(() => {}));
+    media.fail(4);
+    await flush();
+    const loads = (el.load as ReturnType<typeof vi.fn>).mock.calls.length;
+    // A user Retry must still be able to reload.
+    media.fail(4); // inside the auto-retry window → shown, not auto-recovered
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+    expect((el.load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(loads + 1);
+  });
+
+  it("a provisional save from an undecided mount doesn't outrank the cloud after reopen", async () => {
+    // Slow first read; Play 3 s then 5 s; leave before the answer lands.
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5);
+    first.unmount();
+    await flush();
+    release();
+    await flush();
+    expect(h.state.puts).toEqual([]);
+    // Reopen with a fast cloud: the other device's 10:00 still wins — the
+    // 0:05 was never a decision, only a quick Play during the read.
+    h.state.gate = null;
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a quick Play while a refresh read is pending can't overwrite the newer position", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(900);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    // The other device moved on to 16:40; this tab comes back and asks again,
+    // but the answer is slow.
+    h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: Date.now() + 1_000 });
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    setVisibility("hidden");
+    setVisibility("visible");
+    play();
+    media.at(901);
+    vi.setSystemTime(Date.now() + 6_000);
+    media.at(906);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    release();
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(1_000_000);
+    expect(media.m.currentTime).toBe(1_000); // followed: six seconds is not a choice
+  });
+
+  it("a condensed intro skip is not listening: a late answer is still followed", async () => {
+    h.state.introMs = 45_000;
+    setCondensedPlayback(settingsApi, true);
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(0); // the automatic skip jumps to the first dialogue at 0:45
+    await flush();
+    expect(media.m.currentTime).toBe(45);
+    media.at(46); // one second of real listening
+    release();
+    await flush();
+    // Followed to 10:00 — and condensed playback then skips the gap there to
+    // the next line, at 10:05.
+    expect(media.m.currentTime).toBe(605);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a late cloud answer before any interaction moves the playhead once", async () => {
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 100_000, durationMs: null, updatedAtMs: 1 }));
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 1_000_000, durationMs: null, updatedAtMs: 2 });
+    const { media } = await mount();
+    media.metadata();
+    // Our write is held until the read settles — nothing raced it.
+    expect(h.state.puts).toEqual([]);
+    release();
+    await flush();
+    expect(media.m.currentTime).toBe(1000);
+    // A later metadata (a recovery reload) does not apply it again.
+    media.m.currentTime = 990;
+    media.metadata();
+    expect(media.m.currentTime).toBe(990);
+  });
+
+  it("Play anchors the engagement clock where playback (re)starts", async () => {
+    // A lock-screen resume never runs the rAF loop; without this sample the
+    // next screen-off tick finds no anchor and credits nothing for the gap.
+    const { media } = await mount();
+    media.metadata();
+    media.m.currentTime = 42;
+    h.state.clockSamples.length = 0;
+    play();
+    expect(h.state.clockSamples).toContain(42);
+  });
+
+  it("a seek samples the clock right before AND right after the jump", async () => {
+    const { media } = await mount();
+    media.metadata();
+    media.m.currentTime = 10;
+    h.state.clockSamples.length = 0;
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "600000" } });
+    expect(h.state.clockSamples).toEqual([10, 600]);
+  });
+
+  it("Retry re-resolves the audio URL when it never loaded", async () => {
+    const src = await import("../lib/audioSource");
+    const resolve = vi.spyOn(src, "resolveAudioUrl").mockRejectedValueOnce(new Error("mint failed"));
+    render(<PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+describe("PlayerView with a length the element doesn't know yet (unindexed fragmented MP4)", () => {
+  it("a saved spot beyond what has loaded is held — not reset to 0 — and applied once reachable", async () => {
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 600_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    media.m.duration = 30; // Android Chrome: 0:30 known so far
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(0); // can't seek there yet…
+    media.at(0);
+    setVisibility("hidden");
+    await flush();
+    expect(local()?.positionMs).toBe(600_000); // …and the wait never saves 0
+    setVisibility("visible");
+    media.grow(90);
+    expect(media.m.currentTime).toBe(0);
+    media.grow(700);
+    await flush();
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("dragging past what has loaded is held and applied when the element can get there", async () => {
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    expect(media.m.currentTime).toBe(0);
+    expect((screen.getByLabelText("Seek") as HTMLInputElement).value).toBe("900000");
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("the seek bar spans the episode's known length from the start", async () => {
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    expect((screen.getByLabelText("Seek") as HTMLInputElement).max).toBe("1200000");
+  });
+
+  it("a hold the file can never satisfy is dropped once the whole file is read", async () => {
+    // The library's length overstated the file (e.g. a rebuilt, shorter take).
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 600_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    media.grow(500);
+    media.fullyBuffered();
+    await flush();
+    // Like resumePositionMs for a spot past the end: start fresh — and the
+    // player is usable again (saves are no longer held back).
+    play();
+    media.at(10);
+    vi.setSystemTime(Date.now() + 6_000); // past the 5 s save throttle
+    media.at(20);
+    await flush();
+    expect(local()?.positionMs).toBe(20_000);
+  });
+});
+
+describe("PlayerView over the streaming player", () => {
+  const stream = h.state.stream;
+
+  it("streams when the browser can — no <audio src>, the library's length handed over", async () => {
+    stream.supported = true;
+    const src = await import("../lib/audioSource");
+    const resolve = vi.spyOn(src, "resolveAudioUrl");
+    await mount();
+    expect(stream.instances).toHaveLength(1);
+    expect(stream.instances[0].opts.knownDurationMs).toBe(1_200_000);
+    expect(h.state.audio!.getAttribute("src")).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("a file that can't be streamed (plain MP4) plays through <audio src>", async () => {
+    stream.supported = true;
+    stream.startResult = false;
+    await mount();
+    expect(stream.destroyed).toBe(1);
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
+  });
+
+  it("a stream that can't even start (head fetch failed) falls back too, rather than showing an error", async () => {
+    stream.supported = true;
+    stream.startResult = "throw";
+    await mount();
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
+    expect(screen.queryByText(/Audio failed to load/)).toBeNull();
+  });
+
+  it("recovery restarts the stream instead of load()-ing a MediaSource URL", async () => {
+    stream.supported = true;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    media.fail(4); // auto-recovers
+    await flush();
+    expect(stream.restarts).toBe(1);
+    expect(h.state.audio!.load).not.toHaveBeenCalled();
+    // The reload restores where the listener was.
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(300);
+  });
+
+  it("Retry on a failed stream restarts it too", async () => {
+    stream.supported = true;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(30);
+    media.fail(4); // auto-recovery: the first restart
+    await flush();
+    media.fail(4); // inside the auto-retry window: shown, with Retry
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+    expect(stream.restarts).toBe(2);
+  });
+
+  it("a stream that keeps failing falls back to <audio src> at the same spot, still playing", async () => {
+    stream.supported = true;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    await act(async () => stream.instances[0].opts.onFatal(new Error("offline")));
+    await flush();
+    expect(stream.destroyed).toBe(1);
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:episode");
+    media.metadata(); // the plain file loads
+    await flush();
+    expect(media.m.currentTime).toBe(300);
+    expect(h.state.audio!.play).toHaveBeenCalled();
+  });
+});
+
+describe("PlayerView seek bar: scrub, then commit", () => {
+  const seekBar = () => screen.getByLabelText("Seek") as HTMLInputElement;
+
+  it("dragging only previews; the audio seeks ONCE, on release, to where the finger let go", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    h.state.clockSamples.length = 0; // reanchoredSeek samples the clock twice per seek
+    fireEvent.pointerDown(seekBar());
+    // The finger lands near the knob, then slides to the middle.
+    for (const ms of [0, 225_000, 611_000, 589_000, 900_000]) {
+      fireEvent.change(seekBar(), { target: { value: String(ms) } });
+    }
+    expect(media.m.currentTime).toBe(2); // nothing seeked yet — not even to 0
+    expect(h.state.clockSamples).toEqual([]);
+    expect(seekBar().value).toBe("900000"); // but the bar follows the finger
+    fireEvent.pointerUp(seekBar());
+    expect(media.m.currentTime).toBe(900);
+    expect(h.state.clockSamples).toHaveLength(2); // one seek
+  });
+
+  it("playback updates never pull the knob out from under the finger", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    fireEvent.pointerDown(seekBar());
+    fireEvent.change(seekBar(), { target: { value: "900000" } });
+    media.at(3); // the episode keeps playing while you drag
+    media.at(4);
+    await flush();
+    expect(seekBar().value).toBe("900000");
+  });
+
+  it("a cancelled touch still commits where it was", async () => {
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.pointerDown(seekBar());
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    fireEvent.pointerCancel(seekBar());
+    expect(media.m.currentTime).toBe(600);
+  });
+
+  it("keyboard steps (no pointer) seek at once", async () => {
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.change(seekBar(), { target: { value: "30000" } });
+    expect(media.m.currentTime).toBe(30);
+  });
+});
+
+describe("PlayerView: a seek made while the episode is still opening", () => {
+  it("wins over the saved resume point, even when durationchange fires before loadedmetadata", async () => {
+    // Reproduced in real Chrome over the streaming player: the held seek was
+    // applied on durationchange, then loadedmetadata saw nothing held and
+    // restored the saved spot over it.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 300_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 1_000 }));
+    const { media } = await mount();
+    const sets: number[] = [];
+    const el = h.state.audio!;
+    const desc = Object.getOwnPropertyDescriptor(el, "currentTime")!;
+    Object.defineProperty(el, "currentTime", {
+      get: desc.get,
+      set: (v: number) => {
+        sets.push(v);
+        desc.set!.call(el, v);
+      },
+      configurable: true,
+    });
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    media.streamMetadata();
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+    expect(sets).not.toContain(300); // never even visited the resume point
+  });
+
+  it("without a saved spot, it lands there too", async () => {
+    const { media } = await mount();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } });
+    media.streamMetadata();
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+});
+
+describe("PlayerView: the bar shows the seek target until the element confirms it", () => {
+  const seekBar = () => screen.getByLabelText("Seek") as HTMLInputElement;
+
+  it("an engine that reports 0 while a seek is pending doesn't drag the bar back to 0:00", async () => {
+    // What a phone browser does over the stream: right after the seek, before
+    // the target's audio has arrived, currentTime still reads 0.
+    const { media } = await mount();
+    media.metadata();
+    fireEvent.change(seekBar(), { target: { value: "900000" } });
+    media.at(0); // timeupdate, reading 0
+    media.at(0);
+    await flush();
+    expect(seekBar().value).toBe("900000");
+    expect(screen.getByText("15:00")).toBeTruthy();
+    // The element lands; from then on the bar follows it again.
+    media.at(900.5);
+    media.at(905);
+    await flush();
+    expect(seekBar().value).toBe("905000");
+  });
+
+  it("the same while playing: the bar holds the target, then follows playback from it", async () => {
+    const { media } = await mount();
+    media.metadata();
+    play();
+    media.at(2);
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    media.at(2.1); // stale reading before the seek lands
+    await flush();
+    expect(seekBar().value).toBe("600000");
+    media.at(601);
+    await flush();
+    expect(seekBar().value).toBe("601000");
+  });
+
+  it("if playback clearly runs from somewhere else, the bar tells the truth", async () => {
+    // A seek the engine refused: audio plays on from where it was. Showing
+    // the target forever would be a lie.
+    const { media } = await mount();
+    media.metadata();
+    play();
+    fireEvent.change(seekBar(), { target: { value: "600000" } });
+    for (const t of [3, 6, 9, 12]) media.at(t); // steadily advancing, nowhere near 600
+    await flush();
+    expect(Number(seekBar().value)).toBeLessThan(20_000);
+  });
+});
+
+describe("PlayerView: PR #84 review at bcbb7e6", () => {
+  it("a failed cloud read is not a decision: reopening never pushes the provisional 0:05 over the cloud's 10:00", async () => {
+    // Leave a provisional 0:05 behind: slow first read, Play, leave.
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 60_000 });
+    const first = await mount();
+    first.media.metadata();
+    play();
+    first.media.at(3);
+    first.media.at(5);
+    first.unmount();
+    await flush();
+    release();
+    await flush();
+    expect(local()?.provisional).toBeTruthy();
+    // Reopen with GET failing while PUT works.
+    h.state.gate = null;
+    h.state.getFails = true;
+    // Timers too now (beforeEach fakes only Date), to drive the retry.
+    const t = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(t);
+    const second = await mount();
+    second.media.metadata();
+    await flush();
+    expect(h.state.puts).toEqual([]); // was a 5,000 ms PUT
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+    expect(local()?.provisional).toBeTruthy(); // still undecided
+    // Asked again; once the cloud answers, the decision is the real one.
+    h.state.getFails = false;
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await flush();
+    expect(second.media.m.currentTime).toBe(600);
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(600_000);
+  });
+
+  it("a newer cloud answer replaces a held automatic restore (element knows only 0:30 yet)", async () => {
+    // This device saved 5:00 a while ago; the other device has 10:00 since.
+    h.state.storage.setItem("savi.pos:cap-1", JSON.stringify({ positionMs: 300_000, durationMs: 1_200_000, updatedAtMs: Date.now() - 60_000 }));
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 1_000 });
+    const { media } = await mount();
+    media.m.duration = 30; // native <audio src> over an unindexed file
+    media.metadata();
+    await flush();
+    expect(media.m.currentTime).toBe(0); // 5:00 held
+    release();
+    await flush();
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(600); // was 300
+    play();
+    media.at(601);
+    vi.setSystemTime(Date.now() + 6_000);
+    media.at(606);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(606_000); // was 306,000
+  });
+
+  it("…but never replaces a seek the listener made that is still held", async () => {
+    let release!: () => void;
+    h.state.gate = new Promise((r) => (release = r));
+    h.state.cloud.set(KEY, { positionMs: 600_000, durationMs: null, updatedAtMs: Date.now() - 1_000 });
+    const { media } = await mount();
+    media.m.duration = 30;
+    media.metadata();
+    await flush();
+    fireEvent.change(screen.getByLabelText("Seek"), { target: { value: "900000" } }); // held
+    release();
+    await flush();
+    media.grow(1_000);
+    await flush();
+    expect(media.m.currentTime).toBe(900);
+  });
+
+  it("another account's local row on this device neither resumes here nor reaches this account's cloud", async () => {
+    // Account A listened to 10:00 on this shared device.
+    positions.setUser("user-a");
+    const a = await mount();
+    a.media.metadata();
+    await flush();
+    play();
+    a.media.at(600);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    a.unmount();
+    await flush();
+    // B signs in; B's cloud has 2:00 for the same capture.
+    positions.setUser("user-b");
+    h.state.cloud.clear();
+    h.state.puts.length = 0;
+    h.state.cloud.set(KEY, { positionMs: 120_000, durationMs: null, updatedAtMs: Date.now() - 3_600_000 });
+    const b = await mount();
+    b.media.metadata();
+    await flush();
+    expect(b.media.m.currentTime).toBe(120); // was 600
+    play();
+    b.media.at(121);
+    vi.setSystemTime(Date.now() + 6_000);
+    b.media.at(125);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await flush();
+    expect(h.state.puts.every((p) => p.positionMs < 600_000)).toBe(true); // was 605,000
+    expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(125_000);
+  });
+
+  it("the full-episode blob URL from a mid-stream fallback is released on unmount", async () => {
+    h.state.stream.supported = true;
+    const src = await import("../lib/audioSource");
+    const revoke = vi.fn();
+    vi.spyOn(src, "resolveAudioUrl").mockResolvedValue({ url: "blob:fallback", revoke });
+    const { media, unmount } = await mount();
+    media.metadata();
+    play();
+    media.at(300);
+    await act(async () => h.state.stream.instances[0].opts.onFatal(new Error("offline")));
+    await flush();
+    expect(h.state.audio!.getAttribute("src")).toBe("blob:fallback");
+    expect(revoke).not.toHaveBeenCalled(); // still playing it
+    unmount();
+    expect(revoke).toHaveBeenCalledTimes(1); // was 0
+  });
+});

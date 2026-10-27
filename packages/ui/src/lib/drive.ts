@@ -233,13 +233,40 @@ export class DriveClient {
   /** Every Savi file in the user's Drive, in ONE flat query (no folder walk).
    *  Pages through all results. */
   async listSaviFiles(): Promise<DriveFile[]> {
-    const q =
-      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`;
+    return this.listWhere(`appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`);
+  }
+
+  /** One episode's files — everything sharing its durable identity. What a
+   *  restored episode link needs, instead of the whole library. */
+  async listCaptureFiles(captureId: string): Promise<DriveFile[]> {
+    // Drive query strings escape `\` and `'` with a backslash.
+    const value = captureId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
+        `appProperties has { key='saviCaptureId' and value='${value}' } and trashed = false`,
+    );
+  }
+
+  /** One file's metadata by id (the same fields a listing returns, plus
+   *  whether it is trashed). */
+  async getFileMeta(fileId: string): Promise<DriveFile & { trashed?: boolean }> {
+    const fields = "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
+    const file = await this.json<DriveFile & { trashed?: boolean; size?: number | string }>(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(fields)}`,
+      { method: "GET" },
+    );
+    return { ...file, size: file.size !== undefined ? Number(file.size) : undefined };
+  }
+
+  private async listWhere(q: string): Promise<DriveFile[]> {
     const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
-      const params = new URLSearchParams({ q, fields, pageSize: "100", spaces: "drive" });
+      // 1000 is the most files.list returns per page. Each episode is several files
+      // (audio, sidecar, subtitles, recap), and every page is one more sequential
+      // round trip before the library — and a restored show/episode URL — resolves.
+      const params = new URLSearchParams({ q, fields, pageSize: "1000", spaces: "drive" });
       if (pageToken) params.set("pageToken", pageToken);
       const page = await this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
         `${DRIVE_API}/files?${params.toString()}`,
@@ -340,8 +367,8 @@ export class DriveClient {
 
   /** Range-aware media fetch for streaming playback. Returns the raw Response
    *  (200 or 206) so the caller (service worker) can pass it through. */
-  async getMedia(fileId: string, range?: string | null): Promise<Response> {
-    const init: RequestInit = { method: "GET" };
+  async getMedia(fileId: string, range?: string | null, signal?: AbortSignal): Promise<Response> {
+    const init: RequestInit = { method: "GET", signal };
     if (range) init.headers = { range };
     return this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, init);
   }

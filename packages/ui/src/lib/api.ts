@@ -26,6 +26,7 @@ import type {
   ReviewSessionResponse,
   SelectTakesPayload,
   SelectTakesResponse,
+  PlaybackPositionRow,
   SettingRow,
   SettingsResponse,
   Sidecar,
@@ -244,7 +245,12 @@ export class ApiClient {
   /** One request path for GET/POST/DELETE, with granular errors: a network
    *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
    *  status + host. Both include the URL so the caller knows WHICH backend. */
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    opts: { keepalive?: boolean } = {},
+  ): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
@@ -252,6 +258,9 @@ export class ApiClient {
         method,
         headers: this.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
+        // Only set when asked: lets a write made from pagehide/freeze outlive
+        // the page. Left off otherwise so no other request changes behaviour.
+        ...(opts.keepalive ? { keepalive: true } : {}),
       });
     } catch {
       // fetch only rejects on a network-level failure — a 4xx/5xx still
@@ -637,6 +646,31 @@ export class ApiClient {
       value,
       updatedAtMs,
     });
+  }
+
+  // ── Playback positions (cloud, LWW) ──────────────────────────────────────
+
+  /** Where the user left an episode, or `null` when nothing is stored. Takes
+   *  the SHA-256 hex of the episode's durable identity (`playbackKeyHash`) —
+   *  never the identity itself. A 404 means the route isn't deployed and is
+   *  thrown like any other failure, never mistaken for "nothing saved". */
+  getPlaybackPosition(keyHash: string): Promise<PlaybackPositionRow | null> {
+    return this.getJson<PlaybackPositionRow | null>(`/v2/playback-positions/${keyHash}`);
+  }
+
+  /** Last-write-wins upsert; returns the WINNING row. `keepalive` lets the
+   *  write outlive the page (the pagehide/freeze flush). */
+  putPlaybackPosition(
+    keyHash: string,
+    row: PlaybackPositionRow,
+    opts: { keepalive?: boolean } = {},
+  ): Promise<PlaybackPositionRow> {
+    return this.request<PlaybackPositionRow>(
+      "PUT",
+      `/v2/playback-positions/${keyHash}`,
+      row,
+      opts,
+    );
   }
 
   // ── Google Drive token broker (audio sync) ───────────────────────────────
