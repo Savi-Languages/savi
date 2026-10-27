@@ -21,7 +21,10 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
-    "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh"
+    "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh",
+    "pr-review": "node scripts/pr-review.mjs setup",
+    "pr-review:setup": "node scripts/pr-review.mjs setup",
+    "pr-review:clean": "node scripts/pr-review.mjs clean"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
