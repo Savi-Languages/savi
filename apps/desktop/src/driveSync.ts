@@ -109,6 +109,7 @@ export function sidecarSpans(json: string): SourceSpan[] | null {
 
 interface EpisodeSummary {
   id: string;
+  captureId?: string | null;
   title: string | null;
   lang: string | null;
   lineCount: number;
@@ -351,7 +352,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   const folderCache = new Map<string, Promise<string>>();
   const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
-  for (const episode of episodes) {
+  for (let episode of episodes) {
     let manifest: SyncManifest;
     try {
       const res = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(episode.id)}/sync-manifest`, {
@@ -469,6 +470,29 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             continue;
           }
           manifest = (await again.json()) as SyncManifest;
+          if (manifest.capturing) {
+            result.waiting += 1;
+            continue;
+          }
+          if ((manifest.captureId ?? `ingest:${manifest.episodeId}`) !== captureId) {
+            throw new Error("Episode identity changed during merge");
+          }
+
+          // Import rebuilds the transcript as well as the audio. The initial
+          // listing still describes the short recapture; publishing it would
+          // make a full cloud episode appear truncated. Refresh the summary
+          // before any upload, and retain both copies if it is unavailable.
+          const refreshed = await deps.fetchFn(`${daemonBase}/v2/episodes`, { headers: daemonAuth });
+          if (!refreshed.ok) throw new Error(`merged episode summary ${refreshed.status}`);
+          const summaries = ((await refreshed.json()) as { episodes: EpisodeSummary[] }).episodes;
+          const merged = summaries.find((e) =>
+            e.id === manifest.episodeId && (e.captureId ?? `ingest:${e.id}`) === captureId,
+          );
+          if (!merged || !Number.isFinite(merged.durationMs) || merged.durationMs < 0 ||
+              !Number.isInteger(merged.lineCount) || merged.lineCount < 0) {
+            throw new Error("Merged episode summary missing or invalid");
+          }
+          episode = merged;
         }
       }
 
@@ -484,15 +508,18 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         if (!entry) continue;
         const existing = index.get(indexKey(captureKey, kind));
         if (existing && existing.md5Checksum === entry.md5) {
-          // Content already synced. Backfill/refresh the show identity in
-          // appProperties (added after older uploads; drifts on a show
-          // rename) so Drive-sourced rows group and label correctly.
+          // Matching bytes can still have stale summary metadata from an
+          // older sync. Repair it without uploading the media again.
           const desired = appProps(kind, captureKey, manifest, episode, lang);
           const have = existing.appProperties;
           if (
             existing.description !== description ||
             (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
-            (desired.saviShow && have?.saviShow !== desired.saviShow)
+            (desired.saviShow && have?.saviShow !== desired.saviShow) ||
+            (kind === "audio" && (
+              have?.saviDurationMs !== desired.saviDurationMs ||
+              have?.saviLineCount !== desired.saviLineCount
+            ))
           ) {
             await deps.drive.updateMetadata(existing.id, { appProperties: desired, description });
           }
