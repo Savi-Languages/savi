@@ -148,9 +148,14 @@ export function vaultSegments(path: string): string[] {
     .filter((s) => s.length > 0 && s !== "." && s !== "..");
 }
 
+/** A session start whose Location header the upload fetch could not read. */
+class SessionUnreadable extends Error {}
+
 export class DriveClient {
   private readonly mintToken: () => Promise<MintedToken>;
   private fetchFn: typeof fetch;
+  /** Used for the two upload requests when set; see `setUploadFetchFn`. */
+  private uploadFetchFn: typeof fetch | null = null;
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
 
@@ -161,6 +166,20 @@ export class DriveClient {
 
   setFetchFn(fn: typeof fetch): void {
     this.fetchFn = fn;
+  }
+
+  /** A fetch for uploads only: the session start and the PUT of the bytes.
+   *
+   *  Desktop routes Drive through the Tauri HTTP plugin, which sends a
+   *  request body to Rust as a JSON array of numbers, one per byte — a
+   *  50 MB episode became a ~200 MB string each way, and the webview froze
+   *  at 1.8 GB while it was built. Uploads are the one place bodies are
+   *  that large, so desktop sends them through the webview's own fetch.
+   *  Google answers CORS for the webview's origin. If this fetch cannot
+   *  start a session (a network/CORS error, or a session URL it cannot
+   *  read), the upload falls back to `fetchFn` whole. */
+  setUploadFetchFn(fn: typeof fetch | null): void {
+    this.uploadFetchFn = fn;
   }
 
   /** Drop the cached token (on sign-out / disconnect). */
@@ -186,15 +205,16 @@ export class DriveClient {
     url: string,
     init: RequestInit,
     retryOn401 = true,
+    fetchFn: typeof fetch = this.fetchFn,
   ): Promise<Response> {
     const headers = {
       ...(init.headers as Record<string, string>),
       ...(await this.authHeader()),
     };
-    const res = await this.fetchFn(url, { ...init, headers });
+    const res = await fetchFn(url, { ...init, headers });
     if (res.status === 401 && retryOn401) {
       this.cached = null; // force a re-mint, then retry once
-      return this.driveFetch(url, init, false);
+      return this.driveFetch(url, init, false, fetchFn);
     }
     return res;
   }
@@ -367,12 +387,13 @@ export class DriveClient {
       description?: string;
     },
   ): Promise<DriveFile> {
-    const session = await this.startResumable(
+    return this.upload(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
       "POST",
       metadata,
+      body,
+      mimeType,
     );
-    return this.uploadBytes(session, body, mimeType);
   }
 
   /** Replace an existing file's content (same id) and refresh its metadata. */
@@ -382,33 +403,79 @@ export class DriveClient {
     mimeType: string,
     metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
-    const session = await this.startResumable(
+    return this.upload(
       `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}` +
         "?uploadType=resumable&fields=id,md5Checksum,size",
       "PATCH",
       metadata,
+      body,
+      mimeType,
     );
-    return this.uploadBytes(session, body, mimeType);
+  }
+
+  /** Start a session and PUT the bytes, on the upload fetch when set.
+   *
+   *  The fallback is decided at the START, before a byte is sent: a session
+   *  the upload fetch could not open or read leaves nothing behind on Drive,
+   *  so redoing the whole upload on `fetchFn` is safe. Once a session is open
+   *  the PUT stays on the same fetch — a failure there is a real failure, and
+   *  retrying it elsewhere could create the file twice. */
+  private async upload(
+    url: string,
+    method: string,
+    metadata: unknown,
+    body: Uint8Array | ArrayBuffer,
+    mimeType: string,
+  ): Promise<DriveFile> {
+    const fast = this.uploadFetchFn;
+    if (fast) {
+      let session: string | null = null;
+      try {
+        session = await this.startResumable(url, method, metadata, fast);
+      } catch (e) {
+        if (!(e instanceof TypeError) && !(e instanceof SessionUnreadable))
+          throw e;
+      }
+      if (session !== null)
+        return this.uploadBytes(session, body, mimeType, fast);
+    }
+    const session = await this.startResumable(
+      url,
+      method,
+      metadata,
+      this.fetchFn,
+    );
+    return this.uploadBytes(session, body, mimeType, this.fetchFn);
   }
 
   private async startResumable(
     url: string,
     method: string,
     metadata: unknown,
+    fetchFn: typeof fetch,
   ): Promise<string> {
-    const res = await this.driveFetch(url, {
-      method,
-      headers: { "content-type": "application/json; charset=UTF-8" },
-      body: JSON.stringify(metadata),
-    });
+    const res = await this.driveFetch(
+      url,
+      {
+        method,
+        headers: { "content-type": "application/json; charset=UTF-8" },
+        body: JSON.stringify(metadata),
+      },
+      true,
+      fetchFn,
+    );
     if (!res.ok)
       throw await DriveError.fromResponse(res, "Drive resumable init");
     const location = res.headers.get("location");
-    if (!location)
+    if (!location) {
+      // On the webview's own fetch, a 200 with no readable Location is CORS
+      // hiding the header: the session exists, the caller just cannot see it.
+      if (fetchFn !== this.fetchFn) throw new SessionUnreadable();
       throw new DriveError(
         res.status,
         "Drive resumable init returned no session URL",
       );
+    }
     return location;
   }
 
@@ -416,9 +483,10 @@ export class DriveClient {
     sessionUrl: string,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
+    fetchFn: typeof fetch,
   ): Promise<DriveFile> {
     // The session URL already carries auth; a bearer is harmless but omitted.
-    const res = await this.fetchFn(sessionUrl, {
+    const res = await fetchFn(sessionUrl, {
       method: "PUT",
       headers: { "content-type": mimeType },
       body: body as BodyInit,

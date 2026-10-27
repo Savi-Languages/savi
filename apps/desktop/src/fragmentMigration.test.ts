@@ -268,6 +268,47 @@ describe("fragmentDriveAudio", () => {
   );
 });
 
+describe("the episode's trip to the daemon", () => {
+  // The Tauri HTTP plugin sends a request body to Rust as a JSON array of
+  // numbers; a whole episode through it froze the webview at 1.8 GB. The
+  // daemon call takes the webview's own fetch, and the plugin only when that
+  // fails before a response.
+
+  it("sends the bytes on the bulk fetch, not the plugin", async () => {
+    const bulk = vi.fn(async () => new Response(INDEXED));
+    const d = deps({ bulkFetchFn: bulk as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r.converted).toBe(1);
+    expect(bulk).toHaveBeenCalledOnce();
+    const [url, init] = bulk.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4030/v2/audio/fragment");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer t" });
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the plugin when the bulk fetch is refused", async () => {
+    // A TypeError is fetch's "no response at all" (CORS, an untrusted TLS
+    // certificate): the daemon never saw the request, so resend it.
+    const bulk = vi.fn(async () => {
+      throw new TypeError("Load failed");
+    });
+    const d = deps({ bulkFetchFn: bulk as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 1, failed: 0 });
+    expect(d.fetchFn).toHaveBeenCalledOnce();
+  });
+
+  it("does not resend a request the daemon answered", async () => {
+    // A 500 is the daemon's answer, not a transport failure: sending the
+    // same bytes the slow way would only fail again, slower.
+    const bulk = vi.fn(async () => new Response("no", { status: 500 }));
+    const d = deps({ bulkFetchFn: bulk as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 0, failed: 1 });
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe("startFragmentMigration status reporting", () => {
   it("reports a completed pass so the user can see it happened", async () => {
     // The gap this closes: the flag lived in a cloud settings row and the only

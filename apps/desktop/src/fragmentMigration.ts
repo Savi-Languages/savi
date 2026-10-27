@@ -89,6 +89,13 @@ export interface FragmentMigrationDeps {
    *  properties are the entire link between a Drive file and its episode. */
   files: () => Promise<DriveFile[]>;
   fetchFn: typeof fetch;
+  /** For the one request that carries a whole episode TO the daemon. The
+   *  Tauri HTTP plugin (`fetchFn`) sends a request body to Rust as a JSON
+   *  array with one number per byte, so a 50 MB file became a ~200 MB string
+   *  and froze the webview. The webview's own fetch sends it as bytes; the
+   *  daemon allows the webview's origin on this route (CORS). Absent, or
+   *  failing before the request is sent, `fetchFn` is used. */
+  bulkFetchFn?: typeof fetch;
   /** Called once the whole pass succeeded, to stamp the connection. */
   markDone: (atMs: number) => Promise<void>;
   now: () => number;
@@ -110,11 +117,25 @@ async function fragmentViaDaemon(
   bytes: Uint8Array,
 ): Promise<Uint8Array> {
   const { url, token } = await deps.getDaemon();
-  const res = await deps.fetchFn(`${url}/v2/audio/fragment`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "audio/mp4" },
-    body: bytes as unknown as BodyInit,
-  });
+  const send = (fetchFn: typeof fetch) =>
+    fetchFn(`${url}/v2/audio/fragment`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "audio/mp4",
+      },
+      body: bytes as unknown as BodyInit,
+    });
+  let res: Response;
+  try {
+    res = await send(deps.bulkFetchFn ?? deps.fetchFn);
+  } catch (e) {
+    // A TypeError is fetch's "never got a response": a CORS refusal or an
+    // unreachable scheme. Stateless and idempotent on the daemon, so
+    // resending it the slow way is safe.
+    if (!deps.bulkFetchFn || !(e instanceof TypeError)) throw e;
+    res = await send(deps.fetchFn);
+  }
   if (!res.ok) throw new Error(`daemon fragment ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -271,6 +292,7 @@ function tauriMigrationDeps(): FragmentMigrationDeps {
     drive: driveSingleton,
     files: () => driveSingleton.listSaviFiles(),
     fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
+    bulkFetchFn: (input, init) => window.fetch(input, init),
     isDone: async () => {
       const row = (await api.getSettings()).settings[INDEX_MIGRATION_KEY];
       const v = row?.value as Partial<IndexMigrationStamp> | undefined;

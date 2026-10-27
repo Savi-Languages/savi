@@ -32,7 +32,7 @@ serde_json = { workspace = true }
 thiserror = "2"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.6.11", features = ["fs"] }
+tower-http = { version = "0.6.11", features = ["fs", "cors"] }
 ureq = { version = "2", features = ["json"] }
 uuid = { version = "1.23.3", features = ["v4", "v5"] }
 # Ambient transcription (whisper.cpp in-process). Optional: the `whisper`

@@ -950,11 +950,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
         .route("/v2/episodes/{id}/recap", post(post_recap))
         .route("/v2/episodes/{id}/recap/audio", get(get_recap_audio))
-        .route(
-            "/v2/audio/fragment",
-            post(post_audio_fragment)
-                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
-        )
         .route("/v2/ambient/self-audio", post(post_self_audio))
         .route("/v2/events/heard", post(post_heard))
         .route("/v2/events/watched", post(post_watched))
@@ -1006,7 +1001,53 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/review/card", post(post_review_card))
         .route("/v2/targets/mine", post(target_mining::mine_target))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
+        .merge(fragment_router(state.clone()))
         .with_state(state)
+}
+
+/// The desktop webview's own origins: `tauri://localhost` (macOS, Linux),
+/// `http(s)://tauri.localhost` (WebView2 on Windows), and the dev server
+/// (`devUrl` in tauri.conf.json).
+pub const WEBVIEW_ORIGINS: [&str; 4] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+];
+
+/// `POST /v2/audio/fragment`, with CORS for the desktop webview ONLY.
+///
+/// Every other route is reached through the Tauri HTTP plugin, which is
+/// exempt from CORS. This one carries a whole episode in its body, and the
+/// plugin sends a body to Rust as a JSON array of numbers — a 50 MB file
+/// became a ~200 MB string and froze the webview while it was built — so the
+/// webview calls it with its own fetch, which needs CORS.
+///
+/// Kept as narrow as that need: one route, the webview's own origins, POST
+/// with `authorization` and `content-type`, no credentials mode (the bearer
+/// is a header, not a cookie). CORS sits OUTSIDE auth, because a preflight
+/// carries no token and would otherwise be refused before CORS could answer
+/// it; the request itself still has to pass auth. CORS only decides which
+/// pages may READ a response — it is not what protects this route, the token
+/// is.
+fn fragment_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    use tower_http::cors::{AllowOrigin, CorsLayer};
+    let origins = WEBVIEW_ORIGINS.map(axum::http::HeaderValue::from_static);
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([axum::http::Method::POST])
+        .allow_headers([
+            axum::http::header::AUTHORIZATION,
+            axum::http::header::CONTENT_TYPE,
+        ]);
+    Router::new()
+        .route(
+            "/v2/audio/fragment",
+            post(post_audio_fragment)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
+        .layer(middleware::from_fn_with_state(state, auth))
+        .layer(cors)
 }
 
 /// Full app: authed API + (optionally) the player SPA served same-origin.
