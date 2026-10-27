@@ -23,7 +23,6 @@ import Icon from "../Icon";
 import type { LearnerAct } from "../../lib/chat/types";
 import type { SaviError } from "../../lib/saviError";
 import FaultNotice from "../FaultNotice";
-import ReviewLoadingIndicator from "../ReviewLoadingIndicator";
 
 interface Props {
   lang: string;
@@ -297,8 +296,6 @@ export default function ChatComposer({
     awaiting(field)
       ? " border-accent placeholder:text-accent cursor-progress"
       : " border-border placeholder:text-muted";
-  /** The banner says what is happening; the box says where it will land. */
-  const awaitingPlaceholder = "Your words will appear here…";
 
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-bg pt-3">
@@ -337,9 +334,6 @@ export default function ChatComposer({
       </div>
 
       {micError !== null && <FaultNotice fault={micError} />}
-      {transcribing && (
-        <ReviewLoadingIndicator label="Transcribing what you said…" />
-      )}
 
       <form
         className="flex flex-col gap-2"
@@ -354,9 +348,7 @@ export default function ChatComposer({
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeys}
             rows={2}
-            placeholder={
-              awaiting("text") ? awaitingPlaceholder : labels[mode].placeholder
-            }
+            placeholder={labels[mode].placeholder}
             disabled={busy}
             // Read-only, not disabled: it stays legible and focusable, but
             // nothing typed now can be overwritten by the words arriving.
@@ -385,11 +377,9 @@ export default function ChatComposer({
               onKeyDown={onKeys}
               autoFocus
               placeholder={
-                awaiting("extra")
-                  ? awaitingPlaceholder
-                  : other === "speech"
-                    ? "…and you say…"
-                    : "…while you — wave, hand over the ticket…"
+                other === "speech"
+                  ? "…and you say…"
+                  : "…while you — wave, hand over the ticket…"
               }
               disabled={busy}
               readOnly={awaiting("extra")}

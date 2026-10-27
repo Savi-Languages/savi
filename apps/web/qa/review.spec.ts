@@ -510,9 +510,6 @@ test("the composer says it is transcribing until the words land", async ({
   await mic!.dispatchEvent("mousedown");
   await mic!.dispatchEvent("mouseup");
 
-  await expect(page.getByRole("status")).toHaveText(
-    "Transcribing what you said…",
-  );
   const box = page.getByRole("textbox");
   await expect(box).toHaveAttribute("aria-busy", "true");
   await expect(box).toHaveAttribute("readonly", "");
@@ -523,7 +520,6 @@ test("the composer says it is transcribing until the words land", async ({
   await checkLayout(page, info, "composer-transcribing");
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
-  await expect(page.getByRole("status")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   expect(errors).toEqual([]);
 });
@@ -538,9 +534,7 @@ test("a debrief that could not be written says so, with a retry", async ({
   await page.goto("/qa/?surface=debrief");
   await expect(page.getByText("You met")).toBeVisible();
   await expect(page.getByText(/could not be written/i).first()).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Try the look back again" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   await checkLayout(page, info, "debrief-failed");
   expect(errors).toEqual([]);
 });

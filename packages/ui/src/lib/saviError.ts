@@ -100,7 +100,7 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   action_failed: "That did not work",
   gloss_failed: "Word lookup failed",
   correction_failed: "That could not be checked",
-  debrief_failed: "The look back at this scene could not be written",
+  debrief_failed: "The debrief could not be written",
   playback_failed: "Playback failed",
   scene_unplannable: "The scene could not be planned",
   turn_failed: "The turn could not be played",

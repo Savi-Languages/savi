@@ -157,9 +157,7 @@ export default function SceneDebrief({
         />
       </section>
 
-      {loading && (
-        <ReviewLoadingIndicator label="Looking back over the scene…" />
-      )}
+      {loading && <ReviewLoadingIndicator label="Looking back…" />}
       {error !== null && (
         <div className="flex flex-col items-start gap-2">
           <FaultNotice fault={error} />
@@ -172,7 +170,7 @@ export default function SceneDebrief({
               "hover:text-accent"
             }
           >
-            Try the look back again
+            Retry
           </button>
         </div>
       )}

@@ -96,8 +96,7 @@ describe("waiting for a transcript", () => {
 
     await ui.speak();
 
-    // Waiting is visibly different from idle, in three places.
-    expect(screen.getByRole("status").textContent).toMatch(/transcribing/i);
+    // Waiting is visibly different from idle: the mic, the box, Send.
     expect(ui.mic().getAttribute("aria-label")).toBe("Transcribing");
     expect((ui.mic() as HTMLButtonElement).disabled).toBe(true);
     expect(ui.box().readOnly).toBe(true);
@@ -111,7 +110,6 @@ describe("waiting for a transcript", () => {
       words.resolve({ text: "Hola, buenas" });
       await words.promise;
     });
-    expect(screen.queryByRole("status")).toBeNull();
     expect(ui.box().value).toBe("Hola, buenas");
     expect(ui.box().readOnly).toBe(false);
     expect(ui.mic().getAttribute("aria-label")).toBe("Hold to speak");
@@ -131,7 +129,6 @@ describe("waiting for a transcript", () => {
     );
     const ui = composer();
     await ui.speak();
-    expect(screen.queryByRole("status")).toBeNull();
     expect(ui.box().readOnly).toBe(false);
     expect(document.body.textContent).toMatch(/could not be transcribed/i);
   });
@@ -173,9 +170,7 @@ describe("the look back after a scene", () => {
     expect(document.body.textContent).toMatch(
       /could not be written|could not be used/i,
     );
-    expect(
-      screen.getByRole("button", { name: /try the look back again/i }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("names a failed call too, and retries on request", async () => {
@@ -188,9 +183,7 @@ describe("the look back after a scene", () => {
     expect(document.body.textContent).toMatch(/could not be written/i);
 
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: /try the look back again/i }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     });
     expect(mocks.complete).toHaveBeenCalledTimes(2);
     expect(document.body.textContent).toContain("Bien hecho.");
