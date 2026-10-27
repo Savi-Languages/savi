@@ -631,7 +631,32 @@ fn anthropic_body(
     if !system.is_empty() {
         body["system"] = serde_json::Value::Array(system);
     }
+    if max_tokens <= DEFAULT_CHAT_MAX_TOKENS
+        && anthropic_thinks_by_default(&p.model)
+    {
+        // The Anthropic side of `low_reasoning`. These models think when no
+        // `thinking` is sent, and `max_tokens` bounds thinking plus answer:
+        // a scene beat on the default budget came back as thinking blocks
+        // and no text at all. Effort is the only lever some of them accept
+        // (disabling thinking is a 400 on Opus 5.5 and Sonnet 5.5). Calls
+        // that asked for more room, like the planner, keep the default.
+        body["output_config"] = serde_json::json!({ "effort": "low" });
+    }
     body
+}
+
+/// Claude models that think when the request omits `thinking`, and accept
+/// `output_config.effort`. Haiku 4.5 and older do neither, and reject effort.
+fn anthropic_thinks_by_default(model: &str) -> bool {
+    [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-haiku-5",
+        "claude-fable-",
+        "claude-mythos-",
+    ]
+    .iter()
+    .any(|family| model.starts_with(family))
 }
 
 fn call_anthropic(
@@ -664,9 +689,13 @@ fn parse_anthropic_completion(
         .collect::<Vec<_>>()
         .join("");
     if text.trim().is_empty() {
-        return Err(LlmError::Other(
-            "Anthropic response has no answer text".into(),
-        ));
+        // The stop reason is the whole diagnosis: `max_tokens` means thinking
+        // spent the budget, `refusal` a safety decline. Without it every case
+        // read the same in the log.
+        let why = resp["stop_reason"].as_str().unwrap_or("unknown");
+        return Err(LlmError::Other(format!(
+            "Anthropic response has no answer text (stop_reason: {why})"
+        )));
     }
     Ok(Completion {
         text,
@@ -2022,11 +2051,46 @@ mod tests {
         .unwrap();
         assert_eq!(reply.text, "{\"decision\":\"save\"}");
         assert!(!reply.truncated);
-        assert!(parse_anthropic_completion(&serde_json::json!({
+        let err = parse_anthropic_completion(&serde_json::json!({
             "content":[{"type":"thinking","thinking":"private reasoning"}],
             "stop_reason":"max_tokens"
         }))
-        .is_err());
+        .err()
+        .expect("no text is an error");
+        let LlmError::Other(why) = err else {
+            panic!("expected Other, got {err:?}")
+        };
+        assert!(why.contains("stop_reason: max_tokens"), "{why}");
+        assert!(!why.contains("private reasoning"), "{why}");
+    }
+
+    #[test]
+    fn short_calls_cap_effort_on_models_that_think_by_default() {
+        let body = |model: &str, max| {
+            anthropic_body(
+                &ChatProvider::new("anthropic", true, model),
+                &[ChatMessage {
+                    role: "user".into(),
+                    content: "hola".into(),
+                    cache: false,
+                }],
+                max,
+            )
+        };
+        for model in ["claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]
+        {
+            assert_eq!(
+                body(model, DEFAULT_CHAT_MAX_TOKENS)["output_config"]["effort"],
+                "low",
+                "{model}",
+            );
+            // The planner asked for room to think; it keeps the default.
+            assert!(body(model, 6000).get("output_config").is_none());
+        }
+        // Haiku 4.5 rejects `effort` outright.
+        assert!(body("claude-haiku-4-5-20251001", 512)
+            .get("output_config")
+            .is_none());
     }
 
     #[test]
