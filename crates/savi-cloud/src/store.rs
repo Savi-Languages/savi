@@ -2559,8 +2559,15 @@ mod pg {
             // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?
                 .statement_cache_capacity(0);
+            // The pooler counts a connection sitting idle in our pool exactly
+            // like a busy one, and sqlx keeps idle ones for ten minutes. A
+            // burst — a full fold takes four at once — left every instance
+            // holding its five long after it went quiet, so a few instances
+            // and a dev server reached fifteen with almost nothing running.
+            // Thirty seconds outlasts a burst and then hands them back.
             let pool = PgPoolOptions::new()
                 .max_connections(max_connections)
+                .idle_timeout(std::time::Duration::from_secs(30))
                 .connect_with(opts)
                 .await?;
             Ok(Self { pool })
