@@ -78,6 +78,10 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_SAVI_API_URL: ${{ env.WIRE_BACKEND_PREVIEW == 'true' && env.PREVIEW_API_URL || '' }}
+          # Optional, same vars release-desktop.yml uses: unset → analytics are
+          # simply off (see analyticsEnabled), never a broken build.
+          VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
         run: pnpm --filter @savi/web build
 
       # channelId 'live' on push to main or a manual run → production; empty on

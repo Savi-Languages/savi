@@ -288,5 +288,5 @@ falls back to `taskkill` where `pkill` does not exist.
   shell included, type-checks cross-target, and that is what verified this port
   before any Windows machine saw it.
 - **Signing.** Unsigned builds trip SmartScreen ("More info" → "Run anyway"),
-  the counterpart of Gatekeeper's right-click→Open. Authenticode signing is a
+  the counterpart of Gatekeeper's Privacy & Security → Open Anyway. Authenticode signing is a
   productization task, alongside macOS notarization.

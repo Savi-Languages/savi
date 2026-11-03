@@ -180,9 +180,35 @@ draft with whatever landed — fix and re-run the workflow (`Actions` →
 `Release desktop app` → `Run workflow`), which is also the escape hatch for a
 runner hiccup, since re-merging a PR is not an option.
 
-**The builds are unsigned.** Gatekeeper and SmartScreen both object on first
-launch; the release body says how to get past each. Developer ID notarization
-and Authenticode signing are productization tasks.
+**The builds are not trusted-signed.** Gatekeeper and SmartScreen both object
+on first launch; the release body says how to get past each. Developer ID
+notarization and Authenticode signing are productization tasks.
+
+**macOS is ad-hoc signed, and that is load-bearing.** `tauri.macos.conf.json`
+sets `signingIdentity: "-"`. Without a signing identity Tauri never runs
+`codesign` on the bundle, so each Mach-O carries only the linker's automatic
+Apple Silicon stamp (`flags=(adhoc,linker-signed)`, `Sealed Resources=none`) and
+nothing seals `Savi.app` itself. `codesign --verify` then fails ("code has no
+resources but signature indicates they must be present"), and once the app is
+quarantined (downloaded through a browser, Telegram, AirDrop…) Gatekeeper calls
+it **"damaged"** and offers only Move to Trash — no right-click→Open, no Open
+Anyway. Your own local builds never show this because they are never
+quarantined. Ad-hoc signing seals the bundle, so a download gets the ordinary
+"can't verify the developer" prompt instead, cleared once via **System
+Settings → Privacy & Security → Open Anyway** (macOS 15 removed the
+right-click→Open shortcut).
+
+`hardenedRuntime` is **off** alongside it. The hardened runtime only matters
+for notarization, and turning it on changes runtime behavior (library
+validation, entitlement gates on audio/device access) with no entitlements file
+to answer them — builds before the ad-hoc change never ran hardened either. When
+a Developer ID cert arrives (`APPLE_CERTIFICATE`/`APPLE_SIGNING_IDENTITY` +
+`APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` secrets for tauri-action), switch it
+back on together with an entitlements file, and test capture under it.
+
+Check a bundle with `codesign --verify --deep --strict --verbose=2 Savi.app`
+(must pass) and `codesign -dvvv Savi.app` (`Sealed Resources` must not be
+`none`).
 
 ### Why no desktop build on PRs
 
