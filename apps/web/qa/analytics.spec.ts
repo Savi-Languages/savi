@@ -1,0 +1,111 @@
+import { test, expect, type Page } from '@playwright/test';
+
+// Hard constraint #2: PostHog gets codes and numbers ONLY. Our explicit events
+// go through trackAnalyticsEvent, but posthog-js AUTOCAPTURES clicks on its
+// own, and by default it records the clicked element's text ($el_text,
+// $elements_chain). A study word in the player is a <button>, so with the
+// defaults one tap would send the word, and its furigana, to a third party.
+// This drives the real SDK through the real PlayerView to pin that shut.
+
+// Mirrors STUDY in analytics.tsx (kept apart so this spec doesn't import React).
+const STUDY_TEXT = ['秩序', 'ちつじょ', '弁護士', '信用', 'Antihero', 'S01E02', 'sample-ep2'];
+
+/** Every event the page tried to send to PostHog, as decoded JSON text. */
+async function collectPostHog(page: Page): Promise<string[]> {
+  const sent: string[] = [];
+  // Fail closed: nothing may reach a real host.
+  await page.route('**/*', (route) => (new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()));
+  // The <audio> element loads directly, outside the stubbed API client; an
+  // unplayable source swaps the transcript for an error screen.
+  await page.route('**/v2/episodes/sample-ep2/audio**', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav(5) }));
+  await page.route('**/qa-posthog/**', (route) => {
+    const body = route.request().postData();
+    if (body) sent.push(decode(body));
+    if (new URL(route.request().url()).pathname.endsWith('.js')) return route.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
+    // Answer remote config / flags as a default project does: autocapture on.
+    // (The protected config never asks, as it sets advanced_disable_flags.)
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ autocapture_opt_out: false, featureFlags: {} }) });
+  });
+  return sent;
+}
+
+/** `seconds` of 8 kHz mono 8-bit silence. */
+function silentWav(seconds: number): Buffer {
+  const rate = 8000, n = rate * seconds, b = Buffer.alloc(44 + n, 0x80);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34);
+  b.write('data', 36); b.writeUInt32LE(n, 40);
+  return b;
+}
+
+/** posthog-js sends uncompressed events as JSON, or as `data=<urlencoded>`. */
+function decode(body: string): string {
+  const form = new URLSearchParams(body).get('data');
+  const text = body.trimStart().startsWith('{') || body.trimStart().startsWith('[') ? body : form ?? body;
+  try {
+    return JSON.stringify(JSON.parse(text));
+  } catch {
+    return text;
+  }
+}
+
+type Event = { event?: string; properties?: Record<string, unknown> };
+/** The events in one decoded request: a `{batch}`, a bare array, or one event. */
+function eventsOf(text: string): Event[] {
+  try {
+    const json = JSON.parse(text);
+    return Array.isArray(json) ? json : Array.isArray(json?.batch) ? json.batch : [json];
+  } catch {
+    return [];
+  }
+}
+
+/** Tap a study word in the real player and return everything sent to
+ *  PostHog, plus the properties of the tap's own $autocapture event. */
+async function tapStudyWord(page: Page, privacy: 'on' | 'off'): Promise<{ raw: string; click: Record<string, unknown> }> {
+  const sent = await collectPostHog(page);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`/qa/analytics.html${privacy === 'off' ? '?privacy=off' : ''}`);
+  const word = page.locator('button.tok', { hasText: '秩序' });
+  await expect(word).toBeVisible();
+  await word.click();
+  // The tap opened the definition, so the click handler ran...
+  await expect(page.getByText('discipline')).toBeVisible();
+  // ...and posthog-js turned the click into an $autocapture event.
+  const click = () => sent.flatMap(eventsOf).find((e) => e.event === '$autocapture')?.properties;
+  await expect.poll(() => click() !== undefined).toBe(true);
+  expect(errors).toEqual([]);
+  return { raw: sent.join('\n'), click: click()! };
+}
+
+test.describe('analytics never carries study content', () => {
+  // One browser engine is enough: this is about the SDK's payload, not layout.
+  test.skip(({ browserName, isMobile }) => browserName !== 'chromium' || !!isMobile, 'payload check runs once, on desktop Chromium');
+
+  test('control: without the privacy config, a study-word tap DOES leak its text and attributes', async ({ page }) => {
+    // If this ever stops leaking, the protected test below proves nothing:
+    // the harness has stopped exercising autocapture.
+    const { raw, click } = await tapStudyWord(page, 'off');
+    expect(raw).toContain('秩序');
+    expect(click.$elements_chain).toContain('attr__class');
+  });
+
+  test('a study-word tap reaches PostHog as a bare click: no text, attributes, or episode', async ({ page }) => {
+    const { raw, click } = await tapStudyWord(page, 'on');
+    // Nothing anywhere in any request: not the word, its reading, the line,
+    // the show, the episode title or the episode id.
+    for (const text of STUDY_TEXT) expect(raw, text).not.toContain(text);
+    expect(click.$el_text).toBeUndefined();
+    // The element path stays (clicks are useful as counts), but with no
+    // attribute values and no class selectors; a study word's classes carry
+    // its learning status (`w-new`, `target`).
+    const chain = String(click.$elements_chain);
+    expect(chain).not.toContain('attr__');
+    expect(chain).not.toMatch(/\btok\b|w-new/);
+    expect(chain).toMatch(/(^|;)button:/);
+    // Session recording is off in code, whatever the project says remotely.
+    expect(raw).not.toContain('$snapshot');
+  });
+});

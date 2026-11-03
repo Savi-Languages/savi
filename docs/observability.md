@@ -135,6 +135,24 @@ message, which can carry an episode id or a URL. That distinction is not
 theoretical: `transport` vs `no_index` is precisely what took four rounds to
 work out by hand when local episodes silently fell back to speech.
 
+**What the SDK adds on its own.** posthog-js also autocaptures clicks, and by
+default it records the clicked element's text and attributes. A study word in
+the player is a `<button>`, so a tap would send the word. Both hosts spread
+`POSTHOG_PRIVACY_CONFIG` ([analyticsPrivacy.ts](../packages/ui/src/lib/analyticsPrivacy.ts))
+into `posthog.init`. It masks text and attributes, redacts URLs in
+`before_send`, and pins session recording, flags, heatmaps and console
+capture off in code. Two layers of tests cover it:
+
+- `analyticsPrivacy.test.ts` (vitest) checks the config's values and that
+  both hosts spread it into `posthog.init`.
+- [apps/web/qa/analytics.spec.ts](../apps/web/qa/analytics.spec.ts)
+  (Playwright, `pnpm --filter @savi/web test:mobile analytics`) runs the real
+  SDK against the real `PlayerView`. It taps an annotated word and checks
+  every request the SDK tries to send. Nothing leaves the machine, because
+  the spec answers PostHog itself. A control run without the config must
+  show the word leaking, so the protected run can't pass just because
+  autocapture never fired.
+
 ### Every event carries which build it came from
 
 `apps/desktop/src/posthog.ts` registers three super properties at init, so they
