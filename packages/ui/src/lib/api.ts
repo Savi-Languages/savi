@@ -81,6 +81,19 @@ export class ApiError extends Error {
     message: string,
     /** The requested URL, so callers can tell WHICH backend failed. */
     public readonly url?: string,
+    /** The server's own explanation, when it sent one — the `error` field of
+     *  the response body, without the surrounding status line.
+     *
+     *  Kept separately rather than only inside `message` so `describeError`
+     *  can show it without parsing its own format back out. It exists because
+     *  a 502 reading "server error 502 (localhost:8080)" is unactionable when
+     *  the server had already said "no configured model is available". */
+    public readonly detail?: string,
+    /** The server's own `component`, when it sent one — see CLAUDE.md →
+     *  Errors. Absent from a daemon or an older cloud. */
+    public readonly component?: string,
+    /** The server's own `code`. */
+    public readonly code?: string,
     public readonly retryAfterMs?: number,
   ) {
     super(message);
@@ -181,14 +194,27 @@ export class ApiClient {
   private settingsWrites = new Map<string, Set<Promise<void>>>();
   private settingsScope = "";
   private settingsPending: Promise<SettingsResponse> | null = null;
-  private settingsCached: { value: SettingsResponse; until: number } | null = null;
+  private settingsCached: { value: SettingsResponse; until: number } | null =
+    null;
   private settingsFailure: { error: unknown; until: number } | null = null;
   private settingsFailures = 0;
   private settingsCallers = new Map<string, number>();
-  private settingsCounters = { requests: 0, shared: 0, cached: 0, suppressed: 0 };
+  private settingsCounters = {
+    requests: 0,
+    shared: 0,
+    cached: 0,
+    suppressed: 0,
+  };
 
-  /** Aggregate diagnostics only: no settings values, account IDs or credentials. */
-  getSettingsDiagnostics() { return { ...this.settingsCounters, callers: Object.fromEntries(this.settingsCallers) }; }
+  /**
+   * Aggregate diagnostics only: no settings values, account IDs or credentials.
+   */
+  getSettingsDiagnostics() {
+    return {
+      ...this.settingsCounters,
+      callers: Object.fromEntries(this.settingsCallers),
+    };
+  }
   private invalidateSettings() {
     this.settingsGeneration++;
     this.settingsPending = null;
@@ -196,8 +222,9 @@ export class ApiClient {
     this.settingsFailure = null;
     this.settingsFailures = 0;
   }
-  private settingsIdentity() { return JSON.stringify([this.baseUrl, accountScope(this.token)]); }
-
+  private settingsIdentity() {
+    return JSON.stringify([this.baseUrl, accountScope(this.token)]);
+  }
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -225,7 +252,8 @@ export class ApiClient {
 
   setBaseUrl(url: string): void {
     const v = url.trim().replace(/\/+$/, "");
-    const changed = (v || this.defaultOrigin.replace(/\/+$/, "")) !== this.baseUrl;
+    const changed =
+      (v || this.defaultOrigin.replace(/\/+$/, "")) !== this.baseUrl;
     if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.baseUrlKey, v);
     else this.storage.removeItem(this.baseUrlKey);
@@ -348,10 +376,25 @@ export class ApiClient {
         /* not JSON; the status alone will have to do */
       }
       const retry = res.headers.get("retry-after");
-      const retryAfterMs = retry === null ? undefined : /^\d+(\.\d+)?$/.test(retry)
-        ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now());
-      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url,
-        Number.isFinite(retryAfterMs) ? retryAfterMs : undefined);
+      const retryAfterMs =
+        retry === null
+          ? undefined
+          : /^\d+(\.\d+)?$/.test(retry)
+            ? Number(retry) * 1000
+            : Math.max(0, Date.parse(retry) - Date.now());
+      // Colon, not a dash: house style is that no message anywhere in the
+      // repo contains an em dash (CLAUDE.md → Errors), and this is one of the
+      // two places a message is ASSEMBLED rather than written out.
+      const where = `${hostOf(url)}${path}`;
+      throw new ApiError(
+        res.status,
+        `HTTP ${res.status} from ${where}${detail === "" ? "" : `: ${detail}`}`,
+        url,
+        detail === "" ? undefined : detail,
+        component,
+        code,
+        Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
+      );
     }
     return (await res.json()) as T;
   }
@@ -886,66 +929,120 @@ export class ApiClient {
   /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
   getSettings(reason = "unspecified"): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
-    const caller = /^[a-zA-Z]{1,40}$/.test(reason) && (this.settingsCallers.has(reason) || this.settingsCallers.size < 24) ? reason : "other";
-    this.settingsCallers.set(caller, (this.settingsCallers.get(caller) ?? 0) + 1);
+    const caller =
+      /^[a-zA-Z]{1,40}$/.test(reason) &&
+      (this.settingsCallers.has(reason) || this.settingsCallers.size < 24)
+        ? reason
+        : "other";
+    this.settingsCallers.set(
+      caller,
+      (this.settingsCallers.get(caller) ?? 0) + 1,
+    );
     const scope = this.settingsIdentity();
-    if (scope !== this.settingsScope) { this.invalidateSettings(); this.settingsScope = scope; }
+    if (scope !== this.settingsScope) {
+      this.invalidateSettings();
+      this.settingsScope = scope;
+    }
     const writes = this.settingsWrites.get(scope);
-    if (writes?.size) return Promise.allSettled([...writes]).then(() => {
-      if (scope !== this.settingsIdentity()) throw new Error("Account changed while loading settings");
-      return this.getSettings(reason);
-    });
+    if (writes?.size)
+      return Promise.allSettled([...writes]).then(() => {
+        if (scope !== this.settingsIdentity())
+          throw new Error("Account changed while loading settings");
+        return this.getSettings(reason);
+      });
     const generation = this.settingsGeneration;
-    const current = () => generation === this.settingsGeneration && scope === this.settingsIdentity();
+    const current = () =>
+      generation === this.settingsGeneration &&
+      scope === this.settingsIdentity();
     const copy = (value: SettingsResponse) => {
-      if (!current()) throw new Error("Settings request superseded or account changed");
+      if (!current())
+        throw new Error("Settings request superseded or account changed");
       return JSON.parse(JSON.stringify(value)) as SettingsResponse;
     };
     // Writes invalidate cached reads, but are not a load failure for consumers.
     // Rejoin the current request only within the same account/backend scope.
     const recoverSuperseded = (error: unknown): Promise<SettingsResponse> => {
-      if (scope === this.settingsIdentity() && generation !== this.settingsGeneration) return this.getSettings(reason);
+      if (
+        scope === this.settingsIdentity() &&
+        generation !== this.settingsGeneration
+      )
+        return this.getSettings(reason);
       throw error;
     };
-    if (this.settingsPending) { this.settingsCounters.shared++; return this.settingsPending.then(copy).catch(recoverSuperseded); }
+    if (this.settingsPending) {
+      this.settingsCounters.shared++;
+      return this.settingsPending.then(copy).catch(recoverSuperseded);
+    }
     if (this.settingsCached && this.settingsCached.until > Date.now()) {
-      this.settingsCounters.cached++; return Promise.resolve(copy(this.settingsCached.value));
+      this.settingsCounters.cached++;
+      return Promise.resolve(copy(this.settingsCached.value));
     }
     if (this.settingsFailure && this.settingsFailure.until > Date.now()) {
-      this.settingsCounters.suppressed++; return Promise.reject(this.settingsFailure.error);
+      this.settingsCounters.suppressed++;
+      return Promise.reject(this.settingsFailure.error);
     }
     this.settingsCounters.requests++;
-    const pending = this.getJson<SettingsResponse>("/v2/settings").then(value => {
-      if (!current()) throw new Error("Settings request superseded or account changed");
-      this.settingsCached = { value, until: Date.now() + 5_000 };
-      this.settingsFailure = null;
-      this.settingsFailures = 0;
-      return value;
-    }).catch(error => {
-      if (current()) {
-        const delay = Math.min(30_000, 5_000 * 2 ** Math.min(this.settingsFailures++, 3)) * (1 + Math.random() * 0.2);
-        const until = error instanceof ApiError && error.status === 401
-          ? Date.now() + 30_000 : Date.now() + Math.max(delay, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0);
-        this.settingsFailure = { error, until };
-      }
-      throw error;
-    }).finally(() => { if (this.settingsPending === pending) this.settingsPending = null; });
+    const pending = this.getJson<SettingsResponse>("/v2/settings")
+      .then((value) => {
+        if (!current())
+          throw new Error("Settings request superseded or account changed");
+        this.settingsCached = { value, until: Date.now() + 5_000 };
+        this.settingsFailure = null;
+        this.settingsFailures = 0;
+        return value;
+      })
+      .catch((error) => {
+        if (current()) {
+          const delay =
+            Math.min(
+              30_000,
+              5_000 * 2 ** Math.min(this.settingsFailures++, 3),
+            ) *
+            (1 + Math.random() * 0.2);
+          const until =
+            error instanceof ApiError && error.status === 401
+              ? Date.now() + 30_000
+              : Date.now() +
+                Math.max(
+                  delay,
+                  error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0,
+                );
+          this.settingsFailure = { error, until };
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (this.settingsPending === pending) this.settingsPending = null;
+      });
     this.settingsPending = pending;
     return pending.then(copy).catch(recoverSuperseded);
   }
 
   /** Last-write-wins upsert; returns the WINNING row (a lost race converges
-   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
-  async putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
+   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker).
+   */
+  async putSetting(
+    key: string,
+    value: unknown,
+    updatedAtMs: number,
+  ): Promise<SettingRow> {
     this.invalidateSettings();
     const scope = this.settingsIdentity();
     let release!: () => void;
-    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const writes = this.settingsWrites.get(scope) ?? new Set<Promise<void>>();
-    writes.add(barrier); this.settingsWrites.set(scope, writes);
+    writes.add(barrier);
+    this.settingsWrites.set(scope, writes);
     try {
-      const row = await this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, { value, updatedAtMs });
-      if (scope !== this.settingsIdentity()) throw new Error("Account changed while saving settings");
+      const row = await this.request<SettingRow>(
+        "PUT",
+        `/v2/settings/${encodeURIComponent(key)}`,
+        { value, updatedAtMs },
+      );
+      if (scope !== this.settingsIdentity())
+        throw new Error("Account changed while saving settings");
       return row;
     } finally {
       if (scope === this.settingsIdentity()) this.invalidateSettings();
@@ -953,6 +1050,33 @@ export class ApiClient {
       if (!writes.size) this.settingsWrites.delete(scope);
       release();
     }
+  }
+
+  // ── Playback positions (cloud, LWW) ──────────────────────────────────────
+
+  /** Where the user left an episode, or `null` when nothing is stored. Takes
+   *  the SHA-256 hex of the episode's durable identity (`playbackKeyHash`) —
+   *  never the identity itself. A 404 means the route isn't deployed and is
+   *  thrown like any other failure, never mistaken for "nothing saved". */
+  getPlaybackPosition(keyHash: string): Promise<PlaybackPositionRow | null> {
+    return this.getJson<PlaybackPositionRow | null>(
+      `/v2/playback-positions/${keyHash}`,
+    );
+  }
+
+  /** Last-write-wins upsert; returns the WINNING row. `keepalive` lets the
+   *  write outlive the page (the pagehide/freeze flush). */
+  putPlaybackPosition(
+    keyHash: string,
+    row: PlaybackPositionRow,
+    opts: { keepalive?: boolean } = {},
+  ): Promise<PlaybackPositionRow> {
+    return this.request<PlaybackPositionRow>(
+      "PUT",
+      `/v2/playback-positions/${keyHash}`,
+      row,
+      opts,
+    );
   }
 
   // ── Google Drive token broker (audio sync) ───────────────────────────────

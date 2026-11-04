@@ -112,7 +112,10 @@ export async function loadCaptureConsent(api: ApiClient): Promise<void> {
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
   const generation = ++consentGeneration;
-  const consent: CaptureConsent = { acceptedAtMs: Date.now(), version: CONSENT_VERSION };
+  const consent: CaptureConsent = {
+    acceptedAtMs: Date.now(),
+    version: CONSENT_VERSION,
+  };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
   if (generation !== consentGeneration) return;
   current = { status: "accepted", consent };

@@ -72,6 +72,7 @@ export async function loadAudioSync(api: ApiClient): Promise<void> {
   const seq = ++loadSeq;
   try {
     const res = await api.getSettings("audioSyncSettings");
+    if (seq !== loadSeq) return; // superseded (a newer load, or sign-out)
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
     loadFailed = false;

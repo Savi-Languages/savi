@@ -138,11 +138,20 @@ pub enum SnapshotSave {
     Superseded,
 }
 
-fn snapshot_can_replace(p: &PersistedProjection, version: i32, old_version: i32, count: i64, seq: i64, max_at: i64) -> bool {
+fn snapshot_can_replace(
+    p: &PersistedProjection,
+    version: i32,
+    old_version: i32,
+    count: i64,
+    seq: i64,
+    max_at: i64,
+) -> bool {
     // A new projection version can change the meaning of its metadata.
-    version > old_version || (version == old_version
-        && p.folded_rows >= count && p.folded_through_seq >= seq
-        && p.max_occurred_at_ms >= max_at)
+    version > old_version
+        || (version == old_version
+            && p.folded_rows >= count
+            && p.folded_through_seq >= seq
+            && p.max_occurred_at_ms >= max_at)
 }
 
 /// The tail of a user+language's event log, for the SV-26 delta fold.
@@ -1693,9 +1702,18 @@ impl Store for InMemoryStore {
         projection_version: i32,
     ) -> anyhow::Result<SnapshotSave> {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(old) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) {
-            if !snapshot_can_replace(projection, projection_version, old.version,
-                old.folded_rows, old.folded_through_seq, old.max_occurred_at_ms) {
+        if let Some(old) = inner
+            .lemma_state
+            .get(&(user_id.to_string(), lang.to_string()))
+        {
+            if !snapshot_can_replace(
+                projection,
+                projection_version,
+                old.version,
+                old.folded_rows,
+                old.folded_through_seq,
+                old.max_occurred_at_ms,
+            ) {
                 return Ok(SnapshotSave::Superseded);
             }
         }
@@ -2653,9 +2671,18 @@ mod pg {
         /// Three connections per instance is the conservative default; explicit
         /// overrides must be validated against the deployment budget.
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-            let max = std::env::var("SAVI_DB_MAX_CONNECTIONS").unwrap_or_else(|_| "3".into())
-                .parse::<u32>().map_err(|_| anyhow::anyhow!("SAVI_DB_MAX_CONNECTIONS must be an integer from 1 to 5"))?;
-            anyhow::ensure!((1..=5).contains(&max), "SAVI_DB_MAX_CONNECTIONS must be from 1 to 5");
+            let max = std::env::var("SAVI_DB_MAX_CONNECTIONS")
+                .unwrap_or_else(|_| "3".into())
+                .parse::<u32>()
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "SAVI_DB_MAX_CONNECTIONS must be an integer from 1 to 5"
+                    )
+                })?;
+            anyhow::ensure!(
+                (1..=5).contains(&max),
+                "SAVI_DB_MAX_CONNECTIONS must be from 1 to 5"
+            );
             Self::connect_with_pool_size(database_url, max).await
         }
 
@@ -2670,12 +2697,31 @@ mod pg {
             // existing server-side — which is what makes the per-operation
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
-            let role = std::env::var("SAVI_DB_APPLICATION_NAME").unwrap_or_else(|_| "savi-cloud".into());
-            let name: String = role.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(60).collect();
-            let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0).application_name(&name);
-            crate::savi_info!("db_pool max_connections={} acquire_timeout_ms=30000 application={}", max_connections, name);
+            let role = std::env::var("SAVI_DB_APPLICATION_NAME")
+                .unwrap_or_else(|_| "savi-cloud".into());
+            let name: String = role
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .take(60)
+                .collect();
+            let opts = PgConnectOptions::from_str(database_url)?
+                .statement_cache_capacity(0)
+                .application_name(&name);
+            crate::savi_info!(
+                "db_pool max_connections={} acquire_timeout_ms=30000 \
+                     application={}",
+                max_connections,
+                name
+            );
+            // The pooler counts a connection sitting idle in our pool exactly
+            // like a busy one, and sqlx keeps idle ones for ten minutes. A
+            // burst — a full fold takes four at once — left every instance
+            // holding its five long after it went quiet, so a few instances
+            // and a dev server reached fifteen with almost nothing running.
+            // Thirty seconds outlasts a burst and then hands them back.
             let pool = PgPoolOptions::new()
                 .max_connections(max_connections)
+                .idle_timeout(std::time::Duration::from_secs(30))
                 .acquire_timeout(std::time::Duration::from_secs(30))
                 .connect_with(opts)
                 .await?;
@@ -2876,9 +2922,21 @@ mod pg {
     /// PostgreSQL DataRow frame estimate, excluding other protocol messages,
     /// TLS and pooler overhead. This is NOT a Supabase billed-byte counter.
     fn data_row_bytes(rows: &[sqlx::postgres::PgRow]) -> usize {
-        rows.iter().map(|row| 7 + row.len() * 4 + (0..row.len())
-            .map(|i| row.try_get_raw(i).ok().and_then(|v| v.as_bytes().ok().map(|b| b.len())).unwrap_or(0))
-            .sum::<usize>()).sum()
+        rows.iter()
+            .map(|row| {
+                7 + row.len() * 4
+                    + (0..row.len())
+                        .map(|i| {
+                            row.try_get_raw(i)
+                                .ok()
+                                .and_then(|v| {
+                                    v.as_bytes().ok().map(|b| b.len())
+                                })
+                                .unwrap_or(0)
+                        })
+                        .sum::<usize>()
+            })
+            .sum()
     }
 
     fn row_to_encounter(row: &PgRow) -> TokenEncounter {
@@ -3544,11 +3602,25 @@ mod pg {
             .fetch_all(&self.pool)
             .await?)
         }
-        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
-            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
-                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
-                .persistent(false)
-                .fetch_all(&self.pool).await?;
+        async fn target_feedback(
+            &self,
+            user: &str,
+            lang: &str,
+            tmdb: i64,
+        ) -> anyhow::Result<Vec<LearningAction>> {
+            let rows = sqlx::query(
+                "SELECT id, kind, lang, lemma, pos, source, \
+                 interval_days, occurred_at_ms, created_at_ms FROM \
+                 learning_actions WHERE user_id = $1 AND lang = $2 AND source \
+                 LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY \
+                 occurred_at_ms, id",
+            )
+            .bind(user)
+            .bind(lang)
+            .bind(format!("episode:{tmdb}:S%"))
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
             Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(
@@ -3975,46 +4047,49 @@ mod pg {
             after_seq: i64,
         ) -> anyhow::Result<StreamDelta> {
             let started = std::time::Instant::now();
-            let mut tx = self.pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await?;
+            let mut tx = self
+                .pool
+                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .await?;
             // One MVCC snapshot: concurrent ingest cannot make the count and
             // the event streams describe different committed states.
-            let enc_rows =
-                sqlx::query(
-                    "SELECT id, lang, surface, reading, pos, source, \
+            let enc_rows = sqlx::query(
+                "SELECT id, lang, surface, reading, pos, source, \
                      encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
                      created_at_ms, seq
                      FROM token_encounters WHERE user_id = $1 AND lang = $2 \
                       AND seq > $3 ORDER BY occurred_at_ms ASC",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .bind(after_seq)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let act_rows =
-                sqlx::query(
-                    "SELECT id, kind, lang, lemma, pos, source, interval_days, \
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .persistent(false)
+            .fetch_all(&mut *tx)
+            .await?;
+            let act_rows = sqlx::query(
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, \
                      occurred_at_ms, created_at_ms, seq
                      FROM learning_actions WHERE user_id = $1 AND lang = $2 \
                       AND seq > $3 ORDER BY occurred_at_ms ASC",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .bind(after_seq)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
-            let rev_rows =
-                sqlx::query(
-                    "SELECT id, lang, lemma, sense_key, gloss, direction, \
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .persistent(false)
+            .fetch_all(&mut *tx)
+            .await?;
+            let rev_rows = sqlx::query(
+                "SELECT id, lang, lemma, sense_key, gloss, direction, \
                      rating, selection, occurred_at_ms, created_at_ms, seq
                      FROM review_events WHERE user_id = $1 AND lang = $2 AND \
                       seq > $3 ORDER BY occurred_at_ms ASC",
-                )
-                .bind(user_id)
-                .bind(lang)
-                .bind(after_seq)
-                .persistent(false)
-                .fetch_all(&mut *tx).await?;
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .persistent(false)
+            .fetch_all(&mut *tx)
+            .await?;
             let total_rows =
                 // One aggregate over all three tables, so a skipped row is
                 // caught however it was skipped. Each predicate rides the
@@ -4032,8 +4107,16 @@ mod pg {
                 .persistent(false)
                 .fetch_one(&mut *tx).await?;
             tx.commit().await?;
-            crate::savi_info!("db_read family=event_streams rows={} data_row_bytes_estimate={} full={} elapsed_ms={}",
-                enc_rows.len() + act_rows.len() + rev_rows.len(), data_row_bytes(&enc_rows) + data_row_bytes(&act_rows) + data_row_bytes(&rev_rows), after_seq == i64::MIN, started.elapsed().as_millis());
+            crate::savi_info!(
+                "db_read family=event_streams rows={} \
+                 data_row_bytes_estimate={} full={} elapsed_ms={}",
+                enc_rows.len() + act_rows.len() + rev_rows.len(),
+                data_row_bytes(&enc_rows)
+                    + data_row_bytes(&act_rows)
+                    + data_row_bytes(&rev_rows),
+                after_seq == i64::MIN,
+                started.elapsed().as_millis()
+            );
 
             let max_seq = enc_rows
                 .iter()
@@ -4266,78 +4349,191 @@ mod pg {
             // A single SELECT supplies one statement-level MVCC snapshot. No
             // serialized transaction round trips or unbounded JSON payload.
             let cursor = sqlx::query(include_str!("snapshot_load.sql"))
-                .bind(user_id).bind(lang).bind(projection_version)
-                .persistent(false).fetch_optional(&self.pool).await?;
-            let Some(cursor) = cursor else { return Ok(None) };
+                .bind(user_id)
+                .bind(lang)
+                .bind(projection_version)
+                .persistent(false)
+                .fetch_optional(&self.pool)
+                .await?;
+            let Some(cursor) = cursor else {
+                return Ok(None);
+            };
             macro_rules! columns {
                 ($($name:ident: $ty:ty),+ $(,)?) => { $(
-                    let $name = cursor.try_get::<Option<Vec<$ty>>, _>(stringify!($name))?.unwrap_or_default();
+                    let $name = cursor.try_get::<Option<Vec<$ty>>,
+                     _>(stringify!($name))?.unwrap_or_default();
                 )+ };
             }
-            columns!(s_lemma: String, s_surface_upper: i64, s_surface_total: i64, s_exposures: i64, s_first_seen_ms: Option<i64>, s_last_seen_ms: i64, s_latest_known_at: Option<i64>, s_latest_box_at: Option<i64>, s_bucket_since_ms: Option<i64>, s_mature_since_ms: Option<i64>, s_de_matured_at_ms: Option<i64>);
-            anyhow::ensure!(s_surface_upper.len() == s_lemma.len() && s_surface_total.len() == s_lemma.len() && s_exposures.len() == s_lemma.len() && s_first_seen_ms.len() == s_lemma.len() && s_last_seen_ms.len() == s_lemma.len() && s_latest_known_at.len() == s_lemma.len() && s_latest_box_at.len() == s_lemma.len() && s_bucket_since_ms.len() == s_lemma.len() && s_mature_since_ms.len() == s_lemma.len() && s_de_matured_at_ms.len() == s_lemma.len(), "Snapshot columns misaligned");
-            columns!(n_lemma: String, n_direction: String, n_sense_key: String, n_stability: f64, n_difficulty: f64, n_anchor_ms: i64, n_reviews: i32, n_exposure: i64, n_label: Option<String>);
-            anyhow::ensure!(n_direction.len() == n_lemma.len() && n_sense_key.len() == n_lemma.len() && n_stability.len() == n_lemma.len() && n_difficulty.len() == n_lemma.len() && n_anchor_ms.len() == n_lemma.len() && n_reviews.len() == n_lemma.len() && n_exposure.len() == n_lemma.len() && n_label.len() == n_lemma.len(), "Snapshot columns misaligned");
-            columns!(f_lemma: String, f_surface: String, f_source: Option<String>, f_at_ms: i64);
-            anyhow::ensure!(f_surface.len() == f_lemma.len() && f_source.len() == f_lemma.len() && f_at_ms.len() == f_lemma.len(), "Snapshot columns misaligned");
+            columns!(
+                s_lemma: String,
+                 s_surface_upper: i64,
+                 s_surface_total: i64,
+                 s_exposures: i64,
+                 s_first_seen_ms: Option<i64>,
+                 s_last_seen_ms: i64,
+                 s_latest_known_at: Option<i64>,
+                 s_latest_box_at: Option<i64>,
+                 s_bucket_since_ms: Option<i64>,
+                 s_mature_since_ms: Option<i64>,
+                 s_de_matured_at_ms: Option<i64>
+            );
+            anyhow::ensure!(
+                s_surface_upper.len() == s_lemma.len()
+                    && s_surface_total.len() == s_lemma.len()
+                    && s_exposures.len() == s_lemma.len()
+                    && s_first_seen_ms.len() == s_lemma.len()
+                    && s_last_seen_ms.len() == s_lemma.len()
+                    && s_latest_known_at.len() == s_lemma.len()
+                    && s_latest_box_at.len() == s_lemma.len()
+                    && s_bucket_since_ms.len() == s_lemma.len()
+                    && s_mature_since_ms.len() == s_lemma.len()
+                    && s_de_matured_at_ms.len() == s_lemma.len(),
+                "Snapshot columns misaligned"
+            );
+            columns!(
+                n_lemma: String,
+                 n_direction: String,
+                 n_sense_key: String,
+                 n_stability: f64,
+                 n_difficulty: f64,
+                 n_anchor_ms: i64,
+                 n_reviews: i32,
+                 n_exposure: i64,
+                 n_label: Option<String>
+            );
+            anyhow::ensure!(
+                n_direction.len() == n_lemma.len()
+                    && n_sense_key.len() == n_lemma.len()
+                    && n_stability.len() == n_lemma.len()
+                    && n_difficulty.len() == n_lemma.len()
+                    && n_anchor_ms.len() == n_lemma.len()
+                    && n_reviews.len() == n_lemma.len()
+                    && n_exposure.len() == n_lemma.len()
+                    && n_label.len() == n_lemma.len(),
+                "Snapshot columns misaligned"
+            );
+            columns!(
+                f_lemma: String,
+                 f_surface: String,
+                 f_source: Option<String>,
+                 f_at_ms: i64
+            );
+            anyhow::ensure!(
+                f_surface.len() == f_lemma.len()
+                    && f_source.len() == f_lemma.len()
+                    && f_at_ms.len() == f_lemma.len(),
+                "Snapshot columns misaligned"
+            );
             columns!(e_lemma: String, e_day: i64);
-            anyhow::ensure!(e_day.len() == e_lemma.len(), "Snapshot columns misaligned");
+            anyhow::ensure!(
+                e_day.len() == e_lemma.len(),
+                "Snapshot columns misaligned"
+            );
             columns!(r_lemma: String, r_day: i64);
-            anyhow::ensure!(r_day.len() == r_lemma.len(), "Snapshot columns misaligned");
-            crate::savi_info!("db_read family=projection_snapshot rows={} data_row_bytes_estimate={} elapsed_ms={}",
-                s_lemma.len()+n_lemma.len()+f_lemma.len()+e_lemma.len()+r_lemma.len(),
-                data_row_bytes(std::slice::from_ref(&cursor)), started.elapsed().as_millis());
+            anyhow::ensure!(
+                r_day.len() == r_lemma.len(),
+                "Snapshot columns misaligned"
+            );
+            columns!(l_lemma: String, l_scene_id: String);
+            anyhow::ensure!(
+                l_scene_id.len() == l_lemma.len(),
+                "Snapshot columns misaligned"
+            );
+            crate::savi_info!(
+                "db_read family=projection_snapshot rows={} \
+                 data_row_bytes_estimate={} elapsed_ms={}",
+                s_lemma.len()
+                    + n_lemma.len()
+                    + f_lemma.len()
+                    + e_lemma.len()
+                    + r_lemma.len()
+                    + l_lemma.len(),
+                data_row_bytes(std::slice::from_ref(&cursor)),
+                started.elapsed().as_millis()
+            );
 
-            let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
-                Default::default();
+            let mut rows: std::collections::BTreeMap<
+                String,
+                crate::lemma_state::LemmaRow,
+            > = Default::default();
             for (i, lemma) in s_lemma.iter().enumerate() {
-                let maturity = match (s_mature_since_ms[i], s_de_matured_at_ms[i]) {
-                    (Some(at), _) => Some((true, at)),
-                    (None, Some(at)) => Some((false, at)),
-                    (None, None) => None,
-                };
-                rows.insert(lemma.clone(), crate::lemma_state::LemmaRow {
-                    lemma: lemma.clone(), cards: Default::default(),
-                    surface_upper: s_surface_upper[i] as u64,
-                    surface_total: s_surface_total[i] as u64,
-                    encountered_as: Vec::new(), review_days: Vec::new(),
-                    agg: savi_core::vocab::LemmaAgg {
-                        exposures: s_exposures[i] as u64, exposure_days: Default::default(),
-                        first_seen_ms: s_first_seen_ms[i], last_seen_ms: s_last_seen_ms[i],
-                        latest_known_at: s_latest_known_at[i], latest_box_at: s_latest_box_at[i],
-                        bucket_since_ms: s_bucket_since_ms[i],
-                    }, maturity,
-                });
+                let maturity =
+                    match (s_mature_since_ms[i], s_de_matured_at_ms[i]) {
+                        (Some(at), _) => Some((true, at)),
+                        (None, Some(at)) => Some((false, at)),
+                        (None, None) => None,
+                    };
+                rows.insert(
+                    lemma.clone(),
+                    crate::lemma_state::LemmaRow {
+                        lemma: lemma.clone(),
+                        cards: Default::default(),
+                        surface_upper: s_surface_upper[i] as u64,
+                        surface_total: s_surface_total[i] as u64,
+                        encountered_as: Vec::new(),
+                        review_days: Vec::new(),
+                        agg: savi_core::vocab::LemmaAgg {
+                            exposures: s_exposures[i] as u64,
+                            exposure_days: Default::default(),
+                            first_seen_ms: s_first_seen_ms[i],
+                            last_seen_ms: s_last_seen_ms[i],
+                            latest_known_at: s_latest_known_at[i],
+                            latest_box_at: s_latest_box_at[i],
+                            bucket_since_ms: s_bucket_since_ms[i],
+                        },
+                        maturity,
+                        scene_lapses: Vec::new(),
+                    },
+                );
             }
             for (i, lemma) in n_lemma.iter().enumerate() {
-                let Some(row) = rows.get_mut(lemma) else { continue };
-                let Some(direction) = savi_core::review::Direction::parse(&n_direction[i]) else { continue };
+                let Some(row) = rows.get_mut(lemma) else {
+                    continue;
+                };
+                let Some(direction) =
+                    savi_core::review::Direction::parse(&n_direction[i])
+                else {
+                    continue;
+                };
                 let cards = row.cards.entry(direction).or_default();
                 let key = &n_sense_key[i];
-                cards.senses.insert(key.clone(), savi_core::review::PairState {
-                    stability: n_stability[i], difficulty: n_difficulty[i],
-                    anchor_ms: n_anchor_ms[i], reviews: n_reviews[i] as u32,
-                });
+                cards.senses.insert(
+                    key.clone(),
+                    savi_core::review::PairState {
+                        stability: n_stability[i],
+                        difficulty: n_difficulty[i],
+                        anchor_ms: n_anchor_ms[i],
+                        reviews: n_reviews[i] as u32,
+                    },
+                );
                 cards.exposure.insert(key.clone(), n_exposure[i] as u64);
-                if let Some(label) = &n_label[i] { cards.labels.insert(key.clone(), label.clone()); }
+                if let Some(label) = &n_label[i] {
+                    cards.labels.insert(key.clone(), label.clone());
+                }
             }
             for (i, lemma) in f_lemma.iter().enumerate() {
                 if let Some(row) = rows.get_mut(lemma) {
                     row.encountered_as.push(savi_core::review::EncounterRef {
-                        surface: f_surface[i].clone(), source: f_source[i].clone(), at_ms: f_at_ms[i],
+                        surface: f_surface[i].clone(),
+                        source: f_source[i].clone(),
+                        at_ms: f_at_ms[i],
                     });
                 }
             }
             for (i, lemma) in e_lemma.iter().enumerate() {
-                if let Some(row) = rows.get_mut(lemma) { row.agg.exposure_days.insert(e_day[i]); }
+                if let Some(row) = rows.get_mut(lemma) {
+                    row.agg.exposure_days.insert(e_day[i]);
+                }
             }
             for (i, lemma) in r_lemma.iter().enumerate() {
-                if let Some(row) = rows.get_mut(lemma) { row.review_days.push(r_day[i]); }
+                if let Some(row) = rows.get_mut(lemma) {
+                    row.review_days.push(r_day[i]);
+                }
             }
 
-            for r in &lapse_rows {
-                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
-                    row.scene_lapses.push(r.get("scene_id"));
+            for (i, lemma) in l_lemma.iter().enumerate() {
+                if let Some(row) = rows.get_mut(lemma) {
+                    row.scene_lapses.push(l_scene_id[i].clone());
                 }
             }
 
@@ -4378,37 +4574,72 @@ mod pg {
             projection_version: i32,
         ) -> anyhow::Result<SnapshotSave> {
             let mut tx = self.pool.begin().await?;
-            sqlx::query("SET LOCAL lock_timeout = '5s'").persistent(false).execute(&mut *tx).await?;
+            sqlx::query("SET LOCAL lock_timeout = '5s'")
+                .persistent(false)
+                .execute(&mut *tx)
+                .await?;
             // A process-local build lock cannot serialize writers in other
             // replicas, or a detached persist from a previous build.
             let key = serde_json::to_string(&(user_id, lang))?;
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 736284))")
-                .bind(key).persistent(false).execute(&mut *tx).await?;
-            let previous = sqlx::query("SELECT folded_through_seq, folded_rows, max_occurred_at_ms, projection_version FROM lemma_state_cursor WHERE user_id=$1 AND lang=$2")
-                .bind(user_id).bind(lang).persistent(false).fetch_optional(&mut *tx).await?;
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 736284))",
+            )
+            .bind(key)
+            .persistent(false)
+            .execute(&mut *tx)
+            .await?;
+            let previous = sqlx::query(
+                "SELECT folded_through_seq, \
+                 folded_rows, max_occurred_at_ms, projection_version FROM \
+                 lemma_state_cursor WHERE user_id=$1 AND lang=$2",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .persistent(false)
+            .fetch_optional(&mut *tx)
+            .await?;
             if let Some(previous) = previous {
                 // seq is NOT commit order. A late lower-seq commit can increase
                 // count while max(seq) stays fixed. Incomparable cursors cannot
-                // safely replace one another; leave the cache and rebuild later.
-                if !snapshot_can_replace(projection, projection_version,
-                    previous.try_get("projection_version")?, previous.try_get("folded_rows")?,
-                    previous.try_get("folded_through_seq")?, previous.try_get("max_occurred_at_ms")?) {
-                    if projection_version == previous.try_get::<i32, _>("projection_version")? {
-                        // A rejected same-version cursor can be a late publisher or
-                        // an intentional event repair. Keep the fence, but surface
-                        // every regressing dimension with an actionable server-log key.
-                        // Server logs permit account IDs (docs/observability.md);
-                        // this is never sent to product analytics.
-                        savi_warn!("snapshot_publication_rejected reason=cursor_regressed user_id={:?} lang={:?} incoming_rows={} stored_rows={} incoming_seq={} stored_seq={} incoming_max_at={} stored_max_at={} repair_required_if_repeated=true",
-                            user_id, lang, projection.folded_rows, previous.try_get::<i64, _>("folded_rows")?,
-                            projection.folded_through_seq, previous.try_get::<i64, _>("folded_through_seq")?,
-                            projection.max_occurred_at_ms, previous.try_get::<i64, _>("max_occurred_at_ms")?);
+                // safely replace one another; leave the cache and rebuild
+                // later.
+                if !snapshot_can_replace(
+                    projection,
+                    projection_version,
+                    previous.try_get("projection_version")?,
+                    previous.try_get("folded_rows")?,
+                    previous.try_get("folded_through_seq")?,
+                    previous.try_get("max_occurred_at_ms")?,
+                ) {
+                    if projection_version
+                        == previous.try_get::<i32, _>("projection_version")?
+                    {
+                        // A rejected same-version cursor can be a late
+                        // publisher or an intentional event repair. Keep the
+                        // fence, but surface every regressing dimension with an
+                        // actionable server-log key. Server logs permit account
+                        // IDs (docs/observability.md); this is never sent to
+                        // product analytics.
+                        savi_warn!(
+                            "snapshot_publication_rejected \
+                             reason=cursor_regressed user_id={:?} lang={:?} \
+                             incoming_rows={} stored_rows={} incoming_seq={} \
+                             stored_seq={} incoming_max_at={} stored_max_at={} \
+                             repair_required_if_repeated=true",
+                            user_id,
+                            lang,
+                            projection.folded_rows,
+                            previous.try_get::<i64, _>("folded_rows")?,
+                            projection.folded_through_seq,
+                            previous.try_get::<i64, _>("folded_through_seq")?,
+                            projection.max_occurred_at_ms,
+                            previous.try_get::<i64, _>("max_occurred_at_ms")?
+                        );
                     }
                     tx.rollback().await?;
                     return Ok(SnapshotSave::Superseded);
                 }
             }
-
 
             // Replace wholesale, in ONE transaction: the rows are a snapshot of
             // a single fold, and a partial write would leave one fold's lemma
@@ -4423,12 +4654,14 @@ mod pg {
                 "lemma_review_day",
                 "lemma_scene_lapse",
             ] {
-                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
-                    .bind(user_id)
-                    .bind(lang)
-                    .persistent(false)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(&format!(
+                    "DELETE FROM {table} WHERE user_id = $1 AND lang = $2"
+                ))
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .execute(&mut *tx)
+                .await?;
             }
 
             // Column-per-vector + UNNEST: one statement per table however many
@@ -5683,32 +5916,137 @@ mod pg {
         }
     }
 
+    fn playback_position_row(row: &PgRow) -> PlaybackPositionRow {
+        PlaybackPositionRow {
+            position_ms: row.get("position_ms"),
+            duration_ms: row.get("duration_ms"),
+            updated_at_ms: row.get("updated_at_ms"),
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires explicit isolated PostgreSQL"]
     async fn snapshot_transactions_tolerate_existing_pooler_statement_names() {
-        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").expect("isolated database required");
+        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
+            .expect("isolated database required");
         assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
         let store = PgStore::connect_for_tests(&url).await.unwrap();
         store.migrate().await.unwrap();
         // Reproduce a pooled backend carrying statements from another client.
         // raw_sql uses the simple protocol and does not advance SQLx's IDs.
         let mut conn = store.pool.acquire().await.unwrap();
-        sqlx::raw_sql("DEALLOCATE ALL").execute(&mut *conn).await.unwrap();
-        let names = (1..=4096).map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;")).collect::<String>();
+        sqlx::raw_sql("DEALLOCATE ALL")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let names = (1..=4096)
+            .map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;"))
+            .collect::<String>();
         sqlx::raw_sql(&names).execute(&mut *conn).await.unwrap();
         drop(conn);
         let user = uuid::Uuid::new_v4().to_string();
         let version = crate::lemma_state::PROJECTION_VERSION;
-        assert!(store.lemma_state_load(&user, "ja", version).await.unwrap().is_none());
-        let snapshot = PersistedProjection { rows: vec![], folded_rows: 0,
-            folded_through_seq: i64::MIN, max_occurred_at_ms: i64::MIN };
-        assert_eq!(store.lemma_state_save(&user, "ja", &snapshot, version).await.unwrap(), SnapshotSave::Saved);
-        assert!(store.lemma_state_load(&user, "ja", version).await.unwrap().is_some());
-        assert_eq!(store.streams_since(&user, "ja", i64::MIN).await.unwrap().total_rows, 0);
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
-            .persistent(false)
-            .fetch_one(&store.pool).await.unwrap();
-        assert_eq!(count, 4096, "snapshot operations must not create or clear named statements");
+        assert!(store
+            .lemma_state_load(&user, "ja", version)
+            .await
+            .unwrap()
+            .is_none());
+        let snapshot = PersistedProjection {
+            rows: vec![],
+            folded_rows: 0,
+            folded_through_seq: i64::MIN,
+            max_occurred_at_ms: i64::MIN,
+        };
+        assert_eq!(
+            store
+                .lemma_state_save(&user, "ja", &snapshot, version)
+                .await
+                .unwrap(),
+            SnapshotSave::Saved
+        );
+        assert!(store
+            .lemma_state_load(&user, "ja", version)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            store
+                .streams_since(&user, "ja", i64::MIN)
+                .await
+                .unwrap()
+                .total_rows,
+            0
+        );
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+                .persistent(false)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            count, 4096,
+            "snapshot operations must not create or clear named statements"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated PostgreSQL"]
+    async fn reading_tolerates_existing_pooler_statement_names() {
+        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
+            .expect("isolated database required");
+        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        let store = PgStore::connect_for_tests(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        let mut conn = store.pool.acquire().await.unwrap();
+        sqlx::raw_sql("DEALLOCATE ALL")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let names = (1..=4096)
+            .map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;"))
+            .collect::<String>();
+        sqlx::raw_sql(&names).execute(&mut *conn).await.unwrap();
+        drop(conn);
+        let user = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let record: crate::reading::Record =
+            serde_json::from_value(serde_json::json!({
+                "document": {"id": id,
+                     "title":"Fixture",
+                     "author":"Test",
+                     "lang":"ja",
+                    "sentences":[{"text":"猫。","startMs":0,"endMs":1500}]},
+                "progress":{}, "version":1, "updatedAtMs":1
+            }))
+            .unwrap();
+        assert!(store.reading_list(&user).await.unwrap().is_empty());
+        assert!(store.reading_get(&user, &id).await.unwrap().is_none());
+        assert!(store.reading_create(&user, record.clone()).await.unwrap().1);
+        assert!(!store.reading_create(&user, record).await.unwrap().1);
+        let progress = crate::reading::Progress {
+            audio_ms: 500,
+            ..Default::default()
+        };
+        assert_eq!(
+            store
+                .reading_update(&user, &id, 1, progress)
+                .await
+                .unwrap()
+                .unwrap()
+                .version,
+            2
+        );
+        assert_eq!(store.reading_list(&user).await.unwrap().len(), 1);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+                .persistent(false)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            count, 4096,
+            "Reading must not create or clear pooler statements"
+        );
     }
 
     fn drive_token_row(row: &PgRow) -> DriveTokenRow {

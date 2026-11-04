@@ -4,7 +4,7 @@
 -- Sort keys are unique within user/language by the table primary keys, including
 -- lemma_form(lemma,position) established by migration 0017.
 SELECT c.folded_through_seq, c.folded_rows, c.max_occurred_at_ms,
-       s.*, n.*, f.*, e.*, r.*
+       s.*, n.*, f.*, e.*, r.*, l.*
 FROM lemma_state_cursor c
 CROSS JOIN LATERAL (
     SELECT array_agg(lemma ORDER BY lemma) AS s_lemma,
@@ -54,4 +54,10 @@ CROSS JOIN LATERAL (
     FROM lemma_review_day
     WHERE user_id=c.user_id AND lang=c.lang
 ) r
+CROSS JOIN LATERAL (
+    SELECT array_agg(lemma ORDER BY lemma,scene_id) AS l_lemma,
+           array_agg(scene_id ORDER BY lemma,scene_id) AS l_scene_id
+    FROM lemma_scene_lapse
+    WHERE user_id=c.user_id AND lang=c.lang
+) l
 WHERE c.user_id=$1 AND c.lang=$2 AND c.projection_version=$3

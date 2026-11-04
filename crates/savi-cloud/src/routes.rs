@@ -1454,8 +1454,17 @@ async fn build_projections(
     // A restore failure is never fatal: this is a cache, so we fall through to
     // folding from the log, which is always correct.
     if state.deck_cache.get_stale(user, lang).is_none() {
-        let restored = state.store.lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION).await;
-        if restored.is_err() { rebuild_reason = "restore_failed"; }
+        let restored = state
+            .store
+            .lemma_state_load(
+                user,
+                lang,
+                crate::lemma_state::PROJECTION_VERSION,
+            )
+            .await;
+        if restored.is_err() {
+            rebuild_reason = "restore_failed";
+        }
         if let Ok(Some(saved)) = restored {
             let restored = saved.rows.len();
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
@@ -1563,8 +1572,11 @@ async fn build_projections(
                 .iter()
                 .all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
 
-        if !complete { rebuild_reason = "event_count_mismatch"; }
-        else if !in_order { rebuild_reason = "out_of_order_event"; }
+        if !complete {
+            rebuild_reason = "event_count_mismatch";
+        } else if !in_order {
+            rebuild_reason = "out_of_order_event";
+        }
         if complete && in_order {
             if new_rows == 0 {
                 savi_info!(
@@ -1793,7 +1805,9 @@ async fn persist(
             "lemma_state saved {rows} lemmas for {lang} ({:?})",
             started.elapsed()
         ),
-        Ok(crate::store::SnapshotSave::Superseded) => savi_info!("lemma_state publication superseded for {lang}"),
+        Ok(crate::store::SnapshotSave::Superseded) => {
+            savi_info!("lemma_state publication superseded for {lang}")
+        }
         Err(e) => {
             savi_warn!(
                 "lemma_state save failed for {lang} (cache only, read \

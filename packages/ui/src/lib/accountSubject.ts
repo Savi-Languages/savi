@@ -19,6 +19,9 @@ export function accountSubject(token: string | null | undefined): string {
 
 /** Cache namespace only; opaque daemon credentials remain isolated too. */
 export function accountScope(token: string | null | undefined): string {
-  try { return 'user:' + accountSubject(token); }
-  catch { return 'credential:' + (token ?? ''); }
+  try {
+    return "user:" + accountSubject(token);
+  } catch {
+    return "credential:" + (token ?? "");
+  }
 }

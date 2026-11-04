@@ -27,7 +27,6 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
-pub mod study;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;

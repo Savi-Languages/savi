@@ -12,6 +12,7 @@ fn snapshot(count: i64, seq: i64) -> PersistedProjection {
             review_days: vec![],
             agg: Default::default(),
             maturity: None,
+            scene_lapses: Vec::new(),
         }],
         folded_rows: count,
         folded_through_seq: seq,
@@ -19,7 +20,8 @@ fn snapshot(count: i64, seq: i64) -> PersistedProjection {
     }
 }
 async fn store() -> PgStore {
-    let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").expect("isolated database required");
+    let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
+        .expect("isolated database required");
     assert!(
         url.starts_with("postgres://savi_egress@127.0.0.1:55441/"),
         "never run against production"
@@ -37,36 +39,81 @@ async fn snapshot_restores_every_component_nulls_and_form_order() {
     let v = savi_cloud::lemma_state::PROJECTION_VERSION;
     let mut p = snapshot(20, 100);
     let row = &mut p.rows[0];
-    row.surface_upper = 3; row.surface_total = 5;
-    row.agg.exposures = 7; row.agg.first_seen_ms = Some(11); row.agg.last_seen_ms = 99;
-    row.agg.latest_known_at = Some(77); row.agg.latest_box_at = Some(33);
-    row.agg.bucket_since_ms = Some(55); row.agg.exposure_days.extend([1,3,9]);
-    row.review_days = vec![2,4]; row.maturity = Some((false,88));
+    row.surface_upper = 3;
+    row.surface_total = 5;
+    row.agg.exposures = 7;
+    row.agg.first_seen_ms = Some(11);
+    row.agg.last_seen_ms = 99;
+    row.agg.latest_known_at = Some(77);
+    row.agg.latest_box_at = Some(33);
+    row.agg.bucket_since_ms = Some(55);
+    row.agg.exposure_days.extend([1, 3, 9]);
+    row.review_days = vec![2, 4];
+    row.maturity = Some((false, 88));
+    row.scene_lapses = vec!["scene-a".into(), "scene-b".into()];
     row.encountered_as = vec![
-        EncounterRef{surface:"猫".into(),source:Some("line:later".into()),at_ms:99},
-        EncounterRef{surface:"猫".into(),source:None,at_ms:10},
+        EncounterRef {
+            surface: "猫".into(),
+            source: Some("line:later".into()),
+            at_ms: 99,
+        },
+        EncounterRef {
+            surface: "猫".into(),
+            source: None,
+            at_ms: 10,
+        },
     ];
-    for direction in [Direction::Comprehension,Direction::Production] {
+    for direction in [Direction::Comprehension, Direction::Production] {
         let mut cards = LemmaCards::default();
-        for (key, label) in [("one",Some("cat")),("two",None)] {
-            cards.senses.insert(key.into(),PairState{stability:1.25,difficulty:2.5,anchor_ms:77,reviews:3});
-            cards.exposure.insert(key.into(),4);
-            if let Some(label)=label {cards.labels.insert(key.into(),label.into());}
+        for (key, label) in [("one", Some("cat")), ("two", None)] {
+            cards.senses.insert(
+                key.into(),
+                PairState {
+                    stability: 1.25,
+                    difficulty: 2.5,
+                    anchor_ms: 77,
+                    reviews: 3,
+                },
+            );
+            cards.exposure.insert(key.into(), 4);
+            if let Some(label) = label {
+                cards.labels.insert(key.into(), label.into());
+            }
         }
-        row.cards.insert(direction,cards);
+        row.cards.insert(direction, cards);
     }
-    let mut empty = snapshot(0,0).rows.remove(0);
+    let mut empty = snapshot(0, 0).rows.remove(0);
     empty.lemma = "null-fields".into();
-    p.rows.insert(0,empty);
-    store.lemma_state_save(&user,"ja",&p,v).await.unwrap();
-    let restored = store.lemma_state_load(&user,"ja",v).await.unwrap().unwrap();
-    assert_eq!(serde_json::to_value(&restored.rows).unwrap(),serde_json::to_value(&p.rows).unwrap());
-    assert!(store.lemma_state_load(&user,"ja",v+1).await.unwrap().is_none());
-    assert!(store.lemma_state_load(&user,"es",v).await.unwrap().is_none());
+    p.rows.insert(0, empty);
+    store.lemma_state_save(&user, "ja", &p, v).await.unwrap();
+    let restored = store
+        .lemma_state_load(&user, "ja", v)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored.rows).unwrap(),
+        serde_json::to_value(&p.rows).unwrap()
+    );
+    assert_eq!(
+        restored.rows[1].scene_lapses,
+        vec!["scene-a".to_string(), "scene-b".to_string()]
+    );
+    assert!(store
+        .lemma_state_load(&user, "ja", v + 1)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .lemma_state_load(&user, "es", v)
+        .await
+        .unwrap()
+        .is_none());
 }
 #[tokio::test]
 #[ignore = "requires explicit isolated PostgreSQL"]
-async fn stale_snapshot_cannot_replace_newer_and_late_commits_can_advance_count() {
+async fn stale_snapshot_cannot_replace_newer_and_late_commits_can_advance_count(
+) {
     let store = store().await;
     let user = uuid::Uuid::new_v4().to_string();
     let v = savi_cloud::lemma_state::PROJECTION_VERSION;
@@ -202,7 +249,11 @@ async fn concurrent_ingestion_reads_events_and_count_from_one_snapshot() {
                 .ingest(
                     &user,
                     EventBatch {
-                        encounters: vec![TokenEncounter::new("ja", "食べる", None)],
+                        encounters: vec![TokenEncounter::new(
+                            "ja",
+                            "食べる",
+                            None,
+                        )],
                         ..Default::default()
                     },
                 )
@@ -248,7 +299,8 @@ async fn bounded_pool_workload() {
             let mut times = vec![];
             for _ in 0..5 {
                 let t = std::time::Instant::now();
-                let d = store.streams_since(&user, "ja", i64::MIN).await.unwrap();
+                let d =
+                    store.streams_since(&user, "ja", i64::MIN).await.unwrap();
                 assert_eq!(d.total_rows, 10_000);
                 assert_eq!(d.streams.0.len(), 10_000);
                 times.push(t.elapsed().as_millis());
