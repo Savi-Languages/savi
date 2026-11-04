@@ -25,6 +25,8 @@ fn app() -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -49,6 +51,8 @@ fn app_with_seal() -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
+        coverage_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
         distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,

@@ -1331,6 +1331,9 @@ pub async fn put_setting(
         .store
         .put_setting(&user, &key, body.value, body.updated_at_ms)
         .await?;
+    if key == "saviRecordedHistoryComplete" {
+        state.reading_evidence_cache.invalidate_user(&user);
+    }
     Ok(Json(row))
 }
 

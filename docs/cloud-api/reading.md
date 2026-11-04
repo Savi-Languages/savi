@@ -13,6 +13,12 @@ Progress is presentation state. Saving/importing/opening a reading never emits l
 
 `GET /v2/reading/{id}/evidence?offset=0&count=24` reads a bounded page (max 50) of text-preserving analyzed tokens with lemma, reading, reportable flag and known/studied/encountered/new-to-baseline/no-evidence status. Uses the existing cloud projections and fresh Anki snapshot, with the same 30-day evidence freshness and 21-day mature-card criteria as watch selection. No AI request and no learning mutation.
 
+Coverage alignment: evidence labels use the same ReadingKnowledge calculation as
+initial episode annotation and `/v2/study/coverage`. Non-reportable grammar
+(particles/auxiliaries) has null status and remains neutral in the client; it is
+not unknown vocabulary. The snapshot language is required by the existing
+knowledge upload contract, and matching language plus a valid 30-day observation
+window is necessary for Anki evidence. No missing-history inference is added.
 
 ## Captured transcript metadata and rollout
 

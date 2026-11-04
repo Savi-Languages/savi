@@ -27,6 +27,8 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+pub mod reading_evidence_cache;
+pub mod reading_knowledge;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -35,6 +37,7 @@ pub mod store;
 pub mod stt;
 pub mod stt_route;
 pub mod study;
+mod study_coverage;
 pub mod supersense;
 mod target_dictionary;
 pub mod targets;
@@ -62,6 +65,8 @@ pub struct AppState {
     /// Belongs to the instance, not the process: it is only valid for the
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
+    pub reading_evidence_cache: reading_evidence_cache::ReadingEvidenceCache,
+    pub coverage_cache: study_coverage::CoverageCache,
     /// The built `GET /v2/words/{lang}/distribution` response, memoised
     /// against the fold it was built from (SV-26). Separate from `deck_cache`
     /// because the expensive half of that endpoint is NOT the fold — it is the
@@ -128,6 +133,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/health", get(routes::health))
         .route("/v2/tokenize", post(study::tokenize))
         .route("/v2/study/episode", post(study::episode))
+        .route("/v2/study/coverage", post(study_coverage::coverage))
         .route("/v2/dict/{lang}/{term}", get(study::dictionary))
         .route("/v2/review/card", post(study::review_card))
         .route(
