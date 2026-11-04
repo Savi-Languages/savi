@@ -52,6 +52,7 @@ import type {
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
+import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -59,6 +60,18 @@ const WORD_COLOR_KEY = "savi.wordColor";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
+
+export function blocksPlayerShortcut(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        ".sleep-timer, input, select, textarea, " +
+          '[contenteditable]:not([contenteditable="false"])',
+      ),
+    )
+  );
+}
 
 function storedSpeed(): number {
   try {
@@ -1241,7 +1254,7 @@ export default function PlayerView({
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -1629,7 +1642,7 @@ export default function PlayerView({
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
           </button>
-          <span className="speed-btn spacer" aria-hidden="true" />
+          <SleepTimerControl audioRef={audioRef} />
         </div>
       </footer>
 

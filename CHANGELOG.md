@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.78.0 — Re-listen sleep timer
+
+- Choose 5, 15, 30, 45, 60, or 90 minutes from the moon button beside the re-listen playback controls. See the remaining time, restart with a different duration, or cancel without pausing.
+- Expiry pauses the episode using the existing playback path and saves your place. The timer counts elapsed time, including pauses, and clears when the episode ends or the player closes.
+- Expose an optional native deadline hook for mobile playback adapters, including cancellation and cleanup. The adapter itself is delivered in #61.
+- Check deadlines on media events and page restoration as well as browser timers. A fully suspended browser may delay pausing until it delivers an event again; physical-device lock-screen behavior still needs device testing.
+
 ## 0.77.66 — Account settings and Drive recovery
 
 - Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
