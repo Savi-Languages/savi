@@ -113,12 +113,18 @@ fn norm(s: &str) -> String {
 fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
-fn is_enabled(settings: &std::collections::BTreeMap<String, crate::store::SettingRow>) -> bool {
-    !settings.get("saviBackgroundReview").is_some_and(|s| s.value == true)
-        && !settings.get("saviVocabularyBootstrapped").is_some_and(|s| s.value == true)
-        && settings
-        .get("saviEpisodeDiscoveries")
+fn is_enabled(
+    settings: &std::collections::BTreeMap<String, crate::store::SettingRow>,
+) -> bool {
+    !settings
+        .get("saviBackgroundReview")
         .is_some_and(|s| s.value == true)
+        && !settings
+            .get("saviVocabularyBootstrapped")
+            .is_some_and(|s| s.value == true)
+        && settings
+            .get("saviEpisodeDiscoveries")
+            .is_some_and(|s| s.value == true)
 }
 
 pub async fn status(
@@ -174,7 +180,8 @@ async fn run(
     }
     if !is_enabled(&s.store.settings(&user).await?) {
         return Err(ApiError::bad_request(
-            "Legacy episode discoveries require opt-in and are unavailable with Savi-owned vocabulary",
+            "Legacy episode discoveries require opt-in and are unavailable \
+                 with Savi-owned vocabulary",
         ));
     }
     let lines = parse_subtitles(&b.subtitles).map_err(|_| {
@@ -604,6 +611,7 @@ async fn run(
                 .join("; ")
         );
         let item = WatchItem {
+            text_timing: "timed".into(),
             learning_point: None,
             id: id.clone(),
             lang: b.lang.clone(),

@@ -19,7 +19,9 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
 }) => {
   await page.goto("/qa/reading.html?failDictionary=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ }).click();
+  await page
+    .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
+    .click();
   await expect(page.getByText(/Dictionary unavailable/)).toBeVisible();
   await page
     .getByRole("button", { name: "Retry dictionary", exact: true })

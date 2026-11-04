@@ -19,29 +19,62 @@ pub(crate) struct ReadingKnowledge {
     pub observed_at_ms: Option<i64>,
 }
 impl ReadingKnowledge {
-    pub async fn load(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Self> {
+    pub async fn load(
+        s: &Arc<AppState>,
+        user: &str,
+        lang: &str,
+    ) -> ApiResult<Self> {
         let evidence = Self::evidence(s, user, lang).await?;
         // Observe the cutover before selecting the projection, so retiring Anki
         // and loading the Savi baseline happen in the same response.
         let projection = crate::routes::projections(s, user, lang).await?;
         Ok(Self::from_evidence(lang, projection, &evidence))
     }
-    pub async fn evidence(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
+    pub async fn evidence(
+        s: &Arc<AppState>,
+        user: &str,
+        lang: &str,
+    ) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
         // The indexed import marker is authoritative across instances. Never
         // reuse a pre-cutover Anki cache, even while its TTL is still fresh.
         if lang == "ja" && s.store.review_imported(user).await? {
             s.deck_cache.observe_imported(user);
-            return Ok(Arc::new(crate::reading_evidence_cache::Evidence::new(None, "open_world")));
+            return Ok(Arc::new(crate::reading_evidence_cache::Evidence::new(
+                None,
+                "open_world",
+            )));
         }
-        let evidence = s.reading_evidence_cache.load(user, lang, || async {
-        let raw = s.store.watch_context_get(user, &format!("anki:{lang}")).await?;
-        let mut malformed=false;
-        let snapshot=raw.and_then(|raw|match serde_json::from_str::<KnowledgeSnapshot>(&raw) {
-            Ok(value)=>Some(value),
-            Err(_)=>{malformed=true;crate::savi_warn!("reading_evidence unavailable reason=invalid_snapshot");None}
-        });
-        Ok(crate::reading_evidence_cache::Evidence::new(snapshot, if malformed {"open_world"} else {watch_selection::knowledge_baseline(s, user).await?}))
-        }).await?;
+        let evidence = s
+            .reading_evidence_cache
+            .load(user, lang, || async {
+                let raw = s
+                    .store
+                    .watch_context_get(user, &format!("anki:{lang}"))
+                    .await?;
+                let mut malformed = false;
+                let snapshot = raw.and_then(|raw| {
+                    match serde_json::from_str::<KnowledgeSnapshot>(&raw) {
+                        Ok(value) => Some(value),
+                        Err(_) => {
+                            malformed = true;
+                            crate::savi_warn!(
+                                "reading_evidence \
+                 unavailable reason=invalid_snapshot"
+                            );
+                            None
+                        }
+                    }
+                });
+                Ok(crate::reading_evidence_cache::Evidence::new(
+                    snapshot,
+                    if malformed {
+                        "open_world"
+                    } else {
+                        watch_selection::knowledge_baseline(s, user).await?
+                    },
+                ))
+            })
+            .await?;
         Ok(evidence)
     }
     pub fn from_evidence(

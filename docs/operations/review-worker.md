@@ -5,8 +5,9 @@ It returns only a status: HTTP 200 `healthy`, or HTTP 503 `unavailable`, `stalle
 or `storage_unavailable`. No account IDs, subtitle text or provider secrets are
 returned. The shared PostgreSQL heartbeat advances monotonically every 30 seconds
 per active lane; a five-minute gap is stale. A hung lane is recovered through its
-four-minute job lease. This check establishes that at least one worker loop is
-alive, not that every provider is healthy or every queued job is progressing.
+four-minute job lease. The heartbeat records the oldest loop-start timestamp across all four analysis
+lanes and the Reading ingestion lane. A dead lane therefore makes health stale;
+healthy does not establish provider billing health or individual job progress.
 
 Review also shows an unavailable/stalled-service warning outside its collapsed
 preferences. Job failures, deferred context and provider budget waits continue to

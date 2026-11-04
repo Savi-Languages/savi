@@ -1,8 +1,12 @@
-import { prepareEpisodeVocabulary } from '../lib/reviewPreparation';
-import { resolveSidecar } from '../lib/audioSource';
-import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
-import ReviewSentence from './ReviewSentence';
-import ReviewTargetPicker from './ReviewTargetPicker';
+import {
+  createPlaybackAudio,
+  disposePlaybackAudio,
+} from "../lib/playbackElement";
+import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
+import { prepareLibraryVocabulary } from "../lib/reviewPreparation";
+import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
+import ReviewSentence from "./ReviewSentence";
+import ReviewTargetPicker from "./ReviewTargetPicker";
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import Icon from "./Icon";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
@@ -15,6 +19,7 @@ import {
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
+import { accountScope } from "../lib/accountSubject";
 import {
   reviewAudio,
   isWatchReviewReady,
@@ -40,12 +45,21 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       checkedAtMs: number;
     }>
   >([]);
-  const [workerHealth,setWorkerHealth] = useState<string>();
-  const [contentProgress,setContentProgress] = useState<Array<{episodeId:string;status:string;count:number;nextAttemptAtMs:number}>>([]);
-  const [analysisJobs,setAnalysisJobs] = useState<Array<{id:string;status:string;reasonCode?:string}>>([]);
-  const [vocabularyOwned,setVocabularyOwned] = useState(false);
-  const [backgroundAvailable,setBackgroundAvailable] = useState(false);
-  const [correctionsAvailable,setCorrectionsAvailable] = useState(false);
+  const [workerHealth, setWorkerHealth] = useState<string>();
+  const [contentProgress, setContentProgress] = useState<
+    Array<{
+      episodeId: string;
+      status: string;
+      count: number;
+      nextAttemptAtMs: number;
+    }>
+  >([]);
+  const [analysisJobs, setAnalysisJobs] = useState<
+    Array<{ id: string; status: string; reasonCode?: string }>
+  >([]);
+  const [vocabularyOwned, setVocabularyOwned] = useState(false);
+  const [backgroundAvailable, setBackgroundAvailable] = useState(false);
+  const [correctionsAvailable, setCorrectionsAvailable] = useState(false);
   const [backgroundReview, setBackgroundReview] = useState(false);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
@@ -53,7 +67,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [lastKnown, setLastKnown] = useState<WatchReviewItem | null>(null);
-  const correctionId = useRef<{item:string;action:string;id:string} | null>(null);
+  const correctionId = useRef<{
+    item: string;
+    action: string;
+    id: string;
+  } | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -100,37 +118,60 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const playGeneration = useRef(0);
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
-  useEffect(()=>{
-    if(!backgroundReview)return;
-    let cancelled=false;
-    void (async()=>{for(const episode of recordedEpisodes){if(cancelled)return;try{const sidecar=await resolveSidecar(episode);if(cancelled)return;await prepareEpisodeVocabulary(episode,sidecar);}catch{if(!cancelled)setLibraryWarning('Some vocabulary preparation is pending. Open the episode again when its transcript is available.');}}})();
-    return()=>{cancelled=true};
-  },[backgroundReview,recordedEpisodes]);
+  useEffect(() => {
+    if (!backgroundReview) return;
+    const pending = () =>
+      setLibraryWarning(
+        "Vocabulary preparation is waiting to sync. Saved reviews remain " +
+          "available; retries back off automatically.",
+      );
+    window.addEventListener("savi:review-preparation-pending", pending);
+    void prepareLibraryVocabulary(recordedEpisodes).catch(pending);
+    return () =>
+      window.removeEventListener("savi:review-preparation-pending", pending);
+  }, [backgroundReview, recordedEpisodes]);
+  const serverRevision = useRef<string | undefined>(undefined);
+  const serverOwner = useRef<string | undefined>(undefined);
   const load = async (background = false) => {
     if (reviewLoadInFlight.current || (background && busyRef.current)) return;
     reviewLoadInFlight.current = true;
     const revision = reviewRevision.current;
+    const owner = JSON.stringify([api.baseUrl, accountScope(api.token)]);
+    if (serverOwner.current !== owner) {
+      serverRevision.current = undefined;
+      serverOwner.current = owner;
+    }
     if (!background) setLoading(true);
     try {
       const reviewPromise = watchReviewRequest<{
-        items: WatchReviewItem[];
+        items?: WatchReviewItem[];
+        revision?: string;
         savePausedHovers: boolean;
         aiDecisions?: typeof decisions;
         backgroundAnalysis?: typeof analysisJobs;
         contentProgress?: typeof contentProgress;
         knowledgeRevision?: number;
         workerHealth?: string;
-      }>();
+      }>(
+        background && serverRevision.current
+          ? `?previous=${encodeURIComponent(serverRevision.current)}`
+          : "",
+      );
       const [reviewResult, settingsResult] = await Promise.allSettled([
         reviewPromise,
         background ? Promise.resolve(null) : api.getSettings(),
       ]);
       if (reviewResult.status === "rejected") throw reviewResult.reason;
       const r = reviewResult.value;
-      if (alive.current && revision === reviewRevision.current) {
+      if (
+        alive.current &&
+        revision === reviewRevision.current &&
+        owner === JSON.stringify([api.baseUrl, accountScope(api.token)])
+      ) {
         setNow(Date.now());
-        setItems(r.items);
-        setDecisions(r.aiDecisions ?? []);
+        if (r.items) setItems(r.items);
+        if (r.aiDecisions) setDecisions(r.aiDecisions);
+        serverRevision.current = r.revision;
         setAnalysisJobs(r.backgroundAnalysis ?? []);
         setContentProgress(r.contentProgress ?? []);
         setWorkerHealth(r.workerHealth);
@@ -144,8 +185,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               Number(settings.settings.saviDailyAdmissions?.value ?? 3),
             );
             setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
-            setBackgroundReview(settings.settings.saviBackgroundReview?.value === true);
-            setVocabularyOwned(settings.settings.saviVocabularyBootstrapped?.value === true);
+            setBackgroundReview(
+              settings.settings.saviBackgroundReview?.value === true,
+            );
+            setVocabularyOwned(
+              settings.settings.saviVocabularyBootstrapped?.value === true,
+            );
             setRecordedHistoryComplete(
               settings.settings.saviRecordedHistoryComplete?.value === true,
             );
@@ -218,9 +263,29 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setSession(null);
     refreshLibrary();
   }, [lang]);
-  // Keep explicit knowledge across episode sessions, including repeated targets.
-  const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known" && !i.learningPoint && i.learningKind !== "listening").map(i => i.focus.trim()).filter(Boolean));
-  const savedItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && (i.learningPoint || i.learningKind === "listening" || !knownFocuses.has(i.focus.trim())));
+  // Keep explicit knowledge across episode sessions, including repeated
+  // targets.
+  const knownFocuses = new Set(
+    items
+      .filter(
+        (i) =>
+          i.lang === lang &&
+          i.feedback === "already_known" &&
+          !i.learningPoint &&
+          i.learningKind !== "listening",
+      )
+      .map((i) => i.focus.trim())
+      .filter(Boolean),
+  );
+  const savedItems = items.filter(
+    (i) =>
+      i.lang === lang &&
+      !i.dismissed &&
+      i.feedback !== "already_known" &&
+      (i.learningPoint ||
+        i.learningKind === "listening" ||
+        !knownFocuses.has(i.focus.trim())),
+  );
   const ready = (i: WatchReviewItem) => isWatchReviewReady(i, now);
   const filteredItems = savedItems.filter(ready);
   const remaining =
@@ -395,34 +460,81 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }
   function preparationStatus(episodeId: string): string {
     if (!backgroundReview) return "";
-    const rows=contentProgress.filter(r=>r.episodeId.replace(/:/g,"_")===episodeId.replace(/:/g,"_"));
-    const count=(states:string[])=>rows.filter(r=>states.includes(r.status)).reduce((n,r)=>n+r.count,0);
+    const rows = contentProgress.filter(
+      (r) => r.episodeId.replace(/:/g, "_") === episodeId.replace(/:/g, "_"),
+    );
+    const count = (states: string[]) =>
+      rows
+        .filter((r) => states.includes(r.status))
+        .reduce((n, r) => n + r.count, 0);
     if (!rows.length) return "Waiting for a transcript to sync and prepare";
-    const failed=count(["failed"]), pending=count(["queued","retry","running"]), prepared=count(["ready","complete"]);
-    if (count(["staged"])) return `${prepared} lines prepared · waiting for the complete transcript upload`;
+    const failed = count(["failed"]),
+      pending = count(["queued", "retry", "running", "source_pending"]),
+      prepared = count(["ready", "complete"]);
+    if (count(["source_blocked"]))
+      return (
+        `${prepared} lines prepared · preparation queue is full; retry ` +
+        `when current work finishes`
+      );
+    if (count(["staged"]))
+      return (
+        `${prepared} lines prepared · waiting for the complete ` +
+        `transcript upload`
+      );
     if (failed) return `${prepared} lines prepared · ${failed} need attention`;
     if (pending) return `${prepared} lines prepared · ${pending} preparing`;
-    if (count(["budget_wait"])) return `${prepared} lines prepared · analysis limit reached; resumes after the daily reset`;
-    if (count(["deferred"])) return `${prepared} lines prepared · some lines need more context`;
-    if (count(["superseded"]) && !prepared) return "Source transcript changed or was removed; waiting for current context";
+    if (count(["budget_wait"]))
+      return (
+        `${prepared} lines prepared · analysis limit reached; resumes ` +
+        `after the daily reset`
+      );
+    if (count(["deferred"]))
+      return `${prepared} lines prepared · some lines need more context`;
+    if (count(["superseded"]) && !prepared)
+      return (
+        "Source transcript changed or was removed; waiting for current " +
+        "context"
+      );
     if (count(["paused"])) return "Vocabulary preparation paused";
-    return `${prepared} lines prepared · hover a subtitle to select vocabulary for review`;
+    return (
+      `${prepared} lines prepared · hover a subtitle to select ` +
+      `vocabulary for review`
+    );
   }
 
-  async function correctVocabulary(target: WatchReviewItem, action: "learn" | "undo_known") {
+  async function correctVocabulary(
+    target: WatchReviewItem,
+    action: "learn" | "undo_known",
+  ) {
     if (busy || !correctionsAvailable) return;
-    setBusy(true); setError(""); reviewRevision.current++;
-    if (correctionId.current?.item !== target.id || correctionId.current.action !== action) {
-      correctionId.current = {item:target.id,action,id:crypto.randomUUID()};
+    setBusy(true);
+    setError("");
+    reviewRevision.current++;
+    if (
+      correctionId.current?.item !== target.id ||
+      correctionId.current.action !== action
+    ) {
+      correctionId.current = {
+        item: target.id,
+        action,
+        id: crypto.randomUUID(),
+      };
     }
     try {
-      const updated = await watchReviewRequest<WatchReviewItem>(`/${encodeURIComponent(target.id)}`, "PUT", {rating:action,actionId:correctionId.current.id});
-      correctionId.current=null;
-      setItems(old=>[...old.filter(i=>i.id!==updated.id),updated]);
+      const updated = await watchReviewRequest<WatchReviewItem>(
+        `/${encodeURIComponent(target.id)}`,
+        "PUT",
+        { rating: action, actionId: correctionId.current.id },
+      );
+      correctionId.current = null;
+      setItems((old) => [...old.filter((i) => i.id !== updated.id), updated]);
       if (action === "undo_known") setLastKnown(null);
       setNow(Date.now());
-    } catch (e) {setError(String(e));}
-    finally {setBusy(false);}
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function rate(rating: string) {
@@ -447,10 +559,16 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
       pendingAction.current = null;
       setNow(Date.now());
-      if (rating === "already_known" && correctionsAvailable) setLastKnown(item);
+      if (rating === "already_known" && correctionsAvailable)
+        setLastKnown(item);
       if (rating === "already_known" && item.learningPoint) {
-        const pointId=item.learningPoint.id;
-        setItems(old=>old.filter(i=>i.learningKind === "listening" || i.learningPoint?.id !== pointId));
+        const pointId = item.learningPoint.id;
+        setItems((old) =>
+          old.filter(
+            (i) =>
+              i.learningKind === "listening" || i.learningPoint?.id !== pointId,
+          ),
+        );
       }
       setItems((old) =>
         old.some((i) => i.id === updated.id)
@@ -557,7 +675,26 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       .map(([show, episodes]) => ({
         show,
         episodes: [...episodes.entries()]
-          .map(([id, episode]) => ({ id, ...episode, ready: episode.items.filter(ready), nextDue: Math.min(...episode.items.filter(i => isWatchReviewReady(i, Number.MAX_SAFE_INTEGER) && i.dueAtMs > now).map(i => i.dueAtMs)), items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
+          .map(([id, episode]) => ({
+            id,
+            ...episode,
+            ready: episode.items.filter(ready),
+            nextDue: Math.min(
+              ...episode.items
+                .filter(
+                  (i) =>
+                    isWatchReviewReady(i, Number.MAX_SAFE_INTEGER) &&
+                    i.dueAtMs > now,
+                )
+                .map((i) => i.dueAtMs),
+            ),
+            items: [...episode.items].sort(
+              (a, b) =>
+                a.lineStartMs - b.lineStartMs ||
+                a.createdAtMs - b.createdAtMs ||
+                a.id.localeCompare(b.id),
+            ),
+          }))
           .sort((left, right) =>
             left.title.localeCompare(right.title, undefined, {
               numeric: true,
@@ -613,11 +750,31 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </div>
       </header>
 
-      {lastKnown && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 p-4 text-sm">
-        <span>{lastKnown.focus} marked known.</span>
-        <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(lastKnown,"undo_known")}>Undo known</button>
-      </div>}
-      {backgroundReview && workerHealth && workerHealth !== "healthy" && <p role="alert" className="text-sm text-amber-700">Vocabulary preparation is waiting for the background service to recover. Saved requests are retained; retrying them will not restart the service.</p>}
+      {lastKnown && (
+        <div
+          role="status"
+          className={
+            "flex flex-wrap items-center justify-between gap-3 rounded-xl " +
+            "bg-surface-2 p-4 text-sm"
+          }
+        >
+          <span>{lastKnown.focus} marked known.</span>
+          <button
+            className={secondaryButton}
+            disabled={busy}
+            onClick={() => void correctVocabulary(lastKnown, "undo_known")}
+          >
+            Return to learning
+          </button>
+        </div>
+      )}
+      {backgroundReview && workerHealth && workerHealth !== "healthy" && (
+        <p role="alert" className="text-sm text-amber-700">
+          Vocabulary preparation is waiting for the background service to
+          recover. Saved requests are retained; retrying them will not restart
+          the service.
+        </p>
+      )}
       {error && (
         <div
           role="alert"
@@ -635,89 +792,71 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {!session ? (
         <>
-        {lang === "ja" && !backgroundReview && !vocabularyOwned && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
-        {correctionsAvailable && savedItems.some(i=>i.state==="candidate") && <details className="rounded-xl border border-border p-4">
-          <summary className="cursor-pointer font-medium">Optional vocabulary · {savedItems.filter(i=>i.state==="candidate").length}</summary>
-          <p className="my-3 text-sm text-muted">These words are waiting for your choice or the daily allowance. They are not in scheduled practice.</p>
-          <ul className="flex max-h-96 flex-col gap-4 overflow-auto">{savedItems.filter(i=>i.state==="candidate").map(candidate=><li key={candidate.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-border pt-3">
-            <div className="min-w-0 flex-1"><strong>{candidate.focus}</strong><p className="text-sm text-muted">{candidate.meaning}</p><p className="mt-1 text-sm">{candidate.lineText}</p></div>
-            <button className={secondaryButton} disabled={busy} onClick={()=>void correctVocabulary(candidate,"learn")}>Learn this</button>
-          </li>)}</ul>
-        </details>}
-        <section aria-label="Episodes" className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
-            <button className={secondaryButton} disabled={busy || loading} onClick={() => { void load(); refreshLibrary(); }}>Sync now</button>
-          </div>
-          {libraryWarning && <p className="text-sm text-muted">{libraryWarning}</p>}
-          {loading ? <p className="p-8 text-center text-muted">Loading your episodes…</p> : groupedItems.length === 0 ? (
-            <div className="rounded-2xl border border-border bg-surface p-8 text-center">
-              <h2 className="text-xl font-semibold">No saved episodes yet</h2>
-              <p className="mt-2 text-muted">Saved words and subtitle moments from your watching will appear here by episode.</p>
-            </div>
-          ) : groupedItems.map(show => (
-            <div key={show.show} className="overflow-hidden rounded-2xl border border-border bg-surface">
-              <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
-                <h2 className="font-semibold">{show.show}</h2>
-                <span className="text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
-              </div>
-              <div className="divide-y divide-border">
-                {show.episodes.map(episode => (
-                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
-                    className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
-                    disabled={busy || episode.ready.length === 0}
-                    onClick={() => startEpisode(show.show, episode.title, episode.items.filter(ready))}>
-                    <span className="min-w-0">
-                      <span className="block font-medium">{episode.title}</span>
-                      <span className="mt-1 block text-sm text-muted">{episode.ready.length} {episode.ready.length === 1 ? "item" : "items"} ready{episode.items.length === 0 ? " · No saved review items yet" : ` · ${episode.items.length} saved`}</span>
-                      {backgroundReview && <span className="mt-1 block text-xs text-muted">{preparationStatus(episode.id)}</span>}
-                      {Number.isFinite(episode.nextDue) && <span className="mt-1 block text-xs text-muted">Next review {new Date(episode.nextDue).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
-                    </span>
-                    {episode.ready.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
-        </>
-      ) : (
-      <section ref={practicePanel} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-2 px-5 py-4">
-          <span className="text-sm font-semibold">Episode session</span>
-          <span role="status" className="text-sm text-muted">{item ? `Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}` : "Session finished"}</span>
-        </div>
-        <div role="progressbar" aria-label="Episode progress" aria-valuemin={0} aria-valuemax={session.ids.length} aria-valuenow={session.ids.length - remaining.length} className="h-1 w-full bg-surface-2">
-          <div className="h-full bg-accent transition-all" style={{ width: `${100 * (session.ids.length - remaining.length) / (session.ids.length || 1)}%` }} />
-        </div>
-        {loading ? (
-          <div className="p-8 text-center text-muted">Loading your next moment…</div>
-        ) : item ? (
-          <article
-            key={item.id}
-            ref={reviewCard}
-            tabIndex={-1}
-            className="flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none sm:p-6"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-                <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
-                  {item.kind === "discovery" ? "AI discovery" : item.kind === "hover"
-                    ? "Paused moment"
-                    : item.kind === "refresh"
-                      ? "Brush up"
-                      : "Pick up"}
-                </span>
-                <span className="text-muted">{item.show || "Your watching"}</span>
-                {item.episodeTitle && (
-                  <>
-                    <span aria-hidden="true" className="text-muted">·</span>
-                    <span className="text-muted">{item.episodeTitle}</span>
-                  </>
-                )}
-              </div>
-              <button className={secondaryButton} disabled={busy} onClick={() => void rate("already_known")}>
-                I already know this
+          {lang === "ja" && !backgroundReview && !vocabularyOwned && (
+            <EpisodeDiscoveryPanel
+              episodes={recordedEpisodes}
+              items={items}
+              onAdded={() => void load(true)}
+            />
+          )}
+          {correctionsAvailable &&
+            savedItems.some((i) => i.state === "candidate") && (
+              <details className="rounded-xl border border-border p-4">
+                <summary className="cursor-pointer font-medium">
+                  Optional vocabulary ·{" "}
+                  {savedItems.filter((i) => i.state === "candidate").length}
+                </summary>
+                <p className="my-3 text-sm text-muted">
+                  These words are waiting for your choice or the daily
+                  allowance. They are not in scheduled practice.
+                </p>
+                <ul className="flex max-h-96 flex-col gap-4 overflow-auto">
+                  {savedItems
+                    .filter((i) => i.state === "candidate")
+                    .map((candidate) => (
+                      <li
+                        key={candidate.id}
+                        className={
+                          "flex flex-wrap items-start justify-between gap-3 " +
+                          "border-t border-border pt-3"
+                        }
+                      >
+                        <div className="min-w-0 flex-1">
+                          <strong>{candidate.focus}</strong>
+                          <p className="text-sm text-muted">
+                            {candidate.meaning}
+                          </p>
+                          <p className="mt-1 text-sm">{candidate.lineText}</p>
+                        </div>
+                        <button
+                          className={secondaryButton}
+                          disabled={busy}
+                          onClick={() =>
+                            void correctVocabulary(candidate, "learn")
+                          }
+                        >
+                          Learn this
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            )}
+          <section aria-label="Episodes" className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-muted">
+                {groupedItems.reduce((n, s) => n + s.episodes.length, 0)}{" "}
+                episodes · {filteredItems.length} items ready
+              </p>
+              <button
+                className={secondaryButton}
+                disabled={busy || loading}
+                onClick={() => {
+                  void load();
+                  refreshLibrary();
+                }}
+              >
+                Sync now
               </button>
             </div>
             {libraryWarning && (
@@ -799,6 +938,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                               ? " · No saved review items yet"
                               : ` · ${episode.items.length} saved`}
                           </span>
+                          {backgroundReview && (
+                            <span className="mt-1 block text-xs text-muted">
+                              {preparationStatus(episode.id)}
+                            </span>
+                          )}
                           {Number.isFinite(episode.nextDue) && (
                             <span className="mt-1 block text-xs text-muted">
                               Next review{" "}
@@ -1213,135 +1357,108 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </section>
       )}
 
-      {!session && <details className="rounded-2xl border border-border bg-surface">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 marker:hidden">
-          <div>
-            <h2 className="font-semibold">Review preferences</h2>
-            <p className="mt-1 text-sm text-muted">
-              Daily limit, AI selection, and learning evidence
-            </p>
-          </div>
-          <span aria-hidden="true" className="text-muted">⌄</span>
-        </summary>
-        <div className="flex flex-col gap-6 border-t border-border p-5">
-          <label className="flex items-start gap-3">
-            <input type="checkbox" checked={backgroundReview} disabled={busy || loading || !backgroundAvailable} onChange={async()=>{
-              setBusy(true);try { const r=await api.putSetting("saviBackgroundReview",!backgroundReview,Date.now());setBackgroundReview(r.value===true); } catch(e){setError(String(e));}finally{setBusy(false);}
-            }} />
-            <span><strong className="block text-sm">Prepare vocabulary in the background</strong><span className="text-xs text-muted">Analyze Japanese subtitles on the server ahead of review. Paused hovers add uncovered vocabulary using your Savi baseline. Anki stays a one-time source.</span>{!backgroundAvailable && <span className="block text-xs text-muted">Available after the background-review server update.</span>}</span>
-          </label>
-          <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              <strong className="block text-sm">New hover items per day</strong>
-              <span className="text-xs text-muted">{backgroundReview || vocabularyOwned ? "Up to 20 new vocabulary items; due reviews do not use this allowance" : "Up to 20 hover picks, plus a separate allowance of 10 episode discoveries"}</span>
+      {!session && (
+        <details className="rounded-2xl border border-border bg-surface">
+          <summary
+            className={
+              "flex cursor-pointer list-none items-center justify-between " +
+              "gap-4 p-5 marker:hidden"
+            }
+          >
+            <div>
+              <h2 className="font-semibold">Review preferences</h2>
+              <p className="mt-1 text-sm text-muted">
+                Daily limit, AI selection, and learning evidence
+              </p>
+            </div>
+            <span aria-hidden="true" className="text-muted">
+              ⌄
             </span>
           </summary>
           <div className="flex flex-col gap-6 border-t border-border p-5">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={backgroundReview}
+                disabled={busy || loading || !backgroundAvailable}
+                onChange={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await api.putSetting(
+                      "saviBackgroundReview",
+                      !backgroundReview,
+                      Date.now(),
+                    );
+                    setBackgroundReview(r.value === true);
+                  } catch (e) {
+                    setError(String(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              />
+              <span>
+                <strong className="block text-sm">
+                  Prepare vocabulary in the background
+                </strong>
+                <span className="text-xs text-muted">
+                  Analyze synced Japanese transcripts and Reading documents on
+                  the server ahead of review, including existing synced content.
+                  Paused hovers add uncovered vocabulary using your Savi
+                  baseline. Anki stays a one-time source.
+                </span>
+                {!backgroundAvailable && (
+                  <span className="block text-xs text-muted">
+                    Available after the background-review server update.
+                  </span>
+                )}
+              </span>
+            </label>
             <label
               className={
                 "flex flex-col gap-2 sm:flex-row sm:items-center " +
                 "sm:justify-between"
               }
             >
-              {[0, 1, 3, 5, 10, 20].map((number) => (
-                <option key={number} value={number}>{number}</option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-start gap-3">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={autoAdmit}
-              disabled={busy}
-              onChange={async () => {
-                setBusy(true);
-                try {
-                  const result = await api.putSetting("saviAutoAdmit", !autoAdmit, Date.now());
-                  setAutoAdmit(result.value === true);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span>
-              <strong className="block text-sm">Automatically add strong AI picks</strong>
-              <span className="text-xs text-muted">Adds candidates within your daily limit; everything else stays saved for you to choose.</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-3">
-            <input className="mt-1" type="checkbox" checked={hoverEnabled} disabled={busy || loading} onChange={() => void toggleHover()} />
-            <span>
-              <strong className="block text-sm">Learn from paused subtitle hovers</strong>
-              <span className="text-xs text-muted">After 1.5 seconds, AI can save useful lines from the browser extension.</span>
-            </span>
-          </label>
-          {!backgroundReview && !vocabularyOwned && <><label className="flex items-start gap-3">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={recordedHistoryComplete}
-              disabled={busy || loading}
-              onChange={async () => {
-                setBusy(true);
-                try {
-                  const result = await api.putSetting("saviRecordedHistoryComplete", !recordedHistoryComplete, Date.now());
-                  setRecordedHistoryComplete(result.value === true);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span>
-              <strong className="block text-sm">Use Anki and Savi as my complete knowledge baseline</strong>
-              <span className="text-xs text-muted">Words absent from both histories count as new when AI evaluates a line.</span>
-            </span>
-          </label>
-          <div className="rounded-xl bg-surface-2 p-4">
-            <p className="text-sm font-medium">
-              Anki evidence · {ankiKnowledge.state === "syncing"
-                ? "refreshing…"
-                : ankiKnowledge.lastUpdatedMs
-                  ? `${ankiKnowledge.entries.toLocaleString()} entries`
-                  : "not refreshed"}
-            </p>
-            {ankiKnowledge.lastUpdatedMs && (
-              <p className="mt-1 text-xs text-muted">Updated {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}</p>
-            )}
-            {ankiKnowledge.note && <p className="mt-2 text-xs text-muted">{ankiKnowledge.note}</p>}
-            {ankiKnowledge.truncated && <p className="mt-2 text-xs text-muted">The strongest entries were kept within the snapshot limit.</p>}
-            <button className={`${secondaryButton} mt-3`} disabled={ankiKnowledge.state === "syncing"} onClick={() => void refreshAnkiKnowledge(lang, { force: true })}>
-              Refresh Anki evidence
-            </button>
-          </div>
-          </>}
-          {backgroundReview && <>
-
-          <p className="text-sm text-muted" role="status">
-            Background vocabulary: {contentProgress.filter(j=>['staged','queued','running','retry'].includes(j.status)).reduce((n,j)=>n+j.count,0)} preparing · {contentProgress.filter(j=>['ready','complete'].includes(j.status)).reduce((n,j)=>n+j.count,0)} prepared · {contentProgress.filter(j=>j.status==='failed').reduce((n,j)=>n+j.count,0)} need attention. Preparing a sentence does not add it to practice.
-          </p>{contentProgress.some(j=>['failed','deferred'].includes(j.status)) && <button className={secondaryButton} disabled={busy} onClick={async()=>{setBusy(true);try{await watchReviewRequest('/retry','POST',{});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}}>Retry vocabulary analysis</button>}</>}
-          <details className="rounded-xl border border-border p-4">
-            <summary className="cursor-pointer text-sm font-medium">
-              AI activity · {decisions.filter((decision) => decision.lang === lang && decision.status === "pending").length} pending
-            </summary>
-            <p className="my-3 text-xs text-muted">Recent subtitle-hover decisions and the evidence behind them.</p>
-            {decisions.filter((decision) => decision.lang === lang).length === 0 ? (
-              <p className="text-sm text-muted">No hover candidates assessed yet.</p>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {decisions.filter((decision) => decision.lang === lang).map((decision) => (
-                  <li key={decision.id} className="border-t border-border pt-3">
-                    <strong className="text-sm">
-                      {decision.status === "saved" ? "Saved" : decision.status === "skipped" ? "Skipped" : "Pending"}
-                    </strong>
-                    <p lang={lang}>{decision.lineText}</p>
-                    <p className="text-sm text-muted">{decision.reason}</p>
-                    {decision.model && <p className="text-xs text-muted">{decision.model}</p>}
-                  </li>
+              <span>
+                <strong className="block text-sm">
+                  New hover items per day
+                </strong>
+                <span className="text-xs text-muted">
+                  {backgroundReview || vocabularyOwned
+                    ? "Up to 20 new vocabulary items; due reviews do not " +
+                      "use this allowance"
+                    : "Up to 20 hover picks, plus a separate allowance of " +
+                      "10 episode discoveries"}
+                </span>
+              </span>
+              <select
+                aria-label="New hover items per day"
+                className={`savi-select ${secondaryButton}`}
+                style={{ fontSize: "1rem" }}
+                value={dailyLimit}
+                disabled={busy}
+                onChange={async (event) => {
+                  const value = Number(event.target.value);
+                  setBusy(true);
+                  try {
+                    await api.putSetting(
+                      "saviDailyAdmissions",
+                      value,
+                      Date.now(),
+                    );
+                    setDailyLimit(value);
+                  } catch (cause) {
+                    setError(String(cause));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {[0, 1, 3, 5, 10, 20].map((number) => (
+                  <option key={number} value={number}>
+                    {number}
+                  </option>
                 ))}
               </select>
             </label>
@@ -1395,69 +1512,122 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 </span>
               </span>
             </label>
-            <label className="flex items-start gap-3">
-              <input
-                className="mt-1"
-                type="checkbox"
-                checked={recordedHistoryComplete}
-                disabled={busy || loading}
-                onChange={async () => {
-                  setBusy(true);
-                  try {
-                    const result = await api.putSetting(
-                      "saviRecordedHistoryComplete",
-                      !recordedHistoryComplete,
-                      Date.now(),
-                    );
-                    setRecordedHistoryComplete(result.value === true);
-                  } catch (cause) {
-                    setError(String(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-              <span>
-                <strong className="block text-sm">
-                  Use Anki and Savi as my complete knowledge baseline
-                </strong>
-                <span className="text-xs text-muted">
-                  Words absent from both histories count as new when AI
-                  evaluates a line.
-                </span>
-              </span>
-            </label>
-            <div className="rounded-xl bg-surface-2 p-4">
-              <p className="text-sm font-medium">
-                Anki evidence ·{" "}
-                {ankiKnowledge.state === "syncing"
-                  ? "refreshing…"
-                  : ankiKnowledge.lastUpdatedMs
-                    ? `${ankiKnowledge.entries.toLocaleString()} entries`
-                    : "not refreshed"}
-              </p>
-              {ankiKnowledge.lastUpdatedMs && (
-                <p className="mt-1 text-xs text-muted">
-                  Updated{" "}
-                  {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}
+            {!backgroundReview && !vocabularyOwned && (
+              <>
+                <label className="flex items-start gap-3">
+                  <input
+                    className="mt-1"
+                    type="checkbox"
+                    checked={recordedHistoryComplete}
+                    disabled={busy || loading}
+                    onChange={async () => {
+                      setBusy(true);
+                      try {
+                        const result = await api.putSetting(
+                          "saviRecordedHistoryComplete",
+                          !recordedHistoryComplete,
+                          Date.now(),
+                        );
+                        setRecordedHistoryComplete(result.value === true);
+                      } catch (cause) {
+                        setError(String(cause));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                  <span>
+                    <strong className="block text-sm">
+                      Use Anki and Savi as my complete knowledge baseline
+                    </strong>
+                    <span className="text-xs text-muted">
+                      Words absent from both histories count as new when AI
+                      evaluates a line.
+                    </span>
+                  </span>
+                </label>
+                <div className="rounded-xl bg-surface-2 p-4">
+                  <p className="text-sm font-medium">
+                    Anki evidence ·{" "}
+                    {ankiKnowledge.state === "syncing"
+                      ? "refreshing…"
+                      : ankiKnowledge.lastUpdatedMs
+                        ? `${ankiKnowledge.entries.toLocaleString()} entries`
+                        : "not refreshed"}
+                  </p>
+                  {ankiKnowledge.lastUpdatedMs && (
+                    <p className="mt-1 text-xs text-muted">
+                      Updated{" "}
+                      {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}
+                    </p>
+                  )}
+                  {ankiKnowledge.note && (
+                    <p className="mt-2 text-xs text-muted">
+                      {ankiKnowledge.note}
+                    </p>
+                  )}
+                  {ankiKnowledge.truncated && (
+                    <p className="mt-2 text-xs text-muted">
+                      The strongest entries were kept within the snapshot limit.
+                    </p>
+                  )}
+                  <button
+                    className={`${secondaryButton} mt-3`}
+                    disabled={ankiKnowledge.state === "syncing"}
+                    onClick={() =>
+                      void refreshAnkiKnowledge(lang, { force: true })
+                    }
+                  >
+                    Refresh Anki evidence
+                  </button>
+                </div>
+              </>
+            )}
+            {backgroundReview && (
+              <>
+                <p className="text-sm text-muted" role="status">
+                  Background vocabulary:{" "}
+                  {contentProgress
+                    .filter((j) =>
+                      ["staged", "queued", "running", "retry"].includes(
+                        j.status,
+                      ),
+                    )
+                    .reduce((n, j) => n + j.count, 0)}{" "}
+                  preparing ·{" "}
+                  {contentProgress
+                    .filter((j) => ["ready", "complete"].includes(j.status))
+                    .reduce((n, j) => n + j.count, 0)}{" "}
+                  prepared ·{" "}
+                  {contentProgress
+                    .filter((j) => j.status === "failed")
+                    .reduce((n, j) => n + j.count, 0)}{" "}
+                  need attention. Preparing a sentence does not add it to
+                  practice.
                 </p>
-              )}
-              {ankiKnowledge.note && (
-                <p className="mt-2 text-xs text-muted">{ankiKnowledge.note}</p>
-              )}
-              {ankiKnowledge.truncated && (
-                <p className="mt-2 text-xs text-muted">
-                  The strongest entries were kept within the snapshot limit.
-                </p>
-              )}
-              <button
-                className={`${secondaryButton} mt-3`}
-                disabled={ankiKnowledge.state === "syncing"}
-                onClick={() => void refreshAnkiKnowledge(lang, { force: true })}
-              >
-                Refresh Anki evidence
-              </button>
-            </div>
+                {contentProgress.some((j) =>
+                  ["failed", "deferred", "source_blocked"].includes(j.status),
+                ) && (
+                  <button
+                    className={secondaryButton}
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await watchReviewRequest("/retry", "POST", {});
+                        await load();
+                      } catch (e) {
+                        setError(String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Retry vocabulary analysis
+                  </button>
+                )}
+              </>
+            )}
             <details className="rounded-xl border border-border p-4">
               <summary className="cursor-pointer text-sm font-medium">
                 AI activity ·{" "}

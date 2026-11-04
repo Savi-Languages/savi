@@ -54,8 +54,10 @@ impl ContentCommit {
         ids.sort();
         ids.dedup();
         let episode = self.episode_id.replace(':', "_");
-        let fingerprint =
-            hash(&serde_json::to_string(&(VERSION, &episode, &ids, self.deleted)).unwrap());
+        let fingerprint = hash(
+            &serde_json::to_string(&(VERSION, &episode, &ids, self.deleted))
+                .unwrap(),
+        );
         Manifest {
             source_id: self.source_id.clone(),
             episode_id: episode,
@@ -79,7 +81,10 @@ pub fn item_source_key(item: &crate::watch_review::WatchItem) -> String {
         .unwrap(),
     )
 }
-pub fn refresh_source(item: &mut crate::watch_review::WatchItem, job: &super::Job) {
+pub fn refresh_source(
+    item: &mut crate::watch_review::WatchItem,
+    job: &super::Job,
+) {
     item.episode_id = job.line.episode_id.clone();
     item.show = job.line.show.clone();
     item.episode_title = job.line.episode_title.clone();
@@ -89,8 +94,13 @@ pub fn refresh_source(item: &mut crate::watch_review::WatchItem, job: &super::Jo
     item.context = job.line.context.clone();
 }
 pub fn source_patch(job: &super::Job) -> serde_json::Value {
-    serde_json::json!({"episodeId":job.line.episode_id,"show":job.line.show,"episodeTitle":job.line.episode_title,
-        "lineStartMs":job.line.line_start_ms,"lineEndMs":job.line.line_end_ms,"lineText":job.line.line_text,"context":job.line.context})
+    serde_json::json!({"episodeId":job.line.episode_id,
+        "show":job.line.show,
+        "episodeTitle":job.line.episode_title,
+        "lineStartMs":job.line.line_start_ms,
+            "lineEndMs":job.line.line_end_ms,
+            "lineText":job.line.line_text,
+        "context":job.line.context})
 }
 pub async fn commit(
     State(s): State<Arc<AppState>>,
@@ -98,7 +108,9 @@ pub async fn commit(
     Json(body): Json<ContentCommit>,
 ) -> ApiResult<Json<Manifest>> {
     if !body.deleted && !super::captured_upload_allowed(&s, &user).await? {
-        return Err(ApiError::bad_request("Background review and transcript sync must both be enabled"));
+        return Err(ApiError::bad_request(
+            "Background review and transcript sync must both be enabled",
+        ));
     }
     if body.source_id.is_empty()
         || body.source_id.len() > 512
@@ -107,17 +119,19 @@ pub async fn commit(
         || body.expected_revision < 0
         || body.analysis_ids.len() > 10000
         || (body.deleted && !body.analysis_ids.is_empty())
-        || body
-            .analysis_ids
-            .iter()
-            .any(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+        || (!body.deleted && body.analysis_ids.is_empty())
+        || body.analysis_ids.iter().any(|id| {
+            id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
     {
         return Err(ApiError::bad_request("Invalid content snapshot"));
     }
-    let Some(manifest) = s.store.review_commit_content(&user, &body).await? else {
+    let Some(manifest) = s.store.review_commit_content(&user, &body).await?
+    else {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
-            "A newer transcript snapshot exists; refresh the source before replacing it",
+            "A newer transcript snapshot exists; refresh the source before \
+                 replacing it",
         ));
     };
     Ok(Json(manifest))
@@ -139,5 +153,13 @@ pub fn job_source_key(job: &super::Job) -> String {
 
 /// Hovers can carry less surrounding text than a prepared source snapshot.
 pub fn cue_key(job: &super::Job) -> String {
-    hash(&serde_json::to_string(&(&job.line.lang, job.line.episode_id.replace(':', "_"), job.line.line_start_ms, &job.line.line_text)).unwrap())
+    hash(
+        &serde_json::to_string(&(
+            &job.line.lang,
+            job.line.episode_id.replace(':', "_"),
+            job.line.line_start_ms,
+            &job.line.line_text,
+        ))
+        .unwrap(),
+    )
 }

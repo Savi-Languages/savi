@@ -2521,7 +2521,13 @@ pub fn bucket_standings(
         if agg.knowledge_bucket.is_some() {
             // Imported coverage has no inferred date; genuine action dates
             // survive. Explicit Learn also beats an old mature card.
-            out.insert(lemma.clone(), BucketStanding { bucket, entered_at_ms: agg.bucket_since_ms });
+            out.insert(
+                lemma.clone(),
+                BucketStanding {
+                    bucket,
+                    entered_at_ms: agg.bucket_since_ms,
+                },
+            );
             continue;
         }
         out.insert(

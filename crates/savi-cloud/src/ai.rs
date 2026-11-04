@@ -548,6 +548,16 @@ fn openai_body(
         // a roleplay scene needs a short line in character, not deliberation.
         body["reasoning_effort"] = serde_json::json!("low");
     }
+    if p.name.starts_with("review-analysis-") {
+        body["response_format"] = serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {
+                "name": "review_analysis",
+                "strict": true,
+                "schema": crate::review_pipeline::output_schema(),
+            },
+        });
+    }
     // Watch-review providers (SV-49) want a JSON object and moderate reasoning.
     if p.name.starts_with("watch-review-") {
         body["response_format"] = serde_json::json!({ "type": "json_object" });
@@ -567,14 +577,7 @@ fn call_openai(
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
-    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
-    if p.name.starts_with("review-analysis-") {
-        body["response_format"]=serde_json::json!({"type":"json_schema","json_schema":{"name":"review_analysis","strict":true,"schema":crate::review_pipeline::output_schema()}});
-    }
-    if p.name.starts_with("watch-review-") {
-        body["response_format"]=serde_json::json!({"type":"json_object"});
-        body["reasoning_effort"]=serde_json::json!("medium");
-    }
+    let body = openai_body(p, msgs, max_tokens);
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("authorization", &format!("Bearer {}", p.key))
@@ -639,8 +642,47 @@ fn anthropic_body(
         body["system"] = serde_json::Value::Array(system);
     }
     if p.name.starts_with("review-analysis-") {
-        body["output_config"]=serde_json::json!({"format":{"type":"json_schema","schema":crate::review_pipeline::output_schema()}});
+        body["output_config"] = serde_json::json!({
+            "format": {
+                "type": "json_schema",
+                "schema": crate::review_pipeline::output_schema(),
+            },
+        });
     }
+    if max_tokens <= DEFAULT_CHAT_MAX_TOKENS
+        && anthropic_thinks_by_default(&p.model)
+    {
+        // The Anthropic side of `low_reasoning`. These models think when no
+        // `thinking` is sent, and `max_tokens` bounds thinking plus answer:
+        // a scene beat on the default budget came back as thinking blocks
+        // and no text at all. Effort is the only lever some of them accept
+        // (disabling thinking is a 400 on Opus 5.5 and Sonnet 5.5). Calls
+        // that asked for more room, like the planner, keep the default.
+        body["output_config"] = serde_json::json!({ "effort": "low" });
+    }
+    body
+}
+
+/// Claude models that think when the request omits `thinking`, and accept
+/// `output_config.effort`. Haiku 4.5 and older do neither, and reject effort.
+fn anthropic_thinks_by_default(model: &str) -> bool {
+    [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-haiku-5",
+        "claude-fable-",
+        "claude-mythos-",
+    ]
+    .iter()
+    .any(|family| model.starts_with(family))
+}
+
+fn call_anthropic(
+    p: &ChatProvider,
+    messages: &[ChatMessage],
+    max_tokens: u32,
+) -> Result<Completion, LlmError> {
+    let body = anthropic_body(p, messages, max_tokens);
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("x-api-key", &p.key)
@@ -3220,45 +3262,120 @@ pub fn select_watch_line(
 ) -> Option<ChatResponse> {
     strong_learning_chat(ai, user, messages, 4096, "watch-review")
 }
-fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Option<ChatResponse> {
-    strong_learning_result(ai,messages,max_tokens,prefix).ok()
+/// The strong-model chain, for learning cards, watch review and discovery.
+///
+/// Same rule as every other AI path (SV-10): **the user's own keys are spent
+/// before savi's.** For each strong provider the user's key comes first and
+/// savi's is the fallback. The MODEL is this path's choice, not the key's —
+/// a learning card is the one place quality is the point, and the per-key
+/// model a user picks in settings governs the fast/quality paths, not this
+/// one. Whose credential is spent is the promise; which model is the
+/// preference, exactly as `for_profile` treats latency.
+/// The strong chain's models, per provider. Shown in settings as the learning
+/// default, so a savi-cloud test holds `aiProviders.ts` to these.
+pub const STRONG_ANTHROPIC_MODEL: &str = "claude-opus-5";
+pub const STRONG_OPENROUTER_MODEL: &str = "google/gemini-3.1-pro-preview";
+pub const STRONG_GEMINI_MODEL: &str = "gemini-3.1-pro-preview";
+
+fn strong_learning_chat(
+    ai: &AiState,
+    user: &UserAi,
+    messages: &[ChatMessage],
+    max_tokens: u32,
+    prefix: &str,
+) -> Option<ChatResponse> {
+    strong_learning_result(ai, user, messages, max_tokens, prefix).ok()
 }
-fn strong_learning_result(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Result<ChatResponse,String> {
-    let providers:Vec<_>=["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
-        let mut p=ai.chat_providers.iter().find(|p|p.name==name)?.clone();
-        p.model=match name {
-            "anthropic" => "claude-opus-5",
-            "openrouter" => "google/gemini-3.1-pro-preview",
-            _ => "gemini-3.1-pro-preview",
-        }.into();
-        p.name=format!("{prefix}-{name}");p.timeout=Duration::from_secs(40);Some(p)
-    }).collect();
-    // One call per endpoint; transient errors are retried by the durable outbox,
-    // rather than exhausting its 90-second request deadline here.
+fn strong_learning_result(
+    ai: &AiState,
+    user: &UserAi,
+    messages: &[ChatMessage],
+    max_tokens: u32,
+    prefix: &str,
+) -> Result<ChatResponse, String> {
+    let strong = |name: &str, own: bool| -> String {
+        // The user's own learning-model choice, on the user's own key only.
+        // On savi's key it is savi's model, whatever the learner picked.
+        if let Some(m) = user.learning_models.get(name).filter(|_| own) {
+            return m.clone();
+        }
+        match name {
+            "anthropic" => STRONG_ANTHROPIC_MODEL,
+            "openrouter" => STRONG_OPENROUTER_MODEL,
+            _ => STRONG_GEMINI_MODEL,
+        }
+        .into()
+    };
+    let pick = |pool: &[ChatProvider]| -> Vec<ChatProvider> {
+        ["anthropic", "openrouter", "gemini"]
+            .into_iter()
+            .filter_map(|name| {
+                let mut p = pool.iter().find(|p| p.name == name)?.clone();
+                p.model = strong(name, p.own);
+                p.name = format!("{prefix}-{name}");
+                p.timeout = Duration::from_secs(40);
+                Some(p)
+            })
+            .collect()
+    };
+    let providers: Vec<_> =
+        [pick(&user.chat), pick(&ai.chat_providers)].concat();
+    // One call per endpoint; transient errors are retried by the durable
+    // outbox, rather than exhausting its 90-second request deadline here.
     let started = Instant::now();
-    if providers.is_empty() { return Err("provider_configuration".into()); }
-    let count=providers.len();
-    let mut retryable=false;
-    let mut failures=Vec::new();
-    for (index,mut p) in providers.into_iter().enumerate() {
-        let remaining = Duration::from_secs(80).saturating_sub(started.elapsed());
-        if remaining < Duration::from_secs(1) { retryable=true; break; }
+    if providers.is_empty() {
+        return Err("provider_configuration".into());
+    }
+    let count = providers.len();
+    let mut retryable = false;
+    let mut failures = Vec::new();
+    for (index, mut p) in providers.into_iter().enumerate() {
+        let remaining =
+            Duration::from_secs(80).saturating_sub(started.elapsed());
+        if remaining < Duration::from_secs(1) {
+            retryable = true;
+            break;
+        }
         // Leave a real request allowance for every configured review fallback.
-        p.timeout = if prefix == "review-analysis" { p.timeout.min(remaining / (count-index) as u32) } else { p.timeout.min(remaining) };
+        p.timeout = if prefix == "review-analysis" {
+            p.timeout.min(remaining / (count - index) as u32)
+        } else {
+            p.timeout.min(remaining)
+        };
         match ai.transport.chat(&p, messages, max_tokens) {
             Ok(c) if !c.truncated && !c.text.trim().is_empty() => {
-                return Ok(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false });
+                return Ok(ChatResponse {
+                    text: c.text,
+                    provider: p.name,
+                    model: p.model,
+                    truncated: false,
+                    usage: c.usage,
+                });
             }
-            Ok(c) => { retryable=true; eprintln!("[warn] {}: incomplete response (truncated={})", p.name, c.truncated); }
+            Ok(c) => {
+                retryable = true;
+                eprintln!(
+                    "[warn] {}: incomplete response (truncated={})",
+                    p.name, c.truncated
+                );
+            }
             Err(LlmError::Status(status, _)) => {
-                retryable |= !matches!(status,400|401|402|403|404|422);
-                failures.push(format!("{}:{status}",p.name));
+                retryable |=
+                    !matches!(status, 400 | 401 | 402 | 403 | 404 | 422);
+                failures.push(format!("{}:{status}", p.name));
                 eprintln!("[warn] {}: HTTP {}", p.name, status);
             }
-            Err(LlmError::Other(_)) => { retryable=true; eprintln!("[warn] {}: transport or response failure", p.name); }
+            Err(LlmError::Other(_)) => {
+                retryable = true;
+                eprintln!("[warn] {}: transport or response failure", p.name);
+            }
         }
     }
-    Err(if retryable { "provider_unavailable".into() } else {format!("provider_attention:{}",failures.join(","))})
+    Err(if retryable {
+        "provider_unavailable".into()
+    } else {
+        format!("provider_attention:{}", failures.join(","))
+    })
 }
 
 /// Whole-episode discovery produces a bounded ranked set, using strong
@@ -3271,9 +3388,21 @@ pub fn select_episode_discoveries(
     strong_learning_chat(ai, user, messages, 8192, "episode-discovery")
 }
 
-/// Dictionary-grounded background analysis uses a constrained schema and strong lane.
-pub fn analyze_review(ai:&AiState,messages:&[ChatMessage])->Result<ChatResponse,String>{
-    strong_learning_result(ai,messages,8192,"review-analysis")
+/// Dictionary-grounded background analysis uses a constrained schema and strong
+/// lane.
+pub fn analyze_review(
+    ai: &AiState,
+    messages: &[ChatMessage],
+) -> Result<ChatResponse, String> {
+    // A background job has no signed-in request whose key chain it could spend,
+    // so this lane runs on savi's providers only.
+    strong_learning_result(
+        ai,
+        &UserAi::default(),
+        messages,
+        8192,
+        "review-analysis",
+    )
 }
 
 #[cfg(test)]
@@ -3281,16 +3410,47 @@ mod review_failure_tests {
     use super::*;
     #[test]
     fn permanent_failures_stop_while_transient_routes_can_retry_or_fall_back() {
-        for (second,expected) in [(402,"provider_attention:"),(429,"provider_unavailable"),(503,"provider_unavailable")] {
-            let fake=Arc::new(FakeLlm::new().with_chat("review-analysis-anthropic",Err(401)).with_chat("review-analysis-openrouter",Err(second)));
-            let ai=AiState::from_parts(vec![ChatProvider::new("anthropic",true,"x"),ChatProvider::new("openrouter",false,"x")],vec![],fake.clone());
-            let error=analyze_review(&ai,&[]).err().unwrap();
-            assert!(error.starts_with(expected),"{error}");
-            if second==402 {assert!(error.contains("anthropic:401")&&error.contains("openrouter:402"));}
-            assert_eq!(fake.chat_calls().len(),2);
+        for (second, expected) in [
+            (402, "provider_attention:"),
+            (429, "provider_unavailable"),
+            (503, "provider_unavailable"),
+        ] {
+            let fake = Arc::new(
+                FakeLlm::new()
+                    .with_chat("review-analysis-anthropic", Err(401))
+                    .with_chat("review-analysis-openrouter", Err(second)),
+            );
+            let ai = AiState::from_parts(
+                vec![
+                    ChatProvider::new("anthropic", true, "x"),
+                    ChatProvider::new("openrouter", false, "x"),
+                ],
+                vec![],
+                fake.clone(),
+            );
+            let error = analyze_review(&ai, &[]).err().unwrap();
+            assert!(error.starts_with(expected), "{error}");
+            if second == 402 {
+                assert!(
+                    error.contains("anthropic:401")
+                        && error.contains("openrouter:402")
+                );
+            }
+            assert_eq!(fake.chat_calls().len(), 2);
         }
-        let fake=Arc::new(FakeLlm::new().with_chat("review-analysis-anthropic",Err(401)).with_chat("review-analysis-gemini",Ok("{}")));
-        let ai=AiState::from_parts(vec![ChatProvider::new("anthropic",true,"x"),ChatProvider::new("gemini",false,"x")],vec![],fake);
-        assert!(analyze_review(&ai,&[]).is_ok());
+        let fake = Arc::new(
+            FakeLlm::new()
+                .with_chat("review-analysis-anthropic", Err(401))
+                .with_chat("review-analysis-gemini", Ok("{}")),
+        );
+        let ai = AiState::from_parts(
+            vec![
+                ChatProvider::new("anthropic", true, "x"),
+                ChatProvider::new("gemini", false, "x"),
+            ],
+            vec![],
+            fake,
+        );
+        assert!(analyze_review(&ai, &[]).is_ok());
     }
 }

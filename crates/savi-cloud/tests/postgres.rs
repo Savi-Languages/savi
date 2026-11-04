@@ -735,24 +735,27 @@ async fn every_maturity_state_round_trips_on_real_postgres() {
     let user = format!("it-maturity-{}", uuid::Uuid::new_v4());
     let version = savi_cloud::lemma_state::PROJECTION_VERSION;
 
-    let row = |lemma: &str, maturity, bucket_since| savi_cloud::lemma_state::LemmaRow {
-        lemma: lemma.into(),
-        cards: Default::default(),
-        surface_upper: 0,
-        surface_total: 1,
-        encountered_as: Vec::new(),
-        review_days: Vec::new(),
-        agg: savi_core::vocab::LemmaAgg {
-            knowledge_bucket: None,
-            exposures: 1,
-            exposure_days: Default::default(),
-            first_seen_ms: Some(1_753_000_000_000),
-            last_seen_ms: 1_753_000_000_000,
-            latest_known_at: None,
-            latest_box_at: None,
-            bucket_since_ms: bucket_since,
-        },
-        maturity,
+    let row = |lemma: &str, maturity, bucket_since| {
+        savi_cloud::lemma_state::LemmaRow {
+            lemma: lemma.into(),
+            cards: Default::default(),
+            surface_upper: 0,
+            surface_total: 1,
+            encountered_as: Vec::new(),
+            review_days: Vec::new(),
+            agg: savi_core::vocab::LemmaAgg {
+                knowledge_bucket: None,
+                exposures: 1,
+                exposure_days: Default::default(),
+                first_seen_ms: Some(1_753_000_000_000),
+                last_seen_ms: 1_753_000_000_000,
+                latest_known_at: None,
+                latest_box_at: None,
+                bucket_since_ms: bucket_since,
+            },
+            maturity,
+            scene_lapses: Vec::new(),
+        }
     };
     let saved = savi_cloud::store::PersistedProjection {
         rows: vec![

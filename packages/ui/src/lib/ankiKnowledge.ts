@@ -144,10 +144,19 @@ export function refreshAnkiKnowledge(
   publish({ state: "syncing", note: null });
   const task = (async () => {
     try {
-      const settings = await api.getSettings();
-      if (requestGeneration !== generation || api.token !== cloudToken) return current;
-      if (settings.settings.saviBackgroundReview?.value === true || settings.settings.saviVocabularyBootstrapped?.value === true) {
-        publish({ state: "idle", note: "Savi owns your vocabulary baseline. Recurring Anki sync is disabled." });
+      const settings = await api.getSettings("ankiKnowledge");
+      if (requestGeneration !== generation || api.token !== cloudToken)
+        return current;
+      if (
+        settings.settings.saviBackgroundReview?.value === true ||
+        settings.settings.saviVocabularyBootstrapped?.value === true
+      ) {
+        publish({
+          state: "idle",
+          note:
+            "Savi owns your vocabulary baseline. Recurring Anki sync is " +
+            "disabled.",
+        });
         return current;
       }
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {

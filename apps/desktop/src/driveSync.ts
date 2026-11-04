@@ -180,9 +180,16 @@ export interface DriveSyncDeps {
    *  · 0:00", play errors) even though the bytes are safe in Drive. Optional —
    *  a host that doesn't track this just keeps the old delete-eagerly shape. */
   openEpisodes?: () => string[];
-  /** Acknowledge review preparation before reclaiming its only local transcript.
-   * Uploads have already succeeded. False/throw retains files for the next cycle. */
-  beforeReclaim?: (episode: EpisodeSummary, manifest: SyncManifest, daemon: {url:string; token:string}) => Promise<boolean>;
+  /** Acknowledge review preparation before reclaiming its only local
+   * transcript.
+   * Uploads have already succeeded. False/throw retains files for the next
+   * cycle.
+   */
+  beforeReclaim?: (
+    episode: EpisodeSummary,
+    manifest: SyncManifest,
+    daemon: { url: string; token: string },
+  ) => Promise<boolean>;
 }
 
 const MIME: Record<SyncFileKind, string> = {
@@ -628,18 +635,26 @@ export async function driveSyncCycle(
         }
         let prepared = deps.cloudToken() === cycleToken;
         try {
-          if (prepared && deps.beforeReclaim) prepared = await deps.beforeReclaim(episode, manifest, daemon);
-        } catch { prepared = false; }
+          if (prepared && deps.beforeReclaim)
+            prepared = await deps.beforeReclaim(episode, manifest, daemon);
+        } catch {
+          prepared = false;
+        }
         if (!prepared || deps.cloudToken() !== cycleToken) {
           result.keptLocal += 1;
-          result.note = "Uploaded safely; keeping local files until vocabulary preparation syncs.";
+          result.note =
+            "Uploaded safely; keeping local files until vocabulary " +
+            "preparation syncs.";
           continue;
         }
         // Every artifact is verified and preparation acknowledged → reclaim.
-        const del = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`, {
-          method: "DELETE",
-          headers: daemonAuth,
-        });
+        const del = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`,
+          {
+            method: "DELETE",
+            headers: daemonAuth,
+          },
+        );
         if (del.ok) {
           result.deleted += 1;
         } else if (del.status === 409) {
@@ -768,11 +783,23 @@ function tauriDeps(): DriveSyncDeps {
     openEpisodes: openEpisodeIds,
     beforeReclaim: async (episode, manifest, daemon) => {
       if (baseLang(episode.lang) !== "ja") return true;
-      const response = await tauriFetch(`${daemon.url.replace(/\/+$/, "")}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sidecar`, {
-        headers: {authorization: `Bearer ${daemon.token}`},
-      });
-      if (!response.ok) throw new Error("Transcript unavailable for preparation");
-      return prepareEpisodeVocabulary({...episode, title: episode.title ?? manifest.episodeId, captureId: manifest.captureId}, await response.json() as Sidecar);
+      const response = await tauriFetch(
+        `${daemon.url.replace(/\/+$/, "")}/v2/episodes/` +
+          `${encodeURIComponent(manifest.episodeId)}/sidecar`,
+        {
+          headers: { authorization: `Bearer ${daemon.token}` },
+        },
+      );
+      if (!response.ok)
+        throw new Error("Transcript unavailable for preparation");
+      return prepareEpisodeVocabulary(
+        {
+          ...episode,
+          title: episode.title ?? manifest.episodeId,
+          captureId: manifest.captureId,
+        },
+        (await response.json()) as Sidecar,
+      );
     },
   };
 }

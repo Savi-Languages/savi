@@ -709,7 +709,13 @@ pub fn run() {
             let sync_state =
                 std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
-            review_preparation::spawn(app.handle().clone(), daemon_base.clone(), daemon_token.clone(), sync_state.clone(), data_dir.join("review-content-revisions.json"));
+            review_preparation::spawn(
+                app.handle().clone(),
+                daemon_base.clone(),
+                daemon_token.clone(),
+                sync_state.clone(),
+                data_dir.join("review-content-revisions.json"),
+            );
             cloud_sync::spawn_loop(
                 app.handle().clone(),
                 daemon_base,

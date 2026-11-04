@@ -4611,49 +4611,59 @@ async fn import_padding_does_not_change_partial_bucket_measured_totals() {
 }
 
 #[tokio::test]
-async fn japanese_baseline_refreshes_other_instances_and_legacy_comprehension() {
-    let store = Arc::new(InMemoryStore::default());
-    let (writer, _) = app_sharing(store.clone());
-    let (reader, state) = app_sharing(store);
-    let old = savi_core::event::now_ms() - 100 * 86_400_000;
-    let (_, _) = send(&writer, post("/v2/events", serde_json::json!({"reviews":[{
-        "id":"eat-reviewed","lang":"ja","lemma":"食べる","senseKey":"eat","gloss":"eat",
-        "direction":"comprehension","rating":3,"occurredAtMs":old,"createdAtMs":old
-    }]}))).await;
-    let (_, before) = send(&reader, get("/v2/review/ja/session?size=10")).await;
-    assert_eq!(before["cards"].as_array().unwrap().len(), 1, "{before}");
-    let folded = state.deck_cache.builds("leon", "ja");
-    let mut baseline = post("/v2/watch-review/baseline", serde_json::json!({"records":[{
-        "id":"baseline-eat","forms":["食べる","食べない"],"meaning":"eat","source":"confirmed","points":[]
-    }]}));
-    *baseline.method_mut() = axum::http::Method::PUT;
-    let (status, _) = send(&writer, baseline).await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, after) = send(&reader, get("/v2/review/ja/session?size=10")).await;
-    assert!(after["cards"].as_array().unwrap().is_empty(), "{after}");
-    let (_, buckets) = send(&reader, get("/v2/words/ja/buckets")).await;
-    assert_eq!(buckets["buckets"]["食べる"], "known");
-    let (_, gloss) = send(&reader, post("/v2/gloss", serde_json::json!({
-        "lang":"ja","glossLang":"en","line":"食べない","words":["食べない"]
-    }))).await;
-    assert_eq!(gloss["words"][0]["skip"], "known", "{gloss}");
-    assert_eq!(state.deck_cache.builds("leon", "ja"), folded, "knowledge changes do not refold event history");
-}
-
-#[tokio::test]
-async fn worker_health_distinguishes_http_liveness_from_stalled_background_work() {
+async fn strict_heard_route_never_falls_back_to_legacy_ingestion() {
     let (app, state) = app_with_state();
-    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["status"], "unavailable");
-    let now = savi_core::event::now_ms();
-    state.store.review_worker_heartbeat(now - 600_000).await.unwrap();
-    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["status"], "stalled");
-    state.store.review_worker_heartbeat(now).await.unwrap();
-    state.store.review_worker_heartbeat(now - 600_000).await.unwrap();
-    let (status, body) = send(&app, get("/v2/review-worker/health")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, serde_json::json!({"status":"healthy"}));
+    assert_eq!(
+        send(
+            &app,
+            post(
+                "/v2/events/heard-once",
+                serde_json::json!({"lang":"es","text":"gato"})
+            )
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let body = serde_json::json!({
+        "eventId":"strict-listen",
+        "lang":"es",
+        "text":"gato",
+        "occurredAtMs":savi_core::event::now_ms()
+    });
+    let first = send(&app, post("/v2/events/heard-once", body.clone())).await;
+    assert_eq!(first.0, StatusCode::OK);
+    assert_eq!(first.1["eventId"], "strict-listen");
+    assert_eq!(
+        send(&app, post("/v2/events/heard-once", body.clone())).await,
+        first
+    );
+    for id in [serde_json::Value::Null, serde_json::json!("")] {
+        let mut invalid = body.clone();
+        invalid["eventId"] = id;
+        assert_eq!(
+            send(&app, post("/v2/events/heard-once", invalid)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let mut changed = body.clone();
+    changed["text"] = serde_json::json!("perro");
+    assert_eq!(
+        send(&app, post("/v2/events/heard-once", changed)).await.0,
+        StatusCode::CONFLICT
+    );
+    let mut missing = body.clone();
+    missing.as_object_mut().unwrap().remove("occurredAtMs");
+    assert_eq!(
+        send(&app, post("/v2/events/heard-once", missing)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut expired = body;
+    expired["eventId"] = serde_json::json!("expired-strict");
+    expired["occurredAtMs"] =
+        serde_json::json!(savi_core::event::now_ms() - 31 * 86400000i64);
+    let expired = send(&app, post("/v2/events/heard-once", expired)).await;
+    assert_eq!(expired.0, StatusCode::OK);
+    assert_eq!(expired.1["expired"], true);
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 1);
 }

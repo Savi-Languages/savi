@@ -98,7 +98,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
-      IS_PROD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+      IS_PROD: >-
+        ${{ github.ref == 'refs/heads/main'
+        && (github.event_name == 'push'
+        || github.event_name == 'workflow_dispatch') }}
       # `draft == false` (SV-51): a draft PR does not get a backend preview
       # even if already labeled — building one is the same 1× compute either
       # way, but the point of a draft is "not ready for anyone to look at yet."
@@ -115,7 +118,9 @@ jobs:
         'backend preview') }}
     steps:
       - name: Reject production dispatch from an unmerged branch
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && github.ref != 'refs/heads/main'
         run: |
           echo 'Production releases require the user-merged main branch.' >&2
           exit 1
@@ -144,18 +149,31 @@ jobs:
         run: |
           IMAGE="$IMAGE_BASE:$GITHUB_SHA"
           gcloud builds submit --config cloudbuild.yaml \
-            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+            --substitutions "_IMAGE=$IMAGE,_GIT_SHA=$GITHUB_SHA" \
+            --project "$PROJECT_ID"
           # Persistent review jobs must progress without an active HTTP request.
           # Instance-based CPU and one warm production instance keep the bounded
           # worker alive. This intentionally trades scale-to-zero for background
-          # progress; leases recover jobs after restarts. Preview workers stay off.
+          # progress; leases recover jobs after restarts. Preview workers stay
+          # off.
+          DEPLOY_ENV="SAVI_REVIEW_WORKER=1"
+          DEPLOY_ENV+=",SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX"
+          DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-production"
+          DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=1"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=1 --no-cpu-throttling --update-env-vars=SAVI_REVIEW_WORKER=1 \
-            --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
+            --min-instances=1 --no-cpu-throttling \
+            --max="$CLOUD_MAX_INSTANCES" \
+            --max-instances="$CLOUD_MAX_INSTANCES" \
+            --update-env-vars="$DEPLOY_ENV" \
+            --region "$REGION" --project "$PROJECT_ID" \
+            --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          BODY=$(curl -fsS "$URL/v2/health"); echo "GET $URL/v2/health -> '$BODY'"; test "$BODY" = "ok"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+          BODY=$(curl -fsS "$URL/v2/health")
+          echo "GET $URL/v2/health -> '$BODY'"
+          test "$BODY" = "ok"
+          curl --fail --silent --show-error --retry 5 \
+            --retry-delay 5 --retry-all-errors \
             "$URL/v2/review-worker/health"
 
       - name: Deploy preview (no traffic)
@@ -169,8 +187,15 @@ jobs:
           # waste (nobody's requests reach it by default), and see the
           # production deploy step above for why this is pinned rather than
           # inherited.
-          gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 --update-env-vars=SAVI_REVIEW_WORKER=0 \
+          DEPLOY_ENV="SAVI_REVIEW_WORKER=0"
+          DEPLOY_ENV+=",SAVI_DB_MAX_CONNECTIONS=1"
+          DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM"
+          DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=0"
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
+            --tag "pr-$PR_NUM" --no-traffic \
+            --min-instances=0 --max-instances=1 \
+            --update-env-vars="$DEPLOY_ENV" \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is

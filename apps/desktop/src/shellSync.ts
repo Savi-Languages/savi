@@ -79,14 +79,16 @@ export function staleTokenHandler(
   let inFlight: Promise<boolean> | null = null;
   const handle = () => {
     if (!active || inFlight) return;
-    inFlight = refreshStaleSession(client, async session => {
+    inFlight = refreshStaleSession(client, async (session) => {
       if (!active) throw new Error("Session listener was closed");
       await push(session);
     }).finally(() => {
       inFlight = null;
     });
   };
-  handle.dispose = () => { active = false; };
+  handle.dispose = () => {
+    active = false;
+  };
   return handle;
 }
 

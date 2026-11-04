@@ -42,7 +42,7 @@ struct Entry {
     terms: Arc<Vec<Term>>,
     labels: Vec<Label>,
     revision: String,
-    projection: (i64, i64, i64),
+    projection: (i64, i64, i64, i64),
     evidence: String,
     evidence_current: bool,
     created: Instant,
@@ -208,12 +208,21 @@ pub async fn coverage(
             return Ok(Json(json!({"termsRequired":true,"termsKey":terms_key})))
         }
     };
-    let evidence=ReadingKnowledge::evidence(&s,&user,&body.lang).await?;
-    let projection=crate::routes::projections(&s,&user,&body.lang).await?;
-    let current=evidence_current(&evidence,&body.lang);
-    let projection_id=(projection.folded_through_seq,projection.folded_rows,projection.max_occurred_at_ms,projection.knowledge_revision);
-    if let Some(entry)=cached.filter(|e|e.projection==projection_id && e.evidence==evidence.revision && e.evidence_current==current) {
-        return Ok(reply(&entry,&terms_key,body.previous.as_deref()));
+    let evidence = ReadingKnowledge::evidence(&s, &user, &body.lang).await?;
+    let projection = crate::routes::projections(&s, &user, &body.lang).await?;
+    let current = evidence_current(&evidence, &body.lang);
+    let projection_id = (
+        projection.folded_through_seq,
+        projection.folded_rows,
+        projection.max_occurred_at_ms,
+        projection.knowledge_revision,
+    );
+    if let Some(entry) = cached.filter(|e| {
+        e.projection == projection_id
+            && e.evidence == evidence.revision
+            && e.evidence_current == current
+    }) {
+        return Ok(reply(&entry, &terms_key, body.previous.as_deref()));
     }
     #[cfg(test)]
     s.coverage_cache
@@ -273,7 +282,7 @@ mod tests {
                 terms: Arc::new(vec![]),
                 labels: vec![],
                 revision: "r".into(),
-                projection: (0, 0, 0),
+                projection: (0, 0, 0, 0),
                 evidence: "e".into(),
                 evidence_current: false,
                 created: Instant::now(),

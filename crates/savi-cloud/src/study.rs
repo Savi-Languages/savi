@@ -54,10 +54,12 @@ pub async fn episode(
         .analyzers
         .get(&b.lang)
         .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
-    let knowledge = crate::reading_knowledge::ReadingKnowledge::load(&s, &user, &b.lang).await?;
+    let knowledge =
+        crate::reading_knowledge::ReadingKnowledge::load(&s, &user, &b.lang)
+            .await?;
     let projection = &knowledge.projection;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
-    let result=tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let lines=b.lines.iter().map(|l| {
             let raw=annotate::annotate_line(analyzer.as_ref(),&l.text);
             let merged=dict::merge_compounds(&b.lang,raw.clone());

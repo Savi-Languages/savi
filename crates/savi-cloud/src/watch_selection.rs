@@ -340,8 +340,13 @@ pub async fn put_knowledge(
     AuthUser(user): AuthUser,
     Json(b): Json<KnowledgeSnapshot>,
 ) -> ApiResult<Json<Value>> {
-    if crate::review_pipeline::enabled(&s, &user).await? || s.store.review_imported(&user).await? {
-        return Err(ApiError::bad_request("Savi owns this vocabulary baseline; recurring Anki snapshots are disabled"));
+    if crate::review_pipeline::enabled(&s, &user).await?
+        || s.store.review_imported(&user).await?
+    {
+        return Err(ApiError::bad_request(
+            "Savi owns this vocabulary baseline; \
+             recurring Anki snapshots are disabled",
+        ));
     }
     if b.lang.is_empty()
         || b.lang.len() > 20
@@ -753,6 +758,7 @@ mod tests {
 
     fn item(lang: &str) -> WatchItem {
         WatchItem {
+            text_timing: "timed".into(),
             learning_point: None,
             id: "one".into(),
             lang: lang.into(),

@@ -1,5 +1,6 @@
-//! Optional managed-agent transport. The durable receipt survives worker restarts.
-//! A lost create response is NEVER blindly resubmitted (it may have been billed).
+//! Optional managed-agent transport. The durable receipt survives worker
+//! restarts. A lost create response is NEVER blindly resubmitted (it may have
+//! been billed).
 use super::Job;
 use crate::AppState;
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,11 @@ impl Config {
 pub fn selected() -> bool {
     std::env::var("SAVI_REVIEW_PROVIDER").is_ok_and(|v| v == "brainbase")
 }
-fn request(config: &Config, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn request(
+    config: &Config,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
         .redirects(0)
@@ -51,7 +56,9 @@ fn request(config: &Config, path: &str, body: Option<Value>) -> Result<Value, St
     };
     let response = r.map_err(|e| {
         match e {
-            ureq::Error::Status(401 | 403, _) => "brainbase_credentials_rejected",
+            ureq::Error::Status(401 | 403, _) => {
+                "brainbase_credentials_rejected"
+            }
             ureq::Error::Status(402, _) => "brainbase_billing_required",
             ureq::Error::Status(429, _) => "brainbase_rate_limited",
             _ => "brainbase_unavailable",
@@ -68,7 +75,8 @@ fn request(config: &Config, path: &str, body: Option<Value>) -> Result<Value, St
     if bytes.len() > 262144 {
         return Err("brainbase_response_too_large".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "brainbase_invalid_response".into())
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "brainbase_invalid_response".into())
 }
 fn final_text(messages: &Value) -> Result<String, String> {
     let items = messages["items"]
@@ -85,7 +93,8 @@ fn final_text(messages: &Value) -> Result<String, String> {
     }) {
         return Err("brainbase_unexpected_tools".into());
     }
-    let answers: Vec<_> = items.iter().filter(|m| m["role"] == "assistant").collect();
+    let answers: Vec<_> =
+        items.iter().filter(|m| m["role"] == "assistant").collect();
     // A single raw JSON answer is the contract. Prose/tool chatter/multiple
     // assistant messages require inspection instead of heuristic extraction.
     if answers.len() != 1 {
@@ -97,7 +106,8 @@ fn final_text(messages: &Value) -> Result<String, String> {
     if text.len() > 65536 {
         return Err("brainbase_response_too_large".into());
     }
-    serde_json::from_str::<super::Analysis>(text).map_err(|_| "brainbase_invalid_analysis")?;
+    serde_json::from_str::<super::Analysis>(text)
+        .map_err(|_| "brainbase_invalid_analysis")?;
     Ok(text.into())
 }
 pub async fn step(
@@ -109,8 +119,8 @@ pub async fn step(
     let config = Config::load()?;
     let now = savi_core::event::now_ms();
     let Some(run) = &job.provider_run else {
-        // Persist intent BEFORE making a potentially billable, non-idempotent call.
-        // The account budget is enforced atomically by the store.
+        // Persist intent BEFORE making a potentially billable, non-idempotent
+        // call. The account budget is enforced atomically by the store.
         let run = Run {
             thread_id: None,
             started_at_ms: now,
@@ -123,12 +133,15 @@ pub async fn step(
         {
             return Err("provider_budget_or_stale_lease".into());
         }
-        let body = json!({"agent_id":config.agent,"title":"Savi vocabulary analysis","input":format!("{prompt}\n{}",input),"metadata":{"savi_job":job.id}});
-        let response =
-            tokio::task::spawn_blocking(move || request(&config, "/v2/threads", Some(body)))
-                .await
-                .map_err(|_| "brainbase_submission_unknown")?
-                .map_err(|_| "brainbase_submission_unknown")?;
+        let body = json!({"agent_id":config.agent,
+        "title":"Savi vocabulary analysis",
+        "input":format!("{prompt}\n{}",input),"metadata":{"savi_job":job.id}});
+        let response = tokio::task::spawn_blocking(move || {
+            request(&config, "/v2/threads", Some(body))
+        })
+        .await
+        .map_err(|_| "brainbase_submission_unknown")?
+        .map_err(|_| "brainbase_submission_unknown")?;
         let id = response["thread_id"]
             .as_str()
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
@@ -164,7 +177,9 @@ pub async fn step(
                 &format!("/v2/threads/{id}/messages?limit=100"),
                 None,
             )?),
-            Some("need_more_info" | "idle") => Err("brainbase_needs_attention".into()),
+            Some("need_more_info" | "idle") => {
+                Err("brainbase_needs_attention".into())
+            }
             Some("fail") => Err("brainbase_run_failed".into()),
             _ => Err("brainbase_invalid_response".into()),
         }
@@ -173,7 +188,11 @@ pub async fn step(
     .map_err(|_| "brainbase_unavailable")?
 }
 pub fn permanent(error: &str) -> bool {
-    if error == "provider_configuration" || error.starts_with("provider_attention:") { return true; }
+    if error == "provider_configuration"
+        || error.starts_with("provider_attention:")
+    {
+        return true;
+    }
     matches!(
         error,
         "brainbase_submission_unknown"
@@ -197,16 +216,25 @@ mod tests {
     use super::*;
     #[test]
     fn requires_a_single_raw_json_answer() {
-        assert!(final_text(&json!({"items":[{"role":"user","content":"input"},{"role":"assistant","content":"{\"defer\":false,\"targets\":[]}"}]})).is_ok());
+        assert!(final_text(&json!({"items":[
+            {"role":"user","content":"input"},
+            {"role":"assistant","content":"{\"defer\":false,\"targets\":[]}"}
+        ]}))
+        .is_ok());
         for content in [
             "Here is your answer: {}",
             "```json\n{}\n```",
             "{\"targets\":[],\"unexpected\":true}",
         ] {
-            assert!(
-                final_text(&json!({"items":[{"role":"assistant","content":content}]})).is_err()
-            );
+            assert!(final_text(
+                &json!({"items":[{"role":"assistant","content":content}]})
+            )
+            .is_err());
         }
-        assert!(final_text(&json!({"items":[{"role":"assistant","content":"{}"},{"role":"assistant","content":"{}"}]})).is_err());
+        assert!(final_text(&json!({"items":[
+            {"role":"assistant","content":"{}"},
+            {"role":"assistant","content":"{}"}
+        ]}))
+        .is_err());
     }
 }

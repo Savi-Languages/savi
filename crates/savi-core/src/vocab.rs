@@ -417,8 +417,7 @@ pub fn report_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> BucketReport {
     };
     for (lemma, agg) in aggs {
         let lemma = lemma.clone();
-        let bucket =
-            classify(agg.latest_known_at, agg.latest_box_at, agg.exposures);
+        let bucket = agg.bucket();
         let exposure_days = agg.exposure_days.len() as u64;
         let summary = LemmaSummary {
             lemma,
@@ -486,11 +485,7 @@ pub fn inventory_from_aggs(
     let mut out: Vec<LemmaEntry> = aggs
         .iter()
         .filter_map(|(lemma, agg)| {
-            let bucket = classify(
-                agg.latest_known_at,
-                agg.latest_box_at,
-                agg.exposures,
-            )?;
+            let bucket = agg.bucket()?;
             Some(LemmaEntry {
                 lemma: lemma.clone(),
                 bucket,

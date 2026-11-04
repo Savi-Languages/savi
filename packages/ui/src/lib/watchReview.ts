@@ -1,10 +1,17 @@
+import { ApiError } from "./api";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
-  learningPoint?: { id: string; term: string; meaning: string; forms: string[] } | null;
+  learningPoint?: {
+    id: string;
+    term: string;
+    meaning: string;
+    forms: string[];
+  } | null;
   id: string;
   lang: string;
   episodeId: string;
@@ -47,13 +54,24 @@ export async function watchReviewRequest<T>(
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(
+      response.status,
       detail?.error ||
         `Watching review unavailable (${response.status}). Your saved items ` +
           `are unchanged.`,
+      `${api.baseUrl}/v2/watch-review${path}`,
     );
   }
-  return response.json() as Promise<T>;
+  const result = (await response.json()) as T;
+  if (
+    method === "PUT" &&
+    body &&
+    ["already_known", "learn", "undo_known"].includes(
+      (body as { rating?: string }).rating ?? "",
+    )
+  )
+    notifyKnowledgeChanged();
+  return result;
 }
 /**
  * Browser times are source times; audio in the library uses condensed times.
@@ -122,14 +140,22 @@ export function dueWatchItems(
   now = Date.now(),
 ): WatchReviewItem[] {
   return items
-    .filter(
-      (i) =>
-        i.lang === lang && isWatchReviewReady(i, now),
-    )
+    .filter((i) => i.lang === lang && isWatchReviewReady(i, now))
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs);
 }
 
-/** One readiness contract for every review kind; saved interest is not admission. */
-export function isWatchReviewReady(item: WatchReviewItem, now: number): boolean {
-  return !item.dismissed && item.feedback !== "already_known" && (item.state ?? "scheduled") === "scheduled" && item.dueAtMs <= now;
+/**
+ * One readiness contract for every review kind; saved interest is not
+ * admission.
+ */
+export function isWatchReviewReady(
+  item: WatchReviewItem,
+  now: number,
+): boolean {
+  return (
+    !item.dismissed &&
+    item.feedback !== "already_known" &&
+    (item.state ?? "scheduled") === "scheduled" &&
+    item.dueAtMs <= now
+  );
 }

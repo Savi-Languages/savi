@@ -85,7 +85,8 @@ impl SyncState {
 
     pub(crate) fn matches(&self, session: &CloudSession) -> bool {
         self.snapshot().is_some_and(|s| {
-            s.access_token == session.access_token && s.cloud_base == session.cloud_base
+            s.access_token == session.access_token
+                && s.cloud_base == session.cloud_base
         })
     }
 
@@ -662,7 +663,10 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("push failed")),
+            matches!(
+                err,
+                 DrainError::Other(ref m) if m.contains("push failed")
+            ),
             "{err:?}"
         );
         assert!(
@@ -715,8 +719,8 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: \
-                 HTTP 500")),
+            matches!(err,
+            DrainError::Other(ref m) if m.contains("ack failed: HTTP 500")),
             "{err:?}"
         );
         // The push DID happen before the ack was refused.

@@ -84,9 +84,12 @@ export const episodeCache = new EpisodeCache({
  * Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
-  void import("./reviewRetirement").then(module => module.drainVocabularyRetirements()).catch(() => {
-    // Persisted source deletions remain pending until their cloud receipt arrives.
-  });
+  void import("./reviewRetirement")
+    .then((module) => module.drainVocabularyRetirements())
+    .catch(() => {
+      // Persisted source deletions remain pending until their cloud receipt
+      // arrives.
+    });
   void queue.drain(api, daemonApi).catch(() => {
     // A backend was unreachable — events stay queued for the next drain.
   });

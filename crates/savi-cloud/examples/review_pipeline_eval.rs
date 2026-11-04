@@ -1,5 +1,5 @@
-//! Opt-in real-provider smoke evaluation. Uses synthetic text and an in-memory store.
-//! No database URL, learner account, Anki or production writes.
+//! Opt-in real-provider smoke evaluation. Uses synthetic text and an in-memory
+//! store. No database URL, learner account, Anki or production writes.
 use savi_cloud::{
     auth::Auth,
     review_pipeline::{analyze, Job, Knowledge},
@@ -60,6 +60,8 @@ async fn main() -> anyhow::Result<()> {
             auth: Auth::Dev,
             analyzers: Default::default(),
             deck_cache: Default::default(),
+            reading_evidence_cache: Default::default(),
+            coverage_cache: Default::default(),
             distribution_cache: Default::default(),
             target_locks: Default::default(),
             drive: None,
@@ -67,13 +69,32 @@ async fn main() -> anyhow::Result<()> {
             posters: None,
             media: None,
             subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+            objects: None,
+            stt: None,
+            seal_key: None,
         });
-        let line = serde_json::from_value(
-            json!({"lang":"ja","episodeId":"synthetic","lineStartMs":0,"lineEndMs":2000,"lineText":text,"kind":"hover","focus":"","meaning":"","reason":"","dwellMs":1500}),
-        )?;
+        let line = serde_json::from_value(json!({
+        "lang":"ja",
+        "episodeId":"synthetic",
+        "lineStartMs":0,
+        "lineEndMs":2000,
+        "lineText":text,
+        "kind":"hover",
+        "focus":"",
+        "meaning":"",
+        "reason":"",
+        "dwellMs":1500
+        }))?;
         let started = std::time::Instant::now();
-        state.store.review_enqueue(Job::new("fixture", line, true)).await?;
-        let claim=state.store.review_claim(savi_core::event::now_ms(),240_000,false).await?.expect("isolated fixture claim");
+        state
+            .store
+            .review_enqueue(Job::new("fixture", line, true))
+            .await?;
+        let claim = state
+            .store
+            .review_claim(savi_core::event::now_ms(), 240_000, false)
+            .await?
+            .expect("isolated fixture claim");
         let result = analyze(state, &claim).await;
         let report = match result {
             Ok(a) => {
@@ -83,10 +104,23 @@ async fn main() -> anyhow::Result<()> {
                     .filter(|t| t.covered_by.is_none())
                     .map(|t| t.point.term.clone())
                     .collect::<Vec<_>>();
-                json!({"case":name,"model":a.model,"verified":a.verified,"uncovered":uncovered,"passed":!uncovered.is_empty()==expected_gap,"elapsedMs":started.elapsed().as_millis()})
+                json!({
+                    "case":name,
+                    "model":a.model,
+                    "verified":a.verified,
+                    "uncovered":uncovered,
+                    "targets":a.targets,
+                    "passed":!uncovered.is_empty()==expected_gap,
+                    "elapsedMs":started.elapsed().as_millis()
+                })
             }
             Err(e) => {
-                json!({"case":name,"passed":false,"reason":e,"elapsedMs":started.elapsed().as_millis()})
+                json!({
+                    "case":name,
+                    "passed":false,
+                    "reason":e,
+                    "elapsedMs":started.elapsed().as_millis()
+                })
             }
         };
         println!("{report}");
