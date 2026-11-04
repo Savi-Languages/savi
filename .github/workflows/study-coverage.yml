@@ -1,7 +1,15 @@
 name: Study coverage backend
 on:
   pull_request:
-    paths: ["crates/savi-cloud/**", "crates/savi-core/**", "crates/savi-study/**", "Cargo.toml", "Cargo.lock", ".github/workflows/study-coverage.yml"]
+    paths:
+      [
+        "crates/savi-cloud/**",
+        "crates/savi-core/**",
+        "crates/savi-study/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".github/workflows/study-coverage.yml",
+      ]
 permissions:
   contents: read
 concurrency:
@@ -18,4 +26,6 @@ jobs:
         with:
           key: study-coverage
       - run: cargo check -p savi-cloud --all-targets --locked
-      - run: cargo test -p savi-cloud --locked --lib --test api --test mobile_study --test reading --test live_route_compat
+      - run: |
+          cargo test -p savi-cloud --locked --lib --test api \
+            --test mobile_study --test reading --test live_route_compat

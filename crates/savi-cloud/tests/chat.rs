@@ -65,6 +65,8 @@ fn app_on_unconsented(
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
+        coverage_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
         distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,

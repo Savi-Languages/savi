@@ -19,3 +19,54 @@ initial episode annotation and `/v2/study/coverage`. Non-reportable grammar
 not unknown vocabulary. The snapshot language is required by the existing
 knowledge upload contract, and matching language plus a valid 30-day observation
 window is necessary for Anki evidence. No missing-history inference is added.
+
+## Captured transcript metadata and rollout
+
+The collection advertises `episode-reading-v1` and `device-capture-reading-v1`.
+Clients must check the corresponding capability before sending captured text:
+older servers may silently omit unknown fields. Missing capability keeps the
+reading and its progress pending on the device. Ordinary book imports do not
+require these capabilities.
+
+Episode documents may have immutable `source`:
+
+```json
+{
+  "kind": "episode",
+  "episodeKey": "capture:ja",
+  "episodeId": "Show/Episode",
+  "captureId": "capture",
+  "showKey": "netflix:1",
+  "showTitle": "Show",
+  "transcriptHash": "<64 lowercase hex characters>",
+  "sidecarHash": "<64 lowercase hex characters>",
+  "audioMd5": null,
+  "adapterVersion": 1,
+  "transcriptScope": "raw-track",
+  "audioCoverage": "partial"
+}
+```
+
+`transcriptScope` is `raw-track` or `captured-only`; `audioCoverage` is
+`complete`, `partial`, or `none`. Episode/show keys and titles are nonempty,
+at most 2,048 UTF-8 bytes. `captureId` is null or at most 512 UTF-8 bytes;
+`audioMd5` is null or 32 lowercase hex characters. Both SHA-256 hashes are
+64 lowercase hex characters. Each sentence may preserve `sourceCue` as
+`{index,startMs,endMs}` with a nonnegative cue index and the same bounded,
+positive-length timing rules as other timestamp pairs. Cue identity is
+independent of the reading sentence index.
+
+Device recordings use immutable `origin: "device-capture"`; other origin
+values are rejected. This marker is preserved in full records and summaries,
+including after progress updates. It does not imply episode/show provenance.
+
+Savi clients hold episode and device-capture readings locally when transcript
+sync consent is off or unavailable. This client gate is checked again after
+capability discovery and before writes. Device-local audio is never uploaded
+by these routes. Existing documents from older clients that omitted all capture
+metadata cannot be reliably classified after the fact; this change does not
+retroactively delete or relabel cloud records.
+
+`startedAtMs` and `lastReadAtMs` are optional nonnegative safe-integer Unix
+milliseconds. An older client omitting them in a progress update preserves
+the saved values. They are presentation state and do not emit learning events.

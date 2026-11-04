@@ -1,5 +1,5 @@
-//! Shared read-only evidence for books and captured transcripts. Lookup identity
-//! is deliberately separate from vocabulary reportability.
+//! Shared read-only evidence for books and captured transcripts. Lookup
+//! identity is deliberately separate from vocabulary reportability.
 use crate::{
     deck_cache::Projections,
     error::ApiResult,
@@ -10,10 +10,7 @@ use savi_core::{
     review::{self, Direction},
     vocab::Bucket,
 };
-use std::{
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 pub(crate) struct ReadingKnowledge {
     projection: Arc<Projections>,
@@ -22,32 +19,75 @@ pub(crate) struct ReadingKnowledge {
     pub observed_at_ms: Option<i64>,
 }
 impl ReadingKnowledge {
-    pub async fn load(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Self> {
+    pub async fn load(
+        s: &Arc<AppState>,
+        user: &str,
+        lang: &str,
+    ) -> ApiResult<Self> {
         let projection = crate::routes::projections(s, user, lang).await?;
         Self::with_projection(s, user, lang, projection).await
     }
-    pub async fn with_projection(s: &Arc<AppState>, user: &str, lang: &str, projection: Arc<Projections>) -> ApiResult<Self> {
+    pub async fn with_projection(
+        s: &Arc<AppState>,
+        user: &str,
+        lang: &str,
+        projection: Arc<Projections>,
+    ) -> ApiResult<Self> {
         let evidence = Self::evidence(s, user, lang).await?;
         Ok(Self::from_evidence(lang, projection, &evidence))
     }
-    pub async fn evidence(s: &Arc<AppState>, user: &str, lang: &str) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
-        let evidence = s.reading_evidence_cache.load(user, lang, || async {
-        let raw = s.store.watch_context_get(user, &format!("anki:{lang}")).await?;
-        let mut malformed=false;
-        let snapshot=raw.and_then(|raw|match serde_json::from_str::<KnowledgeSnapshot>(&raw) {
-            Ok(value)=>Some(value),
-            Err(_)=>{malformed=true;crate::savi_warn!("reading_evidence unavailable reason=invalid_snapshot");None}
-        });
-        Ok(crate::reading_evidence_cache::Evidence::new(snapshot, if malformed {"open_world"} else {watch_selection::knowledge_baseline(s, user).await?}))
-        }).await?;
+    pub async fn evidence(
+        s: &Arc<AppState>,
+        user: &str,
+        lang: &str,
+    ) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
+        let evidence = s
+            .reading_evidence_cache
+            .load(user, lang, || async {
+                let raw = s
+                    .store
+                    .watch_context_get(user, &format!("anki:{lang}"))
+                    .await?;
+                let mut malformed = false;
+                let snapshot = raw.and_then(|raw| {
+                    match serde_json::from_str::<KnowledgeSnapshot>(&raw) {
+                        Ok(value) => Some(value),
+                        Err(_) => {
+                            malformed = true;
+                            crate::savi_warn!(
+                                "reading_evidence \
+                 unavailable reason=invalid_snapshot"
+                            );
+                            None
+                        }
+                    }
+                });
+                Ok(crate::reading_evidence_cache::Evidence::new(
+                    snapshot,
+                    if malformed {
+                        "open_world"
+                    } else {
+                        watch_selection::knowledge_baseline(s, user).await?
+                    },
+                ))
+            })
+            .await?;
         Ok(evidence)
     }
-    pub fn from_evidence(lang: &str, projection: Arc<Projections>, evidence: &crate::reading_evidence_cache::Evidence) -> Self {
+    pub fn from_evidence(
+        lang: &str,
+        projection: Arc<Projections>,
+        evidence: &crate::reading_evidence_cache::Evidence,
+    ) -> Self {
         let snapshot = evidence.snapshot.as_ref();
         let now = savi_core::event::now_ms();
-        let anki = if snapshot.as_ref().is_some_and(|v|v.0==lang && v.1<=now && now-v.1<=30*86400000) {
+        let anki = if snapshot.as_ref().is_some_and(|v| {
+            v.0 == lang && v.1 <= now && now - v.1 <= 30 * 86400000
+        }) {
             evidence.anki.clone()
-        } else {Arc::new(HashMap::new())};
+        } else {
+            Arc::new(HashMap::new())
+        };
         Self {
             projection,
             anki,
@@ -55,7 +95,12 @@ impl ReadingKnowledge {
             observed_at_ms: snapshot.map(|v| v.1),
         }
     }
-    pub fn status(&self, lemma: &str, surface: &str, reportable: bool) -> Option<&'static str> {
+    pub fn status(
+        &self,
+        lemma: &str,
+        surface: &str,
+        reportable: bool,
+    ) -> Option<&'static str> {
         if !reportable {
             return None;
         }
@@ -70,7 +115,13 @@ impl ReadingKnowledge {
         Some(
             if matching.iter().any(|v| v.is_some_and(|v| *v))
                 || agg.and_then(|a| a.bucket()) == Some(Bucket::Known)
-                || (reviewed && self.projection.deck.cards.get(&(lemma.to_owned(),Direction::Comprehension)).is_some_and(review::is_mature))
+                || (reviewed
+                    && self
+                        .projection
+                        .deck
+                        .cards
+                        .get(&(lemma.to_owned(), Direction::Comprehension))
+                        .is_some_and(review::is_mature))
             {
                 "known"
             } else if reviewed || matching.iter().any(|v| v.is_some()) {
