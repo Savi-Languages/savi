@@ -169,9 +169,10 @@ export class ReadingPlayer {
     }
     this.update({
       timeMs: Math.max(0, Math.round(this.audio.currentTime * 1000)),
-      durationMs: Number.isFinite(this.audio.duration) && this.audio.duration > 0
-        ? Math.round(this.audio.duration * 1000)
-        : this.catalogDurationMs,
+      durationMs:
+        Number.isFinite(this.audio.duration) && this.audio.duration > 0
+          ? Math.round(this.audio.duration * 1000)
+          : this.catalogDurationMs,
       playing: !this.audio.paused && !this.audio.ended,
       active: this.state.waiting
         ? this.waitingAfter
@@ -221,10 +222,7 @@ export class ReadingPlayer {
     this.awaitingBoundarySeekMs = null;
     this.audio.setPlaybackBoundary?.(null);
     this.update({ waiting: false });
-    const target = Math.max(
-      0,
-      Math.min(ms, this.state.durationMs || Infinity),
-    );
+    const target = Math.max(0, Math.min(ms, this.state.durationMs || Infinity));
     this.audio.currentTime = target / 1000;
     this.armIntensive();
     this.tick();

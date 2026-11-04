@@ -36,9 +36,12 @@ export class SubtitlePlaybackBoundary {
     if (this.endMs === null) this.stoppedAtMs = null;
   }
 
-  /** Returns the exact line end when this sample reaches the active boundary. */
+  /**
+   * Returns the exact line end when this sample reaches the active boundary.
+   */
   stopIfReached(audio: BoundaryAudio): number | null {
-    if (this.endMs === null || audio.currentTime * 1000 < this.endMs) return null;
+    if (this.endMs === null || audio.currentTime * 1000 < this.endMs)
+      return null;
     const endMs = this.endMs;
     // Android and iOS can surface a native clip boundary as `ended`. Leave it
     // armed until PlayerView's ended handler consumes it, so the event cannot
@@ -54,7 +57,9 @@ export class SubtitlePlaybackBoundary {
     return endMs;
   }
 
-  /** Consume a native `ended` event without completing or advancing the episode. */
+  /**
+   * Consume a native `ended` event without completing or advancing the episode.
+   */
   finishEnded(audio: BoundaryAudio): number | null {
     if (this.endMs === null) return this.stoppedAtMs;
     const endMs = this.endMs;

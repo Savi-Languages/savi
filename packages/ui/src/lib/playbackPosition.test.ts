@@ -25,12 +25,19 @@ import {
 } from "./playbackPosition";
 
 describe("playbackDisplayDurationMs", () => {
-  it("never reports a total below the transcript or current playback clock", () => {
-    expect(playbackDisplayDurationMs(1_409_000, 1_440_000, 1_434_000)).toBe(1_440_000);
-  });
+  it(
+    "never reports a total below the " + "transcript or current playback clock",
+    () => {
+      expect(playbackDisplayDurationMs(1_409_000, 1_440_000, 1_434_000)).toBe(
+        1_440_000,
+      );
+    },
+  );
 
   it("prefers a longer native duration and ignores invalid candidates", () => {
-    expect(playbackDisplayDurationMs(1_500_000, 1_440_000, Number.NaN, -1)).toBe(1_500_000);
+    expect(
+      playbackDisplayDurationMs(1_500_000, 1_440_000, Number.NaN, -1),
+    ).toBe(1_500_000);
   });
 });
 
@@ -173,26 +180,418 @@ describe("PlaybackPositions store (local)", () => {
     expect(positions.loadLocal("b")?.positionMs).toBe(20_000);
   });
 
-  it("uses an explicit stable account even if the ambient token changes", () => {
-    const store = new MemoryStorage();
-    let ambientAccount = "before-auth";
-    const positions = new PlaybackPositions(store, () => ambientAccount);
-
-    positions.save("ep", 12_000, "stable-account");
-    ambientAccount = "after-auth";
-
-    expect(positions.load("ep", "stable-account")).toBe(12_000);
-    expect(positions.load("ep")).toBeNull();
+  it("survives a storage that throws", () => {
+    const throwing: PositionStore = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+      removeItem: () => {},
+    };
+    const positions = new PlaybackPositions(throwing);
+    expect(() => positions.save("ep", 50_000)).not.toThrow();
+    expect(positions.loadLocal("ep")).toBeNull();
   });
 });
 
-it("does not arm native checkpoints until the saved resume point was evaluated", () => {
-  expect(nativeCheckpointMayStart(false, false, null, 4)).toBe(false);
-  expect(nativeCheckpointMayStart(true, false, null, 4)).toBe(true);
-  expect(nativeCheckpointMayStart(true, true, null, 4)).toBe(false);
-  expect(nativeCheckpointMayStart(true, false, 60_000, 4)).toBe(false);
-  expect(nativeCheckpointMayStart(true, false, null, 0)).toBe(false);
+/** Deterministic stand-in for SHA-256, so fakes can be keyed readably. */
+const fakeHash = async (k: string) => `h(${k})`;
+const flushPromises = () => new Promise((r) => setTimeout(r, 0));
+
+function cloudStore(remote: FakeRemote, c = clock()) {
+  return new PlaybackPositions(new MemoryStorage(), {
+    remote,
+    now: c.now,
+    hash: fakeHash,
+  });
+}
+
+describe("PlaybackPositions store (cloud)", () => {
+  it("never sends the episode identity — only its hash", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ingest:Show/Ep 1", 10_000);
+    await flushPromises();
+    expect(remote.puts.map((p) => p.key)).toEqual(["h(ingest:Show/Ep 1)"]);
+  });
+
+  it("playbackKeyHash is SHA-256 hex", async () => {
+    expect(await playbackKeyHash("abc")).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
+  it(
+    "throttles cloud writes while playing, " + "but always writes locally",
+    async () => {
+      const remote = new FakeRemote();
+      const c = clock();
+      const positions = cloudStore(remote, c);
+      positions.save("ep", 10_000);
+      c.advance(5000);
+      positions.save("ep", 15_000);
+      await flushPromises();
+      expect(remote.puts.map((p) => p.row.positionMs)).toEqual([10_000]);
+      expect(positions.loadLocal("ep")?.positionMs).toBe(15_000);
+      c.advance(REMOTE_INTERVAL_MS);
+      positions.save("ep", 45_000);
+      await flushPromises();
+      expect(remote.puts.map((p) => p.row.positionMs)).toEqual([
+        10_000, 45_000,
+      ]);
+    },
+  );
+
+  it("flush bypasses the throttle and forwards keepalive", async () => {
+    const remote = new FakeRemote();
+    const c = clock();
+    const positions = cloudStore(remote, c);
+    positions.save("ep", 10_000);
+    c.advance(1000);
+    positions.save("ep", 11_000, null, { flush: true, keepalive: true });
+    await flushPromises();
+    expect(remote.puts.at(-1)).toMatchObject({
+      row: { positionMs: 11_000 },
+      keepalive: true,
+    });
+  });
+
+  it(
+    "once the key is hashed, " +
+      "a flush goes out SYNCHRONOUSLY (a frozen page runs no more tasks)",
+    async () => {
+      const remote = new FakeRemote();
+      const positions = cloudStore(remote);
+      await positions.readRemote("ep"); // hashes and caches the key
+      positions.save("ep", 20_000, null, { flush: true, keepalive: true });
+      expect(remote.puts).toHaveLength(1); // no await in between
+    },
+  );
+
+  it("throttles per episode", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("a", 10_000);
+    positions.save("b", 10_000);
+    await flushPromises();
+    expect(remote.puts.map((p) => p.key)).toEqual(["h(a)", "h(b)"]);
+  });
+
+  it("finish always reaches the cloud", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ep", 10_000);
+    positions.finish("ep");
+    await flushPromises();
+    expect(remote.puts.at(-1)?.row.positionMs).toBe(0);
+  });
+
+  it("a failed cloud write is swallowed — the local copy stands", async () => {
+    const remote = new FakeRemote();
+    remote.failPut = true;
+    const positions = cloudStore(remote);
+    expect(() => positions.save("ep", 10_000)).not.toThrow();
+    await flushPromises();
+    expect(positions.loadLocal("ep")?.positionMs).toBe(10_000);
+  });
+
+  it(
+    "readRemote answers the row, null for nothing stored, " +
+      "undefined when the cloud can't say",
+    async () => {
+      const remote = new FakeRemote();
+      const positions = cloudStore(remote);
+      expect(await positions.readRemote("ep")).toBeNull();
+      remote.rows.set("h(ep)", {
+        positionMs: 300_000,
+        durationMs: 600_000,
+        updatedAtMs: 5,
+      });
+      expect(await positions.readRemote("ep")).toEqual({
+        positionMs: 300_000,
+        durationMs: 600_000,
+        updatedAtMs: 5,
+      });
+      remote.failGet = true;
+      expect(await positions.readRemote("ep")).toBeUndefined();
+      expect(
+        await new PlaybackPositions(new MemoryStorage()).readRemote("ep"),
+      ).toBeUndefined();
+      const noCrypto = new PlaybackPositions(new MemoryStorage(), {
+        remote: new FakeRemote(),
+        hash: async () => null,
+      });
+      expect(await noCrypto.readRemote("ep")).toBeUndefined();
+    },
+  );
+
+  it(
+    "holds cloud writes until the read settles, " +
+      "then sends only the newest",
+    async () => {
+      // A cold-start-slow GET must not be raced by our own stale write: the
+      // read would come back with it and the other device's newer position
+      // would never be seen.
+      const remote = new FakeRemote();
+      remote.getDelayMs = 50;
+      remote.rows.set("h(ep)", {
+        positionMs: 900_000,
+        durationMs: null,
+        updatedAtMs: 1,
+      });
+      const c = clock();
+      const positions = cloudStore(remote, c);
+      const read = positions.readRemote("ep");
+      positions.save("ep", 10_000, null, { flush: true });
+      c.advance(1000);
+      positions.save("ep", 12_000, null, { flush: true });
+      await flushPromises();
+      expect(remote.puts).toEqual([]);
+      // the read saw the cloud, not us
+      expect((await read)?.positionMs).toBe(900_000);
+      await flushPromises();
+      expect(remote.puts.map((p) => p.row.positionMs)).toEqual([12_000]);
+    },
+  );
+
+  it("a slow cloud answer is delivered, not dropped", async () => {
+    const remote = new FakeRemote();
+    remote.getDelayMs = 80;
+    remote.rows.set("h(ep)", {
+      positionMs: 99_000,
+      durationMs: null,
+      updatedAtMs: 7,
+    });
+    const positions = cloudStore(remote);
+    expect((await positions.readRemote("ep"))?.positionMs).toBe(99_000);
+  });
+
+  it("a read that fails still releases held writes", async () => {
+    const remote = new FakeRemote();
+    remote.failGet = true;
+    const positions = cloudStore(remote);
+    const read = positions.readRemote("ep");
+    positions.save("ep", 10_000, null, { flush: true });
+    await read;
+    await flushPromises();
+    expect(remote.puts.map((p) => p.row.positionMs)).toEqual([10_000]);
+  });
 });
+
+describe("PlaybackPositions store (review fixes)", () => {
+  it(
+    "keeps a near-zero position on this device " +
+      "— it never wipes the other device's spot",
+    async () => {
+      // First open on a second device, quick Play at 0:00: that 0 must not
+      // reach the cloud as "start fresh" with a new clock.
+      const remote = new FakeRemote();
+      const positions = cloudStore(remote);
+      positions.save("ep", 1_200, null, { flush: true });
+      await flushPromises();
+      expect(remote.puts).toEqual([]);
+      // locally: restarted
+      expect(positions.loadLocal("ep")?.positionMs).toBe(0);
+      // Finishing is the one way to tell every device to start over.
+      positions.finish("ep");
+      await flushPromises();
+      expect(remote.puts.map((p) => p.row.positionMs)).toEqual([0]);
+    },
+  );
+
+  it(
+    "a keepalive write skips the read hold " +
+      "— a discarded page can't wait for it",
+    async () => {
+      const remote = new FakeRemote();
+      remote.getDelayMs = 1_000; // a cold-start read still in flight
+      const positions = cloudStore(remote);
+      await positions.readRemote("other"); // warm the hash cache path
+      void positions.readRemote("ep");
+      await flushPromises();
+      positions.save("ep", 10_000, null, { flush: true }); // held
+      // pagehide / freeze
+      positions.save("ep", 12_000, null, { flush: true, keepalive: true });
+      await flushPromises();
+      expect(remote.puts.map((p) => [p.row.positionMs, p.keepalive])).toEqual([
+        [12_000, true],
+      ]);
+    },
+  );
+
+  it(
+    "stamps a late flush with when the position was OBSERVED, " +
+      "never later than now",
+    async () => {
+      const remote = new FakeRemote();
+      const c = clock();
+      const positions = cloudStore(remote, c);
+      positions.save("ep", 30_000, null, {
+        flush: true,
+        observedAtMs: c.now() - 600_000,
+      });
+      await flushPromises();
+      expect(remote.puts[0].row.updatedAtMs).toBe(c.now() - 600_000);
+      positions.save("ep", 31_000, null, {
+        flush: true,
+        observedAtMs: c.now() + 5_000,
+      });
+      expect(positions.loadLocal("ep")?.updatedAtMs).toBe(c.now());
+    },
+  );
+});
+
+describe("parseStored / newerPosition", () => {
+  it("parses the JSON row and the legacy bare number", () => {
+    expect(
+      parseStored('{"positionMs":5,"durationMs":null,"updatedAtMs":9}'),
+    ).toEqual({
+      positionMs: 5,
+      durationMs: null,
+      updatedAtMs: 9,
+    });
+    expect(parseStored("1234")).toEqual({
+      positionMs: 1234,
+      durationMs: null,
+      updatedAtMs: 0,
+    });
+    expect(parseStored(null)).toBeNull();
+    expect(parseStored("")).toBeNull();
+    expect(parseStored('{"positionMs":5}')).toBeNull();
+  });
+
+  it("newerPosition prefers the later write, ties to the first (local)", () => {
+    const a: StoredPosition = {
+      positionMs: 1,
+      durationMs: null,
+      updatedAtMs: 10,
+    };
+    const b: StoredPosition = {
+      positionMs: 2,
+      durationMs: null,
+      updatedAtMs: 20,
+    };
+    expect(newerPosition(a, b)).toBe(b);
+    expect(newerPosition(b, a)).toBe(b);
+    expect(newerPosition(a, { ...b, updatedAtMs: 10 })).toBe(a);
+    expect(newerPosition(null, a)).toBe(a);
+    expect(newerPosition(a, null)).toBe(a);
+  });
+});
+
+describe("provisional rows (saved while a cloud answer was undecided)", () => {
+  const row = (positionMs: number, updatedAtMs: number): StoredPosition => ({
+    positionMs,
+    durationMs: null,
+    updatedAtMs,
+  });
+
+  it(
+    "stay on the device, " + "and round-trip through storage with their marker",
+    async () => {
+      const remote = new FakeRemote();
+      const positions = cloudStore(remote);
+      positions.save("ep", 5_000, null, {
+        flush: true,
+        keepalive: true,
+        provisional: { anchorMs: 0, baseUpdatedAtMs: 0 },
+      });
+      await flushPromises();
+      expect(remote.puts).toEqual([]);
+      expect(positions.loadLocal("ep")).toMatchObject({
+        positionMs: 5_000,
+        provisional: { anchorMs: 0, baseUpdatedAtMs: 0 },
+      });
+    },
+  );
+
+  it("never put the marker on the wire once decided", async () => {
+    const remote = new FakeRemote();
+    const positions = cloudStore(remote);
+    positions.save("ep", 50_000, null, { flush: true });
+    await flushPromises();
+    expect(Object.keys(remote.puts[0].row).sort()).toEqual([
+      "durationMs",
+      "positionMs",
+      "updatedAtMs",
+    ]);
+  });
+
+  it(
+    "decidedUpdatedAtMs: the base for a provisional row, " +
+      "its own clock otherwise, 0 for none",
+    () => {
+      expect(decidedUpdatedAtMs(null)).toBe(0);
+      expect(decidedUpdatedAtMs(row(1, 500))).toBe(500);
+      expect(
+        decidedUpdatedAtMs({
+          ...row(1, 900),
+          provisional: { anchorMs: 0, baseUpdatedAtMs: 300 },
+        }),
+      ).toBe(300);
+    },
+  );
+
+  it(
+    "followsCloud: newer than the base AND " +
+      "still within the window of the anchor",
+    () => {
+      const cloud = row(600_000, 1_000);
+      expect(followsCloud(cloud, 999, 5_000, 0)).toBe(true);
+      // not newer (ties stay local)
+      expect(followsCloud(cloud, 1_000, 5_000, 0)).toBe(false);
+      expect(followsCloud(cloud, 999, LATE_ANSWER_WINDOW_MS + 1, 0)).toBe(
+        false,
+      ); // listened on
+      // anchor shifted by a skip
+      expect(followsCloud(cloud, 999, 46_000, 45_000)).toBe(true);
+      expect(followsCloud(null, 0, 0, 0)).toBe(false);
+      expect(followsCloud(undefined, 0, 0, 0)).toBe(false);
+    },
+  );
+
+  it(
+    "openingPosition: a provisional row gets its " +
+      "decision instead of winning on its fresh clock",
+    () => {
+      const cloud = row(600_000, 1_000);
+      const quickPlay = {
+        ...row(5_000, 2_000),
+        provisional: { anchorMs: 0, baseUpdatedAtMs: 0 },
+      };
+      expect(openingPosition(quickPlay, cloud)).toBe(cloud);
+      const listenedOn = {
+        ...row(60_000, 2_000),
+        provisional: { anchorMs: 0, baseUpdatedAtMs: 0 },
+      };
+      expect(openingPosition(listenedOn, cloud)).toBe(listenedOn);
+      const olderCloud = {
+        ...row(5_000, 2_000),
+        provisional: { anchorMs: 0, baseUpdatedAtMs: 1_500 },
+      };
+      expect(openingPosition(olderCloud, cloud)).toBe(olderCloud);
+      // A decided row is ranked by its clock, exactly as before.
+      expect(openingPosition(row(5_000, 2_000), cloud)).toEqual(
+        row(5_000, 2_000),
+      );
+      expect(openingPosition(quickPlay, null)).toBe(quickPlay);
+    },
+  );
+});
+
+it(
+  "does not arm native checkpoints until the saved resume point was " +
+    "evaluated",
+  () => {
+    expect(nativeCheckpointMayStart(false, false, null, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, null, 4)).toBe(true);
+    expect(nativeCheckpointMayStart(true, true, null, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, 60_000, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, null, 0)).toBe(false);
+  },
+);
 
 describe("resumePositionMs", () => {
   it("starts fresh when there's no saved position", () => {
@@ -231,25 +630,335 @@ describe("resumePositionMs", () => {
   });
 });
 
-describe("resolveResumePositionMs", () => {
-  it("prefers the native checkpoint captured when a background sleep timer fired", () => {
-    expect(resolveResumePositionMs(300_359, 42_000, 600_000)).toBe(300_359);
+describe("noticeMissingRoute", () => {
+  const err = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { status });
+
+  it(
+    "reports a missing endpoint once, " +
+      "and still fails the call so the local copy is used",
+    async () => {
+      const onMissing = vi.fn();
+      const remote = noticeMissingRoute(
+        {
+          get: async () => Promise.reject(err(404)),
+          put: async () => Promise.reject(err(404)),
+        },
+        onMissing,
+      );
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(
+        remote.put(
+          "h",
+          { positionMs: 1, durationMs: null, updatedAtMs: 1 },
+          { keepalive: false },
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(onMissing).toHaveBeenCalledTimes(1);
+      // And the store treats it as "the cloud couldn't say".
+      const positions = new PlaybackPositions(new MemoryStorage(), {
+        remote,
+        hash: async (k) => k,
+      });
+      expect(await positions.readRemote("ep")).toBeUndefined();
+    },
+  );
+
+  it(
+    "stops calling the route for the " + "rest of the session after a 404",
+    async () => {
+      // A cloud without the route would otherwise get a 404 on every episode
+      // open and every 30 s while playing — log noise, nothing for anyone.
+      const calls = { get: 0, put: 0 };
+      const remote = noticeMissingRoute(
+        {
+          get: async () => (calls.get++, Promise.reject(err(404))),
+          put: async () => (calls.put++, Promise.reject(err(404))),
+        },
+        () => {},
+      );
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(
+        remote.put(
+          "h",
+          { positionMs: 1, durationMs: null, updatedAtMs: 1 },
+          { keepalive: true },
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(calls).toEqual({ get: 1, put: 0 });
+    },
+  );
+
+  it(
+    "stays quiet for other failures (offline, " +
+      "signed out, 5xx) and for success",
+    async () => {
+      const onMissing = vi.fn();
+      for (const status of [0, 401, 500]) {
+        const remote = noticeMissingRoute(
+          {
+            get: async () => Promise.reject(err(status)),
+            put: async () => null,
+          },
+          onMissing,
+        );
+        await expect(remote.get("h")).rejects.toBeTruthy();
+      }
+      const ok = noticeMissingRoute(
+        { get: async () => null, put: async () => null },
+        onMissing,
+      );
+      expect(await ok.get("h")).toBeNull();
+      expect(onMissing).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("local rows belong to the signed-in account (PR #84 review)", () => {
+  const row = (positionMs: number, updatedAtMs: number) =>
+    JSON.stringify({ positionMs, durationMs: null, updatedAtMs });
+
+  it("one account never reads another's row", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.setUser("user-a");
+    positions.save("cap-1", 600_000);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+    positions.setUser("user-b");
+    expect(positions.loadLocal("cap-1")).toBeNull();
+    positions.setUser("user-a");
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
   });
 
-  it("honors a native restart tombstone instead of reviving an older web checkpoint", () => {
-    expect(resolveResumePositionMs(0, 42_000, 600_000)).toBe(0);
-  });
+  it(
+    "an unscoped (pre-0.76.12) row is adopted ONCE, " +
+      "by the first account, with no write time",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:cap-1", row(600_000, 1_700_000_000_000));
+      const positions = new PlaybackPositions(store);
+      positions.setUser("user-a");
+      // Resumes this device, but any position with a write time beats it.
+      expect(positions.loadLocal("cap-1")).toEqual({
+        positionMs: 600_000,
+        durationMs: null,
+        updatedAtMs: 0,
+      });
+      expect(store.has("savi.pos:cap-1")).toBe(false);
+      expect(
+        newerPosition(positions.loadLocal("cap-1"), {
+          positionMs: 120_000,
+          durationMs: null,
+          updatedAtMs: 1,
+        })?.positionMs,
+      ).toBe(120_000);
+      // Moved: the next account on this device never sees it.
+      positions.setUser("user-b");
+      expect(positions.loadLocal("cap-1")).toBeNull();
+    },
+  );
 
-  it("falls back to the web checkpoint before the native app has stored one", () => {
-    expect(resolveResumePositionMs(null, 42_000, 600_000)).toBe(42_000);
+  it(
+    "adopts the pre-0.76.4 display-id row too, " +
+      "and clears both legacy keys",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:Show/Ep 1", "90000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("user-a");
+      expect(positions.loadLocal("cap-1", "Show/Ep 1")?.positionMs).toBe(
+        90_000,
+      );
+      expect(store.has("savi.pos:Show/Ep 1")).toBe(false);
+      positions.setUser("user-b");
+      expect(positions.loadLocal("cap-1", "Show/Ep 1")).toBeNull();
+    },
+  );
+
+  it("with no account set, rows stay unscoped exactly as before", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.save("cap-1", 600_000);
+    expect(store.has("savi.pos:cap-1")).toBe(true);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
   });
 });
 
-describe("playbackCheckpointDue", () => {
-  it("does not burn the save interval before playback reaches a resumable position", () => {
-    expect(playbackCheckpointDue(1_000, 10_000, 0)).toBe(false);
-    expect(playbackCheckpointDue(MIN_RESUME_MS, 10_100, 0)).toBe(true);
+describe("readUntilAnswered (PR #84 review)", () => {
+  it(
+    "keeps asking after a failed read, " +
+      "and only an actual answer is delivered",
+    async () => {
+      vi.useFakeTimers();
+      try {
+        const remote = new FakeRemote();
+        remote.failGet = true;
+        remote.rows.set("h(ep)", {
+          positionMs: 600_000,
+          durationMs: null,
+          updatedAtMs: 5,
+        });
+        const positions = cloudStore(remote);
+        const answers: unknown[] = [];
+        positions.readUntilAnswered("ep", (r) => answers.push(r));
+        await vi.advanceTimersByTimeAsync(
+          REMOTE_RETRY_MS[0] + REMOTE_RETRY_MS[1],
+        );
+        expect(answers).toEqual([]); // "couldn't say" is never handed over
+        remote.failGet = false;
+        await vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS[2]);
+        expect(answers).toEqual([
+          { positionMs: 600_000, durationMs: null, updatedAtMs: 5 },
+        ]);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(answers).toHaveLength(1); // once
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it(
+    "asks again when a read hangs, " +
+      "and still takes the hung read's late answer",
+    async () => {
+      vi.useFakeTimers();
+      try {
+        let answerFirst!: (r: StoredPosition | null) => void;
+        let calls = 0;
+        const remote: RemotePositions = {
+          get: () => {
+            calls++;
+            return calls === 1
+              ? new Promise((r) => (answerFirst = r))
+              : new Promise(() => {});
+          },
+          put: async () => null,
+        };
+        const positions = new PlaybackPositions(new MemoryStorage(), {
+          remote,
+          hash: fakeHash,
+        });
+        const answers: unknown[] = [];
+        positions.readUntilAnswered("ep", (r) => answers.push(r));
+        await vi.advanceTimersByTimeAsync(
+          REMOTE_HOLD_MAX_MS + REMOTE_RETRY_MS[0],
+        );
+        expect(calls).toBe(2);
+        answerFirst(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(answers).toEqual([null]); // "nothing stored" IS an answer
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("stops when cancelled, and asks nothing without a remote", async () => {
+    vi.useFakeTimers();
+    try {
+      const remote = new FakeRemote();
+      remote.failGet = true;
+      const get = vi.spyOn(remote, "get");
+      const cancel = cloudStore(remote).readUntilAnswered("ep", () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      cancel();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(get).toHaveBeenCalledTimes(1);
+      const onAnswer = vi.fn();
+      new PlaybackPositions(new MemoryStorage()).readUntilAnswered(
+        "ep",
+        onAnswer,
+      );
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(onAnswer).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
+});
+
+describe("legacy position recovery", () => {
+  it(
+    "an explicit claim moves a resume " + "point only to the claiming account",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:show/episode", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("alice");
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBe(65000);
+      expect(positions.recoverLegacy("cap-1", "alice", "show/episode")).toBe(
+        65000,
+      );
+      expect(positions.loadLocal("cap-1")?.positionMs).toBe(65000);
+      positions.setUser("bob");
+      expect(positions.loadLocal("cap-1")).toBeNull();
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBeNull();
+    },
+  );
+  it(
+    "preserves legacy data on account change or failed storage and honors " +
+      "an explicit restore after autosave",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:ep", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("bob");
+      expect(() => positions.recoverLegacy("ep", "alice")).toThrow(/account/i);
+      positions.save("ep", 120000);
+      expect(positions.recoverLegacy("ep", "bob")).toBe(65000);
+      expect(positions.loadLocal("ep")?.positionMs).toBe(65000);
+      store.setItem("savi.pos:ep", "65000");
+      const failing = new PlaybackPositions({
+        getItem: (k) => store.getItem(k),
+        removeItem: (k) => store.removeItem(k),
+        setItem: () => {
+          throw Error("full");
+        },
+      });
+      failing.setUser("alice");
+      expect(() => failing.recoverLegacy("ep", "alice")).toThrow("full");
+      expect(store.getItem("savi.pos:ep")).toBe("65000");
+    },
+  );
+});
+
+describe("resolveResumePositionMs", () => {
+  it(
+    "prefers the native checkpoint captured when a background sleep timer " +
+      "fired",
+    () => {
+      expect(resolveResumePositionMs(300_359, 42_000, 600_000)).toBe(300_359);
+    },
+  );
+
+  it(
+    "honors a native restart tombstone instead of reviving an older web " +
+      "checkpoint",
+    () => {
+      expect(resolveResumePositionMs(0, 42_000, 600_000)).toBe(0);
+    },
+  );
+
+  it(
+    "falls back to the web checkpoint " +
+      "before the native app has stored one",
+    () => {
+      expect(resolveResumePositionMs(null, 42_000, 600_000)).toBe(42_000);
+    },
+  );
+});
+
+describe("playbackCheckpointDue", () => {
+  it(
+    "does not burn the save interval before playback reaches a resumable " +
+      "position",
+    () => {
+      expect(playbackCheckpointDue(1_000, 10_000, 0)).toBe(false);
+      expect(playbackCheckpointDue(MIN_RESUME_MS, 10_100, 0)).toBe(true);
+    },
+  );
 
   it("throttles later resumable checkpoints", () => {
     expect(playbackCheckpointDue(8_000, 14_999, 10_000)).toBe(false);

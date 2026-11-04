@@ -27,12 +27,15 @@ async function metadata(
   scope: string,
   id: string,
 ): Promise<AudioMetadata | undefined> {
-  const { value } = await Preferences.get({ key: await metadataKey(scope, id) });
+  const { value } = await Preferences.get({
+    key: await metadataKey(scope, id),
+  });
   if (!value) return undefined;
   try {
     const parsed = JSON.parse(value) as AudioMetadata;
     return typeof parsed.path === "string" &&
-      Number.isFinite(parsed.bytes) && parsed.bytes > 0 &&
+      Number.isFinite(parsed.bytes) &&
+      parsed.bytes > 0 &&
       typeof parsed.type === "string"
       ? parsed
       : undefined;
@@ -98,7 +101,9 @@ export const mobileReadingAudioStorage: ReadingAudioStorage = {
       }).catch(() => {});
       for (let offset = 0; offset < blob.size; offset += 65_536) {
         const data = encode(
-          new Uint8Array(await blob.slice(offset, offset + 65_536).arrayBuffer()),
+          new Uint8Array(
+            await blob.slice(offset, offset + 65_536).arrayBuffer(),
+          ),
         );
         if (offset === 0)
           await Filesystem.writeFile({

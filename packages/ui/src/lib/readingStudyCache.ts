@@ -25,12 +25,16 @@ export class ReadingStudyCache {
     const key = this.key(kind);
     let snapshot = this.snapshots.get(key);
     if (!snapshot) {
-      snapshot = this.repository.cache.get<Row[]>(key).then((rows) => rows ?? [], () => []);
+      snapshot = this.repository.cache.get<Row[]>(key).then(
+        (rows) => rows ?? [],
+        () => [],
+      );
       this.snapshots.set(key, snapshot);
     }
     const rows = await snapshot;
     this.checkAccount();
-    return rows.find((row) => row.key === JSON.stringify(parts))?.value as T | undefined;
+    return rows.find((row) => row.key === JSON.stringify(parts))?.value as
+      T | undefined;
   }
   private async save(
     kind: string,
@@ -76,10 +80,17 @@ export class ReadingStudyCache {
   translation(source: string, target: string, sentence: string) {
     return this.read<string>("translations", [source, target, sentence]);
   }
-  saveTranslation(source: string, target: string, sentence: string, value: string) {
+  saveTranslation(
+    source: string,
+    target: string,
+    sentence: string,
+    value: string,
+  ) {
     // A full episode commonly contains more than 100 complete subtitle
     // thoughts. Keep several episodes' worth without allowing this device-only
     // cache to grow without bound.
-    return value.trim() ? this.save("translations", [source, target, sentence], value, 500) : Promise.resolve(false);
+    return value.trim()
+      ? this.save("translations", [source, target, sentence], value, 500)
+      : Promise.resolve(false);
   }
 }

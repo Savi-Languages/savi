@@ -380,7 +380,9 @@ export class ReadingRepository {
     // Captured-show readings contain subtitle text. With transcript sync off
     // (the default, and the state used when settings cannot load), keep the
     // exact same local pending record used offline and make no cloud request.
-    if (record.document.source && !getTranscriptSync().enabled) return c;
+    const captured =
+      !!record.document.source || record.document.origin === "device-capture";
+    if (captured && !getTranscriptSync().enabled) return c;
     try {
       if (captured) {
         const capabilities = await this.requestFn<{ capabilities?: string[] }>(
@@ -558,7 +560,7 @@ export class ReadingRepository {
   }
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
-    if (this.audioStorage && await this.audioStorage.has(this.scope, id))
+    if (this.audioStorage && (await this.audioStorage.has(this.scope, id)))
       return true;
     // IndexedDB checks the key without materializing hundreds of MB of audio.
     return this.cache.has
@@ -590,7 +592,9 @@ export class ReadingRepository {
     const durable = await this.audioStorage.read(this.scope, id);
     if (durable) return durable;
     const migrated = await this.migrateAudio(id);
-    return migrated ? (await this.audioStorage.read(this.scope, id)) ?? migrated : undefined;
+    return migrated
+      ? ((await this.audioStorage.read(this.scope, id)) ?? migrated)
+      : undefined;
   }
   async audioSource(id: string): Promise<ReadingAudioSource | undefined> {
     if (!this.audioStorage?.source) return undefined;

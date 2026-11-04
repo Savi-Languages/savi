@@ -139,7 +139,8 @@ export function episodeNeighbors(
 } | null {
   if (!queue?.length) return null;
   const index = queue.findIndex(
-    (candidate) => candidate.id === current.id && candidate.source === current.source,
+    (candidate) =>
+      candidate.id === current.id && candidate.source === current.source,
   );
   if (index < 0) return null;
   return {

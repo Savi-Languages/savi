@@ -62,9 +62,8 @@ const CHECKPOINT_INTERVAL_MS = 5000;
  * playback clock can already prove that the recording extends farther. */
 export function playbackDisplayDurationMs(...candidates: number[]): number {
   return candidates.reduce(
-    (maximum, candidate) => Number.isFinite(candidate) && candidate > maximum
-      ? candidate
-      : maximum,
+    (maximum, candidate) =>
+      Number.isFinite(candidate) && candidate > maximum ? candidate : maximum,
     0,
   );
 }
@@ -80,10 +79,12 @@ export function playbackCheckpointDue(
   nowMs: number,
   lastSavedAtMs: number,
 ): boolean {
-  return Number.isFinite(positionMs) &&
+  return (
+    Number.isFinite(positionMs) &&
     positionMs >= MIN_RESUME_MS &&
     Number.isFinite(nowMs) &&
-    nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS;
+    nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS
+  );
 }
 
 /** A retained native service can report an older position before React reads
@@ -95,11 +96,26 @@ export function nativeCheckpointMayStart(
   restoredTargetMs: number | null,
   readyState: number,
 ): boolean {
-  return restoreEvaluated &&
+  return (
+    restoreEvaluated &&
     !nativeAdvancedAway &&
     restoredTargetMs === null &&
-    readyState >= 1;
+    readyState >= 1
+  );
 }
+
+/** At most one cloud write per episode per this interval while playing. Flush
+ *  moments (pause, hide, freeze, close, finish) bypass it. */
+export const REMOTE_INTERVAL_MS = 30_000;
+
+/** The longest cloud writes for an episode wait on its read. A read that
+ *  hangs (no answer, no error) must not stop this device ever syncing. */
+export const REMOTE_HOLD_MAX_MS = 20_000;
+
+/** A cloud answer that arrives late is still followed while the listener is
+ *  within this of where playback started — a quick Play during a slow read
+ *  is not a choice of position; listening on past it is. */
+export const LATE_ANSWER_WINDOW_MS = 10_000;
 
 export interface PositionStore {
   getItem(key: string): string | null;
@@ -363,43 +379,309 @@ export class PlaybackPositions {
     this.hash = opts.hash ?? playbackKeyHash;
   }
 
-  private key(episodeId: string, accountId?: string): string {
-    const owner = accountId ?? (this.account ? this.account() ?? "signed-out" : null);
-    return KEY_PREFIX + (owner === null ? "" : encodeURIComponent(owner) + ":") + episodeId;
+  /** Attach (or detach) the cloud half after construction. */
+  setRemote(remote: RemotePositions | null): void {
+    this.remote = remote;
+    this.lastRemoteAt.clear();
+    this.held.clear();
   }
 
-  /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored
-   *  value instead (you've effectively restarted the episode). */
-  save(episodeId: string, positionMs: number, accountId?: string): void {
-    if (!this.storage) return;
-    if (!Number.isFinite(positionMs) || positionMs < MIN_RESUME_MS) {
-      this.clear(episodeId, accountId);
+  /** Whose local rows to read and write — the auth gate sets it on sign-in
+   *  (null on sign-out). Each account sees only its own rows, plus legacy
+   *  unscoped ones, which the first account to open them adopts
+   *  ({@link loadLocal}). */
+  setUser(userId: string | null): void {
+    const user = userId || null;
+    if (user === this.user) return;
+    this.user = user;
+    this.lastRemoteAt.clear();
+    this.held.clear();
+  }
+
+  private async hashOf(episodeKey: string): Promise<string | null> {
+    if (this.hashes.has(episodeKey)) return this.hashes.get(episodeKey) ?? null;
+    let h: string | null = null;
+    try {
+      h = await this.hash(episodeKey);
+    } catch {
+      h = null;
+    }
+    this.hashes.set(episodeKey, h);
+    return h;
+  }
+
+  private key(episodeKey: string): string {
+    return this.user === null
+      ? KEY_PREFIX + episodeKey
+      : `${USER_KEY_PREFIX}${this.user}:${episodeKey}`;
+  }
+
+  /**
+   * Persist a position: locally always, to the cloud when `flush` is set or
+   * the per-episode throttle has elapsed. Positions below {@link MIN_RESUME_MS}
+   * are stored as 0 (you've effectively restarted the episode).
+   */
+  save(
+    episodeKey: string,
+    positionMs: number,
+    durationMs: number | null = null,
+    opts: SaveOptions = {},
+  ): void {
+    if (!Number.isFinite(positionMs)) return;
+    const now = this.now();
+    const restarted = positionMs < MIN_RESUME_MS;
+    const row: StoredPosition = {
+      positionMs: restarted ? 0 : Math.round(positionMs),
+      durationMs:
+        durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
+          ? Math.round(durationMs)
+          : null,
+      updatedAtMs:
+        opts.observedAtMs !== undefined
+          ? Math.min(opts.observedAtMs, now)
+          : now,
+      ...(opts.provisional ? { provisional: opts.provisional } : {}),
+    };
+    // A near-zero position stays on this device. Sent to the cloud it would
+    // read as "start fresh" with a new clock and wipe the other device's
+    // spot — exactly what a first open + quick Play produces. Only `finish()`
+    // tells other devices to start over.
+    this.write(
+      episodeKey,
+      row,
+      opts,
+      !restarted && !opts.localOnly && !opts.provisional,
+    );
+  }
+
+  /**
+   * The episode played to the end: the next open, on any device, starts fresh.
+   */
+  finish(episodeKey: string, durationMs: number | null = null): void {
+    this.write(
+      episodeKey,
+      {
+        positionMs: 0,
+        durationMs:
+          durationMs !== null && Number.isFinite(durationMs) && durationMs > 0
+            ? Math.round(durationMs)
+            : null,
+        updatedAtMs: this.now(),
+      },
+      { flush: true },
+      true,
+    );
+  }
+
+  private write(
+    episodeKey: string,
+    row: StoredPosition,
+    opts: SaveOptions,
+    toCloud: boolean,
+  ): void {
+    if (this.storage) {
+      try {
+        this.storage.setItem(this.key(episodeKey), JSON.stringify(row));
+      } catch {
+        // storage full / private mode — losing a resume point is non-fatal
+      }
+    }
+    if (!this.remote || !toCloud) return;
+    const last = this.lastRemoteAt.get(episodeKey);
+    if (
+      !opts.flush &&
+      last !== undefined &&
+      row.updatedAtMs - last < REMOTE_INTERVAL_MS
+    )
+      return;
+    this.lastRemoteAt.set(episodeKey, row.updatedAtMs);
+    const keepalive = opts.keepalive ?? false;
+    const hold = this.held.get(episodeKey);
+    if (hold && !keepalive) {
+      // The read hasn't answered yet: keep only the newest write.
+      hold.row = row;
       return;
     }
-    try {
-      this.storage.setItem(this.key(episodeId, accountId), String(Math.round(positionMs)));
-    } catch {
-      // storage full / private mode — losing a resume point is non-fatal
-    }
+    // A keepalive write (pagehide / freeze) goes out NOW even mid-read: the
+    // page may be discarded before the read settles, and the hold's cap
+    // timer never fires on a dead page. It also supersedes anything held.
+    if (hold) hold.row = null;
+    this.sendRemote(episodeKey, row, keepalive);
   }
 
-  /** Stored position in ms, or null if none worth restoring. */
-  load(episodeId: string, accountId?: string): number | null {
-    if (!this.storage) return null;
+  private sendRemote(
+    episodeKey: string,
+    stored: StoredPosition,
+    keepalive: boolean,
+  ): void {
+    const remote = this.remote;
+    if (!remote) return;
+    // The wire row: `provisional` is this device's bookkeeping only.
+    const row: StoredPosition = {
+      positionMs: stored.positionMs,
+      durationMs: stored.durationMs,
+      updatedAtMs: stored.updatedAtMs,
+    };
+    const swallow = () => {
+      // offline / signed out / cloud down — the local copy still resumes this
+      // device, and the next save supersedes this one anyway
+    };
+    const cached = this.hashes.get(episodeKey);
+    if (cached !== undefined) {
+      // Synchronous on purpose: see `hashes`.
+      if (cached !== null)
+        void remote.put(cached, row, { keepalive }).catch(swallow);
+      return;
+    }
+    void this.hashOf(episodeKey)
+      .then((h) => (h === null ? undefined : remote.put(h, row, { keepalive })))
+      .catch(swallow);
+  }
+
+  /** The local copy, or null. `legacyId` is the episode's pre-0.76.4 key
+   *  (its display id), read when nothing is stored under `episodeKey`.
+   *
+   *  With an account set, an unscoped row (written before 0.76.12) has no
+   *  known owner. The first account to open the episode ADOPTS it: it moves
+   *  under that account, so no later account can see it, and loses its
+   *  write time (`updatedAtMs: 0`, like a pre-0.76.4 bare number). It still
+   *  resumes this device when the cloud has nothing newer, but any position
+   *  the account itself saved elsewhere beats it, so a row that may be
+   *  somebody else's can't overwrite this account's cloud row. */
+  loadLocal(episodeKey: string, legacyId?: string): StoredPosition | null {
+    const storage = this.storage;
+    if (!storage) return null;
     try {
-      const raw = this.storage.getItem(this.key(episodeId, accountId));
-      if (raw === null) return null;
-      const ms = Number(raw);
-      return Number.isFinite(ms) && ms >= MIN_RESUME_MS ? ms : null;
+      const own = parseStored(storage.getItem(this.key(episodeKey)));
+      if (own) return own;
+      const legacyKeys = legacyKeysOf(episodeKey, legacyId);
+      if (this.user === null) {
+        // Unscoped: the legacy rows ARE this store's rows.
+        for (const k of legacyKeys.slice(1)) {
+          const row = parseStored(storage.getItem(k));
+          if (row) return row;
+        }
+        return null;
+      }
+      let adopted: StoredPosition | null = null;
+      for (const k of legacyKeys) {
+        const row = parseStored(storage.getItem(k));
+        if (row && !adopted)
+          adopted = {
+            positionMs: row.positionMs,
+            durationMs: row.durationMs,
+            updatedAtMs: 0,
+          };
+        if (row) storage.removeItem(k);
+      }
+      if (adopted)
+        storage.setItem(this.key(episodeKey), JSON.stringify(adopted));
+      return adopted;
     } catch {
       return null;
     }
   }
 
-  clear(episodeId: string, accountId?: string): void {
-    if (!this.storage) return;
+  /**
+   * Ask the cloud where this episode was left. Resolves the row, `null` when
+   * the cloud has none, or `undefined` when it couldn't say (offline, signed
+   * out, not deployed). Never rejects and never times out —
+   * the caller applies a late answer itself. Until it settles (or
+   * {@link REMOTE_HOLD_MAX_MS} passes), cloud writes for this episode are held.
+   */
+  readRemote(episodeKey: string): Promise<StoredPosition | null | undefined> {
+    const remote = this.remote;
+    if (!remote) return Promise.resolve(undefined);
+    if (!this.held.has(episodeKey))
+      this.held.set(episodeKey, { row: null, keepalive: false });
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const hold = this.held.get(episodeKey);
+      this.held.delete(episodeKey);
+      if (hold?.row) this.sendRemote(episodeKey, hold.row, hold.keepalive);
+    };
+    const cap = setTimeout(release, REMOTE_HOLD_MAX_MS);
+    return this.hashOf(episodeKey)
+      .then((h) => (h === null ? undefined : remote.get(h)))
+      .then(
+        (row) =>
+          row === undefined
+            ? undefined
+            : row === null
+              ? null
+              : (parseStored(JSON.stringify(row)) ?? undefined),
+        () => undefined,
+      )
+      .finally(() => {
+        clearTimeout(cap);
+        release();
+      });
+  }
+
+  /**
+   * Ask the cloud until it ACTUALLY answers — a row, or `null` for none — and
+   * hand that to `onAnswer`, once. "Couldn't say" is not an answer: a failed
+   * read, or one that hangs past {@link REMOTE_HOLD_MAX_MS}, is asked again
+   * after {@link REMOTE_RETRY_MS}. A caller deciding on "couldn't say" would
+   * treat its own provisional local row as the winner and send it over a
+   * newer position the cloud simply failed to report. Nothing is asked
+   * without a remote. Returns a cancel function.
+   */
+  readUntilAnswered(
+    episodeKey: string,
+    onAnswer: (row: StoredPosition | null) => void,
+  ): () => void {
+    let done = false;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // At most one read is unanswered-and-not-yet-retried at a time.
+    let hangTimer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      if (done || !this.remote) return;
+      let retried = false;
+      const retry = () => {
+        if (done || retried) return;
+        retried = true;
+        retryTimer = setTimeout(
+          ask,
+          REMOTE_RETRY_MS[Math.min(attempt++, REMOTE_RETRY_MS.length - 1)],
+        );
+      };
+      // A hung read is asked again; if it answers after all, that still counts.
+      const hang = setTimeout(retry, REMOTE_HOLD_MAX_MS);
+      hangTimer = hang;
+      void this.readRemote(episodeKey).then((row) => {
+        clearTimeout(hang);
+        if (done) return;
+        if (row === undefined) {
+          retry();
+          return;
+        }
+        done = true;
+        clearTimeout(retryTimer);
+        onAnswer(row);
+      });
+    };
+    ask();
+    return () => {
+      done = true;
+      clearTimeout(retryTimer);
+      clearTimeout(hangTimer);
+    };
+  }
+
+  /** An unscoped row this account could claim by hand ({@link recoverLegacy}),
+   *  in ms. Opening the episode adopts it anyway ({@link loadLocal}), so this
+   *  is only ever non-null before that first open. */
+  legacyPosition(episodeKey: string, legacyId?: string): number | null {
+    if (!this.storage || this.user === null) return null;
     try {
-      this.storage.removeItem(this.key(episodeId, accountId));
+      for (const k of legacyKeysOf(episodeKey, legacyId)) {
+        const row = parseStored(this.storage.getItem(k));
+        if (row && row.positionMs >= MIN_RESUME_MS) return row.positionMs;
+      }
     } catch {
       // treat as absent
     }

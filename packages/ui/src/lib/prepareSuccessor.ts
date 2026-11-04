@@ -13,20 +13,28 @@ export function prepareSuccessor(
   async function attempt() {
     try {
       const resolved = await resolve();
-      if (cancelled) { resolved.revoke?.(); return; }
+      if (cancelled) {
+        resolved.revoke?.();
+        return;
+      }
       release = resolved.revoke;
       await stage(resolved.url);
     } catch (error) {
-      release?.(); release = undefined;
+      release?.();
+      release = undefined;
       if (cancelled) return;
       onError(error);
-      timer = setTimeout(() => void attempt(), Math.min(30_000, 2000 * 2 ** Math.min(attempts++, 4)));
+      timer = setTimeout(
+        () => void attempt(),
+        Math.min(30_000, 2000 * 2 ** Math.min(attempts++, 4)),
+      );
     }
   }
   void attempt();
   return () => {
     cancelled = true;
     clearTimeout(timer);
-    release?.(); release = undefined;
+    release?.();
+    release = undefined;
   };
 }

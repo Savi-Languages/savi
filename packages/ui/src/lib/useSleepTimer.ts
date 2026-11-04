@@ -92,12 +92,15 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     if (inherited != null && inherited > Date.now()) {
       deadlineRef.current = inherited;
       setDeadline(inherited);
-      setRemainingSeconds(Math.ceil((inherited-Date.now())/1000));
+      setRemainingSeconds(Math.ceil((inherited - Date.now()) / 1000));
     }
     const ended = () => {
       // A retained episode player is about to hand off to its successor. Its
       // wall-clock timer belongs to that listening session, not this view.
-      if (!retained()) { clear(); setMessage(""); }
+      if (!retained()) {
+        clear();
+        setMessage("");
+      }
     };
     // Background browsers may throttle JS timers. Also check the deadline on
     // media events and page restoration, as the engagement clock already does.

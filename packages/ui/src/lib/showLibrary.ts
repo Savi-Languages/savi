@@ -281,7 +281,10 @@ function useShowLibrarySource(enabled = true): ShowLibrary {
 
   return useMemo(() => {
     if (!enabled) return EMPTY_SHOW_LIBRARY;
-    const merged = mergeLibrary(local ?? [], withSavedEpisodes(driveEps ?? [], saved ?? []));
+    const merged = mergeLibrary(
+      local ?? [],
+      withSavedEpisodes(driveEps ?? [], saved ?? []),
+    );
     // Episodes with no language yet are shown under every language — they're
     // tagged on first open, and hiding them would make them unreachable.
     const inLang = merged.filter((ep) => ep.lang == null || ep.lang === lang);
@@ -303,7 +306,11 @@ const ShowLibraryContext = createContext<ShowLibrary | null>(null);
 /** Share the polling library source across the shell and every active page. */
 export function ShowLibraryProvider({ children }: { children: ReactNode }) {
   const library = useShowLibrarySource();
-  return createElement(ShowLibraryContext.Provider, { value: library }, children);
+  return createElement(
+    ShowLibraryContext.Provider,
+    { value: library },
+    children,
+  );
 }
 
 export function useShowLibrary(): ShowLibrary {

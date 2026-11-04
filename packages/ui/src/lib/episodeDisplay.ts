@@ -51,7 +51,12 @@ export interface ShowGroups {
   options: Array<[string, string]>;
 }
 
-type ShowGroupEpisode = { id: string; show?: string | null; showId?: string | null; captureId?: string | null };
+type ShowGroupEpisode = {
+  id: string;
+  show?: string | null;
+  showId?: string | null;
+  captureId?: string | null;
+};
 
 /**
  * Show grouping for the library filter. Keys prefer the STABLE platform
@@ -80,7 +85,8 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   };
   // Explicit metadata is authoritative. Reviewed catalog aliases repair only
   // legacy Netflix rows; inferred IDs never propagate to unrelated platforms.
-  const stableId = (ep: ShowGroupEpisode) => ep.showId?.trim() || legacyNetflixShowId(ep);
+  const stableId = (ep: ShowGroupEpisode) =>
+    ep.showId?.trim() || legacyNetflixShowId(ep);
 
   // Drive restores and legacy imports may keep a flat id while retaining the
   // show name. Join them to a uniquely identified show; never guess between
@@ -91,7 +97,8 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
     const folder = showKeyOf(ep);
     // Do not teach the generic name fallback a catalog inference: a flat
     // YouTube/podcast recording with this title is not necessarily this series.
-    const key = ep.showId?.trim() || (folder ? folderId(folder) ?? folder : null);
+    const key =
+      ep.showId?.trim() || (folder ? (folderId(folder) ?? folder) : null);
     if (name && key) {
       const keys = namedKeys.get(name) ?? new Set<string>();
       keys.add(key);

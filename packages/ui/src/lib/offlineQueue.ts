@@ -5,7 +5,8 @@ import { heardRetryExpired } from "./heardRetry";
 // remove each entry only after a successful post.
 //
 // Differences from ondoku (per the savi player spec):
-// - drain() stops on the FIRST transient failure (events must reach the daemon in
+// - drain() stops on the FIRST transient failure (events must reach the daemon
+//   in
 //   order — a heard/flag stream is meaningless shuffled), instead of
 //   skip-and-continue. A permanent cloud heard-ID conflict is retained but
 //   skipped, so it cannot indefinitely block unrelated learning activity.
@@ -254,12 +255,31 @@ export interface DrainResult {
 }
 
 export function describeQueueDrain(result: DrainResult): string {
-  if(result.waitingForServer) return `${describeQueueDrain({...result,waitingForServer:undefined})} ${result.waitingForServer} listening uploads are waiting for a compatible server.`;
-  if (result.expired) return `${describeQueueDrain({...result, expired: undefined})} Discarded ${result.expired} listening retr${result.expired === 1 ? "y" : "ies"} older than 30 days; no new exposure was counted.`;
-  if (result.conflicts) return `Sent ${result.posted}. ${result.conflicts} listening event${result.conflicts === 1 ? "" : "s"} need${result.conflicts === 1 ? "s" : ""} sync repair and remain${result.conflicts === 1 ? "s" : ""} safely stored; ${result.remaining} total still queued.`;
+  if (result.waitingForServer)
+    return (
+      `${describeQueueDrain({ ...result, waitingForServer: undefined })} ` +
+      `${result.waitingForServer} listening uploads are waiting for a ` +
+      `compatible server.`
+    );
+  if (result.expired)
+    return (
+      `${describeQueueDrain({ ...result, expired: undefined })} ` +
+      `Discarded ${result.expired} listening ` +
+      `retr${result.expired === 1 ? "y" : "ies"} older than 30 days; no new ` +
+      `exposure was counted.`
+    );
+  if (result.conflicts)
+    return (
+      `Sent ${result.posted}. ${result.conflicts} listening ` +
+      `event${result.conflicts === 1 ? "" : "s"} ` +
+      `need${result.conflicts === 1 ? "s" : ""} sync repair and ` +
+      `remain${result.conflicts === 1 ? "s" : ""} safely stored; ` +
+      `${result.remaining} total still queued.`
+    );
   return result.remaining === 0
     ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-    : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`;
+    : `Sent ${result.posted}, ${result.remaining} still queued (backend ` +
+        `unreachable?).`;
 }
 
 export class OfflineQueue {
@@ -277,14 +297,21 @@ export class OfflineQueue {
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
     const owner = this.account?.();
-    if (this.account && !owner) throw new Error("Sign in before saving activity");
+    if (this.account && !owner)
+      throw new Error("Sign in before saving activity");
     const ts = options.ts ?? Date.now();
     const event = {
       ...(owner ? { account: owner } : {}),
       id: options.id ?? randomId(),
       ts,
       kind,
-      payload: kind === "heardText" ? { ...payload, occurredAtMs: (payload as HeardTextPayload).occurredAtMs ?? ts } : payload,
+      payload:
+        kind === "heardText"
+          ? {
+              ...payload,
+              occurredAtMs: (payload as HeardTextPayload).occurredAtMs ?? ts,
+            }
+          : payload,
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
     return event;
@@ -369,13 +396,42 @@ export class OfflineQueue {
       let expired = 0;
       let waitingForServer = 0;
       for (const event of events) {
-        // Legacy unowned events are retained but never attributed to a new user.
-        if (this.account && (!event.account || event.account !== this.account())) continue;
-        if (event.kind === "heardText" && heardRetryExpired(event.payload.occurredAtMs)) {
-          await this.store.delete(event.id); expired += 1; continue;
+        // Legacy unowned events are retained but never attributed to a new
+        // user.
+        if (
+          this.account &&
+          (!eventOwner(event) || eventOwner(event) !== this.account())
+        )
+          continue;
+        if (this.account) {
+          try {
+            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+          } catch {
+            continue;
+          }
         }
-        if (event.kind === "heardText" && event.payload.requireReceipt && (this.receiptWait.get(cloudApi) ?? 0) > Date.now()) {
-          waitingForServer += 1; continue;
+        // A mobile/web host cannot deliver a legacy daemon event. Retain it
+        // for desktop without blocking cloud-bound activity behind it.
+        if (
+          (event.kind === "heard" || event.kind === "flag") &&
+          daemonApi.hasBaseUrl === false
+        )
+          continue;
+        if (
+          event.kind === "heardText" &&
+          heardRetryExpired(event.payload.occurredAtMs)
+        ) {
+          await this.store.delete(event.id);
+          expired += 1;
+          continue;
+        }
+        if (
+          event.kind === "heardText" &&
+          event.payload.requireReceipt &&
+          (this.receiptWait.get(cloudApi) ?? 0) > Date.now()
+        ) {
+          waitingForServer += 1;
+          continue;
         }
         if (event.kind === "netflixImport") {
           try {
@@ -394,30 +450,58 @@ export class OfflineQueue {
           }
         }
         try {
-          if (await postEvent(cloudApi, daemonApi, event) === "expired") {
-            await this.store.delete(event.id); expired += 1; continue;
+          if ((await postEvent(cloudApi, daemonApi, event)) === "expired") {
+            await this.store.delete(event.id);
+            expired += 1;
+            continue;
           }
         } catch (error) {
-          if (event.kind === "heardText" && event.payload.requireReceipt && error && typeof error === "object"
-            && "status" in error && (error.status === 404 || error.status === 501)) {
+          if (
+            event.kind === "heardText" &&
+            event.payload.requireReceipt &&
+            error &&
+            typeof error === "object" &&
+            "status" in error &&
+            (error.status === 404 || error.status === 501)
+          ) {
             this.receiptWait.set(cloudApi, Date.now() + 5 * 60_000);
-            waitingForServer += 1; continue; // Retain immutable upload; no legacy fallback.
+            waitingForServer += 1;
+            continue; // Retain immutable upload; no legacy fallback.
           }
-          if (event.kind === "heardText" && error && typeof error === "object"
-            && "status" in error && error.status === 410) {
-            await this.store.delete(event.id); expired += 1; continue;
+          if (
+            event.kind === "heardText" &&
+            error &&
+            typeof error === "object" &&
+            "status" in error &&
+            error.status === 410
+          ) {
+            await this.store.delete(event.id);
+            expired += 1;
+            continue;
           }
-          if (event.kind === "heardText" && error && typeof error === "object"
-            && "status" in error && (error.status === 409 || error.status === 400)) {
+          if (
+            event.kind === "heardText" &&
+            error &&
+            typeof error === "object" &&
+            "status" in error &&
+            (error.status === 409 || error.status === 400)
+          ) {
             conflicts += 1;
-            continue; // Keep original ID/payload; never silently discard or relabel it.
+            // Keep original ID/payload; never silently discard or relabel it.
+            continue;
           }
           break;
         }
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.count(), ...(conflicts ? { conflicts } : {}), ...(expired ? { expired } : {}), ...(waitingForServer ? {waitingForServer} : {}) };
+      return {
+        posted,
+        remaining: await this.count(),
+        ...(conflicts ? { conflicts } : {}),
+        ...(expired ? { expired } : {}),
+        ...(waitingForServer ? { waitingForServer } : {}),
+      };
     } finally {
       this.draining = false;
     }
@@ -461,13 +545,18 @@ async function postEvent(
       await daemonApi.postHeard(event.payload);
       return;
     case "heardText":
-      // Queue identity is persisted before network I/O, including legacy
-      // q-... IDs. A native producer may already have its own durable ID.
-      // Never mint an ID while draining: a lost response must retry the same one.
-      const eventId=event.payload.eventId ?? event.id;
-      const result=await cloudApi.postHeardText({ ...event.payload, eventId });
-      if(event.payload.requireReceipt && result.eventId!==eventId) {
-        throw new Error("Listening upload did not return its receipt; retained for retry");
+      // Queue identity is persisted before network I/O, including legacy q-...
+      // IDs. A native producer may already have its own durable ID. Never mint
+      // an ID while draining: a lost response must retry the same one.
+      const eventId = event.payload.eventId ?? event.id;
+      const result = await cloudApi.postHeardText({
+        ...event.payload,
+        eventId,
+      });
+      if (event.payload.requireReceipt && result.eventId !== eventId) {
+        throw new Error(
+          "Listening upload did not return its receipt; retained for retry",
+        );
       }
       return result.expired ? "expired" : undefined;
     case "flag":

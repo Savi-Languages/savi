@@ -133,7 +133,9 @@ describe("isEpisodeView", () => {
 
 describe("isReadingDocument", () => {
   it("reserves playback chrome only for an open reading document", () => {
-    expect(isReadingDocument({ page: "reading", bookId: "antihero-s01e01" })).toBe(true);
+    expect(
+      isReadingDocument({ page: "reading", bookId: "antihero-s01e01" }),
+    ).toBe(true);
     expect(isReadingDocument({ page: "reading" })).toBe(false);
     expect(isReadingDocument({ page: "reading", shows: true })).toBe(false);
     expect(isReadingDocument({ page: "relisten" })).toBe(false);
@@ -153,10 +155,14 @@ describe("episodeNeighbors", () => {
     });
   });
 
-  it("matches both id and source so a synced copy cannot select the wrong row", () => {
-    const driveCopy = { ...episode, source: "drive" as const };
-    expect(episodeNeighbors([driveCopy, newer], episode)).toBeNull();
-  });
+  it(
+    "matches both id and source so a synced copy cannot select the wrong " +
+      "row",
+    () => {
+      const driveCopy = { ...episode, source: "drive" as const };
+      expect(episodeNeighbors([driveCopy, newer], episode)).toBeNull();
+    },
+  );
 
   it("reports queue boundaries without wrapping into the wrong episode", () => {
     expect(episodeNeighbors([older, episode, newer], older)).toEqual({

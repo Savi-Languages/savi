@@ -4,9 +4,15 @@ import { NowPlayingStore, type NowPlayingStorage } from "./nowPlaying";
 
 class MemoryStorage implements NowPlayingStorage {
   readonly map = new Map<string, string>();
-  getItem(key: string): string | null { return this.map.get(key) ?? null; }
-  setItem(key: string, value: string): void { this.map.set(key, value); }
-  removeItem(key: string): void { this.map.delete(key); }
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
 }
 
 const ep = (id: string): LibraryEpisode => ({
@@ -20,21 +26,28 @@ const ep = (id: string): LibraryEpisode => ({
 });
 
 describe("NowPlayingStore", () => {
-  it("restores the current audio and its queue after a fresh app process", () => {
-    const storage = new MemoryStorage();
-    new NowPlayingStore(storage).set("account-a", ep("current"), {
-      showKey: "show-1",
-      episodeQueue: [ep("current"), ep("next")],
-      autoPlay: true,
-    });
+  it(
+    "restores the current audio and its " + "queue after a fresh app process",
+    () => {
+      const storage = new MemoryStorage();
+      new NowPlayingStore(storage).set("account-a", ep("current"), {
+        showKey: "show-1",
+        episodeQueue: [ep("current"), ep("next")],
+        autoPlay: true,
+      });
 
-    const restored = new NowPlayingStore(storage).get("account-a");
-    expect(restored?.episode.id).toBe("current");
-    expect(restored?.showKey).toBe("show-1");
-    expect(restored?.episodeQueue?.map((episode) => episode.id)).toEqual(["current", "next"]);
-    // Relaunching shows the player but must never start making sound by itself.
-    expect(restored?.autoPlay).toBeUndefined();
-  });
+      const restored = new NowPlayingStore(storage).get("account-a");
+      expect(restored?.episode.id).toBe("current");
+      expect(restored?.showKey).toBe("show-1");
+      expect(restored?.episodeQueue?.map((episode) => episode.id)).toEqual([
+        "current",
+        "next",
+      ]);
+      // Relaunching shows the player but must never start making sound by
+      // itself.
+      expect(restored?.autoPlay).toBeUndefined();
+    },
+  );
 
   it("keeps current audio isolated per signed-in account", () => {
     const storage = new MemoryStorage();
@@ -50,16 +63,23 @@ describe("NowPlayingStore", () => {
     expect(new NowPlayingStore(storage).get("account-b")?.episode.id).toBe("b");
   });
 
-  it("keeps the episode forever until explicit dismissal or replacement", () => {
-    const storage = new MemoryStorage();
-    const store = new NowPlayingStore(storage);
-    store.set("account-a", ep("a"));
-    expect(new NowPlayingStore(storage).get("account-a")?.episode.id).toBe("a");
-    store.set("account-a", ep("b"));
-    expect(new NowPlayingStore(storage).get("account-a")?.episode.id).toBe("b");
-    store.clear("account-a");
-    expect(new NowPlayingStore(storage).get("account-a")).toBeNull();
-  });
+  it(
+    "keeps the episode forever until " + "explicit dismissal or replacement",
+    () => {
+      const storage = new MemoryStorage();
+      const store = new NowPlayingStore(storage);
+      store.set("account-a", ep("a"));
+      expect(new NowPlayingStore(storage).get("account-a")?.episode.id).toBe(
+        "a",
+      );
+      store.set("account-a", ep("b"));
+      expect(new NowPlayingStore(storage).get("account-a")?.episode.id).toBe(
+        "b",
+      );
+      store.clear("account-a");
+      expect(new NowPlayingStore(storage).get("account-a")).toBeNull();
+    },
+  );
 
   it("ignores corrupt or structurally incomplete saved audio", () => {
     const storage = new MemoryStorage();
@@ -73,46 +93,58 @@ describe("NowPlayingStore", () => {
     expect(store.get("account-b")).toBeNull();
   });
 
-  it("does not churn the mounted native player when the same episode is reopened", () => {
-    const store = new NowPlayingStore(new MemoryStorage());
-    const first = ep("a");
-    store.set("account-a", first, { showKey: "show-1" });
-    const listener = vi.fn();
-    const unsubscribe = store.subscribe(listener);
+  it(
+    "does not churn the mounted native player when the same episode is " +
+      "reopened",
+    () => {
+      const store = new NowPlayingStore(new MemoryStorage());
+      const first = ep("a");
+      store.set("account-a", first, { showKey: "show-1" });
+      const listener = vi.fn();
+      const unsubscribe = store.subscribe(listener);
 
-    store.set("account-a", ep("a"), { showKey: "show-1" });
-    expect(listener).not.toHaveBeenCalled();
-    expect(store.get("account-a")?.episode).toBe(first);
+      store.set("account-a", ep("a"), { showKey: "show-1" });
+      expect(listener).not.toHaveBeenCalled();
+      expect(store.get("account-a")?.episode).toBe(first);
 
-    store.set("account-a", ep("a"), { showKey: "show-2" });
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(store.get("account-a")?.episode).toBe(first);
-    expect(store.get("account-a")?.showKey).toBe("show-2");
-    unsubscribe();
-  });
+      store.set("account-a", ep("a"), { showKey: "show-2" });
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.get("account-a")?.episode).toBe(first);
+      expect(store.get("account-a")?.showKey).toBe("show-2");
+      unsubscribe();
+    },
+  );
 
-  it("refreshes changed metadata without replacing an unchanged episode", () => {
-    const storage = new MemoryStorage();
-    const store = new NowPlayingStore(storage);
-    const first = ep("a");
-    const next = ep("b");
-    store.set("account-a", first, {
-      showKey: "show-1",
-      episodeQueue: [first, next],
-    });
-    const listener = vi.fn();
-    store.subscribe(listener);
+  it(
+    "refreshes changed metadata without " + "replacing an unchanged episode",
+    () => {
+      const storage = new MemoryStorage();
+      const store = new NowPlayingStore(storage);
+      const first = ep("a");
+      const next = ep("b");
+      store.set("account-a", first, {
+        showKey: "show-1",
+        episodeQueue: [first, next],
+      });
+      const listener = vi.fn();
+      store.subscribe(listener);
 
-    const refreshed = { ...first, durationMs: 90_000, lineCount: 18 };
-    const refreshedNext = { ...next, durationMs: 120_000 };
-    store.set("account-a", refreshed, {
-      showKey: "show-1",
-      episodeQueue: [refreshed, refreshedNext],
-    });
+      const refreshed = { ...first, durationMs: 90_000, lineCount: 18 };
+      const refreshedNext = { ...next, durationMs: 120_000 };
+      store.set("account-a", refreshed, {
+        showKey: "show-1",
+        episodeQueue: [refreshed, refreshedNext],
+      });
 
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(store.get("account-a")?.episode).toEqual(refreshed);
-    expect(store.get("account-a")?.episodeQueue).toEqual([refreshed, refreshedNext]);
-    expect(new NowPlayingStore(storage).get("account-a")?.episode.durationMs).toBe(90_000);
-  });
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.get("account-a")?.episode).toEqual(refreshed);
+      expect(store.get("account-a")?.episodeQueue).toEqual([
+        refreshed,
+        refreshedNext,
+      ]);
+      expect(
+        new NowPlayingStore(storage).get("account-a")?.episode.durationMs,
+      ).toBe(90_000);
+    },
+  );
 });

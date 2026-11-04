@@ -12,9 +12,7 @@ import {
 import Icon from "./Icon";
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
-import {
-  ReadingRepository,
-} from "../lib/readingRepository";
+import { ReadingRepository } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import ReadingExportQueue from "./ReadingExportQueue";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
@@ -166,9 +164,8 @@ export function ReaderSession({
   );
   const translationLoader = useMemo(
     () =>
-      new SubtitleTranslationLoader(
-        translationCache,
-        (text, target, source) => api.translate(text, target, source),
+      new SubtitleTranslationLoader(translationCache, (text, target, source) =>
+        api.translate(text, target, source),
       ),
     [translationCache],
   );
@@ -237,15 +234,23 @@ export function ReaderSession({
     const idle = window.requestIdleCallback?.(() => void warm(), {
       timeout: 1_500,
     });
-    const timer = idle === undefined
-      ? window.setTimeout(() => void warm(), 250)
-      : undefined;
+    const timer =
+      idle === undefined
+        ? window.setTimeout(() => void warm(), 250)
+        : undefined;
     return () => {
       cancelled = true;
       if (idle !== undefined) window.cancelIdleCallback?.(idle);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [doc.id, doc.lang, doc.sentences, page, showEnglishSubtitle, translationLoader]);
+  }, [
+    doc.id,
+    doc.lang,
+    doc.sentences,
+    page,
+    showEnglishSubtitle,
+    translationLoader,
+  ]);
   const [selection, setSelection] = useState<{
       index: number;
       token?: ReadingToken;
@@ -1152,7 +1157,10 @@ export function ReaderSession({
       )}
       {selection && (
         <WordStudyDialog
-          key={`${selection.index}:${selection.token?.text}:${selection.token?.textOffset}`}
+          key={
+            `${selection.index}:${selection.token?.text}:` +
+            `${selection.token?.textOffset}`
+          }
           doc={doc}
           selection={selection}
           tokens={readingTokens(
@@ -1174,7 +1182,10 @@ export function ReaderSession({
           preferences={prefs}
           onPreferences={preferences}
           onClose={() => setSelection(null)}
-          onSaved={(notice) => { setNotice(notice); setEvidenceRevision(n => n + 1); }}
+          onSaved={(notice) => {
+            setNotice(notice);
+            setEvidenceRevision((n) => n + 1);
+          }}
           onMarkedKnown={(lemma) =>
             setKnownLemmas((current) => new Set(current).add(lemma))
           }
@@ -1222,21 +1233,29 @@ export function ReaderSession({
               />
               <span>
                 Show English translations
-                <small>
-                  Below each passage for this episode
-                </small>
+                <small>Below each passage for this episode</small>
               </span>
             </label>
+            {doc.origin === "device-capture" && (
+              <p className="reading-small">
+                English subtitles send selected sentences for translation even
+                when transcript sync is off.
+              </p>
+            )}
             <label>
               <input
                 aria-label="Sentence translation in word dialogs"
                 type="checkbox"
                 checked={prefs.sentenceTranslation}
-                onChange={(e) => preferences({ sentenceTranslation: e.target.checked })}
+                onChange={(e) =>
+                  preferences({ sentenceTranslation: e.target.checked })
+                }
               />
               <span>
                 Sentence translation in word dialogs
-                <small>Show the full sentence in English in Reading and Re-listen</small>
+                <small>
+                  Show the full sentence in English in Reading and Re-listen
+                </small>
               </span>
             </label>
             <label>
@@ -1576,11 +1595,22 @@ const ReadingPassage = memo(function ReadingPassage({
         <div className="reading-line-tools">
           <button
             className="reading-passage-action"
-            aria-label={onPlay ? `Play passage ${index + 1}` : `Study passage ${index + 1}`}
-            title={onPlay ? `Play passage ${index + 1}` : `Study passage ${index + 1}`}
+            aria-label={
+              onPlay
+                ? `Play passage ${index + 1}`
+                : `Study passage ${index + 1}`
+            }
+            title={
+              onPlay
+                ? `Play passage ${index + 1}`
+                : `Study passage ${index + 1}`
+            }
             onClick={() => (onPlay ? onPlay(index) : onOpen(index))}
           >
-            <Icon name={onPlay ? (active ? "waveform" : "play") : "book"} size={18} />
+            <Icon
+              name={onPlay ? (active ? "waveform" : "play") : "book"}
+              size={18}
+            />
           </button>
         </div>
         <p lang={lang}>
@@ -1609,7 +1639,12 @@ const ReadingPassage = memo(function ReadingPassage({
                     ? () => onSeek(token.startMs ?? sentence.startMs!)
                     : undefined
                 }
-                className={`reading-word ${wordColor && token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
+                className={
+                  "reading-word " +
+                  (wordColor && token.status ? `word-${token.status}` : "") +
+                  " " +
+                  (wordIndex === i ? "word-speaking" : "")
+                }
                 onClick={() =>
                   onOpen(index, {
                     ...token,
@@ -1618,7 +1653,13 @@ const ReadingPassage = memo(function ReadingPassage({
                       .reduce((n, t) => n + t.text.length, 0),
                   })
                 }
-                aria-label={`${token.text}${reading ? ` (${reading})` : ""}${wordColor && token.status ? `, ${readingStatusLabel[token.status]}` : ""}: look up`}
+                aria-label={
+                  `${token.text}${reading ? ` (${reading})` : ""}` +
+                  (wordColor && token.status
+                    ? `, ${readingStatusLabel[token.status]}`
+                    : "") +
+                  ": look up"
+                }
               >
                 {text}
               </ReadingWordButton>
@@ -1687,7 +1728,8 @@ function ReadingPassageTranslation({
   return (
     <span ref={element} className="reading-passage-translation" lang="en">
       {state.status === "ready" && state.text}
-      {(state.status === "idle" || state.status === "loading") && "Translating…"}
+      {(state.status === "idle" || state.status === "loading") &&
+        "Translating…"}
       {state.status === "error" && (
         <button type="button" onClick={load}>
           Translation unavailable · Retry

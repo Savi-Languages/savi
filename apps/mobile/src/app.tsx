@@ -54,8 +54,8 @@ import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
 import { installNativeListening } from "./nativeListening";
 import { selectPlaybackAccount } from "./playbackAccount";
-import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
-import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
+import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
@@ -130,7 +130,9 @@ function AccountApp({
           // episode list. Carry the full circular cached-library queue so its
           // completion crosses show boundaries offline as well.
           const cachedEpisodes = episodes.map(driveLibraryEpisode);
-          const currentEpisode = cachedEpisodes.find((item) => item.id === pendingEpisodeId)!;
+          const currentEpisode = cachedEpisodes.find(
+            (item) => item.id === pendingEpisodeId,
+          )!;
           const episodeQueue = buildContinuousPlaybackQueue(cachedEpisodes);
           navigate({
             page: "relisten",
@@ -152,7 +154,8 @@ function AccountApp({
   useEffect(() => {
     let live = true;
     setReady(false);
-    void selectPlaybackAccount(owner).then(() => selectAccountCache(owner))
+    void selectPlaybackAccount(owner)
+      .then(() => selectAccountCache(owner))
       .then(() => {
         if (live) setReady(true);
       })
@@ -174,18 +177,26 @@ function AccountApp({
       </div>
     );
   if (!ready) return <div className="auth">Opening your library…</div>;
-  return (<>
-    <NativeAnkiImportDialog owner={owner}/>
-    <SaviApp
-      accountId={owner}
-      mobile
-      mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
-      onSignOut={() => {
-        void selectPlaybackAccount("").then(signOut).catch(() => setError(true));
-      }}
-      openExternal={(url) => void Browser.open({ url })}
-    />
-  </>);
+  return (
+    <>
+      <NativeAnkiImportDialog owner={owner} />
+      <SaviApp
+        accountId={owner}
+        mobile
+        mobileCapture={
+          captureAvailable ? (
+            <NativeCapturePanel key={owner} owner={owner} />
+          ) : undefined
+        }
+        onSignOut={() => {
+          void selectPlaybackAccount("")
+            .then(signOut)
+            .catch(() => setError(true));
+        }}
+        openExternal={(url) => void Browser.open({ url })}
+      />
+    </>
+  );
 }
 function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);

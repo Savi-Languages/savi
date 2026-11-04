@@ -30,11 +30,51 @@ if (new URLSearchParams(location.search).has("ankiFilePreview")) {
 }
 const showFixture = new URLSearchParams(location.search).has("shows");
 const colorStates = new URLSearchParams(location.search).has("colorStates");
-const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
-const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
-const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
-const showSidecar={title:'QA episode',source:'fixture',lang:'ja',spans:[],lines:[{index:0,text:cueText(0),sourceStartMs:10000,startMs:0,endMs:3000},{index:2,text:cueText(2),sourceStartMs:18000,startMs:4000,endMs:7000}]};
-const showSubtitles='WEBVTT\n\n'+Array.from({length:60},(_,i)=>{const time=(t:number)=>`00:${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}.000`;return `${time(10+i*4)} --> ${time(13+i*4)}\n${cueText(i)}`;}).join('\n\n');
+const showLanguage =
+  new URLSearchParams(location.search).get("showLanguage") ?? "ja";
+const showEpisodes = [1, 2, 10].map((n) => ({
+  id: `QA Show/S01E${String(n).padStart(2, "0")}`,
+  title: `S01E${String(n).padStart(2, "0")} · A walk after rain`,
+  show: "QA Show",
+  showId: "qa-show",
+  captureId: `qa-capture-${n}`,
+  lang: showLanguage,
+  lineCount: 2,
+  durationMs: 12000,
+  takeCount: 1,
+}));
+const cueText = (n: number) =>
+  `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
+const showSidecar = {
+  title: "QA episode",
+  source: "fixture",
+  lang: "ja",
+  spans: [],
+  lines: [
+    {
+      index: 0,
+      text: cueText(0),
+      sourceStartMs: 10000,
+      startMs: 0,
+      endMs: 3000,
+    },
+    {
+      index: 2,
+      text: cueText(2),
+      sourceStartMs: 18000,
+      startMs: 4000,
+      endMs: 7000,
+    },
+  ],
+};
+const showSubtitles =
+  "WEBVTT\n\n" +
+  Array.from({ length: 60 }, (_, i) => {
+    const time = (t: number) =>
+      `00:${String(Math.floor(t / 60)).padStart(2, "0")}:` +
+      `${String(t % 60).padStart(2, "0")}.000`;
+    return `${time(10 + i * 4)} --> ${time(13 + i * 4)}\n${cueText(i)}`;
+  }).join("\n\n");
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {

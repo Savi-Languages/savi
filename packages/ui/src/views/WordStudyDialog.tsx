@@ -3,12 +3,21 @@ import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
 import ReadingTextSelection from "./ReadingTextSelection";
 import ReviewCardDetails from "./ReviewCardDetails";
-import { ReadingRepository, readingAccountScope } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  readingAccountScope,
+} from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { readingExpression } from "../lib/readingExpression";
-import { readingReviewItem, readingStudyApi, saveReadingTarget, markReadingKnown, type ReadingToken } from "../lib/readingStudy";
+import {
+  readingReviewItem,
+  readingStudyApi,
+  saveReadingTarget,
+  markReadingKnown,
+  type ReadingToken,
+} from "../lib/readingStudy";
 import type { ReadingRecord } from "../lib/reading";
 import type { ReadingPlayer } from "../lib/readingPlayer";
 import type { ReadingPreferences } from "../lib/readingPreferences";
@@ -98,7 +107,9 @@ export default function WordStudyDialog({
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
   const [translationSaved, setTranslationSaved] = useState(false);
-  const [translationStatus, setTranslationStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [translationStatus, setTranslationStatus] = useState<
+    "idle" | "loading" | "error"
+  >("idle");
   const [translationRevision, setTranslationRevision] = useState(0);
   const [showTranslation, setShowTranslation] = useState(true);
   const [error, setError] = useState(""),
@@ -180,8 +191,11 @@ export default function WordStudyDialog({
   useEffect(() => {
     let alive = true;
     const current = () => {
-      try { return alive && readingAccountScope() === repository.scope; }
-      catch { return false; } // Sign-out may happen before this dialog unmounts.
+      try {
+        return alive && readingAccountScope() === repository.scope;
+      } catch {
+        return false;
+      } // Sign-out may happen before this dialog unmounts.
     };
     setTranslation("");
     setPhraseTranslation("");
@@ -220,7 +234,14 @@ export default function WordStudyDialog({
     return () => {
       alive = false;
     };
-  }, [studyCache, doc.lang, sentence.text, showEnglishSubtitle, translationRevision, repository.scope]);
+  }, [
+    studyCache,
+    doc.lang,
+    sentence.text,
+    showEnglishSubtitle,
+    translationRevision,
+    repository.scope,
+  ]);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -299,7 +320,10 @@ export default function WordStudyDialog({
                 <button
                   key={i}
                   className="reading-word"
-                  aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
+                  aria-label={
+                    `${word.text}${word.reading ? ` (${word.reading})` : ""}` +
+                    ": look up"
+                  }
                   onClick={() =>
                     onSelect({ ...word, textOffset: tokenOffsets[i] })
                   }
@@ -354,16 +378,23 @@ export default function WordStudyDialog({
           </details>
         )}
         {showEnglishSubtitle && translationStatus === "loading" && (
-          <p role="status" className="reading-small">Translating sentence…</p>
+          <p role="status" className="reading-small">
+            Translating sentence…
+          </p>
         )}
-        {showEnglishSubtitle && translationStatus === "error" && !translation && (
-          <div className="reading-translation">
-            <p role="alert">Sentence translation unavailable. Check your connection and retry.</p>
-            <button onClick={() => setTranslationRevision((n) => n + 1)}>
-              Retry sentence translation
-            </button>
-          </div>
-        )}
+        {showEnglishSubtitle &&
+          translationStatus === "error" &&
+          !translation && (
+            <div className="reading-translation">
+              <p role="alert">
+                Sentence translation unavailable. Check your connection and
+                retry.
+              </p>
+              <button onClick={() => setTranslationRevision((n) => n + 1)}>
+                Retry sentence translation
+              </button>
+            </div>
+          )}
         {translation && showTranslation && (
           <section
             className="reading-translation"
@@ -378,7 +409,10 @@ export default function WordStudyDialog({
           </section>
         )}
         {phraseTranslation && (
-          <section className="reading-translation" aria-label="Selected text translation">
+          <section
+            className="reading-translation"
+            aria-label="Selected text translation"
+          >
             <p lang="en">{phraseTranslation}</p>
           </section>
         )}
@@ -465,7 +499,10 @@ export default function WordStudyDialog({
         <div className="reading-dictionary-actions">
           {!token && (
             <button
-              aria-label={`${bookmarked ? "Remove" : "Add"} bookmark for passage ${index + 1}`}
+              aria-label={
+                `${bookmarked ? "Remove" : "Add"} bookmark for ` +
+                `passage ${index + 1}`
+              }
               aria-pressed={bookmarked}
               onClick={onBookmark}
             >
@@ -522,7 +559,12 @@ export default function WordStudyDialog({
         </div>
         {token && (
           <>
-            <details className="reading-study-disclosure reading-dialog-bottom reading-export-bottom">
+            <details
+              className={
+                "reading-study-disclosure reading-dialog-bottom " +
+                "reading-export-bottom"
+              }
+            >
               <summary>Export to Anki</summary>
               <div className="reading-anki-fields">
                 <label>
@@ -577,10 +619,12 @@ export default function WordStudyDialog({
                   void run(async () => {
                     let clip: string | undefined;
                     if (includeAudio && cardAudio) {
-                      const blob = loadAudio ? await loadAudio() : await loadReadingAudio(
-                        repository,
-                        (await repository.open(doc.id)).record,
-                      );
+                      const blob = loadAudio
+                        ? await loadAudio()
+                        : await loadReadingAudio(
+                            repository,
+                            (await repository.open(doc.id)).record,
+                          );
                       if (!blob)
                         throw Error(
                           "Choose this audiobook on the current device first.",

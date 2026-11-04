@@ -1,6 +1,15 @@
 export interface SubtitleTranslationCache {
-  translation(source: string, target: string, text: string): Promise<string | undefined>;
-  saveTranslation(source: string, target: string, text: string, value: string): Promise<unknown>;
+  translation(
+    source: string,
+    target: string,
+    text: string,
+  ): Promise<string | undefined>;
+  saveTranslation(
+    source: string,
+    target: string,
+    text: string,
+    value: string,
+  ): Promise<unknown>;
 }
 
 export type SubtitleTranslator = (

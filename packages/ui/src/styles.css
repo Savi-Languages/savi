@@ -1532,7 +1532,9 @@ button.line-translation.retry {
   border-radius: 999px;
   background: var(--muted);
   cursor: pointer;
-  transition: background-color 0.16s, border-color 0.16s;
+  transition:
+    background-color 0.16s,
+    border-color 0.16s;
 }
 
 .player-setting-toggle input::before {

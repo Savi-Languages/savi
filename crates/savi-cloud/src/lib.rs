@@ -27,8 +27,8 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
-mod reading_knowledge;
 pub mod reading_evidence_cache;
+pub mod reading_knowledge;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -45,9 +45,8 @@ pub mod targets;
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
 pub mod watch_discovery;
-mod target_dictionary;
-pub mod study;
-mod study_coverage;
+pub mod watch_review;
+pub mod watch_selection;
 
 use std::sync::Arc;
 
@@ -67,6 +66,7 @@ pub struct AppState {
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
     pub reading_evidence_cache: reading_evidence_cache::ReadingEvidenceCache,
+    pub coverage_cache: study_coverage::CoverageCache,
     /// The built `GET /v2/words/{lang}/distribution` response, memoised
     /// against the fold it was built from (SV-26). Separate from `deck_cache`
     /// because the expensive half of that endpoint is NOT the fold — it is the

@@ -98,10 +98,24 @@ export default function SleepTimerControl({
               </button>
             ))}
           </div>
-          <p className="sleep-timer-hint">{hasNativePlayback()
-            ? "Keeps counting while paused and through the next episodes."
-            : "Keeps counting while paused. Clears when you leave this episode."}</p>
-          {timer.active && <button type="button" className="sleep-timer-cancel" onClick={() => { timer.cancel(); close(); }}>Cancel timer</button>}
+          <p className="sleep-timer-hint">
+            {hasNativePlayback()
+              ? "Keeps counting while paused and through the next episodes."
+              : "Keeps counting while paused. Clears when you leave this " +
+                "episode."}
+          </p>
+          {timer.active && (
+            <button
+              type="button"
+              className="sleep-timer-cancel"
+              onClick={() => {
+                timer.cancel();
+                close();
+              }}
+            >
+              Cancel timer
+            </button>
+          )}
         </div>
       )}
       <span className="sleep-timer-status" role="status">

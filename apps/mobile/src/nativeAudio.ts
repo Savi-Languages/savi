@@ -30,7 +30,9 @@ interface Player {
     episodeId: string;
   }): Promise<{ found: boolean; positionMs: number }>;
   info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
-  queue(options: PlaybackMediaInfo & { id: string; url: string }): Promise<void>;
+  queue(
+    options: PlaybackMediaInfo & { id: string; url: string },
+  ): Promise<void>;
   play(options: { id: string }): Promise<void>;
   pause(options: { id: string }): Promise<void>;
   seek(options: { id: string; position: number }): Promise<void>;
@@ -78,11 +80,15 @@ class NativeAudio extends EventTarget {
   src: string;
   private options: AudioOptions;
   private mediaInfo: PlaybackMediaInfo | null = null;
-  private heardTracking=false;
-  private heardEpisodeId:string|undefined;
+  private heardTracking = false;
+  private heardEpisodeId: string | undefined;
   ownsHeard() {
-    return this.heardTracking && !!this.heardEpisodeId
-      && this.heardEpisodeId===(this.options.resumeEpisodeId??this.mediaInfo?.episodeId);
+    return (
+      this.heardTracking &&
+      !!this.heardEpisodeId &&
+      this.heardEpisodeId ===
+        (this.options.resumeEpisodeId ?? this.mediaInfo?.episodeId)
+    );
   }
   setMediaInfo(info: PlaybackMediaInfo) {
     this.mediaInfo = info;
@@ -132,7 +138,10 @@ class NativeAudio extends EventTarget {
     // A retained player can outlive an auth-tree remount. Even if two accounts
     // reference the same recording URL, the next NativeElement source effect
     // must reload it under the new account's checkpoint namespace.
-    if (changed && this.generation > 0) {this.src = "";this.heardTracking=false;}
+    if (changed && this.generation > 0) {
+      this.src = "";
+      this.heardTracking = false;
+    }
   }
   resumeCheckpointMs() {
     return this.loadedCheckpointMs;
@@ -161,9 +170,10 @@ class NativeAudio extends EventTarget {
   }
   private update(s: State) {
     if (s.id !== this.id) return;
-    this.heardTracking=s.heardTracking===true;
-    this.heardEpisodeId=s.episodeId;
-    if (s.resumePositionMs !== undefined) this.loadedCheckpointMs = s.resumePositionMs;
+    this.heardTracking = s.heardTracking === true;
+    this.heardEpisodeId = s.episodeId;
+    if (s.resumePositionMs !== undefined)
+      this.loadedCheckpointMs = s.resumePositionMs;
     let adoptedTrack = false;
     if (
       s.episodeId &&
@@ -292,7 +302,9 @@ class NativeAudio extends EventTarget {
           url: source.url,
           startMs: initialMs,
           endMs: this.boundary ?? this.options.endMs,
-          ...(this.options.resumeOwner ? { owner: this.options.resumeOwner } : {}),
+          ...(this.options.resumeOwner
+            ? { owner: this.options.resumeOwner }
+            : {}),
           ...(this.options.resumeEpisodeId
             ? { episodeId: this.options.resumeEpisodeId }
             : {}),
@@ -400,7 +412,10 @@ class NativeAudio extends EventTarget {
     const queued = this.queued;
     this.queued = null;
     void player
-      .stop({ id: this.id, ...(!this.options.keepAlive ? { keepService: true } : {}) })
+      .stop({
+        id: this.id,
+        ...(!this.options.keepAlive ? { keepService: true } : {}),
+      })
       .then(async () => {
         await file?.dispose();
         await queued?.source.dispose();

@@ -346,7 +346,13 @@ export interface RecapResponse {
 
 export interface AnnotatedToken {
   /** Account evidence, when supplied by a current cloud analyzer. */
-  status?: "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence" | null;
+  status?:
+    | "known"
+    | "studied"
+    | "encountered"
+    | "new_to_baseline"
+    | "no_evidence"
+    | null;
   reportable?: boolean;
   /** Raw analyzer components before dictionary compound merging. */
   parts?: { text: string; lemma?: string | null; reading?: string | null }[];

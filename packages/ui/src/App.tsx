@@ -20,11 +20,15 @@ import {
   isEpisodeView,
   isReadingDocument,
   navigate,
-  resetRoute,
+  routeToPath,
   useRoute,
 } from "./lib/navigation";
 import { episodeLabel } from "./lib/episodeDisplay";
-import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
+import {
+  clearNowPlaying,
+  setNowPlaying,
+  useNowPlaying,
+} from "./lib/nowPlaying";
 import { ShowLibraryProvider, useShowLibrary } from "./lib/showLibrary";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
@@ -78,13 +82,15 @@ function AppContent({
   // The audio descriptor is account-scoped and deliberately survives this
   // unmount. The player's own cleanup pauses it and saves the exact position;
   // signing back into the same account restores the paused mini player.
+  // The ROUTE is reset by AuthGate on an actual sign-out, not here: App also
+  // unmounts for a consent re-check or a StrictMode remount, and resetting on
+  // those threw away the URL the listener was on.
   useEffect(() => {
     return () => {
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
       resetTranscriptSync();
-      resetRoute();
     };
   }, []);
 
@@ -92,34 +98,38 @@ function AppContent({
   const routeWantsPlayer =
     routeEpisode !== null &&
     (routeEpisode.view === "player" || routeEpisode.view === "synthesis");
-  const routeOwner = routeWantsPlayer && routeEpisode
-    ? {
-        episode: routeEpisode.episode,
-        showKey: routeEpisode.showKey,
-        episodeQueue: routeEpisode.episodeQueue,
-        autoPlay: routeEpisode.autoPlay,
-      }
-    : null;
+  const routeOwner =
+    routeWantsPlayer && routeEpisode
+      ? {
+          episode: routeEpisode.episode,
+          showKey: routeEpisode.showKey,
+          episodeQueue: routeEpisode.episodeQueue,
+          autoPlay: routeEpisode.autoPlay,
+        }
+      : null;
 
   // A player route replaces the current audio immediately. Everywhere else,
   // including the landing page after a fresh launch, the durable owner wins.
   const ownerSnapshot = routeOwner ?? persistedOwner;
-  const refreshedEpisode = ownerSnapshot === null
-    ? undefined
-    : continuousQueue.find((candidate) =>
-        candidate.id === ownerSnapshot.episode.id &&
-        candidate.source === ownerSnapshot.episode.source
-      );
+  const refreshedEpisode =
+    ownerSnapshot === null
+      ? undefined
+      : continuousQueue.find(
+          (candidate) =>
+            candidate.id === ownerSnapshot.episode.id &&
+            candidate.source === ownerSnapshot.episode.source,
+        );
   // Keep the player identity stable while taking current metadata from the
   // library. This updates stale saved durations without remounting playback.
   const candidateEpisode = refreshedEpisode ?? ownerSnapshot?.episode;
   const episodeContent = JSON.stringify(candidateEpisode);
   const stableEpisode = useMemo(() => candidateEpisode, [episodeContent]);
-  const owner = ownerSnapshot === null
-    ? null
-    : refreshedEpisode === undefined
-      ? ownerSnapshot
-      : { ...ownerSnapshot, episode: stableEpisode! };
+  const owner =
+    ownerSnapshot === null
+      ? null
+      : refreshedEpisode === undefined
+        ? ownerSnapshot
+        : { ...ownerSnapshot, episode: stableEpisode! };
   useEffect(() => {
     if (!routeOwner) return;
     setNowPlaying(accountId, routeOwner.episode, {
@@ -144,33 +154,42 @@ function AppContent({
   const fullBleed = routeEpisode !== null || readingDocumentOnScreen;
   const shellVisible = routeEpisode === null && !readingDocumentOnScreen;
 
-  const libraryContainsOwner = owner !== null && continuousQueue.some((candidate) =>
-    candidate.id === owner.episode.id && candidate.source === owner.episode.source,
-  );
-  const ownerQueue = owner === null
-    ? []
-    : libraryContainsOwner
-      ? continuousQueue
-      : (owner.episodeQueue ?? []);
-  const ownerShowKey = owner === null
-    ? undefined
-    : libraryContainsOwner
-      ? continuousShowKey(continuousQueue, owner.episode)
-      : owner.showKey;
-  const nextEpisode = owner === null
-    ? undefined
-    : nextContinuousEpisode(ownerQueue, owner.episode);
-  const nextShowKey = nextEpisode === undefined
-    ? undefined
-    : continuousShowKey(ownerQueue, nextEpisode);
-  const repeatsCurrent = owner !== null && nextEpisode !== undefined &&
-    nextEpisode.id === owner.episode.id && nextEpisode.source === owner.episode.source;
-  const ownerShowQueue = owner === null
-    ? []
-    : currentShowPlaybackQueue(ownerQueue, owner.episode);
-  const ownerNeighbors = owner === null
-    ? null
-    : episodeNeighbors(ownerShowQueue, owner.episode);
+  const libraryContainsOwner =
+    owner !== null &&
+    continuousQueue.some(
+      (candidate) =>
+        candidate.id === owner.episode.id &&
+        candidate.source === owner.episode.source,
+    );
+  const ownerQueue =
+    owner === null
+      ? []
+      : libraryContainsOwner
+        ? continuousQueue
+        : (owner.episodeQueue ?? []);
+  const ownerShowKey =
+    owner === null
+      ? undefined
+      : libraryContainsOwner
+        ? continuousShowKey(continuousQueue, owner.episode)
+        : owner.showKey;
+  const nextEpisode =
+    owner === null
+      ? undefined
+      : nextContinuousEpisode(ownerQueue, owner.episode);
+  const nextShowKey =
+    nextEpisode === undefined
+      ? undefined
+      : continuousShowKey(ownerQueue, nextEpisode);
+  const repeatsCurrent =
+    owner !== null &&
+    nextEpisode !== undefined &&
+    nextEpisode.id === owner.episode.id &&
+    nextEpisode.source === owner.episode.source;
+  const ownerShowQueue =
+    owner === null ? [] : currentShowPlaybackQueue(ownerQueue, owner.episode);
+  const ownerNeighbors =
+    owner === null ? null : episodeNeighbors(ownerShowQueue, owner.episode);
 
   const openNeighbor = (episode: LibraryEpisode) => {
     const showKey = continuousShowKey(ownerQueue, episode);
@@ -236,31 +255,48 @@ function AppContent({
           episodeQueue: ownerQueue,
         })
       }
-      episodeNavigation={ownerNeighbors && ownerNeighbors.total > 1 ? {
-        position: ownerNeighbors.index + 1,
-        total: ownerNeighbors.total,
-        previous: ownerNeighbors.previous ? {
-          label: episodeLabel(ownerNeighbors.previous),
-          open: () => openNeighbor(ownerNeighbors.previous!),
-        } : undefined,
-        next: ownerNeighbors.next ? {
-          label: episodeLabel(ownerNeighbors.next),
-          open: () => openNeighbor(ownerNeighbors.next!),
-        } : undefined,
-      } : undefined}
+      episodeNavigation={
+        ownerNeighbors && ownerNeighbors.total > 1
+          ? {
+              position: ownerNeighbors.index + 1,
+              total: ownerNeighbors.total,
+              previous: ownerNeighbors.previous
+                ? {
+                    label: episodeLabel(ownerNeighbors.previous),
+                    open: () => openNeighbor(ownerNeighbors.previous!),
+                  }
+                : undefined,
+              next: ownerNeighbors.next
+                ? {
+                    label: episodeLabel(ownerNeighbors.next),
+                    open: () => openNeighbor(ownerNeighbors.next!),
+                  }
+                : undefined,
+            }
+          : undefined
+      }
       repeatOnEnded={repeatsCurrent}
       nextEpisode={!repeatsCurrent ? nextEpisode : undefined}
-      onEnded={nextEpisode && !repeatsCurrent ? () => {
-        const options = {
-          showKey: nextShowKey,
-          episodeQueue: ownerQueue,
-          autoPlay: true,
-        };
-        setNowPlaying(accountId, nextEpisode, options);
-        if (ownerOnScreen) {
-          navigate({ page: "relisten", episode: nextEpisode, view: "player", ...options });
-        }
-      } : undefined}
+      onEnded={
+        nextEpisode && !repeatsCurrent
+          ? () => {
+              const options = {
+                showKey: nextShowKey,
+                episodeQueue: ownerQueue,
+                autoPlay: true,
+              };
+              setNowPlaying(accountId, nextEpisode, options);
+              if (ownerOnScreen) {
+                navigate({
+                  page: "relisten",
+                  episode: nextEpisode,
+                  view: "player",
+                  ...options,
+                });
+              }
+            }
+          : undefined
+      }
     />
   );
 
@@ -269,47 +305,66 @@ function AppContent({
       className={fullBleed ? "app" : "app-shell-host"}
       style={fullBleed ? undefined : { display: "contents" }}
     >
-        <AppShell
-          route={route}
-          fullBleed={!shellVisible}
-          nowPlaying={player}
-        >
-          {route.page === "relisten" &&
-            ("showKey" in route ? (
-              <EpisodeList
-                showKey={route.showKey}
-                onBack={goBack}
-                onOpen={(episode, episodeQueue) =>
-                  navigate({
-                    page: "relisten",
-                    episode,
-                    view: "player",
-                    showKey: route.showKey,
-                    episodeQueue,
-                  })
-                }
-                onOpenTakes={(episode) =>
-                  navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
-                }
-              />
-            ) : (
-              <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
-            ))}
-
-          {route.page === "reading" &&
-            (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
-          {route.page === "review" && <ReviewPage />}
-          {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-          {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
-          {route.page === "settings" && (
-            <SettingsPage
-              mobileCapture={mobileCapture}
-              mobile={mobile}
-              onSignOut={onSignOut}
-              openExternal={openExternal}
-            />
+      <AppShell route={route} fullBleed={!shellVisible} nowPlaying={player}>
+        {/* A show or episode URL whose data isn't loaded yet (a reload /
+            restored tab). Keyed by the URL, so a pending "missing" fallback
+            timer for one can never fire against another after a quick
+            popstate. Rendered in place, not returned early: the persistent
+            player must stay mounted. */}
+        {route.page === "relisten" &&
+          ("pendingEpisode" in route || "pendingShow" in route) && (
+            <EpisodeResolver key={routeToPath(route)} pending={route} />
           )}
-        </AppShell>
+        {route.page === "relisten" &&
+          !("pendingEpisode" in route || "pendingShow" in route) &&
+          ("showKey" in route ? (
+            <EpisodeList
+              showKey={route.showKey}
+              onBack={goBack}
+              onOpen={(episode, episodeQueue) =>
+                navigate({
+                  page: "relisten",
+                  episode,
+                  view: "player",
+                  showKey: route.showKey,
+                  episodeQueue,
+                })
+              }
+              onOpenTakes={(episode) =>
+                navigate({
+                  page: "relisten",
+                  episode,
+                  view: "takes",
+                  showKey: route.showKey,
+                })
+              }
+            />
+          ) : (
+            <RelistenPage
+              onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
+            />
+          ))}
+
+        {route.page === "reading" &&
+          (route.shows ? (
+            <ReadingShowsPage showKey={route.showKey} />
+          ) : (
+            <ReadingPage />
+          ))}
+        {route.page === "review" && <ReviewPage />}
+        {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
+        {route.page === "stats" && (
+          <StatsPage tab={route.tab ?? "time"} browse={route.browse} />
+        )}
+        {route.page === "settings" && (
+          <SettingsPage
+            mobileCapture={mobileCapture}
+            mobile={mobile}
+            onSignOut={onSignOut}
+            openExternal={openExternal}
+          />
+        )}
+      </AppShell>
 
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
@@ -320,8 +375,6 @@ function AppContent({
       {route.page === "reading" && route.bookId && (
         <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
       )}
-
-
     </div>
   );
 }

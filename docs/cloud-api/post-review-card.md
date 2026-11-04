@@ -8,4 +8,4 @@ Returns `{html, source:"savi", enriched, media:{}, prompt, promptStatus:"sent"|"
 
 Successful generations persist in existing account-scoped `watch_review_context` under `reviewCard.<content UUID>` and are shared by every device on that account. Keys include episode, term, and sentence; raw bearer tokens never enter storage keys. Existing screenshot route remains separate. Cloud cannot retrieve unsynced Anki card media.
 
-`lang` defaults to `ja`; other languages are rejected before dictionary or AI work.
+`lang` defaults to `ja` for legacy callers. Explicit non-Japanese requests are rejected before dictionary lookup, cache reads, or AI work. Clients also reject unsupported rich-card languages locally.

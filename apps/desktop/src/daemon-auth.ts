@@ -56,7 +56,11 @@ export async function provisionDaemonTrust(session: Session): Promise<void> {
     // account identity independently for cloud-backed enrichment.
     daemonApi.setAccountToken(session.access_token);
   } catch (e) {
-    console.warn("[savi] daemon trust provisioning failed; local playback remains available", e);
+    console.warn(
+      "[savi] daemon trust provisioning failed; local playback remains " +
+        "available",
+      e,
+    );
     daemonApi.setAccountToken("");
   }
 }

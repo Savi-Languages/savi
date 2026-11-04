@@ -39,8 +39,8 @@ import { registerPlugin, Capacitor } from "@capacitor/core";
 import { materializeAudio } from "./materializeAudio";
 import { nativeAudio } from "./nativeAudio";
 import { installNativeListening } from "./nativeListening";
-import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
-import { configureReadingAudioStorage } from "../../../packages/ui/src/lib/readingRepository";
+import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
 configurePlaybackElement(nativeAudio);
 configureReadingAudioStorage(mobileReadingAudioStorage);
@@ -168,40 +168,16 @@ const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   if (path === "/qa-audio.m4a") {
-    const local = (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch;
+    const local =
+      (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch })
+        .CapacitorWebFetch ?? fetch;
     return local.call(globalThis, input, init);
   }
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-  if(path==='/v2/watch-review/knowledge'){
-    if(init?.method==='PUT'){qaAnkiSnapshot=body;return respond({saved:true});}
-    return respond(qaAnkiSnapshot?{available:true,observedAtMs:qaAnkiSnapshot.observedAtMs,entries:qaAnkiSnapshot.entries.length}:{available:false});
-  }
-  if(path==='/v2/study/episode'&&body.episodeId==='anki-evidence')return respond({annotated:{lang:'ja',lines:body.lines.map((line:{index:number;text:string})=>({index:line.index,tokens:[{text:line.text,lemma:line.text.includes('秩序')?'秩序':line.text.includes('雨')?'雨':null}]}))},synthesis:{}});
-  if(path==='/v2/study/episode')return respond({
-    annotated:{lang:'ja',lines:[
-      {index:0,flagLemmas:['秩序'],tokens:[{text:'弁護士の信用と',lemma:null},{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を',lemma:null}]},
-      {index:1,flagLemmas:[],tokens:[{text:'著しく低下させたんだぞ。',lemma:null}]},
-    ]},
-    synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
-  });
-  if(path==='/v2/ai/translate') {
-    if((window as Window & {__qaTranslationFailure?:boolean}).__qaTranslationFailure)
-      return new Response(JSON.stringify({error:"Synthetic translation outage"}),{status:503});
-    return respond({text:'You significantly undermined the trust and order of the legal profession.'});
-  }
-  if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
-  if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
-  if(path==='/v2/events/heard')return respond({lemmas:1});
-  if(path==='/v2/events/flag')return respond({flagged:[{lemma:'秩序',reading:'ちつじょ',bucket:'word_box'}]});
-  if(path==='/v2/history/sessions') {
-    const params=new URL(String(input),location.origin).searchParams;
-    return respond({sessions:[...qaImportedSessions.values()].filter(s=>s.startedAtMs>=Number(params.get('fromMs'))&&s.startedAtMs<Number(params.get('toMs')))});
-  }
-  if(path==='/v2/events') {
-    for(const session of body.sessions??[]) {
-      if(!session.source?.startsWith('import:netflix:')) continue;
-      if(session.engagedMs<=0||session.engagedMs>300000) throw Error('CSV QA received an invalid runtime chunk');
-      qaImportedSessions.set(session.id,session);
+  if (path === "/v2/watch-review/knowledge") {
+    if (init?.method === "PUT") {
+      qaAnkiSnapshot = body;
+      return respond({ saved: true });
     }
     return respond(
       qaAnkiSnapshot
@@ -242,14 +218,20 @@ const sampleFetch: typeof fetch = async (input, init) => {
             index: 0,
             flagLemmas: ["秩序"],
             tokens: [
+              { text: "弁護士の信用と", lemma: null },
               {
                 text: "秩序",
                 lemma: "秩序",
                 reading: "ちつじょ",
                 bucket: "word_box",
               },
-              { text: "を守る。", lemma: null },
+              { text: "を", lemma: null },
             ],
+          },
+          {
+            index: 1,
+            flagLemmas: [],
+            tokens: [{ text: "著しく低下させたんだぞ。", lemma: null }],
           },
         ],
       },
@@ -271,6 +253,21 @@ const sampleFetch: typeof fetch = async (input, init) => {
         ],
       },
     });
+  if (path === "/v2/ai/translate") {
+    if (
+      (window as Window & { __qaTranslationFailure?: boolean })
+        .__qaTranslationFailure
+    )
+      return new Response(
+        JSON.stringify({ error: "Synthetic translation outage" }),
+        { status: 503 },
+      );
+    return respond({
+      text:
+        "You significantly undermined the trust and order of the legal " +
+        "profession.",
+    });
+  }
   if (path === "/v2/words/ja/report")
     return respond({ lang: "ja", new: [], wordBox: [] });
   if (path === "/v2/review/ja/session")
@@ -438,8 +435,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/watch-review" && init?.method === "POST") {
-    const saved = { ...base, ...body, id: body.id ?? crypto.randomUUID() } as WatchReviewItem;
-    items = [...items.filter(item => item.id !== saved.id), saved];
+    const saved = {
+      ...base,
+      ...body,
+      id: body.id ?? crypto.randomUUID(),
+    } as WatchReviewItem;
+    items = [...items.filter((item) => item.id !== saved.id), saved];
     localStorage.setItem("native-qa-items", JSON.stringify(items));
     return respond(saved);
   }
@@ -535,7 +536,9 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => decodeURIComponent(path).endsWith("/" + i.id));
+    const old = items.find((i) =>
+      decodeURIComponent(path).endsWith("/" + i.id),
+    );
     if (old) {
       const updated = {
         ...old,
@@ -1495,33 +1498,76 @@ function ImportPreviewSample() {
     />
   );
 }
-const sampleEpisodes=[1,2,3].map(number=>({id:`sample-synced-${number}`,title:`S01E0${number} Episode ${number}`,lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:`qa-only-${number}`,drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode));
-function PlayerSample(){
- const [accountReady,setAccountReady]=useState(false);
- useEffect(()=>{void import('./playbackAccount').then(m=>m.selectPlaybackAccount('mobile-qa')).then(()=>setAccountReady(true));},[]);
- useEffect(()=>{if(accountReady)return installNativeListening('mobile-qa');},[accountReady]);
- const [synthesis,setSynthesis]=useState(false);
- const [index,setIndex]=useState(1);
- const [autoPlay,setAutoPlay]=useState(false);
- const episode=sampleEpisodes[index];
- const nextEpisode=index<sampleEpisodes.length-1?sampleEpisodes[index+1]:undefined;
- if(!accountReady)return <p>Preparing isolated playback…</p>;
- return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
-   key={episode.id}
-   episode={episode}
-   accountId="mobile-qa"
-   nextEpisode={nextEpisode}
-   autoPlay={autoPlay}
-   onEnded={nextEpisode?()=>{setAutoPlay(true);setIndex(index+1);}:undefined}
-   onBack={()=>location.reload()}
-   onSynthesis={()=>setSynthesis(true)}
-   episodeNavigation={{
-     position:index+1,
-     total:sampleEpisodes.length,
-     previous:index>0?{label:sampleEpisodes[index-1].title,open:()=>setIndex(index-1)}:undefined,
-     next:index<sampleEpisodes.length-1?{label:sampleEpisodes[index+1].title,open:()=>setIndex(index+1)}:undefined,
-   }}
- />;
+const sampleEpisodes = [1, 2, 3].map(
+  (number) =>
+    ({
+      id: `sample-synced-${number}`,
+      title: `S01E0${number} Episode ${number}`,
+      lang: "ja",
+      source: "drive",
+      lineCount: 2,
+      durationMs: 30000,
+      takeCount: 1,
+      captureId: `qa-only-${number}`,
+      drive: { audioFileId: "qa-only", sidecarFileId: "qa-only" },
+    }) as LibraryEpisode,
+);
+function PlayerSample() {
+  const [accountReady, setAccountReady] = useState(false);
+  useEffect(() => {
+    void import("./playbackAccount")
+      .then((m) => m.selectPlaybackAccount("mobile-qa"))
+      .then(() => setAccountReady(true));
+  }, []);
+  useEffect(() => {
+    if (accountReady) return installNativeListening("mobile-qa");
+  }, [accountReady]);
+  const [synthesis, setSynthesis] = useState(false);
+  const [index, setIndex] = useState(1);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const episode = sampleEpisodes[index];
+  const nextEpisode =
+    index < sampleEpisodes.length - 1 ? sampleEpisodes[index + 1] : undefined;
+  if (!accountReady) return <p>Preparing isolated playback…</p>;
+  return synthesis ? (
+    <SynthesisView episode={episode} onBack={() => setSynthesis(false)} />
+  ) : (
+    <PlayerView
+      key={episode.id}
+      episode={episode}
+      accountId="mobile-qa"
+      nextEpisode={nextEpisode}
+      autoPlay={autoPlay}
+      onEnded={
+        nextEpisode
+          ? () => {
+              setAutoPlay(true);
+              setIndex(index + 1);
+            }
+          : undefined
+      }
+      onBack={() => location.reload()}
+      onSynthesis={() => setSynthesis(true)}
+      episodeNavigation={{
+        position: index + 1,
+        total: sampleEpisodes.length,
+        previous:
+          index > 0
+            ? {
+                label: sampleEpisodes[index - 1].title,
+                open: () => setIndex(index - 1),
+              }
+            : undefined,
+        next:
+          index < sampleEpisodes.length - 1
+            ? {
+                label: sampleEpisodes[index + 1].title,
+                open: () => setIndex(index + 1),
+              }
+            : undefined,
+      }}
+    />
+  );
 }
 function QAShell() {
   const [tab, setTab] = useState(
@@ -1570,25 +1616,35 @@ function QAShell() {
           </button>
         ))}
       </div>
-      {tab === "player" ? <div className="app"><PlayerSample/></div> : <AppShell route={{ page: "review" }}>
-        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "native" ? (
-          <NativeChecks />
-        ) : tab === "import" ? (
-          <div className="p-3">
-            <NetflixImportSection />
-            <ImportHistoryCheck />
-            <ImportPreviewSample />
-          </div>
-        ) : tab === "targets" ? (
-          <TargetWordsPanel
-            source="sample-targets"
-            title="Sample show"
-            lang="ja"
-          />
-        ) : (
-          <WatchingReview onBack={() => location.reload()} />
-        )}
-      </AppShell>}
+      {tab === "player" ? (
+        <div className="app">
+          <PlayerSample />
+        </div>
+      ) : (
+        <AppShell route={{ page: "review" }}>
+          {tab === "capture" ? (
+            <CaptureChecks />
+          ) : tab === "SRS" ? (
+            <ReviewView embedded />
+          ) : tab === "native" ? (
+            <NativeChecks />
+          ) : tab === "import" ? (
+            <div className="p-3">
+              <NetflixImportSection />
+              <ImportHistoryCheck />
+              <ImportPreviewSample />
+            </div>
+          ) : tab === "targets" ? (
+            <TargetWordsPanel
+              source="sample-targets"
+              title="Sample show"
+              lang="ja"
+            />
+          ) : (
+            <WatchingReview onBack={() => location.reload()} />
+          )}
+        </AppShell>
+      )}
     </>
   );
 }

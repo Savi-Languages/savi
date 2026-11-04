@@ -69,13 +69,18 @@ function isDriveEpisode(value: unknown): value is DriveEpisode {
     isNullableString(value.showId) &&
     typeof value.audioFileId === "string" &&
     typeof value.sidecarFileId === "string" &&
-    (value.subtitlesFileId === null || typeof value.subtitlesFileId === "string") &&
+    (value.subtitlesFileId === null ||
+      typeof value.subtitlesFileId === "string") &&
     (value.recapFileId === null || typeof value.recapFileId === "string")
   );
 }
 
 function isLibraryEpisode(value: unknown): value is LibraryEpisode {
-  if (!isRecord(value) || (value.source !== "daemon" && value.source !== "drive")) return false;
+  if (
+    !isRecord(value) ||
+    (value.source !== "daemon" && value.source !== "drive")
+  )
+    return false;
   if (
     typeof value.id !== "string" ||
     typeof value.title !== "string" ||
@@ -83,24 +88,33 @@ function isLibraryEpisode(value: unknown): value is LibraryEpisode {
     !isFiniteNumber(value.lineCount) ||
     !isFiniteNumber(value.durationMs) ||
     !isFiniteNumber(value.takeCount)
-  ) return false;
+  )
+    return false;
   return value.source === "daemon" || isDriveEpisode(value.drive);
 }
 
 function parseSaved(raw: string): NowPlaying | null {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || parsed.version !== 1 || !isLibraryEpisode(parsed.episode)) {
+    if (
+      !isRecord(parsed) ||
+      parsed.version !== 1 ||
+      !isLibraryEpisode(parsed.episode)
+    ) {
       return null;
     }
-    if (parsed.showKey !== undefined && typeof parsed.showKey !== "string") return null;
-    const episodeQueue = Array.isArray(parsed.episodeQueue) &&
+    if (parsed.showKey !== undefined && typeof parsed.showKey !== "string")
+      return null;
+    const episodeQueue =
+      Array.isArray(parsed.episodeQueue) &&
       parsed.episodeQueue.every(isLibraryEpisode)
-      ? parsed.episodeQueue
-      : undefined;
+        ? parsed.episodeQueue
+        : undefined;
     return {
       episode: parsed.episode,
-      ...(typeof parsed.showKey === "string" ? { showKey: parsed.showKey } : {}),
+      ...(typeof parsed.showKey === "string"
+        ? { showKey: parsed.showKey }
+        : {}),
       ...(episodeQueue ? { episodeQueue } : {}),
     };
   } catch {
@@ -144,7 +158,9 @@ export class NowPlayingStore {
       version: 1,
       episode: value.episode,
       ...(value.showKey !== undefined ? { showKey: value.showKey } : {}),
-      ...(value.episodeQueue !== undefined ? { episodeQueue: value.episodeQueue } : {}),
+      ...(value.episodeQueue !== undefined
+        ? { episodeQueue: value.episodeQueue }
+        : {}),
     };
     try {
       this.storage.setItem(this.key(accountId), JSON.stringify(saved));
@@ -160,7 +176,8 @@ export class NowPlayingStore {
       try {
         const raw = this.storage.getItem(this.key(accountId));
         restored = raw === null ? null : parseSaved(raw);
-        if (raw !== null && restored === null) this.storage.removeItem(this.key(accountId));
+        if (raw !== null && restored === null)
+          this.storage.removeItem(this.key(accountId));
       } catch {
         restored = null;
       }
@@ -169,18 +186,26 @@ export class NowPlayingStore {
     return restored;
   }
 
-  set(accountId: string, episode: LibraryEpisode, options: NowPlayingOptions = {}): void {
+  set(
+    accountId: string,
+    episode: LibraryEpisode,
+    options: NowPlayingOptions = {},
+  ): void {
     const previous = this.get(accountId);
     const autoPlay = options.autoPlay === true;
     let next: NowPlaying;
-    if (previous?.episode.id === episode.id && previous.episode.source === episode.source) {
+    if (
+      previous?.episode.id === episode.id &&
+      previous.episode.source === episode.source
+    ) {
       const episodeUnchanged = sameEpisodeDescriptor(previous.episode, episode);
       if (
         episodeUnchanged &&
         previous.showKey === options.showKey &&
         previous.autoPlay === autoPlay &&
         sameQueue(previous.episodeQueue, options.episodeQueue)
-      ) return;
+      )
+        return;
       next = {
         episode: episodeUnchanged ? previous.episode : episode,
         showKey: options.showKey,
@@ -195,11 +220,17 @@ export class NowPlayingStore {
     this.emit();
   }
 
-  /** Explicit dismissal is the only action that forgets this account's audio. */
+  /**
+   * Explicit dismissal is the only action that forgets this account's audio.
+   */
   clear(accountId: string): void {
     const previous = this.get(accountId);
     if (this.storage) {
-      try { this.storage.removeItem(this.key(accountId)); } catch { /* in-memory clear still works */ }
+      try {
+        this.storage.removeItem(this.key(accountId));
+      } catch {
+        /* in-memory clear still works */
+      }
     }
     this.current.set(accountId, null);
     if (previous !== null) this.emit();
@@ -221,9 +252,19 @@ export function setNowPlaying(
   store.set(accountId, episode, options);
 }
 
-export function clearNowPlaying(accountId: string): void { store.clear(accountId); }
-export function getNowPlaying(accountId: string): NowPlaying | null { return store.get(accountId); }
-export function subscribeNowPlaying(listener: () => void): () => void { return store.subscribe(listener); }
+export function clearNowPlaying(accountId: string): void {
+  store.clear(accountId);
+}
+export function getNowPlaying(accountId: string): NowPlaying | null {
+  return store.get(accountId);
+}
+export function subscribeNowPlaying(listener: () => void): () => void {
+  return store.subscribe(listener);
+}
 export function useNowPlaying(accountId: string): NowPlaying | null {
-  return useSyncExternalStore(subscribeNowPlaying, () => getNowPlaying(accountId), () => null);
+  return useSyncExternalStore(
+    subscribeNowPlaying,
+    () => getNowPlaying(accountId),
+    () => null,
+  );
 }

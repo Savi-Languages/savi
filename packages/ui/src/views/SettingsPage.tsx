@@ -18,7 +18,10 @@ import ScenePracticeSection from "./ScenePracticeSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
-import { updateTranscriptSync, useTranscriptSync } from "../lib/transcriptSyncSettings";
+import {
+  updateTranscriptSync,
+  useTranscriptSync,
+} from "../lib/transcriptSyncSettings";
 
 interface Props {
   mobileCapture?: import("react").ReactNode;
@@ -309,7 +312,11 @@ export default function SettingsPage({
       {/* Below the card that says "Recording options … appear below". */}
       {mobileCapture}
 
-      <section className="rounded-card border border-border bg-surface p-4 space-y-2">
+      <section
+        className={
+          "rounded-card border border-border bg-surface p-4 " + "space-y-2"
+        }
+      >
         <h2 className="font-medium">Transcript privacy</h2>
         <label className="flex items-start gap-3 text-sm">
           <input
@@ -320,15 +327,40 @@ export default function SettingsPage({
               const enabled = event.currentTarget.checked;
               setStatus("Saving transcript sync preference…");
               void updateTranscriptSync(api, enabled)
-                .then(() => setStatus(enabled ? "Captured show readings can sync across devices." : "Captured show readings stay on this device."))
-                .catch(() => setStatus("Transcript sync preference could not be saved. Captured show readings remain local."));
+                .then(() =>
+                  setStatus(
+                    enabled
+                      ? "Captured transcripts can sync across devices."
+                      : "Captured transcripts stay on this device.",
+                  ),
+                )
+                .catch(() =>
+                  setStatus(
+                    "Transcript sync preference could not be saved. " +
+                      "Captured transcripts remain local.",
+                  ),
+                );
             }}
           />
-          <span><span className="block text-text">Sync captured show transcript text</span>Off by default. When off—or while Savi is offline—show readings and their progress stay only on this device.</span>
+          <span>
+            <span className="block text-text">
+              Sync captured transcript text
+            </span>
+            Off by default. When off—or while Savi is offline—new captured show
+            and device-audio readings and their progress are saved locally.
+            Turning this off does not delete previously synced copies.
+            Translations you enable and explicit study actions may send selected
+            passages.
+          </span>
         </label>
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
+          "border border-border bg-surface p-4"
+        }
+      >
         <span className="text-[15px]">
           {retained > 0 && (
             <span className="block text-sm">

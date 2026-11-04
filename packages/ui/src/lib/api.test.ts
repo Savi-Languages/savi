@@ -103,14 +103,17 @@ describe("auth token", () => {
     expect(client.token).toBe(null);
   });
 
-  it("keeps an account identity separate from the bearer capability", async () => {
-    const { client, calls } = makeClient();
-    client.setToken("lan-token");
-    client.setAccountToken("account-jwt");
-    await client.getJson("/v2/episodes");
-    expect(headerOf(calls[0], "authorization")).toBe("Bearer lan-token");
-    expect(headerOf(calls[0], "x-savi-account")).toBe("account-jwt");
-  });
+  it(
+    "keeps an account identity separate " + "from the bearer capability",
+    async () => {
+      const { client, calls } = makeClient();
+      client.setToken("lan-token");
+      client.setAccountToken("account-jwt");
+      await client.getJson("/v2/episodes");
+      expect(headerOf(calls[0], "authorization")).toBe("Bearer lan-token");
+      expect(headerOf(calls[0], "x-savi-account")).toBe("account-jwt");
+    },
+  );
 });
 
 describe("getJson / postJson", () => {
@@ -544,10 +547,60 @@ describe("describeError", () => {
   });
 });
 
- it("never downgrades a receipt-required upload after server rollback", async () => {
-   const {client,calls}=makeClient(()=>({status:404}));
-   await expect(client.postHeardText({lang:"ja",text:"猫",eventId:"native-original",occurredAtMs:Date.now(),requireReceipt:true})).rejects.toMatchObject({status:404});
-   expect(calls).toHaveLength(1);
-   expect(calls[0].url).toBe("http://default.local/v2/events/heard-once");
-   expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty("requireReceipt");
- });
+// A 5xx the server explained is not a mystery (2026-08-30). Three stale model
+// ids once surfaced in the UI as a bare "server error 502" while the server
+// was already saying exactly which models were gone.
+describe("describeError on an explained 5xx", () => {
+  it("shows the server's own explanation instead of the status", () => {
+    const e = new ApiError(
+      502,
+      "HTTP 502 from localhost:8080/v2/ai/chat: no configured model is " +
+        "available",
+      "http://localhost:8080/v2/ai/chat",
+      "no configured model is available",
+    );
+    const described = describeError(e);
+    expect(described).toContain("no configured model is available");
+    expect(described).toContain("localhost:8080");
+    expect(described).not.toBe("Server error 502 (localhost:8080)");
+  });
+
+  it("falls back to the status when the server said nothing", () => {
+    const e = new ApiError(500, "HTTP 500", "http://localhost:8080/v2/ai/chat");
+    expect(describeError(e)).toBe("Server error 500 (localhost:8080)");
+  });
+
+  it("captures the detail off the wire", async () => {
+    const { client } = makeClient(() => ({
+      status: 502,
+      json: { error: "every provider failed: groq (gone): http 404" },
+    }));
+    await expect(
+      client.aiChat({ messages: [{ role: "user", content: "hi" }] }),
+    ).rejects.toMatchObject({
+      status: 502,
+      detail: "every provider failed: groq (gone): http 404",
+    });
+  });
+});
+
+it(
+  "never downgrades a receipt-required " + "upload after server rollback",
+  async () => {
+    const { client, calls } = makeClient(() => ({ status: 404 }));
+    await expect(
+      client.postHeardText({
+        lang: "ja",
+        text: "猫",
+        eventId: "native-original",
+        occurredAtMs: Date.now(),
+        requireReceipt: true,
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("http://default.local/v2/events/heard-once");
+    expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty(
+      "requireReceipt",
+    );
+  },
+);

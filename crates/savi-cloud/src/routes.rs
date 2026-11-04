@@ -1099,6 +1099,17 @@ pub(crate) fn base_lang(lang: &str) -> String {
 /// reportable token, so passive listening still feeds the word report. A
 /// language without an analyzer records nothing (returns 0). Optional eventId
 /// claims a durable account-scoped receipt atomically with all token rows.
+pub async fn post_heard_once(
+    state: State<Arc<AppState>>,
+    user: AuthUser,
+    Json(body): Json<HeardTextBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.event_id.is_none() {
+        return Err(ApiError::bad_request("eventId is required"));
+    }
+    post_heard(state, user, Json(body)).await
+}
+
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -1108,23 +1119,36 @@ pub async fn post_heard(
     let default_ctx = body.encounter_context.unwrap_or_default();
     let focus = body.focus_surface.as_deref().map(str::to_lowercase);
     let request_hash = if let Some(id) = body.event_id.as_deref() {
-        if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) {
-            return Err(ApiError::bad_request("eventId must be 1-128 ASCII letters, digits, or -_.:"));
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+        {
+            return Err(ApiError::bad_request(
+                "eventId must be 1-128 ASCII letters, digits, or -_.:",
+            ));
         }
-        use sha2::{Digest, Sha256};
-        // Versioned tuple, not raw JSON: key order and omitted/null defaults
-        // cannot change a request's identity. Never persist raw sentence text.
-        let canonical = serde_json::to_vec(&(
-            "heard-request-v1", &user, &lang, &body.text, &body.source,
-            body.occurred_at_ms, default_ctx, &focus, body.focus_context,
-        )).map_err(|e| ApiError::internal(e.to_string()))?;
-        let hash = format!("{:x}", Sha256::digest(canonical));
-        if let Some(receipt) = state.store.heard_receipt(&user, id).await? {
-            receipt.check(&hash).map_err(heard_error)?;
-            return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+        let occurred = body.occurred_at_ms.ok_or_else(|| {
+            ApiError::bad_request("occurredAtMs is required with eventId")
+        })?;
+        let now = now_ms();
+        if !heard_within_window(occurred, now)? {
+            // A terminal success lets already-installed queues remove an old
+            // upload instead of blocking everything behind an unfamiliar 410.
+            return Ok(Json(
+                serde_json::json!({"lemmas":0,"eventId":id,"expired":true}),
+            ));
         }
+        let hash = heard_request_hash(&user, &body)?;
         Some(hash)
-    } else { None };
+    } else {
+        None
+    };
+    let only: Option<std::collections::HashSet<String>> = body
+        .only_surfaces
+        .as_ref()
+        .map(|list| list.iter().map(|s| s.to_lowercase()).collect());
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
@@ -1152,19 +1176,104 @@ pub async fn post_heard(
     }
     let lemmas = encounters.len();
     if let (Some(id), Some(hash)) = (&body.event_id, request_hash) {
-        let (receipt, stored) = state.store.ingest_heard_once(&user, id, &hash, encounters)
-            .await.map_err(heard_error)?;
-        if stored > 0 { state.deck_cache.invalidate_user(&user); }
-        return Ok(Json(serde_json::json!({"lemmas":receipt.lemmas,"eventId":id})));
+        let (receipt, stored) = state
+            .store
+            .ingest_heard_once(&user, id, &hash, encounters)
+            .await
+            .map_err(heard_error)?;
+        if stored > 0 {
+            state.deck_cache.invalidate_user(&user);
+        }
+        return Ok(Json(
+            serde_json::json!({"lemmas":receipt.lemmas,"eventId":id}),
+        ));
     }
-    ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
+    ingest(
+        &state,
+        &user,
+        EventBatch {
+            encounters,
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
+}
+
+fn heard_within_window(occurred: i64, now: i64) -> ApiResult<bool> {
+    if occurred > now.saturating_add(300_000) {
+        return Err(ApiError::bad_request(
+            "occurredAtMs is more than five minutes in the future",
+        ));
+    }
+    Ok(occurred >= now.saturating_sub(crate::store::HEARD_RETRY_AGE_MS))
+}
+
+fn heard_request_hash(user: &str, body: &HeardTextBody) -> ApiResult<String> {
+    use sha2::{Digest, Sha256};
+    let v1 = (
+        "heard-request-v1",
+        user,
+        base_lang(&body.lang),
+        &body.text,
+        &body.source,
+        body.occurred_at_ms,
+        body.encounter_context.unwrap_or_default(),
+        body.focus_surface.as_deref().map(str::to_lowercase),
+        body.focus_context,
+    );
+    // A filter changes which encounters a request records, so it is part of
+    // its identity. Absent keeps v1's bytes: stored receipts must still match.
+    let canonical = match &body.only_surfaces {
+        None => serde_json::to_vec(&v1),
+        Some(list) => {
+            let only: std::collections::BTreeSet<String> =
+                list.iter().map(|s| s.to_lowercase()).collect();
+            serde_json::to_vec(&("heard-request-v2", v1, only))
+        }
+    }
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(format!("{:x}", Sha256::digest(canonical)))
+}
+
+#[cfg(test)]
+mod heard_identity_tests {
+    #[test]
+    fn retry_window_boundaries() {
+        let now = 2_000_000_000_000;
+        let oldest = now - crate::store::HEARD_RETRY_AGE_MS;
+        assert!(super::heard_within_window(oldest, now).unwrap());
+        assert!(!super::heard_within_window(oldest - 1, now).unwrap());
+        assert!(super::heard_within_window(now + 300_000, now).unwrap());
+        assert!(super::heard_within_window(now + 300_001, now).is_err());
+    }
+
+    #[test]
+    fn canonical_identity_remains_stable_even_for_pre_window_receipts() {
+        let body: super::HeardTextBody =
+            serde_json::from_value(serde_json::json!({
+                "eventId":"normalized",
+                     "lang":"es-MX",
+                     "text":"gato",
+                 "focusSurface":"GATO"
+            }))
+            .unwrap();
+        assert_eq!(
+            super::heard_request_hash("leon", &body).unwrap(),
+            "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62"
+        );
+    }
 }
 
 fn heard_error(error: anyhow::Error) -> ApiError {
     if error.is::<crate::store::HeardEventConflict>() {
-        ApiError::new(axum::http::StatusCode::CONFLICT, "eventId already used with different listening content")
-    } else { error.into() }
+        ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "eventId already used with different listening content",
+        )
+    } else {
+        error.into()
+    }
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.
@@ -1218,8 +1327,89 @@ pub async fn put_setting(
             "setting value too large (16 KiB max)",
         ));
     }
-    let row = state.store.put_setting(&user, &key, body.value, body.updated_at_ms).await?;
-    if key == "saviRecordedHistoryComplete" { state.reading_evidence_cache.invalidate(); }
+    let row = state
+        .store
+        .put_setting(&user, &key, body.value, body.updated_at_ms)
+        .await?;
+    if key == "saviRecordedHistoryComplete" {
+        state.reading_evidence_cache.invalidate_user(&user);
+    }
+    Ok(Json(row))
+}
+
+/// The client sends the SHA-256 (lowercase hex) of the episode's durable
+/// identity, never the identity itself: an `ingest:<library path>` key holds
+/// `/` (which Firebase decodes from `%2F` before forwarding, splitting the
+/// segment), can exceed any sane length, and names the show and episode in
+/// every request log. A fixed-shape hash has none of those problems.
+fn valid_episode_key(key: &str) -> bool {
+    key.len() == 64
+        && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `GET /v2/playback-positions/{episodeKey}` — where this user left the
+/// episode: the row, or `null` when nothing is stored. Deliberately not a 404:
+/// a client must be able to tell "no position" from "no such route".
+pub async fn get_playback_position(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(episode_key): Path<String>,
+) -> ApiResult<Json<Option<PlaybackPositionRow>>> {
+    if !valid_episode_key(&episode_key) {
+        return Err(ApiError::bad_request(
+            "invalid episode key (expected sha-256 hex)",
+        ));
+    }
+    Ok(Json(
+        state.store.playback_position(&user, &episode_key).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutPlaybackPositionBody {
+    position_ms: i64,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+    updated_at_ms: i64,
+}
+
+/// `PUT /v2/playback-positions/{episodeKey}` — last-write-wins upsert of a
+/// resume point. Always answers with the winning row.
+///
+/// The LWW clock is the client's, but never trusted past the server's: a
+/// device whose clock reads 2100 would otherwise pin the row forever (there
+/// is no delete). Clamping to "now" keeps a fast clock from winning more than
+/// it has earned; a slow one still loses to writes within its skew, which is
+/// the honest cost of client clocks.
+pub async fn put_playback_position(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(episode_key): Path<String>,
+    Json(body): Json<PutPlaybackPositionBody>,
+) -> ApiResult<Json<PlaybackPositionRow>> {
+    if !valid_episode_key(&episode_key) {
+        return Err(ApiError::bad_request(
+            "invalid episode key (expected sha-256 hex)",
+        ));
+    }
+    if body.position_ms < 0
+        || body.duration_ms.is_some_and(|d| d < 0)
+        || body.updated_at_ms < 0
+    {
+        return Err(ApiError::bad_request(
+            "positions and timestamps must be non-negative",
+        ));
+    }
+    let row = PlaybackPositionRow {
+        position_ms: body.position_ms,
+        duration_ms: body.duration_ms,
+        updated_at_ms: body.updated_at_ms.min(now_ms()),
+    };
+    let row = state
+        .store
+        .put_playback_position(&user, &episode_key, row)
+        .await?;
     Ok(Json(row))
 }
 

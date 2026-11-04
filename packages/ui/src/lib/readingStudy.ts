@@ -71,7 +71,8 @@ export async function readingEvidenceForDocument(
   document: ReadingDocument,
   offset: number,
   count: number,
-  loadOrOptions: ReadingEvidenceLoader | ReadingEvidenceOptions = readingEvidence,
+  loadOrOptions:
+    ReadingEvidenceLoader | ReadingEvidenceOptions = readingEvidence,
 ): Promise<ReadingEvidence> {
   const options =
     typeof loadOrOptions === "function"
@@ -101,9 +102,10 @@ export async function readingEvidenceForDocument(
         sentences: annotated.lines.map((line) => ({
           index: line.index,
           tokens: line.tokens.map((token) => {
-            // A dictionary lookup may merge function words (まし + た) and
-            // invent a lookup lemma. Only analyzer content is vocabulary evidence.
-            const reportable = token.reportable ??
+            // A dictionary lookup may merge function words (まし + た) and invent
+            // a lookup lemma. Only analyzer content is vocabulary evidence.
+            const reportable =
+              token.reportable ??
               (token.parts?.length
                 ? token.parts.some((part) => !!part.lemma)
                 : !!token.lemma);
@@ -124,15 +126,18 @@ export async function readingEvidenceForDocument(
     }
     return {
       sentences: sentences.map((sentence, index) => ({
-          index: offset + index,
-          tokens: readingTokens(sentence.text, sentence.words, undefined),
-        })),
+        index: offset + index,
+        tokens: readingTokens(sentence.text, sentence.words, undefined),
+      })),
       baseline: "local_transcript",
       ankiObservedAtMs: null,
     };
   }
 }
-/** Imported word timings may cover part of a sentence. Never invent timings for uncovered text. */
+/**
+ * Imported word timings may cover part of a sentence. Never invent timings for
+ * uncovered text.
+ */
 export function readingTokens(
   text: string,
   words: ReadingWord[] | undefined,

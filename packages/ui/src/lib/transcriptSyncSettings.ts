@@ -1,12 +1,23 @@
 import { useSyncExternalStore } from "react";
+import { accountScope } from "./accountSubject";
 import type { ApiClient } from "./api";
 
 const SETTING_KEY = "transcriptSync";
-export interface TranscriptSyncSettings { enabled: boolean }
+export interface TranscriptSyncSettings {
+  enabled: boolean;
+}
 
-let current: TranscriptSyncSettings = { enabled: false };
+const disabled: TranscriptSyncSettings = { enabled: false };
+let current: TranscriptSyncSettings = disabled;
+let currentApi: ApiClient | null = null;
+let currentOwner: string | null = null;
+const ownerOf = (api: ApiClient) => `${api.baseUrl}|${accountScope(api.token)}`;
+let generation = 0;
+let accountGeneration = 0;
 const listeners = new Set<() => void>();
-const emit = () => { for (const listener of listeners) listener(); };
+const emit = () => {
+  for (const listener of listeners) listener();
+};
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -15,13 +26,29 @@ const normalize = (value: unknown): TranscriptSyncSettings => ({
   enabled: (value as { enabled?: unknown } | null)?.enabled === true,
 });
 
-export function getTranscriptSync(): TranscriptSyncSettings { return current; }
+export function getTranscriptSync(): TranscriptSyncSettings {
+  return currentApi && currentOwner === ownerOf(currentApi)
+    ? current
+    : disabled;
+}
 
 export async function loadTranscriptSync(api: ApiClient): Promise<void> {
+  const owner = ownerOf(api);
+  if (currentOwner !== owner) {
+    current = disabled;
+    currentApi = api;
+    currentOwner = owner;
+    emit();
+  }
+  const request = ++generation;
   try {
     const row = (await api.getSettings()).settings[SETTING_KEY];
+    if (request !== generation || ownerOf(api) !== owner) return;
+    currentApi = api;
+    currentOwner = owner;
     current = normalize(row?.value);
   } catch {
+    if (request !== generation || ownerOf(api) !== owner) return;
     // Unreachable cloud and explicit opt-out intentionally share the same
     // fail-closed path: captured transcript text never enters an outbox.
     current = { enabled: false };
@@ -33,14 +60,26 @@ export async function updateTranscriptSync(
   api: ApiClient,
   enabled: boolean,
 ): Promise<TranscriptSyncSettings> {
+  const owner = ownerOf(api);
+  const account = accountGeneration;
+  generation++;
   const winner = await api.putSetting(SETTING_KEY, { enabled }, Date.now());
+  if (account !== accountGeneration || ownerOf(api) !== owner)
+    throw Error("Account changed while saving transcript settings");
+  generation++;
+  currentApi = api;
+  currentOwner = owner;
   current = normalize(winner.value);
   emit();
   return current;
 }
 
 export function resetTranscriptSync(): void {
-  current = { enabled: false };
+  generation++;
+  accountGeneration++;
+  current = disabled;
+  currentApi = null;
+  currentOwner = null;
   emit();
 }
 

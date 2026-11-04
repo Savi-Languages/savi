@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("passage actions and playback position stay clear in Read mode", async ({ page }) => {
+test("passage actions and playback position stay clear in Read mode", async ({
+  page,
+}) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
 
@@ -26,7 +28,9 @@ test("sentence pausing lives with the replay controls", async ({ page }) => {
   const footer = page.locator(".reading-audio-bar");
   await expect(footer.getByLabel("Pause after each sentence")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Replay options", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Replay options", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   const sentencePause = dialog.getByLabel("Pause after each sentence", {
     exact: true,
@@ -40,7 +44,11 @@ test("word-analysis outages use reader-facing language", async ({ page }) => {
   await page.goto("/qa/reading.html?evidenceOffline=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
 
-  await expect(page.getByText("Word details are temporarily unavailable.")).toBeVisible();
+  await expect(
+    page.getByText("Word details are temporarily unavailable."),
+  ).toBeVisible();
   await expect(page.getByText(/Word evidence/i)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Retry word details" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry word details" }),
+  ).toBeVisible();
 });

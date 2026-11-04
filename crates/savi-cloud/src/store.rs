@@ -25,6 +25,9 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+pub const HEARD_RETRY_AGE_MS: i64 = 30 * 86_400_000;
+pub const HEARD_RECEIPT_RETENTION_MS: i64 = 90 * 86_400_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeardReceipt {
     pub request_hash: String,
@@ -37,7 +40,9 @@ pub struct HeardEventConflict;
 
 impl HeardReceipt {
     pub fn check(&self, request_hash: &str) -> anyhow::Result<()> {
-        if self.request_hash != request_hash { return Err(HeardEventConflict.into()); }
+        if self.request_hash != request_hash {
+            return Err(HeardEventConflict.into());
+        }
         Ok(())
     }
 }
@@ -709,12 +714,6 @@ pub trait Store: Send + Sync {
         encounters: Vec<TokenEncounter>,
     ) -> anyhow::Result<(HeardReceipt, usize)>;
 
-    async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>>;
-    /// Atomically claim the request and store its encounters. A concurrent
-    /// replay returns the ORIGINAL result; `stored` is zero on replay.
-    async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
-        encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)>;
-
     /// Raw encounter + action streams for one user + language.
     async fn streams(
         &self,
@@ -1185,9 +1184,9 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
-    heard_receipts: HashMap<(String, String), HeardReceipt>,
-    reading: HashMap<(String,String),crate::reading::Record>,
-    watch_context: HashMap<(String,String),(String,i64)>,
+    heard_receipts: HashMap<(String, String), (HeardReceipt, i64)>,
+    reading: HashMap<(String, String), crate::reading::Record>,
+    watch_context: HashMap<(String, String), (String, i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
     watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
     target_profiles: HashMap<String, String>,
@@ -1312,34 +1311,18 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
-    async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
-        Ok(self.inner.lock().unwrap().heard_receipts.get(&(user.into(), event_id.into())).cloned())
-    }
-
-    async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
-        encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)> {
-        let mut inner = self.inner.lock().unwrap();
-        let key = (user.into(), event_id.into());
-        if let Some(receipt) = inner.heard_receipts.get(&key) {
-            receipt.check(request_hash)?;
-            return Ok((receipt.clone(), 0));
-        }
-        let receipt = HeardReceipt { request_hash: request_hash.into(), lemmas: encounters.len() };
-        let mut stored = 0;
-        for e in encounters {
-            if inner.seen.insert(e.id.clone()) {
-                inner.seq += 1;
-                let seq = inner.seq;
-                inner.encounters.push((user.into(), seq, e));
-                stored += 1;
-            }
-        }
-        inner.heard_receipts.insert(key, receipt.clone());
-        Ok((receipt, stored))
-    }
-    async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
-        let inner=self.inner.lock().unwrap(); let mut rows:Vec<_>=inner.reading.iter().filter(|((u,_),_)|u==user).map(|(_,r)|r.summary()).collect();
-        rows.sort_by(|a,b|b.updated_at_ms.cmp(&a.updated_at_ms).then_with(||a.id.cmp(&b.id))); Ok(rows)
+    async fn heard_receipt(
+        &self,
+        user: &str,
+        event_id: &str,
+    ) -> anyhow::Result<Option<HeardReceipt>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .heard_receipts
+            .get(&(user.into(), event_id.into()))
+            .map(|(r, _)| r.clone()))
     }
     async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
         let mut inner = self.inner.lock().unwrap();
@@ -2658,14 +2641,86 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_media_simulations.sql",
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
-    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
-    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
-    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
-    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
-    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
-    ("0026_reading.sql", include_str!("../migrations/0026_reading.sql")),
-    // 0027-0031 are reserved by the newer review integration branch.
-    ("0032_heard_event_receipts.sql", include_str!("../migrations/0032_heard_event_receipts.sql")),
+    (
+        "0021_targets.sql",
+        include_str!("../migrations/0021_targets.sql"),
+    ),
+    (
+        "0022_watch_review.sql",
+        include_str!("../migrations/0022_watch_review.sql"),
+    ),
+    (
+        "0023_watch_review_context.sql",
+        include_str!("../migrations/0023_watch_review_context.sql"),
+    ),
+    (
+        "0024_watch_review_actions.sql",
+        include_str!("../migrations/0024_watch_review_actions.sql"),
+    ),
+    (
+        "0025_watch_review_known.sql",
+        include_str!("../migrations/0025_watch_review_known.sql"),
+    ),
+    // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
+    (
+        "0026_playback_positions.sql",
+        include_str!("../migrations/0026_playback_positions.sql"),
+    ),
+    (
+        "0026_reading.sql",
+        include_str!("../migrations/0026_reading.sql"),
+    ),
+    // SV-10's four were authored as 0021–0024 and collided with SV-49's
+    // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
+    // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
+    // recorded the old name in `schema_migrations` just applies it once more,
+    // harmlessly, under the new one. Shifted by one again when main's SV-59
+    // took 0026 for playback positions: 0026–0032 became 0027–0033.
+    //
+    // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
+    // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
+    // database unchanged.
+    (
+        "0027_api_keys_sealed.sql",
+        include_str!("../migrations/0027_api_keys_sealed.sql"),
+    ),
+    // Which model a user's own provider key is spent on (SV-10). Nullable, so
+    // "my billing, savi's model choice" is the default posture.
+    (
+        "0028_api_keys_model.sql",
+        include_str!("../migrations/0028_api_keys_model.sql"),
+    ),
+    // Saved situation-practice scenes (SV-10). Metadata only — the transcript
+    // lives in object storage; see the file for why this is not an event table.
+    (
+        "0029_chat_sessions.sql",
+        include_str!("../migrations/0029_chat_sessions.sql"),
+    ),
+    // Per-turn transcript objects (SV-10).
+    (
+        "0030_chat_session_parts.sql",
+        include_str!("../migrations/0030_chat_session_parts.sql"),
+    ),
+    (
+        "0031_rls_chat_sessions_api_keys.sql",
+        include_str!("../migrations/0031_rls_chat_sessions_api_keys.sql"),
+    ),
+    (
+        "0032_chat_session_tombstones.sql",
+        include_str!("../migrations/0032_chat_session_tombstones.sql"),
+    ),
+    (
+        "0032_heard_event_receipts.sql",
+        include_str!("../migrations/0032_heard_event_receipts.sql"),
+    ),
+    (
+        "0033_heard_receipt_retention.sql",
+        include_str!("../migrations/0033_heard_receipt_retention.sql"),
+    ),
+    (
+        "0033_lemma_scene_lapse.sql",
+        include_str!("../migrations/0033_lemma_scene_lapse.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3311,42 +3366,13 @@ mod pg {
         }
     }
 
-    /// Delete one user's event log and materialised projection.
-    ///
-    /// Exists for the live e2e suite, which writes to a REAL database and
-    /// must not accumulate rows across runs. Deliberately NOT on the
-    /// `Store` trait: the event log is append-only by product design, and
-    /// a delete belongs to operations, not to the projection path.
-    ///
-    /// **Scope is exactly what the e2e tests create** — the three event
-    /// streams, engagement sessions, heard receipts, and the lemma_state family. This is
-    /// NOT account deletion: settings, drive tokens, API keys and show
-    /// simulations are untouched, and calling it that would be a lie a
-    /// future reader might rely on.
-    ///
-    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
-    /// a wildcard here could reach a real account whose id merely starts
-    /// the same way. The caller passes the exact id it generated.
-    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
-        self.deallocate_all().await?;
-        let mut tx = self.pool.begin().await?;
-        for table in [
-            "heard_event_receipts",
-            "token_encounters",
-            "learning_actions",
-            "review_events",
-            "engagement_sessions",
-            "lemma_state",
-            "lemma_sense_state",
-            "lemma_form",
-            "lemma_exposure_day",
-            "lemma_review_day",
-            "lemma_state_cursor",
-        ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
+    async fn insert_encounters(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_id: &str,
+        encounters: &[TokenEncounter],
+    ) -> anyhow::Result<usize> {
+        if encounters.is_empty() {
+            return Ok(0);
         }
         let n = encounters.len();
         let (
@@ -3425,97 +3451,25 @@ mod pg {
         Ok(res.rows_affected() as usize)
     }
 
-    async fn insert_encounters(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: &str,
-        encounters: &[TokenEncounter]) -> anyhow::Result<usize> {
-        if encounters.is_empty() { return Ok(0); }
-        let n = encounters.len();
-        let (mut id, mut lang, mut surface, mut reading, mut pos, mut source, mut ctx, mut gloss, mut dwell, mut occurred, mut created) = (
-            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-            Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n),
-        );
-        for e in encounters {
-            id.push(e.id.clone());
-            lang.push(e.lang.clone());
-            surface.push(e.surface.clone());
-            reading.push(e.reading.clone());
-            pos.push(e.pos.clone());
-            source.push(e.source.clone());
-            ctx.push(e.encounter_context.as_str().to_string());
-            gloss.push(e.gloss.clone());
-            dwell.push(e.hover_dwell_ms);
-            occurred.push(e.occurred_at_ms);
-            created.push(e.created_at_ms);
-        }
-        let res = sqlx::query(
-            // The SELECT list is explicit and mirrors the INSERT column
-            // list one-for-one — INSERT maps positionally, so a `u.*`
-            // with `$2` appended would shift every column by one.
-            "INSERT INTO token_encounters
-               (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-             SELECT u.id, $2, u.lang, u.surface, u.reading, u.pos, u.source, u.encounter_context, u.gloss, u.hover_dwell_ms, u.occurred_at_ms, u.created_at_ms
-             FROM UNNEST
-               ($1::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::bigint[], $11::bigint[], $12::bigint[])
-               AS u(id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(&id)
-        .bind(user_id)
-        .bind(&lang)
-        .bind(&surface)
-        .bind(&reading)
-        .bind(&pos)
-        .bind(&source)
-        .bind(&ctx)
-        .bind(&gloss)
-        .bind(&dwell)
-        .bind(&occurred)
-        .bind(&created)
-        .persistent(false)
-        .execute(&mut **tx)
-        .await?;
-        Ok(res.rows_affected() as usize)
-    }
-
     #[async_trait]
     impl Store for PgStore {
-        async fn heard_receipt(&self, user: &str, event_id: &str) -> anyhow::Result<Option<HeardReceipt>> {
-            let row = sqlx::query("SELECT request_hash, lemmas FROM heard_event_receipts WHERE user_id=$1 AND event_id=$2")
-                .bind(user).bind(event_id).persistent(false).fetch_optional(&self.pool).await?;
-            row.map(|r| Ok(HeardReceipt {
-                request_hash: r.try_get("request_hash")?,
-                lemmas: usize::try_from(r.try_get::<i64, _>("lemmas")?)?,
-            })).transpose()
-        }
-
-        async fn ingest_heard_once(&self, user: &str, event_id: &str, request_hash: &str,
-            encounters: Vec<TokenEncounter>) -> anyhow::Result<(HeardReceipt, usize)> {
-            let mut tx = self.pool.begin().await?;
-            // The follow-up SELECT must see a concurrent winner's commit even
-            // if the INSERT's own snapshot did not contain it.
-            sqlx::Executor::execute(&mut *tx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-            let lemmas = i64::try_from(encounters.len())?;
-            let inserted = sqlx::query("INSERT INTO heard_event_receipts(user_id,event_id,request_hash,lemmas,created_at_ms) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,event_id) DO NOTHING")
-                .bind(user).bind(event_id).bind(request_hash).bind(lemmas).bind(now_ms())
-                .persistent(false).execute(&mut *tx).await?.rows_affected();
-            if inserted == 0 {
-                let row = sqlx::query("SELECT request_hash, lemmas FROM heard_event_receipts WHERE user_id=$1 AND event_id=$2")
-                    .bind(user).bind(event_id).persistent(false).fetch_one(&mut *tx).await?;
-                let receipt = HeardReceipt {
-                    request_hash: row.try_get("request_hash")?,
-                    lemmas: usize::try_from(row.try_get::<i64, _>("lemmas")?)?,
-                };
-                receipt.check(request_hash)?;
-                tx.commit().await?;
-                return Ok((receipt, 0));
-            }
-            let stored = insert_encounters(&mut tx, user, &encounters).await?;
-            tx.commit().await?;
-            Ok((HeardReceipt { request_hash: request_hash.into(), lemmas: encounters.len() }, stored))
-        }
-        async fn reading_list(&self,user:&str)->anyhow::Result<Vec<crate::reading::Summary>> {
-            let rows:Vec<String>=sqlx::query_scalar("SELECT summary FROM reading_documents WHERE user_id=$1 ORDER BY updated_at_ms DESC,id").bind(user).fetch_all(&self.pool).await?;
-            Ok(rows.iter().map(|s|serde_json::from_str(s)).collect::<Result<_,_>>()?)
+        async fn prune_heard_receipts(&self, now: i64) -> anyhow::Result<u64> {
+            // Index-backed, bounded, and safe across overlapping replicas.
+            // The HTTP boundary rejects original requests after 30 days;
+            // retained receipts outlive that window by another 60 days.
+            Ok(sqlx::query(
+                "WITH expired AS (
+                SELECT user_id,event_id FROM heard_event_receipts
+                WHERE created_at_ms < $1 ORDER BY created_at_ms
+                LIMIT 1000 FOR UPDATE SKIP LOCKED
+              ) DELETE FROM heard_event_receipts r USING expired e
+                WHERE r.user_id=e.user_id AND r.event_id=e.event_id",
+            )
+            .bind(now.saturating_sub(HEARD_RECEIPT_RETENTION_MS))
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected())
         }
         async fn heard_receipt(
             &self,
@@ -3540,12 +3494,191 @@ mod pg {
             .transpose()
         }
 
-        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        async fn ingest_heard_once(
+            &self,
+            user: &str,
+            event_id: &str,
+            request_hash: &str,
+            encounters: Vec<TokenEncounter>,
+        ) -> anyhow::Result<(HeardReceipt, usize)> {
+            let mut tx = self.pool.begin().await?;
+            // The follow-up SELECT must see a concurrent winner's commit even
+            // if the INSERT's own snapshot did not contain it.
+            sqlx::Executor::execute(
+                &mut *tx,
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            )
+            .await?;
+            let lemmas = i64::try_from(encounters.len())?;
+            let inserted = sqlx::query(
+                "INSERT INTO heard_event_receipts(user_id,event_id,\
+                request_hash,\
+                 lemmas,created_at_ms) VALUES($1,$2,$3,$4,$5) ON \
+                 CONFLICT(user_id,event_id) DO NOTHING",
+            )
+            .bind(user)
+            .bind(event_id)
+            .bind(request_hash)
+            .bind(lemmas)
+            .bind(now_ms())
+            .persistent(false)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if inserted == 0 {
+                let row = sqlx::query(
+                    "SELECT request_hash, lemmas FROM \
+                     heard_event_receipts WHERE user_id=$1 AND event_id=$2",
+                )
+                .bind(user)
+                .bind(event_id)
+                .persistent(false)
+                .fetch_one(&mut *tx)
+                .await?;
+                let receipt = HeardReceipt {
+                    request_hash: row.try_get("request_hash")?,
+                    lemmas: usize::try_from(row.try_get::<i64, _>("lemmas")?)?,
+                };
+                receipt.check(request_hash)?;
+                tx.commit().await?;
+                return Ok((receipt, 0));
+            }
+            let stored = insert_encounters(&mut tx, user, &encounters).await?;
+            tx.commit().await?;
+            Ok((
+                HeardReceipt {
+                    request_hash: request_hash.into(),
+                    lemmas: encounters.len(),
+                },
+                stored,
+            ))
+        }
+        async fn reading_list(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::reading::Summary>> {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT summary FROM \
+                 reading_documents WHERE user_id=$1 ORDER BY updated_at_ms \
+                 DESC,id",
+            )
+            .bind(user)
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .iter()
+                .map(|s| serde_json::from_str(s))
+                .collect::<Result<_, _>>()?)
+        }
+        async fn reading_get(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<crate::reading::Record>> {
+            let row = sqlx::query(
+                "SELECT \
+                 document,progress,version,updated_at_ms FROM \
+                 reading_documents WHERE user_id=$1 AND id=$2",
+            )
+            .bind(user)
+            .bind(id)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?;
+            row.map(|r| {
+                Ok(crate::reading::Record {
+                    document: serde_json::from_str(r.get("document"))?,
+                    progress: serde_json::from_str(r.get("progress"))?,
+                    version: r.get("version"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+            })
+            .transpose()
+        }
+        async fn reading_create(
+            &self,
+            user: &str,
+            record: crate::reading::Record,
+        ) -> anyhow::Result<(crate::reading::Record, bool)> {
+            let n = sqlx::query(
+                "INSERT INTO reading_documents(user_id,id,document,summary,\
+                progress,\
+                 version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON \
+                 CONFLICT(user_id,id) DO NOTHING",
+            )
+            .bind(user)
+            .bind(&record.document.id)
+            .bind(serde_json::to_string(&record.document)?)
+            .bind(serde_json::to_string(&record.summary())?)
+            .bind(serde_json::to_string(&record.progress)?)
+            .bind(record.updated_at_ms)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            let saved = self
+                .reading_get(user, &record.document.id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("Reading unavailable"))?;
+            Ok((saved, n == 1))
+        }
+        async fn reading_update(
+            &self,
+            user: &str,
+            id: &str,
+            version: i64,
+            progress: crate::reading::Progress,
+        ) -> anyhow::Result<Option<crate::reading::Record>> {
+            let Some(mut row) = self.reading_get(user, id).await? else {
+                return Ok(None);
+            };
+            if row.version != version {
+                return Ok(None);
+            }
+            row.progress = progress;
+            row.version += 1;
+            row.updated_at_ms = savi_core::event::now_ms();
+            let n = sqlx::query(
+                "UPDATE reading_documents SET \
+                 progress=$1,summary=$2,version=version+1,updated_at_ms=$3 \
+                 WHERE user_id=$4 AND id=$5 AND version=$6",
+            )
+            .bind(serde_json::to_string(&row.progress)?)
+            .bind(serde_json::to_string(&row.summary())?)
+            .bind(row.updated_at_ms)
+            .bind(user)
+            .bind(id)
+            .bind(version)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            Ok(if n == 1 { Some(row) } else { None })
+        }
+
+        async fn watch_context_get(
+            &self,
+            user: &str,
+            key: &str,
+        ) -> anyhow::Result<Option<String>> {
             let started = std::time::Instant::now();
             let value: Option<String> = sqlx::query_scalar(
-                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
-            ).bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?;
-            crate::savi_info!("db_read family=watch_context rows={} payload_bytes={} elapsed_ms={}", usize::from(value.is_some()), value.as_ref().map_or(0, |v| v.len()), started.elapsed().as_millis());
+                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND \
+                     key=$2",
+            )
+            .bind(user)
+            .bind(key)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?;
+            crate::savi_info!(
+                "db_read family=watch_context rows={} \
+                 payload_bytes={} elapsed_ms={}",
+                usize::from(value.is_some()),
+                value.as_ref().map_or(0, |v| v.len()),
+                started.elapsed().as_millis()
+            );
             Ok(value)
         }
         async fn watch_context_put(
@@ -3855,7 +3988,8 @@ mod pg {
             let mut tx = self.pool.begin().await?;
             let mut stored = 0usize;
 
-            stored += insert_encounters(&mut tx, user_id, &batch.encounters).await?;
+            stored +=
+                insert_encounters(&mut tx, user_id, &batch.encounters).await?;
 
             if !batch.actions.is_empty() {
                 let n = batch.actions.len();

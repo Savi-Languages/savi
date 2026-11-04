@@ -19,17 +19,28 @@ const NETFLIX_ALIASES = [
 ] as const;
 
 function normalized(name: string): string {
-  return name.normalize("NFKC").replace(/[\u200B\uFEFF]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+  return name
+    .normalize("NFKC")
+    .replace(/[\u200B\uFEFF]/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
 }
 
-const idsByName = new Map(NETFLIX_ALIASES.flatMap(({ id, names }) => names.map(name => [normalized(name), id] as const)));
+const idsByName = new Map(
+  NETFLIX_ALIASES.flatMap(({ id, names }) =>
+    names.map((name) => [normalized(name), id] as const),
+  ),
+);
 
-export function legacyNetflixShowId(
-  ep: { id: string; captureId?: string | null; show?: string | null },
-): string | null {
+export function legacyNetflixShowId(ep: {
+  id: string;
+  captureId?: string | null;
+  show?: string | null;
+}): string | null {
   // Never absorb a YouTube video/podcast with the same name into a TV series.
   if (!/^(?:ingest:)?netflix[:_]\d+$/.test(ep.captureId ?? ep.id)) return null;
   const folder = ep.id.includes("/") ? ep.id.split("/")[0] : null;
   const name = ep.show?.trim() || folder;
-  return name ? idsByName.get(normalized(name)) ?? null : null;
+  return name ? (idsByName.get(normalized(name)) ?? null) : null;
 }

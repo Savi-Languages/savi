@@ -195,6 +195,41 @@ export class ApiClient {
   // the capability to use it; an account JWT merely attributes requests to
   // the already-trusted owner.
   private accountToken: string | null = null;
+  private settingsGeneration = 0;
+  private settingsWrites = new Map<string, Set<Promise<void>>>();
+  private settingsScope = "";
+  private settingsPending: Promise<SettingsResponse> | null = null;
+  private settingsCached: { value: SettingsResponse; until: number } | null =
+    null;
+  private settingsFailure: { error: unknown; until: number } | null = null;
+  private settingsFailures = 0;
+  private settingsCallers = new Map<string, number>();
+  private settingsCounters = {
+    requests: 0,
+    shared: 0,
+    cached: 0,
+    suppressed: 0,
+  };
+
+  /**
+   * Aggregate diagnostics only: no settings values, account IDs or credentials.
+   */
+  getSettingsDiagnostics() {
+    return {
+      ...this.settingsCounters,
+      callers: Object.fromEntries(this.settingsCallers),
+    };
+  }
+  private invalidateSettings() {
+    this.settingsGeneration++;
+    this.settingsPending = null;
+    this.settingsCached = null;
+    this.settingsFailure = null;
+    this.settingsFailures = 0;
+  }
+  private settingsIdentity() {
+    return JSON.stringify([this.baseUrl, accountScope(this.token)]);
+  }
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -236,6 +271,8 @@ export class ApiClient {
   setToken(token: string): void {
     const v = token.trim();
     const accountChanged = accountScope(this.token) !== accountScope(v);
+    const changed = (v || null) !== this.token;
+    if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
     if (accountChanged) notifyKnowledgeChanged();
@@ -374,8 +411,18 @@ export class ApiClient {
       );
     }
     const result = (await res.json()) as T;
-    if (method !== "GET" && (path === "/v2/words/mark-known" || /\/v2\/review\/[^/]+\/rate$/.test(path)
-      || path === "/v2/events/flag" || (path === "/v2/events" && Boolean(((body as EventBatchPayload)?.actions?.length || (body as {reviews?: unknown[]})?.reviews?.length))))) notifyKnowledgeChanged();
+    if (
+      method !== "GET" &&
+      (path === "/v2/words/mark-known" ||
+        /\/v2\/review\/[^/]+\/rate$/.test(path) ||
+        path === "/v2/events/flag" ||
+        (path === "/v2/events" &&
+          Boolean(
+            (body as EventBatchPayload)?.actions?.length ||
+            (body as { reviews?: unknown[] })?.reviews?.length,
+          )))
+    )
+      notifyKnowledgeChanged();
     return result;
   }
 
@@ -459,8 +506,11 @@ export class ApiClient {
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
    *  where there's no daemon to tokenize from a sidecar). */
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
-    const {requireReceipt,...body}=payload;
-    return this.postJson<HeardTextResponse>(requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard", body);
+    const { requireReceipt, ...body } = payload;
+    return this.postJson<HeardTextResponse>(
+      requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard",
+      body,
+    );
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {

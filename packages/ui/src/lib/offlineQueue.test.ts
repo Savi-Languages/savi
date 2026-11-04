@@ -63,74 +63,141 @@ const heard = (lineId: number): HeardPayload => ({
   mediaTimeMs: lineId * 1000,
 });
 
-it("drops expired listening retries without re-keying or blocking new activity", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue("heardText", {eventId:"old-listen",lang:"es",text:"gato",occurredAtMs:Date.now()-31*86_400_000});
-  await queue.enqueue("markKnown", {lang:"es",lemma:"perro"});
-  const {poster,posted}=stubPoster();
-  expect(await queue.drain(poster,poster)).toEqual({posted:1,remaining:0,expired:1});
-  expect(posted.map(p=>p.kind)).toEqual(["markKnown"]);
-});
+it(
+  "drops expired listening retries without re-keying or blocking new " +
+    "activity",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heardText", {
+      eventId: "old-listen",
+      lang: "es",
+      text: "gato",
+      occurredAtMs: Date.now() - 31 * 86_400_000,
+    });
+    await queue.enqueue("markKnown", { lang: "es", lemma: "perro" });
+    const { poster, posted } = stubPoster();
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 1,
+      remaining: 0,
+      expired: 1,
+    });
+    expect(posted.map((p) => p.kind)).toEqual(["markKnown"]);
+  },
+);
 
-it("accepts authoritative server expiry even when the client clock disagrees", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue("heardText", {lang:"es",text:"gato"});
-  const {poster}=stubPoster();
-  poster.postHeardText=async()=>({lemmas:0,expired:true});
-  expect(await queue.drain(poster,poster)).toEqual({posted:0,remaining:0,expired:1});
-  expect(describeQueueDrain({posted:0,remaining:0,expired:1})).toContain("older than 30 days");
-});
+it(
+  "accepts authoritative server expiry " +
+    "even when the client clock disagrees",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heardText", { lang: "es", text: "gato" });
+    const { poster } = stubPoster();
+    poster.postHeardText = async () => ({ lemmas: 0, expired: true });
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 0,
+      expired: 1,
+    });
+    expect(
+      describeQueueDrain({ posted: 0, remaining: 0, expired: 1 }),
+    ).toContain("older than 30 days");
+  },
+);
 
-it("reuses the durable heard event ID after a lost reply and queue restart", async () => {
-  const store = new MemoryQueueStore();
-  const queue = new OfflineQueue(store);
-  const payload = { lang: "es", text: "gato", occurredAtMs: Date.now() };
-  const first = await queue.enqueue("heardText", payload);
-  const attempts: HeardTextPayload[] = [];
-  const { poster } = stubPoster();
-  poster.postHeardText = async p => {
-    attempts.push(p);
-    if (attempts.length === 1) throw Error("Reply lost after server commit");
-    return { lemmas: 1 };
-  };
-  expect((await queue.drain(poster, poster)).remaining).toBe(1);
-  expect((await new OfflineQueue(store).drain(poster, poster)).remaining).toBe(0);
-  expect(attempts).toEqual([{ ...payload, eventId: first.id }, { ...payload, eventId: first.id }]);
-  const second = await queue.enqueue("heardText", payload);
-  await queue.drain(poster, poster);
-  expect(second.id).not.toBe(first.id);
-  expect(attempts[2]).toEqual({ ...payload, eventId: second.id });
-});
+it(
+  "reuses the durable heard event ID " + "after a lost reply and queue restart",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const payload = { lang: "es", text: "gato", occurredAtMs: Date.now() };
+    const first = await queue.enqueue("heardText", payload);
+    const attempts: HeardTextPayload[] = [];
+    const { poster } = stubPoster();
+    poster.postHeardText = async (p) => {
+      attempts.push(p);
+      if (attempts.length === 1) throw Error("Reply lost after server commit");
+      return { lemmas: 1 };
+    };
+    expect((await queue.drain(poster, poster)).remaining).toBe(1);
+    expect(
+      (await new OfflineQueue(store).drain(poster, poster)).remaining,
+    ).toBe(0);
+    expect(attempts).toEqual([
+      { ...payload, eventId: first.id },
+      { ...payload, eventId: first.id },
+    ]);
+    const second = await queue.enqueue("heardText", payload);
+    await queue.drain(poster, poster);
+    expect(second.id).not.toBe(first.id);
+    expect(attempts[2]).toEqual({ ...payload, eventId: second.id });
+  },
+);
 
-it("preserves a producer's event ID when moving a native event into a new queue row", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  const payload = { lang: "es", text: "gato", eventId: "native-event-1", occurredAtMs: Date.now() };
-  await queue.enqueue("heardText", payload, { id: "different-queue-row" });
-  const { poster, posted } = stubPoster();
-  await queue.drain(poster, poster);
-  expect(posted[0].payload).toEqual(payload);
-});
+it(
+  "preserves a producer's event ID when moving a native event into a new " +
+    "queue row",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const payload = {
+      lang: "es",
+      text: "gato",
+      eventId: "native-event-1",
+      occurredAtMs: Date.now(),
+    };
+    await queue.enqueue("heardText", payload, { id: "different-queue-row" });
+    const { poster, posted } = stubPoster();
+    await queue.drain(poster, poster);
+    expect(posted[0].payload).toEqual(payload);
+  },
+);
 
-it("retains a conflicting heard event instead of silently losing it or retrying with a new ID", async () => {
-  const store = new MemoryQueueStore();
-  const queue = new OfflineQueue(store);
-  const event = await queue.enqueue("heardText", { lang: "es", text: "gato" });
-  await queue.enqueue("markKnown", { lang: "es", lemma: "perro" }, { ts: event.ts + 1 });
-  const attempts: HeardTextPayload[] = [];
-  const { poster } = stubPoster();
-  poster.postHeardText = async p => { attempts.push(p); throw Object.assign(Error("ID conflict"), { status: 409 }); };
-  expect(await queue.drain(poster, poster)).toEqual({ posted: 1, remaining: 1, conflicts: 1 });
-  expect(await queue.drain(poster, poster)).toEqual({ posted: 0, remaining: 1, conflicts: 1 });
-  expect(await store.getAll()).toEqual([event]);
-  expect(attempts.map(p => p.eventId)).toEqual([event.id, event.id]);
-});
+it(
+  "retains a conflicting heard event instead of silently losing it or " +
+    "retrying with a new ID",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const event = await queue.enqueue("heardText", {
+      lang: "es",
+      text: "gato",
+    });
+    await queue.enqueue(
+      "markKnown",
+      { lang: "es", lemma: "perro" },
+      { ts: event.ts + 1 },
+    );
+    const attempts: HeardTextPayload[] = [];
+    const { poster } = stubPoster();
+    poster.postHeardText = async (p) => {
+      attempts.push(p);
+      throw Object.assign(Error("ID conflict"), { status: 409 });
+    };
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 1,
+      remaining: 1,
+      conflicts: 1,
+    });
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 1,
+      conflicts: 1,
+    });
+    expect(await store.getAll()).toEqual([event]);
+    expect(attempts.map((p) => p.eventId)).toEqual([event.id, event.id]);
+  },
+);
 
 it("explains retained conflicts separately from connectivity failures", () => {
   expect(describeQueueDrain({ posted: 2, remaining: 1, conflicts: 1 })).toBe(
-    "Sent 2. 1 listening event needs sync repair and remains safely stored; 1 total still queued.",
+    "Sent 2. 1 listening event needs sync repair and remains safely stored; " +
+      "1 total still queued.",
   );
-  expect(describeQueueDrain({ posted: 1, remaining: 0 })).toBe("Synced 1 event.");
-  expect(describeQueueDrain({ posted: 0, remaining: 2 })).toContain("backend unreachable?");
+  expect(describeQueueDrain({ posted: 1, remaining: 0 })).toBe(
+    "Synced 1 event.",
+  );
+  expect(describeQueueDrain({ posted: 0, remaining: 2 })).toContain(
+    "backend unreachable?",
+  );
 });
 const flag = (lineId: number): FlagPayload => ({ episodeId: "ep1", lineId });
 const known: MarkKnownPayload = { lang: "ja", lemma: "屋根裏" };
@@ -208,17 +275,25 @@ describe("OfflineQueue.drain", () => {
     },
   );
 
-  it("routes each kind to the right backend (heardText + markKnown + review → cloud)", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue(
-      "heardText",
-      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3", occurredAtMs: Date.now() },
-      { id: "b", ts: 2 },
-    );
-    await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
-    await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
-    await queue.enqueue("review", rate, { id: "e", ts: 5 });
+  it(
+    "routes each kind to the right backend (heardText + markKnown + review " +
+      "→ cloud)",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+      await queue.enqueue(
+        "heardText",
+        {
+          lang: "ja",
+          text: "黙秘",
+          source: "episode:S/E:line:3",
+          occurredAtMs: Date.now(),
+        },
+        { id: "b", ts: 2 },
+      );
+      await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
+      await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
+      await queue.enqueue("review", rate, { id: "e", ts: 5 });
 
       const cloud = stubPoster();
       const daemon = stubPoster();
@@ -462,8 +537,8 @@ it(
 );
 
 it(
-  "keeps target feedback attached to its account across retries and account " +
-    "changes",
+  "keeps target feedback attached to its account across retries and " +
+    "account changes",
   async () => {
     const store = new MemoryQueueStore();
     const queue = new OfflineQueue(store);
@@ -483,51 +558,135 @@ it(
         occurredAtMs: 1,
         createdAtMs: 1,
       },
-      {
-        kind: "target_dismissed_not_this",
-        lang: "es",
-        lemma: "perro",
-        source: "episode:10:S1E1",
-      },
-      {
-        kind: "target_accepted",
-        lang: "es",
-        lemma: "mesa",
-        source: "episode:1:S1E1",
-      },
-    ],
-  });
-  expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
-    new Set(["casa", "gato"]),
-  );
-  expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
-    new Set(),
-  );
-});
+    ];
+    await queue.enqueue("targetFeedback", { account: "alice", actions });
+    await queue.drain(bob.poster, bob.poster);
+    expect(bob.posted).toHaveLength(0);
+    expect(await queue.count()).toBe(1);
+    await queue.drain(alice.poster, alice.poster);
+    expect(alice.posted[0].payload).toEqual({ actions });
+    expect(await queue.count()).toBe(0);
+  },
+);
 
- it("retains strict-route uploads on old servers without blocking unrelated work", async () => {
-   const store=new MemoryQueueStore(),queue=new OfflineQueue(store);
-   const original={lang:"ja",text:"猫",eventId:"native-original",occurredAtMs:Date.now(),requireReceipt:true};
-   await queue.enqueue("heardText",original);
-   await queue.enqueue("heard",heard(1));
-   const {poster}=stubPoster();
-   let attempts=0;
-   const receiptPoster={...poster,postHeardText:async()=>{attempts++;throw {status:404};}};
-   const result=await queue.drain(receiptPoster,poster);
-   expect(result).toMatchObject({posted:1,remaining:1,waitingForServer:1});
-   expect(describeQueueDrain(result)).toContain("compatible server");
-   await queue.drain(receiptPoster,poster);expect(attempts).toBe(1);
-   const accepted: unknown[]=[];
-   const restored={...poster,postHeardText:async(p:HeardTextPayload)=>{accepted.push(p);return {lemmas:1,eventId:p.eventId};}};
-   expect(await queue.drain(restored,poster)).toMatchObject({posted:1,remaining:0});
-   expect(accepted).toEqual([original]);
- });
+it(
+  "overlays only this account's known " + "and show-scoped queued dismissals",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("targetFeedback", {
+      account: "alice",
+      actions: [
+        {
+          kind: "target_dismissed_known",
+          lang: "es",
+          lemma: "casa",
+          source: "episode:2:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "gato",
+          source: "episode:1:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "perro",
+          source: "episode:10:S1E1",
+        },
+        {
+          kind: "target_accepted",
+          lang: "es",
+          lemma: "mesa",
+          source: "episode:1:S1E1",
+        },
+      ],
+    });
+    expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
+      new Set(["casa", "gato"]),
+    );
+    expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
+      new Set(),
+    );
+  },
+);
 
-it("retains native events when a 200 reply has no matching receipt",async()=>{
- const queue=new OfflineQueue(new MemoryQueueStore());
- await queue.enqueue("heardText",{lang:"ja",text:"猫",eventId:"native-a",occurredAtMs:Date.now(),requireReceipt:true});
- const {poster}=stubPoster();
- expect(await queue.drain(poster,poster)).toMatchObject({posted:0,remaining:1});
- const wrong={...poster,postHeardText:async()=>({lemmas:0,eventId:"someone-else",expired:true})};
- expect(await queue.drain(wrong,poster)).toMatchObject({posted:0,remaining:1});
-});
+it(
+  "retains strict-route uploads on old servers without blocking unrelated " +
+    "work",
+  async () => {
+    const store = new MemoryQueueStore(),
+      queue = new OfflineQueue(store);
+    const original = {
+      lang: "ja",
+      text: "猫",
+      eventId: "native-original",
+      occurredAtMs: Date.now(),
+      requireReceipt: true,
+    };
+    await queue.enqueue("heardText", original);
+    await queue.enqueue("heard", heard(1));
+    const { poster } = stubPoster();
+    let attempts = 0;
+    const receiptPoster = {
+      ...poster,
+      postHeardText: async () => {
+        attempts++;
+        throw { status: 404 };
+      },
+    };
+    const result = await queue.drain(receiptPoster, poster);
+    expect(result).toMatchObject({
+      posted: 1,
+      remaining: 1,
+      waitingForServer: 1,
+    });
+    expect(describeQueueDrain(result)).toContain("compatible server");
+    await queue.drain(receiptPoster, poster);
+    expect(attempts).toBe(1);
+    const accepted: unknown[] = [];
+    const restored = {
+      ...poster,
+      postHeardText: async (p: HeardTextPayload) => {
+        accepted.push(p);
+        return { lemmas: 1, eventId: p.eventId };
+      },
+    };
+    expect(await queue.drain(restored, poster)).toMatchObject({
+      posted: 1,
+      remaining: 0,
+    });
+    expect(accepted).toEqual([original]);
+  },
+);
+
+it(
+  "retains native events when a 200 " + "reply has no matching receipt",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heardText", {
+      lang: "ja",
+      text: "猫",
+      eventId: "native-a",
+      occurredAtMs: Date.now(),
+      requireReceipt: true,
+    });
+    const { poster } = stubPoster();
+    expect(await queue.drain(poster, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+    const wrong = {
+      ...poster,
+      postHeardText: async () => ({
+        lemmas: 0,
+        eventId: "someone-else",
+        expired: true,
+      }),
+    };
+    expect(await queue.drain(wrong, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+  },
+);

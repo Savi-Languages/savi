@@ -33,7 +33,8 @@ body,
 }
 /* Full-screen readers and episode players already live inside the native
    root's safe-area box. Reusing their web 100dvh height here adds the status
-   bar inset a second time and pushes the transport controls below the screen. */
+   bar inset a second time and pushes the transport controls below the
+   screen. */
 #root > .app {
   flex: 1;
   min-height: 0;
@@ -109,7 +110,9 @@ summary {
 }
 @media (max-height: 500px) {
   #root .topbar,
-  #root .reading-reader-head { padding-top: 4px; }
+  #root .reading-reader-head {
+    padding-top: 4px;
+  }
 }
 /* Modal dialogs live in the top layer, outside the root's safe-area padding. */
 html .reading-dialog:not(.reading-dialog-sheet) {
