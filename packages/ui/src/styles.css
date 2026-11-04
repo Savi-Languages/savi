@@ -687,10 +687,20 @@ button {
 }
 
 @media (max-width: 380px) {
-  .buttons-row { gap: 4px; }
-  .buttons-row > .ctl-btn { min-width: 44px; min-height: 48px; }
-  .buttons-row > .play-btn { width: 60px; height: 60px; }
-  .buttons-row > .speed-btn { min-width: 48px; }
+  .buttons-row {
+    gap: 4px;
+  }
+  .buttons-row > .ctl-btn {
+    min-width: 44px;
+    min-height: 48px;
+  }
+  .buttons-row > .play-btn {
+    width: 60px;
+    height: 60px;
+  }
+  .buttons-row > .speed-btn {
+    min-width: 48px;
+  }
 }
 
 /* ── Synthesis overlay ─────────────────────────────────────────────── */

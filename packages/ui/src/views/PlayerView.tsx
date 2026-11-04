@@ -51,6 +51,7 @@ import type {
 
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
@@ -61,9 +62,15 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 const USER_SCROLL_HOLD_MS = 3000;
 
 export function blocksPlayerShortcut(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest(
-    '.sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
-  ));
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        ".sleep-timer, input, select, textarea, " +
+          '[contenteditable]:not([contenteditable="false"])',
+      ),
+    )
+  );
 }
 
 function storedSpeed(): number {

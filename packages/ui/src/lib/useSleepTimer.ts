@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 // Capacitor's playback adapter implements this optional seam. The native
 // engine must own the stop deadline when the phone suspends the WebView.
-type SleepAudio = HTMLAudioElement & { setSleepDeadline?: (epochMs: number | null) => void };
+type SleepAudio = HTMLAudioElement & {
+  setSleepDeadline?: (epochMs: number | null) => void;
+};
 
 /** One timer per mounted player. Elapsed time includes pauses and buffering;
  * media position and playback speed never move the wall-clock deadline. */
@@ -33,15 +41,18 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     }
   }, [audioRef, clear]);
 
-  const start = useCallback((minutes: number) => {
-    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 90) return;
-    const next = Date.now() + minutes * 60_000;
-    deadlineRef.current = next;
-    (audioRef.current as SleepAudio | null)?.setSleepDeadline?.(next);
-    setDeadline(next);
-    setRemainingSeconds(Math.ceil(minutes * 60));
-    setMessage(`Playback will pause in ${minutes} minutes.`);
-  }, [audioRef]);
+  const start = useCallback(
+    (minutes: number) => {
+      if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 90) return;
+      const next = Date.now() + minutes * 60_000;
+      deadlineRef.current = next;
+      (audioRef.current as SleepAudio | null)?.setSleepDeadline?.(next);
+      setDeadline(next);
+      setRemainingSeconds(Math.ceil(minutes * 60));
+      setMessage(`Playback will pause in ${minutes} minutes.`);
+    },
+    [audioRef],
+  );
 
   const cancel = useCallback(() => {
     clear();
@@ -61,7 +72,10 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
 
   useEffect(() => {
     if (deadline === null) return;
-    const timeout = window.setTimeout(sample, Math.max(0, deadline - Date.now()));
+    const timeout = window.setTimeout(
+      sample,
+      Math.max(0, deadline - Date.now()),
+    );
     const interval = window.setInterval(sample, 1000);
     return () => {
       window.clearTimeout(timeout);
@@ -71,7 +85,10 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
 
   useEffect(() => {
     const audio = audioRef.current;
-    const ended = () => { clear(); setMessage(""); };
+    const ended = () => {
+      clear();
+      setMessage("");
+    };
     // Background browsers may throttle JS timers. Also check the deadline on
     // media events and page restoration, as the engagement clock already does.
     // A fully suspended browser can only pause once it delivers an event again.
@@ -92,5 +109,11 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     };
   }, [audioRef, clear, onPlay, sample]);
 
-  return { active: deadline !== null, remainingSeconds, message, start, cancel };
+  return {
+    active: deadline !== null,
+    remainingSeconds,
+    message,
+    start,
+    cancel,
+  };
 }
