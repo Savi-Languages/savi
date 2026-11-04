@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.77.65 — Bounded retry-safe listening
+
+- Atomically deduplicate listening uploads with immutable event IDs and bounded receipt retention.
+- Reject native retry uploads on older servers through a receipt-required route, preserving queued activity through rollout and rollback.
+
 ## 0.76.13 — Review clips on web Drive survive the index upgrade
 
 - On the web, review clips from a Drive episode no longer fall back to synthetic speech after the desktop's background index upgrade replaces that episode's audio during an open session. The service worker remembered each Drive file's size for its whole lifetime, so it kept describing the upgraded file with the old size and the client never noticed the file had changed. It now confirms the size on every request, in parallel with the audio fetch, so an unchanged file costs no extra round trip; a changed size re-asks for the right bytes.

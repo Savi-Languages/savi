@@ -155,6 +155,7 @@ jobs:
           # not a latency budget worth paying an always-warm instance for.
           DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX"
           DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-production"
+          DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=1"
           DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
             --min-instances=0 --max="$CLOUD_MAX_INSTANCES" \
@@ -181,6 +182,7 @@ jobs:
           # inherited.
           DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=1"
           DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM"
+          DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=0"
           DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" \
             --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
