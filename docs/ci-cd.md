@@ -1,14 +1,14 @@
 # CI/CD
 
-Five GitHub Actions workflows. One runs the tests — **on merge, plus the 1×
-jobs on PRs**; two deploy the always-on services and handle both production
+Five GitHub Actions workflows. One runs the tests — **on merge only; nothing
+tests a PR**; two deploy the always-on services and handle both production
 (merge to `main`) and PR previews; one ships the desktop app, which is
 downloaded rather than deployed and so only runs on a merge; and
 `request-review.yml` asks Leon to review Khalifa's PRs once they are ready.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | the cheap tier on every push to a ready PR — see [Tests on PRs](#tests-on-prs) |
+| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [No tests on PRs](#no-tests-on-prs) |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -42,8 +42,8 @@ about 65 billed minutes per push, and the month's allowance was gone by the
 
 | Tier | Jobs | Runs | Billed |
 |---|---|---|---|
-| cheap | `rust (ubuntu)`, `typescript`, `mobile review` | every merge, every push to a ready PR | ~10–15 min |
-| platform | `rust (macos-latest)`, `rust (windows-latest)` | on a merge, when the `platform gate` job says so; never on a PR | ~55 min |
+| cheap | `rust (ubuntu)`, `typescript`, `mobile review` | every merge | ~10–15 min |
+| platform | `rust (macos-latest)`, `rust (windows-latest)` | when the `platform gate` job says so | ~55 min |
 
 **The cheap tier** is `savi-core` (with its `--release` perf guard),
 `savi-cloud --features postgres` (it deploys to Linux, so this is the right
@@ -101,25 +101,15 @@ with no new commit — without it, that transition fires no `pull_request`
 event at all, and a draft-opened PR would sit without a preview until its next
 push.
 
-### Tests on PRs
+### No tests on PRs
 
-Every push to a PR targeting `main` runs the cheap tier, at ~10–15 billed
-minutes a push. Drafts run nothing, and marking one ready starts the run.
-`deploy-cloud.yml`'s `cargo check` stays off PRs because `rust (ubuntu)` already
-builds the cloud.
-
-PR tests were removed in #76 to save minutes, which meant a breakage was only
-found after the merge, as a red run on `main`. The merge of SV-10 (#89) went
-red that way, on a test needing the gitignored `apps/.env` and on a race in a
-UI test, neither of which the local suite showed. So the cheap tier came back.
-
-**The platform tier still does not run on PRs**, since it was most of the bill.
-A daemon test failure or a macOS or Windows-only failure therefore still
-appears after the merge. To rule one out first, use *Run workflow* on the
-branch, which runs every tier, both shipping hosts included.
-
-The check is advisory unless branch protection requires it, so a red PR can
-still be merged.
+PRs run no tests at all — not `test.yml`, and not `deploy-cloud.yml`'s
+`cargo check` either. A PR gets only its preview deploys (the web preview
+always, the backend preview behind its label). The whole suite runs once the
+change lands on `main`, so a breakage is found **after** the merge, as a red
+run on `main`. Before merging anything risky, run the checks locally, or use
+*Run workflow* on the branch — that runs every tier, both shipping hosts
+included.
 
 ## Backend previews
 
