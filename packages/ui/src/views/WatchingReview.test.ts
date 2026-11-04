@@ -419,6 +419,9 @@ it(
     await waitFor(() => expect(audios).toHaveLength(1));
     expect(audios[0].currentTime).toBe(4);
     audios[0].currentTime = 5;
+    // S is ignored while audio is loading. The Audio exists before React
+    // commits "playing", so pressing S on that alone can lose the press.
+    await screen.findByRole("button", { name: "Pause audio" });
     fireEvent.keyDown(window, { key: "s" });
     await waitFor(() => expect(audios).toHaveLength(2));
     expect(audios[1].currentTime).toBe(4);

@@ -419,14 +419,14 @@ test("each backend has its command, wired to the right place", () => {
 });
 
 /** Runs dev-local.sh with fakes for the tools, returning what they saw. */
-function runDevLocal(t, args) {
+function runDevLocal(t, args, env = {}) {
   const bin = mkdtempSync(join(tmpdir(), "dev-local-bin-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const seen = join(bin, "seen");
   const record =
     `#!/bin/sh\necho "$(basename "$0") $*" >> "${seen}"\n` +
     `env | grep -E '^(SAVI_CLOUD_PROXY|VITE_SAVI_API_URL|SAVI_CLOUD_URL|` +
-    `VITE_POSTHOG_ENABLE_IN_DEV)=' >> "${seen}"\n`;
+    `VITE_POSTHOG_ENABLE_IN_DEV|SUPABASE_JWKS_URL)=' >> "${seen}"\n`;
   for (const tool of ["pnpm", "cargo"]) {
     writeFileSync(join(bin, tool), record);
     chmodSync(join(bin, tool), 0o755);
@@ -439,7 +439,11 @@ function runDevLocal(t, args) {
     [join(repoRoot, "scripts/dev-local.sh"), ...args],
     {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      env: {
+        ...process.env,
+        ...env,
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+      },
     },
   );
   return {
@@ -493,8 +497,18 @@ test(
   (t) => {
     // Stops at the wait for health: the fake cargo exits, which the script
     // reports. Reaching cargo at all is what this is checking.
-    const run = runDevLocal(t, ["web", "--no-sw"]);
+    //
+    // The URL comes from the environment because apps/.env is gitignored: this
+    // passed on every machine that had the file and failed on CI, which does
+    // not. Asserting the JWKS proves the value was used, not the file's.
+    const run = runDevLocal(t, ["web", "--no-sw"], {
+      VITE_SUPABASE_URL: "https://test.invalid",
+    });
     assert.match(run.seen, /cargo run -p savi-cloud/);
+    assert.match(
+      run.seen,
+      /SUPABASE_JWKS_URL=https:\/\/test\.invalid\/auth\/v1\//,
+    );
     assert.doesNotMatch(run.seen, /SAVI_CLOUD_PROXY/);
   },
 );
