@@ -1,5 +1,38 @@
 packages:
   - "apps/*"
   - "packages/*"
+# `allowBuilds` (pnpm 10.26+) is the single source of truth for which
+# packages may run install scripts. It replaced `onlyBuiltDependencies`
+# and `ignoredBuiltDependencies`, and the `pnpm` field in package.json
+# that used to hold them is no longer read at all — pnpm warns about it
+# and ignores it, which is a fail-open shape for a build-script
+# allowlist, so the field is gone rather than left to rot.
 allowBuilds:
   esbuild: true
+  # Blocked deliberately: core-js's postinstall is an ad banner.
+  core-js: false
+
+# Install the native binaries for every machine this project is developed on,
+# not only the one running `pnpm install`.
+#
+# rollup, esbuild and friends ship one native build per platform as an
+# OPTIONAL dependency, and pnpm installs only the ones matching the current
+# os/cpu. That breaks the moment the installing architecture and the running
+# architecture differ — on the Windows Arm machine, `pnpm test` failed with
+# "Cannot find module @rollup/rollup-win32-arm64-msvc" for both `test:ts` and
+# `test:mobile`, while the lockfile had that package all along. An emulated
+# x64 Node on Arm hardware is enough to cause it (`win-arm-toolchain.mjs`
+# exists because that combination is real here), and so is copying a tree
+# between machines.
+#
+# `current` keeps whatever CI happens to be; darwin and win32 are the two
+# machines. The cost is a larger download on every install, which is the
+# right trade against a test suite that cannot start.
+supportedArchitectures:
+  os:
+    - current
+    - darwin
+    - win32
+  cpu:
+    - x64
+    - arm64

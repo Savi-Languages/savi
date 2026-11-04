@@ -28,13 +28,21 @@ export async function immersionLibrary(): Promise<{
         return [];
       })
     : [];
-  return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+  return {
+    episodes: mergeLibrary(local, remote).sort((a, b) =>
+      compareEpisodesLatestFirst(b, a),
+    ),
+    warnings,
+  };
 }
 /** The merged library plus whether every source answered — for callers that
  *  must not mistake "a source failed" for "not in the library"
  *  (EpisodeResolver). A host with no daemon configured (web) has one source
  *  fewer, not a failed one. */
-export async function libraryListing(): Promise<{ episodes: LibraryEpisode[]; complete: boolean }> {
+export async function libraryListing(): Promise<{
+  episodes: LibraryEpisode[];
+  complete: boolean;
+}> {
   let complete = true;
   const local = daemonApi.hasBaseUrl
     ? await daemonApi
@@ -63,14 +71,23 @@ export async function libraryListing(): Promise<{ episodes: LibraryEpisode[]; co
  * Savi episode's audio; throws when Drive couldn't answer. On a host with a
  * daemon, its local copy of the same episode wins, as in the full listing.
  */
-export async function episodeByDriveFile(fileId: string): Promise<LibraryEpisode | null> {
+export async function episodeByDriveFile(
+  fileId: string,
+): Promise<LibraryEpisode | null> {
   const meta = await drive.getFileMeta(fileId);
   const captureId = meta.appProperties?.saviCaptureId;
   if (!captureId || meta.trashed) return null;
   const files = await drive.listCaptureFiles(captureId);
-  const remote = assembleDriveEpisodes(files).find((ep) => ep.audioFileId === fileId);
+  const remote = assembleDriveEpisodes(files).find(
+    (ep) => ep.audioFileId === fileId,
+  );
   if (!remote) return null;
-  const local = daemonApi.hasBaseUrl ? await daemonApi.getEpisodes().then((r) => r.episodes).catch(() => []) : [];
+  const local = daemonApi.hasBaseUrl
+    ? await daemonApi
+        .getEpisodes()
+        .then((r) => r.episodes)
+        .catch(() => [])
+    : [];
   const merged = mergeLibrary(local, [remote]);
   const key = episodeKey({ id: remote.episodeId, captureId: remote.captureId });
   return merged.find((ep) => episodeKey(ep) === key) ?? null;

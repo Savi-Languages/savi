@@ -1,12 +1,15 @@
 {
   "name": "savi",
-  "version": "0.76.13",
+  "version": "0.77.62",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "test": "node scripts/test-all.mjs",
     "test:mobile": "pnpm --filter @savi/web test:mobile",
-    "dev:remote:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/with-env.mjs --win-toolchain VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
-    "dev:remote:web": "node scripts/with-env.mjs SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com -- pnpm --filter @savi/web dev",
+    "dev:prod:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/with-env.mjs --win-toolchain VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
+    "dev:prod:web": "node scripts/with-env.mjs SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com -- pnpm --filter @savi/web dev",
+    "dev:remote:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/dev-remote.mjs desktop",
+    "dev:remote:web": "node scripts/dev-remote.mjs web",
     "dev:local:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/run-sh.mjs --win-toolchain scripts/dev-local.sh desktop",
     "dev:local:web": "node scripts/run-sh.mjs scripts/dev-local.sh web",
     "build:desktop": "node scripts/build-desktop.mjs host",
@@ -21,17 +24,14 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
+    "lint:width": "node scripts/line-width.mjs",
+    "lint:eol": "node scripts/eol-check.mjs",
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh",
     "pr-review": "node scripts/pr-review.mjs setup",
     "pr-review:setup": "node scripts/pr-review.mjs setup",
     "pr-review:clean": "node scripts/pr-review.mjs clean"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ],
-    "ignoredBuiltDependencies": [
-      "core-js"
-    ]
+  "devDependencies": {
+    "prettier": "^3.9.9"
   }
 }

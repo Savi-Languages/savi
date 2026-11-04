@@ -85,39 +85,59 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('deploy-cloud-pr-{0}', github.event.pull_request.number) || 'deploy-cloud-production' }}
+      group: >-
+        ${{ github.event_name == 'pull_request'
+        && format('deploy-cloud-pr-{0}', github.event.pull_request.number)
+        || 'deploy-cloud-production' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       PR_NUM: ${{ github.event.pull_request.number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
-      IS_PROD: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      IS_PROD: >-
+        ${{ github.event_name == 'push'
+        || github.event_name == 'workflow_dispatch' }}
       # `draft == false` (SV-51): a draft PR does not get a backend preview
       # even if already labeled — building one is the same 1× compute either
       # way, but the point of a draft is "not ready for anyone to look at yet."
-      IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
-      IS_CLEANUP: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
+      IS_PREVIEW: >-
+        ${{ github.event_name == 'pull_request'
+        && github.event.action != 'closed'
+        && github.event.pull_request.draft == false
+        && contains(github.event.pull_request.labels.*.name,
+        'backend preview') }}
+      IS_CLEANUP: >-
+        ${{ github.event_name == 'pull_request'
+        && github.event.action == 'closed'
+        && contains(github.event.pull_request.labels.*.name,
+        'backend preview') }}
     steps:
       - name: Checkout
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
         uses: actions/checkout@v4
 
       - name: Authenticate to Google Cloud
-        if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
+        if: >-
+          env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
+          || env.IS_CLEANUP == 'true'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEPLOY_SA }}
       - name: Set up gcloud
-        if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
+        if: >-
+          env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
+          || env.IS_CLEANUP == 'true'
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Deploy production
         if: env.IS_PROD == 'true'
         run: |
+          IMAGE="$IMAGE_BASE:$GITHUB_SHA"
           gcloud builds submit --config cloudbuild.yaml \
-            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+            --substitutions "_IMAGE=$IMAGE,_GIT_SHA=$GITHUB_SHA" \
+            --project "$PROJECT_ID"
           # --min-instances=0 EXPLICIT (SV-51): `gcloud run deploy` otherwise
           # just carries forward whatever the previous revision had — it
           # neither sets scale-to-zero nor breaks it, so a one-off manual
@@ -130,36 +150,51 @@ jobs:
           # not a latency budget worth paying an always-warm instance for.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
             --min-instances=0 \
-            --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
+            --region "$REGION" --project "$PROJECT_ID" \
+            --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          BODY=$(curl -fsS "$URL/v2/health"); echo "GET $URL/v2/health -> '$BODY'"; test "$BODY" = "ok"
+          BODY=$(curl -fsS "$URL/v2/health")
+          echo "GET $URL/v2/health -> '$BODY'"
+          test "$BODY" = "ok"
 
       - name: Deploy preview (no traffic)
         if: env.IS_PREVIEW == 'true'
         run: |
+          IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA"
           gcloud builds submit --config cloudbuild.yaml \
-            --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+            --substitutions "_IMAGE=$IMAGE,_GIT_SHA=$GITHUB_SHA" \
+            --project "$PROJECT_ID"
           # --min-instances=0: a no-traffic preview idling warm would be pure
           # waste (nobody's requests reach it by default), and see the
           # production deploy step above for why this is pinned rather than
           # inherited.
-          gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
             --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
-      # Comment only when the preview is first set up (the tagged URL is stable).
+      # Comment only when the preview is first set up (the tagged URL is
+      # stable).
       - name: Comment preview URL
         # `ready_for_review` covers a PR that was labeled while still a
         # draft: IS_PREVIEW was false then (nothing deployed, no comment), so
         # this is the first time the preview actually goes up.
-        if: env.IS_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'ready_for_review')
+        if: >-
+          env.IS_PREVIEW == 'true'
+          && (github.event.action == 'labeled'
+          || github.event.action == 'opened'
+          || github.event.action == 'reopened'
+          || github.event.action == 'ready_for_review')
         run: |
           BASE=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
           PREVIEW="https://pr-${PR_NUM}---${BASE#https://}"
-          gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body \
-            "🚀 **Backend preview:** ${PREVIEW} — tagged revision \`pr-${PR_NUM}\`, 0% production traffic, rebuilt on each push while the \`backend preview\` label is set. (Talks to the prod Supabase — use a throwaway user.)"
+          MSG="🚀 **Backend preview:** ${PREVIEW} — tagged revision"
+          MSG="$MSG \`pr-${PR_NUM}\`, 0% production traffic, rebuilt on each"
+          MSG="$MSG push while the \`backend preview\` label is set."
+          MSG="$MSG (Talks to the prod Supabase — use a throwaway user.)"
+          gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body "$MSG"
 
       - name: Remove preview tag
         if: env.IS_CLEANUP == 'true'

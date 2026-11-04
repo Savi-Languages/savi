@@ -71,7 +71,8 @@ fn layout_of(path: &Path) -> std::io::Result<Layout> {
     while off + 8 <= len {
         f.seek(SeekFrom::Start(off))?;
         f.read_exact(&mut head)?;
-        let size32 = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as u64;
+        let size32 =
+            u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as u64;
         let size = match size32 {
             0 => len - off, // box runs to the end of the file
             1 => {
@@ -83,7 +84,13 @@ fn layout_of(path: &Path) -> std::io::Result<Layout> {
         };
         match &head[4..8] {
             b"sidx" => sidx = true,
-            b"moof" => return Ok(if sidx { Layout::Indexed } else { Layout::Unindexed }),
+            b"moof" => {
+                return Ok(if sidx {
+                    Layout::Indexed
+                } else {
+                    Layout::Unindexed
+                })
+            }
             _ => {}
         }
         if size < 8 {
@@ -104,7 +111,9 @@ fn tmp_path_for(path: &Path) -> PathBuf {
 /// interrupted run on the way — only stale ones, since a condense finishing
 /// right now writes its own (`condense::index_in_place`).
 fn collect(root: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(root) else { return };
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
@@ -119,7 +128,10 @@ fn collect(root: &Path, out: &mut Vec<PathBuf>) {
             if stale {
                 let _ = fs::remove_file(&path);
             }
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) {
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("m4a"))
+        {
             out.push(path);
         }
     }
@@ -135,12 +147,16 @@ fn index_one(path: &Path) -> Result<(), String> {
     let tmp = tmp_path_for(path);
     let result = (|| {
         let bytes = fs::read(path).map_err(|e| format!("read: {e}"))?;
-        let indexed = crate::fmp4_index::insert_sidx(&bytes).map_err(|e| format!("index: {e:?}"))?;
+        let indexed = crate::fmp4_index::insert_sidx(&bytes)
+            .map_err(|e| format!("index: {e:?}"))?;
         fs::write(&tmp, &indexed).map_err(|e| format!("write: {e}"))?;
         if layout_of(&tmp).map_err(|e| e.to_string())? != Layout::Indexed {
             return Err("output is not an indexed fragmented MP4".into());
         }
-        let (a, b) = (crate::condense::probe_duration_ms(path), crate::condense::probe_duration_ms(&tmp));
+        let (a, b) = (
+            crate::condense::probe_duration_ms(path),
+            crate::condense::probe_duration_ms(&tmp),
+        );
         match (a, b) {
             (Some(a), Some(b)) if (a - b).abs() <= DURATION_TOLERANCE_MS => {}
             _ => return Err(format!("duration changed: {a:?} -> {b:?}")),
@@ -193,11 +209,15 @@ pub fn migrate_library(root: &Path, min_age: Duration) -> Report {
 pub fn spawn(library_dir: PathBuf) {
     tokio::spawn(async move {
         tokio::time::sleep(STARTUP_DELAY).await;
-        let report = tokio::task::spawn_blocking(move || migrate_library(&library_dir, MIN_AGE)).await;
+        let report = tokio::task::spawn_blocking(move || {
+            migrate_library(&library_dir, MIN_AGE)
+        })
+        .await;
         if let Ok(r) = report {
             if r.converted + r.failed + r.too_recent > 0 {
                 eprintln!(
-                    "savi: audio index migration — {} converted, {} already indexed, {} deferred (recent), {} failed",
+                    "savi: audio index migration — {} converted, {} already \
+                         indexed, {} deferred (recent), {} failed",
                     r.converted, r.already_indexed, r.too_recent, r.failed
                 );
             }
@@ -210,7 +230,11 @@ mod tests {
     use super::*;
 
     fn tool_on_path(tool: &str) -> bool {
-        crate::proc::tool(tool).arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
+        crate::proc::tool(tool)
+            .arg("-version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
     }
 
     fn ffmpeg(args: &[&str], out: &Path) {
@@ -239,13 +263,39 @@ mod tests {
         let tone = dir.path().join("tone.wav");
         ffmpeg(&["-f", "lavfi", "-i", "sine=f=440:d=7"], &tone);
         let old = dir.path().join("ep.m4a");
-        ffmpeg(&["-i", tone.to_str().unwrap(), "-c:a", "aac", "-movflags", "+cmaf", "-frag_duration", "2000000"], &old);
+        ffmpeg(
+            &[
+                "-i",
+                tone.to_str().unwrap(),
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+cmaf",
+                "-frag_duration",
+                "2000000",
+            ],
+            &old,
+        );
         let nested = dir.path().join(".episodes").join("cap-1");
         fs::create_dir_all(&nested).unwrap();
         let indexed = nested.join("condensed.m4a");
-        fs::write(&indexed, crate::fmp4_index::insert_sidx(&fs::read(&old).unwrap()).unwrap()).unwrap();
+        fs::write(
+            &indexed,
+            crate::fmp4_index::insert_sidx(&fs::read(&old).unwrap()).unwrap(),
+        )
+        .unwrap();
         let plain = dir.path().join("plain.m4a");
-        ffmpeg(&["-i", tone.to_str().unwrap(), "-c:a", "aac", "-movflags", "+faststart"], &plain);
+        ffmpeg(
+            &[
+                "-i",
+                tone.to_str().unwrap(),
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+            ],
+            &plain,
+        );
         fs::remove_file(&tone).unwrap();
         (dir, old, indexed, plain)
     }
@@ -253,7 +303,11 @@ mod tests {
     #[test]
     fn converts_only_the_old_fragmented_format_and_keeps_the_audio() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping converts_only_the_old_fragmented_format_and_keeps_the_audio: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping \
+                 converts_only_the_old_fragmented_format_and_keeps_the_audio: \
+                 no ffmpeg/ffprobe"
+            );
             return;
         }
         let (dir, old, indexed, plain) = library();
@@ -264,19 +318,44 @@ mod tests {
         let leftover = tmp_path_for(&old);
         fs::write(&leftover, b"half-written").unwrap();
         let hour_ago = SystemTime::now() - Duration::from_secs(3600);
-        fs::File::options().write(true).open(&leftover).unwrap().set_modified(hour_ago).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&leftover)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
         // One being written right now by a condense must be left alone.
         let in_flight = dir.path().join("fresh.m4a.indexing.tmp");
         fs::write(&in_flight, b"being written").unwrap();
 
         let report = migrate_library(dir.path(), Duration::ZERO);
-        assert_eq!(report, Report { converted: 1, already_indexed: 1, not_applicable: 1, too_recent: 0, failed: 0 });
+        assert_eq!(
+            report,
+            Report {
+                converted: 1,
+                already_indexed: 1,
+                not_applicable: 1,
+                too_recent: 0,
+                failed: 0
+            }
+        );
         assert_eq!(layout_of(&old).unwrap(), Layout::Indexed);
         assert_eq!(pcm(&old), old_pcm, "the remux changed the audio");
-        assert_eq!(fs::read(&indexed).unwrap(), indexed_bytes, "an indexed file must not be rewritten");
-        assert_eq!(fs::read(&plain).unwrap(), plain_bytes, "a plain MP4 must be left alone");
+        assert_eq!(
+            fs::read(&indexed).unwrap(),
+            indexed_bytes,
+            "an indexed file must not be rewritten"
+        );
+        assert_eq!(
+            fs::read(&plain).unwrap(),
+            plain_bytes,
+            "a plain MP4 must be left alone"
+        );
         assert!(!leftover.exists(), "leftover temp file not cleaned up");
-        assert!(in_flight.exists(), "a fresh temp file belongs to a writer in progress");
+        assert!(
+            in_flight.exists(),
+            "a fresh temp file belongs to a writer in progress"
+        );
 
         // A second run is a no-op.
         let again = migrate_library(dir.path(), Duration::ZERO);
@@ -287,7 +366,10 @@ mod tests {
     #[test]
     fn leaves_recent_files_for_a_later_run() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping leaves_recent_files_for_a_later_run: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping leaves_recent_files_for_a_later_run: no \
+                 ffmpeg/ffprobe"
+            );
             return;
         }
         let (dir, old, _, _) = library();
@@ -300,13 +382,19 @@ mod tests {
     #[test]
     fn a_failed_conversion_leaves_the_original_untouched() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping a_failed_conversion_leaves_the_original_untouched: no ffmpeg/ffprobe");
+            eprintln!(
+                "skipping \
+                 a_failed_conversion_leaves_the_original_untouched: no \
+                 ffmpeg/ffprobe"
+            );
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         // Looks like the old format up to the first fragment, then garbage.
         let bad = dir.path().join("bad.m4a");
-        let mut bytes = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x10moof".to_vec();
+        let mut bytes =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x10moof"
+                .to_vec();
         bytes.extend_from_slice(b"not an mp4 at all");
         fs::write(&bad, &bytes).unwrap();
         let report = migrate_library(dir.path(), Duration::ZERO);
@@ -322,7 +410,10 @@ mod tests {
         // ftyp, then a "large size" free box (size field 1 + 64-bit size 24),
         // then sidx, then moof.
         let mut b = b"\x00\x00\x00\x0cftypM4A ".to_vec();
-        b.extend_from_slice(b"\x00\x00\x00\x01free\x00\x00\x00\x00\x00\x00\x00\x18\x00\x00\x00\x00\x00\x00\x00\x00");
+        b.extend_from_slice(
+            b"\x00\x00\x00\x01free\x00\x00\x00\x00\x00\x00\x00\x18\
+              \x00\x00\x00\x00\x00\x00\x00\x00",
+        );
         b.extend_from_slice(b"\x00\x00\x00\x08sidx\x00\x00\x00\x08moof");
         fs::write(&p, &b).unwrap();
         assert_eq!(layout_of(&p).unwrap(), Layout::Indexed);

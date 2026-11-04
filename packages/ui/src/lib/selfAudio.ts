@@ -47,11 +47,15 @@ export class SelfAudioReporter {
     this.holders += 1;
     if (this.holders === 1) {
       this.report(true);
-      this.timer = setInterval(() => this.report(true), this.opts.pingMs ?? PING_MS);
+      this.timer = setInterval(
+        () => this.report(true),
+        this.opts.pingMs ?? PING_MS,
+      );
     }
     let released = false;
     return () => {
-      if (released) return; // an effect cleanup and an audio event can both fire
+      // an effect cleanup and an audio event can both fire
+      if (released) return;
       released = true;
       this.holders -= 1;
       if (this.holders === 0) {

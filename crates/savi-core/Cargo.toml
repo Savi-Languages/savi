@@ -1,7 +1,9 @@
 [package]
 name = "savi-core"
 version.workspace = true
-description = "Savi core engine: learning events, the analyzer seam, and the Level-2 projection (shared by cloud + daemon)"
+description = """
+Savi core engine: learning events, the analyzer seam, and the Level-2 \
+projection (shared by cloud + daemon)"""
 edition.workspace = true
 
 [dependencies]

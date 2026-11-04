@@ -26,7 +26,8 @@ type Answer = {
   alternatives: string[];
 };
 const btn =
-  "rounded-lg border border-border bg-surface-2 px-4 py-2 text-text disabled:opacity-50";
+  "rounded-lg border border-border bg-surface-2 px-4 py-2 text-text " +
+  "disabled:opacity-50";
 const panel =
   "rounded-xl border border-border bg-surface p-5 flex flex-col gap-4";
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
@@ -237,8 +238,8 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           records = loaded;
           setCorpus(loaded);
         }
-        // Bound provider context honestly; prioritize literal matches, then
-        // the current episode. Semantic search never claims whole-library scope.
+        // Bound provider context honestly; prioritize literal matches, then the
+        // current episode. Semantic search never claims whole-library scope.
         const q = intention.trim().toLocaleLowerCase();
         records = [...records].sort(
           (a, b) =>
@@ -316,7 +317,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         {(["watch", "explore", "listen"] as const).map((m) => (
           <button
             key={m}
-            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
+            className={
+              `${btn} aria-pressed:bg-accent-dim ` +
+              `aria-pressed:text-accent aria-pressed:border-accent`
+            }
             aria-pressed={m === mode}
             disabled={busy}
             onClick={() => void changeMode(m)}
@@ -327,10 +331,13 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
       </div>
       <p className="text-sm text-muted">
         {mode === "watch"
-          ? "Watch quietly. Automatic target cards and hover mining stay out of the way; deliberate bookmarks remain available."
+          ? "Watch quietly. Automatic target cards and hover mining stay out " +
+            "of the way; deliberate bookmarks remain available."
           : mode === "explore"
-            ? "Explore expressions and optionally let AI assess paused hovers. Your existing hover-consent setting still applies."
-            : "Listen to the original scene first. Reveal text whenever you want, then hear it again. No penalty for needing support."}{" "}
+            ? "Explore expressions and optionally let AI assess paused " +
+              "hovers. Your existing hover-consent setting still applies."
+            : "Listen to the original scene first. Reveal text whenever you " +
+              "want, then hear it again. No penalty for needing support."}{" "}
         This preference also applies to the updated browser extension.
       </p>
       <nav className="flex flex-wrap gap-2">
@@ -341,7 +348,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           ["speak", "Try saying it"],
         ].map(([key, label]) => (
           <button
-            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
+            className={
+              `${btn} aria-pressed:bg-accent-dim ` +
+              `aria-pressed:text-accent aria-pressed:border-accent`
+            }
             key={key}
             aria-pressed={tab === key}
             onClick={() => {
@@ -580,14 +590,15 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   {practicePrompt && (
                     <p className="text-lg">{practicePrompt}</p>
                   )}
-                  <label className="flex flex-col gap-2">Your response
-                  <textarea
-                    className={`${btn} min-h-24`}
-                    value={response}
-                    onChange={(e) => setResponse(e.target.value)}
-                    aria-label="Your response"
-                    placeholder="Your response (optional)…"
-                  />
+                  <label className="flex flex-col gap-2">
+                    Your response
+                    <textarea
+                      className={`${btn} min-h-24`}
+                      value={response}
+                      onChange={(e) => setResponse(e.target.value)}
+                      aria-label="Your response"
+                      placeholder="Your response (optional)…"
+                    />
                   </label>
                   <button
                     className={btn}
@@ -613,14 +624,15 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 “say something took longer than expected.” Results quote your
                 recorded subtitles.
               </p>
-              <label className="flex flex-col gap-2">What do you want to express?
-              <input
-                className={btn}
-                value={intention}
-                onChange={(e) => setIntention(e.target.value)}
-                placeholder="What do you want to express?"
-                aria-label="Intention"
-              />
+              <label className="flex flex-col gap-2">
+                What do you want to express?
+                <input
+                  className={btn}
+                  value={intention}
+                  onChange={(e) => setIntention(e.target.value)}
+                  placeholder="What do you want to express?"
+                  aria-label="Intention"
+                />
               </label>
               <button
                 className={btn}

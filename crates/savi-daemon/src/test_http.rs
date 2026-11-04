@@ -63,7 +63,9 @@ fn read_full_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
             Ok(0) => break None,
             Ok(n) => {
                 request.extend_from_slice(&buf[..n]);
-                if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                if let Some(i) =
+                    request.windows(4).position(|w| w == b"\r\n\r\n")
+                {
                     break Some(i + 4);
                 }
             }
@@ -75,7 +77,8 @@ fn read_full_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
         return request;
     };
 
-    let headers = String::from_utf8_lossy(&request[..start]).to_ascii_lowercase();
+    let headers =
+        String::from_utf8_lossy(&request[..start]).to_ascii_lowercase();
     let len = headers
         .split("content-length:")
         .nth(1)
@@ -93,7 +96,8 @@ fn read_full_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
     request
 }
 
-/// Serve a bounded series of JSON exchanges, including a deliberately lost reply.
+/// Serve a bounded series of JSON exchanges, including a deliberately lost
+/// reply.
 pub(crate) fn json_exchanges<F>(
     count: usize,
     mut respond: F,
@@ -111,7 +115,15 @@ where
                 .unwrap();
             let request = read_full_request(&mut stream);
             if let Some(payload) = respond(&String::from_utf8_lossy(&request)) {
-                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).as_bytes());
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 \
+                     OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    )
+                    .as_bytes(),
+                );
             }
         }
     });

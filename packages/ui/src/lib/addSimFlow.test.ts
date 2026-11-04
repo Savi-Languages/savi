@@ -9,6 +9,15 @@ import {
   type RunState,
 } from "./addSimFlow";
 import type { EpisodeSubtitlesPayload } from "./types";
+import { fault as makeFault } from "./saviError";
+
+/** One stand-in failure. The flow only carries it; it never reads it, which
+ *  is why a single instance serves every case. */
+const boom = makeFault({
+  component: "test",
+  code: "http_error",
+  expected: true,
+});
 
 function payload(
   episode: number,
@@ -47,20 +56,33 @@ describe("the staged-fetch run state", () => {
     expect(state.sampleMs).toEqual([1200]);
   });
 
-  it("a 404 flips the episode to needs-upload and the run continues past it", () => {
-    const state = run({ type: "fetching", episode: 1 }, { type: "notFound", episode: 1 });
-    expect(state.episodes[1]).toEqual({ status: "needsUpload" });
-    expect(nextPending(state)).toBe(2);
-  });
+  it(
+    "a 404 flips the episode to needs-upload " +
+      "and the run continues past it",
+    () => {
+      const state = run(
+        { type: "fetching", episode: 1 },
+        { type: "notFound", episode: 1 },
+      );
+      expect(state.episodes[1]).toEqual({ status: "needsUpload" });
+      expect(nextPending(state)).toBe(2);
+    },
+  );
 
-  it("an upload resolves a needs-upload episode without polluting the ETA", () => {
-    const state = run(
-      { type: "notFound", episode: 1 },
-      { type: "uploaded", episode: 1, payload: payload(1) },
-    );
-    expect(state.episodes[1]).toEqual({ status: "done", payload: payload(1) });
-    expect(state.sampleMs).toEqual([]);
-  });
+  it(
+    "an upload resolves a needs-upload " + "episode without polluting the ETA",
+    () => {
+      const state = run(
+        { type: "notFound", episode: 1 },
+        { type: "uploaded", episode: 1, payload: payload(1) },
+      );
+      expect(state.episodes[1]).toEqual({
+        status: "done",
+        payload: payload(1),
+      });
+      expect(state.sampleMs).toEqual([]);
+    },
+  );
 
   // Cached uploads (v0.37.0) answer episode-subtitles BEFORE OpenSubtitles,
   // so a wrong file resolves as `done` and the 404-gated upload control never
@@ -68,8 +90,18 @@ describe("the staged-fetch run state", () => {
   // without this the mistake is unfixable from inside the app.
   it("names the episodes served from a cached upload", () => {
     const state = run(
-      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 900 },
-      { type: "fetched", episode: 2, payload: payload(2, "upload"), elapsedMs: 5 },
+      {
+        type: "fetched",
+        episode: 1,
+        payload: payload(1, "opensubtitles"),
+        elapsedMs: 900,
+      },
+      {
+        type: "fetched",
+        episode: 2,
+        payload: payload(2, "upload"),
+        elapsedMs: 5,
+      },
       { type: "notFound", episode: 3 },
       { type: "uploaded", episode: 3, payload: payload(3, "upload") },
     );
@@ -80,7 +112,12 @@ describe("the staged-fetch run state", () => {
 
   it("names none when every episode came from the provider", () => {
     const state = run(
-      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 1 },
+      {
+        type: "fetched",
+        episode: 1,
+        payload: payload(1, "opensubtitles"),
+        elapsedMs: 1,
+      },
       // A payload from a pre-0.37 cloud carries no source at all.
       { type: "fetched", episode: 2, payload: payload(2), elapsedMs: 1 },
     );
@@ -90,37 +127,45 @@ describe("the staged-fetch run state", () => {
   it("a failure is retryable", () => {
     let state = run(
       { type: "fetching", episode: 1 },
-      { type: "failed", episode: 1, message: "OpenSubtitles: HTTP 503" },
+      { type: "failed", episode: 1, fault: boom },
     );
     // Errors wait for a manual retry; the run continues past them.
-    expect(state.episodes[1]).toEqual({ status: "error", message: "OpenSubtitles: HTTP 503" });
+    expect(state.episodes[1]).toEqual({ status: "error", fault: boom });
     expect(nextPending(state)).toBe(2);
     state = runReducer(state, { type: "retry", episode: 1 });
     expect(nextPending(state)).toBe(1);
   });
 
-  it("a missing key halts the whole run and rolls the in-flight episode back", () => {
-    const state = run({ type: "fetching", episode: 1 }, { type: "noKey" });
-    expect(state.halt).toEqual({ kind: "noKey" });
-    expect(state.episodes[1]).toEqual({ status: "pending" });
-    expect(nextPending(state)).toBeNull();
-  });
+  it(
+    "a missing key halts the whole run " +
+      "and rolls the in-flight episode back",
+    () => {
+      const state = run({ type: "fetching", episode: 1 }, { type: "noKey" });
+      expect(state.halt).toEqual({ kind: "noKey" });
+      expect(state.episodes[1]).toEqual({ status: "pending" });
+      expect(nextPending(state)).toBeNull();
+    },
+  );
 
-  it("quota exhaustion halts with the server's message, and resume continues", () => {
-    let state = run(
-      { type: "fetching", episode: 1 },
-      { type: "fetched", episode: 1, payload: payload(1), elapsedMs: 900 },
-      { type: "fetching", episode: 2 },
-      { type: "quota", message: "resets at UTC midnight" },
-    );
-    expect(state.halt).toEqual({ kind: "quota", message: "resets at UTC midnight" });
-    expect(nextPending(state)).toBeNull();
-    state = runReducer(state, { type: "resume" });
-    expect(state.halt).toBeNull();
-    // The rolled-back episode goes again; completed work survives the halt.
-    expect(nextPending(state)).toBe(2);
-    expect(doneCount(state)).toBe(1);
-  });
+  it(
+    "quota exhaustion halts with the server's message, " +
+      "and resume continues",
+    () => {
+      let state = run(
+        { type: "fetching", episode: 1 },
+        { type: "fetched", episode: 1, payload: payload(1), elapsedMs: 900 },
+        { type: "fetching", episode: 2 },
+        { type: "quota", fault: boom },
+      );
+      expect(state.halt).toEqual({ kind: "quota", fault: boom });
+      expect(nextPending(state)).toBeNull();
+      state = runReducer(state, { type: "resume" });
+      expect(state.halt).toBeNull();
+      // The rolled-back episode goes again; completed work survives the halt.
+      expect(nextPending(state)).toBe(2);
+      expect(doneCount(state)).toBe(1);
+    },
+  );
 
   it("payloads assemble in season order once everything is done", () => {
     const state = run(

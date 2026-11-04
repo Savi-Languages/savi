@@ -46,12 +46,15 @@ export async function watchReviewRequest<T>(
     const detail = await response.json().catch(() => null);
     throw new Error(
       detail?.error ||
-        `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
+        `Watching review unavailable (${response.status}). Your saved items ` +
+          `are unchanged.`,
     );
   }
   return response.json() as Promise<T>;
 }
-/** Browser times are source times; audio in the library uses condensed times. */
+/**
+ * Browser times are source times; audio in the library uses condensed times.
+ */
 export function locateReviewAudio(
   sidecar: Sidecar,
   sourceStartMs: number,
@@ -65,11 +68,17 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
-  const matches = (e: {id: string; captureId?: string | null}) =>
-    e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  const matches = (e: { id: string; captureId?: string | null }) =>
+    e.id === item.episodeId ||
+    e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   // A local clip must not wait on an unavailable Drive account.
-  const local = await daemonApi.getEpisodes().then(r => r.episodes.find(matches)).catch(() => undefined);
-  const episode = local ? { ...local, source: "daemon" as const } : (await immersionLibrary()).episodes.find(matches);
+  const local = await daemonApi
+    .getEpisodes()
+    .then((r) => r.episodes.find(matches))
+    .catch(() => undefined);
+  const episode = local
+    ? { ...local, source: "daemon" as const }
+    : (await immersionLibrary()).episodes.find(matches);
   if (!episode) return null;
   const span = locateReviewAudio(
     await resolveSidecar(episode),

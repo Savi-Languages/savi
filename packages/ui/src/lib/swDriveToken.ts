@@ -60,12 +60,17 @@ export async function requestDriveToken(
     // Dedupe by id: object identity would list the requesting page twice
     // (two wrappers), halving its share of the timeout and, with `force`,
     // minting twice.
-    const dup = candidates.some((k) => k === c || (k.id !== undefined && k.id === c.id));
+    const dup = candidates.some(
+      (k) => k === c || (k.id !== undefined && k.id === c.id),
+    );
     if (!dup) candidates.push(c);
   }
   // Ask one at a time: a frozen background tab must not starve the visible
   // one, but asking every tab at once would mint a token per tab.
-  const perClient = Math.max(1, Math.floor(timeoutMs / Math.max(1, candidates.length)));
+  const perClient = Math.max(
+    1,
+    Math.floor(timeoutMs / Math.max(1, candidates.length)),
+  );
   for (const client of candidates) {
     const token = await askOne(client, force, perClient);
     if (token) return token;
@@ -73,7 +78,11 @@ export async function requestDriveToken(
   return null;
 }
 
-function askOne(client: TokenClient, force: boolean, timeoutMs: number): Promise<string | null> {
+function askOne(
+  client: TokenClient,
+  force: boolean,
+  timeoutMs: number,
+): Promise<string | null> {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     const timer = setTimeout(() => {

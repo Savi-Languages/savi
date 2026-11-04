@@ -6,7 +6,10 @@ import {
 } from "./analytics";
 
 describe("analyticsEnabled", () => {
-  const keys = { VITE_POSTHOG_KEY: "phc_x", VITE_POSTHOG_HOST: "https://us.i.posthog.com" };
+  const keys = {
+    VITE_POSTHOG_KEY: "phc_x",
+    VITE_POSTHOG_HOST: "https://us.i.posthog.com",
+  };
 
   it("stays silent in development", () => {
     // A debugging session can fire hundreds of events, into the same funnels
@@ -20,28 +23,42 @@ describe("analyticsEnabled", () => {
 
   it("reports from dev when the run opts in", () => {
     // `pnpm dev:local:* --db` sets this — the run against the REAL database,
-    // so its sessions are real study rather than scratch data. `dev:remote:*`
+    // so its sessions are real study rather than scratch data. `dev:prod:*`
     // deliberately does not: its events would be indistinguishable from
     // genuine production usage.
-    expect(analyticsEnabled({ ...keys, PROD: false, VITE_POSTHOG_ENABLE_IN_DEV: "1" })).toBe(true);
+    expect(
+      analyticsEnabled({
+        ...keys,
+        PROD: false,
+        VITE_POSTHOG_ENABLE_IN_DEV: "1",
+      }),
+    ).toBe(true);
   });
 
   it("is a no-op without credentials, never an error", () => {
     // The wizard's version THREW in dev when keys were missing, which makes
     // PostHog credentials a prerequisite for running the app at all.
     expect(analyticsEnabled({ PROD: true })).toBe(false);
-    expect(analyticsEnabled({ PROD: true, VITE_POSTHOG_KEY: "phc_x" })).toBe(false);
-    expect(analyticsEnabled({ PROD: true, VITE_POSTHOG_HOST: "https://h" })).toBe(false);
+    expect(analyticsEnabled({ PROD: true, VITE_POSTHOG_KEY: "phc_x" })).toBe(
+      false,
+    );
+    expect(
+      analyticsEnabled({ PROD: true, VITE_POSTHOG_HOST: "https://h" }),
+    ).toBe(false);
     expect(analyticsEnabled({})).toBe(false);
   });
 
-  it("treats any value other than \"1\" as off", () => {
+  it('treats any value other than "1" as off', () => {
     // An unset variable stringifies to "undefined" in some shells; "false"
     // must not read as true either.
     for (const v of ["", "0", "false", "undefined", "true"]) {
-      expect(analyticsEnabled({ ...keys, PROD: false, VITE_POSTHOG_ENABLE_IN_DEV: v })).toBe(
-        v === "1",
-      );
+      expect(
+        analyticsEnabled({
+          ...keys,
+          PROD: false,
+          VITE_POSTHOG_ENABLE_IN_DEV: v,
+        }),
+      ).toBe(v === "1");
     }
   });
 });
@@ -60,7 +77,9 @@ describe("the analytics seam", () => {
     // The desktop and web hosts both subscribe only when analytics are ON, so
     // in dev the views call into a seam with no listeners. That must be inert
     // rather than throwing.
-    expect(() => trackAnalyticsEvent({ event: "x", properties: { n: 1 } })).not.toThrow();
+    expect(() =>
+      trackAnalyticsEvent({ event: "x", properties: { n: 1 } }),
+    ).not.toThrow();
   });
 
   it("does not let one bad listener silence the rest", () => {

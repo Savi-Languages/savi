@@ -6,7 +6,13 @@ import {
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
-import { goBack, isEpisodeView, navigate, routeToPath, useRoute } from "./lib/navigation";
+import {
+  goBack,
+  isEpisodeView,
+  navigate,
+  routeToPath,
+  useRoute,
+} from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import EpisodeResolver from "./views/EpisodeResolver";
@@ -64,7 +70,10 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   // A show or episode URL whose data isn't loaded yet (a reload / restored
   // tab). Keyed by the URL, so a pending "missing" fallback timer for one can
   // never fire against another after a quick popstate.
-  if (route.page === "relisten" && ("pendingEpisode" in route || "pendingShow" in route)) {
+  if (
+    route.page === "relisten" &&
+    ("pendingEpisode" in route || "pendingShow" in route)
+  ) {
     return <EpisodeResolver key={routeToPath(route)} pending={route} />;
   }
 
@@ -82,11 +91,22 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
             key={episode.id}
             episode={episode}
             onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
+            onSynthesis={() =>
+              navigate({
+                page: "relisten",
+                episode,
+                view: "synthesis",
+                showKey,
+              })
+            }
+            onTakes={() =>
+              navigate({ page: "relisten", episode, view: "takes", showKey })
+            }
           />
         )}
-        {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
+        {view === "synthesis" && (
+          <SynthesisView episode={episode} onBack={goBack} />
+        )}
         {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
       </div>
     );
@@ -103,19 +123,33 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
             showKey={route.showKey}
             onBack={goBack}
             onOpen={(episode) =>
-              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey })
+              navigate({
+                page: "relisten",
+                episode,
+                view: "player",
+                showKey: route.showKey,
+              })
             }
             onOpenTakes={(episode) =>
-              navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
+              navigate({
+                page: "relisten",
+                episode,
+                view: "takes",
+                showKey: route.showKey,
+              })
             }
           />
         ) : (
-          <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
+          <RelistenPage
+            onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
+          />
         ))}
 
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
+      {route.page === "stats" && (
+        <StatsPage tab={route.tab ?? "time"} browse={route.browse} />
+      )}
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
       )}

@@ -55,8 +55,12 @@ describe("startOfLocalDay", () => {
 
   it("handles the half-hour and quarter-hour zones exactly", () => {
     const probe = Date.parse("2026-07-26T12:00:00Z");
-    expect(new Date(startOfLocalDay(probe, KOLKATA)).toISOString()).toBe("2026-07-25T18:30:00.000Z");
-    expect(new Date(startOfLocalDay(probe, KATHMANDU)).toISOString()).toBe("2026-07-25T18:15:00.000Z");
+    expect(new Date(startOfLocalDay(probe, KOLKATA)).toISOString()).toBe(
+      "2026-07-25T18:30:00.000Z",
+    );
+    expect(new Date(startOfLocalDay(probe, KATHMANDU)).toISOString()).toBe(
+      "2026-07-25T18:15:00.000Z",
+    );
   });
 
   it("is correct on both sides of a DST transition", () => {
@@ -121,9 +125,21 @@ describe("localDaysBetween", () => {
 describe("foldToLocalDays", () => {
   it("groups buckets into local days and sums by kind", () => {
     const buckets: EngagementBucket[] = [
-      { bucketStartMs: Date.parse("2026-07-25T14:00:00Z"), kind: "watch", engagedMs: 600_000 },
-      { bucketStartMs: Date.parse("2026-07-25T14:15:00Z"), kind: "listen", engagedMs: 300_000 },
-      { bucketStartMs: Date.parse("2026-07-26T14:00:00Z"), kind: "watch", engagedMs: 120_000 },
+      {
+        bucketStartMs: Date.parse("2026-07-25T14:00:00Z"),
+        kind: "watch",
+        engagedMs: 600_000,
+      },
+      {
+        bucketStartMs: Date.parse("2026-07-25T14:15:00Z"),
+        kind: "listen",
+        engagedMs: 300_000,
+      },
+      {
+        bucketStartMs: Date.parse("2026-07-26T14:00:00Z"),
+        kind: "watch",
+        engagedMs: 120_000,
+      },
     ];
     const days = foldToLocalDays(buckets, { timeZone: BA });
 
@@ -138,8 +154,12 @@ describe("foldToLocalDays", () => {
     // 22:30 in Buenos Aires is already tomorrow in UTC. Under UTC days this
     // session would land on the wrong side of midnight.
     const late = Date.parse("2026-07-26T01:30:00Z");
-    expect(foldToLocalDays([bucket(late)], { timeZone: BA })[0].day).toBe("2026-07-25");
-    expect(foldToLocalDays([bucket(late)], { timeZone: "UTC" })[0].day).toBe("2026-07-26");
+    expect(foldToLocalDays([bucket(late)], { timeZone: BA })[0].day).toBe(
+      "2026-07-25",
+    );
+    expect(foldToLocalDays([bucket(late)], { timeZone: "UTC" })[0].day).toBe(
+      "2026-07-26",
+    );
   });
 
   it("zero-fills the window so charts need no gap handling", () => {
@@ -164,7 +184,9 @@ describe("foldToLocalDays", () => {
 
   it("skips zero and negative buckets", () => {
     const t = Date.parse("2026-07-26T12:00:00Z");
-    expect(foldToLocalDays([bucket(t, 0), bucket(t + 900_000, -5)])).toEqual([]);
+    expect(foldToLocalDays([bucket(t, 0), bucket(t + 900_000, -5)])).toEqual(
+      [],
+    );
   });
 
   it("keeps history put after a relocation in `captured` mode", () => {
@@ -175,7 +197,10 @@ describe("foldToLocalDays", () => {
     const instant = Date.parse("2026-07-26T01:30:00Z");
     const buckets = [bucket(instant)];
 
-    const asIfHereNow = foldToLocalDays(buckets, { timeZone: "Asia/Tokyo", mode: "current" });
+    const asIfHereNow = foldToLocalDays(buckets, {
+      timeZone: "Asia/Tokyo",
+      mode: "current",
+    });
     expect(asIfHereNow[0].day).toBe("2026-07-26");
 
     const asExperienced = foldToLocalDays(buckets, {
@@ -186,16 +211,19 @@ describe("foldToLocalDays", () => {
     expect(asExperienced[0].day).toBe("2026-07-25");
   });
 
-  it("falls back to the viewer's zone when a bucket has no recorded offset", () => {
-    // Rows written before tz_offset_min existed, or a client that omitted it.
-    const instant = Date.parse("2026-07-26T01:30:00Z");
-    const days = foldToLocalDays([bucket(instant)], {
-      timeZone: BA,
-      mode: "captured",
-      offsetsByBucket: new Map(),
-    });
-    expect(days[0].day).toBe("2026-07-25");
-  });
+  it(
+    "falls back to the viewer's zone when " + "a bucket has no recorded offset",
+    () => {
+      // Rows written before tz_offset_min existed, or a client that omitted it.
+      const instant = Date.parse("2026-07-26T01:30:00Z");
+      const days = foldToLocalDays([bucket(instant)], {
+        timeZone: BA,
+        mode: "captured",
+        offsetsByBucket: new Map(),
+      });
+      expect(days[0].day).toBe("2026-07-25");
+    },
+  );
 
   it("handles a half-hour capture offset", () => {
     const instant = Date.parse("2026-07-25T18:45:00Z");
@@ -210,7 +238,14 @@ describe("foldToLocalDays", () => {
 describe("currentStreak", () => {
   const day = (d: string, ms: number) => ({
     day: d,
-    byKind: { flashcardMs: 0, watchMs: ms, relistenMs: 0, listenMs: 0, ambientMs: 0 },
+    byKind: {
+      flashcardMs: 0,
+      chatMs: 0,
+      watchMs: ms,
+      relistenMs: 0,
+      listenMs: 0,
+      ambientMs: 0,
+    },
     totalMs: ms,
   });
 
@@ -231,7 +266,11 @@ describe("currentStreak", () => {
   });
 
   it("crosses a month boundary", () => {
-    const days = [day("2026-07-30", 60_000), day("2026-07-31", 60_000), day("2026-08-01", 60_000)];
+    const days = [
+      day("2026-07-30", 60_000),
+      day("2026-07-31", 60_000),
+      day("2026-08-01", 60_000),
+    ];
     expect(currentStreak(days, "2026-08-01")).toBe(3);
   });
 });
@@ -239,8 +278,17 @@ describe("currentStreak", () => {
 describe("totalOf", () => {
   it("sums every kind", () => {
     expect(
-      totalOf({ flashcardMs: 1, watchMs: 2, relistenMs: 4, listenMs: 8, ambientMs: 16 }),
-    ).toBe(31);
+      // Powers of two, so a kind the sum forgets is identifiable from the
+      // number rather than just wrong.
+      totalOf({
+        flashcardMs: 1,
+        chatMs: 32,
+        watchMs: 2,
+        relistenMs: 4,
+        listenMs: 8,
+        ambientMs: 16,
+      }),
+    ).toBe(63);
   });
 });
 
@@ -254,9 +302,21 @@ describe("foldToLocalHours", () => {
     const dayStart = startOfLocalDay(Date.parse("2026-07-20T18:00:00Z"), BA);
     const hours = foldToLocalHours(
       [
-        { bucketStartMs: dayStart + 12 * HOUR, kind: "watch", engagedMs: 900_000 },
-        { bucketStartMs: dayStart + 12 * HOUR + 900_000, kind: "watch", engagedMs: 900_000 },
-        { bucketStartMs: dayStart + 21 * HOUR, kind: "flashcard", engagedMs: 600_000 },
+        {
+          bucketStartMs: dayStart + 12 * HOUR,
+          kind: "watch",
+          engagedMs: 900_000,
+        },
+        {
+          bucketStartMs: dayStart + 12 * HOUR + 900_000,
+          kind: "watch",
+          engagedMs: 900_000,
+        },
+        {
+          bucketStartMs: dayStart + 21 * HOUR,
+          kind: "flashcard",
+          engagedMs: 600_000,
+        },
       ],
       dayStart,
       dayStart + 24 * HOUR,
@@ -274,7 +334,11 @@ describe("foldToLocalHours", () => {
     const hours = foldToLocalHours(
       [
         { bucketStartMs: dayStart - HOUR, kind: "watch", engagedMs: 900_000 },
-        { bucketStartMs: dayStart + 25 * HOUR, kind: "watch", engagedMs: 900_000 },
+        {
+          bucketStartMs: dayStart + 25 * HOUR,
+          kind: "watch",
+          engagedMs: 900_000,
+        },
       ],
       dayStart,
       dayStart + 24 * HOUR,
@@ -294,12 +358,21 @@ describe("foldToLocalHours", () => {
     // hours after the day began, which a fixed 24-slot fold would discard,
     // losing an hour of someone's day. Membership is decided by the day's real
     // end, so it is admitted and merged into the last bar.
-    const dayStart = startOfLocalDay(Date.parse("2026-11-01T16:00:00Z"), "America/New_York");
+    const dayStart = startOfLocalDay(
+      Date.parse("2026-11-01T16:00:00Z"),
+      "America/New_York",
+    );
     const dayEnd = startOfLocalDay(dayStart + 26 * HOUR, "America/New_York");
     expect(dayEnd - dayStart).toBe(25 * HOUR);
 
     const hours = foldToLocalHours(
-      [{ bucketStartMs: dayStart + 24 * HOUR, kind: "listen", engagedMs: 600_000 }],
+      [
+        {
+          bucketStartMs: dayStart + 24 * HOUR,
+          kind: "listen",
+          engagedMs: 600_000,
+        },
+      ],
       dayStart,
       dayEnd,
     );

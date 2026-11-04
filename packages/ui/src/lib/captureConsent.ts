@@ -73,7 +73,8 @@ export function getConsentState(): ConsentState {
  *  disclosure, counts as not accepted — the record has to mean what it says. */
 function parse(value: unknown): CaptureConsent | null {
   const v = (value ?? {}) as Partial<CaptureConsent>;
-  if (typeof v.acceptedAtMs !== "number" || !Number.isFinite(v.acceptedAtMs)) return null;
+  if (typeof v.acceptedAtMs !== "number" || !Number.isFinite(v.acceptedAtMs))
+    return null;
   if (v.version !== CONSENT_VERSION) return null;
   return { acceptedAtMs: v.acceptedAtMs, version: v.version };
 }
@@ -107,7 +108,10 @@ export async function loadCaptureConsent(api: ApiClient): Promise<void> {
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
-  const consent: CaptureConsent = { acceptedAtMs: Date.now(), version: CONSENT_VERSION };
+  const consent: CaptureConsent = {
+    acceptedAtMs: Date.now(),
+    version: CONSENT_VERSION,
+  };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
   current = { status: "accepted", consent };
   emit();

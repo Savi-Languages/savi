@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use savi_core::encounter::{EncounterContext, TokenEncounter};
 use savi_core::review::{
-    assemble_session, retrievability, Deck, DepthWeights, Direction, ReviewEvent, SessionScoring,
-    SENSE_CAP,
+    assemble_session, retrievability, Deck, DepthWeights, Direction,
+    ReviewEvent, SessionScoring, SENSE_CAP,
 };
 use savi_core::wordvalue::{WordValue, DEFAULT_PRIOR_STRENGTH};
 
@@ -34,7 +34,12 @@ impl Rng {
 
 /// `lang` picks whether a frequency-list prior exists. "es" has one; "ja" does
 /// not, which is the case the day-counting guard has to carry alone.
-fn junk_share_of_slots(lang: &str, days: i64, tokens_per_day: usize, per_day: usize) -> f64 {
+fn junk_share_of_slots(
+    lang: &str,
+    days: i64,
+    tokens_per_day: usize,
+    per_day: usize,
+) -> f64 {
     let vocab = 2000usize;
     let harmonic: f64 = (1..=vocab).map(|r| 1.0 / r as f64).sum();
     let cdf: Vec<f64> = {
@@ -51,7 +56,8 @@ fn junk_share_of_slots(lang: &str, days: i64, tokens_per_day: usize, per_day: us
     let mut encounters: Vec<TokenEncounter> = Vec::new();
     let mut reviews: Vec<ReviewEvent> = Vec::new();
     // lemma -> distinct days seen, the production evidence unit.
-    let mut days_seen: HashMap<String, std::collections::HashSet<i64>> = HashMap::new();
+    let mut days_seen: HashMap<String, std::collections::HashSet<i64>> =
+        HashMap::new();
     let (mut slots, mut junk_slots) = (0usize, 0usize);
 
     for day in 0..days {
@@ -63,7 +69,9 @@ fn junk_share_of_slots(lang: &str, days: i64, tokens_per_day: usize, per_day: us
                 format!("Zqx{:03}", rng.next_u64() % SHOW_WORDS)
             } else {
                 let u = rng.unit();
-                let r = match cdf.binary_search_by(|c| c.partial_cmp(&u).unwrap()) {
+                let r = match cdf
+                    .binary_search_by(|c| c.partial_cmp(&u).unwrap())
+                {
                     Ok(i) => i,
                     Err(i) => i.min(vocab - 1),
                 };
@@ -90,13 +98,20 @@ fn junk_share_of_slots(lang: &str, days: i64, tokens_per_day: usize, per_day: us
             });
         }
 
-        let deck = Deck::fold(lang, &encounters, &reviews, DepthWeights::default(), |e| {
-            Some(e.surface.clone())
-        });
+        let deck = Deck::fold(
+            lang,
+            &encounters,
+            &reviews,
+            DepthWeights::default(),
+            |e| Some(e.surface.clone()),
+        );
         // Distinct exposure DAYS, as the production path uses.
-        let counts: HashMap<String, u64> =
-            days_seen.iter().map(|(l, d)| (l.clone(), d.len() as u64)).collect();
-        let values = WordValue::from_counts(lang, counts, DEFAULT_PRIOR_STRENGTH);
+        let counts: HashMap<String, u64> = days_seen
+            .iter()
+            .map(|(l, d)| (l.clone(), d.len() as u64))
+            .collect();
+        let values =
+            WordValue::from_counts(lang, counts, DEFAULT_PRIOR_STRENGTH);
         let scoring = SessionScoring::new(&values, tokens_per_day as f64);
         let throughput = deck.throughput_per_day(review_at, 14, 20.0);
 
@@ -116,11 +131,23 @@ fn junk_share_of_slots(lang: &str, days: i64, tokens_per_day: usize, per_day: us
             if card.lemma.starts_with("Zqx") {
                 junk_slots += 1;
             }
-            let cards = deck.cards.get(&(card.lemma.clone(), Direction::Comprehension)).unwrap();
+            let cards = deck
+                .cards
+                .get(&(card.lemma.clone(), Direction::Comprehension))
+                .unwrap();
             let (_, st) = cards.presentable_senses(SENSE_CAP)[0];
-            let rating = if rng.unit() < retrievability(st, review_at) { 3 } else { 1 };
-            let mut r =
-                ReviewEvent::new(lang, &card.lemma, "", Direction::Comprehension, rating);
+            let rating = if rng.unit() < retrievability(st, review_at) {
+                3
+            } else {
+                1
+            };
+            let mut r = ReviewEvent::new(
+                lang,
+                &card.lemma,
+                "",
+                Direction::Comprehension,
+                rating,
+            );
             r.id = format!("r-{}-{day}-{i}", card.lemma);
             r.occurred_at_ms = review_at + i as i64 * 20_000;
             r.created_at_ms = r.occurred_at_ms;
@@ -147,9 +174,10 @@ fn show_specific_junk_does_not_capture_review_slots() {
 
 #[test]
 fn a_language_without_a_frequency_list_still_resists_skew() {
-    // An unshipped language has no list, so the prior is flat and carries no information.
-    // Counting distinct exposure DAYS rather than raw occurrences is the only
-    // guard left, and it has to be enough to keep the damage bounded.
+    // An unshipped language has no list, so the prior is flat and carries no
+    // information. Counting distinct exposure DAYS rather than raw occurrences
+    // is the only guard left, and it has to be enough to keep the damage
+    // bounded.
     let no_list = junk_share_of_slots("xx", 90, 200, 20);
     println!("junk share of review slots, xx (no list): {no_list:.1}%");
     assert!(

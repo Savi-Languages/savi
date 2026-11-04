@@ -39,8 +39,13 @@ fn main() {
     source.stop();
 
     println!(
-        "chunks={chunks} samples={samples} rate={rate}Hz seconds={:.2} peak={peak:.4} dropped={dropped}",
-        if rate > 0 { samples as f64 / rate as f64 } else { 0.0 }
+        "chunks={chunks} samples={samples} rate={rate}Hz seconds={:.2} \
+             peak={peak:.4} dropped={dropped}",
+        if rate > 0 {
+            samples as f64 / rate as f64
+        } else {
+            0.0
+        }
     );
     if chunks == 0 {
         eprintln!("no chunks captured — was the permission denied?");

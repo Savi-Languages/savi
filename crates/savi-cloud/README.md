@@ -97,8 +97,10 @@ below in one command — it reuses a cloud already serving on :8080, else spawns
 the in-memory one and stops it when the app exits. Append `--db` to run the
 spawned cloud against the **real Supabase Postgres** instead (loads
 `crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`. (To run
-an app against the **deployed** cloud instead, use `pnpm dev:remote:desktop` /
-`pnpm dev:remote:web` — the run.app URL is baked into those scripts.)
+an app against the **deployed** cloud instead, use `pnpm dev:prod:desktop` /
+`pnpm dev:prod:web` — the production domain is baked into those scripts. To run
+it against the throwaway dev cloud, redeployed from this checkout when its code
+differs, use `pnpm dev:remote:desktop --db` / `pnpm dev:remote:web --db`.)
 
 Manually, the pieces are:
 
@@ -116,7 +118,7 @@ JWT is sent to changes.
 **⚠ In-memory cloud eats outbox pushes.** The desktop's push loop drains the
 daemon outbox into whatever cloud the app points at. Against the DEFAULT
 (in-memory) local cloud, the push is acked — rows get marked `synced` — and the
-events vanish when that cloud exits. Use `--db` (or `dev:remote:*`) whenever
+events vanish when that cloud exits. Use `--db` (or `dev:prod:*`) whenever
 captured events matter. Recovery is always possible because outbox rows are
 never deleted: set `sync_status='pending'` again in the daemon SQLite
 (`~/Library/Application Support/dev.leoncao.savi/savi.db`) and the next drain

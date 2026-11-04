@@ -1,15 +1,22 @@
 import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
 import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
-import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
+import {
+  setCondensedPlayback,
+  useCondensedPlayback,
+} from "../lib/condensedPlayback";
 import { api, daemonApi, queue } from "../lib/instances";
 import NetflixImportSection from "./NetflixImportSection";
+import AiProvidersSection from "./AiProvidersSection";
+import ScenePracticeSection from "./ScenePracticeSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 
 interface Props {
-  /** When provided (the web/desktop hosts pass it), render a sign-out action. */
+  /**
+   * When provided (the web/desktop hosts pass it), render a sign-out action.
+   */
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
    *  Tauri opener; defaults to window.open. */
@@ -47,12 +54,13 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
     api
       .getSettings()
       .then((res) => {
-        const value = res.settings?.["review"]?.value as { glossThreshold?: unknown } | undefined;
+        const value = res.settings?.["review"]?.value as
+          { glossThreshold?: unknown } | undefined;
         const raw = value?.glossThreshold;
-        if (typeof raw === "number" && raw > 0 && raw < 1) setGlossThreshold(raw);
+        if (typeof raw === "number" && raw > 0 && raw < 1)
+          setGlossThreshold(raw);
         const engagement = res.settings?.["engagement"]?.value as
-          | { deliberateApps?: unknown }
-          | undefined;
+          { deliberateApps?: unknown } | undefined;
         if (typeof engagement?.deliberateApps === "string") {
           setDeliberateApps(engagement.deliberateApps);
         }
@@ -63,7 +71,9 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const saveGlossThreshold = (value: number) => {
     const clamped = Math.min(0.95, Math.max(0.5, value));
     setGlossThreshold(clamped);
-    void api.putSetting("review.glossThreshold", clamped, Date.now()).catch(() => {});
+    void api
+      .putSetting("review.glossThreshold", clamped, Date.now())
+      .catch(() => {});
   };
 
   const syncNow = async () => {
@@ -74,7 +84,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       setStatus(
         result.remaining === 0
           ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued (backend unreachable?).`,
+          : `Sent ${result.posted}, ${result.remaining} still queued ` +
+              `(backend unreachable?).`,
       );
     } catch {
       setStatus("Sync failed — a backend is unreachable.");
@@ -92,7 +103,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </label>
         <select
           id="savi-lang"
-          className="min-h-11 w-full max-w-56 rounded-[10px] border border-border bg-surface-2 px-3 text-text"
+          className={
+            "min-h-11 w-full max-w-56 rounded-[10px] border border-border " +
+            "bg-surface-2 px-3 text-text"
+          }
           value={lang}
           onChange={(e) => setAppLang(e.target.value, api)}
         >
@@ -103,13 +117,18 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           ))}
         </select>
         <p className="text-sm text-muted">
-          Spanish, French, German, Japanese and English are analyzed in full — words fold onto
-          their dictionary form and the coverage chart works. Korean and Chinese record what you
-          meet, but nothing lemmatizes them yet.
+          Spanish, French, German, Japanese and English are analyzed in full —
+          words fold onto their dictionary form and the coverage chart works.
+          Korean and Chinese record what you meet, but nothing lemmatizes them
+          yet.
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <label htmlFor="savi-gloss-threshold" className="text-sm font-medium">
           Gloss words below {Math.round(glossThreshold * 100)}% recall
         </label>
@@ -125,14 +144,22 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           className="w-full max-w-sm accent-[var(--color-accent)]"
         />
         <p className="text-sm text-muted">
-          Subtitles show a translation label for words the reviewer estimates you'd recall
-          less confidently than this. Lower = fewer labels, more retrieval practice.
+          Subtitles show a translation label for words the reviewer estimates
+          you'd recall less confidently than this. Lower = fewer labels, more
+          retrieval practice.
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label htmlFor="savi-condensed-playback" className="text-sm font-medium">
+          <label
+            htmlFor="savi-condensed-playback"
+            className="text-sm font-medium"
+          >
             Condensed playback
           </label>
           <input
@@ -144,13 +171,18 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           />
         </div>
         <p className="text-sm text-muted">
-          Skip the long gaps between dialogue lines while re-listening. Episodes are always
-          captured in full — music and scene context stay in the recording — so this only
-          changes how they play, and you can flip it any time, on any device.
+          Skip the long gaps between dialogue lines while re-listening. Episodes
+          are always captured in full — music and scene context stay in the
+          recording — so this only changes how they play, and you can flip it
+          any time, on any device.
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
         </label>
@@ -164,17 +196,25 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           // roaming setting, and a PUT per character would race itself.
           onBlur={() =>
             void api
-              .putSetting("engagement.deliberateApps", deliberateApps.trim(), Date.now())
+              .putSetting(
+                "engagement.deliberateApps",
+                deliberateApps.trim(),
+                Date.now(),
+              )
               .catch(() => {})
           }
-          className="min-h-11 w-full rounded-[10px] border border-border bg-surface-2 px-3 text-text"
+          className={
+            "min-h-11 w-full rounded-[10px] border border-border " +
+            "bg-surface-2 px-3 text-text"
+          }
         />
         <p className="text-sm text-muted">
-          Comma-separated app ids. Audio Savi hears from these counts as focused practice
-          rather than background listening — the system tap can't tell a drill from a
-          playlist, so you name the difference. Matching is a case-insensitive prefix, so{" "}
-          <code className="text-text">com.rosettastone</code> covers every app they ship.
-          Applies to past sessions too.
+          Comma-separated app ids. Audio Savi hears from these counts as focused
+          practice rather than background listening — the system tap can't tell
+          a drill from a playlist, so you name the difference. Matching is a
+          case-insensitive prefix, so{" "}
+          <code className="text-text">com.rosettastone</code> covers every app
+          they ship. Applies to past sessions too.
         </p>
         {/* Nobody knows their apps' bundle ids, and guessing one silently does
             nothing. The daemon already reports which apps it has heard from —
@@ -183,21 +223,34 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           selected={deliberateApps}
           onAdd={(id) => {
             const next = [
-              ...deliberateApps.split(",").map((s) => s.trim()).filter(Boolean),
+              ...deliberateApps
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean),
               id,
             ].join(", ");
             setDeliberateApps(next);
-            void api.putSetting("engagement.deliberateApps", next, Date.now()).catch(() => {});
+            void api
+              .putSetting("engagement.deliberateApps", next, Date.now())
+              .catch(() => {});
           }}
         />
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
+          "border border-border bg-surface p-4"
+        }
+      >
         <span className="text-[15px]">
           {queued} event{queued === 1 ? "" : "s"} queued offline
         </span>
         <button
-          className="min-h-11 rounded-[10px] border border-border px-4 text-accent hover:bg-surface-2"
+          className={
+            "min-h-11 rounded-[10px] border border-border px-4 text-accent " +
+            "hover:bg-surface-2"
+          }
           onClick={() => void syncNow()}
         >
           Sync now
@@ -206,6 +259,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       </section>
 
       <TargetSettingsSection />
+      <ScenePracticeSection />
+
+      <AiProvidersSection />
+
       <ApiKeysSection />
 
       <section className="rounded-card border border-border bg-surface p-4">
@@ -214,7 +271,10 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
 
       {onSignOut && (
         <button
-          className="min-h-11 self-start rounded-[10px] border border-border px-4 text-danger hover:bg-surface-2"
+          className={
+            "min-h-11 self-start rounded-[10px] border border-border px-4 " +
+            "text-danger hover:bg-surface-2"
+          }
           onClick={onSignOut}
         >
           Sign out
@@ -231,7 +291,13 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
  *  which you'd have to run `osascript -e 'id of app "Rosetta Stone"'` to
  *  discover), and a wrong guess fails silently — the setting simply matches
  *  nothing. Reading them off real sessions makes the list self-populating. */
-function HeardApps({ selected, onAdd }: { selected: string; onAdd(id: string): void }) {
+function HeardApps({
+  selected,
+  onAdd,
+}: {
+  selected: string;
+  onAdd(id: string): void;
+}) {
   const [apps, setApps] = useState<string[]>([]);
 
   useEffect(() => {
@@ -243,7 +309,9 @@ function HeardApps({ selected, onAdd }: { selected: string; onAdd(id: string): v
       .then((r) => {
         const seen = new Set<string>();
         for (const s of r.topSources) {
-          const bundle = s.source.startsWith("ambient:") ? s.source.slice(8) : null;
+          const bundle = s.source.startsWith("ambient:")
+            ? s.source.slice(8)
+            : null;
           if (bundle) seen.add(bundle);
         }
         setApps([...seen].sort());
@@ -264,14 +332,19 @@ function HeardApps({ selected, onAdd }: { selected: string; onAdd(id: string): v
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs text-muted">Apps Savi has heard, tap to add:</span>
+      <span className="text-xs text-muted">
+        Apps Savi has heard, tap to add:
+      </span>
       <div className="flex flex-wrap gap-2">
         {suggestions.map((app) => (
           <button
             key={app}
             type="button"
             onClick={() => onAdd(app)}
-            className="min-h-9 rounded-full border border-border px-3 text-sm text-muted hover:border-accent hover:text-text"
+            className={
+              "min-h-9 rounded-full border border-border px-3 text-sm " +
+              "text-muted hover:border-accent hover:text-text"
+            }
           >
             + {app}
           </button>

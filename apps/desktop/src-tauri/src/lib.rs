@@ -34,7 +34,10 @@ const UNCLEAN_MARKER: &str = "running.marker";
 struct PreviousExit(std::sync::Mutex<Option<String>>);
 
 /// Read + clear any marker, then stake a fresh one for this run.
-fn claim_run_marker(config_dir: &std::path::Path, version: &str) -> Option<String> {
+fn claim_run_marker(
+    config_dir: &std::path::Path,
+    version: &str,
+) -> Option<String> {
     let path = config_dir.join(UNCLEAN_MARKER);
     // Whatever version wrote it, so a crash can be attributed to a release
     // rather than merely counted.
@@ -46,7 +49,10 @@ fn claim_run_marker(config_dir: &std::path::Path, version: &str) -> Option<Strin
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     if let Err(e) = std::fs::write(&path, version) {
-        eprintln!("savi: could not write the run marker ({e}); an unclean exit will go unreported");
+        eprintln!(
+            "savi: could not write the run marker ({e}); an unclean exit \
+             will go unreported"
+        );
     }
     previous
 }
@@ -55,7 +61,10 @@ fn clear_run_marker(config_dir: &std::path::Path) {
     let path = config_dir.join(UNCLEAN_MARKER);
     if let Err(e) = std::fs::remove_file(&path) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("savi: could not clear the run marker ({e}); the next start will report a false unclean exit");
+            eprintln!(
+                "savi: could not clear the run marker ({e}); the next \
+                 start will report a false unclean exit"
+            );
         }
     }
 }
@@ -63,7 +72,9 @@ fn clear_run_marker(config_dir: &std::path::Path) {
 /// The version that was running when the previous session ended badly, if it
 /// did. Takes it: reporting is once, not once per webview reload.
 #[tauri::command]
-fn take_previous_unclean_exit(state: tauri::State<PreviousExit>) -> Option<String> {
+fn take_previous_unclean_exit(
+    state: tauri::State<PreviousExit>,
+) -> Option<String> {
     state.0.lock().ok()?.take()
 }
 
@@ -80,7 +91,8 @@ struct RecordedSnippet {
 }
 
 /// One recording at a time: a second tap would just duplicate the mixdown.
-static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RECORDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
 async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
@@ -135,7 +147,8 @@ struct DaemonSettings {
     default_lang: String,
     anki_url: String,
     /// The cloud AI proxy base URL (SV-16); the daemon relays the owner's JWT
-    /// here for LLM completions. Defaulted so pre-existing daemon.json files load.
+    /// here for LLM completions. Defaulted so pre-existing daemon.json files
+    /// load.
     #[serde(default = "default_cloud_url")]
     cloud_url: String,
     tls_cert: Option<PathBuf>,
@@ -176,15 +189,21 @@ const WHISPER_MODEL_MIN_BYTES: u64 = 100 * 1024 * 1024;
 /// path before handing it over, so the responsibility is where it was anyway.
 fn spawn_model_download(dest: PathBuf) {
     std::thread::spawn(move || match download_model(&dest) {
-        Ok(bytes) => eprintln!("savi: whisper model ready ({bytes} bytes) — ambient capture will start shortly"),
+        Ok(bytes) => eprintln!(
+            "savi: whisper model ready ({bytes} bytes) — \
+             ambient capture will start shortly"
+        ),
         Err(e) => eprintln!(
-            "savi: whisper model download failed ({e}); ambient stays off. Drop a GGML model at {} to enable it.",
+            "savi: whisper model download failed ({e}); ambient stays off. \
+                 Drop a GGML model at {} to enable it.",
             dest.display()
         ),
     });
 }
 
-fn download_model(dest: &std::path::Path) -> Result<u64, Box<dyn std::error::Error>> {
+fn download_model(
+    dest: &std::path::Path,
+) -> Result<u64, Box<dyn std::error::Error>> {
     if dest.exists() {
         return Ok(0);
     }
@@ -196,11 +215,15 @@ fn download_model(dest: &std::path::Path) -> Result<u64, Box<dyn std::error::Err
     // this, a half-written file would look like a valid model forever and
     // ambient would fail on every start with a confusing whisper error.
     let part = dest.with_extension("part");
-    eprintln!("savi: downloading whisper model (~466 MB, one time) → {}", dest.display());
+    eprintln!(
+        "savi: downloading whisper model (~466 MB, one time) → {}",
+        dest.display()
+    );
 
     let response = ureq::get(WHISPER_MODEL_URL).call()?;
-    let expected: Option<u64> =
-        response.header("content-length").and_then(|v| v.parse::<u64>().ok());
+    let expected: Option<u64> = response
+        .header("content-length")
+        .and_then(|v| v.parse::<u64>().ok());
 
     let mut reader = response.into_reader();
     let mut file = std::fs::File::create(&part)?;
@@ -214,13 +237,17 @@ fn download_model(dest: &std::path::Path) -> Result<u64, Box<dyn std::error::Err
     };
     if let Some(expected) = expected {
         if written != expected {
-            return Err(fail(format!("truncated at {written} of {expected} bytes")));
+            return Err(fail(format!(
+                "truncated at {written} of {expected} bytes"
+            )));
         }
     }
     // An HTML error page or a redirect stub would sail through the length
     // check by agreeing with its own (tiny) content-length.
     if written < WHISPER_MODEL_MIN_BYTES {
-        return Err(fail(format!("implausibly small ({written} bytes) — not a model")));
+        return Err(fail(format!(
+            "implausibly small ({written} bytes) — not a model"
+        )));
     }
 
     std::fs::rename(&part, dest)?;
@@ -232,7 +259,10 @@ fn default_cloud_url() -> String {
 }
 
 impl DaemonSettings {
-    fn load_or_create(config_dir: &std::path::Path, data_dir: &std::path::Path) -> std::io::Result<Self> {
+    fn load_or_create(
+        config_dir: &std::path::Path,
+        data_dir: &std::path::Path,
+    ) -> std::io::Result<Self> {
         std::fs::create_dir_all(config_dir)?;
         let path = config_dir.join("daemon.json");
         if let Ok(raw) = std::fs::read_to_string(&path) {
@@ -292,7 +322,10 @@ fn pick_port(preferred: u16) -> u16 {
     for candidate in walk {
         if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             if candidate != preferred {
-                eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
+                eprintln!(
+                    "[savi] port {preferred} is taken — daemon moving to \
+                     {candidate}"
+                );
             }
             return candidate;
         }
@@ -330,7 +363,9 @@ fn sync_set_session(
 }
 
 #[tauri::command]
-fn sync_clear_session(state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>) {
+fn sync_clear_session(
+    state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
+) {
     state.clear();
 }
 
@@ -411,21 +446,28 @@ fn exempt_loopback_from_proxy() {
 ///   appears (with its own taskbar entry) whether or not a window is open.
 ///
 /// The daemon rate-limits these, so this cannot become a dialog storm.
-fn install_capture_fault_alerts(app: tauri::AppHandle, state: &std::sync::Arc<savi_daemon::AppState>) {
+fn install_capture_fault_alerts(
+    app: tauri::AppHandle,
+    state: &std::sync::Arc<savi_daemon::AppState>,
+) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    state.set_fault_sink(std::sync::Arc::new(move |fault: savi_daemon::CaptureFault| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
-        }
-        // Non-blocking: this runs on the daemon's audio thread, and
-        // `blocking_show` from a non-main thread would park it (taking the
-        // recorder with it) until the user clicked.
-        app.dialog()
-            .message(fault.detail)
-            .kind(MessageDialogKind::Error)
-            .title(fault.title)
-            .show(|_| {});
-    }));
+    state.set_fault_sink(std::sync::Arc::new(
+        move |fault: savi_daemon::CaptureFault| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.request_user_attention(Some(
+                    tauri::UserAttentionType::Critical,
+                ));
+            }
+            // Non-blocking: this runs on the daemon's audio thread, and
+            // `blocking_show` from a non-main thread would park it (taking the
+            // recorder with it) until the user clicked.
+            app.dialog()
+                .message(fault.detail)
+                .kind(MessageDialogKind::Error)
+                .title(fault.title)
+                .show(|_| {});
+        },
+    ));
 }
 
 /// Relay capture WARNINGS (suspicious-but-not-fatal diagnostics, e.g. a
@@ -438,11 +480,13 @@ fn install_capture_warning_relay(
     state: &std::sync::Arc<savi_daemon::AppState>,
 ) {
     use tauri::Emitter;
-    state.set_warn_sink(std::sync::Arc::new(move |warning: savi_daemon::CaptureWarning| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.emit("savi://capture-warning", &warning);
-        }
-    }));
+    state.set_warn_sink(std::sync::Arc::new(
+        move |warning: savi_daemon::CaptureWarning| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.emit("savi://capture-warning", &warning);
+            }
+        },
+    ));
 }
 
 /// Relay routine capture-lifecycle facts (armed, stored, stored-with-no-audio,
@@ -458,13 +502,18 @@ fn install_capture_warning_relay(
 /// destroying it, so the webview is alive to receive these on Windows and
 /// macOS alike, including while Savi sits in the tray — which is when captures
 /// actually happen.
-fn install_capture_event_relay(app: tauri::AppHandle, state: &std::sync::Arc<savi_daemon::AppState>) {
+fn install_capture_event_relay(
+    app: tauri::AppHandle,
+    state: &std::sync::Arc<savi_daemon::AppState>,
+) {
     use tauri::Emitter;
-    state.set_event_sink(std::sync::Arc::new(move |event: savi_daemon::CaptureEvent| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.emit("savi://capture-event", &event);
-        }
-    }));
+    state.set_event_sink(std::sync::Arc::new(
+        move |event: savi_daemon::CaptureEvent| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.emit("savi://capture-event", &event);
+            }
+        },
+    ));
 }
 
 pub fn run() {
@@ -523,14 +572,17 @@ pub fn run() {
             // Before anything else can crash: stake this run's marker and pick
             // up whatever the previous one left. Held for the webview to ask
             // for, rather than emitted now — nothing is listening this early.
-            let previous_unclean = claim_run_marker(&config_dir, env!("CARGO_PKG_VERSION"));
+            let previous_unclean =
+                claim_run_marker(&config_dir, env!("CARGO_PKG_VERSION"));
             if let Some(version) = &previous_unclean {
                 eprintln!(
-                    "savi: the previous run (v{version}) did not exit cleanly — reporting it once"
+                    "savi: the previous run (v{version}) did not exit cleanly \
+                         — reporting it once"
                 );
             }
             app.manage(PreviousExit(std::sync::Mutex::new(previous_unclean)));
-            let settings = DaemonSettings::load_or_create(&config_dir, &data_dir)?;
+            let settings =
+                DaemonSettings::load_or_create(&config_dir, &data_dir)?;
 
             let tls = match (&settings.tls_cert, &settings.tls_key) {
                 (Some(c), Some(k)) => Some((c.clone(), k.clone())),
@@ -549,8 +601,9 @@ pub fn run() {
             let daemon_token = info.token.clone();
             app.manage(info);
 
-            // SAVI_CLOUD_URL overrides the stored setting (e.g. dev:local:desktop
-            // pointing the AI proxy at a local cloud); otherwise use the setting.
+            // SAVI_CLOUD_URL overrides the stored setting (e.g.
+            // dev:local:desktop pointing the AI proxy at a local cloud);
+            // otherwise use the setting.
             let cloud_url = std::env::var("SAVI_CLOUD_URL")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -560,7 +613,10 @@ pub fn run() {
             // whether or not the file is there yet — the daemon waits for it,
             // and the download below may still be running.
             let whisper_model = settings.whisper_model.clone().or_else(|| {
-                app.path().app_data_dir().ok().map(|d| d.join("models").join("ggml-small.bin"))
+                app.path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join("models").join("ggml-small.bin"))
             });
             if let Some(model) = whisper_model.clone() {
                 if !model.exists() && settings.auto_download_model {
@@ -592,7 +648,9 @@ pub fn run() {
             let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {
+                if let Err(e) =
+                    savi_daemon::serve(state, addr, tls, static_dir).await
+                {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });
@@ -601,11 +659,24 @@ pub fn run() {
             // waiting" is one tray click away instead of invisible. The wedge
             // this answers sat unnoticed for three weeks precisely because an
             // idle courier and a healthy one looked identical.
-            let sync_status_i =
-                MenuItem::with_id(app, "sync-status", "Cloud sync: starting…", false, None::<&str>)?;
-            let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
+            let sync_status_i = MenuItem::with_id(
+                app,
+                "sync-status",
+                "Cloud sync: starting…",
+                false,
+                None::<&str>,
+            )?;
+            let show_i = MenuItem::with_id(
+                app,
+                "show",
+                "Show Savi",
+                true,
+                None::<&str>,
+            )?;
+            let quit_i =
+                MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu =
+                Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
             TrayIconBuilder::with_id("savi-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -627,7 +698,8 @@ pub fn run() {
             // Runs for the life of the process; drains once the webview hands
             // a session over (`sync_set_session`), and keeps draining with the
             // window hidden — which is when a tray app actually lives.
-            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::default());
+            let sync_state =
+                std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
             cloud_sync::spawn_loop(
                 app.handle().clone(),
@@ -695,7 +767,10 @@ mod run_marker_tests {
 
         // First ever start: nothing to report, and a marker is staked.
         assert_eq!(claim_run_marker(dir.path(), "0.51.13"), None);
-        assert!(path.exists(), "this run must leave a marker to be judged by");
+        assert!(
+            path.exists(),
+            "this run must leave a marker to be judged by"
+        );
 
         // Exited cleanly, so the next start finds nothing.
         clear_run_marker(dir.path());
@@ -704,7 +779,10 @@ mod run_marker_tests {
 
         // ...and this one did NOT clear it. The next start says which version
         // died, which is the difference between a count and a cause.
-        assert_eq!(claim_run_marker(dir.path(), "0.51.15").as_deref(), Some("0.51.14"));
+        assert_eq!(
+            claim_run_marker(dir.path(), "0.51.15").as_deref(),
+            Some("0.51.14")
+        );
         // Reported once: the marker now names the CURRENT run, so a restart
         // after a clean exit is not blamed for the old crash.
         clear_run_marker(dir.path());

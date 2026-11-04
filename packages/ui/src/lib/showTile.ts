@@ -8,6 +8,10 @@
 /** Stable 32-bit hash. FNV-1a: tiny, and it avoids the clustering a naive
  *  charCode sum produces for the near-identical keys we get from one platform
  *  ("netflix:80209013" vs "netflix:80209014"). */
+/** Scripts with no inter-word spaces: initials are taken per character. */
+const CJK_SCRIPTS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|\p{Script=Hangul}/u;
+
 function hash32(input: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -40,7 +44,9 @@ export function generatedTile(showKey: string, label: string): GeneratedTile {
   const sat = 30 + ((h >>> 9) % 16); // 30-45%
   const light = 20 + ((h >>> 17) % 8); // 20-27%
   return {
-    background: `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
+    background:
+      `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), ` +
+      `hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
     initials: initialsOf(label),
   };
 }
@@ -69,17 +75,13 @@ export function initialsOf(label: string): string {
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
   );
   if (cjk) {
-    const glyphs = [...trimmed].filter((c) =>
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(c),
-    );
+    const glyphs = [...trimmed].filter((c) => CJK_SCRIPTS.test(c));
     return glyphs.slice(0, 2).join("");
   }
 
   // Split on separators AND punctuation, so "S.W.A.T." yields SW rather than
   // keeping the dot.
-  const words = trimmed
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length > 0);
+  const words = trimmed.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
   if (words.length === 0) return trimmed.slice(0, 1).toUpperCase();
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();
@@ -89,14 +91,16 @@ export function initialsOf(label: string): string {
  * A free, keyless thumbnail for a YouTube-sourced show.
  *
  * TMDB can't resolve YouTube, but every video has a predictable thumbnail URL.
- * The video id survives in `captureId` as `youtube_<11 chars>` — `capture::safe`
- * maps `:` to `_` and keeps `[A-Za-z0-9._-]`, and YouTube ids are exactly 11
- * characters of `[A-Za-z0-9_-]`, so the pattern is unambiguous.
+ * The video id survives in `captureId` as `youtube_<11 chars>` —
+ * `capture::safe` maps `:` to `_` and keeps `[A-Za-z0-9._-]`, and YouTube ids
+ * are exactly 11 characters of `[A-Za-z0-9_-]`, so the pattern is unambiguous.
  *
  * Returns `null` for anything else, which falls through to a generated tile.
  * Note the result is 16:9 and the tiles are 2:3 — the caller must letterbox.
  */
-export function youtubeThumbnail(captureId: string | null | undefined): string | null {
+export function youtubeThumbnail(
+  captureId: string | null | undefined,
+): string | null {
   if (!captureId) return null;
   const m = /^youtube_([A-Za-z0-9_-]{11})$/.exec(captureId);
   return m ? `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg` : null;

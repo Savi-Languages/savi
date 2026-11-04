@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
 import { targetPreparationError } from "../lib/targetErrors";
 import {
   readIdentity,
@@ -16,6 +16,8 @@ import {
 import { accountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
 import MediaIdentityPicker from "./MediaIdentityPicker";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   source: string;
@@ -38,7 +40,7 @@ export default function TargetWordsPanel({
   const [decisionBusy, setDecisionBusy] = useState(false);
   const resultAccount = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SaviError | null>(null);
   const [matching, setMatching] = useState(false);
   const revision = useRef(0);
   const playingRef = useRef(playing);
@@ -52,7 +54,7 @@ export default function TargetWordsPanel({
     setResult(null);
     setAccepted(new Set());
     resultAccount.current = null;
-    setError("");
+    setError(null);
     setMatching(false);
     callback.current?.([]);
     return () => {
@@ -84,7 +86,7 @@ export default function TargetWordsPanel({
       },
     };
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       const settings = (await api.getSettings()).settings;
       if (stale()) return;
@@ -116,7 +118,8 @@ export default function TargetWordsPanel({
       const response = await guardedApi.getJson<TargetResponse>(
         episodeTargetsPath(media, lang),
       );
-      // Playback pins its current list, even if this request began while paused.
+      // Playback pins its current list, even if this request began while
+      // paused.
       if (stale()) return;
       const pendingAfter = await queue.pendingTargetDismissals(
         accountSubject(accountToken),
@@ -138,7 +141,9 @@ export default function TargetWordsPanel({
       if (generation === revision.current) setBusy(false);
     }
   };
-  useEffect(() => { void prepare(undefined, true); }, [source, lang]);
+  useEffect(() => {
+    void prepare(undefined, true);
+  }, [source, lang]);
   const decide = async (lemma: string, kind: TargetDecision) => {
     if (!identity || !result || deciding.current) return;
     deciding.current = true;
@@ -167,7 +172,13 @@ export default function TargetWordsPanel({
       }
       drainSoon();
     } catch (e) {
-      if (generation === revision.current) setError(describeError(e));
+      if (generation === revision.current)
+        setError(
+          toSaviError(e, {
+            component: "ui.targetWordsPanel",
+            code: "save_failed",
+          }),
+        );
     } finally {
       deciding.current = false;
       setDecisionBusy(false);
@@ -205,12 +216,20 @@ export default function TargetWordsPanel({
       })
       .catch((e) => {
         playbackAccepted.current.delete(snapshot);
-        setError(describeError(e));
+        setError(
+          toSaviError(e, {
+            component: "ui.targetWordsPanel",
+            code: "save_failed",
+          }),
+        );
       });
   }, [playing, result, identity, lang, accepted, source]);
   return (
     <section
-      className="mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border border-border bg-surface p-4"
+      className={
+        "mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border " +
+        "border-border bg-surface p-4"
+      }
       aria-label="Target words"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -238,9 +257,10 @@ export default function TargetWordsPanel({
         </p>
       )}
       {error && (
-        <p className="mt-2 text-sm text-muted" role="alert">
-          {error} Playback is still available.
-        </p>
+        <div>
+          <FaultNotice fault={error} tone="muted" />
+          <p className="text-xs text-muted">Playback is still available.</p>
+        </div>
       )}
       {matching && !playing && (
         <MediaIdentityPicker

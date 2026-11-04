@@ -5,7 +5,8 @@
 // only manages the credential + config.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import {
   updateAudioSync,
   useAudioSync,
@@ -19,6 +20,7 @@ import { api, daemonApi, drive } from "../lib/instances";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   /** Open a URL in the system browser. Desktop injects the Tauri opener; web
@@ -26,7 +28,8 @@ interface Props {
   openExternal(url: string): void;
 }
 
-type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting" | "toggling";
+type Busy =
+  null | "connecting" | "confirming" | "saving" | "disconnecting" | "toggling";
 
 /** A one-line description of what the desktop upload loop is doing. */
 function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
@@ -37,26 +40,42 @@ function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
     return "Upgrading synced audio so review clips load instantly…";
   }
   if (s.fragmentFailed > 0) {
-    return `Audio upgrade incomplete — ${s.fragmentFailed} file${s.fragmentFailed === 1 ? "" : "s"} will retry on the next launch.`;
+    return (
+      `Audio upgrade incomplete — ${s.fragmentFailed} ` +
+      `file${s.fragmentFailed === 1 ? "" : "s"} will retry on the next ` +
+      `launch.`
+    );
   }
   if (s.active) return "Syncing…";
   if (s.waiting > 0) {
-    return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
+    return (
+      `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new ` +
+      `recordings sync about 10 minutes after you finish capturing.`
+    );
   }
   // Uploaded and verified, but the local copies stayed: those episodes have a
   // DISABLED take, which the cloud deliverable cannot express. Said out loud
   // because otherwise the cycle reports nothing at all and the disk never
   // shrinks — the user's only clue would be reading the source.
   if (s.keptLocal > 0) {
-    return `Library synced to your Drive. ${s.keptLocal} episode${s.keptLocal === 1 ? "" : "s"} kept on this computer too — they have a take switched off, and that choice lives only here. Delete one from the re-listen list to reclaim its space.`;
+    return (
+      `Library synced to your Drive. ${s.keptLocal} ` +
+      `episode${s.keptLocal === 1 ? "" : "s"} kept on this computer too — ` +
+      `they have a take switched off, and that choice lives only here. ` +
+      `Delete one from the re-listen list to reclaim its space.`
+    );
   }
   if (s.lastUploadedAtMs) {
     return s.fragmentMigration === "done"
       ? "Library synced to your Drive. Audio upgraded for instant review clips."
       : "Library synced to your Drive.";
   }
-  if (s.fragmentMigration === "done") return "Audio upgraded for instant review clips.";
-  return "Watching for new episodes to sync (they upload ~10 min after capture).";
+  if (s.fragmentMigration === "done")
+    return "Audio upgraded for instant review clips.";
+  return (
+    "Watching for new episodes to sync (they upload ~10 min after " +
+    "capture)."
+  );
 }
 
 export default function DriveSyncSection({ openExternal }: Props) {
@@ -66,7 +85,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const syncStatus = useDriveSyncStatus();
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [vaultDraft, setVaultDraft] = useState(settings.vaultPath);
   // True from opening the consent URL until status becomes pending/connected.
   const [awaitingBrowser, setAwaitingBrowser] = useState(false);
@@ -74,8 +93,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // Disconnect confirmation: episodes stay in Drive but the app loses access
   // after revoking, so offer to download them back to this device first.
   const [disconnectPrompt, setDisconnectPrompt] = useState(false);
-  const [driveEpisodes, setDriveEpisodes] = useState<DriveEpisode[] | null>(null);
-  const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(null);
+  const [driveEpisodes, setDriveEpisodes] = useState<DriveEpisode[] | null>(
+    null,
+  );
+  const [restoreProgress, setRestoreProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // A daemon (local disk to restore onto) only exists on desktop.
   const daemonAvailable = daemonApi.hasBaseUrl;
@@ -93,7 +117,12 @@ export default function DriveSyncSection({ openExternal }: Props) {
     } catch (e) {
       // 501 = broker not configured on this deployment: treat as unavailable.
       setStatus({ connected: false });
-      setError(describeError(e));
+      setError(
+        toSaviError(e, {
+          component: "ui.driveSyncSection",
+          code: "save_failed",
+        }),
+      );
       return null;
     }
   }, []);
@@ -112,7 +141,8 @@ export default function DriveSyncSection({ openExternal }: Props) {
     if (!awaitingBrowser) return;
     const tick = async () => {
       const s = await refreshStatus();
-      if (s && (s.connected || s.pendingConfirmation)) setAwaitingBrowser(false);
+      if (s && (s.connected || s.pendingConfirmation))
+        setAwaitingBrowser(false);
     };
     pollRef.current = window.setInterval(() => void tick(), 3000);
     return () => {
@@ -126,7 +156,8 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const trimmedDraft = vaultDraft.trim();
   // Savable when there's text AND it's either a first vault or a real change.
   const canSaveVault =
-    trimmedDraft.length > 0 && (!settings.vaultFolderId || trimmedDraft !== settings.vaultPath);
+    trimmedDraft.length > 0 &&
+    (!settings.vaultFolderId || trimmedDraft !== settings.vaultPath);
   // Until the cloud row is in hand, `settings` is the DEFAULT — vaultFolderId
   // null — which looks exactly like "no vault has ever been set". Presenting
   // the setup form on that is what made the vault appear unconfigured on every
@@ -136,21 +167,29 @@ export default function DriveSyncSection({ openExternal }: Props) {
 
   /** Run a mutating op at most once at a time (see `opRef`), routing failures
    *  to the error line and always clearing `busy`. */
-  const runOp = useCallback(async (kind: Busy, fn: () => Promise<void>): Promise<void> => {
-    if (opRef.current) return;
-    opRef.current = true;
-    setBusy(kind);
-    setError(null);
-    setNotice(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(describeError(e));
-    } finally {
-      opRef.current = false;
-      setBusy(null);
-    }
-  }, []);
+  const runOp = useCallback(
+    async (kind: Busy, fn: () => Promise<void>): Promise<void> => {
+      if (opRef.current) return;
+      opRef.current = true;
+      setBusy(kind);
+      setError(null);
+      setNotice(null);
+      try {
+        await fn();
+      } catch (e) {
+        setError(
+          toSaviError(e, {
+            component: "ui.driveSyncSection",
+            code: "save_failed",
+          }),
+        );
+      } finally {
+        opRef.current = false;
+        setBusy(null);
+      }
+    },
+    [],
+  );
 
   const onToggle = useCallback(
     (checked: boolean) =>
@@ -193,7 +232,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
         if (!connected || !canSaveVault) return;
         const path = trimmedDraft || "Savi";
         const folderId = await drive.ensureFolderPath(path);
-        await updateAudioSync(api, { enabled: true, vaultPath: path, vaultFolderId: folderId });
+        await updateAudioSync(api, {
+          enabled: true,
+          vaultPath: path,
+          vaultFolderId: folderId,
+        });
       }),
     [connected, canSaveVault, trimmedDraft, runOp],
   );
@@ -266,11 +309,17 @@ export default function DriveSyncSection({ openExternal }: Props) {
         const missing = eps.filter((e) => !localIds.has(e.episodeId));
         if (missing.length > 0) {
           throw new Error(
-            `${missing.length} of ${eps.length} episode${eps.length === 1 ? "" : "s"} didn't download to this device — staying connected so nothing is lost. Please try again.`,
+            `${missing.length} of ${eps.length} ` +
+              `episode${eps.length === 1 ? "" : "s"} didn't download to ` +
+              `this device — staying connected so nothing is lost. Please ` +
+              `try again.`,
           );
         }
         bumpLibrary(); // restored episodes are local now → reload the list
-        setNotice(`Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} back to this device.`);
+        setNotice(
+          `Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} ` +
+            `back to this device.`,
+        );
         // 4. Now it's safe to revoke.
         await finishDisconnect();
       }),
@@ -290,11 +339,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
         />
       </div>
       <p className="hint">
-        Your recordings upload to your own Google Drive; the local copy is deleted after upload,
-        and you can play them back from any device.
+        Your recordings upload to your own Google Drive; the local copy is
+        deleted after upload, and you can play them back from any device.
       </p>
 
-      {busy === "connecting" && <p className="drawer-status">Opening Google…</p>}
+      {busy === "connecting" && (
+        <p className="drawer-status">Opening Google…</p>
+      )}
       {awaitingBrowser && (
         <p className="drawer-status">
           Waiting for you to approve access in your browser…{" "}
@@ -311,10 +362,18 @@ export default function DriveSyncSection({ openExternal }: Props) {
             <strong>{status?.googleEmail ?? "unknown account"}</strong>
           </p>
           <div className="row-between">
-            <button className="linklike" disabled={busy !== null} onClick={onConfirm}>
+            <button
+              className="linklike"
+              disabled={busy !== null}
+              onClick={onConfirm}
+            >
               {busy === "confirming" ? "Confirming…" : "Yes, connect"}
             </button>
-            <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+            <button
+              className="linklike"
+              disabled={busy !== null}
+              onClick={disconnectOnly}
+            >
               Not my account
             </button>
           </div>
@@ -324,20 +383,28 @@ export default function DriveSyncSection({ openExternal }: Props) {
       {connected && (
         <div className="drive-connected">
           <p className="hint">
-            Connected as <strong>{status?.googleEmail ?? "your Google account"}</strong>
+            Connected as{" "}
+            <strong>{status?.googleEmail ?? "your Google account"}</strong>
           </p>
 
           {vaultUnknown ? (
             <p className="hint" role="status">
               {settingsLoadFailed
-                ? "Couldn’t reach the cloud to check your vault folder — it is left alone rather than reset. Reopen Settings once you’re back online."
+                ? "Couldn’t reach the cloud to check your vault folder — it " +
+                  "is left alone rather than reset. Reopen Settings once " +
+                  "you’re back online."
                 : "Checking your vault folder…"}
             </p>
           ) : hasVault && !canSaveVault ? (
-            // Saved + unchanged: the clear "it worked / where it's going" state.
+            // Saved + unchanged: the clear "it worked / where it's going"
+            // state.
             <p className="drive-saved">
-              <Icon name="check" size={16} /> Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}
-              <button className="linklike inline" onClick={() => setVaultDraft(`${settings.vaultPath}/`)}>
+              <Icon name="check" size={16} /> Syncing to{" "}
+              <strong>{settings.vaultPath}</strong> in your Drive.{" "}
+              <button
+                className="linklike inline"
+                onClick={() => setVaultDraft(`${settings.vaultPath}/`)}
+              >
                 Change
               </button>
             </p>
@@ -354,23 +421,35 @@ export default function DriveSyncSection({ openExternal }: Props) {
               />
               <p className="hint">
                 {hasVault
-                  ? "Only affects where NEW recordings upload — your existing episodes stay accessible either way. The old folder remains in your Drive (delete it there if you like)."
-                  : "Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g. “Learning/Savi”). Savi only sees the folders it creates."}
+                  ? "Only affects where NEW recordings upload — your " +
+                    "existing episodes stay accessible either way. The old " +
+                    "folder remains in your Drive (delete it there if you " +
+                    "like)."
+                  : "Created in your Drive if it doesn’t exist. Nested paths " +
+                    "are allowed (e.g. “Learning/Savi”). Savi only sees the " +
+                    "folders it creates."}
               </p>
               <button
                 className="primary-btn"
                 disabled={busy !== null || !canSaveVault}
                 onClick={onSaveVault}
               >
-                {busy === "saving" ? "Saving…" : hasVault ? "Update vault folder" : "Save vault folder"}
+                {busy === "saving"
+                  ? "Saving…"
+                  : hasVault
+                    ? "Update vault folder"
+                    : "Save vault folder"}
               </button>
               {!hasVault && (
-                <p className="hint warn">Choose a vault folder to start syncing.</p>
+                <p className="hint warn">
+                  Choose a vault folder to start syncing.
+                </p>
               )}
             </>
           )}
 
-          {/* What the upload loop is doing (desktop only — the loop runs there). */}
+          {/* What the upload loop is doing (desktop only — the loop runs
+              there). */}
           {daemonAvailable && hasVault && !disconnectPrompt && (
             <p className="hint">{syncStatusText(syncStatus)}</p>
           )}
@@ -380,14 +459,25 @@ export default function DriveSyncSection({ openExternal }: Props) {
               {!daemonAvailable ? (
                 <>
                   <p>
-                    Your episodes stay in your Google Drive, but Savi loses access to them here
-                    after disconnecting. Reconnect on your desktop to download them back.
+                    Your episodes stay in your Google Drive, but Savi loses
+                    access to them here after disconnecting. Reconnect on your
+                    desktop to download them back.
                   </p>
                   <div className="row-between">
-                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
-                      {busy === "disconnecting" ? "Disconnecting…" : "Disconnect"}
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={disconnectOnly}
+                    >
+                      {busy === "disconnecting"
+                        ? "Disconnecting…"
+                        : "Disconnect"}
                     </button>
-                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={cancelDisconnect}
+                    >
                       Cancel
                     </button>
                   </div>
@@ -396,12 +486,24 @@ export default function DriveSyncSection({ openExternal }: Props) {
                 <p className="drawer-status">Checking your synced library…</p>
               ) : driveEpisodes.length === 0 ? (
                 <>
-                  <p>No synced episodes to download. Disconnect Google Drive?</p>
+                  <p>
+                    No synced episodes to download. Disconnect Google Drive?
+                  </p>
                   <div className="row-between">
-                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
-                      {busy === "disconnecting" ? "Disconnecting…" : "Disconnect"}
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={disconnectOnly}
+                    >
+                      {busy === "disconnecting"
+                        ? "Disconnecting…"
+                        : "Disconnect"}
                     </button>
-                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={cancelDisconnect}
+                    >
                       Cancel
                     </button>
                   </div>
@@ -410,13 +512,15 @@ export default function DriveSyncSection({ openExternal }: Props) {
                 <>
                   <p>
                     You have <strong>{driveEpisodes.length}</strong> episode
-                    {driveEpisodes.length === 1 ? "" : "s"} synced to Drive. Download them back to
-                    this device before disconnecting? (They stay in your Drive either way, but Savi
-                    loses access here after disconnecting.)
+                    {driveEpisodes.length === 1 ? "" : "s"} synced to Drive.
+                    Download them back to this device before disconnecting?
+                    (They stay in your Drive either way, but Savi loses access
+                    here after disconnecting.)
                   </p>
                   {restoreProgress && (
                     <p className="drawer-status">
-                      Downloading {restoreProgress.done}/{restoreProgress.total}…
+                      Downloading {restoreProgress.done}/{restoreProgress.total}
+                      …
                     </p>
                   )}
                   <button
@@ -424,13 +528,23 @@ export default function DriveSyncSection({ openExternal }: Props) {
                     disabled={busy !== null}
                     onClick={downloadAndDisconnect}
                   >
-                    {busy === "disconnecting" ? "Downloading…" : "Download & disconnect"}
+                    {busy === "disconnecting"
+                      ? "Downloading…"
+                      : "Download & disconnect"}
                   </button>
                   <div className="row-between">
-                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={disconnectOnly}
+                    >
                       Disconnect anyway
                     </button>
-                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                    <button
+                      className="linklike"
+                      disabled={busy !== null}
+                      onClick={cancelDisconnect}
+                    >
                       Cancel
                     </button>
                   </div>
@@ -438,7 +552,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
               )}
             </div>
           ) : (
-            <button className="linklike" disabled={busy !== null} onClick={openDisconnectPrompt}>
+            <button
+              className="linklike"
+              disabled={busy !== null}
+              onClick={openDisconnectPrompt}
+            >
               Disconnect Google Drive
             </button>
           )}
@@ -446,7 +564,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
       )}
 
       {notice && <p className="drawer-status success">{notice}</p>}
-      {error && <p className="drawer-status error">{error}</p>}
+      {error && <FaultNotice fault={error} />}
     </div>
   );
 }

@@ -13,10 +13,18 @@
 
 import { useEffect, useState } from "react";
 import { episodeByDriveFile, libraryListing } from "../lib/immersion";
-import { loadAudioSync, useAudioSyncLoaded, useAudioSyncLoadFailed } from "../lib/audioSyncSettings";
+import {
+  loadAudioSync,
+  useAudioSyncLoaded,
+  useAudioSyncLoadFailed,
+} from "../lib/audioSyncSettings";
 import { api } from "../lib/instances";
 import { goBack, isDriveFileToken, navigate } from "../lib/navigation";
-import { outcomeForEpisode, pendingOutcome, type PendingRoute } from "../lib/episodeRoute";
+import {
+  outcomeForEpisode,
+  pendingOutcome,
+  type PendingRoute,
+} from "../lib/episodeRoute";
 
 /** After this long without an answer, say so (and keep offering Back). */
 const SLOW_MS = 12_000;
@@ -32,7 +40,9 @@ export default function EpisodeResolver({ pending }: Props) {
   const syncLoaded = useAudioSyncLoaded();
   const syncFailed = useAudioSyncLoadFailed();
   const ready = syncLoaded || syncFailed;
-  const [state, setState] = useState<"loading" | "gone" | "unavailable">("loading");
+  const [state, setState] = useState<"loading" | "gone" | "unavailable">(
+    "loading",
+  );
   const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -41,8 +51,13 @@ export default function EpisodeResolver({ pending }: Props) {
   // files first (no listing, no waiting on settings); only if that misses
   // does the full listing below decide found / gone / unavailable.
   const driveFileId =
-    "pendingEpisode" in pending && isDriveFileToken(pending.pendingEpisode.token) ? pending.pendingEpisode.token : null;
-  const [direct, setDirect] = useState<"trying" | "missed">(driveFileId ? "trying" : "missed");
+    "pendingEpisode" in pending &&
+    isDriveFileToken(pending.pendingEpisode.token)
+      ? pending.pendingEpisode.token
+      : null;
+  const [direct, setDirect] = useState<"trying" | "missed">(
+    driveFileId ? "trying" : "missed",
+  );
 
   // Real Back: browser back when the entry beneath IS where this goes (show →
   // episode → reload → Back must not leave two identical show entries),
@@ -68,7 +83,10 @@ export default function EpisodeResolver({ pending }: Props) {
     void episodeByDriveFile(driveFileId)
       .then((episode) => {
         if (!alive) return;
-        if (episode) navigate(outcomeForEpisode(episode, pending.pendingEpisode), { replace: true });
+        if (episode)
+          navigate(outcomeForEpisode(episode, pending.pendingEpisode), {
+            replace: true,
+          });
         else setDirect("missed");
       })
       .catch(() => {
@@ -87,7 +105,8 @@ export default function EpisodeResolver({ pending }: Props) {
       .then((listing) => {
         if (!alive) return;
         const outcome = pendingOutcome(listing, pending);
-        if (outcome.kind === "found") navigate(outcome.route, { replace: true });
+        if (outcome.kind === "found")
+          navigate(outcome.route, { replace: true });
         else setState(outcome.kind);
       })
       .catch(() => {
@@ -111,7 +130,8 @@ export default function EpisodeResolver({ pending }: Props) {
     if (state !== "gone") return;
     const t = setTimeout(leave, 1200);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` reads only `pending`
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` reads
+    // only `pending`
   }, [state, pending]);
 
   return (
@@ -130,7 +150,10 @@ export default function EpisodeResolver({ pending }: Props) {
                   : `Opening ${isShow ? "show" : "episode"}…`}
           </p>
           {state !== "gone" && (
-            <div className="flex justify-center gap-2" style={{ marginTop: 12 }}>
+            <div
+              className="flex justify-center gap-2"
+              style={{ marginTop: 12 }}
+            >
               {(state === "unavailable" || slow) && (
                 <button className="primary-btn" onClick={retry}>
                   Retry

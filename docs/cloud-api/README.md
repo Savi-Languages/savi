@@ -20,6 +20,12 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
 | `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
+| `POST` | `/v2/ai/transcribe` | Speech to text for scene practice; audio is never stored. | [post-ai-transcribe.md](./post-ai-transcribe.md) |
+| `POST` | `/v2/chat/sessions` | Save (or replace) a situation-practice scene's head. | [post-chat-sessions.md](./post-chat-sessions.md) |
+| `POST` | `/v2/chat/sessions/{id}/turns` | Append one turn to a saved scene. | [post-chat-sessions-id-turns.md](./post-chat-sessions-id-turns.md) |
+| `GET` | `/v2/chat/sessions` | The resume list — scene metadata, newest first. | [get-chat-sessions.md](./get-chat-sessions.md) |
+| `GET` | `/v2/chat/sessions/{id}` | One scene: its head and every turn, for reopening it. | [get-chat-sessions-id.md](./get-chat-sessions-id.md) |
+| `DELETE` | `/v2/chat/sessions/{id}` | Remove a scene and its transcript. | [delete-chat-sessions-id.md](./delete-chat-sessions-id.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
@@ -90,6 +96,20 @@ The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened 
 | `DELETE /v2/shows/simulations/{id}` | `DELETE /v2/media/simulations/{id}` | **yes** |
 
 Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.53 — the release that introduced `/v2/media/*`, and so the first whose clients no longer need these aliases.
+
+## Errors
+
+Every non-2xx response carries the same JSON object:
+
+```json
+{ "error": "no configured model is available — …", "component": "cloud.ai", "code": "ai_chain_failed" }
+```
+
+- **`error`** is unchanged from before this convention, so a client that has never heard of the other two behaves exactly as it did.
+- **`component`** and **`code`** are the pair a client shows and a bug report quotes. `code` is explicit where a handler names one and otherwise derived from the status (`bad_request`, `unauthorized`, `not_found`, `too_large`, `rate_limited`, `not_configured`, `upstream_failed`, `unavailable`, `internal`), so **no error is ever anonymous**.
+- Every error logs one line to stderr on its way out — Cloud Logging in production, the terminal in dev — at `INFO` for 4xx (the caller's mistake), `WARNING` for 502/503, `ERROR` for the rest. The log line may carry detail the analytics pipe may not: it is our own log, not a third party's.
+
+Clients turn this into the repo-wide fault object (CLAUDE.md → Errors); `packages/ui`'s `ApiError` reads `component`/`code` off the body and `toSaviError` makes the server's pair the root cause, under whatever the calling layer was trying to do.
 
 ## Caching
 

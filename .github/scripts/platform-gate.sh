@@ -46,13 +46,18 @@ is_platform_path() {
   return 1
 }
 
-# Hits by CONTENT: a platform `cfg` on either side of the diff — `#[cfg(windows)]`,
-# `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`, `cfg!(windows)`,
-# `#[cfg_attr(windows, …)]`. Both sides, so REMOVING platform-specific code
-# is also a reason to run the platforms that code was for.
-cfg_re='\bcfg(_attr)?!?\(.*\b(windows|unix|target_os|target_family|target_env)\b'
+# Hits by CONTENT: a platform `cfg` on either side of the diff —
+# `#[cfg(windows)]`, `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`,
+# `cfg!(windows)`, `#[cfg_attr(windows, …)]`. Both sides, so REMOVING
+# platform-specific code is also a reason to run the platforms that code was
+# for.
+cfg_re='\bcfg(_attr)?!?\(.*\b'
+cfg_re+='(windows|unix|target_os|target_family|target_env)\b'
 has_platform_cfg() {
-  { git show "$base:$1" 2>/dev/null || true; git show "$head:$1" 2>/dev/null || true; } \
+  {
+    git show "$base:$1" 2>/dev/null || true
+    git show "$head:$1" 2>/dev/null || true
+  } \
     | grep -qE "$cfg_re"
 }
 
@@ -75,7 +80,8 @@ fi
 
 # No base to diff against (first push of a branch, or a rev the checkout does
 # not have) — say so and run everything rather than silently skipping.
-if [ -z "$base" ] || [ -z "$head" ] || ! git rev-parse -q --verify "$base^{commit}" >/dev/null \
+if [ -z "$base" ] || [ -z "$head" ] \
+  || ! git rev-parse -q --verify "$base^{commit}" >/dev/null \
    || ! git rev-parse -q --verify "$head^{commit}" >/dev/null; then
   emit true "no base commit to diff against ('$base'..'$head')"
   exit 0
@@ -99,4 +105,5 @@ while IFS= read -r f; do
   fi
 done <<< "$changed"
 
-emit false "no platform-sensitive change in $(printf '%s\n' "$changed" | grep -c .) changed file(s)"
+n_changed="$(printf '%s\n' "$changed" | grep -c .)"
+emit false "no platform-sensitive change in $n_changed changed file(s)"

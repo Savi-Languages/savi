@@ -101,7 +101,9 @@ pub(crate) enum DrainError {
 impl std::fmt::Display for DrainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DrainError::Unauthorized => write!(f, "cloud rejected the account token"),
+            DrainError::Unauthorized => {
+                write!(f, "cloud rejected the account token")
+            }
             DrainError::Other(msg) => write!(f, "{msg}"),
         }
     }
@@ -139,7 +141,9 @@ fn stream_ids(body: &serde_json::Value, key: &str) -> Vec<String> {
         .and_then(|v| v.as_array())
         .map(|rows| {
             rows.iter()
-                .filter_map(|row| row.get("id").and_then(|id| id.as_str()).map(str::to_owned))
+                .filter_map(|row| {
+                    row.get("id").and_then(|id| id.as_str()).map(str::to_owned)
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -203,7 +207,9 @@ pub(crate) async fn drain_cycle(
         .post(format!("{cloud}/v2/events"))
         .bearer_auth(cloud_token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(&batch.body).expect("outbox JSON re-serializes"))
+        .body(
+            serde_json::to_vec(&batch.body).expect("outbox JSON re-serializes"),
+        )
         .send()
         .await
         .map_err(|e| DrainError::Other(format!("cloud push failed: {e}")))?;
@@ -264,7 +270,11 @@ fn emit_to_main(app: &AppHandle, event: &str) {
 /// date → retrying…" without scrolling 2 880 heartbeat lines a day.
 fn set_status(status: &MenuItem<Wry>, last: &mut String, text: &str) {
     if *last != text {
-        let prev = if last.is_empty() { "starting" } else { last.as_str() };
+        let prev = if last.is_empty() {
+            "starting"
+        } else {
+            last.as_str()
+        };
         eprintln!("[savi] cloud sync: {prev} → {text}");
         *last = text.to_string();
     }
@@ -287,13 +297,22 @@ async fn tick(
         match fetch_outbox(client, daemon_base, daemon_token).await {
             Ok(batch) => match batch.moved() {
                 0 => set_status(status, last_status, "signed out"),
-                n if n as u32 >= OUTBOX_LIMIT => {
-                    set_status(status, last_status, &format!("{n}+ events waiting for sign-in"))
-                }
-                n => set_status(status, last_status, &format!("{n} events waiting for sign-in")),
+                n if n as u32 >= OUTBOX_LIMIT => set_status(
+                    status,
+                    last_status,
+                    &format!("{n}+ events waiting for sign-in"),
+                ),
+                n => set_status(
+                    status,
+                    last_status,
+                    &format!("{n} events waiting for sign-in"),
+                ),
             },
             Err(e) => {
-                eprintln!("[savi] cloud sync: daemon unreachable while counting outbox: {e}");
+                eprintln!(
+                    "[savi] cloud sync: daemon unreachable while \
+                     counting outbox: {e}"
+                );
                 set_status(status, last_status, "daemon unreachable");
             }
         }
@@ -329,11 +348,18 @@ async fn tick(
                 // The token died before its expiry said it would (revocation,
                 // clock skew). Same recovery as staleness: ask the webview.
                 emit_to_main(app, "savi://cloud-token-stale");
-                set_status(status, last_status, "waiting for a fresh sign-in token");
+                set_status(
+                    status,
+                    last_status,
+                    "waiting for a fresh sign-in token",
+                );
                 return true;
             }
             Err(e) => {
-                eprintln!("[savi] cloud sync: {e} — events stay queued; retrying next tick");
+                eprintln!(
+                    "[savi] cloud sync: {e} — events stay queued; \
+                     retrying next tick"
+                );
                 set_status(status, last_status, "retrying…");
                 return false;
             }
@@ -362,9 +388,16 @@ pub fn spawn_loop(
         let mut ticks: u64 = 0;
         let mut last_status = String::new();
         loop {
-            let refresh_requested =
-                tick(&client, &app, &daemon_base, &daemon_token, &state, &status, &mut last_status)
-                    .await;
+            let refresh_requested = tick(
+                &client,
+                &app,
+                &daemon_base,
+                &daemon_token,
+                &state,
+                &status,
+                &mut last_status,
+            )
+            .await;
             // Wake the webview's Drive upload loop on the shell's clock too —
             // its own interval suspends with the hidden window just like the
             // old drain did. Harmless when nothing is listening yet.
@@ -414,16 +447,25 @@ mod drain_tests {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            self.calls.lock().unwrap().push((path.to_string(), bearer, body));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((path.to_string(), bearer, body));
         }
 
         fn paths(&self) -> Vec<String> {
-            self.calls.lock().unwrap().iter().map(|(p, _, _)| p.clone()).collect()
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(p, _, _)| p.clone())
+                .collect()
         }
     }
 
     async fn serve(router: Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -433,7 +475,11 @@ mod drain_tests {
 
     /// A fake daemon: serves `outbox` from GET /v2/outbox, acks with
     /// `ack_status`, and records what it saw.
-    async fn fake_daemon(seen: Arc<Seen>, outbox: Value, ack_status: StatusCode) -> String {
+    async fn fake_daemon(
+        seen: Arc<Seen>,
+        outbox: Value,
+        ack_status: StatusCode,
+    ) -> String {
         let get_seen = seen.clone();
         let router = Router::new()
             .route(
@@ -486,17 +532,23 @@ mod drain_tests {
             "encounters": [{ "id": "e1" }, { "id": "e2" }],
             "actions": [{ "id": "a1" }],
         });
-        let daemon = fake_daemon(seen.clone(), batch.clone(), StatusCode::OK).await;
+        let daemon =
+            fake_daemon(seen.clone(), batch.clone(), StatusCode::OK).await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan-tok", &cloud, "jwt-tok")
-            .await
-            .unwrap();
+        let moved =
+            drain_cycle(&client(), &daemon, "lan-tok", &cloud, "jwt-tok")
+                .await
+                .unwrap();
 
         assert_eq!(moved, 3);
         assert_eq!(
             seen.paths(),
-            vec!["daemon:/v2/outbox", "cloud:/v2/events", "daemon:/v2/outbox/ack"]
+            vec![
+                "daemon:/v2/outbox",
+                "cloud:/v2/events",
+                "daemon:/v2/outbox/ack"
+            ]
         );
         let calls = seen.calls.lock().unwrap();
         // The events push carries the full batch VERBATIM…
@@ -508,7 +560,11 @@ mod drain_tests {
         // The ack carries only the ids — including the (empty) sessions.
         assert_eq!(
             calls[2].2,
-            json!({ "encounterIds": ["e1", "e2"], "actionIds": ["a1"], "sessionIds": [] })
+            json!({
+                "encounterIds": ["e1", "e2"],
+                "actionIds": ["a1"],
+                "sessionIds": []
+            })
         );
     }
 
@@ -522,10 +578,13 @@ mod drain_tests {
             "encounters": [], "actions": [],
             "sessions": [{ "id": "s1" }, { "id": "s2" }],
         });
-        let daemon = fake_daemon(seen.clone(), batch.clone(), StatusCode::OK).await;
+        let daemon =
+            fake_daemon(seen.clone(), batch.clone(), StatusCode::OK).await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap();
+        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap();
 
         assert_eq!(moved, 2);
         let calls = seen.calls.lock().unwrap();
@@ -534,7 +593,11 @@ mod drain_tests {
         // the drain-until-empty loop on the same two rows forever.
         assert_eq!(
             calls[2].2,
-            json!({ "encounterIds": [], "actionIds": [], "sessionIds": ["s1", "s2"] })
+            json!({
+                "encounterIds": [],
+                "actionIds": [],
+                "sessionIds": ["s1", "s2"]
+            })
         );
     }
 
@@ -545,7 +608,9 @@ mod drain_tests {
         let daemon = fake_daemon(seen.clone(), batch, StatusCode::OK).await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap();
+        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap();
         assert_eq!(moved, 1);
     }
 
@@ -560,7 +625,9 @@ mod drain_tests {
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap();
+        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap();
 
         assert_eq!(moved, 0);
         assert_eq!(seen.paths(), vec!["daemon:/v2/outbox"]); // only the GET
@@ -575,11 +642,20 @@ mod drain_tests {
             StatusCode::OK,
         )
         .await;
-        let cloud = fake_cloud(seen.clone(), StatusCode::INTERNAL_SERVER_ERROR).await;
+        let cloud =
+            fake_cloud(seen.clone(), StatusCode::INTERNAL_SERVER_ERROR).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap_err();
+        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap_err();
 
-        assert!(matches!(err, DrainError::Other(ref m) if m.contains("push failed")), "{err:?}");
+        assert!(
+            matches!(
+                err,
+                 DrainError::Other(ref m) if m.contains("push failed")
+            ),
+            "{err:?}"
+        );
         assert!(
             !seen.paths().iter().any(|p| p.contains("ack")),
             "a failed push must leave the rows pending"
@@ -599,7 +675,9 @@ mod drain_tests {
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::UNAUTHORIZED).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap_err();
+        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap_err();
 
         assert!(matches!(err, DrainError::Unauthorized), "{err:?}");
         assert!(!seen.paths().iter().any(|p| p.contains("ack")));
@@ -613,16 +691,23 @@ mod drain_tests {
         let seen = Arc::new(Seen::default());
         let daemon = fake_daemon(
             seen.clone(),
-            json!({ "encounters": [{ "id": "e1" }], "actions": [], "sessions": [] }),
+            json!({
+                "encounters": [{ "id": "e1" }],
+                "actions": [],
+                "sessions": []
+            }),
             StatusCode::INTERNAL_SERVER_ERROR,
         )
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt").await.unwrap_err();
+        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+            .await
+            .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: HTTP 500")),
+            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: \
+                 HTTP 500")),
             "{err:?}"
         );
         // The push DID happen before the ack was refused.
@@ -638,7 +723,10 @@ mod drain_tests {
         };
         assert!(session(Some(1_000 + STALE_MARGIN_S - 1)).is_stale(1_000));
         assert!(!session(Some(1_000 + STALE_MARGIN_S + 1)).is_stale(1_000));
-        assert!(session(Some(900)).is_stale(1_000), "already expired is stale");
+        assert!(
+            session(Some(900)).is_stale(1_000),
+            "already expired is stale"
+        );
         assert!(!session(None).is_stale(i64::MAX - 1));
     }
 }

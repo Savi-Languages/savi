@@ -17,7 +17,9 @@ import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase =
-  supabaseUrl && supabaseAnonKey ? createAuthClient(supabaseUrl, supabaseAnonKey) : null;
+  supabaseUrl && supabaseAnonKey
+    ? createAuthClient(supabaseUrl, supabaseAnonKey)
+    : null;
 
 // The shared <AuthGate> handles login/token; once signed in we mount the whole
 // @savi/ui app (episodes + words + synthesis + takes). The re-listen views read
@@ -28,8 +30,9 @@ export default function App() {
     return (
       <div className="auth">
         <p className="auth-sub">
-          Missing Supabase config. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY —
-          locally in <code>apps/.env</code>, in CI as repo variables.
+          Missing Supabase config. Set VITE_SUPABASE_URL and
+          VITE_SUPABASE_ANON_KEY — locally in <code>apps/.env</code>, in CI as
+          repo variables.
         </p>
       </div>
     );
@@ -37,12 +40,20 @@ export default function App() {
   return (
     <AuthGate
       client={supabase}
-      signedIn={(session, signOut) => <IdentifiedApp session={session} signOut={signOut} />}
+      signedIn={(session, signOut) => (
+        <IdentifiedApp session={session} signOut={signOut} />
+      )}
     />
   );
 }
 
-function IdentifiedApp({ session, signOut }: { session: Session; signOut(): void }) {
+function IdentifiedApp({
+  session,
+  signOut,
+}: {
+  session: Session;
+  signOut(): void;
+}) {
   const previousUserId = useRef<string | null>(null);
   const userId = session.user.id;
 

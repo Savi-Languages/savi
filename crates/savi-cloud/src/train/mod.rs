@@ -49,7 +49,7 @@ use savi_core::review::DepthWeights;
 
 use dataset::Dataset;
 use loss::{CalibrationBin, LossStats};
-use select::{Selection, SearchBudget, CHI2_1DF_BONFERRONI};
+use select::{SearchBudget, Selection, CHI2_1DF_BONFERRONI};
 
 /// Everything one training run learned — written to stdout as a human report
 /// and to disk as JSON.
@@ -118,7 +118,10 @@ pub struct ExposureBucket {
     pub mean_predicted: f64,
 }
 
-fn exposure_buckets(dataset: &Dataset, weights: DepthWeights) -> Vec<ExposureBucket> {
+fn exposure_buckets(
+    dataset: &Dataset,
+    weights: DepthWeights,
+) -> Vec<ExposureBucket> {
     let exposures = dataset.prior_exposures();
     let firsts: std::collections::HashSet<&String> = dataset
         .examples()
@@ -139,8 +142,10 @@ fn exposure_buckets(dataset: &Dataset, weights: DepthWeights) -> Vec<ExposureBuc
     [(0, 2), (3, 4), (5, 7), (8, 12), (13, 20), (21, usize::MAX)]
         .into_iter()
         .filter_map(|(lo, hi)| {
-            let inside: Vec<&(usize, f64, bool)> =
-                rows.iter().filter(|(n, _, _)| *n >= lo && *n <= hi).collect();
+            let inside: Vec<&(usize, f64, bool)> = rows
+                .iter()
+                .filter(|(n, _, _)| *n >= lo && *n <= hi)
+                .collect();
             if inside.is_empty() {
                 return None;
             }
@@ -149,8 +154,11 @@ fn exposure_buckets(dataset: &Dataset, weights: DepthWeights) -> Vec<ExposureBuc
                 min_encounters: lo,
                 max_encounters: hi,
                 n,
-                observed_recall: inside.iter().filter(|(_, _, y)| *y).count() as f64 / n as f64,
-                mean_predicted: inside.iter().map(|(_, r, _)| r).sum::<f64>() / n as f64,
+                observed_recall: inside.iter().filter(|(_, _, y)| *y).count()
+                    as f64
+                    / n as f64,
+                mean_predicted: inside.iter().map(|(_, r, _)| r).sum::<f64>()
+                    / n as f64,
             })
         })
         .collect()
@@ -195,7 +203,12 @@ fn history_split(
         .into_iter()
         .map(|(group, want_first)| {
             let a = split(anchored, want_first);
-            HistorySplit { group, n: a.n, anchored: a, fitted: split(fitted, want_first) }
+            HistorySplit {
+                group,
+                n: a.n,
+                anchored: a,
+                fitted: split(fitted, want_first),
+            }
         })
         .collect()
 }
@@ -223,7 +236,10 @@ fn percentile(sorted: &[f64], q: f64) -> f64 {
     sorted[idx]
 }
 
-fn state_percentiles(obs: &[savi_core::review::ReviewObservation], kept: &std::collections::HashSet<String>) -> StatePercentiles {
+fn state_percentiles(
+    obs: &[savi_core::review::ReviewObservation],
+    kept: &std::collections::HashSet<String>,
+) -> StatePercentiles {
     let mut elapsed: Vec<f64> = Vec::new();
     let mut stability: Vec<f64> = Vec::new();
     for o in obs.iter().filter(|o| kept.contains(&o.review_id)) {
@@ -268,8 +284,11 @@ pub fn run(
     let anchored_preds = dataset.predictions(anchored, None);
     let base_rate = loss::base_rate_loss(&anchored_preds);
     let anchored_stats = loss::evaluate(&anchored_preds);
-    let first_review_examples =
-        dataset.examples().iter().filter(|e| e.prior_reviews == 0).count();
+    let first_review_examples = dataset
+        .examples()
+        .iter()
+        .filter(|e| e.prior_reviews == 0)
+        .count();
 
     let mut report = TrainingReport {
         lang: lang.to_string(),
@@ -281,7 +300,10 @@ pub fn run(
         exclusions: dataset.exclusions,
         first_review_examples,
         selection_counts: dataset.selection_counts(),
-        state_at_review: state_percentiles(&dataset.observe(anchored), dataset.kept_ids()),
+        state_at_review: state_percentiles(
+            &dataset.observe(anchored),
+            dataset.kept_ids(),
+        ),
         base_rate,
         anchored: anchored_stats,
         fitted: anchored_stats,
@@ -298,7 +320,8 @@ pub fn run(
 
     if report.examples < 30 {
         report.halted = Some(format!(
-            "only {} usable examples after exclusions — too few to fit anything",
+            "only {} usable examples after exclusions — too few to fit \
+             anything",
             report.examples
         ));
         return report;
@@ -309,8 +332,10 @@ pub fn run(
     // than its depth weights, and fitting them would paper over it.
     if anchored_stats.log_loss >= base_rate.log_loss {
         report.halted = Some(format!(
-            "the anchored model ({:.4} nats) does not beat a constant predictor ({:.4} nats). \
-             The calibration table below shows where the memory model is mispredicting.",
+            "the anchored model ({:.4} nats) does not beat a constant \
+             predictor ({:.4} nats). \
+             The calibration table below shows where the memory model is \
+              mispredicting.",
             anchored_stats.log_loss, base_rate.log_loss
         ));
         if !force {
@@ -340,7 +365,11 @@ pub fn run(
     // do not yet understand the model's failure, and adopting weights fitted
     // through an unexplained failure is how a data bug becomes a parameter.
     report.adopt = cv.adopt && report.halted.is_none();
-    report.recommended = if report.adopt { selection.weights } else { anchored };
+    report.recommended = if report.adopt {
+        selection.weights
+    } else {
+        anchored
+    };
     report.selection = Some(selection);
     report.cv = Some(cv);
     report
@@ -365,7 +394,8 @@ impl TrainingReport {
         );
         let _ = writeln!(
             s,
-            "  excluded              {} no prior state, {} same-session repeats",
+            "  excluded              {} no prior state, {} same-session \
+             repeats",
             self.exclusions.no_prior_state, self.exclusions.same_session_repeat
         );
         let _ = writeln!(
@@ -373,26 +403,37 @@ impl TrainingReport {
             "  usable examples       {}  ({} of them a card's first rating)",
             self.examples, self.first_review_examples
         );
-        let _ = writeln!(s, "  observed recall rate  {:.3}", self.anchored.observed_rate);
+        let _ = writeln!(
+            s,
+            "  observed recall rate  {:.3}",
+            self.anchored.observed_rate
+        );
         let (explore, urgency, unknown) = self.selection_counts;
         let _ = writeln!(
             s,
-            "  selection             {explore} exploration / {urgency} urgency / {unknown} unknown"
+            "  selection             {explore} exploration / {urgency} urgency \
+                 / {unknown} unknown"
         );
         if explore < 100 {
             let _ = writeln!(
                 s,
-                "    ⚠ every result below describes words the SCHEDULER chose to ask about.\n      \
-                 The exploration slice is the only unbiased sample; it needs to grow\n      \
+                "    ⚠ every result below describes words the SCHEDULER chose \
+                 to ask about.\n      \
+                 The exploration slice is the only unbiased sample; it needs \
+                  to grow\n      \
                  before any of this can be called a measurement of the model."
             );
         }
 
         let st = &self.state_at_review;
-        let _ = writeln!(s, "\n── what the prediction was made from (p25 / median / p75) ──");
         let _ = writeln!(
             s,
-            "  days since anchor     {:.2} / {:.2} / {:.2}   ({:.0}% under one day)",
+            "\n── what the prediction was made from (p25 / median / p75) ──"
+        );
+        let _ = writeln!(
+            s,
+            "  days since anchor     {:.2} / {:.2} / {:.2}   ({:.0}% under one \
+                 day)",
             st.elapsed_days_p25,
             st.elapsed_days_median,
             st.elapsed_days_p75,
@@ -407,9 +448,14 @@ impl TrainingReport {
         if !self.by_exposure.is_empty() {
             let _ = writeln!(
                 s,
-                "\n── does more exposure predict recall? (first ratings only, no model) ──"
+                "\n── does more exposure predict recall? (first ratings only, \
+                     no model) ──"
             );
-            let _ = writeln!(s, "  {:<16} {:>6} {:>11} {:>11}", "encounters", "n", "observed", "predicted");
+            let _ = writeln!(
+                s,
+                "  {:<16} {:>6} {:>11} {:>11}",
+                "encounters", "n", "observed", "predicted"
+            );
             for b in &self.by_exposure {
                 let label = if b.max_encounters == usize::MAX {
                     format!("{}+", b.min_encounters)
@@ -424,9 +470,12 @@ impl TrainingReport {
             }
         }
 
-
         let _ = writeln!(s, "\n── log-loss (nats, lower is better) ──");
-        let _ = writeln!(s, "  base rate (constant)  {:.4}", self.base_rate.log_loss);
+        let _ = writeln!(
+            s,
+            "  base rate (constant)  {:.4}",
+            self.base_rate.log_loss
+        );
         let _ = writeln!(
             s,
             "  anchored weights      {:.4}   mean prediction {:.3}",
@@ -443,18 +492,29 @@ impl TrainingReport {
         if let Some(halt) = &self.halted {
             let _ = writeln!(s, "\n⚠ HALTED — {halt}");
             if self.selection.is_none() {
-                let _ = writeln!(s, "  (re-run with --force to fit anyway, as a diagnostic)");
-                let _ =
-                    write!(s, "{}", render_calibration("anchored", &self.calibration_anchored));
+                let _ = writeln!(
+                    s,
+                    "  (re-run with --force to fit anyway, as a diagnostic)"
+                );
+                let _ = write!(
+                    s,
+                    "{}",
+                    render_calibration("anchored", &self.calibration_anchored)
+                );
                 return s;
             }
-            let _ = writeln!(s, "  --force: fitting anyway, for diagnosis. Nothing will be adopted.");
+            let _ = writeln!(
+                s,
+                "  --force: fitting anyway, for diagnosis. \
+                 Nothing will be adopted."
+            );
         }
 
         if let Some(sel) = &self.selection {
             let _ = writeln!(
                 s,
-                "\n── which weights the data can move (χ² bar {:.2}, uncorrected {:.2}) ──",
+                "\n── which weights the data can move (χ² bar {:.2}, \
+                     uncorrected {:.2}) ──",
                 sel.threshold, sel.threshold_uncorrected
             );
             let _ = writeln!(
@@ -478,9 +538,21 @@ impl TrainingReport {
         }
 
         if let Some(cv) = &self.cv {
-            let _ = writeln!(s, "\n── {}-fold cross-validation, grouped by card ──", cv.folds);
-            let _ = writeln!(s, "  anchored (out-of-fold) {:.4}", cv.anchored.log_loss);
-            let _ = writeln!(s, "  fitted   (out-of-fold) {:.4}", cv.fitted.log_loss);
+            let _ = writeln!(
+                s,
+                "\n── {}-fold cross-validation, grouped by card ──",
+                cv.folds
+            );
+            let _ = writeln!(
+                s,
+                "  anchored (out-of-fold) {:.4}",
+                cv.anchored.log_loss
+            );
+            let _ = writeln!(
+                s,
+                "  fitted   (out-of-fold) {:.4}",
+                cv.fitted.log_loss
+            );
             let _ = writeln!(
                 s,
                 "  improvement            {:+.4} ± {:.4}  ({:.2} SE)",
@@ -517,16 +589,25 @@ impl TrainingReport {
             }
         }
 
-        let _ = write!(s, "\n{}", render_calibration("anchored", &self.calibration_anchored));
+        let _ = write!(
+            s,
+            "\n{}",
+            render_calibration("anchored", &self.calibration_anchored)
+        );
         if !self.calibration_fitted.is_empty() {
-            let _ = write!(s, "{}", render_calibration("fitted", &self.calibration_fitted));
+            let _ = write!(
+                s,
+                "{}",
+                render_calibration("fitted", &self.calibration_fitted)
+            );
         }
 
         let _ = writeln!(
             s,
             "\n── recommendation ──\n  {}",
             if self.adopt {
-                "ADOPT — write `recommended` into crates/savi-core/data/depth_weights.json"
+                "ADOPT — write `recommended` into \
+                     crates/savi-core/data/depth_weights.json"
             } else {
                 "KEEP ANCHORED — no change to depth_weights.json"
             }
@@ -539,7 +620,11 @@ fn render_calibration(label: &str, bins: &[CalibrationBin]) -> String {
     use std::fmt::Write;
     let mut s = String::new();
     let _ = writeln!(s, "── calibration ({label}) ──");
-    let _ = writeln!(s, "  {:<12} {:>6} {:>10} {:>10} {:>8}", "bucket", "n", "predicted", "observed", "gap");
+    let _ = writeln!(
+        s,
+        "  {:<12} {:>6} {:>10} {:>10} {:>8}",
+        "bucket", "n", "predicted", "observed", "gap"
+    );
     for b in bins.iter().filter(|b| b.n > 0) {
         let _ = writeln!(
             s,

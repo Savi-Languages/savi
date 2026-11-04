@@ -17,7 +17,8 @@ export function createAuthClient(
 ): SupabaseClient {
   if (!url || !anonKey) {
     throw new Error(
-      "createAuthClient: missing Supabase url / anon key (set VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY)",
+      "createAuthClient: missing Supabase url / anon key (set " +
+        "VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY)",
     );
   }
   return createClient(url, anonKey, {

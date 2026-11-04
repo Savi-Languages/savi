@@ -3,18 +3,30 @@ import { PlaybackTracker } from "./playbackTracker";
 import type { SidecarLine } from "./types";
 
 function line(index: number, startMs: number, endMs: number): SidecarLine {
-  return { index, text: `line ${index}`, startMs, endMs, sourceStartMs: startMs };
+  return {
+    index,
+    text: `line ${index}`,
+    startMs,
+    endMs,
+    sourceStartMs: startMs,
+  };
 }
 
 // L0 [0,1000) L1 [1000,2000) L2 [2000,4000)
-const LINES: SidecarLine[] = [line(0, 0, 1000), line(1, 1000, 2000), line(2, 2000, 4000)];
+const LINES: SidecarLine[] = [
+  line(0, 0, 1000),
+  line(1, 1000, 2000),
+  line(2, 2000, 4000),
+];
 
 let heard: Array<{ lineIndex: number; atMs: number }>;
 let tracker: PlaybackTracker;
 
 beforeEach(() => {
   heard = [];
-  tracker = new PlaybackTracker(LINES, (lineIndex, atMs) => heard.push({ lineIndex, atMs }));
+  tracker = new PlaybackTracker(LINES, (lineIndex, atMs) =>
+    heard.push({ lineIndex, atMs }),
+  );
 });
 
 function tickAll(times: number[]) {
@@ -35,19 +47,24 @@ describe("sequential playback", () => {
   });
 
   it("does not fire when less than 50% of the line played", () => {
-    tickAll([600, 850, 1000, 1250]); // only 400ms of L0 heard before the transition
+    // only 400ms of L0 heard before the transition
+    tickAll([600, 850, 1000, 1250]);
     expect(heard).toEqual([]);
   });
 
   it("fires the final line when playback runs past its end", () => {
-    tickAll([2000, 2500, 3000, 3500, 4000]); // 4000 is past L2's end -> index -1
+    // 4000 is past L2's end -> index -1
+    tickAll([2000, 2500, 3000, 3500, 4000]);
     expect(heard.map((h) => h.lineIndex)).toEqual([2]);
   });
 
-  it("handles repeated identical ticks without crashing or double-firing", () => {
-    tickAll([0, 0, 500, 500, 1000, 1000]);
-    expect(heard.map((h) => h.lineIndex)).toEqual([0]);
-  });
+  it(
+    "handles repeated identical ticks " + "without crashing or double-firing",
+    () => {
+      tickAll([0, 0, 500, 500, 1000, 1000]);
+      expect(heard.map((h) => h.lineIndex)).toEqual([0]);
+    },
+  );
 });
 
 describe("seeks", () => {
@@ -74,17 +91,23 @@ describe("seeks", () => {
     expect(heard.map((h) => h.lineIndex)).toEqual([0, 0, 1]);
   });
 
-  it("spends the credit on firing, so a scrub back does not re-fire for free", () => {
-    // The failure this guards: L1 has already banked 100% of its duration, so
-    // without consuming that credit, dipping into it for 1ms would emit again.
-    tickAll([1000, 1500, 2000]); // L1 played in full -> fires
-    expect(heard.map((h) => h.lineIndex)).toEqual([1]);
+  it(
+    "spends the credit on firing, " +
+      "so a scrub back does not re-fire for free",
+    () => {
+      // The failure this guards: L1 has already banked 100% of its duration, so
+      // without consuming that credit, dipping into it for 1ms would emit
+      // again.
+      tickAll([1000, 1500, 2000]); // L1 played in full -> fires
+      expect(heard.map((h) => h.lineIndex)).toEqual([1]);
 
-    tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
-    tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
-    tracker.tick(5000); // leave via a big forward seek (delta > 2000, uncredited)
-    expect(heard.map((h) => h.lineIndex)).toEqual([1]);
-  });
+      tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
+      tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
+      // leave via a big forward seek (delta > 2000, uncredited)
+      tracker.tick(5000);
+      expect(heard.map((h) => h.lineIndex)).toEqual([1]);
+    },
+  );
 
   it("skipping across a line never fires it", () => {
     // Seek deltas are never credited, so scrubbing through the episode
@@ -98,14 +121,19 @@ describe("seeks", () => {
 });
 
 describe("flush", () => {
-  it("fires a qualified in-progress line (episode ended mid-line) exactly once", () => {
-    tickAll([2000, 2500, 3000, 3900]); // 1900ms of L2 (>= 1000ms), still inside it
-    expect(heard).toEqual([]);
-    tracker.flush();
-    expect(heard.map((h) => h.lineIndex)).toEqual([2]);
-    tracker.flush();
-    expect(heard.map((h) => h.lineIndex)).toEqual([2]);
-  });
+  it(
+    "fires a qualified in-progress line (episode ended mid-line) exactly " +
+      "once",
+    () => {
+      // 1900ms of L2 (>= 1000ms), still inside it
+      tickAll([2000, 2500, 3000, 3900]);
+      expect(heard).toEqual([]);
+      tracker.flush();
+      expect(heard.map((h) => h.lineIndex)).toEqual([2]);
+      tracker.flush();
+      expect(heard.map((h) => h.lineIndex)).toEqual([2]);
+    },
+  );
 
   it("does not fire an unqualified line", () => {
     tickAll([2000, 2400]);
@@ -127,7 +155,9 @@ describe("reset", () => {
 describe("options", () => {
   it("respects a custom minPlayedFraction", () => {
     const strict: Array<number> = [];
-    const t = new PlaybackTracker(LINES, (i) => strict.push(i), { minPlayedFraction: 0.9 });
+    const t = new PlaybackTracker(LINES, (i) => strict.push(i), {
+      minPlayedFraction: 0.9,
+    });
     t.tick(200);
     t.tick(700); // 500ms of L0 = 50% < 90%
     t.tick(1200);
@@ -136,10 +166,13 @@ describe("options", () => {
 
   it("respects a custom maxTickDeltaMs for seek detection", () => {
     const fired: Array<number> = [];
-    const t = new PlaybackTracker(LINES, (i) => fired.push(i), { maxTickDeltaMs: 100 });
+    const t = new PlaybackTracker(LINES, (i) => fired.push(i), {
+      maxTickDeltaMs: 100,
+    });
     t.tick(0);
     t.tick(600); // delta 600 > 100 -> treated as a seek, nothing accumulates
-    t.tick(1100); // delta 500 > 100 -> same; transition out of L0 without credit
+    // delta 500 > 100 -> same; transition out of L0 without credit
+    t.tick(1100);
     expect(fired).toEqual([]);
   });
 });
@@ -156,20 +189,26 @@ describe("screen-off gaps (SV-59)", () => {
 
   function longTracker() {
     const out: Array<{ lineIndex: number; atMs: number }> = [];
-    const t = new PlaybackTracker(LONG, (lineIndex, atMs) => out.push({ lineIndex, atMs }));
+    const t = new PlaybackTracker(LONG, (lineIndex, atMs) =>
+      out.push({ lineIndex, atMs }),
+    );
     return { t, out };
   }
 
-  it("credits and fires every line a long, real stretch of playback crossed", () => {
-    const { t, out } = longTracker();
-    t.tick(0, { wallMs: 1_000_000 });
-    // 31 s of media in 31 s of wall time — no ticks in between.
-    t.tick(31_000, { wallMs: 1_031_000 });
-    expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2]);
-    t.tick(34_000, { wallMs: 1_034_000 });
-    t.tick(35_000, { wallMs: 1_035_000 });
-    expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2, 3]);
-  });
+  it(
+    "credits and fires every line a long, " +
+      "real stretch of playback crossed",
+    () => {
+      const { t, out } = longTracker();
+      t.tick(0, { wallMs: 1_000_000 });
+      // 31 s of media in 31 s of wall time — no ticks in between.
+      t.tick(31_000, { wallMs: 1_031_000 });
+      expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2]);
+      t.tick(34_000, { wallMs: 1_034_000 });
+      t.tick(35_000, { wallMs: 1_035_000 });
+      expect(out.map((h) => h.lineIndex)).toEqual([0, 1, 2, 3]);
+    },
+  );
 
   it("scales by playback rate", () => {
     const { t, out } = longTracker();
@@ -194,14 +233,19 @@ describe("screen-off gaps (SV-59)", () => {
     expect(out).toEqual([]);
   });
 
-  it("re-anchoring around a seek stops a seek-then-stall from counting as listening", () => {
-    const { t, out } = longTracker();
-    t.tick(1000, { wallMs: 0 });
-    // The player ticks at the old spot just before the seek and at the new
-    // spot right after it, so the stall that follows measures from 31 s.
-    t.tick(1000, { wallMs: 10 });
-    t.tick(31_000, { wallMs: 11 });
-    t.tick(31_000, { wallMs: 9 * 60_000 }); // a 9-minute stall at the new spot
-    expect(out).toEqual([]);
-  });
+  it(
+    "re-anchoring around a seek stops a " +
+      "seek-then-stall from counting as listening",
+    () => {
+      const { t, out } = longTracker();
+      t.tick(1000, { wallMs: 0 });
+      // The player ticks at the old spot just before the seek and at the new
+      // spot right after it, so the stall that follows measures from 31 s.
+      t.tick(1000, { wallMs: 10 });
+      t.tick(31_000, { wallMs: 11 });
+      // a 9-minute stall at the new spot
+      t.tick(31_000, { wallMs: 9 * 60_000 });
+      expect(out).toEqual([]);
+    },
+  );
 });

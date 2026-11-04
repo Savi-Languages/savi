@@ -89,7 +89,11 @@ static MIN: LazyLock<Severity> = LazyLock::new(|| {
     std::env::var("SAVI_LOG")
         .ok()
         .and_then(|v| Severity::parse(&v))
-        .unwrap_or(if on_cloud_run() { Severity::Info } else { Severity::Warning })
+        .unwrap_or(if on_cloud_run() {
+            Severity::Info
+        } else {
+            Severity::Warning
+        })
 });
 
 static STRUCTURED: LazyLock<bool> = LazyLock::new(on_cloud_run);
@@ -116,7 +120,8 @@ pub fn emit(severity: Severity, message: &str) {
         // dependency to say the same thing.
         println!(
             "{}",
-            serde_json::json!({ "severity": severity.as_str(), "message": message })
+            serde_json::json!({ "severity": severity.as_str(),
+                 "message": message })
         );
     } else {
         println!("[{}] {message}", severity.as_str().to_ascii_lowercase());
@@ -136,27 +141,32 @@ macro_rules! savi_log {
 
 #[macro_export]
 macro_rules! savi_debug {
-    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Debug, $($arg)*) };
+    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Debug,
+         $($arg)*) };
 }
 
 #[macro_export]
 macro_rules! savi_info {
-    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Info, $($arg)*) };
+    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Info,
+         $($arg)*) };
 }
 
 #[macro_export]
 macro_rules! savi_notice {
-    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Notice, $($arg)*) };
+    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Notice,
+         $($arg)*) };
 }
 
 #[macro_export]
 macro_rules! savi_warn {
-    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Warning, $($arg)*) };
+    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Warning,
+         $($arg)*) };
 }
 
 #[macro_export]
 macro_rules! savi_error {
-    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Error, $($arg)*) };
+    ($($arg:tt)*) => { $crate::savi_log!($crate::logging::Severity::Error,
+         $($arg)*) };
 }
 
 #[cfg(test)]
@@ -199,11 +209,12 @@ mod tests {
     fn a_structured_line_is_one_json_object_per_message() {
         // The contract Cloud Logging parses. Multi-line or unescaped output
         // would be ingested as text and lose the severity.
-        let line =
-            serde_json::json!({ "severity": Severity::Notice.as_str(), "message": "a \"quoted\"\nmessage" })
-                .to_string();
+        let line = serde_json::json!({ "severity": Severity::Notice.as_str(),
+                 "message": "a \"quoted\"\nmessage" })
+        .to_string();
         assert!(!line.contains('\n'), "must be a single line: {line}");
-        let back: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+        let back: serde_json::Value =
+            serde_json::from_str(&line).expect("valid JSON");
         assert_eq!(back["severity"], "NOTICE");
         assert_eq!(back["message"], "a \"quoted\"\nmessage");
     }

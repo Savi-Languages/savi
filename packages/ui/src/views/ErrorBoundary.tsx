@@ -16,7 +16,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 interface Props {
   children: ReactNode;
   /** Changing this resets the boundary — pass the route, so navigating away
-   *  from a broken page clears the error instead of stranding the user on it. */
+   *  from a broken page clears the error instead of stranding the user on it.
+   */
   resetKey?: unknown;
 }
 
@@ -49,19 +50,30 @@ export default class ErrorBoundary extends Component<Props, State> {
 
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-3 p-6">
-        <h1 className="text-xl font-semibold tracking-tight">This page hit a problem</h1>
+        <h1 className="text-xl font-semibold tracking-tight">
+          This page hit a problem
+        </h1>
         <p className="text-[15px] text-muted">
-          The rest of the app still works — switch tabs and come back. If it keeps happening,
-          the most common cause is a backend older than this build: restart the local cloud so
-          it matches.
+          The rest of the app still works — switch tabs and come back. If it
+          keeps happening, the most common cause is a backend older than this
+          build: restart the local cloud so it matches.
         </p>
-        <pre className="overflow-x-auto rounded-card border border-border bg-surface p-3 text-xs text-muted">
+        <pre
+          className={
+            "overflow-x-auto rounded-card border border-border bg-surface " +
+            "p-3 " +
+            "text-xs text-muted"
+          }
+        >
           {error.message || String(error)}
         </pre>
         <button
           type="button"
           onClick={() => this.setState({ error: null })}
-          className="min-h-11 self-start rounded-[10px] border border-border px-4 text-[15px] text-accent hover:bg-surface-2"
+          className={
+            "min-h-11 self-start rounded-[10px] border border-border px-4 " +
+            "text-[15px] text-accent hover:bg-surface-2"
+          }
         >
           Try again
         </button>

@@ -1,4 +1,5 @@
-// savi player service worker — offline-first shell + downloaded-episode serving.
+// savi player service worker — offline-first shell + downloaded-episode
+// serving.
 //
 // BUILD: compiled by a second Vite pass (vite.sw.config.ts) into a single
 // self-contained classic-script IIFE at dist/sw.js — no Workbox, no runtime
@@ -27,9 +28,18 @@
 
 import { driveAudioFileId } from "./lib/driveAudioPath";
 import { createDriveAudioProxy } from "./lib/driveProxy";
-import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
+import {
+  audioPath,
+  episodeCacheName,
+  matchByPathname,
+  sidecarPath,
+} from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
-import { DRIVE_TOKEN, requestDriveToken, type TokenClients } from "./lib/swDriveToken";
+import {
+  DRIVE_TOKEN,
+  requestDriveToken,
+  type TokenClients,
+} from "./lib/swDriveToken";
 
 // Injected by vite.sw.config.ts `define`.
 declare const __PRECACHE_MANIFEST__: string[];
@@ -46,7 +56,10 @@ interface FetchEventLike extends ExtendableEventLike {
   respondWith(response: Response | Promise<Response>): void;
 }
 interface SwGlobal {
-  addEventListener(type: "install" | "activate", listener: (e: ExtendableEventLike) => void): void;
+  addEventListener(
+    type: "install" | "activate",
+    listener: (e: ExtendableEventLike) => void,
+  ): void;
   addEventListener(type: "fetch", listener: (e: FetchEventLike) => void): void;
   addEventListener(type: "message", listener: (e: MessageEvent) => void): void;
   skipWaiting(): Promise<void>;
@@ -77,7 +90,11 @@ sw.addEventListener("install", (event) => {
   event.waitUntil(
     sw.caches.open(SHELL_CACHE).then((cache) =>
       // cache:"reload" bypasses the HTTP cache so the precache is fresh.
-      cache.addAll(__PRECACHE_MANIFEST__.map((url) => new Request(url, { cache: "reload" }))),
+      cache.addAll(
+        __PRECACHE_MANIFEST__.map(
+          (url) => new Request(url, { cache: "reload" }),
+        ),
+      ),
     ),
   );
   // No skipWaiting() here: updates wait until the page applies them
@@ -114,7 +131,8 @@ sw.addEventListener("message", (event) => {
 
 sw.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return; // writes pass through — offlineQueue owns them
+  // writes pass through — offlineQueue owns them
+  if (request.method !== "GET") return;
 
   const url = new URL(request.url);
 
@@ -160,7 +178,10 @@ let tokenPull: Promise<string | null> | null = null;
 
 /** A token to use: the held one, else one pulled from a page. `force` discards
  *  the held one first (Drive just rejected it). */
-async function driveTokenFor(clientId: string, force: boolean): Promise<string | null> {
+async function driveTokenFor(
+  clientId: string,
+  force: boolean,
+): Promise<string | null> {
   if (driveToken && !force) return driveToken;
   tokenPull ??= requestDriveToken(sw.clients, clientId, force).finally(() => {
     tokenPull = null;
@@ -181,11 +202,17 @@ async function driveFetch(
 ): Promise<Response | null> {
   let token = await driveTokenFor(clientId, false);
   if (!token) return null;
-  let res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
+  let res = await fetch(url, {
+    headers: { ...headers, authorization: `Bearer ${token}` },
+    signal,
+  });
   if (res.status === 401) {
     token = await driveTokenFor(clientId, true);
     if (!token) return res;
-    res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
+    res = await fetch(url, {
+      headers: { ...headers, authorization: `Bearer ${token}` },
+      signal,
+    });
   }
   return res;
 }
@@ -195,7 +222,10 @@ async function driveFetch(
  * downloaded; plain passthrough otherwise (the daemon's ServeFile already
  * answers Range requests itself when online).
  */
-async function serveAudio(request: Request, episodeId: string): Promise<Response> {
+async function serveAudio(
+  request: Request,
+  episodeId: string,
+): Promise<Response> {
   const cacheName = episodeCacheName(episodeId);
   if (await sw.caches.has(cacheName)) {
     const cache = await sw.caches.open(cacheName);
@@ -203,7 +233,11 @@ async function serveAudio(request: Request, episodeId: string): Promise<Response
     if (cached) {
       // Cache.match returns a fresh copy each call, so consuming it is safe.
       const body = await cached.arrayBuffer();
-      const built = buildRangeResponse(body, request.headers.get("range"), cached.headers.get("content-type"));
+      const built = buildRangeResponse(
+        body,
+        request.headers.get("range"),
+        cached.headers.get("content-type"),
+      );
       return new Response(built.body, {
         status: built.status,
         statusText: built.statusText,
@@ -244,7 +278,10 @@ async function cachedSidecar(episodeId: string): Promise<Response | undefined> {
   return matchByPathname(cache, sidecarPath(episodeId));
 }
 
-async function refreshSidecar(episodeId: string, response: Response): Promise<void> {
+async function refreshSidecar(
+  episodeId: string,
+  response: Response,
+): Promise<void> {
   try {
     if (!(await sw.caches.has(episodeCacheName(episodeId)))) return;
     const cache = await sw.caches.open(episodeCacheName(episodeId));

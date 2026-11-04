@@ -30,9 +30,9 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-# A force-push should not leave two runs racing over the same branch. Superseding
-# an in-flight run is safe here — unlike the release workflow, nothing is
-# published.
+# A force-push should not leave two runs racing over the same branch.
+# Superseding an in-flight run is safe here — unlike the release workflow,
+# nothing is published.
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
@@ -53,7 +53,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savi/web exec playwright install --with-deps chromium webkit
+      - run: |
+          pnpm --filter @savi/web exec playwright install \
+            --with-deps chromium webkit
       - run: pnpm test:mobile
       - uses: actions/upload-artifact@v4
         if: always()
@@ -116,18 +118,21 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
-      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
-      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
-      # test above never runs it, and a plain `--ignored` run without
-      # `--release` would silently compile the assertion away and pass green
-      # (it now panics loudly in that case instead). This is the only step
-      # that actually exercises the 60s ceiling.
+      # The SV-48 perf regression guard
+      # (crates/savi-core/tests/simulate_scale.rs) is #[ignore]d AND its
+      # assertion is #[cfg(not(debug_assertions))] — the test above never runs
+      # it, and a plain `--ignored` run without `--release` would silently
+      # compile the assertion away and pass green (it now panics loudly in that
+      # case instead). This is the only step that actually exercises the 60s
+      # ceiling.
       #
       # Here only, not on the platform legs: a release build of savi-core is
       # the single most expensive step in this workflow, and the ceiling it
       # guards is about the algorithm, not the host.
       - name: savi-core perf guard (simulate_scale, release)
-        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
+        run: |
+          cargo test -p savi-core --release --test simulate_scale \
+            -- --ignored
 
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
@@ -144,8 +149,10 @@ jobs:
       - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
-          cargo check -p savi-daemon --all-targets --target x86_64-pc-windows-gnu
+          sudo apt-get install -y -qq --no-install-recommends \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          cargo check -p savi-daemon --all-targets \
+            --target x86_64-pc-windows-gnu
 
   # Decides whether `rust-platforms` runs. ~10 seconds on ubuntu, so the
   # decision itself costs nothing worth counting. The rule lives in the script
@@ -162,7 +169,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Full history: the gate diffs against the pre-push commit on main,
-          # which a shallow checkout does not have. The repo is small; this is seconds.
+          # which a shallow checkout does not have. The repo is small; this is
+          # seconds.
           fetch-depth: 0
 
       - name: Gate self-test
@@ -178,7 +186,8 @@ jobs:
           HEAD: ${{ github.sha }}
         run: |
           bash .github/scripts/platform-gate.sh "$BASE" "$HEAD"
-          echo "::notice title=Platform gate::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
+          reason="$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
+          echo "::notice title=Platform gate::$reason"
 
   rust-platforms:
     # BOTH shipping platforms, each on its own machine — when `gate` says so.

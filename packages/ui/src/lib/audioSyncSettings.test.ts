@@ -26,7 +26,13 @@ class MemoryStorage implements KeyValueStore {
 }
 
 /** ApiClient over a handler that sees (method, path, body). */
-function client(handler: (method: string, path: string, body: unknown) => { status?: number; json?: unknown }) {
+function client(
+  handler: (
+    method: string,
+    path: string,
+    body: unknown,
+  ) => { status?: number; json?: unknown },
+) {
   const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
@@ -36,7 +42,11 @@ function client(handler: (method: string, path: string, body: unknown) => { stat
       headers: { "content-type": "application/json" },
     });
   }) as typeof fetch;
-  return new ApiClient({ fetchFn: fn, storage: new MemoryStorage(), defaultOrigin: "http://c.local" });
+  return new ApiClient({
+    fetchFn: fn,
+    storage: new MemoryStorage(),
+    defaultOrigin: "http://c.local",
+  });
 }
 
 afterEach(() => resetAudioSync());
@@ -49,7 +59,11 @@ describe("loadAudioSync", () => {
           json: {
             settings: {
               audioSync: {
-                value: { enabled: true, vaultPath: "Learning/Savi", vaultFolderId: "f1" },
+                value: {
+                  enabled: true,
+                  vaultPath: "Learning/Savi",
+                  vaultFolderId: "f1",
+                },
                 version: 3,
                 updatedAtMs: 100,
               },
@@ -81,10 +95,19 @@ describe("loadAudioSync", () => {
 
   it("normalizes a malformed stored value", async () => {
     const api = client(() => ({
-      json: { settings: { audioSync: { value: { enabled: "yes", vaultPath: 42 }, version: 1, updatedAtMs: 1 } } },
+      json: {
+        settings: {
+          audioSync: {
+            value: { enabled: "yes", vaultPath: 42 },
+            version: 1,
+            updatedAtMs: 1,
+          },
+        },
+      },
     }));
     await loadAudioSync(api);
-    // enabled coerced to false (only true===true enables); vaultPath falls back.
+    // enabled coerced to false (only true===true enables); vaultPath falls
+    // back.
     expect(getAudioSync()).toEqual({
       enabled: false,
       vaultPath: "Savi",
@@ -95,15 +118,18 @@ describe("loadAudioSync", () => {
 });
 
 describe("a load that FAILED is not a load that found nothing", () => {
-  it("records the failure rather than passing the default off as truth", async () => {
-    // The screen must be able to tell "no vault configured" from "could not
-    // ask" — offering setup on the latter overwrites the real cloud row.
-    const api = client(() => ({ status: 500 }));
-    await loadAudioSync(api);
-    expect(isAudioSyncLoaded()).toBe(true);
-    expect(isAudioSyncLoadFailed()).toBe(true);
-    expect(getAudioSync().vaultFolderId).toBeNull();
-  });
+  it(
+    "records the failure rather than " + "passing the default off as truth",
+    async () => {
+      // The screen must be able to tell "no vault configured" from "could not
+      // ask" — offering setup on the latter overwrites the real cloud row.
+      const api = client(() => ({ status: 500 }));
+      await loadAudioSync(api);
+      expect(isAudioSyncLoaded()).toBe(true);
+      expect(isAudioSyncLoadFailed()).toBe(true);
+      expect(getAudioSync().vaultFolderId).toBeNull();
+    },
+  );
 
   it("clears the flag once a load succeeds", async () => {
     const failing = client(() => ({ status: 500 }));
@@ -111,7 +137,15 @@ describe("a load that FAILED is not a load that found nothing", () => {
     expect(isAudioSyncLoadFailed()).toBe(true);
 
     const ok = client(() => ({
-      json: { settings: { audioSync: { value: { enabled: true, vaultPath: "Savi", vaultFolderId: "f1" }, version: 1, updatedAtMs: 1 } } },
+      json: {
+        settings: {
+          audioSync: {
+            value: { enabled: true, vaultPath: "Savi", vaultFolderId: "f1" },
+            version: 1,
+            updatedAtMs: 1,
+          },
+        },
+      },
     }));
     await loadAudioSync(ok);
     expect(isAudioSyncLoadFailed()).toBe(false);
@@ -135,70 +169,115 @@ describe("a load that FAILED is not a load that found nothing", () => {
 });
 
 describe("updateAudioSync", () => {
-  it("writes through with the client clock and adopts the winning row", async () => {
-    let putBody: unknown;
-    const api = client((method, path, body) => {
-      if (method === "PUT" && path === "/v2/settings/audioSync") {
-        putBody = body;
-        // The cloud echoes the winning row.
-        return { json: { value: (body as { value: unknown }).value, version: 2, updatedAtMs: 999 } };
-      }
-      return {};
-    });
+  it(
+    "writes through with the client " + "clock and adopts the winning row",
+    async () => {
+      let putBody: unknown;
+      const api = client((method, path, body) => {
+        if (method === "PUT" && path === "/v2/settings/audioSync") {
+          putBody = body;
+          // The cloud echoes the winning row.
+          return {
+            json: {
+              value: (body as { value: unknown }).value,
+              version: 2,
+              updatedAtMs: 999,
+            },
+          };
+        }
+        return {};
+      });
 
-    const next = await updateAudioSync(api, { enabled: true, vaultFolderId: "fx" });
-    expect(next.enabled).toBe(true);
-    expect(next.vaultFolderId).toBe("fx");
-    // updatedAtMs is the client's clock (a positive number), the LWW tiebreaker.
-    expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe("number");
-    expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(0);
-  });
+      const next = await updateAudioSync(api, {
+        enabled: true,
+        vaultFolderId: "fx",
+      });
+      expect(next.enabled).toBe(true);
+      expect(next.vaultFolderId).toBe("fx");
+      // updatedAtMs is the client's clock (a positive number), the LWW
+      // tiebreaker.
+      expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
+        "number",
+      );
+      expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(
+        0,
+      );
+    },
+  );
 
-  it("reflects the cloud's winning value when this write lost the LWW race", async () => {
-    const api = client(() => ({
-      // Server rejects our write and returns the previously-stored row.
-      json: { value: { enabled: false, vaultPath: "Other", vaultFolderId: null }, version: 5, updatedAtMs: 10_000 },
-    }));
-    const next = await updateAudioSync(api, { enabled: true });
-    expect(next).toEqual({
-      enabled: false,
-      vaultPath: "Other",
-      vaultFolderId: null,
-      fragmentMigratedAtMs: null,
-    });
-  });
+  it(
+    "reflects the cloud's winning value " + "when this write lost the LWW race",
+    async () => {
+      const api = client(() => ({
+        // Server rejects our write and returns the previously-stored row.
+        json: {
+          value: { enabled: false, vaultPath: "Other", vaultFolderId: null },
+          version: 5,
+          updatedAtMs: 10_000,
+        },
+      }));
+      const next = await updateAudioSync(api, { enabled: true });
+      expect(next).toEqual({
+        enabled: false,
+        vaultPath: "Other",
+        vaultFolderId: null,
+        fragmentMigratedAtMs: null,
+      });
+    },
+  );
 });
 
 describe("loadAudioSync sequencing", () => {
   afterEach(() => resetAudioSync());
 
-  it("a stale load that fails late can't flip a newer successful load to 'failed'", async () => {
-    let failFirst!: () => void;
-    const slow = {
-      getSettings: () => new Promise((_, reject) => (failFirst = () => reject(new Error("offline")))),
-    } as unknown as ApiClient;
-    const fast = {
-      getSettings: async () => ({ settings: { audioSync: { value: { enabled: true }, updatedAtMs: 1 } } }),
-    } as unknown as ApiClient;
-    const first = loadAudioSync(slow); // e.g. the boot load
-    await loadAudioSync(fast); // Retry, answered first
-    failFirst();
-    await first;
-    expect(isAudioSyncLoadFailed()).toBe(false);
-    expect(getAudioSync().enabled).toBe(true);
-  });
+  it(
+    "a stale load that fails late can't flip " +
+      "a newer successful load to 'failed'",
+    async () => {
+      let failFirst!: () => void;
+      const slow = {
+        getSettings: () =>
+          new Promise(
+            (_, reject) => (failFirst = () => reject(new Error("offline"))),
+          ),
+      } as unknown as ApiClient;
+      const fast = {
+        getSettings: async () => ({
+          settings: { audioSync: { value: { enabled: true }, updatedAtMs: 1 } },
+        }),
+      } as unknown as ApiClient;
+      const first = loadAudioSync(slow); // e.g. the boot load
+      await loadAudioSync(fast); // Retry, answered first
+      failFirst();
+      await first;
+      expect(isAudioSyncLoadFailed()).toBe(false);
+      expect(getAudioSync().enabled).toBe(true);
+    },
+  );
 
-  it("a load still in flight at sign-out doesn't repopulate the reset store", async () => {
-    let answer!: () => void;
-    const pending = {
-      getSettings: () =>
-        new Promise((resolve) => (answer = () => resolve({ settings: { audioSync: { value: { enabled: true }, updatedAtMs: 1 } } }))),
-    } as unknown as ApiClient;
-    const load = loadAudioSync(pending);
-    resetAudioSync();
-    answer();
-    await load;
-    expect(getAudioSync().enabled).toBe(false);
-    expect(isAudioSyncLoaded()).toBe(false);
-  });
+  it(
+    "a load still in flight at sign-out " +
+      "doesn't repopulate the reset store",
+    async () => {
+      let answer!: () => void;
+      const pending = {
+        getSettings: () =>
+          new Promise(
+            (resolve) =>
+              (answer = () =>
+                resolve({
+                  settings: {
+                    audioSync: { value: { enabled: true }, updatedAtMs: 1 },
+                  },
+                })),
+          ),
+      } as unknown as ApiClient;
+      const load = loadAudioSync(pending);
+      resetAudioSync();
+      answer();
+      await load;
+      expect(getAudioSync().enabled).toBe(false);
+      expect(isAudioSyncLoaded()).toBe(false);
+    },
+  );
 });

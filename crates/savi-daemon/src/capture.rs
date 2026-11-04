@@ -49,7 +49,8 @@ pub fn safe(episode_id: &str) -> String {
         // single `_`. Keeping `.` here is fine — we reject the pure "." / ".."
         // results below — and it preserves readability of ids like
         // "host:slug.v2".
-        let keep = ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_';
+        let keep =
+            ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_';
         if keep {
             out.push(ch);
             last_underscore = false;
@@ -169,14 +170,16 @@ pub fn client_segment_id(generation: u32, key: &str) -> String {
     if generation == 0 {
         return key.to_string();
     }
-    key.strip_prefix(&format!("g{generation}-")).unwrap_or(key).to_string()
+    key.strip_prefix(&format!("g{generation}-"))
+        .unwrap_or(key)
+        .to_string()
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("unknown capture session")]
     UnknownSession,
-    #[error("capture has no subtitles — POST /v2/capture/subtitles first")]
+    #[error("capture has no subtitles. POST /v2/capture/subtitles first")]
     NoSubtitles,
     #[error("capture has no audio segments")]
     NoSegments,
@@ -191,10 +194,16 @@ pub enum CaptureError {
     /// is wrong with the audio pipeline — there was no audio.
     #[error(
         "all {announced} recorded segments were lost \
-         ({silent} empty — the tap captured nothing, {missing} missing, {unreadable} unreadable)"
+         ({silent} empty: the tap captured nothing, {missing} missing, \
+          {unreadable} unreadable)"
     )]
-    AllSegmentsLost { announced: usize, missing: usize, unreadable: usize, silent: usize },
-    #[error("segment rate {0} outside atempo range 0.5-2.0 — timeline-suspect")]
+    AllSegmentsLost {
+        announced: usize,
+        missing: usize,
+        unreadable: usize,
+        silent: usize,
+    },
+    #[error("segment rate {0} outside atempo range 0.5-2.0: timeline-suspect")]
     RateOutOfRange(f32),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
@@ -206,7 +215,7 @@ pub enum CaptureError {
     Manifest(#[from] serde_json::Error),
     #[error("unknown take {0}")]
     UnknownTake(String),
-    #[error("no takes are enabled — enable at least one")]
+    #[error("no takes are enabled. Enable at least one")]
     NoEnabledTakes,
 }
 
@@ -214,15 +223,30 @@ pub enum CaptureError {
 /// marker and daemon log, never in a native dialog or browser error toast.
 pub fn finish_failure_message(error: &CaptureError) -> String {
     let reason = match error {
-        CaptureError::Ffmpeg { .. } | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg { .. }) =>
-            "Savi couldn't combine the recorded audio.",
-        CaptureError::Condense(crate::condense::CondenseError::NoAudibleAudio) =>
-            "No audible audio was captured. Check recording permission and that the browser isn't muted.",
-        CaptureError::Io(_) => "Savi couldn't write the recording. Check free disk space and library access.",
+        CaptureError::Ffmpeg { .. }
+        | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg {
+            ..
+        }) => "Savi couldn't combine the recorded audio.",
+        CaptureError::Condense(
+            crate::condense::CondenseError::NoAudibleAudio,
+        ) => {
+            "No audible audio was captured. Check recording permission and \
+             that \
+                 the browser isn't muted."
+        }
+        CaptureError::Io(_) => {
+            "Savi couldn't write the recording. Check free \
+             disk space and library access."
+        }
         CaptureError::NoSubtitles => "The recording is missing its subtitles.",
         _ => "Savi couldn't finish processing this recording.",
     };
-    format!("{reason} The recording files have been kept, but this recording isn't in your library yet. Reopen the episode and record again to retry. Technical details: finish-failed.txt in the recording folder, or the Savi daemon log.")
+    format!(
+        "{reason} The recording files have been kept, but this recording \
+         isn't in your library yet. Reopen the episode and record again to \
+         retry. Technical details: finish-failed.txt in the recording folder, \
+         or the Savi daemon log."
+    )
 }
 
 // ── On-disk manifest (persistence + restart recovery) ───────────────────────
@@ -294,13 +318,12 @@ impl Manifest {
             audio: session.audio,
             browser: session.browser.clone(),
             segment_generation: session.segment_generation,
-            subtitles: session
-                .subtitles
-                .as_ref()
-                .map(|(content, format)| ManifestSubtitles {
+            subtitles: session.subtitles.as_ref().map(|(content, format)| {
+                ManifestSubtitles {
                     content: content.clone(),
                     format: format.clone(),
-                }),
+                }
+            }),
             segments: session
                 .segments
                 .iter()
@@ -413,7 +436,10 @@ impl CaptureManager {
     /// Stamp the activity clock without consulting the sessions map (safe to
     /// call while holding the sessions lock).
     fn stamp(&self, capture_id: &str) {
-        self.activity.lock().unwrap().insert(capture_id.to_string(), std::time::Instant::now());
+        self.activity
+            .lock()
+            .unwrap()
+            .insert(capture_id.to_string(), std::time::Instant::now());
     }
 
     /// Test hook: age one session's activity stamp so a sweep with a REAL
@@ -421,9 +447,18 @@ impl CaptureManager {
     /// must never sweep with a zero threshold (they'd reap each other's
     /// live sessions).
     #[cfg(test)]
-    pub(crate) fn backdate_activity(&self, capture_id: &str, by: std::time::Duration) {
-        let then = std::time::Instant::now().checked_sub(by).unwrap_or_else(std::time::Instant::now);
-        self.activity.lock().unwrap().insert(capture_id.to_string(), then);
+    pub(crate) fn backdate_activity(
+        &self,
+        capture_id: &str,
+        by: std::time::Duration,
+    ) {
+        let then = std::time::Instant::now()
+            .checked_sub(by)
+            .unwrap_or_else(std::time::Instant::now);
+        self.activity
+            .lock()
+            .unwrap()
+            .insert(capture_id.to_string(), then);
     }
 
     /// Session ids idle for at least `idle_for` — candidates for the orphan
@@ -436,7 +471,10 @@ impl CaptureManager {
             .unwrap()
             .keys()
             .filter(|id| {
-                activity.get(*id).map(|at| at.elapsed() >= idle_for).unwrap_or(true)
+                activity
+                    .get(*id)
+                    .map(|at| at.elapsed() >= idle_for)
+                    .unwrap_or(true)
             })
             .cloned()
             .collect()
@@ -483,7 +521,10 @@ impl CaptureManager {
                     self.stamp(&session.capture_id);
                     sessions.insert(session.capture_id.clone(), session);
                 }
-                Err(e) => eprintln!("savi: ignoring corrupt manifest {}: {e}", manifest_path.display()),
+                Err(e) => eprintln!(
+                    "savi: ignoring corrupt manifest {}: {e}",
+                    manifest_path.display()
+                ),
             }
         }
         Ok(())
@@ -595,7 +636,11 @@ impl CaptureManager {
     /// [`client_segment_id`]. `0` for an unknown session, which is also the
     /// identity transform — an unknown id is about to 404 anyway.
     pub fn segment_generation(&self, capture_id: &str) -> u32 {
-        self.sessions.lock().unwrap().get(capture_id).map_or(0, |s| s.segment_generation)
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(capture_id)
+            .map_or(0, |s| s.segment_generation)
     }
 
     /// First chunk of a segment creates it (recording mediaTimeMs + rate);
@@ -611,12 +656,15 @@ impl CaptureManager {
         bytes: &[u8],
     ) -> Result<u64, CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
 
         // Namespaced like `begin_local_segment`: a resumed session's `s0` must
         // not append into the previous run's file.
         let key = segment_key(session.segment_generation, segment_id);
-        let existing = session.segments.iter_mut().find(|s| s.segment_id == key);
+        let existing =
+            session.segments.iter_mut().find(|s| s.segment_id == key);
         let path = match existing {
             Some(meta) => {
                 meta.bytes += bytes.len() as u64;
@@ -634,7 +682,10 @@ impl CaptureManager {
                 path
             }
         };
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         file.write_all(bytes)?;
         write_manifest(session)?;
         self.stamp(capture_id);
@@ -660,28 +711,36 @@ impl CaptureManager {
         rate: f32,
     ) -> Result<(String, PathBuf), CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
         self.stamp(capture_id);
         let key = segment_key(session.segment_generation, segment_id);
-        if let Some(meta) = session.segments.iter().find(|s| s.segment_id == key) {
+        if let Some(meta) =
+            session.segments.iter().find(|s| s.segment_id == key)
+        {
             return Ok((key, meta.path.clone()));
         }
         let path = session.dir.join(format!("{key}.wav"));
-        // Create the file NOW, in the same step that records it in the manifest,
-        // so manifest and disk can never disagree about whether this segment
-        // exists. Before this, the entry landed in the manifest here but the
-        // file only appeared when the engine's first audio chunk arrived
-        // (`WavWriter::create`) — a window of seconds during tap warm-up, or
-        // forever if the daemon died first. A restart then resumed the session
-        // from a manifest listing files that were never written, and
-        // `finish_session` tripped over every one (ffmpeg exit 254 = ENOENT —
-        // 419 times in one dogfood log; captures lost ALL their audio and
+        // Create the file NOW, in the same step that records it in the
+        // manifest, so manifest and disk can never disagree about whether this
+        // segment exists. Before this, the entry landed in the manifest here
+        // but the file only appeared when the engine's first audio chunk
+        // arrived (`WavWriter::create`) — a window of seconds during tap
+        // warm-up, or forever if the daemon died first. A restart then resumed
+        // the session from a manifest listing files that were never written,
+        // and `finish_session` tripped over every one (ffmpeg exit 254 = ENOENT
+        // — 419 times in one dogfood log; captures lost ALL their audio and
         // finished `transcriptOnly` with nothing said). Empty is right: the
         // engine's `WavWriter::create` truncates and writes the real header on
         // the first chunk, and an empty file that never got one measures as
         // nothing — which is what it is. `create_new` so a resumed session
         // re-announcing a segment that already has audio can't wipe it.
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(CaptureError::Io(e)),
@@ -715,7 +774,11 @@ impl CaptureManager {
         let Some(session) = sessions.get_mut(capture_id) else {
             return Ok(());
         };
-        let Some(meta) = session.segments.iter_mut().find(|s| s.segment_id == segment_id) else {
+        let Some(meta) = session
+            .segments
+            .iter_mut()
+            .find(|s| s.segment_id == segment_id)
+        else {
             return Ok(());
         };
         meta.bytes = bytes;
@@ -731,7 +794,9 @@ impl CaptureManager {
         format: String,
     ) -> Result<(), CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
         session.subtitles = Some((content, format));
         write_manifest(session)?;
         self.stamp(capture_id);
@@ -746,7 +811,10 @@ impl CaptureManager {
     }
 
     /// Take the session out of the registry for finishing (or inspection).
-    pub fn take(&self, capture_id: &str) -> Result<CaptureSession, CaptureError> {
+    pub fn take(
+        &self,
+        capture_id: &str,
+    ) -> Result<CaptureSession, CaptureError> {
         self.activity.lock().unwrap().remove(capture_id);
         self.sessions
             .lock()
@@ -761,13 +829,17 @@ impl CaptureManager {
     pub fn take_for_finish(
         &self,
         capture_id: &str,
-    ) -> Result<(CaptureSession, crate::episode_store::PendingFinish), CaptureError> {
+    ) -> Result<
+        (CaptureSession, crate::episode_store::PendingFinish),
+        CaptureError,
+    > {
         self.activity.lock().unwrap().remove(capture_id);
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .remove(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
-        let permit = crate::episode_store::store_lock(capture_id).register_finish();
+        let permit =
+            crate::episode_store::store_lock(capture_id).register_finish();
         drop(sessions);
         Ok((session, permit))
     }
@@ -789,8 +861,10 @@ impl CaptureManager {
     /// the daemon had already finished, with no way out but closing the tab.
     pub fn active_sessions(&self) -> Vec<(String, String)> {
         let sessions = self.sessions.lock().unwrap();
-        let mut open: Vec<(String, String)> =
-            sessions.values().map(|s| (s.capture_id.clone(), s.episode_id.clone())).collect();
+        let mut open: Vec<(String, String)> = sessions
+            .values()
+            .map(|s| (s.capture_id.clone(), s.episode_id.clone()))
+            .collect();
         // Stable order so the response doesn't reshuffle between polls purely
         // because of HashMap iteration order.
         open.sort();
@@ -834,7 +908,11 @@ pub fn record_finish_failure(dir: &Path, why: &str) {
 /// That failure is quiet in the worst way: the finished episode still lands in
 /// the library, so it reads as log noise rather than what it is — the restart
 /// recording nothing at all.
-pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Path) {
+pub fn reclaim_working_dir(
+    manager: &CaptureManager,
+    capture_id: &str,
+    dir: &Path,
+) {
     let lock = crate::episode_store::store_lock(capture_id);
     // `pending_finishes` includes the caller's permit. More than one means a
     // queued finish still needs these source files. Ordinary edit/delete/import
@@ -850,7 +928,10 @@ pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Pat
             // same episode — recoverable, but it must not be invisible (a
             // fully-finished dir survived exactly this way and nothing said
             // so).
-            eprintln!("savi: could not remove finished capture dir {}: {e}", dir.display());
+            eprintln!(
+                "savi: could not remove finished capture dir {}: {e}",
+                dir.display()
+            );
         }
     }
 }
@@ -882,8 +963,14 @@ pub fn finish_session_and_reclaim(
     // same-show finishes otherwise take A->B and B->A while propagating their
     // display names and deadlock permanently.
     if let Ok(output) = &result {
-        if let (Some(show_id), Some(show)) = (output.show_id.as_deref(), output.show.as_deref()) {
-            crate::episode_store::EpisodeStore::refresh_show_name(library_dir, show_id, show);
+        if let (Some(show_id), Some(show)) =
+            (output.show_id.as_deref(), output.show.as_deref())
+        {
+            crate::episode_store::EpisodeStore::refresh_show_name(
+                library_dir,
+                show_id,
+                show,
+            );
         }
     }
     result
@@ -935,7 +1022,9 @@ fn parse_last_time_ms(stderr: &str) -> Option<i64> {
     stderr
         .split("time=")
         .skip(1)
-        .filter_map(|chunk| parse_hhmmss_ms(chunk.split_whitespace().next().unwrap_or("")))
+        .filter_map(|chunk| {
+            parse_hhmmss_ms(chunk.split_whitespace().next().unwrap_or(""))
+        })
         .last()
 }
 
@@ -969,11 +1058,11 @@ pub(crate) fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 }
 
 /// Clip ONE subtitle line's audio out of the LIVE capture buffer — the
-/// not-yet-finished `.capture/<captureId>/*.webm` segments — by media time, so a
-/// card mined *while recording* gets audio before `finish_session` has stitched
-/// a deliverable. Self-contained: the manifest carries both the captured
-/// subtitle track (to find the line's source-time window) and the segment
-/// media-time map (to locate that window in the recorded audio).
+/// not-yet-finished `.capture/<captureId>/*.webm` segments — by media time, so
+/// a card mined *while recording* gets audio before `finish_session` has
+/// stitched a deliverable. Self-contained: the manifest carries both the
+/// captured subtitle track (to find the line's source-time window) and the
+/// segment media-time map (to locate that window in the recorded audio).
 ///
 /// Best-effort — `Err` when there's no live capture, the line isn't in the
 /// captured track, no segment covers it, or ffmpeg fails; the caller then just
@@ -984,23 +1073,41 @@ pub fn clip_line_from_live_capture(
     line_text: &str,
     out_path: &Path,
 ) -> Result<(), CaptureError> {
-    clip_line_from_live_capture_at(library_dir, capture_id, line_text, None, out_path)
+    clip_line_from_live_capture_at(
+        library_dir,
+        capture_id,
+        line_text,
+        None,
+        out_path,
+    )
 }
 
-/// Automatic targets must identify the actual heard occurrence of repeated text.
+/// Automatic targets must identify the actual heard occurrence of repeated
+/// text.
 pub fn clip_line_from_live_capture_at(
-    library_dir: &Path, capture_id: &str, line_text: &str, source_start_ms: Option<i64>, out_path: &Path,
+    library_dir: &Path,
+    capture_id: &str,
+    line_text: &str,
+    source_start_ms: Option<i64>,
+    out_path: &Path,
 ) -> Result<(), CaptureError> {
     let dir = library_dir.join(".capture").join(capture_id);
-    let manifest: Manifest =
-        serde_json::from_str(&std::fs::read_to_string(dir.join(Manifest::FILE))?)?;
+    let manifest: Manifest = serde_json::from_str(&std::fs::read_to_string(
+        dir.join(Manifest::FILE),
+    )?)?;
 
     // The line's source-time window, from the capture's own subtitle track.
-    let subs = manifest.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
+    let subs = manifest
+        .subtitles
+        .as_ref()
+        .ok_or(CaptureError::NoSubtitles)?;
     let want = strip_ws(line_text);
     let line = crate::condense::parse_subtitles(&subs.content)?
         .into_iter()
-        .find(|l| strip_ws(&l.text) == want && source_start_ms.is_none_or(|at| l.start_ms == at))
+        .find(|l| {
+            strip_ws(&l.text) == want
+                && source_start_ms.is_none_or(|at| l.start_ms == at)
+        })
         .ok_or(CaptureError::NoSubtitles)?;
     let (ls, le) = (line.start_ms, line.end_ms);
 
@@ -1028,17 +1135,33 @@ pub fn clip_line_from_live_capture_at(
 
 /// ffmpeg: extract `[start_s, start_s + dur_s]` of `src`'s audio as AAC/m4a
 /// (matching the stitched deliverable's codec/container).
-fn clip_audio(src: &Path, start_s: f64, dur_s: f64, out: &Path) -> Result<(), CaptureError> {
+fn clip_audio(
+    src: &Path,
+    start_s: f64,
+    dur_s: f64,
+    out: &Path,
+) -> Result<(), CaptureError> {
     let output = crate::proc::tool("ffmpeg")
         .args(["-y", "-ss", &format!("{start_s:.3}"), "-i"])
         .arg(src)
-        .args(["-t", &format!("{dur_s:.3}"), "-vn", "-c:a", "aac", "-b:a", "128k"])
+        .args([
+            "-t",
+            &format!("{dur_s:.3}"),
+            "-vn",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+        ])
         .arg(out)
         .output()?;
     if !output.status.success() {
         return Err(CaptureError::Ffmpeg {
             status: output.status.code().unwrap_or(-1),
-            stderr: String::from_utf8_lossy(&output.stderr).chars().take(400).collect(),
+            stderr: String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(400)
+                .collect(),
         });
     }
     Ok(())
@@ -1052,7 +1175,11 @@ fn strip_ws(s: &str) -> String {
 
 /// Remove `[lo, hi)` from a set of disjoint media intervals, splitting an
 /// interval the cut falls inside.
-pub(crate) fn subtract_interval(intervals: Vec<(i64, i64)>, lo: i64, hi: i64) -> Vec<(i64, i64)> {
+pub(crate) fn subtract_interval(
+    intervals: Vec<(i64, i64)>,
+    lo: i64,
+    hi: i64,
+) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for (s, e) in intervals {
         if hi <= s || lo >= e {
@@ -1079,7 +1206,8 @@ pub struct StitchStep {
     pub input: PathBuf,
     /// Media-time placement of this clip's start.
     pub delay_ms: i64,
-    /// Wall-clock window kept from the SOURCE file: `[trim_start_ms, trim_end_ms)`.
+    /// Wall-clock window kept from the SOURCE file: `[trim_start_ms,
+    /// trim_end_ms)`.
     pub trim_start_ms: i64,
     pub trim_end_ms: i64,
     /// atempo factor (1/rate); None when rate == 1.0.
@@ -1091,7 +1219,9 @@ pub struct StitchStep {
 /// time, so the first time you watch a line is what's kept — replaying it to
 /// study (pause-and-repeat) never overwrites or doubles the captured audio.
 /// Input order is recording order (earlier index wins). Pure.
-pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, CaptureError> {
+pub fn plan_stitch(
+    segments: &[TimedSegment],
+) -> Result<Vec<StitchStep>, CaptureError> {
     for seg in segments {
         if !(0.5..=2.0).contains(&seg.meta.rate) {
             return Err(CaptureError::RateOutOfRange(seg.meta.rate));
@@ -1105,7 +1235,11 @@ pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, Capture
         // that media time; this re-listen is dropped, not layered on top).
         let mut win = vec![(seg.media_start(), seg.media_end())];
         for earlier in &segments[..i] {
-            win = subtract_interval(win, earlier.media_start(), earlier.media_end());
+            win = subtract_interval(
+                win,
+                earlier.media_start(),
+                earlier.media_end(),
+            );
             if win.is_empty() {
                 break;
             }
@@ -1120,7 +1254,10 @@ pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, Capture
         for (a, b) in win {
             // Media offset (m - start) maps to wall-clock (m - start)/rate in
             // the recorded (possibly sped-up) source.
-            let to_src = |m: i64| (((m - seg.media_start()) as f64) / seg.meta.rate as f64).round() as i64;
+            let to_src = |m: i64| {
+                (((m - seg.media_start()) as f64) / seg.meta.rate as f64)
+                    .round() as i64
+            };
             steps.push(StitchStep {
                 input: seg.meta.path.clone(),
                 delay_ms: a,
@@ -1138,7 +1275,10 @@ pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, Capture
 /// Reassemble the media timeline: every segment decoded, tempo-corrected,
 /// delayed to its media-time offset, then mixed (segments don't overlap in
 /// normal use; amix normalize=0 keeps levels if they ever do).
-pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), CaptureError> {
+pub fn stitch_to_wav(
+    steps: &[StitchStep],
+    out_wav: &Path,
+) -> Result<(), CaptureError> {
     if steps.is_empty() {
         return Err(CaptureError::NoSegments);
     }
@@ -1161,7 +1301,9 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
         // adelay drops it at its media-time offset. After last-take-wins the
         // clips don't overlap, so the amix below never doubles audio.
         filters.push(format!(
-            "[{i}:a]atrim=start={ts:.3}:end={te:.3},asetpts=PTS-STARTPTS,{tempo}aresample=44100,aformat=channel_layouts=stereo,adelay={d}:all=1[s{i}]",
+            "[{i}:a]atrim=start={ts:.3}:end={te:.3},\
+             asetpts=PTS-STARTPTS,{tempo}aresample=44100,\
+             aformat=channel_layouts=stereo,adelay={d}:all=1[s{i}]",
             d = step.delay_ms
         ));
         labels.push(format!("[s{i}]"));
@@ -1183,7 +1325,14 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
         .output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail: String = stderr.chars().rev().take(2000).collect::<String>().chars().rev().collect();
+        let tail: String = stderr
+            .chars()
+            .rev()
+            .take(2000)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
         return Err(CaptureError::Ffmpeg {
             status: output.status.code().unwrap_or(-1),
             stderr: tail,
@@ -1233,7 +1382,8 @@ pub fn suspicious_condense(
     let fraction = kept_ms as f64 / covered_ms as f64;
     if total_lines == 0 || fraction < MIN_KEPT_FRACTION {
         Some(format!(
-            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the recording was \
+            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the \
+             recording was \
              probably silent for most of the session",
             kept_ms as f64 / 1000.0,
             total_lines,
@@ -1261,7 +1411,10 @@ pub fn finish_session(
 ) -> Result<FinishOutput, CaptureError> {
     use crate::episode_store::{now_ms, rebuild_deliverable, EpisodeStore};
 
-    let (content, format) = session.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
+    let (content, format) = session
+        .subtitles
+        .as_ref()
+        .ok_or(CaptureError::NoSubtitles)?;
     let (content, format) = (content.clone(), format.clone());
     if session.segments.is_empty() {
         return Err(CaptureError::NoSegments);
@@ -1299,12 +1452,16 @@ pub fn finish_session(
         // 44 bytes is the header alone: a writer that was created and never
         // fed. Same conclusion, same message.
         let size = std::fs::metadata(&meta.path).map(|m| m.len()).unwrap_or(0);
-        if meta.path.exists() && size <= crate::capture_audio::WAV_HEADER_BYTES {
+        if meta.path.exists() && size <= crate::capture_audio::WAV_HEADER_BYTES
+        {
             silent += 1;
             eprintln!(
-                "savi: segment {} is EMPTY ({size} bytes) — the tap delivered no audio for it; \
-                 skipping. This is a CAPTURE problem, not a file problem: check that the tap \
-                 matched the browser (the start line names the source app it found).",
+                "savi: segment {} is EMPTY ({size} bytes) — the tap delivered \
+                 no audio for it; \
+                 skipping. This is a CAPTURE problem, not a file problem: \
+                  check that the tap \
+                 matched the browser (the start line names the source app it \
+                  found).",
                 meta.segment_id,
             );
             continue;
@@ -1312,21 +1469,32 @@ pub fn finish_session(
         if !meta.path.exists() {
             missing += 1;
             eprintln!(
-                "savi: segment {} is MISSING on disk ({}) — announced but never written; skipping",
+                "savi: segment {} is MISSING on disk ({}) — announced but \
+                 never \
+                     written; skipping",
                 meta.segment_id,
                 meta.path.display()
             );
             continue;
         }
         match measure_audio_ms(&meta.path) {
-            Ok(ms) if ms > 0 => timed.push(TimedSegment { meta: meta.clone(), audio_ms: ms }),
+            Ok(ms) if ms > 0 => timed.push(TimedSegment {
+                meta: meta.clone(),
+                audio_ms: ms,
+            }),
             Ok(_) => {
                 unreadable += 1;
-                eprintln!("savi: segment {} has zero duration, skipping", meta.segment_id);
+                eprintln!(
+                    "savi: segment {} has zero duration, skipping",
+                    meta.segment_id
+                );
             }
             Err(e) => {
                 unreadable += 1;
-                eprintln!("savi: could not measure segment {}: {e} — skipping", meta.segment_id);
+                eprintln!(
+                    "savi: could not measure segment {}: {e} — skipping",
+                    meta.segment_id
+                );
             }
         }
     }
@@ -1358,8 +1526,14 @@ pub fn finish_session(
         let steps = plan_stitch(&timed)?;
         let take_audio = session.dir.join("take.m4a");
         stitch_to_wav(&steps, &take_audio)?;
-        let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
-        let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
+        let covered = merge_ranges(
+            timed
+                .iter()
+                .map(|s| (s.media_start(), s.media_end()))
+                .collect(),
+        );
+        let covered_ms: i64 =
+            covered.iter().map(|(start, end)| end - start).sum();
         let mut store = EpisodeStore::open_or_create(
             library_dir,
             &session.episode_id,
@@ -1410,7 +1584,10 @@ mod tests {
     }
 
     fn timed(id: &str, at_ms: i64, rate: f32, audio_ms: i64) -> TimedSegment {
-        TimedSegment { meta: meta(id, at_ms, rate), audio_ms }
+        TimedSegment {
+            meta: meta(id, at_ms, rate),
+            audio_ms,
+        }
     }
 
     /// (media start, media end, segment name) per clip — for rate-1 plans
@@ -1418,8 +1595,13 @@ mod tests {
     fn clip_ranges(plan: &[StitchStep]) -> Vec<(i64, i64, String)> {
         plan.iter()
             .map(|s| {
-                let name = s.input.file_stem().unwrap().to_string_lossy().into_owned();
-                (s.delay_ms, s.delay_ms + (s.trim_end_ms - s.trim_start_ms), name)
+                let name =
+                    s.input.file_stem().unwrap().to_string_lossy().into_owned();
+                (
+                    s.delay_ms,
+                    s.delay_ms + (s.trim_end_ms - s.trim_start_ms),
+                    name,
+                )
             })
             .collect()
     }
@@ -1427,7 +1609,11 @@ mod tests {
     #[test]
     fn plan_places_nonoverlapping_segments_whole_in_media_order() {
         // a at media 0 (1.25x, 4s wall = 5s media); b at media 8000 (1x, 2s).
-        let plan = plan_stitch(&[timed("a", 0, 1.25, 4000), timed("b", 8000, 1.0, 2000)]).unwrap();
+        let plan = plan_stitch(&[
+            timed("a", 0, 1.25, 4000),
+            timed("b", 8000, 1.0, 2000),
+        ])
+        .unwrap();
         assert_eq!(plan.len(), 2);
         assert_eq!(plan[0].delay_ms, 0);
         assert_eq!(plan[0].atempo, Some(1.0 / 1.25));
@@ -1453,15 +1639,24 @@ mod tests {
     fn replay_keeps_only_the_first_take_in_the_overlap() {
         // A covers 0..15000; B (recorded later) replays 5000..10000 — the
         // replay is ignored, the first listen (A) stays whole.
-        let plan = plan_stitch(&[timed("A", 0, 1.0, 15000), timed("B", 5000, 1.0, 5000)]).unwrap();
+        let plan = plan_stitch(&[
+            timed("A", 0, 1.0, 15000),
+            timed("B", 5000, 1.0, 5000),
+        ])
+        .unwrap();
         assert_eq!(clip_ranges(&plan), vec![(0, 15000, "A".into())]);
-        assert!(plan.iter().all(|s| !s.input.ends_with("B.webm")), "the replay contributes nothing");
+        assert!(
+            plan.iter().all(|s| !s.input.ends_with("B.webm")),
+            "the replay contributes nothing"
+        );
     }
 
     #[test]
     fn re_recording_the_same_span_keeps_the_first_take() {
         // B re-records A's exact range — the later take drops out, first wins.
-        let plan = plan_stitch(&[timed("A", 0, 1.0, 5000), timed("B", 0, 1.0, 5000)]).unwrap();
+        let plan =
+            plan_stitch(&[timed("A", 0, 1.0, 5000), timed("B", 0, 1.0, 5000)])
+                .unwrap();
         assert_eq!(plan.len(), 1);
         assert!(plan[0].input.ends_with("A.webm"));
     }
@@ -1476,7 +1671,10 @@ mod tests {
             timed("C", 5000, 1.0, 5000),
         ])
         .unwrap();
-        assert!(plan.iter().all(|s| s.input.ends_with("A.webm")), "only the first take survives");
+        assert!(
+            plan.iter().all(|s| s.input.ends_with("A.webm")),
+            "only the first take survives"
+        );
         assert_eq!(clip_ranges(&plan), vec![(0, 15000, "A".into())]);
     }
 
@@ -1486,9 +1684,16 @@ mod tests {
         // media → 4000..9000, recorded later. First-listen-wins: A keeps
         // 4000..5000, so B contributes only 5000..9000, trimmed in its sped-up
         // source.
-        let plan = plan_stitch(&[timed("A", 0, 1.0, 5000), timed("B", 4000, 1.25, 4000)]).unwrap();
+        let plan = plan_stitch(&[
+            timed("A", 0, 1.0, 5000),
+            timed("B", 4000, 1.25, 4000),
+        ])
+        .unwrap();
         let a = plan.iter().find(|s| s.input.ends_with("A.webm")).unwrap();
-        assert_eq!((a.delay_ms, a.trim_start_ms, a.trim_end_ms, a.atempo), (0, 0, 5000, None));
+        assert_eq!(
+            (a.delay_ms, a.trim_start_ms, a.trim_end_ms, a.atempo),
+            (0, 0, 5000, None)
+        );
         let b = plan.iter().find(|s| s.input.ends_with("B.webm")).unwrap();
         // media 5000..9000 in B's source: (m - 4000) / 1.25 → 800..4000.
         assert_eq!(
@@ -1502,20 +1707,34 @@ mod tests {
         assert_eq!(parse_hhmmss_ms("00:00:04.50"), Some(4500));
         assert_eq!(parse_hhmmss_ms("01:02:03.000"), Some(3_723_000));
         assert_eq!(parse_hhmmss_ms("nope"), None);
-        assert_eq!(parse_last_time_ms("x time=00:00:01.00 y\nz time=00:00:06.25 bitrate=1"), Some(6250));
+        assert_eq!(
+            parse_last_time_ms(
+                "x time=00:00:01.00 y\nz time=00:00:06.25 bitrate=1"
+            ),
+            Some(6250)
+        );
     }
 
     #[test]
     fn merge_ranges_sorts_merges_overlapping_and_adjacent_keeps_gaps() {
         // Unsorted input with an overlap (2000..4000 ∩ 3000..5000), an
         // adjacent pair (5000..8000 touches 8000..9000), and a real gap.
-        let merged = merge_ranges(vec![(8000, 9000), (0, 1000), (3000, 5000), (2000, 4000), (5000, 8000)]);
+        let merged = merge_ranges(vec![
+            (8000, 9000),
+            (0, 1000),
+            (3000, 5000),
+            (2000, 4000),
+            (5000, 8000),
+        ]);
         assert_eq!(merged, vec![(0, 1000), (2000, 9000)]);
         // Empty in → empty out; a single range is returned unchanged.
         assert_eq!(merge_ranges(vec![]), vec![]);
         assert_eq!(merge_ranges(vec![(10, 20)]), vec![(10, 20)]);
         // A range fully contained in another doesn't shrink the merged span.
-        assert_eq!(merge_ranges(vec![(0, 10_000), (2000, 3000)]), vec![(0, 10_000)]);
+        assert_eq!(
+            merge_ranges(vec![(0, 10_000), (2000, 3000)]),
+            vec![(0, 10_000)]
+        );
     }
 
     #[test]
@@ -1526,13 +1745,28 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), None, None, Some("T".into()), Some("ja".into()), None, None).unwrap();
+        let id = mgr
+            .start(
+                "ep1".into(),
+                None,
+                None,
+                Some("T".into()),
+                Some("ja".into()),
+                None,
+                None,
+            )
+            .unwrap();
 
         mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
-        mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap(); // appended: meta ignored
+        // appended: meta ignored
+        mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap();
         mgr.append_chunk(&id, "seg1", 60_000, 1.25, b"xyz").unwrap();
-        mgr.set_subtitles(&id, "1\n00:00:00,000 --> 00:00:01,000\nhi\n".into(), "srt".into())
-            .unwrap();
+        mgr.set_subtitles(
+            &id,
+            "1\n00:00:00,000 --> 00:00:01,000\nhi\n".into(),
+            "srt".into(),
+        )
+        .unwrap();
 
         let session = mgr.take(&id).unwrap();
         assert_eq!(session.segments.len(), 2);
@@ -1558,21 +1792,45 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep-ghost".into(), None, None, None, Some("ja".into()), None, None).unwrap();
+        let id = mgr
+            .start(
+                "ep-ghost".into(),
+                None,
+                None,
+                None,
+                Some("ja".into()),
+                None,
+                None,
+            )
+            .unwrap();
 
         // Announce two segments and write audio to NEITHER — the exact state a
         // daemon dying mid-capture leaves behind.
         let (_, p0) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
         let (_, p1) = mgr.begin_local_segment(&id, "s1", 5_000, 1.0).unwrap();
-        assert!(p0.exists(), "s0 must exist on disk the moment it's in the manifest");
-        assert!(p1.exists(), "s1 must exist on disk the moment it's in the manifest");
-        assert_eq!(std::fs::metadata(&p0).unwrap().len(), 0, "empty until the engine writes a header");
+        assert!(
+            p0.exists(),
+            "s0 must exist on disk the moment it's in the manifest"
+        );
+        assert!(
+            p1.exists(),
+            "s1 must exist on disk the moment it's in the manifest"
+        );
+        assert_eq!(
+            std::fs::metadata(&p0).unwrap().len(),
+            0,
+            "empty until the engine writes a header"
+        );
 
         // Re-announcing must not truncate a segment that already holds audio.
         std::fs::write(&p0, b"RIFF....some audio").unwrap();
         let (_, again) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
         assert_eq!(again, p0);
-        assert_eq!(std::fs::read(&p0).unwrap(), b"RIFF....some audio", "idempotent announce is not a truncate");
+        assert_eq!(
+            std::fs::read(&p0).unwrap(),
+            b"RIFF....some audio",
+            "idempotent announce is not a truncate"
+        );
 
         // "Restart": a fresh manager over the same root reloads the manifest —
         // and every file it names is really there.
@@ -1585,20 +1843,27 @@ mod tests {
         let session = mgr2.take(&id).unwrap();
         assert_eq!(session.segments.len(), 2);
         for seg in &session.segments {
-            assert!(seg.path.exists(), "reloaded manifest names a ghost: {}", seg.path.display());
+            assert!(
+                seg.path.exists(),
+                "reloaded manifest names a ghost: {}",
+                seg.path.display()
+            );
         }
     }
 
-    /// Announced-but-lost is a different failure from never-recorded, and finish
-    /// must say which: `NoSegments` (audio was off) finishes transcript-only
-    /// quietly; `AllSegmentsLost` carries the counts so the route can warn the
-    /// user that the audio they recorded is gone.
+    /// Announced-but-lost is a different failure from never-recorded, and
+    /// finish must say which: `NoSegments` (audio was off) finishes
+    /// transcript-only quietly; `AllSegmentsLost` carries the counts so the
+    /// route can warn the user that the audio they recorded is gone.
     #[test]
     fn finish_distinguishes_all_segments_lost_from_no_segments() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("sess");
         std::fs::create_dir_all(&dir).unwrap();
-        let subs = Some(("1\n00:00:00,000 --> 00:00:01,000\nhi\n".to_string(), "srt".to_string()));
+        let subs = Some((
+            "1\n00:00:00,000 --> 00:00:01,000\nhi\n".to_string(),
+            "srt".to_string(),
+        ));
 
         // No segments at all → NoSegments, as before.
         let empty = CaptureSession {
@@ -1615,7 +1880,10 @@ mod tests {
             audio: None,
             browser: None,
         };
-        assert!(matches!(finish_session(empty, tmp.path()), Err(CaptureError::NoSegments)));
+        assert!(matches!(
+            finish_session(empty, tmp.path()),
+            Err(CaptureError::NoSegments)
+        ));
 
         // Three announced, each lost a DIFFERENT way, because the three mean
         // different things to whoever reads the warning: missing = announced
@@ -1637,9 +1905,27 @@ mod tests {
             lang: Some("ja".into()),
             dir: dir.clone(),
             segments: vec![
-                SegmentMeta { segment_id: "g0-s0".into(), media_time_ms: 0, rate: 1.0, path: dir.join("g0-s0.wav"), bytes: 0 },
-                SegmentMeta { segment_id: "g0-s1".into(), media_time_ms: 5_000, rate: 1.0, path: silent, bytes: 0 },
-                SegmentMeta { segment_id: "g0-s2".into(), media_time_ms: 10_000, rate: 1.0, path: unreadable, bytes: 0 },
+                SegmentMeta {
+                    segment_id: "g0-s0".into(),
+                    media_time_ms: 0,
+                    rate: 1.0,
+                    path: dir.join("g0-s0.wav"),
+                    bytes: 0,
+                },
+                SegmentMeta {
+                    segment_id: "g0-s1".into(),
+                    media_time_ms: 5_000,
+                    rate: 1.0,
+                    path: silent,
+                    bytes: 0,
+                },
+                SegmentMeta {
+                    segment_id: "g0-s2".into(),
+                    media_time_ms: 10_000,
+                    rate: 1.0,
+                    path: unreadable,
+                    bytes: 0,
+                },
             ],
             subtitles: subs,
             segment_generation: 0,
@@ -1647,7 +1933,12 @@ mod tests {
             browser: None,
         };
         match finish_session(lost, tmp.path()) {
-            Err(CaptureError::AllSegmentsLost { announced, missing, unreadable, silent }) => {
+            Err(CaptureError::AllSegmentsLost {
+                announced,
+                missing,
+                unreadable,
+                silent,
+            }) => {
                 assert_eq!(
                     (announced, missing, unreadable, silent),
                     (3, 1, 1, 1),
@@ -1667,7 +1958,9 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        let id = mgr
+            .start("ep1".into(), None, None, None, None, None, None)
+            .unwrap();
         mgr.append_chunk(&id, "s", 0, 1.0, b"x").unwrap();
         let session = mgr.take(&id).unwrap();
         assert!(matches!(
@@ -1677,14 +1970,24 @@ mod tests {
     }
 
     #[test]
-    fn start_recreates_the_working_dir_when_resuming_a_session_whose_dir_was_deleted() {
+    fn start_recreates_the_working_dir_when_resuming_a_deleted_session() {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("netflix:ep".into(), None, None, Some("T".into()), None, None, None).unwrap();
+        let id = mgr
+            .start(
+                "netflix:ep".into(),
+                None,
+                None,
+                Some("T".into()),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         let dir = tmp.path().join(".capture").join(&id);
         assert!(dir.exists());
 
@@ -1695,17 +1998,31 @@ mod tests {
         assert!(!dir.exists());
 
         // Resuming must recreate the dir so the following writes succeed.
-        mgr.start("netflix:ep".into(), None, None, Some("T".into()), None, None, None).unwrap();
+        mgr.start(
+            "netflix:ep".into(),
+            None,
+            None,
+            Some("T".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(dir.exists(), "resume must recreate the deleted working dir");
-        mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
-            .expect("manifest write into the recreated dir must succeed");
+        mgr.set_subtitles(
+            &id,
+            "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(),
+            "srt".into(),
+        )
+        .expect("manifest write into the recreated dir must succeed");
     }
 
     #[test]
     fn suspicious_condense_flags_the_s01e09_stub() {
         // 24 minutes watched, 3.45 seconds kept, zero lines — the real numbers
         // that shipped to the library without a word.
-        let msg = suspicious_condense(24 * 60_000, 3_450, 0).expect("must flag");
+        let msg =
+            suspicious_condense(24 * 60_000, 3_450, 0).expect("must flag");
         assert!(msg.contains("3.5s"), "says what was kept: {msg}");
         assert!(msg.contains("24.0 minutes"), "says what was watched: {msg}");
     }
@@ -1743,9 +2060,16 @@ mod tests {
         // Two on-disk sessions; one's finish failed. Only the healthy one may
         // come back — resurrecting the failed one is the retry-forever loop
         // that produced six identical silent takes from one dead session.
-        let failed = mgr.start("dead-ep".into(), None, None, None, None, None, None).unwrap();
-        let healthy = mgr.start("live-ep".into(), None, None, None, None, None, None).unwrap();
-        record_finish_failure(&root.join(&failed), "condense: nothing audible was captured");
+        let failed = mgr
+            .start("dead-ep".into(), None, None, None, None, None, None)
+            .unwrap();
+        let healthy = mgr
+            .start("live-ep".into(), None, None, None, None, None, None)
+            .unwrap();
+        record_finish_failure(
+            &root.join(&failed),
+            "condense: nothing audible was captured",
+        );
 
         let reborn = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
@@ -1753,8 +2077,14 @@ mod tests {
             root: root.clone(),
         };
         reborn.reload().unwrap();
-        assert!(reborn.take(&healthy).is_ok(), "healthy session must be recovered");
-        assert!(reborn.take(&failed).is_err(), "failed session must stay dormant");
+        assert!(
+            reborn.take(&healthy).is_ok(),
+            "healthy session must be recovered"
+        );
+        assert!(
+            reborn.take(&failed).is_err(),
+            "failed session must stay dormant"
+        );
     }
 
     #[test]
@@ -1766,28 +2096,39 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: root.clone(),
         };
-        let id = mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        let id = mgr
+            .start("ep1".into(), None, None, None, None, None, None)
+            .unwrap();
         let dir = root.join(&id);
         mgr.take(&id).unwrap(); // a finish consumes the session…
         record_finish_failure(&dir, "disk full");
         let marker = dir.join(FINISH_FAILED_MARKER);
         assert!(marker.exists());
         assert!(
-            std::fs::read_to_string(&marker).unwrap().contains("disk full"),
+            std::fs::read_to_string(&marker)
+                .unwrap()
+                .contains("disk full"),
             "the marker should say why, for whoever opens the folder"
         );
 
         // …and the promised recovery — watching the episode again — resumes
         // the same working dir and re-arms both finishing and reload.
-        mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
-        assert!(!marker.exists(), "a fresh start must clear the failure marker");
+        mgr.start("ep1".into(), None, None, None, None, None, None)
+            .unwrap();
+        assert!(
+            !marker.exists(),
+            "a fresh start must clear the failure marker"
+        );
         let reborn = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             root: root.clone(),
         };
         reborn.reload().unwrap();
-        assert!(reborn.take(&id).is_ok(), "cleared session must be recoverable again");
+        assert!(
+            reborn.take(&id).is_ok(),
+            "cleared session must be recoverable again"
+        );
     }
 
     #[test]
@@ -1803,7 +2144,17 @@ mod tests {
             activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("netflix:80220493".into(), None, None, None, None, None, None).unwrap();
+        let id = mgr
+            .start(
+                "netflix:80220493".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         let dir = mgr.root().join(&id);
 
         // Finish takes the session; the directory is now unowned.
@@ -1812,16 +2163,31 @@ mod tests {
 
         // Playback continued, so the extension restarted the capture — same
         // deterministic capture id, freshly recreated directory.
-        mgr.start("netflix:80220493".into(), None, None, None, None, None, None).unwrap();
+        mgr.start(
+            "netflix:80220493".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         // The slow finish finally completes and tries to clean up.
         reclaim_working_dir(&mgr, &id, &session.dir);
-        assert!(dir.exists(), "a reclaimed working dir must survive the older finish");
+        assert!(
+            dir.exists(),
+            "a reclaimed working dir must survive the older finish"
+        );
 
         // Once the restarted session is itself finished, cleanup proceeds.
         let session = mgr.take(&id).unwrap();
         reclaim_working_dir(&mgr, &id, &session.dir);
-        assert!(!dir.exists(), "an unowned working dir must still be reclaimed");
+        assert!(
+            !dir.exists(),
+            "an unowned working dir must still be reclaimed"
+        );
     }
 
     #[test]
@@ -1840,7 +2206,10 @@ mod tests {
         let final_finish = lock.register_finish();
 
         reclaim_working_dir(&mgr, capture_id, &dir);
-        assert!(dir.exists(), "the queued finish still needs its source files");
+        assert!(
+            dir.exists(),
+            "the queued finish still needs its source files"
+        );
 
         drop(first);
         reclaim_working_dir(&mgr, capture_id, &dir);
@@ -1876,7 +2245,9 @@ mod tests {
         // Seed both sibling records so each name refresh must visit the other
         // episode. The old implementation held its own episode lock while
         // doing that, so the two finishes acquired A->B and B->A forever.
-        for (capture_id, show) in [("deadlock-a", "Show A"), ("deadlock-b", "Show B")] {
+        for (capture_id, show) in
+            [("deadlock-a", "Show A"), ("deadlock-b", "Show B")]
+        {
             crate::episode_store::EpisodeStore::open_or_create(
                 &library,
                 capture_id,
@@ -1908,7 +2279,9 @@ mod tests {
 
         let barrier = Arc::new(Barrier::new(2));
         let (done_tx, done_rx) = mpsc::channel();
-        for (capture_id, show) in [("deadlock-a", "Show A"), ("deadlock-b", "Show B")] {
+        for (capture_id, show) in
+            [("deadlock-a", "Show A"), ("deadlock-b", "Show B")]
+        {
             let dir = manager.root().join(capture_id);
             std::fs::create_dir_all(&dir).unwrap();
             let input = dir.join("segment.wav");
@@ -1943,7 +2316,10 @@ mod tests {
             std::thread::spawn(move || {
                 barrier.wait();
                 done_tx
-                    .send(finish_session_and_reclaim(session, &library, &manager).is_ok())
+                    .send(
+                        finish_session_and_reclaim(session, &library, &manager)
+                            .is_ok(),
+                    )
                     .unwrap();
             });
         }
@@ -1953,14 +2329,19 @@ mod tests {
             assert_eq!(
                 done_rx.recv_timeout(std::time::Duration::from_secs(20)),
                 Ok(true),
-                "same-show finishes deadlocked while refreshing sibling metadata",
+                "same-show finishes deadlocked while refreshing sibling \
+                     metadata",
             );
         }
     }
 
     #[test]
     fn finish_failure_message_keeps_diagnostics_out_of_ui() {
-        let error = CaptureError::Ffmpeg { status: 234, stderr: "sensitive/path Queue input is backward in time\n".repeat(1000) };
+        let error = CaptureError::Ffmpeg {
+            status: 234,
+            stderr: "sensitive/path Queue input is backward in time\n"
+                .repeat(1000),
+        };
         let message = finish_failure_message(&error);
         assert!(message.len() < 450);
         assert!(!message.contains("sensitive/path"));
@@ -1968,31 +2349,59 @@ mod tests {
         assert!(message.contains("finish-failed.txt"));
         let tmp = tempfile::tempdir().unwrap();
         record_finish_failure(tmp.path(), &error.to_string());
-        let log = std::fs::read_to_string(tmp.path().join(FINISH_FAILED_MARKER)).unwrap();
+        let log =
+            std::fs::read_to_string(tmp.path().join(FINISH_FAILED_MARKER))
+                .unwrap();
         assert!(log.contains("Queue input is backward in time"));
     }
 
     #[test]
     fn stitch_slow_playback_and_replays_have_valid_timestamps() {
-        if !ffmpeg_available() { return; }
+        if !ffmpeg_available() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let input = tmp.path().join("tone.wav");
         let generated = crate::proc::tool("ffmpeg")
-            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=4:sample_rate=48000", "-y"])
-            .arg(&input).output().unwrap();
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4:sample_rate=48000",
+                "-y",
+            ])
+            .arg(&input)
+            .output()
+            .unwrap();
         assert!(generated.status.success());
         for rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
             let make = |id: &str, at| TimedSegment {
-                meta: SegmentMeta { segment_id: id.into(), media_time_ms: at, rate,
-                    path: input.clone(), bytes: 0 }, audio_ms: 4000,
+                meta: SegmentMeta {
+                    segment_id: id.into(),
+                    media_time_ms: at,
+                    rate,
+                    path: input.clone(),
+                    bytes: 0,
+                },
+                audio_ms: 4000,
             };
             // Late episode start, overlapping replay, then a separate segment.
-            let steps = plan_stitch(&[make("first", 1_400_000), make("replay", 1_400_500), make("next", 1_410_000)]).unwrap();
+            let steps = plan_stitch(&[
+                make("first", 1_400_000),
+                make("replay", 1_400_500),
+                make("next", 1_410_000),
+            ])
+            .unwrap();
             let out = tmp.path().join(format!("{rate}.m4a"));
             stitch_to_wav(&steps, &out).unwrap();
             let actual = measure_audio_ms(&out).unwrap();
             let expected = 1_410_000 + (4000.0 * rate) as i64;
-            assert!((actual - expected).abs() < 150, "rate {rate}: duration {actual}, expected {expected}");
+            assert!(
+                (actual - expected).abs() < 150,
+                "rate {rate}: duration {actual}, expected {expected}"
+            );
             assert!(mean_volume_db(&out, 0.0, 1.0).unwrap() < -80.0);
             assert!(mean_volume_db(&out, 1400.2, 1400.6).unwrap() > -40.0);
             assert!(mean_volume_db(&out, 1410.2, 1410.6).unwrap() > -40.0);
@@ -2017,21 +2426,37 @@ mod tests {
         // Two 3s tone "segments": seg A at media 0ms, seg B at media 6000ms
         // (a 3s gap, as if the user paused). Subtitles span both segments.
         let id = mgr
-            .start("cap-ep".into(), Some("My Show".into()), None, Some("Captured".into()), Some("ja".into()), None, None)
+            .start(
+                "cap-ep".into(),
+                Some("My Show".into()),
+                None,
+                Some("Captured".into()),
+                Some("ja".into()),
+                None,
+                None,
+            )
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 6000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
             let ok = crate::proc::tool("ffmpeg")
-                .args(["-f", "lavfi", "-i", &format!("sine=frequency={freq}:duration=3"), "-y"])
+                .args([
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=frequency={freq}:duration=3"),
+                    "-y",
+                ])
                 .arg(&wav)
                 .output()
                 .unwrap();
             assert!(ok.status.success());
-            mgr.append_chunk(&id, name, at, 1.0, &std::fs::read(&wav).unwrap()).unwrap();
+            mgr.append_chunk(&id, name, at, 1.0, &std::fs::read(&wav).unwrap())
+                .unwrap();
         }
         mgr.set_subtitles(
             &id,
-            "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:06,500 --> 00:00:08,000\nadios amigo\n"
+            "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:06,500 \
+                 --> 00:00:08,000\nadios amigo\n"
                 .into(),
             "srt".into(),
         )
@@ -2046,15 +2471,25 @@ mod tests {
         // <episodeId>.m4a at the library root.
         assert_eq!(out.library_id, "My Show/Captured");
         let show_dir = library.join("My Show");
-        assert!(show_dir.join("Captured.m4a").exists(), "expected per-show m4a");
-        assert!(!library.join("cap-ep.m4a").exists(), "flat path must NOT exist");
-        assert!(!library.join("Captured.m4a").exists(), "episode must live under the show dir");
+        assert!(
+            show_dir.join("Captured.m4a").exists(),
+            "expected per-show m4a"
+        );
+        assert!(
+            !library.join("cap-ep.m4a").exists(),
+            "flat path must NOT exist"
+        );
+        assert!(
+            !library.join("Captured.m4a").exists(),
+            "episode must live under the show dir"
+        );
 
         // Sidecar metadata patched; both lines survived the stitch+condense
         // (line 2 lives entirely inside segment B's media-time placement —
         // if wall-clock concatenation had been used it would sit in silence).
         let sidecar: crate::condense::Sidecar = serde_json::from_str(
-            &std::fs::read_to_string(show_dir.join("Captured.sidecar.json")).unwrap(),
+            &std::fs::read_to_string(show_dir.join("Captured.sidecar.json"))
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(sidecar.title.as_deref(), Some("Captured"));
@@ -2077,7 +2512,15 @@ mod tests {
         // A 3s tone "segment" recorded from media 0, with a cue at 500-2000ms
         // sitting inside it — exactly the mid-recording mine case.
         let id = mgr
-            .start("cap-live".into(), Some("Show".into()), None, Some("Ep".into()), Some("ja".into()), None, None)
+            .start(
+                "cap-live".into(),
+                Some("Show".into()),
+                None,
+                Some("Ep".into()),
+                Some("ja".into()),
+                None,
+                None,
+            )
             .unwrap();
         let wav = tmp.path().join("a.wav");
         let ok = crate::proc::tool("ffmpeg")
@@ -2086,14 +2529,20 @@ mod tests {
             .output()
             .unwrap();
         assert!(ok.status.success());
-        mgr.append_chunk(&id, "a", 0, 1.0, &std::fs::read(&wav).unwrap()).unwrap();
-        mgr.set_subtitles(&id, "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n".into(), "srt".into())
+        mgr.append_chunk(&id, "a", 0, 1.0, &std::fs::read(&wav).unwrap())
             .unwrap();
+        mgr.set_subtitles(
+            &id,
+            "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n".into(),
+            "srt".into(),
+        )
+        .unwrap();
 
         // The line is NOT in any finished deliverable (none exists) — clip it
         // straight from the live buffer by its cue window.
         let out = tmp.path().join("clip.m4a");
-        clip_line_from_live_capture(tmp.path(), &id, "hola mundo", &out).expect("live clip");
+        clip_line_from_live_capture(tmp.path(), &id, "hola mundo", &out)
+            .expect("live clip");
         assert!(out.exists(), "clip written");
         let ms = measure_audio_ms(&out).unwrap();
         assert!((1000..=2200).contains(&ms), "clip ~1.5s, got {ms}ms");
@@ -2104,7 +2553,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("x.m4a");
         // No `.capture/<id>` at all → Err (no live capture for this episode).
-        assert!(clip_line_from_live_capture(tmp.path(), "missing", "whatever", &out).is_err());
+        assert!(clip_line_from_live_capture(
+            tmp.path(),
+            "missing",
+            "whatever",
+            &out
+        )
+        .is_err());
         assert!(!out.exists());
     }
 
@@ -2130,17 +2585,32 @@ mod tests {
         // silence: only the covered-range filter can drop it (EOF clamping
         // can't — it's well within the 63s stitched audio).
         let id = mgr
-            .start("partial".into(), Some("Show".into()), None, Some("Partial".into()), Some("es".into()), None, None)
+            .start(
+                "partial".into(),
+                Some("Show".into()),
+                None,
+                Some("Partial".into()),
+                Some("es".into()),
+                None,
+                None,
+            )
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 60_000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
             let ok = crate::proc::tool("ffmpeg")
-                .args(["-f", "lavfi", "-i", &format!("sine=frequency={freq}:duration=3"), "-y"])
+                .args([
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=frequency={freq}:duration=3"),
+                    "-y",
+                ])
                 .arg(&wav)
                 .output()
                 .unwrap();
             assert!(ok.status.success());
-            mgr.append_chunk(&id, name, at, 1.0, &std::fs::read(&wav).unwrap()).unwrap();
+            mgr.append_chunk(&id, name, at, 1.0, &std::fs::read(&wav).unwrap())
+                .unwrap();
         }
         // Three lines: one in segment A's window, one in the un-captured gap,
         // one in segment B's window.
@@ -2158,14 +2628,23 @@ mod tests {
         let out = finish_session(session, &library).unwrap();
 
         // Only the two captured lines survive; the gap line (30-32s) is gone.
-        assert_eq!(out.condense.total_lines, 2, "gap line must be filtered out");
+        assert_eq!(
+            out.condense.total_lines, 2,
+            "gap line must be filtered out"
+        );
         let show_dir = library.join("Show");
         let sidecar: crate::condense::Sidecar = serde_json::from_str(
-            &std::fs::read_to_string(show_dir.join("Partial.sidecar.json")).unwrap(),
+            &std::fs::read_to_string(show_dir.join("Partial.sidecar.json"))
+                .unwrap(),
         )
         .unwrap();
-        assert_eq!(sidecar.lines.len(), 2, "sidecar carries only the covered lines");
-        let texts: Vec<&str> = sidecar.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            sidecar.lines.len(),
+            2,
+            "sidecar carries only the covered lines"
+        );
+        let texts: Vec<&str> =
+            sidecar.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, vec!["hola", "adios"]);
         assert!(
             !texts.contains(&"nadie escucha esto"),
@@ -2194,11 +2673,23 @@ mod tests {
         let out = crate::proc::tool("ffmpeg")
             .arg("-i")
             .arg(wav)
-            .args(["-af", &format!("atrim=start={start_s}:end={end_s},volumedetect"), "-f", "null", "-"])
+            .args([
+                "-af",
+                &format!("atrim=start={start_s}:end={end_s},volumedetect"),
+                "-f",
+                "null",
+                "-",
+            ])
             .output()
             .ok()?;
         let stderr = String::from_utf8_lossy(&out.stderr);
-        stderr.split("mean_volume:").nth(1)?.split_whitespace().next()?.parse::<f64>().ok()
+        stderr
+            .split("mean_volume:")
+            .nth(1)?
+            .split_whitespace()
+            .next()?
+            .parse::<f64>()
+            .ok()
     }
 
     #[test]
@@ -2220,18 +2711,38 @@ mod tests {
             .unwrap();
         let b = tmp.path().join("B.webm");
         crate::proc::tool("ffmpeg")
-            .args(["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2", "-y"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo",
+                "-t",
+                "2",
+                "-y",
+            ])
             .arg(&b)
             .output()
             .unwrap();
 
         let segs = vec![
             TimedSegment {
-                meta: SegmentMeta { segment_id: "A".into(), media_time_ms: 0, rate: 1.0, path: a, bytes: 0 },
+                meta: SegmentMeta {
+                    segment_id: "A".into(),
+                    media_time_ms: 0,
+                    rate: 1.0,
+                    path: a,
+                    bytes: 0,
+                },
                 audio_ms: 6000,
             },
             TimedSegment {
-                meta: SegmentMeta { segment_id: "B".into(), media_time_ms: 2000, rate: 1.0, path: b, bytes: 0 },
+                meta: SegmentMeta {
+                    segment_id: "B".into(),
+                    media_time_ms: 2000,
+                    rate: 1.0,
+                    path: b,
+                    bytes: 0,
+                },
                 audio_ms: 2000,
             },
         ];
@@ -2240,12 +2751,19 @@ mod tests {
         stitch_to_wav(&plan, &out).unwrap();
 
         let tone = mean_volume_db(&out, 0.2, 1.8).expect("tone region volume");
-        let overlap = mean_volume_db(&out, 2.2, 3.8).expect("overlap region volume");
+        let overlap =
+            mean_volume_db(&out, 2.2, 3.8).expect("overlap region volume");
         assert!(tone > -30.0, "tone region should be loud, got {tone} dB");
-        assert!(overlap > -30.0, "overlap should KEEP the first take's tone, got {overlap} dB");
+        assert!(
+            overlap > -30.0,
+            "overlap should KEEP the first take's tone, got {overlap} dB"
+        );
         // One take across both regions → levels ~equal, proving no doubling and
         // that the later silent replay didn't blank the first listen.
-        assert!((tone - overlap).abs() < 6.0, "overlap should match tone: {tone} vs {overlap}");
+        assert!(
+            (tone - overlap).abs() < 6.0,
+            "overlap should match tone: {tone} vs {overlap}"
+        );
     }
 
     // ── safe() / sanitize() key derivation ──────────────────────────────────
@@ -2271,18 +2789,30 @@ mod tests {
         // No key ever contains a path separator.
         for id in ["a/b", "x:y", "..\\..\\etc", "", "."] {
             let key = safe(id);
-            assert!(!key.contains('/') && !key.contains('\\'), "key {key:?} from {id:?} has a separator");
-            assert!(!key.is_empty() && key != "." && key != "..", "key {key:?} unsafe");
+            assert!(
+                !key.contains('/') && !key.contains('\\'),
+                "key {key:?} from {id:?} has a separator"
+            );
+            assert!(
+                !key.is_empty() && key != "." && key != "..",
+                "key {key:?} unsafe"
+            );
         }
     }
 
     #[test]
     fn sanitize_keeps_spaces_and_unicode_but_strips_path_chars() {
         // Spaces + unicode survive (Japanese titles must round-trip).
-        assert_eq!(sanitize("呪術廻戦 第1話").as_deref(), Some("呪術廻戦 第1話"));
+        assert_eq!(
+            sanitize("呪術廻戦 第1話").as_deref(),
+            Some("呪術廻戦 第1話")
+        );
         assert_eq!(sanitize("Breaking Bad").as_deref(), Some("Breaking Bad"));
         // Path separators and ':' fold to a space (then collapse via trim).
-        assert_eq!(sanitize("Law & Order: SVU").as_deref(), Some("Law & Order  SVU"));
+        assert_eq!(
+            sanitize("Law & Order: SVU").as_deref(),
+            Some("Law & Order  SVU")
+        );
         assert_eq!(sanitize("a/b").as_deref(), Some("a b"));
         // Leading dot stripped (no hidden files / '..'); trailing dot stripped.
         assert_eq!(sanitize(".hidden").as_deref(), Some("hidden"));
@@ -2295,8 +2825,14 @@ mod tests {
         // The result is always a single component.
         for label in ["a/b/c", ".x", "Law: Order", "  spaced  ", "日本/語"] {
             if let Some(s) = sanitize(label) {
-                assert!(!s.contains('/') && !s.contains('\\'), "sanitized {s:?} has a separator");
-                assert!(!s.starts_with('.'), "sanitized {s:?} starts with a dot");
+                assert!(
+                    !s.contains('/') && !s.contains('\\'),
+                    "sanitized {s:?} has a separator"
+                );
+                assert!(
+                    !s.starts_with('.'),
+                    "sanitized {s:?} starts with a dot"
+                );
             }
         }
     }
@@ -2304,7 +2840,11 @@ mod tests {
     // ── Manifest persistence + reload + resume ──────────────────────────────
 
     fn manager_at(root: &Path) -> CaptureManager {
-        CaptureManager { sessions: Mutex::new(HashMap::new()), activity: Mutex::new(HashMap::new()), root: root.join(".capture") }
+        CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.join(".capture"),
+        }
     }
 
     /// A restarted capture must not inherit the previous session's media times.
@@ -2321,16 +2861,29 @@ mod tests {
     /// timestamps: the minutes actually watched land nowhere, and the minutes
     /// already covered are claimed twice with the wrong sound.
     #[test]
-    fn a_restarted_capture_does_not_inherit_the_previous_sessions_media_times() {
+    fn a_restarted_capture_does_not_inherit_the_previous_sessions_media_times()
+    {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = manager_at(tmp.path());
 
         // Session 1: the opening of the episode.
         let id = mgr
-            .start("netflix:ep".into(), None, None, None, None, Some(true), None)
+            .start(
+                "netflix:ep".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+            )
             .unwrap();
-        let (first_key, first_path) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
-        assert_eq!(first_key, "s0", "a fresh capture keeps the client's ids verbatim");
+        let (first_key, first_path) =
+            mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        assert_eq!(
+            first_key, "s0",
+            "a fresh capture keeps the client's ids verbatim"
+        );
         // It finishes when the user backs out. The working dir survives,
         // because the extension restarted the capture while the (slow) finish
         // was still running — see `reclaim_working_dir`.
@@ -2340,28 +2893,55 @@ mod tests {
         // segment numbering has restarted — so this `s0` is a different
         // segment, 18:42 into the episode.
         let id2 = mgr
-            .start("netflix:ep".into(), None, None, None, None, Some(true), None)
+            .start(
+                "netflix:ep".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+            )
             .unwrap();
-        assert_eq!(id2, id, "the captureId is deterministic, so the session resumes");
-        let (second_key, second_path) = mgr.begin_local_segment(&id2, "s0", 1_122_000, 1.0).unwrap();
-        assert_ne!(second_key, first_key, "the resumed run's ids are namespaced apart");
+        assert_eq!(
+            id2, id,
+            "the captureId is deterministic, so the session resumes"
+        );
+        let (second_key, second_path) =
+            mgr.begin_local_segment(&id2, "s0", 1_122_000, 1.0).unwrap();
+        assert_ne!(
+            second_key, first_key,
+            "the resumed run's ids are namespaced apart"
+        );
         assert_ne!(
             second_path, first_path,
-            "session 2's segment must not write into session 1's wav — that truncates it away"
+            "session 2's segment must not write into session 1's wav — that \
+                 truncates it away"
         );
-        // The client still calls it `s0`, and must be told so — `playback-state`
-        // reports the open segment back and the client compares ids.
+        // The client still calls it `s0`, and must be told so —
+        // `playback-state` reports the open segment back and the client
+        // compares ids.
         assert_eq!(mgr.client_segment_id(&id2, &second_key), "s0");
 
         let session = mgr.take(&id2).unwrap();
-        let new = session.segments.iter().find(|s| s.segment_id == second_key).unwrap();
+        let new = session
+            .segments
+            .iter()
+            .find(|s| s.segment_id == second_key)
+            .unwrap();
         assert_eq!(
             new.media_time_ms, 1_122_000,
-            "the segment must carry the media time it was actually recorded at, not the \
-             previous session's; otherwise this audio is filed under the wrong minutes"
+            "the segment must carry the media time it was actually recorded \
+             at, not the \
+             previous session's; otherwise this audio is filed under the wrong \
+              minutes"
         );
         // Session 1's segment is still there, still pointing at its own audio.
-        let old = session.segments.iter().find(|s| s.segment_id == first_key).unwrap();
+        let old = session
+            .segments
+            .iter()
+            .find(|s| s.segment_id == first_key)
+            .unwrap();
         assert_eq!(old.media_time_ms, 0);
         assert_eq!(old.path, first_path);
     }
@@ -2383,10 +2963,15 @@ mod tests {
                 )
                 .unwrap();
             mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
-            mgr.append_chunk(&id, "seg0", 0, 1.0, b"def").unwrap(); // append: bytes accumulate
+            // append: bytes accumulate
+            mgr.append_chunk(&id, "seg0", 0, 1.0, b"def").unwrap();
             mgr.append_chunk(&id, "seg1", 5_000, 1.25, b"xyz").unwrap();
-            mgr.set_subtitles(&id, "1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(), "srt".into())
-                .unwrap();
+            mgr.set_subtitles(
+                &id,
+                "1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(),
+                "srt".into(),
+            )
+            .unwrap();
             id
         };
         // captureId is deterministic from the episode id.
@@ -2402,15 +2987,32 @@ mod tests {
         assert_eq!(session.show.as_deref(), Some("Stranger Things"));
         assert_eq!(session.title.as_deref(), Some("Chapter One"));
         assert_eq!(session.lang.as_deref(), Some("ja"));
-        assert_eq!(session.subtitles, Some(("1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(), "srt".into())));
+        assert_eq!(
+            session.subtitles,
+            Some((
+                "1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(),
+                "srt".into()
+            ))
+        );
         assert_eq!(session.segments.len(), 2);
         let seg0 = &session.segments[0];
-        assert_eq!((seg0.segment_id.as_str(), seg0.media_time_ms, seg0.rate, seg0.bytes), ("seg0", 0, 1.0, 6));
+        assert_eq!(
+            (
+                seg0.segment_id.as_str(),
+                seg0.media_time_ms,
+                seg0.rate,
+                seg0.bytes
+            ),
+            ("seg0", 0, 1.0, 6)
+        );
         // Absolute path rebuilt under the working dir, bytes intact on disk.
         assert_eq!(seg0.path, session.dir.join("seg0.webm"));
         assert_eq!(std::fs::read(&seg0.path).unwrap(), b"abcdef");
         let seg1 = &session.segments[1];
-        assert_eq!((seg1.media_time_ms, seg1.rate, seg1.bytes), (5_000, 1.25, 3));
+        assert_eq!(
+            (seg1.media_time_ms, seg1.rate, seg1.bytes),
+            (5_000, 1.25, 3)
+        );
     }
 
     #[test]
@@ -2418,13 +3020,34 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = manager_at(tmp.path());
 
-        let id1 = mgr.start("netflix:42".into(), Some("Show".into()), None, Some("Ep".into()), None, None, None).unwrap();
+        let id1 = mgr
+            .start(
+                "netflix:42".into(),
+                Some("Show".into()),
+                None,
+                Some("Ep".into()),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         mgr.append_chunk(&id1, "seg0", 0, 1.0, b"first").unwrap();
 
         // Same episode again → same captureId, NOT a fresh session.
-        let id2 = mgr.start("netflix:42".into(), Some("Show".into()), None, Some("Ep".into()), None, None, None).unwrap();
+        let id2 = mgr
+            .start(
+                "netflix:42".into(),
+                Some("Show".into()),
+                None,
+                Some("Ep".into()),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         assert_eq!(id1, id2);
-        mgr.append_chunk(&id2, "seg1", 10_000, 1.0, b"second").unwrap();
+        mgr.append_chunk(&id2, "seg1", 10_000, 1.0, b"second")
+            .unwrap();
 
         let session = mgr.take(&id1).unwrap();
         assert_eq!(session.segments.len(), 2, "resume appended, did not reset");
@@ -2445,7 +3068,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir_today = {
             let mgr = manager_at(tmp.path());
-            let id = mgr.start("netflix:7".into(), Some("S".into()), None, Some("E".into()), None, None, None).unwrap();
+            let id = mgr
+                .start(
+                    "netflix:7".into(),
+                    Some("S".into()),
+                    None,
+                    Some("E".into()),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
             mgr.append_chunk(&id, "seg0", 0, 1.0, b"today").unwrap();
             // The manifest is now on disk; the manager (and its in-memory map)
             // goes out of scope at the end of this block, like a daemon exit.
@@ -2454,15 +3087,28 @@ mod tests {
 
         let mgr_tomorrow = manager_at(tmp.path());
         let id = mgr_tomorrow
-            .start("netflix:7".into(), Some("S".into()), None, Some("E".into()), None, None, None)
+            .start(
+                "netflix:7".into(),
+                Some("S".into()),
+                None,
+                Some("E".into()),
+                None,
+                None,
+                None,
+            )
             .unwrap();
-        mgr_tomorrow.append_chunk(&id, "seg1", 20_000, 1.0, b"tomorrow").unwrap();
+        mgr_tomorrow
+            .append_chunk(&id, "seg1", 20_000, 1.0, b"tomorrow")
+            .unwrap();
 
         let session = mgr_tomorrow.take(&id).unwrap();
         assert_eq!(session.dir, dir_today, "same working dir across sessions");
         assert_eq!(session.segments.len(), 2);
         assert_eq!(std::fs::read(&session.segments[0].path).unwrap(), b"today");
-        assert_eq!(std::fs::read(&session.segments[1].path).unwrap(), b"tomorrow");
+        assert_eq!(
+            std::fs::read(&session.segments[1].path).unwrap(),
+            b"tomorrow"
+        );
     }
 
     /// An episode half-recorded by an OLDER daemon resumes safely.
@@ -2482,39 +3128,78 @@ mod tests {
         // segmentGeneration.
         std::fs::write(
             dir.join("manifest.json"),
-            r#"{
-              "episodeId": "netflix:old",
-              "captureId": "netflix_old",
-              "show": "Old Show",
-              "showId": null,
-              "title": "Ep",
-              "lang": "es",
-              "subtitles": null,
-              "segments": [
-                { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0, "bytes": 5, "file": "s0.wav" }
-              ]
-            }"#,
+            concat!(
+                r#"{"#,
+                "\n",
+                r#"              "episodeId": "netflix:old","#,
+                "\n",
+                r#"              "captureId": "netflix_old","#,
+                "\n",
+                r#"              "show": "Old Show","#,
+                "\n",
+                r#"              "showId": null,"#,
+                "\n",
+                r#"              "title": "Ep","#,
+                "\n",
+                r#"              "lang": "es","#,
+                "\n",
+                r#"              "subtitles": null,"#,
+                "\n",
+                r#"              "segments": ["#,
+                "\n",
+                r#"                { "segmentId": "s0", "mediaTimeMs": 0, "#,
+                r#""rate": 1.0, "bytes": 5, "file": "s0.wav" }"#,
+                "\n",
+                r#"              ]"#,
+                "\n",
+                r#"            }"#,
+            ),
         )
         .unwrap();
         std::fs::write(dir.join("s0.wav"), b"first").unwrap();
 
         let mgr = manager_at(tmp.path());
         let id = mgr
-            .start("netflix:old".into(), None, None, None, None, Some(true), None)
+            .start(
+                "netflix:old".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+            )
             .unwrap();
 
         // The second sitting's segmenter restarts at s0 — and must not land on
         // the first sitting's segment.
-        let (key, path) = mgr.begin_local_segment(&id, "s0", 1_122_000, 1.0).unwrap();
+        let (key, path) =
+            mgr.begin_local_segment(&id, "s0", 1_122_000, 1.0).unwrap();
         assert_eq!(key, "g1-s0", "the resume namespaced it");
-        assert_eq!(mgr.client_segment_id(&id, &key), "s0", "…but the client still says s0");
+        assert_eq!(
+            mgr.client_segment_id(&id, &key),
+            "s0",
+            "…but the client still says s0"
+        );
 
         let session = mgr.take(&id).unwrap();
         assert_eq!(session.segments.len(), 2);
-        let old = session.segments.iter().find(|s| s.segment_id == "s0").unwrap();
+        let old = session
+            .segments
+            .iter()
+            .find(|s| s.segment_id == "s0")
+            .unwrap();
         assert_eq!(old.media_time_ms, 0, "the old segment kept its stamp");
-        assert_eq!(std::fs::read(&old.path).unwrap(), b"first", "and its audio");
-        let new = session.segments.iter().find(|s| s.segment_id == "g1-s0").unwrap();
+        assert_eq!(
+            std::fs::read(&old.path).unwrap(),
+            b"first",
+            "and its audio"
+        );
+        let new = session
+            .segments
+            .iter()
+            .find(|s| s.segment_id == "g1-s0")
+            .unwrap();
         assert_eq!(new.media_time_ms, 1_122_000);
         assert_ne!(new.path, old.path);
         assert_ne!(new.path, path.with_file_name("s0.wav"));

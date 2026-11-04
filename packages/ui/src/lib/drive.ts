@@ -13,7 +13,9 @@ import type { AudioSyncSettings, SyncFileKind } from "./types";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
-/** Bump if the appProperties schema changes; the library query anchors on it. */
+/**
+ * Bump if the appProperties schema changes; the library query anchors on it.
+ */
 export const SAVI_SCHEMA = "1";
 /** Refresh the token this far before its stated expiry, so it never lapses
  *  mid-upload. */
@@ -146,9 +148,14 @@ export function vaultSegments(path: string): string[] {
     .filter((s) => s.length > 0 && s !== "." && s !== "..");
 }
 
+/** A session start whose Location header the upload fetch could not read. */
+class SessionUnreadable extends Error {}
+
 export class DriveClient {
   private readonly mintToken: () => Promise<MintedToken>;
   private fetchFn: typeof fetch;
+  /** Used for the two upload requests when set; see `setUploadFetchFn`. */
+  private uploadFetchFn: typeof fetch | null = null;
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
 
@@ -159,6 +166,20 @@ export class DriveClient {
 
   setFetchFn(fn: typeof fetch): void {
     this.fetchFn = fn;
+  }
+
+  /** A fetch for uploads only: the session start and the PUT of the bytes.
+   *
+   *  Desktop routes Drive through the Tauri HTTP plugin, which sends a
+   *  request body to Rust as a JSON array of numbers, one per byte — a
+   *  50 MB episode became a ~200 MB string each way, and the webview froze
+   *  at 1.8 GB while it was built. Uploads are the one place bodies are
+   *  that large, so desktop sends them through the webview's own fetch.
+   *  Google answers CORS for the webview's origin. If this fetch cannot
+   *  start a session (a network/CORS error, or a session URL it cannot
+   *  read), the upload falls back to `fetchFn` whole. */
+  setUploadFetchFn(fn: typeof fetch | null): void {
+    this.uploadFetchFn = fn;
   }
 
   /** Drop the cached token (on sign-out / disconnect). */
@@ -180,19 +201,28 @@ export class DriveClient {
   }
 
   /** One Drive request with a single auto-remint-on-401 retry. */
-  private async driveFetch(url: string, init: RequestInit, retryOn401 = true): Promise<Response> {
-    const headers = { ...(init.headers as Record<string, string>), ...(await this.authHeader()) };
-    const res = await this.fetchFn(url, { ...init, headers });
+  private async driveFetch(
+    url: string,
+    init: RequestInit,
+    retryOn401 = true,
+    fetchFn: typeof fetch = this.fetchFn,
+  ): Promise<Response> {
+    const headers = {
+      ...(init.headers as Record<string, string>),
+      ...(await this.authHeader()),
+    };
+    const res = await fetchFn(url, { ...init, headers });
     if (res.status === 401 && retryOn401) {
       this.cached = null; // force a re-mint, then retry once
-      return this.driveFetch(url, init, false);
+      return this.driveFetch(url, init, false, fetchFn);
     }
     return res;
   }
 
   private async json<T>(url: string, init: RequestInit): Promise<T> {
     const res = await this.driveFetch(url, init);
-    if (!res.ok) throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
+    if (!res.ok)
+      throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
     return (await res.json()) as T;
   }
 
@@ -212,19 +242,32 @@ export class DriveClient {
     return parent;
   }
 
-  private async findOrCreateFolder(name: string, parentId: string): Promise<string> {
+  private async findOrCreateFolder(
+    name: string,
+    parentId: string,
+  ): Promise<string> {
     const q =
       `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
-    const url = `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`;
-    const found = await this.json<{ files: { id: string }[] }>(url, { method: "GET" });
+    const query = encodeURIComponent(q);
+    const url = `${DRIVE_API}/files?q=${query}&fields=files(id)&pageSize=1`;
+    const found = await this.json<{ files: { id: string }[] }>(url, {
+      method: "GET",
+    });
     if (found.files.length > 0) return found.files[0].id;
 
-    const created = await this.json<{ id: string }>(`${DRIVE_API}/files?fields=id`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parentId] }),
-    });
+    const created = await this.json<{ id: string }>(
+      `${DRIVE_API}/files?fields=id`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name,
+          mimeType: FOLDER_MIME,
+          parents: [parentId],
+        }),
+      },
+    );
     return created.id;
   }
 
@@ -233,7 +276,10 @@ export class DriveClient {
   /** Every Savi file in the user's Drive, in ONE flat query (no folder walk).
    *  Pages through all results. */
   async listSaviFiles(): Promise<DriveFile[]> {
-    return this.listWhere(`appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`);
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } ` +
+        `and trashed = false`,
+    );
   }
 
   /** One episode's files — everything sharing its durable identity. What a
@@ -243,37 +289,59 @@ export class DriveClient {
     const value = captureId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     return this.listWhere(
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
-        `appProperties has { key='saviCaptureId' and value='${value}' } and trashed = false`,
+        `appProperties has { key='saviCaptureId' and value='${value}' } and ` +
+        `trashed = false`,
     );
   }
 
   /** One file's metadata by id (the same fields a listing returns, plus
    *  whether it is trashed). */
-  async getFileMeta(fileId: string): Promise<DriveFile & { trashed?: boolean }> {
-    const fields = "id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents,trashed";
-    const file = await this.json<DriveFile & { trashed?: boolean; size?: number | string }>(
-      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(fields)}`,
+  async getFileMeta(
+    fileId: string,
+  ): Promise<DriveFile & { trashed?: boolean }> {
+    const fields =
+      "id,name,description,size,md5Checksum,appProperties," +
+      "createdTime,modifiedTime,parents,trashed";
+    const file = await this.json<
+      DriveFile & { trashed?: boolean; size?: number | string }
+    >(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}` +
+        `?fields=${encodeURIComponent(fields)}`,
       { method: "GET" },
     );
-    return { ...file, size: file.size !== undefined ? Number(file.size) : undefined };
+    return {
+      ...file,
+      size: file.size !== undefined ? Number(file.size) : undefined,
+    };
   }
 
   private async listWhere(q: string): Promise<DriveFile[]> {
-    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime,parents)";
+    const fields =
+      "nextPageToken,files(id,name,description,size,md5Checksum," +
+      "appProperties,createdTime,modifiedTime,parents)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
-      // 1000 is the most files.list returns per page. Each episode is several files
-      // (audio, sidecar, subtitles, recap), and every page is one more sequential
-      // round trip before the library — and a restored show/episode URL — resolves.
-      const params = new URLSearchParams({ q, fields, pageSize: "1000", spaces: "drive" });
+      // 1000 is the most files.list returns per page. Each episode is several
+      // files (audio, sidecar, subtitles, recap), and every page is one more
+      // sequential round trip before the library — and a restored show/episode
+      // URL — resolves.
+      const params = new URLSearchParams({
+        q,
+        fields,
+        pageSize: "1000",
+        spaces: "drive",
+      });
       if (pageToken) params.set("pageToken", pageToken);
-      const page = await this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
-        `${DRIVE_API}/files?${params.toString()}`,
-        { method: "GET" },
-      );
+      const page = await this.json<{
+        files?: DriveFile[];
+        nextPageToken?: string;
+      }>(`${DRIVE_API}/files?${params.toString()}`, { method: "GET" });
       for (const f of page.files ?? []) {
-        files.push({ ...f, size: f.size !== undefined ? Number(f.size) : undefined });
+        files.push({
+          ...f,
+          size: f.size !== undefined ? Number(f.size) : undefined,
+        });
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
@@ -299,7 +367,9 @@ export class DriveClient {
     );
     return files.map((file) => ({
       ...file,
-      parentName: file.parents?.[0] ? parentNames.get(file.parents[0]) : undefined,
+      parentName: file.parents?.[0]
+        ? parentNames.get(file.parents[0])
+        : undefined,
     }));
   }
 
@@ -310,14 +380,20 @@ export class DriveClient {
   async resumableCreate(
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties; description?: string },
+    metadata: {
+      name: string;
+      parents: string[];
+      appProperties: SaviAppProperties;
+      description?: string;
+    },
   ): Promise<DriveFile> {
-    const session = await this.startResumable(
+    return this.upload(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
       "POST",
       metadata,
+      body,
+      mimeType,
     );
-    return this.uploadBytes(session, body, mimeType);
   }
 
   /** Replace an existing file's content (same id) and refresh its metadata. */
@@ -327,23 +403,79 @@ export class DriveClient {
     mimeType: string,
     metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
-    const session = await this.startResumable(
-      `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=resumable&fields=id,md5Checksum,size`,
+    return this.upload(
+      `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}` +
+        "?uploadType=resumable&fields=id,md5Checksum,size",
       "PATCH",
       metadata,
+      body,
+      mimeType,
     );
-    return this.uploadBytes(session, body, mimeType);
   }
 
-  private async startResumable(url: string, method: string, metadata: unknown): Promise<string> {
-    const res = await this.driveFetch(url, {
+  /** Start a session and PUT the bytes, on the upload fetch when set.
+   *
+   *  The fallback is decided at the START, before a byte is sent: a session
+   *  the upload fetch could not open or read leaves nothing behind on Drive,
+   *  so redoing the whole upload on `fetchFn` is safe. Once a session is open
+   *  the PUT stays on the same fetch — a failure there is a real failure, and
+   *  retrying it elsewhere could create the file twice. */
+  private async upload(
+    url: string,
+    method: string,
+    metadata: unknown,
+    body: Uint8Array | ArrayBuffer,
+    mimeType: string,
+  ): Promise<DriveFile> {
+    const fast = this.uploadFetchFn;
+    if (fast) {
+      let session: string | null = null;
+      try {
+        session = await this.startResumable(url, method, metadata, fast);
+      } catch (e) {
+        if (!(e instanceof TypeError) && !(e instanceof SessionUnreadable))
+          throw e;
+      }
+      if (session !== null)
+        return this.uploadBytes(session, body, mimeType, fast);
+    }
+    const session = await this.startResumable(
+      url,
       method,
-      headers: { "content-type": "application/json; charset=UTF-8" },
-      body: JSON.stringify(metadata),
-    });
-    if (!res.ok) throw await DriveError.fromResponse(res, "Drive resumable init");
+      metadata,
+      this.fetchFn,
+    );
+    return this.uploadBytes(session, body, mimeType, this.fetchFn);
+  }
+
+  private async startResumable(
+    url: string,
+    method: string,
+    metadata: unknown,
+    fetchFn: typeof fetch,
+  ): Promise<string> {
+    const res = await this.driveFetch(
+      url,
+      {
+        method,
+        headers: { "content-type": "application/json; charset=UTF-8" },
+        body: JSON.stringify(metadata),
+      },
+      true,
+      fetchFn,
+    );
+    if (!res.ok)
+      throw await DriveError.fromResponse(res, "Drive resumable init");
     const location = res.headers.get("location");
-    if (!location) throw new DriveError(res.status, "Drive resumable init returned no session URL");
+    if (!location) {
+      // On the webview's own fetch, a 200 with no readable Location is CORS
+      // hiding the header: the session exists, the caller just cannot see it.
+      if (fetchFn !== this.fetchFn) throw new SessionUnreadable();
+      throw new DriveError(
+        res.status,
+        "Drive resumable init returned no session URL",
+      );
+    }
     return location;
   }
 
@@ -351,26 +483,37 @@ export class DriveClient {
     sessionUrl: string,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
+    fetchFn: typeof fetch,
   ): Promise<DriveFile> {
     // The session URL already carries auth; a bearer is harmless but omitted.
-    const res = await this.fetchFn(sessionUrl, {
+    const res = await fetchFn(sessionUrl, {
       method: "PUT",
       headers: { "content-type": mimeType },
       body: body as BodyInit,
     });
     if (!res.ok) throw await DriveError.fromResponse(res, "Drive upload");
     const meta = (await res.json()) as DriveFile;
-    return { ...meta, size: meta.size !== undefined ? Number(meta.size) : undefined };
+    return {
+      ...meta,
+      size: meta.size !== undefined ? Number(meta.size) : undefined,
+    };
   }
 
   // ── Playback + housekeeping ────────────────────────────────────────────────
 
   /** Range-aware media fetch for streaming playback. Returns the raw Response
    *  (200 or 206) so the caller (service worker) can pass it through. */
-  async getMedia(fileId: string, range?: string | null, signal?: AbortSignal): Promise<Response> {
+  async getMedia(
+    fileId: string,
+    range?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const init: RequestInit = { method: "GET", signal };
     if (range) init.headers = { range };
-    return this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, init);
+    return this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
+      init,
+    );
   }
 
   /** Move a file to the trash (best-effort duplicate cleanup). */
@@ -381,20 +524,27 @@ export class DriveClient {
     fileId: string,
     metadata: { appProperties?: SaviAppProperties; description?: string },
   ): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(metadata),
-    });
-    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(metadata),
+      },
+    );
+    if (!res.ok)
+      throw new DriveError(res.status, `Drive metadata update ${res.status}`);
   }
 
   async trashFile(fileId: string): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ trashed: true }),
-    });
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      },
+    );
     if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
   }
 
@@ -406,7 +556,8 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok) throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok)
+      throw new DriveError(res.status, `Drive folder check ${res.status}`);
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

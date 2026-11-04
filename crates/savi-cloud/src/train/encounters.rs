@@ -69,7 +69,8 @@ fn lgamma(x: f64) -> f64 {
         1.505_632_735_149_311_6e-7,
     ];
     if x < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - lgamma(1.0 - x);
+        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln()
+            - lgamma(1.0 - x);
     }
     let x = x - 1.0;
     let mut a = G[0];
@@ -82,7 +83,8 @@ fn lgamma(x: f64) -> f64 {
 
 fn nb_lpmf(k: f64, mu: f64, r: f64) -> f64 {
     let mu = mu.max(1e-12);
-    lgamma(k + r) - lgamma(r) - lgamma(k + 1.0) + r * (r / (r + mu)).ln()
+    lgamma(k + r) - lgamma(r) - lgamma(k + 1.0)
+        + r * (r / (r + mu)).ln()
         + k * (mu / (r + mu)).ln()
 }
 
@@ -105,7 +107,9 @@ pub fn fit(obs: &[Observation]) -> Option<Fit> {
     // r — so this is exact rather than a starting point.
     let c = sum_k / sum_l;
 
-    let ll = |r: f64| -> f64 { obs.iter().map(|o| nb_lpmf(o.k, c * o.lambda, r)).sum() };
+    let ll = |r: f64| -> f64 {
+        obs.iter().map(|o| nb_lpmf(o.k, c * o.lambda, r)).sum()
+    };
     // Ternary search: the NB log-likelihood is unimodal in r.
     let (mut lo, mut hi) = (1e-3_f64, 200.0_f64);
     for _ in 0..300 {
@@ -129,8 +133,10 @@ pub fn fit(obs: &[Observation]) -> Option<Fit> {
     let zero_bands = bands
         .iter()
         .filter_map(|(lo_b, hi_b, label)| {
-            let sel: Vec<&Observation> =
-                obs.iter().filter(|o| o.lambda >= *lo_b && o.lambda < *hi_b).collect();
+            let sel: Vec<&Observation> = obs
+                .iter()
+                .filter(|o| o.lambda >= *lo_b && o.lambda < *hi_b)
+                .collect();
             if sel.is_empty() {
                 return None;
             }
@@ -138,10 +144,18 @@ pub fn fit(obs: &[Observation]) -> Option<Fit> {
             Some(ZeroBand {
                 label,
                 words: sel.len(),
-                observed_zero: sel.iter().filter(|o| o.k == 0.0).count() as f64 / n,
-                fitted_zero: sel.iter().map(|o| nb_lpmf(0.0, c * o.lambda, r).exp()).sum::<f64>()
+                observed_zero: sel.iter().filter(|o| o.k == 0.0).count() as f64
                     / n,
-                poisson_zero: sel.iter().map(|o| (-c * o.lambda).exp()).sum::<f64>() / n,
+                fitted_zero: sel
+                    .iter()
+                    .map(|o| nb_lpmf(0.0, c * o.lambda, r).exp())
+                    .sum::<f64>()
+                    / n,
+                poisson_zero: sel
+                    .iter()
+                    .map(|o| (-c * o.lambda).exp())
+                    .sum::<f64>()
+                    / n,
             })
         })
         .collect();
@@ -151,7 +165,10 @@ pub fn fit(obs: &[Observation]) -> Option<Fit> {
         dispersion: r,
         words: obs.len(),
         log_lik: ll(r),
-        poisson_log_lik: obs.iter().map(|o| poisson_lpmf(o.k, c * o.lambda)).sum(),
+        poisson_log_lik: obs
+            .iter()
+            .map(|o| poisson_lpmf(o.k, c * o.lambda))
+            .sum(),
         zero_bands,
     })
 }
@@ -192,8 +209,8 @@ pub fn observations(
     before
         .iter()
         .map(|(lemma, c)| {
-            let p_hat =
-                (prior_strength * prior(lemma) + *c as f64) / (prior_strength + n_before as f64);
+            let p_hat = (prior_strength * prior(lemma) + *c as f64)
+                / (prior_strength + n_before as f64);
             Observation {
                 lambda: p_hat * volume,
                 k: after.get(*lemma).copied().unwrap_or(0) as f64,
@@ -213,12 +230,15 @@ pub fn report(fit: &Fit, horizon_days: f64) -> String {
         fit.mean_scale, fit.dispersion
     ));
     s.push_str(&format!(
-        "  log-likelihood {:.0}  (Poisson {:.0}, so over-dispersion is worth {:.0} nats)\n",
+        "  log-likelihood {:.0}  (Poisson {:.0}, so over-dispersion is worth \
+             {:.0} nats)\n",
         fit.log_lik,
         fit.poisson_log_lik,
         fit.log_lik - fit.poisson_log_lik
     ));
-    s.push_str("\n  P(zero occurrences), which is the term the objective consumes:\n");
+    s.push_str(
+        "\n  P(zero occurrences), which is the term the objective consumes:\n",
+    );
     s.push_str(&format!(
         "  {:>10} {:>7} {:>10} {:>10} {:>10}\n",
         "lambda", "words", "observed", "fitted", "Poisson"
@@ -235,13 +255,17 @@ pub fn report(fit: &Fit, horizon_days: f64) -> String {
     }
     s.push_str(
         "\n  A single-dispersion negative binomial misfits both tails — it \n\
-         \x20 under-predicts zeros at low lambda and over-predicts them at high.\n\
-         \x20 Read the low-lambda row first: that is the band the reviewer competes\n\
+         \x20 under-predicts zeros at low lambda and over-predicts them at \
+          high.\n\
+         \x20 Read the low-lambda row first: that is the band the reviewer \
+          competes\n\
          \x20 over, and the one the mean would lie about.\n",
     );
     s.push_str(
-        "\n  NOT fitted here: `passive_efficacy`. It describes what an encounter\n\
-         \x20 DOES, not how many arrive, and its ground truth is review outcomes.\n\
+        "\n  NOT fitted here: `passive_efficacy`. It describes what an \
+         encounter\n\
+         \x20 DOES, not how many arrive, and its ground truth is review \
+          outcomes.\n\
          \x20 See docs/review-algorithm.md.\n",
     );
     s
@@ -275,7 +299,10 @@ mod tests {
             x ^= x << 17;
             let u = (x >> 11) as f64 / (1u64 << 53) as f64;
             let lambda = 0.2 + (i % 40) as f64;
-            obs.push(Observation { lambda, k: sample(true_c * lambda, true_r, u) });
+            obs.push(Observation {
+                lambda,
+                k: sample(true_c * lambda, true_r, u),
+            });
         }
         let f = fit(&obs).expect("enough observations");
         assert!((f.mean_scale - true_c).abs() < 0.08, "c = {}", f.mean_scale);
@@ -293,7 +320,10 @@ mod tests {
             x ^= x << 17;
             let u = (x >> 11) as f64 / (1u64 << 53) as f64;
             let lambda = 1.0 + (i % 10) as f64;
-            bursty.push(Observation { lambda, k: sample(lambda, 0.5, u) });
+            bursty.push(Observation {
+                lambda,
+                k: sample(lambda, 0.5, u),
+            });
         }
         let f = fit(&bursty).unwrap();
         assert!(
@@ -310,16 +340,27 @@ mod tests {
             x ^= x << 17;
             let u = (x >> 11) as f64 / (1u64 << 53) as f64;
             let lambda = 1.0 + (i % 10) as f64;
-            tame.push(Observation { lambda, k: sample(lambda, 5000.0, u) });
+            tame.push(Observation {
+                lambda,
+                k: sample(lambda, 5000.0, u),
+            });
         }
         let g = fit(&tame).unwrap();
-        assert!(g.dispersion > 20.0, "Poisson data should push r high, got {}", g.dispersion);
+        assert!(
+            g.dispersion > 20.0,
+            "Poisson data should push r high, got {}",
+            g.dispersion
+        );
     }
 
     #[test]
     fn too_little_data_refuses_rather_than_inventing_a_number() {
-        let obs: Vec<Observation> =
-            (0..40).map(|i| Observation { lambda: 1.0, k: (i % 3) as f64 }).collect();
+        let obs: Vec<Observation> = (0..40)
+            .map(|i| Observation {
+                lambda: 1.0,
+                k: (i % 3) as f64,
+            })
+            .collect();
         assert!(fit(&obs).is_none());
     }
 
@@ -332,7 +373,10 @@ mod tests {
                 .map(|i| ("a".to_string(), 1_700_000_000_000 + i * 3_600_000))
                 .collect();
             for i in 0..after_n {
-                v.push(("a".to_string(), 1_700_000_000_000 + 400 * 3_600_000 + i as i64 * 1000));
+                v.push((
+                    "a".to_string(),
+                    1_700_000_000_000 + 400 * 3_600_000 + i as i64 * 1000,
+                ));
             }
             v
         };
@@ -340,7 +384,13 @@ mod tests {
         let a = observations(&mk(5), cut, 14.0, |_| 0.001, 1000.0);
         let b = observations(&mk(500), cut, 14.0, |_| 0.001, 1000.0);
         assert_eq!(a.len(), 1);
-        assert!((a[0].lambda - b[0].lambda).abs() < 1e-12, "the forecast peeked at the outcome");
-        assert_ne!(a[0].k, b[0].k, "outcomes should differ, or the test proves nothing");
+        assert!(
+            (a[0].lambda - b[0].lambda).abs() < 1e-12,
+            "the forecast peeked at the outcome"
+        );
+        assert_ne!(
+            a[0].k, b[0].k,
+            "outcomes should differ, or the test proves nothing"
+        );
     }
 }

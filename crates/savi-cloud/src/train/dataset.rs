@@ -24,7 +24,8 @@ pub const SESSION_GAP_MS: i64 = 60 * 60 * 1000;
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
 pub struct Exclusions {
     /// The card had no state before this rating, so retrievability is 1.0 by
-    /// construction rather than by inference (see `ReviewObservation::predicted_r`).
+    /// construction rather than by inference (see
+    /// `ReviewObservation::predicted_r`).
     pub no_prior_state: usize,
     /// A relearning repeat: the same card graded again inside one sitting.
     /// Not an independent trial — it is the same retrieval attempt retried
@@ -90,7 +91,9 @@ impl Dataset {
                 continue;
             }
             if let Some(a) = analyzer {
-                if let Some(t) = a.reportable_lemmas(&e.surface).into_iter().next() {
+                if let Some(t) =
+                    a.reportable_lemmas(&e.surface).into_iter().next()
+                {
                     lemma_by_encounter.insert(e.id.clone(), t.lemma);
                 }
             }
@@ -126,7 +129,9 @@ impl Dataset {
         ds
     }
 
-    fn lemmatize(&self) -> impl Fn(&TokenEncounter) -> Option<String> + Copy + '_ {
+    fn lemmatize(
+        &self,
+    ) -> impl Fn(&TokenEncounter) -> Option<String> + Copy + '_ {
         move |e: &TokenEncounter| self.lemma_by_encounter.get(&e.id).cloned()
     }
 
@@ -154,7 +159,8 @@ impl Dataset {
     /// pins it.
     fn decide_exclusions(&mut self) {
         let obs = self.observe(DepthWeights::ANCHORED);
-        let mut last_seen: HashMap<(String, String, Direction), i64> = HashMap::new();
+        let mut last_seen: HashMap<(String, String, Direction), i64> =
+            HashMap::new();
         for o in obs {
             let card = o.card_key();
             let same_session = last_seen
@@ -197,7 +203,8 @@ impl Dataset {
     /// `subset` filters what enters the LOSS, never what enters the REPLAY:
     /// excluded and held-out ratings still update memory state, because they
     /// really happened. Scoring a fold means asking "what would the model have
-    /// predicted for these reviews", not "what if these reviews never occurred".
+    /// predicted for these reviews", not "what if these reviews never
+    /// occurred".
     pub fn predictions(
         &self,
         weights: DepthWeights,
@@ -251,7 +258,11 @@ impl Dataset {
     pub fn prior_exposures(&self) -> HashMap<String, usize> {
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut out = HashMap::new();
-        let mut timeline: Vec<(i64, Option<&TokenEncounter>, Option<&ReviewEvent>)> = Vec::new();
+        let mut timeline: Vec<(
+            i64,
+            Option<&TokenEncounter>,
+            Option<&ReviewEvent>,
+        )> = Vec::new();
         for e in &self.encounters {
             timeline.push((e.occurred_at_ms, Some(e), None));
         }
@@ -266,7 +277,10 @@ impl Dataset {
                 }
             }
             if let Some(r) = rev {
-                out.insert(r.id.clone(), seen.get(r.lemma.as_str()).copied().unwrap_or(0));
+                out.insert(
+                    r.id.clone(),
+                    seen.get(r.lemma.as_str()).copied().unwrap_or(0),
+                );
             }
         }
         out
@@ -279,11 +293,17 @@ impl Dataset {
     /// likelihood-ratio test, not by these counts. They exist so a reader can
     /// see WHY a parameter stayed pinned.
     pub fn support(&self) -> HashMap<&'static str, usize> {
-        let mut prior_ctx: HashMap<String, HashSet<&'static str>> = HashMap::new();
+        let mut prior_ctx: HashMap<String, HashSet<&'static str>> =
+            HashMap::new();
         let mut counts: HashMap<&'static str, usize> = HashMap::new();
-        let mut seen_by_lemma: HashMap<String, HashSet<&'static str>> = HashMap::new();
+        let mut seen_by_lemma: HashMap<String, HashSet<&'static str>> =
+            HashMap::new();
 
-        let mut timeline: Vec<(i64, Option<&TokenEncounter>, Option<&ReviewEvent>)> = Vec::new();
+        let mut timeline: Vec<(
+            i64,
+            Option<&TokenEncounter>,
+            Option<&ReviewEvent>,
+        )> = Vec::new();
         for e in &self.encounters {
             timeline.push((e.occurred_at_ms, Some(e), None));
         }
@@ -294,12 +314,15 @@ impl Dataset {
 
         for (_, enc, rev) in timeline {
             if let Some(e) = enc {
-                let Some(lemma) = self.lemma_by_encounter.get(&e.id) else { continue };
+                let Some(lemma) = self.lemma_by_encounter.get(&e.id) else {
+                    continue;
+                };
                 let name = weight_name_for(e);
                 seen_by_lemma.entry(lemma.clone()).or_default().insert(name);
             }
             if let Some(r) = rev {
-                let seen = seen_by_lemma.get(&r.lemma).cloned().unwrap_or_default();
+                let seen =
+                    seen_by_lemma.get(&r.lemma).cloned().unwrap_or_default();
                 prior_ctx.insert(r.id.clone(), seen);
             }
         }
@@ -315,9 +338,13 @@ impl Dataset {
         // of kept examples whose card was cross-reinforced beforehand.
         let mut cross_from_comp = 0usize;
         let mut cross_from_prod = 0usize;
-        let mut rated_dirs: HashMap<(String, String), HashSet<Direction>> = HashMap::new();
-        let mut ordered: Vec<&ReviewEvent> =
-            self.reviews.iter().filter(|r| r.lang == self.lang).collect();
+        let mut rated_dirs: HashMap<(String, String), HashSet<Direction>> =
+            HashMap::new();
+        let mut ordered: Vec<&ReviewEvent> = self
+            .reviews
+            .iter()
+            .filter(|r| r.lang == self.lang)
+            .collect();
         ordered.sort_by_key(|r| r.occurred_at_ms);
         for r in ordered {
             let key = (r.lemma.clone(), r.sense_key.clone());
@@ -326,10 +353,14 @@ impl Dataset {
                 match r.direction {
                     // A comprehension card rated now was cross-reinforced
                     // earlier iff its production sibling had been rated.
-                    Direction::Comprehension if seen.contains(&Direction::Production) => {
+                    Direction::Comprehension
+                        if seen.contains(&Direction::Production) =>
+                    {
                         cross_from_prod += 1
                     }
-                    Direction::Production if seen.contains(&Direction::Comprehension) => {
+                    Direction::Production
+                        if seen.contains(&Direction::Comprehension) =>
+                    {
                         cross_from_comp += 1
                     }
                     _ => {}
@@ -339,7 +370,10 @@ impl Dataset {
         }
         counts.insert("crossFromComprehension", cross_from_comp);
         counts.insert("crossFromProduction", cross_from_prod);
-        counts.insert("hoverDifficultyStep", *counts.get("hoverGlossed").unwrap_or(&0));
+        counts.insert(
+            "hoverDifficultyStep",
+            *counts.get("hoverGlossed").unwrap_or(&0),
+        );
         // Every prediction about a passively-met card is anchored on the seed,
         // so its support is the whole kept set — which is exactly why it is the
         // best-identified parameter in the vector.
@@ -353,14 +387,34 @@ impl Dataset {
 
 /// Which weight an encounter's credit is drawn from — the same routing
 /// `Deck::fold` performs, mirrored here for the support diagnostic.
+/// Test seam for `synthetic::chat_routing_matches_the_fold`, which pins this
+/// against `DepthWeights::bare_for_source`.
+#[cfg(test)]
+pub(crate) fn weight_name_for_test(e: &TokenEncounter) -> &'static str {
+    weight_name_for(e)
+}
+
 fn weight_name_for(e: &TokenEncounter) -> &'static str {
     use savi_core::encounter::EncounterContext as C;
     match e.encounter_context {
-        C::Bare => match e.source.as_deref().and_then(|s| s.split(':').next()) {
-            Some("ambient") => "bareHeard",
-            Some("episode") => "bareRelisten",
-            _ => "bareRead",
-        },
+        // MIRRORS `DepthWeights::bare_for_source`. Two copies of one routing
+        // rule is a drift hazard, and it has already bitten once: SV-10 added
+        // the chat modalities to the fold and this arm silently kept counting
+        // them as `bareRead`, which would have reported four weights as
+        // unsupported forever. `chat_routing_matches_the_fold` pins the pair.
+        C::Bare => {
+            let mut parts = e.source.as_deref().unwrap_or("").split(':');
+            match (parts.next(), parts.next()) {
+                (Some("ambient"), _) => "bareHeard",
+                (Some("episode"), _) => "bareRelisten",
+                (Some("chat"), Some("read")) => "chatRead",
+                (Some("chat"), Some("heard")) => "chatHeard",
+                (Some("chat"), Some("spoken")) => "chatSpoken",
+                (Some("chat"), Some("echo")) => "chatEcho",
+                (Some("chat"), _) => "chatRead",
+                _ => "bareRead",
+            }
+        }
         C::ReviewAudio => "reviewAudio",
         C::Glossed => "glossed",
         // A hover held past the threshold is folded as a partial "Again", not
@@ -369,7 +423,8 @@ fn weight_name_for(e: &TokenEncounter) -> &'static str {
         // support honest too: that step now applies only to the sub-threshold
         // rows this arm still counts.
         C::HoverGlossed
-            if e.hover_dwell_ms.is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS) =>
+            if e.hover_dwell_ms
+                .is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS) =>
         {
             "hoverLapse"
         }

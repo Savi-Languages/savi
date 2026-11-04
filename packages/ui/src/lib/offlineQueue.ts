@@ -84,7 +84,9 @@ function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
   );
 }
 
-/** In-memory fallback with IndexedDB put-by-key semantics (same id overwrites). */
+/**
+ * In-memory fallback with IndexedDB put-by-key semantics (same id overwrites).
+ */
 export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
 
@@ -191,7 +193,8 @@ function randomId(): string {
     return crypto.randomUUID();
   }
   // crypto.randomUUID needs a secure context; LAN-http dev does not have one.
-  return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `q-${Date.now().toString(36)}-${rand}`;
 }
 
 export interface DrainResult {
@@ -267,8 +270,12 @@ export class OfflineQueue {
       let posted = 0;
       for (const event of events) {
         if (event.kind === "netflixImport") {
-          try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
-          catch { continue; } // Keep another account's batch without blocking this one.
+          try {
+            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+              continue;
+          } catch {
+            continue;
+          } // Keep another account's batch without blocking this one.
         }
         if (event.kind === "targetFeedback") {
           try {
@@ -316,7 +323,8 @@ async function postEvent(
 ): Promise<void> {
   switch (event.kind) {
     case "netflixImport":
-      if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
+      if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+        throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
     case "targetFeedback":

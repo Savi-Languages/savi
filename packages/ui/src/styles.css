@@ -24,7 +24,9 @@
   }
 }
 @media (hover: none) {
-  .watching-review .review-shortcut { display: none; }
+  .watching-review .review-shortcut {
+    display: none;
+  }
 }
 
 :root {
@@ -1182,7 +1184,9 @@ button {
   align-self: center;
 }
 
-/* ── Drive audio sync (settings section) ───────────────────────────────────── */
+/*
+ * ── Drive audio sync (settings section) ─────────────────────────────────────
+ */
 .drive-sync {
   border-top: 1px solid var(--border);
   padding-top: 14px;
@@ -1251,7 +1255,9 @@ button {
   opacity: 0.5;
 }
 
-/* ── Auth (shared <LoginForm>) ─────────────────────────────────────────────── */
+/*
+ * ── Auth (shared <LoginForm>) ───────────────────────────────────────────────
+ */
 .auth {
   min-height: 100dvh;
   display: flex;
@@ -1670,10 +1676,18 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.grade-btn.grade-1 { border-bottom: 3px solid #ff6b6b; }
-.grade-btn.grade-2 { border-bottom: 3px solid var(--flag); }
-.grade-btn.grade-3 { border-bottom: 3px solid var(--accent); }
-.grade-btn.grade-4 { border-bottom: 3px solid #6bd98a; }
+.grade-btn.grade-1 {
+  border-bottom: 3px solid #ff6b6b;
+}
+.grade-btn.grade-2 {
+  border-bottom: 3px solid var(--flag);
+}
+.grade-btn.grade-3 {
+  border-bottom: 3px solid var(--accent);
+}
+.grade-btn.grade-4 {
+  border-bottom: 3px solid #6bd98a;
+}
 
 .review-summary {
   flex: 1;
@@ -1719,10 +1733,18 @@ button {
   display: inline-block;
 }
 
-.grade-dot.grade-1 { background: #ff6b6b; }
-.grade-dot.grade-2 { background: var(--flag); }
-.grade-dot.grade-3 { background: var(--accent); }
-.grade-dot.grade-4 { background: #6bd98a; }
+.grade-dot.grade-1 {
+  background: #ff6b6b;
+}
+.grade-dot.grade-2 {
+  background: var(--flag);
+}
+.grade-dot.grade-3 {
+  background: var(--accent);
+}
+.grade-dot.grade-4 {
+  background: #6bd98a;
+}
 
 .review-summary-actions {
   display: flex;
@@ -1808,8 +1830,8 @@ button {
 .line-text .tok.target {
   text-decoration: underline;
   text-decoration-color: #c8b8f5;
-  text-decoration-thickness: .09em;
-  text-underline-offset: .2em;
-  background: rgba(180,155,230,.12);
-  border-radius: .12em;
+  text-decoration-thickness: 0.09em;
+  text-underline-offset: 0.2em;
+  background: rgba(180, 155, 230, 0.12);
+  border-radius: 0.12em;
 }

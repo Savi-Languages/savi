@@ -3,6 +3,10 @@
 #   `scripts/dev-local.sh web|desktop [--db] [--no-sw] [--log <level>]`
 # (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
 #
+# `--cloud-url=<url>` skips the local cloud and wires the app to that one. It
+# is how `pnpm dev:remote:*` (scripts/dev-remote.mjs) gets the same app startup
+# against the dev cloud, and it requires --db because that cloud uses real data.
+#
 # The service worker is ON BY DEFAULT for web (0.45.4): it is how production
 # serves audio (the /drive-audio range proxy), and an SW-less session runs a
 # DIFFERENT audio path than the one that ships — a malformed-206 bug
@@ -24,7 +28,8 @@
 #       default → in-memory store (fresh data each run, prod untouched), REAL
 #                 JWT verification via the project's public JWKS (derived from
 #                 apps/.env's VITE_SUPABASE_URL). AI provider keys are loaded
-#                 from crates/savi-cloud/.env if present, so /v2/ai works (SV-16);
+#                 from crates/savi-cloud/.env if present, so /v2/ai works
+#                 (SV-16);
 #       --db    → the REAL Supabase Postgres: loads crates/savi-cloud/.env
 #                 (DATABASE_URL + SUPABASE_JWKS_URL + AI keys) and builds with
 #                 --features postgres. Writes hit production data — beware.
@@ -45,6 +50,14 @@ use_sw=""
 # the detail back; the cloud defaults to INFO when it runs on Cloud Run.
 log_level="${SAVI_LOG:-warning}"
 want_log=0
+remote_cloud=""
+# One message, three callers: a bad flag, a bare `--log`, and no app at all.
+usage() {
+  echo "usage: $0 web|desktop [--db] [--no-sw]" \
+    "[--log debug|info|notice|warning|error]" >&2
+  exit 1
+}
+
 for arg in "$@"; do
   if [[ "$want_log" == 1 ]]; then
     log_level="$arg"
@@ -58,20 +71,20 @@ for arg in "$@"; do
     --no-sw) use_sw=0 ;;
     --log) want_log=1 ;;
     --log=*) log_level="${arg#--log=}" ;;
+    --cloud-url=*) remote_cloud="${arg#--cloud-url=}" ;;
     *)
-      echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
-      exit 1
+      usage
       ;;
   esac
 done
 if [[ "$want_log" == 1 ]]; then
-  echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
-  exit 1
+  usage
 fi
 case "$log_level" in
   debug|info|notice|warning|warn|error) ;;
   *)
-    echo "[dev-local] unknown --log level '$log_level' (debug|info|notice|warning|error)" >&2
+    echo "[dev-local] unknown --log level '$log_level'" \
+      "(debug|info|notice|warning|error)" >&2
     exit 1
     ;;
 esac
@@ -84,7 +97,7 @@ export SAVI_LOG="$log_level"
 # poking at half-built things against a throwaway in-memory store, and its
 # events would land in the same funnels as the real ones.
 #
-# `dev:remote:*` deliberately does NOT report, even though it talks to the
+# `dev:prod:*` deliberately does NOT report, even though it talks to the
 # deployed cloud: it is the casual "does this work against prod" run, and its
 # events are indistinguishable from genuine production usage — which is exactly
 # the data they would corrupt.
@@ -92,7 +105,10 @@ if [[ "$use_db" == 1 ]]; then
   export VITE_POSTHOG_ENABLE_IN_DEV=1
 fi
 if [[ -z "$app" ]]; then
-  echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
+  usage
+fi
+if [[ -n "$remote_cloud" && "$use_db" != 1 ]]; then
+  echo "[dev-local] --cloud-url needs --db: that cloud uses real data" >&2
   exit 1
 fi
 
@@ -103,7 +119,7 @@ if [[ -z "$use_sw" ]]; then
 fi
 
 port="${SAVI_CLOUD_PORT:-8080}"
-cloud_url="http://localhost:$port"
+cloud_url="${remote_cloud:-http://localhost:$port}"
 cloud_pid=""
 
 sw_public="apps/web/public/sw.js"
@@ -145,23 +161,34 @@ if [[ "$use_sw" == 1 ]]; then
     # Build the worker into public/, which Vite's dev server serves at /sw.js.
     # Without this the drive-sw streaming path (the /drive-audio range proxy) is
     # unreachable locally and only ever runs in production.
-    echo "[dev-local] building the service worker → $sw_public (default; --no-sw to disable)"
-    SW_OUT_DIR=public pnpm --filter @savi/web exec vite build --config vite.sw.config.ts >/dev/null
+    echo "[dev-local] building the service worker → $sw_public" \
+      "(default; --no-sw to disable)"
+    SW_OUT_DIR=public pnpm --filter @savi/web exec vite build \
+      --config vite.sw.config.ts >/dev/null
     export VITE_SAVI_DEV_SW=1
-    echo "[dev-local] service worker ON: /drive-audio range proxy + episode cache are live."
-    echo "[dev-local]   First page load after registration may need one reload before"
+    echo "[dev-local] service worker ON: /drive-audio range proxy" \
+      "+ episode cache are live."
+    echo "[dev-local]   First page load after registration may need" \
+      "one reload before"
     echo "[dev-local]   the worker controls the page. DevTools → Application →"
     echo "[dev-local]   Service Workers if a stale one misbehaves."
   fi
 elif [[ "$app" == "web" ]]; then
-  echo "[dev-local] service worker OFF (--no-sw): audio runs the drive-blob path,"
+  echo "[dev-local] service worker OFF (--no-sw): audio runs the" \
+    "drive-blob path,"
   echo "[dev-local]   NOT production's /drive-audio range proxy."
 fi
 
-if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
+# Checked first and unprobed: a remote cloud may be mid cold start, and a slow
+# answer must not read as "nothing there, spawn a local one".
+if [[ -n "$remote_cloud" ]]; then
+  echo "[dev-local] using the remote cloud at $cloud_url —" \
+    "REAL Supabase database (writes are LIVE)"
+elif curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
   echo "[dev-local] reusing the cloud already serving at $cloud_url"
   if [[ "$use_db" == 1 ]]; then
-    echo "[dev-local] note: --db ignored — can't change an already-running cloud"
+    echo "[dev-local] note: --db ignored — can't change an" \
+      "already-running cloud"
   fi
   # /v2/health is a bare liveness probe, so "reuse" would happily attach to a
   # cloud left running from another session — or another WORKTREE — and never
@@ -172,24 +199,29 @@ if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
     sed -n 's/.*"gitSha":"\([^"]*\)".*/\1/p')"
   head_sha="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
   if [[ -n "$running_sha" && "$running_sha" != "$head_sha"* ]]; then
-    echo "[dev-local] ⚠ that cloud is running $running_sha but this checkout is at $head_sha."
+    echo "[dev-local] ⚠ that cloud is running $running_sha but this" \
+      "checkout is at $head_sha."
     echo "[dev-local]   It will NOT pick up your local changes. To rebuild:"
-    echo "[dev-local]     kill the process on port $port, then re-run this command"
+    echo "[dev-local]     kill the process on port $port, then" \
+      "re-run this command"
     if command -v lsof >/dev/null 2>&1; then
       echo "[dev-local]   (find it with: lsof -ti tcp:$port)"
     else
       echo "[dev-local]   (find it with: netstat -ano | findstr :$port)"
     fi
   elif [[ "$running_sha" == *-dirty ]]; then
-    echo "[dev-local] note: that cloud was built from uncommitted changes ($running_sha);"
+    echo "[dev-local] note: that cloud was built from uncommitted" \
+      "changes ($running_sha);"
     echo "[dev-local]   restart it if you have edited code since."
   fi
 elif [[ "$use_db" == 1 ]]; then
   if [[ ! -f crates/savi-cloud/.env ]]; then
-    echo "[dev-local] --db needs crates/savi-cloud/.env (DATABASE_URL, SUPABASE_JWKS_URL)" >&2
+    echo "[dev-local] --db needs crates/savi-cloud/.env" \
+      "(DATABASE_URL, SUPABASE_JWKS_URL)" >&2
     exit 1
   fi
-  echo "[dev-local] starting a local cloud at $cloud_url — REAL Supabase database (writes are LIVE)"
+  echo "[dev-local] starting a local cloud at $cloud_url —" \
+    "REAL Supabase database (writes are LIVE)"
   (
     set -a
     # shellcheck disable=SC1091
@@ -199,16 +231,19 @@ elif [[ "$use_db" == 1 ]]; then
   ) &
   cloud_pid=$!
 else
-  supabase_url="$(grep -E '^VITE_SUPABASE_URL=' apps/.env 2>/dev/null | cut -d= -f2- || true)"
+  supabase_url="$(grep -E '^VITE_SUPABASE_URL=' apps/.env 2>/dev/null \
+    | cut -d= -f2- || true)"
   if [[ -z "$supabase_url" ]]; then
-    echo "[dev-local] VITE_SUPABASE_URL not found in apps/.env — see apps/.env.example" >&2
+    echo "[dev-local] VITE_SUPABASE_URL not found in apps/.env —" \
+      "see apps/.env.example" >&2
     exit 1
   fi
-  echo "[dev-local] starting a local cloud at $cloud_url (in-memory store, real logins)"
+  echo "[dev-local] starting a local cloud at $cloud_url" \
+    "(in-memory store, real logins)"
   (
     # SV-16: load AI provider keys (OPENROUTER_API_KEY, DEEPL_API_KEYS, …) from
-    # the cloud env if present, so /v2/ai works locally. The derived JWKS and the
-    # chosen port below win over whatever the file sets.
+    # the cloud env if present, so /v2/ai works locally. The derived JWKS and
+    # the chosen port below win over whatever the file sets.
     set -a
     [[ -f crates/savi-cloud/.env ]] && . ./crates/savi-cloud/.env
     export SUPABASE_JWKS_URL="$supabase_url/auth/v1/.well-known/jwks.json"
@@ -220,10 +255,12 @@ else
 fi
 
 if [[ -n "$cloud_pid" ]]; then
-  echo "[dev-local] waiting for $cloud_url/v2/health (first run may compile for a few minutes)…"
+  echo "[dev-local] waiting for $cloud_url/v2/health" \
+    "(first run may compile for a few minutes)…"
   until curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; do
     if ! kill -0 "$cloud_pid" 2>/dev/null; then
-      echo "[dev-local] the cloud exited before serving — see the build output above" >&2
+      echo "[dev-local] the cloud exited before serving — see the" \
+        "build output above" >&2
       cloud_pid=""
       exit 1
     fi

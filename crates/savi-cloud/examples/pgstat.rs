@@ -11,7 +11,8 @@
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     use sqlx::Row;
-    let url = std::env::var("PGSTAT_URL").or_else(|_| std::env::var("DATABASE_URL"))?;
+    let url = std::env::var("PGSTAT_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -27,12 +28,14 @@ async fn main() -> anyhow::Result<()> {
             "{:>3}  user={:<20} app={:<28} state={:?}",
             r.get::<i64, _>("n"),
             r.get::<Option<String>, _>("usename").unwrap_or_default(),
-            r.get::<Option<String>, _>("application_name").unwrap_or_default(),
+            r.get::<Option<String>, _>("application_name")
+                .unwrap_or_default(),
             r.get::<Option<String>, _>("state"),
         );
     }
     for q in [
-        "SELECT lang, count(*)::bigint AS n FROM token_encounters GROUP BY lang",
+        "SELECT lang, count(*)::bigint AS n FROM token_encounters \
+         GROUP BY lang",
         "SELECT count(DISTINCT user_id)::bigint AS n FROM token_encounters",
         "SELECT count(*)::bigint AS n FROM learning_actions",
     ] {
@@ -42,7 +45,9 @@ async fn main() -> anyhow::Result<()> {
                     let lang: Option<String> = r.try_get("lang").ok();
                     println!("{q} -> lang={lang:?} n={}", r.get::<i64, _>("n"));
                 }
-                if rows.is_empty() { println!("{q} -> (no rows)"); }
+                if rows.is_empty() {
+                    println!("{q} -> (no rows)");
+                }
             }
             Err(e) => println!("{q} -> err {e}"),
         }
@@ -51,7 +56,10 @@ async fn main() -> anyhow::Result<()> {
         .fetch_one(&pool)
         .await?
         .get("n");
-    let max: String = sqlx::query("SHOW max_connections").fetch_one(&pool).await?.get(0);
+    let max: String = sqlx::query("SHOW max_connections")
+        .fetch_one(&pool)
+        .await?
+        .get(0);
     println!("total backends: {total} / max_connections {max}");
     Ok(())
 }

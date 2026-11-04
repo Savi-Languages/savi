@@ -24,21 +24,39 @@
 // `start()` resolves false when the file can't be streamed (a plain MP4, no
 // MSE at all); the caller then plays it through `<audio src>` as before.
 
-import { CLIP_MIME, readEpisodeAudioMeta, type EpisodeAudioMeta, type RangeFetcher } from "./clipPlayback";
-import { chunkBudget, planEviction, planFetch, streamDuration, type StreamLayout } from "./streamSchedule";
+import {
+  CLIP_MIME,
+  readEpisodeAudioMeta,
+  type EpisodeAudioMeta,
+  type RangeFetcher,
+} from "./clipPlayback";
+import {
+  chunkBudget,
+  planEviction,
+  planFetch,
+  streamDuration,
+  type StreamLayout,
+} from "./streamSchedule";
 
 type MediaSourceCtor = typeof MediaSource;
 
 /** The MediaSource flavour to use: the standard one wherever it exists, else
  *  Apple's ManagedMediaSource (iPhone/iPad, iOS 17.1+). */
 function mediaSourceCtor(): { Ctor: MediaSourceCtor; managed: boolean } | null {
-  const g = globalThis as { MediaSource?: MediaSourceCtor; ManagedMediaSource?: MediaSourceCtor };
+  const g = globalThis as {
+    MediaSource?: MediaSourceCtor;
+    ManagedMediaSource?: MediaSourceCtor;
+  };
   for (const [Ctor, managed] of [
     [g.MediaSource, false],
     [g.ManagedMediaSource, true],
   ] as const) {
     try {
-      if (Ctor && typeof Ctor.isTypeSupported === "function" && Ctor.isTypeSupported(CLIP_MIME)) {
+      if (
+        Ctor &&
+        typeof Ctor.isTypeSupported === "function" &&
+        Ctor.isTypeSupported(CLIP_MIME)
+      ) {
         return { Ctor, managed };
       }
     } catch {
@@ -55,7 +73,9 @@ const LOOKAHEAD_SEC = 120;
 const LOOKAHEAD_HIDDEN_SEC = 300;
 /** Kept behind the playhead, so a short rewind is instant. */
 const BEHIND_SEC = 60;
-/** Buffered islands this far ahead are dropped (left over after a seek back). */
+/**
+ * Buffered islands this far ahead are dropped (left over after a seek back).
+ */
 const AHEAD_KEEP_SEC = 600;
 /** Re-check cadence, on top of the media events that drive it. */
 const TICK_MS = 2000;
@@ -76,7 +96,9 @@ function rangesOf(tr: TimeRanges): Array<[number, number]> {
 }
 
 function isAbort(e: unknown): boolean {
-  return e instanceof DOMException ? e.name === "AbortError" : (e as { name?: unknown })?.name === "AbortError";
+  return e instanceof DOMException
+    ? e.name === "AbortError"
+    : (e as { name?: unknown })?.name === "AbortError";
 }
 
 function isQuota(e: unknown): boolean {
@@ -117,14 +139,19 @@ export class StreamingAudio {
     const flavour = mediaSourceCtor();
     if (!flavour) return false;
     const meta = await readEpisodeAudioMeta(this.fetchRange);
-    if (!meta || meta.index.entries.length === 0 || this.destroyed) return false;
+    if (!meta || meta.index.entries.length === 0 || this.destroyed)
+      return false;
     const { entries, timescale } = meta.index;
     this.meta = meta;
     this.layout = {
       starts: entries.map((e) => e.timeTicks / timescale),
       offsets: entries.map((e) => e.moofOffset),
       mediaEnd: meta.mediaEnd,
-      duration: streamDuration(meta.index, meta.sidx ?? null, this.opts.knownDurationMs),
+      duration: streamDuration(
+        meta.index,
+        meta.sidx ?? null,
+        this.opts.knownDurationMs,
+      ),
     };
     this.listen();
     this.attach();
@@ -166,7 +193,14 @@ export class StreamingAudio {
       this.inflight?.abort();
       setTimeout(pump, 0);
     });
-    for (const name of ["loadedmetadata", "timeupdate", "waiting", "playing", "progress"]) on(this.audio, name, pump);
+    for (const name of [
+      "loadedmetadata",
+      "timeupdate",
+      "waiting",
+      "playing",
+      "progress",
+    ])
+      on(this.audio, name, pump);
     if (typeof document !== "undefined") on(document, "visibilitychange", pump);
     this.tick = setInterval(pump, TICK_MS);
   }
@@ -180,13 +214,21 @@ export class StreamingAudio {
     if (flavour.managed) {
       // Required for ManagedMediaSource (it has no AirPlay path of its own),
       // and it tells us when the system wants data.
-      (this.audio as HTMLAudioElement & { disableRemotePlayback: boolean }).disableRemotePlayback = true;
+      (
+        this.audio as HTMLAudioElement & { disableRemotePlayback: boolean }
+      ).disableRemotePlayback = true;
       ms.addEventListener("startstreaming", () => this.pump());
     }
     ms.addEventListener(
       "sourceopen",
       () => {
-        if (generation !== this.generation || this.destroyed || !this.meta || !this.layout) return;
+        if (
+          generation !== this.generation ||
+          this.destroyed ||
+          !this.meta ||
+          !this.layout
+        )
+          return;
         void (async () => {
           try {
             const sb = ms.addSourceBuffer(CLIP_MIME);
@@ -199,7 +241,8 @@ export class StreamingAudio {
             this.pump();
           } catch (e) {
             // The init itself was refused: nothing a retry can fix. Fall back.
-            if (generation === this.generation && !this.destroyed) this.opts.onFatal(e);
+            if (generation === this.generation && !this.destroyed)
+              this.opts.onFatal(e);
           }
         })();
       },
@@ -247,11 +290,19 @@ export class StreamingAudio {
   }
 
   private idle(sb: SourceBuffer): Promise<void> {
-    return sb.updating ? new Promise((r) => sb.addEventListener("updateend", () => r(), { once: true })) : Promise.resolve();
+    return sb.updating
+      ? new Promise((r) =>
+          sb.addEventListener("updateend", () => r(), { once: true }),
+        )
+      : Promise.resolve();
   }
 
   private async evict(sb: SourceBuffer, behindSec: number): Promise<void> {
-    for (const [s, e] of planEviction(rangesOf(sb.buffered), this.audio.currentTime, { behindSec, aheadSec: AHEAD_KEEP_SEC })) {
+    for (const [s, e] of planEviction(
+      rangesOf(sb.buffered),
+      this.audio.currentTime,
+      { behindSec, aheadSec: AHEAD_KEEP_SEC },
+    )) {
       if (e <= s) continue;
       await this.idle(sb);
       sb.remove(s, e);
@@ -260,8 +311,11 @@ export class StreamingAudio {
   }
 
   private lookahead(): number {
-    const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-    return (hidden ? LOOKAHEAD_HIDDEN_SEC : LOOKAHEAD_SEC) * this.lookaheadScale;
+    const hidden =
+      typeof document !== "undefined" && document.visibilityState === "hidden";
+    return (
+      (hidden ? LOOKAHEAD_HIDDEN_SEC : LOOKAHEAD_SEC) * this.lookaheadScale
+    );
   }
 
   /** The last fragment is buffered: tell the element the stream is complete,
@@ -269,7 +323,9 @@ export class StreamingAudio {
   private maybeEnd(ms: MediaSource, sb: SourceBuffer): void {
     const { starts } = this.layout!;
     const lastStart = starts[starts.length - 1] + 0.05;
-    const haveLast = rangesOf(sb.buffered).some(([s, e]) => s <= lastStart && e > lastStart);
+    const haveLast = rangesOf(sb.buffered).some(
+      ([s, e]) => s <= lastStart && e > lastStart,
+    );
     if (haveLast && ms.readyState === "open" && !sb.updating) {
       try {
         ms.endOfStream();
@@ -281,7 +337,15 @@ export class StreamingAudio {
 
   private async pump(): Promise<void> {
     const { ms, sb, layout } = this;
-    if (this.busy || this.destroyed || !ms || !sb || !layout || this.retryTimer !== null) return;
+    if (
+      this.busy ||
+      this.destroyed ||
+      !ms ||
+      !sb ||
+      !layout ||
+      this.retryTimer !== null
+    )
+      return;
     if (ms.readyState === "closed") return;
     const managed = (ms as MediaSource & { streaming?: boolean }).streaming;
     const generation = this.generation;
@@ -290,7 +354,9 @@ export class StreamingAudio {
       for (;;) {
         if (generation !== this.generation || this.destroyed) return;
         const t = this.audio.currentTime;
-        const here = rangesOf(sb.buffered).find(([s, e]) => s <= t + 0.05 && e > t);
+        const here = rangesOf(sb.buffered).find(
+          ([s, e]) => s <= t + 0.05 && e > t,
+        );
         const plan = planFetch(layout, rangesOf(sb.buffered), t, {
           lookaheadSec: this.lookahead(),
           chunkBytes: chunkBudget(here ? here[1] - t : 0),
@@ -302,13 +368,19 @@ export class StreamingAudio {
         }
         // ManagedMediaSource asks us to hold off; honour it unless the
         // playhead has nothing to play.
-        const starving = !rangesOf(sb.buffered).some(([s, e]) => s <= t + 0.05 && e > t + 0.5);
+        const starving = !rangesOf(sb.buffered).some(
+          ([s, e]) => s <= t + 0.05 && e > t + 0.5,
+        );
         if (managed === false && !starving) return;
 
         await this.evict(sb, BEHIND_SEC);
         const ac = new AbortController();
         this.inflight = ac;
-        const { bytes } = await this.fetchRange(plan.start, plan.endByte, ac.signal);
+        const { bytes } = await this.fetchRange(
+          plan.start,
+          plan.endByte,
+          ac.signal,
+        );
         if (this.inflight === ac) this.inflight = null;
         if (generation !== this.generation || this.destroyed) return;
         try {
@@ -325,7 +397,8 @@ export class StreamingAudio {
     } catch (e) {
       if (generation !== this.generation || this.destroyed) return;
       if (isAbort(e)) {
-        setTimeout(() => this.pump(), 0); // a seek: plan again from the new playhead
+        // a seek: plan again from the new playhead
+        setTimeout(() => this.pump(), 0);
         return;
       }
       // The element itself failed (decode error, closed source): PlayerView's

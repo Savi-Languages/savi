@@ -1,7 +1,9 @@
 [package]
 name = "savi-daemon"
 version.workspace = true
-description = "Savi daemon: loopback-only API for Level-1 capture, episode media, the outbox, ingest, and Anki import"
+description = """
+Savi daemon: loopback-only API for Level-1 capture, episode media, \
+the outbox, ingest, and Anki import"""
 edition.workspace = true
 
 [dependencies]
@@ -11,7 +13,8 @@ savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 # Account-JWT verification (auth_jwt): same crate + major as savi-cloud so the
 # two verifiers behave identically.
 jsonwebtoken = "9"
-# Absorbed from savi-core in the strip: the local SQLite store + embedded JMdict.
+# Absorbed from savi-core in the strip: the local SQLite store + embedded
+# JMdict.
 rusqlite = { version = "0.40.1", features = ["bundled"] }
 jmdict = { version = "2", default-features = false, features = [
     "translations-eng",
@@ -29,7 +32,7 @@ serde_json = { workspace = true }
 thiserror = "2"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.6.11", features = ["fs"] }
+tower-http = { version = "0.6.11", features = ["fs", "cors"] }
 ureq = { version = "2", features = ["json"] }
 uuid = { version = "1.23.3", features = ["v4", "v5"] }
 # Ambient transcription (whisper.cpp in-process). Optional: the `whisper`
@@ -70,7 +73,8 @@ libc = "0.2"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",                  # WASAPI: clients, sessions, loopback
-    "Win32_Security",                     # SECURITY_ATTRIBUTES, for CreateEventW
+    # SECURITY_ATTRIBUTES, for CreateEventW
+    "Win32_Security",
     "Win32_System_Com",                   # CoInitializeEx / CoCreateInstance
     "Win32_System_Com_StructuredStorage", # PROPVARIANT (activation params)
     "Win32_System_Diagnostics_ToolHelp",  # process names + parents

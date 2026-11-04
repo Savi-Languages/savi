@@ -25,7 +25,8 @@ export function redactUrl(value: string): string {
     const url = new URL(value);
     // `origin` is the string "null" for non-special schemes — the desktop
     // webview's tauri://localhost — so spell scheme + host out instead.
-    const base = url.origin !== "null" ? url.origin : `${url.protocol}//${url.host}`;
+    const base =
+      url.origin !== "null" ? url.origin : `${url.protocol}//${url.host}`;
     return base + redactRoutePath(url.pathname);
   } catch {
     return "/:other";
@@ -77,10 +78,19 @@ export function scrubErrorText(text: string): string {
 }
 
 /** Properties that would otherwise carry page text. */
-const TEXT_PROPERTIES = new Set(["title", "$title", "$el_text", "$exception_steps"]);
+const TEXT_PROPERTIES = new Set([
+  "title",
+  "$title",
+  "$el_text",
+  "$exception_steps",
+]);
 
-/** A copy of `props` with every URL/path value redacted and page text dropped. */
-export function redactProperties(props: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+/**
+ * A copy of `props` with every URL/path value redacted and page text dropped.
+ */
+export function redactProperties(
+  props: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
   if (!props) return props;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
@@ -88,20 +98,36 @@ export function redactProperties(props: Record<string, unknown> | undefined): Re
     if (key === "$exception_list" && Array.isArray(value)) {
       // `$exception` events: each entry's `value` is the error message.
       out[key] = value.map((ex) =>
-        ex && typeof ex === "object" && typeof (ex as { value?: unknown }).value === "string"
-          ? { ...(ex as object), value: scrubErrorText((ex as { value: string }).value) }
+        ex &&
+        typeof ex === "object" &&
+        typeof (ex as { value?: unknown }).value === "string"
+          ? {
+              ...(ex as object),
+              value: scrubErrorText((ex as { value: string }).value),
+            }
           : ex,
       );
-    } else if (key === "$exception_message" && typeof value === "string") out[key] = scrubErrorText(value);
-    else if (key === "$elements_chain" && typeof value === "string") out[key] = stripHrefs(value);
+    } else if (key === "$exception_message" && typeof value === "string")
+      out[key] = scrubErrorText(value);
+    else if (key === "$elements_chain" && typeof value === "string")
+      out[key] = stripHrefs(value);
     else if (key === "$elements" && Array.isArray(value)) {
       out[key] = value.map((el) => {
         if (!el || typeof el !== "object") return el;
-        const { href: _href, attr__href: _attrHref, ...rest } = el as Record<string, unknown>;
+        const {
+          href: _href,
+          attr__href: _attrHref,
+          ...rest
+        } = el as Record<string, unknown>;
         return rest;
       });
-    } else if (typeof value === "string" && isUrlProperty(key)) out[key] = redactUrl(value);
-    else if ((key === "$set" || key === "$set_once") && value && typeof value === "object") {
+    } else if (typeof value === "string" && isUrlProperty(key))
+      out[key] = redactUrl(value);
+    else if (
+      (key === "$set" || key === "$set_once") &&
+      value &&
+      typeof value === "object"
+    ) {
       out[key] = redactProperties(value as Record<string, unknown>);
     } else out[key] = value;
   }
@@ -118,13 +144,17 @@ export interface CapturedEvent {
 
 /** posthog-js `before_send`: runs on every event, autocaptured ones included,
  *  right before it leaves the device. */
-export function redactCapturedEvent<T extends CapturedEvent | null>(event: T): T {
+export function redactCapturedEvent<T extends CapturedEvent | null>(
+  event: T,
+): T {
   if (!event) return event;
   return {
     ...event,
     properties: redactProperties(event.properties),
     ...(event.$set ? { $set: redactProperties(event.$set) } : {}),
-    ...(event.$set_once ? { $set_once: redactProperties(event.$set_once) } : {}),
+    ...(event.$set_once
+      ? { $set_once: redactProperties(event.$set_once) }
+      : {}),
   };
 }
 

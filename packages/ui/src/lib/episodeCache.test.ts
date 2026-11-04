@@ -95,7 +95,13 @@ const sidecarFixture: Sidecar = {
   spans: [],
   lines: [
     { index: 0, text: "こんにちは", startMs: 0, endMs: 1500, sourceStartMs: 0 },
-    { index: 1, text: "さようなら", startMs: 1500, endMs: 4200, sourceStartMs: 9000 },
+    {
+      index: 1,
+      text: "さようなら",
+      startMs: 1500,
+      endMs: 4200,
+      sourceStartMs: 9000,
+    },
   ],
 };
 
@@ -117,7 +123,10 @@ function stubFetch(routes: Record<string, () => Response>) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = toUrl(input);
-    calls.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+    calls.push({
+      url,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    });
     const route = routes[url];
     if (!route) throw new TypeError("fetch failed (network)");
     return route();
@@ -132,8 +141,11 @@ function makeEpisodeCache(options: {
   token?: string | null;
 }) {
   return new EpisodeCache({
-    cacheStorage: () => (options.cs ? (options.cs as unknown as CacheStorage) : null),
-    fetchFn: options.fetchFn ?? ((() => Promise.reject(new TypeError("no fetch"))) as typeof fetch),
+    cacheStorage: () =>
+      options.cs ? (options.cs as unknown as CacheStorage) : null,
+    fetchFn:
+      options.fetchFn ??
+      ((() => Promise.reject(new TypeError("no fetch"))) as typeof fetch),
     getBaseUrl: () => options.baseUrl ?? BASE,
     getToken: () => (options.token === undefined ? "tok-123" : options.token),
   });
@@ -163,109 +175,163 @@ describe("cache key helpers", () => {
 });
 
 describe("matchByPathname", () => {
-  it("matches regardless of origin and query string (the SW lookup)", async () => {
-    const cache = new FakeCache();
-    await cache.put(new Request(`${BASE}/v2/episodes/ep-1/audio`), audioResponse());
+  it(
+    "matches regardless of origin and " + "query string (the SW lookup)",
+    async () => {
+      const cache = new FakeCache();
+      await cache.put(
+        new Request(`${BASE}/v2/episodes/ep-1/audio`),
+        audioResponse(),
+      );
 
-    // <audio> requests arrive with ?token= and possibly a different origin —
-    // pathname matching must still find the token-free key.
-    const hit = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-1/audio");
-    expect(hit).toBeDefined();
-    expect([...new Uint8Array(await (hit as Response).arrayBuffer())]).toEqual(AUDIO_BYTES);
+      // <audio> requests arrive with ?token= and possibly a different origin —
+      // pathname matching must still find the token-free key.
+      const hit = await matchByPathname(
+        cache as unknown as Cache,
+        "/v2/episodes/ep-1/audio",
+      );
+      expect(hit).toBeDefined();
+      expect([
+        ...new Uint8Array(await (hit as Response).arrayBuffer()),
+      ]).toEqual(AUDIO_BYTES);
 
-    const miss = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-2/audio");
-    expect(miss).toBeUndefined();
-  });
+      const miss = await matchByPathname(
+        cache as unknown as Cache,
+        "/v2/episodes/ep-2/audio",
+      );
+      expect(miss).toBeUndefined();
+    },
+  );
 
-  it("ignores the query on STORED keys too (defensive normalization)", async () => {
-    const cache = new FakeCache();
-    // Should never happen via downloadEpisode, but a tokened key must not
-    // hide the entry from pathname lookups.
-    await cache.put(new Request(`${BASE}/v2/episodes/ep-1/audio?token=LEAKED`), audioResponse());
-    const hit = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-1/audio");
-    expect(hit).toBeDefined();
-  });
+  it(
+    "ignores the query on STORED keys " + "too (defensive normalization)",
+    async () => {
+      const cache = new FakeCache();
+      // Should never happen via downloadEpisode, but a tokened key must not
+      // hide the entry from pathname lookups.
+      await cache.put(
+        new Request(`${BASE}/v2/episodes/ep-1/audio?token=LEAKED`),
+        audioResponse(),
+      );
+      const hit = await matchByPathname(
+        cache as unknown as Cache,
+        "/v2/episodes/ep-1/audio",
+      );
+      expect(hit).toBeDefined();
+    },
+  );
 });
 
 // ── downloadEpisode ──────────────────────────────────────────────────────
 
 describe("EpisodeCache.downloadEpisode", () => {
-  it("fetches sidecar + audio with the Authorization header and no ?token=", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn, calls } = stubFetch(happyRoutes("ep-1"));
-    const ec = makeEpisodeCache({ cs, fetchFn });
+  it(
+    "fetches sidecar + audio with the " + "Authorization header and no ?token=",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn, calls } = stubFetch(happyRoutes("ep-1"));
+      const ec = makeEpisodeCache({ cs, fetchFn });
 
-    await ec.downloadEpisode("ep-1");
+      await ec.downloadEpisode("ep-1");
 
-    expect(calls.map((c) => c.url)).toEqual([
-      `${BASE}/v2/episodes/ep-1`,
-      `${BASE}/v2/episodes/ep-1/audio`,
-    ]);
-    for (const call of calls) {
-      expect(call.headers.authorization).toBe("Bearer tok-123");
-      expect(call.url).not.toContain("token=");
-    }
-  });
+      expect(calls.map((c) => c.url)).toEqual([
+        `${BASE}/v2/episodes/ep-1`,
+        `${BASE}/v2/episodes/ep-1/audio`,
+      ]);
+      for (const call of calls) {
+        expect(call.headers.authorization).toBe("Bearer tok-123");
+        expect(call.url).not.toContain("token=");
+      }
+    },
+  );
 
-  it("stores both entries under token-free normalized keys in savi-episode-<id>", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep-1"));
-    await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
+  it(
+    "stores both entries under token-free normalized keys in " +
+      "savi-episode-<id>",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+      await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
 
-    expect([...cs.store.keys()]).toEqual(["savi-episode-ep-1"]);
-    const keys = [...(cs.store.get("savi-episode-ep-1") as FakeCache).entries.keys()].sort();
-    expect(keys).toEqual([`${BASE}/v2/episodes/ep-1`, `${BASE}/v2/episodes/ep-1/audio`]);
-    for (const key of keys) expect(key).not.toContain("token");
-  });
+      expect([...cs.store.keys()]).toEqual(["savi-episode-ep-1"]);
+      const keys = [
+        ...(cs.store.get("savi-episode-ep-1") as FakeCache).entries.keys(),
+      ].sort();
+      expect(keys).toEqual([
+        `${BASE}/v2/episodes/ep-1`,
+        `${BASE}/v2/episodes/ep-1/audio`,
+      ]);
+      for (const key of keys) expect(key).not.toContain("token");
+    },
+  );
 
-  it("round-trips the audio bytes and content type (what the SW range-serves)", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep-1"));
-    const ec = makeEpisodeCache({ cs, fetchFn });
-    await ec.downloadEpisode("ep-1");
+  it(
+    "round-trips the audio bytes and content type (what the SW " +
+      "range-serves)",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await ec.downloadEpisode("ep-1");
 
-    const cache = await cs.open(episodeCacheName("ep-1"));
-    const audio = await matchByPathname(cache, audioPath("ep-1"));
-    expect(audio?.headers.get("content-type")).toBe("audio/mp4");
-    expect([...new Uint8Array(await (audio as Response).arrayBuffer())]).toEqual(AUDIO_BYTES);
+      const cache = await cs.open(episodeCacheName("ep-1"));
+      const audio = await matchByPathname(cache, audioPath("ep-1"));
+      expect(audio?.headers.get("content-type")).toBe("audio/mp4");
+      expect([
+        ...new Uint8Array(await (audio as Response).arrayBuffer()),
+      ]).toEqual(AUDIO_BYTES);
 
-    expect(await ec.isDownloaded("ep-1")).toBe(true);
-  });
+      expect(await ec.isDownloaded("ep-1")).toBe(true);
+    },
+  );
 
   it("omits the Authorization header when no token is set", async () => {
     const cs = new FakeCacheStorage();
     const { fetchFn, calls } = stubFetch(happyRoutes("ep-1"));
-    await makeEpisodeCache({ cs, fetchFn, token: null }).downloadEpisode("ep-1");
-    for (const call of calls) expect(call.headers.authorization).toBeUndefined();
+    await makeEpisodeCache({ cs, fetchFn, token: null }).downloadEpisode(
+      "ep-1",
+    );
+    for (const call of calls)
+      expect(call.headers.authorization).toBeUndefined();
   });
 
-  it("deletes the partial cache when the audio download fails (HTTP error)", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch({
-      [BASE + sidecarPath("ep-1")]: () => sidecarResponse(),
-      [BASE + audioPath("ep-1")]: () => new Response("nope", { status: 404 }),
-    });
-    const ec = makeEpisodeCache({ cs, fetchFn });
+  it(
+    "deletes the partial cache when the " + "audio download fails (HTTP error)",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch({
+        [BASE + sidecarPath("ep-1")]: () => sidecarResponse(),
+        [BASE + audioPath("ep-1")]: () => new Response("nope", { status: 404 }),
+      });
+      const ec = makeEpisodeCache({ cs, fetchFn });
 
-    await expect(ec.downloadEpisode("ep-1")).rejects.toThrow("HTTP 404");
-    expect(await cs.has("savi-episode-ep-1")).toBe(false);
-    expect(await ec.isDownloaded("ep-1")).toBe(false);
-  });
+      await expect(ec.downloadEpisode("ep-1")).rejects.toThrow("HTTP 404");
+      expect(await cs.has("savi-episode-ep-1")).toBe(false);
+      expect(await ec.isDownloaded("ep-1")).toBe(false);
+    },
+  );
 
-  it("leaves nothing behind when the sidecar fetch rejects (network down)", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch({}); // every fetch rejects
-    const ec = makeEpisodeCache({ cs, fetchFn });
+  it(
+    "leaves nothing behind when the " + "sidecar fetch rejects (network down)",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch({}); // every fetch rejects
+      const ec = makeEpisodeCache({ cs, fetchFn });
 
-    await expect(ec.downloadEpisode("ep-1")).rejects.toThrow("fetch failed");
-    expect(await cs.keys()).toEqual([]);
-  });
+      await expect(ec.downloadEpisode("ep-1")).rejects.toThrow("fetch failed");
+      expect(await cs.keys()).toEqual([]);
+    },
+  );
 
-  it("throws without a Cache API (plain-http context) and reports unavailable", async () => {
-    const ec = makeEpisodeCache({ cs: null });
-    expect(ec.available).toBe(false);
-    await expect(ec.downloadEpisode("ep-1")).rejects.toThrow(/HTTPS/);
-  });
+  it(
+    "throws without a Cache API (plain-http context) and reports " +
+      "unavailable",
+    async () => {
+      const ec = makeEpisodeCache({ cs: null });
+      expect(ec.available).toBe(false);
+      await expect(ec.downloadEpisode("ep-1")).rejects.toThrow(/HTTPS/);
+    },
+  );
 });
 
 // ── isDownloaded / removeDownload / listDownloaded ───────────────────────
@@ -278,23 +344,32 @@ describe("EpisodeCache.isDownloaded", () => {
     expect(await makeEpisodeCache({ cs }).isDownloaded("ep-1")).toBe(false);
   });
 
-  it("survives a baseUrl origin change after download (pathname matching)", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep-1"));
-    await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
+  it(
+    "survives a baseUrl origin change " + "after download (pathname matching)",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+      await makeEpisodeCache({ cs, fetchFn }).downloadEpisode("ep-1");
 
-    const movedOrigin = makeEpisodeCache({ cs, baseUrl: "https://192.168.1.50:8443" });
-    expect(await movedOrigin.isDownloaded("ep-1")).toBe(true);
-  });
+      const movedOrigin = makeEpisodeCache({
+        cs,
+        baseUrl: "https://192.168.1.50:8443",
+      });
+      expect(await movedOrigin.isDownloaded("ep-1")).toBe(true);
+    },
+  );
 
-  it("handles ids that need percent-encoding consistently end-to-end", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch(happyRoutes("ep#1"));
-    const ec = makeEpisodeCache({ cs, fetchFn });
-    await ec.downloadEpisode("ep#1");
-    expect(await ec.isDownloaded("ep#1")).toBe(true);
-    expect(await cs.has(EPISODE_CACHE_PREFIX + "ep#1")).toBe(true);
-  });
+  it(
+    "handles ids that need percent-encoding " + "consistently end-to-end",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch(happyRoutes("ep#1"));
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await ec.downloadEpisode("ep#1");
+      expect(await ec.isDownloaded("ep#1")).toBe(true);
+      expect(await cs.has(EPISODE_CACHE_PREFIX + "ep#1")).toBe(true);
+    },
+  );
 });
 
 describe("EpisodeCache.removeDownload", () => {
@@ -312,21 +387,30 @@ describe("EpisodeCache.removeDownload", () => {
 });
 
 describe("EpisodeCache.listDownloaded", () => {
-  it("lists only COMPLETE episode caches, sorted, ignoring foreign caches", async () => {
-    const cs = new FakeCacheStorage();
-    const { fetchFn } = stubFetch({ ...happyRoutes("ep-b"), ...happyRoutes("ep-a") });
-    const ec = makeEpisodeCache({ cs, fetchFn });
-    await ec.downloadEpisode("ep-b");
-    await ec.downloadEpisode("ep-a");
+  it(
+    "lists only COMPLETE episode caches, " + "sorted, ignoring foreign caches",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const { fetchFn } = stubFetch({
+        ...happyRoutes("ep-b"),
+        ...happyRoutes("ep-a"),
+      });
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await ec.downloadEpisode("ep-b");
+      await ec.downloadEpisode("ep-a");
 
-    // Partial episode cache + non-episode caches must not appear.
-    const partial = await cs.open(episodeCacheName("ep-partial"));
-    await partial.put(new Request(BASE + sidecarPath("ep-partial")), sidecarResponse());
-    await cs.open("savi-shell-abc123");
-    await cs.open("unrelated-cache");
+      // Partial episode cache + non-episode caches must not appear.
+      const partial = await cs.open(episodeCacheName("ep-partial"));
+      await partial.put(
+        new Request(BASE + sidecarPath("ep-partial")),
+        sidecarResponse(),
+      );
+      await cs.open("savi-shell-abc123");
+      await cs.open("unrelated-cache");
 
-    expect(await ec.listDownloaded()).toEqual(["ep-a", "ep-b"]);
-  });
+      expect(await ec.listDownloaded()).toEqual(["ep-a", "ep-b"]);
+    },
+  );
 
   it("returns [] without a Cache API", async () => {
     expect(await makeEpisodeCache({ cs: null }).listDownloaded()).toEqual([]);
@@ -352,24 +436,37 @@ describe("EpisodeCache.listDownloadedSummaries", () => {
     ]);
   });
 
-  it("uses durationMs 0 for an empty-lines sidecar and skips corrupt ones", async () => {
-    const cs = new FakeCacheStorage();
-    const empty: Sidecar = { ...sidecarFixture, title: "Empty", lines: [] };
-    const { fetchFn } = stubFetch({
-      [BASE + sidecarPath("ep-empty")]: () => sidecarResponse(empty),
-      [BASE + audioPath("ep-empty")]: () => audioResponse(),
-    });
-    const ec = makeEpisodeCache({ cs, fetchFn });
-    await ec.downloadEpisode("ep-empty");
+  it(
+    "uses durationMs 0 for an empty-lines " + "sidecar and skips corrupt ones",
+    async () => {
+      const cs = new FakeCacheStorage();
+      const empty: Sidecar = { ...sidecarFixture, title: "Empty", lines: [] };
+      const { fetchFn } = stubFetch({
+        [BASE + sidecarPath("ep-empty")]: () => sidecarResponse(empty),
+        [BASE + audioPath("ep-empty")]: () => audioResponse(),
+      });
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await ec.downloadEpisode("ep-empty");
 
-    // Hand-craft a complete-looking cache whose sidecar is unparseable.
-    const bad = await cs.open(episodeCacheName("ep-bad"));
-    await bad.put(new Request(BASE + sidecarPath("ep-bad")), new Response("not json", { status: 200 }));
-    await bad.put(new Request(BASE + audioPath("ep-bad")), audioResponse());
+      // Hand-craft a complete-looking cache whose sidecar is unparseable.
+      const bad = await cs.open(episodeCacheName("ep-bad"));
+      await bad.put(
+        new Request(BASE + sidecarPath("ep-bad")),
+        new Response("not json", { status: 200 }),
+      );
+      await bad.put(new Request(BASE + audioPath("ep-bad")), audioResponse());
 
-    const summaries = await ec.listDownloadedSummaries();
-    expect(summaries).toEqual([
-      { id: "ep-empty", title: "Empty", lang: "ja", lineCount: 0, durationMs: 0, takeCount: 1 },
-    ]);
-  });
+      const summaries = await ec.listDownloadedSummaries();
+      expect(summaries).toEqual([
+        {
+          id: "ep-empty",
+          title: "Empty",
+          lang: "ja",
+          lineCount: 0,
+          durationMs: 0,
+          takeCount: 1,
+        },
+      ]);
+    },
+  );
 });

@@ -13,7 +13,13 @@
 // avoids the node-matching question entirely.
 
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/instances";
 import type { MediaTab } from "../lib/navigation";
@@ -22,7 +28,13 @@ import MediaPage, { SimulationExplainer } from "./MediaPage";
 // MediaPage pulls the watch library through the daemon; the add-simulation
 // tests below care only about the panel, so the hook is stubbed out whole.
 vi.mock("../lib/showLibrary", () => ({
-  useShowLibrary: () => ({ shows: [], episodes: [], loading: false, unwired: true, error: null }),
+  useShowLibrary: () => ({
+    shows: [],
+    episodes: [],
+    loading: false,
+    unwired: true,
+    error: null,
+  }),
 }));
 
 afterEach(() => {
@@ -32,7 +44,9 @@ afterEach(() => {
 
 describe("SimulationExplainer", () => {
   it("uses film wording on the Movies tab, with no leftover TV nouns", () => {
-    const { container } = render(createElement(SimulationExplainer, { mediaType: "movie" }));
+    const { container } = render(
+      createElement(SimulationExplainer, { mediaType: "movie" }),
+    );
     const content = container.textContent ?? "";
     expect(content).toMatch(/what would this film actually teach me/);
     expect(content).toMatch(/scene by scene/);
@@ -48,7 +62,9 @@ describe("SimulationExplainer", () => {
   });
 
   it("keeps the original TV wording on the Shows tab", () => {
-    const { container } = render(createElement(SimulationExplainer, { mediaType: "tv" }));
+    const { container } = render(
+      createElement(SimulationExplainer, { mediaType: "tv" }),
+    );
     const content = container.textContent ?? "";
     expect(content).toMatch(/what would this season actually teach me/);
     expect(content).toMatch(/fetches the season's real subtitles/);
@@ -78,7 +94,9 @@ describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
 
   it("closes the panel when the tab changes", async () => {
     const { rerender } = renderPage("movies");
-    fireEvent.click(await screen.findByRole("button", { name: "Simulate a film" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Simulate a film" }),
+    );
     expect(screen.getByTestId("add-simulation-flow")).toBeTruthy();
 
     rerender(createElement(MediaPage, { tab: "shows" }));
@@ -88,7 +106,9 @@ describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
 
   it("never refetches a picked film's tmdbId as a TV season", async () => {
     vi.spyOn(api, "mediaSearch").mockResolvedValue({
-      results: [{ tmdbId: 1417, title: "Pan's Labyrinth", year: 2006, posterUrl: null }],
+      results: [
+        { tmdbId: 1417, title: "Pan's Labyrinth", year: 2006, posterUrl: null },
+      ],
     });
     vi.spyOn(api, "movieDetail").mockResolvedValue({
       tmdbId: 1417,
@@ -106,19 +126,27 @@ describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
       .mockRejectedValue(new Error("a film must never be fetched as a season"));
 
     const { rerender } = renderPage("movies");
-    fireEvent.click(await screen.findByRole("button", { name: "Simulate a film" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "pan's labyrinth" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Simulate a film" }),
+    );
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "pan's labyrinth" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Pan's Labyrinth"));
     await waitFor(() =>
-      expect(screen.getByTestId("add-simulation-flow").getAttribute("data-phase")).toBe("setup"),
+      expect(
+        screen.getByTestId("add-simulation-flow").getAttribute("data-phase"),
+      ).toBe("setup"),
     );
 
     rerender(createElement(MediaPage, { tab: "shows" }));
 
     // The flow's detail effect keys on `mediaType`; left mounted, the flip
     // fired a season fetch for a movie id against a different title.
-    await waitFor(() => expect(screen.queryByTestId("add-simulation-flow")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByTestId("add-simulation-flow")).toBeNull(),
+    );
     expect(mediaSeason).not.toHaveBeenCalled();
   });
 });

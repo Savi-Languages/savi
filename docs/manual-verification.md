@@ -261,7 +261,7 @@ once: `openssl rand -base64 32`.
 
 **C. Cross-device streaming (web / phone)**
 
-1. `pnpm dev:remote:web` (or the phone against the deployed site). Sign in with
+1. `pnpm dev:prod:web` (or the phone against the deployed site). Sign in with
    the same account; turn on audio sync (already connected → no re-consent).
 2. The synced episode lists (cloud badge) and **plays with scrubbing**. In
    devtools confirm the media requests hit **`/drive-audio/<fileId>`** and that
@@ -315,7 +315,7 @@ sidebar destination. Its *criteria* are all preserved below.
   live database. They are additive and `IF NOT EXISTS`, but it is still a
   live schema change: `0005_engagement_sessions`, `0006_show_posters`,
   `0007_review`.
-- Or deploy the cloud first and use `pnpm dev:remote:desktop`.
+- Or deploy the cloud first and use `pnpm dev:prod:desktop`.
 
 Either way the cloud must be running `0007_review.sql` or the review endpoints
 don't exist. Check `GET /v2/info` against the expected git SHA if unsure.

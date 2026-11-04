@@ -140,7 +140,12 @@ pub struct DeckCache {
 
 impl DeckCache {
     /// The cached projections for `(user, lang)`, if still fresh.
-    pub fn get(&self, user: &str, lang: &str, now_ms: i64) -> Option<Arc<Projections>> {
+    pub fn get(
+        &self,
+        user: &str,
+        lang: &str,
+        now_ms: i64,
+    ) -> Option<Arc<Projections>> {
         let key = (user.to_string(), lang.to_string());
         if self.dirty.lock().ok()?.contains(&key) {
             return None; // a write landed — the delta path must run
@@ -153,7 +158,11 @@ impl DeckCache {
     /// The cached projections REGARDLESS of freshness — the starting point for
     /// a delta fold, which brings a stale deck up to date instead of throwing
     /// away work already done.
-    pub fn get_stale(&self, user: &str, lang: &str) -> Option<Arc<Projections>> {
+    pub fn get_stale(
+        &self,
+        user: &str,
+        lang: &str,
+    ) -> Option<Arc<Projections>> {
         let guard = self.entries.lock().ok()?;
         guard.get(&(user.to_string(), lang.to_string())).cloned()
     }
@@ -186,8 +195,10 @@ impl DeckCache {
         if let Ok(mut guard) = self.entries.lock() {
             if guard.len() >= MAX_ENTRIES {
                 // Drop the oldest fold rather than growing without bound.
-                if let Some(oldest) =
-                    guard.iter().min_by_key(|(_, p)| p.folded_at_ms).map(|(k, _)| k.clone())
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, p)| p.folded_at_ms)
+                    .map(|(k, _)| k.clone())
                 {
                     guard.remove(&oldest);
                 }
@@ -208,7 +219,9 @@ impl DeckCache {
     /// projection is cheap (re-folded on demand); serving a stale one is not.
     pub fn invalidate_user(&self, user: &str) {
         let keys: Vec<(String, String)> = match self.entries.lock() {
-            Ok(guard) => guard.keys().filter(|(u, _)| u == user).cloned().collect(),
+            Ok(guard) => {
+                guard.keys().filter(|(u, _)| u == user).cloned().collect()
+            }
             Err(_) => return,
         };
         if let Ok(mut dirty) = self.dirty.lock() {
@@ -229,7 +242,9 @@ impl DeckCache {
     /// either a cold miss or a guard rejecting the delta.
     pub fn note_full_fold(&self, user: &str, lang: &str) {
         if let Ok(mut counts) = self.full_folds.lock() {
-            *counts.entry((user.to_string(), lang.to_string())).or_insert(0) += 1;
+            *counts
+                .entry((user.to_string(), lang.to_string()))
+                .or_insert(0) += 1;
         }
     }
 
@@ -244,9 +259,13 @@ impl DeckCache {
     }
 
     /// The build lock for `(user, lang)`, created on first use. Callers await
-    /// it and then RE-CHECK the cache: whoever loses the race finds the winner's
-    /// fold already published and does no work at all.
-    pub fn builder_lock(&self, user: &str, lang: &str) -> Arc<tokio::sync::Mutex<()>> {
+    /// it and then RE-CHECK the cache: whoever loses the race finds the
+    /// winner's fold already published and does no work at all.
+    pub fn builder_lock(
+        &self,
+        user: &str,
+        lang: &str,
+    ) -> Arc<tokio::sync::Mutex<()>> {
         let key = (user.to_string(), lang.to_string());
         let mut guard = match self.builders.lock() {
             Ok(g) => g,
@@ -254,7 +273,10 @@ impl DeckCache {
             // yields correct (if unserialised) behaviour.
             Err(_) => return Arc::new(tokio::sync::Mutex::new(())),
         };
-        guard.entry(key).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        guard
+            .entry(key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// Folds performed for `(user, lang)` since this instance started.
@@ -283,7 +305,8 @@ mod tests {
         assert!(cache.get("u", "es", 1_000_000 + TTL_MS - 1).is_some());
         assert!(
             cache.get("u", "es", 1_000_000 + TTL_MS).is_none(),
-            "past the TTL the fold must be redone, so a sibling instance's writes land"
+            "past the TTL the fold must be redone, so a sibling instance's \
+                 writes land"
         );
     }
 
@@ -296,7 +319,10 @@ mod tests {
         cache.invalidate_user("u-a");
 
         assert!(cache.get("u-a", "es", 1_000_000).is_none());
-        assert!(cache.get("u-b", "es", 1_000_000).is_some(), "invalidation must not be global");
+        assert!(
+            cache.get("u-b", "es", 1_000_000).is_some(),
+            "invalidation must not be global"
+        );
     }
 
     #[test]
@@ -323,12 +349,21 @@ mod tests {
 
         let a = cache.builder_lock("u", "es");
         let b = cache.builder_lock("u", "es");
-        assert!(Arc::ptr_eq(&a, &b), "same key must share one lock, or folds duplicate");
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "same key must share one lock, or folds duplicate"
+        );
 
         let other_lang = cache.builder_lock("u", "ja");
         let other_user = cache.builder_lock("v", "es");
-        assert!(!Arc::ptr_eq(&a, &other_lang), "a language must not block another");
-        assert!(!Arc::ptr_eq(&a, &other_user), "a user must not block another");
+        assert!(
+            !Arc::ptr_eq(&a, &other_lang),
+            "a language must not block another"
+        );
+        assert!(
+            !Arc::ptr_eq(&a, &other_user),
+            "a user must not block another"
+        );
     }
 
     /// Holding one key's lock must not stop another key being built.
@@ -338,8 +373,14 @@ mod tests {
         let held = cache.builder_lock("u", "es");
         let _guard = held.lock().await;
 
-        assert!(cache.builder_lock("u", "es").try_lock().is_err(), "same key is blocked");
-        assert!(cache.builder_lock("u", "ja").try_lock().is_ok(), "another key is free");
+        assert!(
+            cache.builder_lock("u", "es").try_lock().is_err(),
+            "same key is blocked"
+        );
+        assert!(
+            cache.builder_lock("u", "ja").try_lock().is_ok(),
+            "another key is free"
+        );
     }
 
     /// The eviction bound must never grow past the cap, however many users.
@@ -347,7 +388,16 @@ mod tests {
     fn the_entry_count_stays_bounded() {
         let cache = DeckCache::default();
         for i in 0..(MAX_ENTRIES * 2) {
-            cache.put(&format!("u{i}"), "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000 + i as i64);
+            cache.put(
+                &format!("u{i}"),
+                "es",
+                deck(),
+                HashMap::new(),
+                0,
+                0,
+                0,
+                1_000_000 + i as i64,
+            );
         }
         assert!(cache.entries.lock().unwrap().len() <= MAX_ENTRIES);
     }

@@ -17,7 +17,8 @@ const memo = new Map<string, Art | null>();
 const inFlight = new Map<string, Promise<Art | null>>();
 
 /** Both shapes TMDB gives us. Tiles are 16:9, so the backdrop is the primary
- *  and the poster is the fallback — the reverse of what the API name suggests. */
+ *  and the poster is the fallback — the reverse of what the API name suggests.
+ */
 export interface Art {
   posterUrl: string | null;
   backdropUrl: string | null;
@@ -29,7 +30,11 @@ export interface Art {
  * `enabled: false` skips the request entirely — used for shows that already
  * have artwork from a cheaper source (a YouTube thumbnail needs no lookup).
  */
-export function usePoster(showKey: string, title: string, enabled = true): Art | null {
+export function usePoster(
+  showKey: string,
+  title: string,
+  enabled = true,
+): Art | null {
   const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
 
   useEffect(() => {
@@ -46,7 +51,10 @@ export function usePoster(showKey: string, title: string, enabled = true): Art |
         .showPoster(showKey, title)
         .then((r): Art | null =>
           r.posterUrl || r.backdropUrl
-            ? { posterUrl: r.posterUrl ?? null, backdropUrl: r.backdropUrl ?? null }
+            ? {
+                posterUrl: r.posterUrl ?? null,
+                backdropUrl: r.backdropUrl ?? null,
+              }
             : null,
         )
         // 501 (no token configured), 401, offline — all mean the same thing to

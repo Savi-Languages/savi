@@ -25,7 +25,10 @@ pub enum TranscribeError {
 
 pub trait Transcriber: Send + Sync {
     /// `samples` are 16 kHz mono f32 in [-1, 1] — whisper's native format.
-    fn transcribe(&self, samples_16k_mono: &[f32]) -> Result<Transcription, TranscribeError>;
+    fn transcribe(
+        &self,
+        samples_16k_mono: &[f32],
+    ) -> Result<Transcription, TranscribeError>;
 }
 
 /// Scripted test double: returns its `(lang, text)` entries in order, wrapping.
@@ -37,7 +40,10 @@ pub struct FakeTranscriber {
 impl FakeTranscriber {
     pub fn new(script: Vec<(&str, &str)>) -> Self {
         Self {
-            script: script.into_iter().map(|(l, t)| (l.to_string(), t.to_string())).collect(),
+            script: script
+                .into_iter()
+                .map(|(l, t)| (l.to_string(), t.to_string()))
+                .collect(),
             calls: AtomicUsize::new(0),
         }
     }
@@ -48,7 +54,10 @@ impl FakeTranscriber {
 }
 
 impl Transcriber for FakeTranscriber {
-    fn transcribe(&self, _samples: &[f32]) -> Result<Transcription, TranscribeError> {
+    fn transcribe(
+        &self,
+        _samples: &[f32],
+    ) -> Result<Transcription, TranscribeError> {
         let n = self.calls.fetch_add(1, Ordering::Relaxed);
         let (lang, text) = self.script[n % self.script.len()].clone();
         Ok(Transcription { lang, text })
@@ -108,8 +117,14 @@ mod annotation_tests {
 
     #[test]
     fn keeps_the_speech_around_an_annotation() {
-        assert_eq!(strip_annotations("Hola [INAUDIBLE] qué tal"), "Hola qué tal");
-        assert_eq!(strip_annotations("(risas) No sé qué más querés"), "No sé qué más querés");
+        assert_eq!(
+            strip_annotations("Hola [INAUDIBLE] qué tal"),
+            "Hola qué tal"
+        );
+        assert_eq!(
+            strip_annotations("(risas) No sé qué más querés"),
+            "No sé qué más querés"
+        );
     }
 
     #[test]
@@ -121,7 +136,10 @@ mod annotation_tests {
 
     #[test]
     fn leaves_ordinary_text_alone() {
-        assert_eq!(strip_annotations("No sé qué más querés"), "No sé qué más querés");
+        assert_eq!(
+            strip_annotations("No sé qué más querés"),
+            "No sé qué más querés"
+        );
         // Whitespace normalizes, which is harmless and keeps the tokenizer's
         // input tidy.
         assert_eq!(strip_annotations("  dos   palabras  "), "dos palabras");
@@ -152,8 +170,14 @@ mod real {
             // hw.perflevel0 is the performance cluster. Absent on Intel Macs,
             // which have no clusters — fall through to the physical count.
             for key in ["hw.perflevel0.physicalcpu", "hw.physicalcpu"] {
-                if let Ok(out) = std::process::Command::new("sysctl").args(["-n", key]).output() {
-                    if let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<i32>() {
+                if let Ok(out) = std::process::Command::new("sysctl")
+                    .args(["-n", key])
+                    .output()
+                {
+                    if let Ok(n) = String::from_utf8_lossy(&out.stdout)
+                        .trim()
+                        .parse::<i32>()
+                    {
                         if n > 0 {
                             return n.min(8);
                         }
@@ -161,15 +185,16 @@ mod real {
                 }
             }
         }
-        std::thread::available_parallelism().map_or(4, |n| (n.get() as i32).min(8))
+        std::thread::available_parallelism()
+            .map_or(4, |n| (n.get() as i32).min(8))
     }
 
     pub struct WhisperTranscriber {
-        // No `ctx` field: `WhisperState` holds its own `Arc<WhisperInnerContext>`
-        // (whisper-rs 0.14 `whisper_state.rs`), so the state keeps the loaded
-        // model alive by itself. Checked rather than assumed — a "clearly
-        // unused" field is exactly the kind of thing that turns out to be
-        // load-bearing.
+        // No `ctx` field: `WhisperState` holds its own
+        // `Arc<WhisperInnerContext>` (whisper-rs 0.14 `whisper_state.rs`), so
+        // the state keeps the loaded model alive by itself. Checked rather than
+        // assumed — a "clearly unused" field is exactly the kind of thing that
+        // turns out to be load-bearing.
         threads: std::ffi::c_int,
         /// Reused across windows instead of rebuilt per call: creating a state
         /// allocates the KV cache and decoder buffers, which for `small` is a
@@ -188,28 +213,37 @@ mod real {
             // build without its `log_backend`/`tracing_backend` features, so
             // the hooks have nowhere to forward to. Idempotent by contract.
             whisper_rs::install_logging_hooks();
-            let path = model
-                .to_str()
-                .ok_or_else(|| TranscribeError::Unavailable("non-utf8 model path".into()))?;
+            let path = model.to_str().ok_or_else(|| {
+                TranscribeError::Unavailable("non-utf8 model path".into())
+            })?;
             let ctx = whisper_rs::WhisperContext::new_with_params(
                 path,
                 whisper_rs::WhisperContextParameters::default(),
             )
-            .map_err(|e| TranscribeError::Unavailable(format!("whisper model load: {e}")))?;
+            .map_err(|e| {
+                TranscribeError::Unavailable(format!("whisper model load: {e}"))
+            })?;
             let threads = decode_threads();
-            let state = ctx
-                .create_state()
-                .map_err(|e| TranscribeError::Unavailable(format!("whisper state: {e}")))?;
+            let state = ctx.create_state().map_err(|e| {
+                TranscribeError::Unavailable(format!("whisper state: {e}"))
+            })?;
             eprintln!("savi: whisper ready ({threads} decode threads)");
-            Ok(Self { threads, state: std::sync::Mutex::new(state) })
+            Ok(Self {
+                threads,
+                state: std::sync::Mutex::new(state),
+            })
         }
     }
 
     impl Transcriber for WhisperTranscriber {
-        fn transcribe(&self, samples: &[f32]) -> Result<Transcription, TranscribeError> {
+        fn transcribe(
+            &self,
+            samples: &[f32],
+        ) -> Result<Transcription, TranscribeError> {
             let mut state = self.state.lock().unwrap();
-            let mut params =
-                whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+            let mut params = whisper_rs::FullParams::new(
+                whisper_rs::SamplingStrategy::Greedy { best_of: 1 },
+            );
             params.set_n_threads(self.threads);
             // MANDATORY now that the state is reused. whisper carries the
             // previous decode's tokens forward as a prompt by default, which is
@@ -231,10 +265,13 @@ mod real {
             let lang_id = state
                 .full_lang_id_from_state()
                 .map_err(|e| TranscribeError::Failed(e.to_string()))?;
-            let lang = whisper_rs::get_lang_str(lang_id).unwrap_or("und").to_string();
+            let lang = whisper_rs::get_lang_str(lang_id)
+                .unwrap_or("und")
+                .to_string();
 
-            let n_segments =
-                state.full_n_segments().map_err(|e| TranscribeError::Failed(e.to_string()))?;
+            let n_segments = state
+                .full_n_segments()
+                .map_err(|e| TranscribeError::Failed(e.to_string()))?;
             let mut text = String::new();
             for i in 0..n_segments {
                 if let Ok(seg) = state.full_get_segment_text(i) {
@@ -245,12 +282,16 @@ mod real {
             // Strip before anyone downstream sees it: the ambient pipeline
             // tokenizes this text straight into encounters, and those are
             // append-only.
-            Ok(Transcription { lang, text: super::strip_annotations(&text) })
+            Ok(Transcription {
+                lang,
+                text: super::strip_annotations(&text),
+            })
         }
     }
 
     /// Live smoke test — needs a model file. Run manually:
-    /// `SAVI_WHISPER_MODEL=~/.../ggml-small.bin cargo test -p savi-daemon --features whisper live_whisper -- --ignored --nocapture`
+    /// `SAVI_WHISPER_MODEL=~/.../ggml-small.bin cargo test -p savi-daemon
+    /// --features whisper live_whisper -- --ignored --nocapture`
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -258,9 +299,13 @@ mod real {
         #[test]
         #[ignore = "needs a whisper model file; run manually"]
         fn live_whisper_transcribes_without_error() {
-            let model = std::env::var("SAVI_WHISPER_MODEL").expect("set SAVI_WHISPER_MODEL");
-            let t = WhisperTranscriber::new(std::path::Path::new(&model)).expect("load model");
-            let result = t.transcribe(&vec![0.0f32; 32_000]).expect("transcribe silence");
+            let model = std::env::var("SAVI_WHISPER_MODEL")
+                .expect("set SAVI_WHISPER_MODEL");
+            let t = WhisperTranscriber::new(std::path::Path::new(&model))
+                .expect("load model");
+            let result = t
+                .transcribe(&vec![0.0f32; 32_000])
+                .expect("transcribe silence");
             println!("lang={} text={:?}", result.lang, result.text);
         }
     }
@@ -272,10 +317,14 @@ mod tests {
 
     #[test]
     fn fake_transcriber_scripts_results_in_order() {
-        let fake = FakeTranscriber::new(vec![("es", "hola gato"), ("en", "hello cat")]);
+        let fake = FakeTranscriber::new(vec![
+            ("es", "hola gato"),
+            ("en", "hello cat"),
+        ]);
         assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es");
         assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().text, "hello cat");
-        assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es"); // wraps
+        // wraps
+        assert_eq!(fake.transcribe(&[0.0; 16_000]).unwrap().lang, "es");
         assert_eq!(fake.calls(), 3);
     }
 }

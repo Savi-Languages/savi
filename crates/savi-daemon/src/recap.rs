@@ -50,7 +50,8 @@ const SEGMENTS_PER_BATCH: usize = 50;
 /// Every segment is normalized to this before concat: clip and silence
 /// streams must agree on sample format/rate/layout or `concat` rejects the
 /// graph. 44.1 kHz stereo fltp is AAC's home turf.
-const AFORMAT: &str = "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo";
+const AFORMAT: &str =
+    "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo";
 
 /// One word the caller chose for the reel, pinned to its best subtitle line
 /// (`line_index` is the sidecar line's `index` field — the subtitle index,
@@ -128,13 +129,20 @@ pub fn plan_reel(
         // Word gap goes BEFORE every block but the first — equivalent to
         // "after each block except the last", and immune to later skips.
         if !plan.words.is_empty() && word_gap_ms > 0 {
-            plan.segments.push(ReelSegment::Silence { duration_ms: word_gap_ms });
+            plan.segments.push(ReelSegment::Silence {
+                duration_ms: word_gap_ms,
+            });
         }
         for i in 0..repeat {
             if i > 0 && gap_ms > 0 {
-                plan.segments.push(ReelSegment::Silence { duration_ms: gap_ms });
+                plan.segments.push(ReelSegment::Silence {
+                    duration_ms: gap_ms,
+                });
             }
-            plan.segments.push(ReelSegment::Clip { start_ms: line.start_ms, end_ms: line.end_ms });
+            plan.segments.push(ReelSegment::Clip {
+                start_ms: line.start_ms,
+                end_ms: line.end_ms,
+            });
         }
         // ── GLOSS INSERTION POINT ────────────────────────────────────────
         // When TTS lands, the word's one-line gloss segment is emitted HERE:
@@ -155,15 +163,23 @@ pub enum RecapError {
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid episode id {0:?} — must be a plain file stem (no path separators)")]
+    #[error(
+        "invalid episode id {0:?}: must be a plain file stem (no path \
+         separators)"
+    )]
     InvalidEpisodeId(String),
-    #[error("condensed audio not found at {0} — ingest the episode before building a recap")]
+    #[error(
+        "condensed audio not found at {0}. Ingest the episode before \
+         building a recap"
+    )]
     AudioNotFound(PathBuf),
-    #[error("empty reel plan — nothing to assemble")]
+    #[error("empty reel plan: nothing to assemble")]
     EmptyPlan,
     #[error("reel segment {index} has a non-positive duration: {segment:?}")]
     InvalidSegment { index: usize, segment: ReelSegment },
-    #[error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")]
+    #[error(
+        "ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)"
+    )]
     FfmpegNotFound,
     #[error("failed to launch ffmpeg: {0}")]
     FfmpegSpawn(#[source] std::io::Error),
@@ -201,7 +217,10 @@ fn build_reel_batched(
     }
     for (index, segment) in plan.iter().enumerate() {
         if segment.duration_ms() <= 0 {
-            return Err(RecapError::InvalidSegment { index, segment: *segment });
+            return Err(RecapError::InvalidSegment {
+                index,
+                segment: *segment,
+            });
         }
     }
     if plan.len() <= batch_size {
@@ -217,9 +236,16 @@ fn build_reel_batched(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let work_dir = parent.join(format!(".savi-recap-tmp-{}", uuid::Uuid::new_v4()));
+    let work_dir =
+        parent.join(format!(".savi-recap-tmp-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&work_dir).map_err(|e| io_err(&work_dir, e))?;
-    let result = assemble_in_batches(condensed_audio, plan, out_m4a, batch_size, &work_dir);
+    let result = assemble_in_batches(
+        condensed_audio,
+        plan,
+        out_m4a,
+        batch_size,
+        &work_dir,
+    );
     let _ = fs::remove_dir_all(&work_dir); // best-effort cleanup on both paths
     result?;
     crate::condense::index_in_place(out_m4a);
@@ -247,13 +273,22 @@ fn assemble_in_batches(
     // Re-encode (NOT -c copy): batch boundaries fall anywhere in the
     // clip/silence mix, and AAC priming/padding makes copy-concat brittle.
     let mut cmd = crate::proc::tool("ffmpeg");
-    cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&list_path)
-        .args(["-c:a", "aac"])
-        // Fragmented like the episode deliverable — a recap is streamed the
-        // same way and gains the same cheap seeking. See condense::FRAGMENT_ARGS.
-        .args(crate::condense::FRAGMENT_ARGS)
-        .arg(out_m4a);
+    cmd.args([
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+    ])
+    .arg(&list_path)
+    .args(["-c:a", "aac"])
+    // Fragmented like the episode deliverable — a recap is streamed the
+    // same way and gains the same cheap seeking. See condense::FRAGMENT_ARGS.
+    .args(crate::condense::FRAGMENT_ARGS)
+    .arg(out_m4a);
     run_ffmpeg(cmd)
 }
 
@@ -268,16 +303,25 @@ fn assemble_single_pass(
     let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(condensed_audio)
-        .args(["-filter_complex", &build_reel_filter(segments), "-map", "[out]", "-c:a", "aac"])
+        .args([
+            "-filter_complex",
+            &build_reel_filter(segments),
+            "-map",
+            "[out]",
+            "-c:a",
+            "aac",
+        ])
         // Also here, not only in the concat: `assemble_audio_batched` returns
         // this pass DIRECTLY when the spans fit one batch, which is the common
-        // case. Fragmenting only the concat left most real episodes unfragmented.
+        // case. Fragmenting only the concat left most real episodes
+        // unfragmented.
         .args(crate::condense::FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
 }
 
-/// `[0:a]atrim=…,asetpts=…,aformat[s0];anullsrc=…,atrim=…,asetpts=…,aformat[s1];
+/// `[0:a]atrim=…,asetpts=…,aformat[s0];
+/// anullsrc=…,atrim=…,asetpts=…,aformat[s1];
 /// …;[s0][s1]concat=n=K:v=0:a=1[out]`
 ///
 /// `anullsrc` is an infinite source capped with `atrim` (works on every
@@ -287,13 +331,17 @@ fn build_reel_filter(segments: &[ReelSegment]) -> String {
     let mut filter = String::new();
     for (i, segment) in segments.iter().enumerate() {
         match segment {
-            ReelSegment::Clip { start_ms, end_ms } => filter.push_str(&format!(
-                "[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
-                format_seconds(*start_ms),
-                format_seconds(*end_ms),
-            )),
+            ReelSegment::Clip { start_ms, end_ms } => {
+                filter.push_str(&format!(
+                    "[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS,\
+                 {AFORMAT}[s{i}];",
+                    format_seconds(*start_ms),
+                    format_seconds(*end_ms),
+                ))
+            }
             ReelSegment::Silence { duration_ms } => filter.push_str(&format!(
-                "anullsrc=r=44100:cl=stereo,atrim=end={},asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
+                "anullsrc=r=44100:cl=stereo,atrim=end={},\
+                 asetpts=PTS-STARTPTS,{AFORMAT}[s{i}];",
                 format_seconds(*duration_ms),
             )),
         }
@@ -342,7 +390,10 @@ fn format_seconds(ms: i64) -> String {
 }
 
 fn io_err(path: &Path, source: std::io::Error) -> RecapError {
-    RecapError::Io { path: path.to_path_buf(), source }
+    RecapError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 // ── Top level ────────────────────────────────────────────────────────────
@@ -430,7 +481,10 @@ mod tests {
     }
 
     fn word(lemma: &str, line_index: usize) -> RecapWord {
-        RecapWord { lemma: lemma.into(), line_index }
+        RecapWord {
+            lemma: lemma.into(),
+            line_index,
+        }
     }
 
     fn clip(start_ms: i64, end_ms: i64) -> ReelSegment {
@@ -456,7 +510,10 @@ mod tests {
         let sidecar = sidecar_with_lines(&[(0, 0, 1500)]);
         let plan = plan_reel(&sidecar, &[word("a", 0)], 2, 400, 900);
 
-        assert_eq!(plan.segments, vec![clip(0, 1500), silence(400), clip(0, 1500)]);
+        assert_eq!(
+            plan.segments,
+            vec![clip(0, 1500), silence(400), clip(0, 1500)]
+        );
         assert_eq!(plan.words, vec![word("a", 0)]);
         assert_eq!(plan.missing, vec![]);
     }
@@ -468,7 +525,13 @@ mod tests {
 
         assert_eq!(
             plan.segments,
-            vec![clip(100, 600), silence(250), clip(100, 600), silence(250), clip(100, 600)]
+            vec![
+                clip(100, 600),
+                silence(250),
+                clip(100, 600),
+                silence(250),
+                clip(100, 600)
+            ]
         );
     }
 
@@ -477,7 +540,8 @@ mod tests {
         // Caller order (b before a) wins, not sidecar order; clip times come
         // straight from the CONDENSED-timeline line windows.
         let sidecar = sidecar_with_lines(&[(0, 0, 1500), (2, 3000, 4500)]);
-        let plan = plan_reel(&sidecar, &[word("b", 2), word("a", 0)], 2, 400, 900);
+        let plan =
+            plan_reel(&sidecar, &[word("b", 2), word("a", 0)], 2, 400, 900);
 
         assert_eq!(
             plan.segments,
@@ -499,11 +563,19 @@ mod tests {
     #[test]
     fn missing_lines_are_skipped_and_reported_without_doubling_gaps() {
         let sidecar = sidecar_with_lines(&[(0, 0, 1500), (2, 3000, 4500)]);
-        let plan =
-            plan_reel(&sidecar, &[word("a", 0), word("ghost", 7), word("b", 2)], 1, 400, 900);
+        let plan = plan_reel(
+            &sidecar,
+            &[word("a", 0), word("ghost", 7), word("b", 2)],
+            1,
+            400,
+            900,
+        );
 
         // ghost is skipped: exactly ONE word gap between a and b.
-        assert_eq!(plan.segments, vec![clip(0, 1500), silence(900), clip(3000, 4500)]);
+        assert_eq!(
+            plan.segments,
+            vec![clip(0, 1500), silence(900), clip(3000, 4500)]
+        );
         assert_eq!(plan.words, vec![word("a", 0), word("b", 2)]);
         assert_eq!(plan.missing, vec![word("ghost", 7)]);
     }
@@ -532,7 +604,12 @@ mod tests {
 
         assert_eq!(
             plan.segments,
-            vec![clip(0, 1000), clip(0, 1000), clip(2000, 3000), clip(2000, 3000)]
+            vec![
+                clip(0, 1000),
+                clip(0, 1000),
+                clip(2000, 3000),
+                clip(2000, 3000)
+            ]
         );
     }
 
@@ -544,44 +621,70 @@ mod tests {
         assert_eq!(
             build_reel_filter(&segments),
             "[0:a]atrim=start=0.750:end=2.250,asetpts=PTS-STARTPTS,\
-             aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[s0];\
+             aformat=sample_fmts=fltp:sample_rates=44100:\
+             channel_layouts=stereo[s0];\
              anullsrc=r=44100:cl=stereo,atrim=end=0.400,asetpts=PTS-STARTPTS,\
-             aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[s1];\
+             aformat=sample_fmts=fltp:sample_rates=44100:\
+             channel_layouts=stereo[s1];\
              [s0][s1]concat=n=2:v=0:a=1[out]"
         );
     }
 
     #[test]
     fn build_reel_rejects_empty_plans_before_touching_ffmpeg() {
-        let err = build_reel(Path::new("in.m4a"), &[], Path::new("out.m4a")).unwrap_err();
+        let err = build_reel(Path::new("in.m4a"), &[], Path::new("out.m4a"))
+            .unwrap_err();
         assert!(matches!(err, RecapError::EmptyPlan), "got: {err:?}");
     }
 
     #[test]
     fn build_reel_rejects_non_positive_segment_durations() {
-        let err =
-            build_reel(Path::new("in.m4a"), &[clip(500, 500)], Path::new("out.m4a")).unwrap_err();
-        assert!(matches!(err, RecapError::InvalidSegment { index: 0, .. }), "got: {err:?}");
+        let err = build_reel(
+            Path::new("in.m4a"),
+            &[clip(500, 500)],
+            Path::new("out.m4a"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, RecapError::InvalidSegment { index: 0, .. }),
+            "got: {err:?}"
+        );
 
-        let err = build_reel(Path::new("in.m4a"), &[clip(0, 100), silence(0)], Path::new("o.m4a"))
-            .unwrap_err();
-        assert!(matches!(err, RecapError::InvalidSegment { index: 1, .. }), "got: {err:?}");
+        let err = build_reel(
+            Path::new("in.m4a"),
+            &[clip(0, 100), silence(0)],
+            Path::new("o.m4a"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, RecapError::InvalidSegment { index: 1, .. }),
+            "got: {err:?}"
+        );
     }
 
     #[test]
     fn recap_for_episode_rejects_episode_ids_with_path_separators() {
         let sidecar = sidecar_with_lines(&[(0, 0, 1500)]);
-        let err =
-            recap_for_episode(Path::new("lib"), "../escape", &sidecar, &[word("a", 0)], 2)
-                .unwrap_err();
-        assert!(matches!(err, RecapError::InvalidEpisodeId(_)), "got: {err:?}");
+        let err = recap_for_episode(
+            Path::new("lib"),
+            "../escape",
+            &sidecar,
+            &[word("a", 0)],
+            2,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, RecapError::InvalidEpisodeId(_)),
+            "got: {err:?}"
+        );
     }
 
     #[test]
     fn recap_for_episode_requires_the_condensed_audio() {
         let dir = test_scratch_dir("no-audio");
         let sidecar = sidecar_with_lines(&[(0, 0, 1500)]);
-        let err = recap_for_episode(&dir, "ep1", &sidecar, &[word("a", 0)], 2).unwrap_err();
+        let err = recap_for_episode(&dir, "ep1", &sidecar, &[word("a", 0)], 2)
+            .unwrap_err();
         assert!(matches!(err, RecapError::AudioNotFound(_)), "got: {err:?}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -624,10 +727,10 @@ mod tests {
         path
     }
 
-    /// Condense a synthetic episode into `dir/library` (tone + tiny SRT —
-    /// the same fixture condense.rs's own integration test uses), returning
-    /// the library dir and the parsed sidecar.
-    /// Condensed line windows: 0 → [0, 1500], 1 → [1500, 3000], 2 → [3000, 4500].
+    /// Condense a synthetic episode into `dir/library` (tone + tiny SRT — the
+    /// same fixture condense.rs's own integration test uses), returning the
+    /// library dir and the parsed sidecar. Condensed line windows: 0 → [0,
+    /// 1500], 1 → [1500, 3000], 2 → [3000, 4500].
     fn synthetic_condensed_episode(dir: &Path) -> (PathBuf, Sidecar) {
         let tone = gen_tone(dir, 10);
         let srt_path = dir.join("ep.srt");
@@ -639,16 +742,22 @@ mod tests {
         )
         .unwrap();
         let library = dir.join("library");
-        let out = condense::condense(&srt_path, &tone, &library, "ep1", None).unwrap();
-        let sidecar: Sidecar =
-            serde_json::from_str(&fs::read_to_string(&out.sidecar_path).unwrap()).unwrap();
+        let out = condense::condense(&srt_path, &tone, &library, "ep1", None)
+            .unwrap();
+        let sidecar: Sidecar = serde_json::from_str(
+            &fs::read_to_string(&out.sidecar_path).unwrap(),
+        )
+        .unwrap();
         (library, sidecar)
     }
 
     #[test]
     fn end_to_end_recap_matches_planned_duration() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping end_to_end_recap_matches_planned_duration: ffmpeg not on PATH");
+            eprintln!(
+                "skipping end_to_end_recap_matches_planned_duration: \
+                 ffmpeg not on PATH"
+            );
             return;
         }
         let dir = test_scratch_dir("e2e");
@@ -657,7 +766,8 @@ mod tests {
         // 2 words × 2 repeats: lines 0 and 2 (1500 ms each on the condensed
         // timeline) → 1500+400+1500 + 900 + 1500+400+1500 = 7700 ms.
         let words = [word("hola", 0), word("bien", 2)];
-        let out = recap_for_episode(&library, "ep1", &sidecar, &words, 2).unwrap();
+        let out =
+            recap_for_episode(&library, "ep1", &sidecar, &words, 2).unwrap();
 
         assert_eq!(out.audio_path, library.join("ep1.recap.m4a"));
         assert!(out.audio_path.is_file(), "recap m4a must exist");
@@ -665,9 +775,13 @@ mod tests {
         assert_eq!(out.missing, vec![]);
         assert_eq!(out.planned_duration_ms, 7700);
         // Streamed like an episode, so indexed like one (FRAGMENT_ARGS).
-        assert!(crate::condense::is_indexed_fragmented_mp4(&fs::read(&out.audio_path).unwrap()));
+        assert!(crate::condense::is_indexed_fragmented_mp4(
+            &fs::read(&out.audio_path).unwrap()
+        ));
 
-        let actual = out.actual_duration_ms.expect("ffprobe present → actual duration");
+        let actual = out
+            .actual_duration_ms
+            .expect("ffprobe present → actual duration");
         assert!(
             (actual - out.planned_duration_ms).abs() <= 400,
             "actual {actual} ms vs planned {} ms",
@@ -680,9 +794,12 @@ mod tests {
     #[test]
     fn batched_reel_assembly_stitches_chunks_with_the_concat_demuxer() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
+            // The test's own name, so the printed reason identifies which
+            // test skipped. The 80-column sweep shortened this string and
+            // left it naming a test that does not exist.
             eprintln!(
-                "skipping batched_reel_assembly_stitches_chunks_with_the_concat_demuxer: \
-                 ffmpeg not on PATH"
+                "skipping {}: ffmpeg not on PATH",
+                "batched_reel_assembly_stitches_chunks_with_the_concat_demuxer"
             );
             return;
         }
@@ -704,10 +821,15 @@ mod tests {
         let out = dir.join("reel.m4a");
         build_reel_batched(&condensed, &plan, &out, 3).unwrap();
         // The concat stitch is the pass that writes the final file.
-        assert!(crate::condense::is_indexed_fragmented_mp4(&fs::read(&out).unwrap()));
+        assert!(crate::condense::is_indexed_fragmented_mp4(
+            &fs::read(&out).unwrap()
+        ));
 
         let actual = probe_duration_ms(&out).expect("probe batched reel");
-        assert!((actual - 4600).abs() <= 400, "batched reel duration was {actual} ms");
+        assert!(
+            (actual - 4600).abs() <= 400,
+            "batched reel duration was {actual} ms"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

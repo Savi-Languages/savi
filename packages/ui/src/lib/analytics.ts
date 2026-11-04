@@ -62,7 +62,7 @@ export interface AnalyticsEnv {
  * `VITE_POSTHOG_ENABLE_IN_DEV=1`, because that is the run touching the REAL
  * database, so its sessions are real study rather than scratch data.
  *
- * `dev:remote:*` deliberately does NOT: it talks to the deployed cloud, so its
+ * `dev:prod:*` deliberately does NOT: it talks to the deployed cloud, so its
  * events are indistinguishable from genuine production usage — the very data
  * they would corrupt.
  *

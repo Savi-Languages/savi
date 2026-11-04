@@ -1,6 +1,10 @@
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
-import { useShowLibrary, needsDesktopForRelisten, type ShowEntry } from "../lib/showLibrary";
+import {
+  useShowLibrary,
+  needsDesktopForRelisten,
+  type ShowEntry,
+} from "../lib/showLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import PageHeader from "./PageHeader";
 
@@ -32,7 +36,8 @@ export default function RelistenPage({ onOpenShow }: Props) {
           it in regardless of the daemon, and `resolveAudioUrl` serves a
           drive-sourced episode without one. Short-circuiting on `unwired`
           hid a library the user could already play. EpisodeList has always
-          drawn the line at `unwired && !audioSync.enabled`; this now matches. */}
+          drawn the line at `unwired && !audioSync.enabled`; this now
+          matches. */}
       {error ? (
         <Empty>Couldn't reach the library — {error}</Empty>
       ) : loading ? (
@@ -40,8 +45,11 @@ export default function RelistenPage({ onOpenShow }: Props) {
       ) : shows.length === 0 ? (
         <Empty>
           {needsDesktopForRelisten(unwired, audioSync.enabled)
-            ? "Re-listen episodes live on your computer. Open Savi on the desktop to capture and play them — or turn on Google Drive audio sync in settings to play your synced library here."
-            : "Nothing captured yet. Watch something with the browser extension and it will appear here."}
+            ? "Re-listen episodes live on your computer. Open Savi on the " +
+              "desktop to capture and play them — or turn on Google Drive " +
+              "audio sync in settings to play your synced library here."
+            : "Nothing captured yet. Watch something with the browser " +
+              "extension and it will appear here."}
         </Empty>
       ) : (
         /* Wider cards, fewer per row: 16:9 artwork needs the width, and a
@@ -62,7 +70,12 @@ export default function RelistenPage({ onOpenShow }: Props) {
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-8 text-center text-[15px] text-muted">
+    <div
+      className={
+        "rounded-card border border-dashed border-border bg-surface p-8 " +
+        "text-center text-[15px] text-muted"
+      }
+    >
       {children}
     </div>
   );
@@ -85,12 +98,21 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
   const art = fetched?.backdropUrl ?? fetched?.posterUrl ?? thumb;
   // A portrait poster in a landscape frame still needs letterboxing; a
   // backdrop and a YouTube thumbnail both fill it natively.
-  const letterbox = art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
+  const letterbox =
+    art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
 
   return (
-    <button type="button" onClick={onOpen} className="group flex w-full flex-col gap-2 text-left">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group flex w-full flex-col gap-2 text-left"
+    >
       <div
-        className="relative aspect-video w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
+        className={
+          "relative aspect-video w-full overflow-hidden rounded-card border " +
+          "border-border transition-[border-color,transform] " +
+          "group-hover:-translate-y-0.5 group-hover:border-accent"
+        }
         style={art ? undefined : { background: tile.background }}
       >
         {art ? (
@@ -100,7 +122,10 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
                 src={art}
                 alt=""
                 aria-hidden
-                className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl saturate-150"
+                className={
+                  "absolute inset-0 h-full w-full scale-110 object-cover " +
+                  "blur-xl saturate-150"
+                }
               />
             )}
             <img
@@ -118,16 +143,33 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
                 scrim is near-opaque at the base and reaches high: thumbnails
                 are frequently bright right where the text lands. `pr-10`
                 reserves the count badge's corner. */}
-            <span className="absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 pt-8 text-sm font-medium text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
+            <span
+              className={
+                "absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t " +
+                "from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 " +
+                "pt-8 text-sm font-medium text-white " +
+                "[text-shadow:0_1px_3px_rgb(0_0_0/0.9)]"
+              }
+            >
               {show.label}
             </span>
           </>
         ) : (
-          <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xl font-semibold text-text/80">
+          <span
+            className={
+              "absolute inset-0 flex items-center justify-center px-3 " +
+              "text-center text-xl font-semibold text-text/80"
+            }
+          >
             {show.label}
           </span>
         )}
-        <span className="absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 text-xs tabular-nums text-muted backdrop-blur-sm">
+        <span
+          className={
+            "absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 " +
+            "text-xs tabular-nums text-muted backdrop-blur-sm"
+          }
+        >
           {show.episodeCount}
         </span>
       </div>

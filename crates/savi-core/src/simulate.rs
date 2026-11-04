@@ -22,9 +22,10 @@
 use std::collections::HashSet;
 
 use crate::review::{
-    apply_expected_review, apply_glossed_exposure, apply_watch_exposure, assemble_session,
-    known_lemmas, recall_probability, Deck, DepthWeights, Direction, ImplicitEffect,
-    SessionScoring, DAY_MS, REVIEW_HORIZON_DAYS, SENSE_CAP,
+    apply_expected_review, apply_glossed_exposure, apply_watch_exposure,
+    assemble_session, known_lemmas, recall_probability, Deck, DepthWeights,
+    Direction, ImplicitEffect, SessionScoring, DAY_MS, REVIEW_HORIZON_DAYS,
+    SENSE_CAP,
 };
 use crate::wordvalue::{EncounterModel, WordValue, DEFAULT_PRIOR_STRENGTH};
 
@@ -144,7 +145,10 @@ fn session_sizes(reviews_per_day: f64, days: u32) -> Vec<usize> {
 /// the day its cumulative runtime finishes — so an episode longer than the
 /// daily budget lands days later, and `sim_days` comes out as
 /// `ceil(total_runtime / budget)`.
-fn watch_days(episodes: &[EpisodeCorpus], view_minutes_per_day: f64) -> Vec<u32> {
+fn watch_days(
+    episodes: &[EpisodeCorpus],
+    view_minutes_per_day: f64,
+) -> Vec<u32> {
     let budget = view_minutes_per_day.max(1e-9);
     let mut cumulative = 0.0f64;
     episodes
@@ -178,7 +182,9 @@ fn simulate_review_session(
         .cards
         .iter()
         .filter(|((_, d), _)| *d == Direction::Comprehension)
-        .map(|((lemma, _), cards)| (lemma.clone(), cards.exposure.values().sum::<u64>()))
+        .map(|((lemma, _), cards)| {
+            (lemma.clone(), cards.exposure.values().sum::<u64>())
+        })
         .collect();
     let values = WordValue::from_counts(lang, counts, DEFAULT_PRIOR_STRENGTH);
     let scoring = SessionScoring {
@@ -215,7 +221,10 @@ fn simulate_review_session(
         .collect();
     for (lemma, sense_keys) in picks {
         for key in &sense_keys {
-            if let Some(cards) = deck.cards.get_mut(&(lemma.clone(), Direction::Comprehension)) {
+            if let Some(cards) = deck
+                .cards
+                .get_mut(&(lemma.clone(), Direction::Comprehension))
+            {
                 if let Some(state) = cards.senses.get_mut(key.as_str()) {
                     apply_expected_review(state, t_d);
                     *cards.exposure.entry(key.clone()).or_default() += 1;
@@ -223,8 +232,22 @@ fn simulate_review_session(
             }
             // An observed comprehension review implicitly reinforces the
             // production direction — the fold's Rev branch, replayed.
-            let sibling = deck.cards.entry((lemma.clone(), Direction::Production)).or_default();
-            sibling.touch(Some(key), Some(key), ImplicitEffect::Reinforce { weight: weights.cross_from_comprehension, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, t_d, weights.passive_seed_stability,);
+            let sibling = deck
+                .cards
+                .entry((lemma.clone(), Direction::Production))
+                .or_default();
+            sibling.touch(
+                Some(key),
+                Some(key),
+                ImplicitEffect::Reinforce {
+                    weight: weights.cross_from_comprehension,
+                    full_anchor_reset: true,
+                    difficulty_step: 0.0,
+                    scale_by_retrievability: false,
+                },
+                t_d,
+                weights.passive_seed_stability,
+            );
         }
     }
 }
@@ -249,7 +272,11 @@ pub fn simulate_show(
     let days = watch_days(episodes, params.view_minutes_per_day);
     let sim_days = days.iter().max().map(|d| d + 1).unwrap_or(0);
     // Reviews continue through the settle period; watching stops at sim_days.
-    let total_days = if episodes.is_empty() { 0 } else { sim_days + SETTLE_DAYS };
+    let total_days = if episodes.is_empty() {
+        0
+    } else {
+        sim_days + SETTLE_DAYS
+    };
     let sizes = session_sizes(params.reviews_per_day, total_days);
 
     let start_known = known_lemmas(deck, Direction::Comprehension);
@@ -259,7 +286,11 @@ pub fn simulate_show(
         .collect::<HashSet<&str>>()
         .into_iter()
         .filter(|l| !exclude_lemma(l))
-        .filter(|l| !deck.cards.contains_key(&((*l).to_string(), Direction::Comprehension)))
+        .filter(|l| {
+            !deck
+                .cards
+                .contains_key(&((*l).to_string(), Direction::Comprehension))
+        })
         .count() as u32;
     let mut combined = deck.clone();
     let mut counterfactual = deck.clone();
@@ -302,7 +333,8 @@ pub fn simulate_show(
             }
             for (lemma, count) in &episode.lemma_counts {
                 if !exclude_lemma(lemma) {
-                    num += f64::from(*count) * recall_probability(&combined, lemma, t_d);
+                    num += f64::from(*count)
+                        * recall_probability(&combined, lemma, t_d);
                     den += f64::from(*count);
                 }
             }
@@ -312,11 +344,22 @@ pub fn simulate_show(
                     // does — a word glossed early in the episode can cross the
                     // threshold and arrive bare later.
                     if params.watch_glossed
-                        && recall_probability(&combined, lemma, t_d) < params.gloss_threshold
+                        && recall_probability(&combined, lemma, t_d)
+                            < params.gloss_threshold
                     {
-                        apply_glossed_exposure(&mut combined, lemma, t_d, &weights);
+                        apply_glossed_exposure(
+                            &mut combined,
+                            lemma,
+                            t_d,
+                            &weights,
+                        );
                     } else {
-                        apply_watch_exposure(&mut combined, lemma, t_d, &weights);
+                        apply_watch_exposure(
+                            &mut combined,
+                            lemma,
+                            t_d,
+                            &weights,
+                        );
                     }
                 }
             }
@@ -333,7 +376,9 @@ pub fn simulate_show(
         .into_iter()
         .filter(|l| !exclude_lemma(l))
         .filter(|l| {
-            combined_known.contains(*l) && !start_known.contains(*l) && !cf_known.contains(*l)
+            combined_known.contains(*l)
+                && !start_known.contains(*l)
+                && !cf_known.contains(*l)
         })
         .map(|l| GainedLemma {
             lemma: l.to_string(),
@@ -344,7 +389,8 @@ pub fn simulate_show(
 
     let token_count: u64 = episodes.iter().map(|e| e.token_count).sum();
     let speaking_ms: i64 = episodes.iter().map(|e| e.speaking_ms.max(0)).sum();
-    let total_runtime_minutes: f64 = episodes.iter().map(|e| e.runtime_minutes.max(0.0)).sum();
+    let total_runtime_minutes: f64 =
+        episodes.iter().map(|e| e.runtime_minutes.max(0.0)).sum();
     let words_per_minute = if speaking_ms > 0 {
         token_count as f64 / (speaking_ms as f64 / 60_000.0)
     } else {
@@ -403,7 +449,9 @@ mod tests {
                         reviews: 1,
                     },
                 );
-                cards.labels.insert("meaning".to_string(), "meaning".to_string());
+                cards
+                    .labels
+                    .insert("meaning".to_string(), "meaning".to_string());
                 cards.exposure.insert("meaning".to_string(), 3);
                 deck.cards.insert(((*lemma).to_string(), dir), cards);
             }
@@ -411,13 +459,24 @@ mod tests {
         deck
     }
 
-    fn ep(n: u32, runtime_min: f64, lemma_counts: &[(&str, u32)]) -> EpisodeCorpus {
+    fn ep(
+        n: u32,
+        runtime_min: f64,
+        lemma_counts: &[(&str, u32)],
+    ) -> EpisodeCorpus {
         EpisodeCorpus {
             episode_number: n,
             runtime_minutes: runtime_min,
-            token_count: lemma_counts.iter().map(|(_, c)| *c as u64).sum::<u64>() * 2,
+            token_count: lemma_counts
+                .iter()
+                .map(|(_, c)| *c as u64)
+                .sum::<u64>()
+                * 2,
             speaking_ms: (runtime_min * 30_000.0) as i64,
-            lemma_counts: lemma_counts.iter().map(|(l, c)| ((*l).to_string(), *c)).collect(),
+            lemma_counts: lemma_counts
+                .iter()
+                .map(|(l, c)| ((*l).to_string(), *c))
+                .collect(),
         }
     }
 
@@ -458,8 +517,10 @@ mod tests {
             ep(1, 45.0, &[("casa", 5), ("perro", 3), ("nuevo", 7)]),
             ep(2, 45.0, &[("casa", 2), ("lejos", 4)]),
         ];
-        let a = simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
-        let b = simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
+        let a =
+            simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
+        let b =
+            simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
         assert_eq!(a, b);
     }
 
@@ -471,7 +532,8 @@ mod tests {
         // (and the settle period, having no reviews, changes nothing).
         let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
-        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
+        let out =
+            simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
         assert_eq!(out.gained[0].lemma, "casi");
         assert!(out.gained[0].end_stability_days >= 21.0);
@@ -487,7 +549,13 @@ mod tests {
         // reviews mature it in the combined run, and the counterfactual never
         // met it at all → a real, attributable gain.
         let eps = vec![ep(1, 45.0, &[("oscuridad", 3)])];
-        let out = simulate_show(&Deck::default(), "es", &eps, &params(5.0, 60.0), |_| false);
+        let out = simulate_show(
+            &Deck::default(),
+            "es",
+            &eps,
+            &params(5.0, 60.0),
+            |_| false,
+        );
         assert_eq!(out.sim_days, 1, "the viewing window itself is one day");
         assert_eq!(out.seeded, 1);
         assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
@@ -499,14 +567,24 @@ mod tests {
     fn seeded_counts_only_never_met_corpus_lemmas() {
         let deck = deck_with(&[("casa", 5.0, EPOCH - 2 * DAY_MS)]);
         let eps = vec![ep(1, 45.0, &[("casa", 2), ("nuevo", 1), ("lejos", 1)])];
-        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
-        assert_eq!(out.seeded, 2, "casa was already met; nuevo and lejos are new");
+        let out =
+            simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
+        assert_eq!(
+            out.seeded, 2,
+            "casa was already met; nuevo and lejos are new"
+        );
     }
 
     #[test]
     fn excluded_lemmas_do_not_count_as_seeded() {
         let eps = vec![ep(1, 45.0, &[("müller", 4)])];
-        let out = simulate_show(&Deck::default(), "es", &eps, &params(0.0, 60.0), |l| l == "müller");
+        let out = simulate_show(
+            &Deck::default(),
+            "es",
+            &eps,
+            &params(0.0, 60.0),
+            |l| l == "müller",
+        );
         assert_eq!(out.seeded, 0);
     }
 
@@ -517,7 +595,8 @@ mod tests {
         // attributable to the show.
         let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
-        let out = simulate_show(&deck, "es", &eps, &params(5.0, 60.0), |_| false);
+        let out =
+            simulate_show(&deck, "es", &eps, &params(5.0, 60.0), |_| false);
         assert!(out.gained.is_empty(), "gained: {:?}", out.gained);
     }
 
@@ -526,7 +605,13 @@ mod tests {
         // A corpus of one never-met lemma: recall is 0 at watch time even
         // though watching then seeds and strengthens it.
         let eps = vec![ep(1, 30.0, &[("nuevo", 10)])];
-        let out = simulate_show(&Deck::default(), "es", &eps, &params(0.0, 60.0), |_| false);
+        let out = simulate_show(
+            &Deck::default(),
+            "es",
+            &eps,
+            &params(0.0, 60.0),
+            |_| false,
+        );
         assert_eq!(out.known_ratio, 0.0);
     }
 
@@ -534,7 +619,8 @@ mod tests {
     fn known_ratio_reflects_current_recall_of_met_words() {
         let deck = deck_with(&[("casa", 100.0, EPOCH - DAY_MS)]);
         let eps = vec![ep(1, 30.0, &[("casa", 10)])];
-        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
+        let out =
+            simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert!(out.known_ratio > 0.95, "got {}", out.known_ratio);
     }
 
@@ -544,9 +630,14 @@ mod tests {
         // proper noun must not appear as a vocabulary gain or drag known-%.
         let deck = deck_with(&[("müller", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("müller", 1)])];
-        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |l| l == "müller");
+        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |l| {
+            l == "müller"
+        });
         assert!(out.gained.is_empty());
-        assert_eq!(out.known_ratio, 0.0, "excluded tokens leave the accumulator empty");
+        assert_eq!(
+            out.known_ratio, 0.0,
+            "excluded tokens leave the accumulator empty"
+        );
     }
 
     #[test]
@@ -557,18 +648,34 @@ mod tests {
         let mut e2 = ep(2, 25.0, &[("casa", 1)]);
         e2.token_count = 200;
         e2.speaking_ms = 80_000;
-        let out = simulate_show(&Deck::default(), "es", &[e1, e2], &params(0.0, 60.0), |_| false);
+        let out = simulate_show(
+            &Deck::default(),
+            "es",
+            &[e1, e2],
+            &params(0.0, 60.0),
+            |_| false,
+        );
         assert_eq!(out.token_count, 500);
         assert_eq!(out.speaking_ms, 200_000);
         // 500 tokens over 200s of speech = 150 words/min.
-        assert!((out.words_per_minute - 150.0).abs() < 1e-9, "got {}", out.words_per_minute);
+        assert!(
+            (out.words_per_minute - 150.0).abs() < 1e-9,
+            "got {}",
+            out.words_per_minute
+        );
         assert!((out.total_runtime_minutes - 45.0).abs() < 1e-9);
         assert_eq!(out.sim_days, 1);
     }
 
     #[test]
     fn empty_corpus_yields_a_zeroed_outcome() {
-        let out = simulate_show(&Deck::default(), "es", &[], &params(10.0, 60.0), |_| false);
+        let out = simulate_show(
+            &Deck::default(),
+            "es",
+            &[],
+            &params(10.0, 60.0),
+            |_| false,
+        );
         assert_eq!(out.sim_days, 0);
         assert_eq!(out.known_ratio, 0.0);
         assert!(out.gained.is_empty());
@@ -585,11 +692,14 @@ mod tests {
         // bare run's anchor still sits days back — so the season-wide
         // known-ratio must come out strictly higher with glossing on.
         let deck = deck_with(&[("raro", 2.0, EPOCH - 20 * DAY_MS)]);
-        let eps = vec![ep(1, 30.0, &[("raro", 1)]), ep(2, 30.0, &[("raro", 1)])];
+        let eps =
+            vec![ep(1, 30.0, &[("raro", 1)]), ep(2, 30.0, &[("raro", 1)])];
         let mut glossed_params = params(0.0, 30.0);
         glossed_params.watch_glossed = true;
-        let glossed = simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
-        let bare = simulate_show(&deck, "es", &eps, &params(0.0, 30.0), |_| false);
+        let glossed =
+            simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
+        let bare =
+            simulate_show(&deck, "es", &eps, &params(0.0, 30.0), |_| false);
         assert!(
             glossed.known_ratio > bare.known_ratio,
             "glossed {} vs bare {}",
@@ -606,8 +716,10 @@ mod tests {
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
         let mut glossed_params = params(0.0, 60.0);
         glossed_params.watch_glossed = true;
-        let glossed = simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
-        let bare = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
+        let glossed =
+            simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
+        let bare =
+            simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(glossed, bare);
     }
 }

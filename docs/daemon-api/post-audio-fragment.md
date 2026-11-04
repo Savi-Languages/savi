@@ -12,6 +12,7 @@
 | `Content-Type` | `audio/mp4` |
 | Body | the raw audio file |
 | Body limit | 96 MB |
+| CORS | the desktop webview's origins only (0.77.56) — see below |
 
 ## Response
 
@@ -71,6 +72,35 @@ This is why the endpoint is **stateless and episode-agnostic** rather than
 `POST /v2/episodes/{id}/fragment`: the audio being migrated frequently has no
 local presence at all. It also means the daemon never learns to talk to Drive,
 which CLAUDE.md forbids.
+
+## CORS: the one daemon route that answers it (0.77.56)
+
+Every other daemon route is called through the Tauri HTTP plugin, which is
+exempt from CORS. This one is not, because of its body: the plugin sends a
+request body to Rust as a **JSON array with one number per byte**
+(`Array.from(new Uint8Array(buffer))` in `@tauri-apps/plugin-http` 2.5.9).
+A 50 MB episode became a ~200 MB string, built in the webview and parsed back
+byte by byte in Rust, and the webview froze at up to 1.8 GB while the Drive
+migration ran. The client now calls this route with the webview's own
+`fetch`, which sends bytes as bytes and needs CORS.
+
+| | |
+|---|---|
+| Origins | `tauri://localhost` (macOS, Linux), `http://tauri.localhost` and `https://tauri.localhost` (WebView2), `http://localhost:1420` (dev, `devUrl`) — `WEBVIEW_ORIGINS` in `savi-daemon` |
+| Methods | `POST` |
+| Headers | `authorization`, `content-type` |
+| Credentials mode | off (the bearer is a header, not a cookie) |
+
+The CORS layer sits **outside** auth on this route, because a preflight
+carries no token and would otherwise be refused before CORS could answer it.
+The request itself is authenticated exactly as before. CORS only decides which
+pages may *read* a response; any other origin (a web page in a browser on the
+same machine) gets no `Access-Control-Allow-Origin`, and still has no token.
+
+If the webview's fetch fails before a response (a `TypeError`: CORS refused,
+or a daemon on TLS with a certificate the webview does not trust), the client
+resends through the plugin, which is slow but correct. The daemon has not seen
+that request, and the route is stateless, so resending is safe.
 
 ## Notes
 

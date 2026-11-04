@@ -12,9 +12,9 @@
 //! `ai.rs`'s `LlmTransport` / `FakeLlm`, so the cache, the negative-caching
 //! rule, and the 501 path are all testable without touching the network.
 
+use crate::savi_notice;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::{savi_notice};
 
 /// Refresh a successful match after this long — artwork changes rarely.
 pub const HIT_TTL_MS: i64 = 90 * 86_400_000;
@@ -77,7 +77,11 @@ impl std::fmt::Display for PosterError {
 pub trait PosterProvider: Send + Sync {
     /// Search for `title`, preferring TV. `None` = searched, nothing matched
     /// (a real answer, and worth caching as a miss).
-    fn search(&self, token: &str, title: &str) -> Result<Option<PosterMatch>, PosterError>;
+    fn search(
+        &self,
+        token: &str,
+        title: &str,
+    ) -> Result<Option<PosterMatch>, PosterError>;
 }
 
 /// The real transport: blocking `ureq`, so callers wrap in `spawn_blocking`
@@ -85,7 +89,11 @@ pub trait PosterProvider: Send + Sync {
 pub struct UreqPosters;
 
 impl PosterProvider for UreqPosters {
-    fn search(&self, token: &str, title: &str) -> Result<Option<PosterMatch>, PosterError> {
+    fn search(
+        &self,
+        token: &str,
+        title: &str,
+    ) -> Result<Option<PosterMatch>, PosterError> {
         // TV first: everything the extension captures from a streaming service
         // is far more likely to be a series than a film, and searching movies
         // first would mis-resolve a series sharing its name with one.
@@ -98,7 +106,11 @@ impl PosterProvider for UreqPosters {
     }
 }
 
-fn search_one(token: &str, title: &str, kind: &str) -> Result<Option<PosterMatch>, PosterError> {
+fn search_one(
+    token: &str,
+    title: &str,
+    kind: &str,
+) -> Result<Option<PosterMatch>, PosterError> {
     let url = format!(
         "{TMDB_BASE}/search/{kind}?query={}&include_adult=false&page=1",
         urlencoding(title)
@@ -110,8 +122,12 @@ fn search_one(token: &str, title: &str, kind: &str) -> Result<Option<PosterMatch
         .call();
 
     let body: serde_json::Value = match resp {
-        Ok(r) => r.into_json().map_err(|e| PosterError::Transport(e.to_string()))?,
-        Err(ureq::Error::Status(code, _)) => return Err(PosterError::Status(code)),
+        Ok(r) => r
+            .into_json()
+            .map_err(|e| PosterError::Transport(e.to_string()))?,
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(PosterError::Status(code))
+        }
         Err(e) => return Err(PosterError::Transport(e.to_string())),
     };
 
@@ -120,7 +136,10 @@ fn search_one(token: &str, title: &str, kind: &str) -> Result<Option<PosterMatch
 
 /// First result of a TMDB search payload. Split out so the shape is testable
 /// without a network round-trip.
-pub fn parse_first_result(body: &serde_json::Value, kind: &str) -> Option<PosterMatch> {
+pub fn parse_first_result(
+    body: &serde_json::Value,
+    kind: &str,
+) -> Option<PosterMatch> {
     let first = body.get("results")?.as_array()?.first()?;
     // TV uses `name`/`first_air_date`, movies `title`/`release_date`.
     let title = first
@@ -137,8 +156,14 @@ pub fn parse_first_result(body: &serde_json::Value, kind: &str) -> Option<Poster
     Some(PosterMatch {
         title,
         year,
-        poster_path: first.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
-        backdrop_path: first.get("backdrop_path").and_then(|v| v.as_str()).map(str::to_string),
+        poster_path: first
+            .get("poster_path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        backdrop_path: first
+            .get("backdrop_path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         tmdb_id: first.get("id").and_then(|v| v.as_i64())?,
         kind: if kind == "tv" { "tv" } else { "movie" },
     })
@@ -150,9 +175,13 @@ fn urlencoding(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.as_bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'~' => out.push(*b as char),
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -172,17 +201,31 @@ impl PosterState {
     pub fn from_env() -> Option<Arc<Self>> {
         // The key lives ONLY here — never in the desktop binary, never on the
         // wire to a client (hard constraint #4).
-        let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
+        let token = std::env::var("TMDB_READ_TOKEN")
+            .ok()
+            .filter(|t| !t.trim().is_empty())?;
         savi_notice!("posters: configured");
-        Some(Arc::new(Self { token, provider: Arc::new(UreqPosters) }))
+        Some(Arc::new(Self {
+            token,
+            provider: Arc::new(UreqPosters),
+        }))
     }
 
     /// Assemble from parts — the test seam (inject a `FakePosters`).
-    pub fn from_parts(token: &str, provider: Arc<dyn PosterProvider>) -> Arc<Self> {
-        Arc::new(Self { token: token.to_string(), provider })
+    pub fn from_parts(
+        token: &str,
+        provider: Arc<dyn PosterProvider>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            token: token.to_string(),
+            provider,
+        })
     }
 
-    pub fn search(&self, title: &str) -> Result<Option<PosterMatch>, PosterError> {
+    pub fn search(
+        &self,
+        title: &str,
+    ) -> Result<Option<PosterMatch>, PosterError> {
         self.provider.search(&self.token, title)
     }
 }
@@ -224,7 +267,11 @@ impl FakePosters {
 }
 
 impl PosterProvider for FakePosters {
-    fn search(&self, _token: &str, title: &str) -> Result<Option<PosterMatch>, PosterError> {
+    fn search(
+        &self,
+        _token: &str,
+        title: &str,
+    ) -> Result<Option<PosterMatch>, PosterError> {
         self.queries.lock().unwrap().push(title.to_string());
         if let Some(status) = self.fail {
             return Err(PosterError::Status(status));
@@ -283,7 +330,9 @@ mod tests {
         // Movies use title/release_date where TV uses name/first_air_date;
         // reading only the TV spelling would silently lose both.
         let body = serde_json::json!({
-            "results": [{ "id": 27205, "title": "Inception", "release_date": "2010-07-15" }]
+            "results": [{ "id": 27205,
+                 "title": "Inception",
+                 "release_date": "2010-07-15" }]
         });
         let m = parse_first_result(&body, "movie").unwrap();
         assert_eq!(m.title.as_deref(), Some("Inception"));
@@ -294,15 +343,24 @@ mod tests {
 
     #[test]
     fn empty_or_malformed_payloads_are_a_miss_not_a_panic() {
-        assert!(parse_first_result(&serde_json::json!({ "results": [] }), "tv").is_none());
+        assert!(parse_first_result(
+            &serde_json::json!({ "results": [] }),
+            "tv"
+        )
+        .is_none());
         assert!(parse_first_result(&serde_json::json!({}), "tv").is_none());
-        // A result with no id is unusable — TMDB's id is the only stable handle.
-        assert!(
-            parse_first_result(&serde_json::json!({ "results": [{ "name": "X" }] }), "tv").is_none()
-        );
+        // A result with no id is unusable — TMDB's id is the only stable
+        // handle.
+        assert!(parse_first_result(
+            &serde_json::json!({ "results": [{ "name": "X" }] }),
+            "tv"
+        )
+        .is_none());
         // A malformed date must not take the whole match down with it.
         let m = parse_first_result(
-            &serde_json::json!({ "results": [{ "id": 1, "name": "X", "first_air_date": "" }] }),
+            &serde_json::json!({ "results": [{ "id": 1,
+                 "name": "X",
+                 "first_air_date": "" }] }),
             "tv",
         )
         .unwrap();
@@ -313,7 +371,10 @@ mod tests {
     fn query_encoding_survives_titles_with_punctuation_and_non_latin() {
         assert_eq!(urlencoding("Go! Live Your Way"), "Go%21+Live+Your+Way");
         assert_eq!(urlencoding("S.W.A.T."), "S.W.A.T.");
-        assert_eq!(urlencoding("進撃の巨人"), "%E9%80%B2%E6%92%83%E3%81%AE%E5%B7%A8%E4%BA%BA");
+        assert_eq!(
+            urlencoding("進撃の巨人"),
+            "%E9%80%B2%E6%92%83%E3%81%AE%E5%B7%A8%E4%BA%BA"
+        );
         assert_eq!(urlencoding("a&b=c"), "a%26b%3Dc");
     }
 

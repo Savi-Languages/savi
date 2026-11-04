@@ -43,7 +43,10 @@ export class SpeechAccumulator {
   drain(): SpeechStats | undefined {
     const out =
       this.speakingMs > 0 && this.spokenTokenCount > 0
-        ? { speakingMs: this.speakingMs, spokenTokenCount: this.spokenTokenCount }
+        ? {
+            speakingMs: this.speakingMs,
+            spokenTokenCount: this.spokenTokenCount,
+          }
         : undefined;
     this.speakingMs = 0;
     this.spokenTokenCount = 0;

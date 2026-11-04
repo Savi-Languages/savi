@@ -29,12 +29,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::condense::{self, CondenseOutput, Sidecar};
 
-use crate::capture::{merge_ranges, sanitize, stitch_to_wav, subtract_interval, CaptureError, StitchStep};
+use crate::capture::{
+    merge_ranges, sanitize, stitch_to_wav, subtract_interval, CaptureError,
+    StitchStep,
+};
 
 /// Milliseconds since the Unix epoch (capture finish time). `0` if the clock
 /// is somehow before the epoch — only ever used as a display timestamp.
 pub fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 // ── Store serialization ──────────────────────────────────────────────────
@@ -74,10 +80,15 @@ pub fn now_ms() -> i64 {
 /// The registry is keyed by capture id (one entry per episode ever touched
 /// this process) and never pruned; an entry is a pointer and two words.
 pub fn store_lock(capture_id: &str) -> Arc<StoreLock> {
-    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<StoreLock>>>> = OnceLock::new();
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<StoreLock>>>> =
+        OnceLock::new();
     let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
-    Arc::clone(registry.entry(capture_id.to_string()).or_insert_with(|| Arc::new(StoreLock::new())))
+    Arc::clone(
+        registry
+            .entry(capture_id.to_string())
+            .or_insert_with(|| Arc::new(StoreLock::new())),
+    )
 }
 
 /// A RE-ENTRANT mutex guarding one episode store (see [`store_lock`]).
@@ -118,12 +129,20 @@ impl StoreLock {
     /// directory; an edit/delete/import waiting on the store lock must not
     /// keep that directory alive for the orphan sweeper to replay later.
     pub(crate) fn register_finish(self: &Arc<Self>) -> PendingFinish {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes += 1;
-        PendingFinish { lock: Arc::clone(self) }
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_finishes += 1;
+        PendingFinish {
+            lock: Arc::clone(self),
+        }
     }
 
     pub(crate) fn pending_finishes(&self) -> usize {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending_finishes
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_finishes
     }
 
     /// Block until this thread owns the store. A thread that already owns it
@@ -136,9 +155,11 @@ impl StoreLock {
         }
         state.holder = Some(me);
         state.depth += 1;
-        StoreGuard { lock: self, _not_send: std::marker::PhantomData }
+        StoreGuard {
+            lock: self,
+            _not_send: std::marker::PhantomData,
+        }
     }
-
 }
 
 /// Exact lifetime of one finish that may still read the capture working dir.
@@ -151,7 +172,8 @@ pub struct PendingFinish {
 
 impl Drop for PendingFinish {
     fn drop(&mut self) {
-        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state =
+            self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
         state.pending_finishes = state.pending_finishes.saturating_sub(1);
     }
 }
@@ -167,7 +189,8 @@ pub struct StoreGuard<'a> {
 
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
-        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state =
+            self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
         state.depth -= 1;
         if state.depth == 0 {
             state.holder = None;
@@ -328,10 +351,16 @@ pub struct EpisodeStore {
 
 impl EpisodeStore {
     /// Open the store for `capture_id`, or `None` if it doesn't exist yet.
-    pub fn open(library_dir: &Path, capture_id: &str) -> Result<Option<EpisodeStore>, CaptureError> {
+    pub fn open(
+        library_dir: &Path,
+        capture_id: &str,
+    ) -> Result<Option<EpisodeStore>, CaptureError> {
         let dir = episodes_root(library_dir).join(capture_id);
         match std::fs::read_to_string(dir.join(RECORD_FILE)) {
-            Ok(raw) => Ok(Some(EpisodeStore { dir, record: serde_json::from_str(&raw)? })),
+            Ok(raw) => Ok(Some(EpisodeStore {
+                dir,
+                record: serde_json::from_str(&raw)?,
+            })),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -369,7 +398,12 @@ impl EpisodeStore {
             return Ok(store);
         }
 
-        let library_id = assign_library_id(library_dir, capture_id, show.as_deref(), title.as_deref());
+        let library_id = assign_library_id(
+            library_dir,
+            capture_id,
+            show.as_deref(),
+            title.as_deref(),
+        );
         let record = EpisodeRecord {
             episode_id: episode_id.to_string(),
             capture_id: capture_id.to_string(),
@@ -382,7 +416,10 @@ impl EpisodeStore {
             take_order: Vec::new(),
             next_take_seq: 1,
         };
-        let store = EpisodeStore { dir: episodes_root(library_dir).join(capture_id), record };
+        let store = EpisodeStore {
+            dir: episodes_root(library_dir).join(capture_id),
+            record,
+        };
         store.persist()?;
         Ok(store)
     }
@@ -394,22 +431,38 @@ impl EpisodeStore {
     /// mixes naming eras. Keyed strictly on the STABLE `show_id` — name-only
     /// episodes can't be updated safely (two shows can share a display name).
     /// Returns how many records were rewritten.
-    pub fn refresh_show_name(library_dir: &Path, show_id: &str, show: &str) -> usize {
+    pub fn refresh_show_name(
+        library_dir: &Path,
+        show_id: &str,
+        show: &str,
+    ) -> usize {
         let entries = match std::fs::read_dir(episodes_root(library_dir)) {
             Ok(e) => e,
             Err(_) => return 0,
         };
         let mut updated = 0;
         for entry in entries.flatten() {
-            let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) else { continue };
-            let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
-            if record.show_id.as_deref() != Some(show_id) || record.show.as_deref() == Some(show) {
+            let Ok(raw) =
+                std::fs::read_to_string(entry.path().join(RECORD_FILE))
+            else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) else {
+                continue;
+            };
+            if record.show_id.as_deref() != Some(show_id)
+                || record.show.as_deref() == Some(show)
+            {
                 continue;
             }
             let capture_id = record.capture_id;
             let lock = store_lock(&capture_id);
             let _serialized = lock.lock();
-            let Ok(Some(mut store)) = EpisodeStore::open(library_dir, &capture_id) else { continue };
+            let Ok(Some(mut store)) =
+                EpisodeStore::open(library_dir, &capture_id)
+            else {
+                continue;
+            };
             if store.record.show_id.as_deref() != Some(show_id)
                 || store.record.show.as_deref() == Some(show)
             {
@@ -437,7 +490,8 @@ impl EpisodeStore {
         for entry in entries.flatten() {
             let path = entry.path();
             if let Ok(raw) = std::fs::read_to_string(path.join(RECORD_FILE)) {
-                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
+                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw)
+                {
                     if record.library_id == library_id {
                         return Ok(Some(EpisodeStore { dir: path, record }));
                     }
@@ -504,7 +558,8 @@ impl EpisodeStore {
         self.takes_dir().join(take_id).join("take.json")
     }
     pub fn subtitles_path(&self) -> PathBuf {
-        self.dir.join(format!("subtitles.{}", self.record.subtitles_format))
+        self.dir
+            .join(format!("subtitles.{}", self.record.subtitles_format))
     }
 
     /// Read one take's metadata. Errors if the take id is unknown.
@@ -516,10 +571,18 @@ impl EpisodeStore {
 
     /// All takes in priority order.
     pub fn takes(&self) -> Result<Vec<TakeRecord>, CaptureError> {
-        self.record.take_order.iter().map(|id| self.take(id)).collect()
+        self.record
+            .take_order
+            .iter()
+            .map(|id| self.take(id))
+            .collect()
     }
 
-    pub fn write_subtitles(&self, content: &str, format: &str) -> Result<(), CaptureError> {
+    pub fn write_subtitles(
+        &self,
+        content: &str,
+        format: &str,
+    ) -> Result<(), CaptureError> {
         std::fs::create_dir_all(&self.dir)?;
         std::fs::write(self.dir.join(format!("subtitles.{format}")), content)?;
         Ok(())
@@ -550,12 +613,20 @@ impl EpisodeStore {
         created_at_ms: i64,
         source_md5: &str,
     ) -> Result<String, CaptureError> {
-        self.add_take_inner(audio_src, covered, created_at_ms, Some(source_md5.to_string()))
+        self.add_take_inner(
+            audio_src,
+            covered,
+            created_at_ms,
+            Some(source_md5.to_string()),
+        )
     }
 
     /// True when a take was already imported from remote audio with this MD5.
     pub fn has_import(&self, source_md5: &str) -> Result<bool, CaptureError> {
-        Ok(self.takes()?.iter().any(|t| t.source_md5.as_deref() == Some(source_md5)))
+        Ok(self
+            .takes()?
+            .iter()
+            .any(|t| t.source_md5.as_deref() == Some(source_md5)))
     }
 
     fn add_take_inner(
@@ -580,7 +651,10 @@ impl EpisodeStore {
             enabled: true,
             source_md5,
         };
-        std::fs::write(take_dir.join("take.json"), serde_json::to_string_pretty(&record)?)?;
+        std::fs::write(
+            take_dir.join("take.json"),
+            serde_json::to_string_pretty(&record)?,
+        )?;
 
         self.record.take_order.push(take_id.clone());
         self.record.next_take_seq += 1;
@@ -589,21 +663,32 @@ impl EpisodeStore {
     }
 
     /// Enable/disable a take (disabled takes are excluded from the rebuild).
-    pub fn set_enabled(&mut self, take_id: &str, enabled: bool) -> Result<(), CaptureError> {
+    pub fn set_enabled(
+        &mut self,
+        take_id: &str,
+        enabled: bool,
+    ) -> Result<(), CaptureError> {
         let mut record = self.take(take_id)?;
         record.enabled = enabled;
-        std::fs::write(self.take_record_path(take_id), serde_json::to_string_pretty(&record)?)?;
+        std::fs::write(
+            self.take_record_path(take_id),
+            serde_json::to_string_pretty(&record)?,
+        )?;
         Ok(())
     }
 
     /// Set the priority order. `new_order` must be a permutation of the
     /// existing take ids (no adds/drops).
-    pub fn set_order(&mut self, new_order: Vec<String>) -> Result<(), CaptureError> {
+    pub fn set_order(
+        &mut self,
+        new_order: Vec<String>,
+    ) -> Result<(), CaptureError> {
         let current: HashSet<&String> = self.record.take_order.iter().collect();
         let next: HashSet<&String> = new_order.iter().collect();
         if next.len() != new_order.len() || current != next {
             return Err(CaptureError::UnknownTake(
-                "order must be a permutation of the existing take ids".to_string(),
+                "order must be a permutation of the existing take ids"
+                    .to_string(),
             ));
         }
         self.record.take_order = new_order;
@@ -647,8 +732,12 @@ fn assign_library_id(
     show: Option<&str>,
     title: Option<&str>,
 ) -> String {
-    let safe_show = show.and_then(sanitize).unwrap_or_else(|| "Unknown Show".to_string());
-    let safe_episode = title.and_then(sanitize).unwrap_or_else(|| capture_id.to_string());
+    let safe_show = show
+        .and_then(sanitize)
+        .unwrap_or_else(|| "Unknown Show".to_string());
+    let safe_episode = title
+        .and_then(sanitize)
+        .unwrap_or_else(|| capture_id.to_string());
 
     let mut taken: HashSet<String> = HashSet::new();
     if let Ok(entries) = std::fs::read_dir(episodes_root(library_dir)) {
@@ -657,8 +746,11 @@ fn assign_library_id(
             if entry.file_name().to_string_lossy() == capture_id {
                 continue;
             }
-            if let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) {
-                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
+            if let Ok(raw) =
+                std::fs::read_to_string(entry.path().join(RECORD_FILE))
+            {
+                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw)
+                {
                     taken.insert(record.library_id);
                 }
             }
@@ -701,8 +793,11 @@ pub fn store_index(library_dir: &Path) -> HashMap<String, StoreMeta> {
     let mut map = HashMap::new();
     if let Ok(entries) = std::fs::read_dir(episodes_root(library_dir)) {
         for entry in entries.flatten() {
-            if let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) {
-                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
+            if let Ok(raw) =
+                std::fs::read_to_string(entry.path().join(RECORD_FILE))
+            {
+                if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw)
+                {
                     map.insert(
                         record.library_id,
                         StoreMeta {
@@ -751,7 +846,8 @@ pub fn rebuild_deliverable(
     // replacement audio had already been excluded from the master.
     for layer in &mut layers {
         if let Some(silences) = condense::silent_ranges(&layer.audio) {
-            layer.covered = condense::subtract_ranges(&layer.covered, &silences);
+            layer.covered =
+                condense::subtract_ranges(&layer.covered, &silences);
         }
     }
     if layers.iter().all(|layer| layer.covered.is_empty()) {
@@ -773,7 +869,9 @@ pub fn rebuild_deliverable(
     // The lock above now keeps the rebuilds apart; the unique name keeps them
     // from being able to collide even if a future caller slips past it.
     let steps = plan_take_stitch(&layers);
-    let master = store.dir.join(format!(".master-{}.wav", uuid::Uuid::new_v4()));
+    let master = store
+        .dir
+        .join(format!(".master-{}.wav", uuid::Uuid::new_v4()));
     if let Err(e) = stitch_to_wav(&steps, &master) {
         // A failed stitch can still leave a partial wav behind; it is scratch
         // either way, and nothing ever looks for it again.
@@ -781,9 +879,19 @@ pub fn rebuild_deliverable(
         return Err(e);
     }
 
-    let covered =
-        merge_ranges(layers.iter().flat_map(|l| l.covered.iter().copied()).collect::<Vec<_>>());
-    let output = condense::condense(&store.subtitles_path(), &master, &show_dir, &episode, Some(&covered));
+    let covered = merge_ranges(
+        layers
+            .iter()
+            .flat_map(|l| l.covered.iter().copied())
+            .collect::<Vec<_>>(),
+    );
+    let output = condense::condense(
+        &store.subtitles_path(),
+        &master,
+        &show_dir,
+        &episode,
+        Some(&covered),
+    );
     let _ = std::fs::remove_file(&master);
     let output = output?;
 
@@ -794,7 +902,12 @@ pub fn rebuild_deliverable(
     let sidecar_path = show_dir.join(format!("{episode}.sidecar.json"));
     if let Ok(raw) = std::fs::read_to_string(&sidecar_path) {
         if let Ok(mut sidecar) = serde_json::from_str::<Sidecar>(&raw) {
-            sidecar.title = Some(store.title().map(str::to_string).unwrap_or_else(|| episode.clone()));
+            sidecar.title = Some(
+                store
+                    .title()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| episode.clone()),
+            );
             if store.lang().is_some() {
                 sidecar.lang = store.lang().map(str::to_string);
             }
@@ -845,7 +958,9 @@ pub(crate) fn delete_episode_artifacts_unlocked(
             Err(e) => return Err(e.into()),
         }
     }
-    if let Some(store) = EpisodeStore::find_by_library_id(library_dir, library_id)? {
+    if let Some(store) =
+        EpisodeStore::find_by_library_id(library_dir, library_id)?
+    {
         std::fs::remove_dir_all(&store.dir)?;
         deleted.push(format!(".episodes/{}", store.capture_id()));
     }
@@ -864,7 +979,10 @@ mod tests {
     // ── plan_take_stitch (pure) ──────────────────────────────────────────
 
     fn layer(audio: &str, covered: &[(i64, i64)]) -> TakeLayer {
-        TakeLayer { audio: PathBuf::from(format!("/tmp/{audio}.m4a")), covered: covered.to_vec() }
+        TakeLayer {
+            audio: PathBuf::from(format!("/tmp/{audio}.m4a")),
+            covered: covered.to_vec(),
+        }
     }
 
     /// (media start, media end, source file stem) per clip.
@@ -872,8 +990,13 @@ mod tests {
         steps
             .iter()
             .map(|s| {
-                let name = s.input.file_stem().unwrap().to_string_lossy().into_owned();
-                (s.delay_ms, s.delay_ms + (s.trim_end_ms - s.trim_start_ms), name)
+                let name =
+                    s.input.file_stem().unwrap().to_string_lossy().into_owned();
+                (
+                    s.delay_ms,
+                    s.delay_ms + (s.trim_end_ms - s.trim_start_ms),
+                    name,
+                )
             })
             .collect()
     }
@@ -887,7 +1010,10 @@ mod tests {
         ]);
         assert_eq!(
             clips(&steps),
-            vec![(0, 1_200_000, "A".into()), (2_400_000, 3_600_000, "B".into())]
+            vec![
+                (0, 1_200_000, "A".into()),
+                (2_400_000, 3_600_000, "B".into())
+            ]
         );
     }
 
@@ -901,7 +1027,10 @@ mod tests {
         ]);
         assert_eq!(
             clips(&steps),
-            vec![(0, 1_200_000, "A".into()), (1_200_000, 2_100_000, "B".into())]
+            vec![
+                (0, 1_200_000, "A".into()),
+                (1_200_000, 2_100_000, "B".into())
+            ]
         );
     }
 
@@ -926,13 +1055,19 @@ mod tests {
             layer("B", &[(300_000, 900_000)]),
         ]);
         assert_eq!(clips(&steps), vec![(0, 1_200_000, "A".into())]);
-        assert!(steps.iter().all(|s| !s.input.ends_with("B.m4a")), "B is fully shadowed");
+        assert!(
+            steps.iter().all(|s| !s.input.ends_with("B.m4a")),
+            "B is fully shadowed"
+        );
     }
 
     #[test]
     fn fully_overlapping_rewatch_adds_no_new_audio() {
         // Re-watching exactly what's already covered → second take is a no-op.
-        let steps = plan_take_stitch(&[layer("A", &[(0, 600_000)]), layer("B", &[(0, 600_000)])]);
+        let steps = plan_take_stitch(&[
+            layer("A", &[(0, 600_000)]),
+            layer("B", &[(0, 600_000)]),
+        ]);
         assert_eq!(clips(&steps), vec![(0, 600_000, "A".into())]);
     }
 
@@ -962,9 +1097,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(store.library_id(), "My Show/Ep 1");
-        store.write_subtitles("1\n00:00:00,000 --> 00:00:01,000\nhi\n", "srt").unwrap();
+        store
+            .write_subtitles("1\n00:00:00,000 --> 00:00:01,000\nhi\n", "srt")
+            .unwrap();
         let t1 = store.add_take(&src, vec![(0, 1_200_000)], 1000).unwrap();
-        let t2 = store.add_take(&src, vec![(900_000, 2_100_000)], 2000).unwrap();
+        let t2 = store
+            .add_take(&src, vec![(900_000, 2_100_000)], 2000)
+            .unwrap();
         assert_eq!((t1.as_str(), t2.as_str()), ("take-0001", "take-0002"));
 
         // Reopen from disk: order, metadata, and take records survive.
@@ -977,7 +1116,10 @@ mod tests {
         assert!(takes[0].enabled && takes[1].enabled);
         assert_eq!(takes[1].created_at_ms, 2000);
         assert!(reopened.take_audio_path("take-0001").exists());
-        assert_eq!(reopened.subtitles_path(), reopened.dir.join("subtitles.srt"));
+        assert_eq!(
+            reopened.subtitles_path(),
+            reopened.dir.join("subtitles.srt")
+        );
     }
 
     #[test]
@@ -987,7 +1129,14 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut a = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), None, Some("First Name".into()), None, "srt",
+            lib,
+            "ep",
+            "ep",
+            Some("Show".into()),
+            None,
+            Some("First Name".into()),
+            None,
+            "srt",
         )
         .unwrap();
         a.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -996,10 +1145,21 @@ mod tests {
         // Re-capture with a DIFFERENT scraped title → same store, same path,
         // existing take preserved, metadata refreshed.
         let b = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), None, Some("Drifted Name".into()), Some("ja".into()), "srt",
+            lib,
+            "ep",
+            "ep",
+            Some("Show".into()),
+            None,
+            Some("Drifted Name".into()),
+            Some("ja".into()),
+            "srt",
         )
         .unwrap();
-        assert_eq!(b.library_id(), library_id, "library_id stays put across re-captures");
+        assert_eq!(
+            b.library_id(),
+            library_id,
+            "library_id stays put across re-captures"
+        );
         assert_eq!(b.take_ids(), &["take-0001"], "existing take kept");
         assert_eq!(b.title(), Some("Drifted Name"));
         assert_eq!(b.lang(), Some("ja"));
@@ -1027,30 +1187,67 @@ mod tests {
         mk("other", "Other Show", Some("netflix:99"));
         mk("noid", "Go! Live Your Way", None);
 
-        let updated = EpisodeStore::refresh_show_name(lib, "netflix:80", "Go! Vive a tu Manera");
+        let updated = EpisodeStore::refresh_show_name(
+            lib,
+            "netflix:80",
+            "Go! Vive a tu Manera",
+        );
         assert_eq!(updated, 2, "both same-show siblings rewritten");
 
-        let show_of =
-            |cid: &str| EpisodeStore::open(lib, cid).unwrap().unwrap().record.show.unwrap();
+        let show_of = |cid: &str| {
+            EpisodeStore::open(lib, cid)
+                .unwrap()
+                .unwrap()
+                .record
+                .show
+                .unwrap()
+        };
         assert_eq!(show_of("e1"), "Go! Vive a tu Manera");
         assert_eq!(show_of("e2"), "Go! Vive a tu Manera");
         assert_eq!(show_of("other"), "Other Show", "different show untouched");
-        assert_eq!(show_of("noid"), "Go! Live Your Way", "no stable id → never renamed");
+        assert_eq!(
+            show_of("noid"),
+            "Go! Live Your Way",
+            "no stable id → never renamed"
+        );
 
         // Same name again → nothing left to rewrite.
-        assert_eq!(EpisodeStore::refresh_show_name(lib, "netflix:80", "Go! Vive a tu Manera"), 0);
+        assert_eq!(
+            EpisodeStore::refresh_show_name(
+                lib,
+                "netflix:80",
+                "Go! Vive a tu Manera"
+            ),
+            0
+        );
     }
 
     #[test]
     fn distinct_episodes_that_sanitize_alike_get_unique_paths() {
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path();
-        let a =
-            EpisodeStore::open_or_create(lib, "a", "a", Some("Show".into()), None, Some("Ep".into()), None, "srt")
-                .unwrap();
-        let b =
-            EpisodeStore::open_or_create(lib, "b", "b", Some("Show".into()), None, Some("Ep".into()), None, "srt")
-                .unwrap();
+        let a = EpisodeStore::open_or_create(
+            lib,
+            "a",
+            "a",
+            Some("Show".into()),
+            None,
+            Some("Ep".into()),
+            None,
+            "srt",
+        )
+        .unwrap();
+        let b = EpisodeStore::open_or_create(
+            lib,
+            "b",
+            "b",
+            Some("Show".into()),
+            None,
+            Some("Ep".into()),
+            None,
+            "srt",
+        )
+        .unwrap();
         assert_eq!(a.library_id(), "Show/Ep");
         assert_eq!(b.library_id(), "Show/Ep (2)", "collision suffixed");
 
@@ -1058,8 +1255,14 @@ mod tests {
         assert_eq!(index.get("Show/Ep").map(|m| m.take_count), Some(0));
         assert_eq!(index.get("Show/Ep (2)").map(|m| m.take_count), Some(0));
         // Distinct capture ids even though the paths collide-and-suffix.
-        assert_eq!(index.get("Show/Ep").map(|m| m.capture_id.as_str()), Some("a"));
-        assert_eq!(index.get("Show/Ep (2)").map(|m| m.capture_id.as_str()), Some("b"));
+        assert_eq!(
+            index.get("Show/Ep").map(|m| m.capture_id.as_str()),
+            Some("a")
+        );
+        assert_eq!(
+            index.get("Show/Ep (2)").map(|m| m.capture_id.as_str()),
+            Some("b")
+        );
     }
 
     #[test]
@@ -1069,7 +1272,14 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut store = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("S".into()), None, Some("E".into()), None, "srt",
+            lib,
+            "ep",
+            "ep",
+            Some("S".into()),
+            None,
+            Some("E".into()),
+            None,
+            "srt",
         )
         .unwrap();
         store.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -1078,16 +1288,24 @@ mod tests {
         store.set_enabled("take-0001", false).unwrap();
         assert!(!store.take("take-0001").unwrap().enabled);
 
-        store.set_order(vec!["take-0002".into(), "take-0001".into()]).unwrap();
+        store
+            .set_order(vec!["take-0002".into(), "take-0001".into()])
+            .unwrap();
         assert_eq!(store.take_ids(), &["take-0002", "take-0001"]);
         // A non-permutation is rejected.
         assert!(store.set_order(vec!["take-0002".into()]).is_err());
-        assert!(store.set_order(vec!["take-0002".into(), "take-9999".into()]).is_err());
+        assert!(store
+            .set_order(vec!["take-0002".into(), "take-9999".into()])
+            .is_err());
 
         // Resolve back from the deliverable path.
-        let found = EpisodeStore::find_by_library_id(lib, "S/E").unwrap().unwrap();
+        let found = EpisodeStore::find_by_library_id(lib, "S/E")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.take_ids().len(), 2);
-        assert!(EpisodeStore::find_by_library_id(lib, "S/missing").unwrap().is_none());
+        assert!(EpisodeStore::find_by_library_id(lib, "S/missing")
+            .unwrap()
+            .is_none());
 
         store.delete_take("take-0001").unwrap();
         assert_eq!(store.take_ids(), &["take-0002"]);
@@ -1114,7 +1332,11 @@ mod tests {
             .arg(&p)
             .output()
             .unwrap();
-        assert!(ok.status.success(), "tone gen: {}", String::from_utf8_lossy(&ok.stderr));
+        assert!(
+            ok.status.success(),
+            "tone gen: {}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
         p
     }
 
@@ -1156,13 +1378,17 @@ mod tests {
         };
 
         let out = tmp.path().join("reconstructed.m4a");
-        let covered = reconstruct_media_true(&sidecar, &condensed, &out).unwrap();
+        let covered =
+            reconstruct_media_true(&sidecar, &condensed, &out).unwrap();
         assert_eq!(covered, vec![(10_000, 12_000), (30_000, 32_000)]);
 
         // Media-true: the file must reach out to ~32 s (the furthest source
         // range), not the 4 s of condensed audio it was cut from.
         let ms = crate::capture::measure_audio_ms(&out).unwrap();
-        assert!((31_500..=32_800).contains(&ms), "expected ~32s of media-true audio, got {ms}ms");
+        assert!(
+            (31_500..=32_800).contains(&ms),
+            "expected ~32s of media-true audio, got {ms}ms"
+        );
     }
 
     #[test]
@@ -1227,7 +1453,8 @@ mod tests {
         assert_eq!(
             rebuild_deliverable(&store, &lib).unwrap().total_lines,
             2,
-            "first-take priority must not hide later audio behind recorded silence"
+            "first-take priority must not hide later audio behind recorded \
+                 silence"
         );
     }
 
@@ -1245,7 +1472,10 @@ mod tests {
         // Take 2 (media-true): silence 0..3s, tone at 3..6s (covers 3..6s).
         // Together they should yield dialogue at lines in 0..3 and 3..6.
         let take1 = tone(tmp.path(), "t1.m4a", 440, 3); // 0..3s of audio
-        // Build a 0..6 file with tone only in 3..6 for take 2 by delaying.
+                                                        // Build a 0..6 file
+                                                        // with tone only in
+                                                        // 3..6 for take 2 by
+                                                        // delaying.
         let take2 = {
             let raw = tone(tmp.path(), "t2raw.m4a", 660, 3);
             let out = tmp.path().join("t2.m4a");
@@ -1261,13 +1491,24 @@ mod tests {
         };
 
         let mut store = EpisodeStore::open_or_create(
-            &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()), Some("es".into()), "srt",
+            &lib,
+            "ep",
+            "ep",
+            Some("Show".into()),
+            None,
+            Some("Ep".into()),
+            Some("es".into()),
+            "srt",
         )
         .unwrap();
         // Two lines, one in each take's window.
         store
             .write_subtitles(
-                &format!("{}{}", line(1, "00", "02", "uno"), line(2, "04", "05", "dos")),
+                &format!(
+                    "{}{}",
+                    line(1, "00", "02", "uno"),
+                    line(2, "04", "05", "dos")
+                ),
                 "srt",
             )
             .unwrap();
@@ -1278,9 +1519,10 @@ mod tests {
         assert_eq!(out.total_lines, 2, "both takes' lines survive the merge");
         let show_dir = lib.join("Show");
         assert!(show_dir.join("Ep.m4a").exists());
-        let sidecar: Sidecar =
-            serde_json::from_str(&std::fs::read_to_string(show_dir.join("Ep.sidecar.json")).unwrap())
-                .unwrap();
+        let sidecar: Sidecar = serde_json::from_str(
+            &std::fs::read_to_string(show_dir.join("Ep.sidecar.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(sidecar.lang.as_deref(), Some("es"));
         assert_eq!(sidecar.lines.len(), 2);
 
@@ -1355,7 +1597,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path().join("library");
         std::fs::create_dir_all(&lib).unwrap();
-        let subs = format!("{}{}", line(1, "00", "02", "uno"), line(2, "04", "05", "dos"));
+        let subs = format!(
+            "{}{}",
+            line(1, "00", "02", "uno"),
+            line(2, "04", "05", "dos")
+        );
         // Two takes covering different halves, as two sessions of one episode.
         let audio: Vec<PathBuf> = vec![
             tone(tmp.path(), "a.m4a", 440, 6),
@@ -1370,23 +1616,38 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, take)| {
-                let (lib, subs, start) = (lib.clone(), subs.clone(), Arc::clone(&start));
-                std::thread::spawn(move || -> Result<CondenseOutput, CaptureError> {
-                    start.wait();
-                    let lock = store_lock("ep");
-                    let _serialized = lock.lock();
-                    let mut store = EpisodeStore::open_or_create(
-                        &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()),
-                        Some("es".into()), "srt",
-                    )?;
-                    store.write_subtitles(&subs, "srt")?;
-                    store.add_take(&take, vec![(i as i64 * 3000, i as i64 * 3000 + 3000)], i as i64)?;
-                    rebuild_deliverable(&store, &lib)
-                })
+                let (lib, subs, start) =
+                    (lib.clone(), subs.clone(), Arc::clone(&start));
+                std::thread::spawn(
+                    move || -> Result<CondenseOutput, CaptureError> {
+                        start.wait();
+                        let lock = store_lock("ep");
+                        let _serialized = lock.lock();
+                        let mut store = EpisodeStore::open_or_create(
+                            &lib,
+                            "ep",
+                            "ep",
+                            Some("Show".into()),
+                            None,
+                            Some("Ep".into()),
+                            Some("es".into()),
+                            "srt",
+                        )?;
+                        store.write_subtitles(&subs, "srt")?;
+                        store.add_take(
+                            &take,
+                            vec![(i as i64 * 3000, i as i64 * 3000 + 3000)],
+                            i as i64,
+                        )?;
+                        rebuild_deliverable(&store, &lib)
+                    },
+                )
             })
             .collect();
         for (i, t) in threads.into_iter().enumerate() {
-            t.join().unwrap().unwrap_or_else(|e| panic!("finish {i} failed: {e}"));
+            t.join()
+                .unwrap()
+                .unwrap_or_else(|e| panic!("finish {i} failed: {e}"));
         }
 
         // Neither take was lost, and the sequence still points past them.
@@ -1405,17 +1666,29 @@ mod tests {
     #[test]
     fn a_rebuild_leaves_no_scratch_wav_behind() {
         if !ffmpeg_available() {
-            eprintln!("skipping a_rebuild_leaves_no_scratch_wav_behind: ffmpeg not on PATH");
+            eprintln!(
+                "skipping a_rebuild_leaves_no_scratch_wav_behind: ffmpeg \
+                 not on PATH"
+            );
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path().join("library");
         let take = tone(tmp.path(), "t.m4a", 440, 6);
         let mut store = EpisodeStore::open_or_create(
-            &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()), Some("es".into()), "srt",
+            &lib,
+            "ep",
+            "ep",
+            Some("Show".into()),
+            None,
+            Some("Ep".into()),
+            Some("es".into()),
+            "srt",
         )
         .unwrap();
-        store.write_subtitles(&line(1, "00", "02", "uno"), "srt").unwrap();
+        store
+            .write_subtitles(&line(1, "00", "02", "uno"), "srt")
+            .unwrap();
         store.add_take(&take, vec![(0, 6000)], 1).unwrap();
         rebuild_deliverable(&store, &lib).unwrap();
 
@@ -1428,6 +1701,9 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".wav"))
             .collect();
-        assert!(leftovers.is_empty(), "scratch left in the store: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "scratch left in the store: {leftovers:?}"
+        );
     }
 }

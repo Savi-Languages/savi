@@ -17,17 +17,23 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { WIN_TOOLCHAIN_FLAG, applyWinArmToolchain } from "./win-arm-toolchain.mjs";
+import {
+  WIN_TOOLCHAIN_FLAG,
+  applyWinArmToolchain,
+} from "./win-arm-toolchain.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Bash on PATH first; then where Git for Windows puts it. */
 function findBash() {
   if (process.platform !== "win32") return "bash";
+  const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+  const programFilesX86 =
+    process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
   const candidates = [
     process.env.SAVI_BASH,
-    `${process.env.ProgramFiles ?? "C:\\Program Files"}\\Git\\bin\\bash.exe`,
-    `${process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)"}\\Git\\bin\\bash.exe`,
+    `${programFiles}\\Git\\bin\\bash.exe`,
+    `${programFilesX86}\\Git\\bin\\bash.exe`,
     `${process.env.LOCALAPPDATA ?? ""}\\Programs\\Git\\bin\\bash.exe`,
   ].filter(Boolean);
   for (const candidate of candidates) {
@@ -44,7 +50,9 @@ const forwarded = process.argv.slice(2);
 const wantsToolchain = forwarded[0] === WIN_TOOLCHAIN_FLAG;
 const [script, ...args] = wantsToolchain ? forwarded.slice(1) : forwarded;
 if (!script) {
-  console.error(`usage: run-sh.mjs [${WIN_TOOLCHAIN_FLAG}] <script.sh> [args...]`);
+  console.error(
+    `usage: run-sh.mjs [${WIN_TOOLCHAIN_FLAG}] <script.sh> [args...]`,
+  );
   process.exit(2);
 }
 
@@ -52,12 +60,17 @@ const env = { ...process.env };
 if (wantsToolchain) applyWinArmToolchain(env, { label: "run-sh" });
 
 const bash = findBash();
-const child = spawn(bash, [script, ...args], { stdio: "inherit", cwd: repoRoot, env });
+const child = spawn(bash, [script, ...args], {
+  stdio: "inherit",
+  cwd: repoRoot,
+  env,
+});
 child.on("error", (err) => {
   console.error(`run-sh: could not run '${bash} ${script}': ${err.message}`);
   if (process.platform === "win32") {
     console.error(
-      "run-sh: install Git for Windows (which ships bash), or set SAVI_BASH to a bash.exe",
+      "run-sh: install Git for Windows (which ships bash), or set SAVI_BASH " +
+        "to a bash.exe",
     );
   }
   process.exit(1);

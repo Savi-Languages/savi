@@ -35,7 +35,11 @@ describe("skipTarget", () => {
   it("measures gaps between MERGED windows when padding overlaps", () => {
     // Two overlapping windows then a long gap: the overlap must not read as
     // "inside a gap".
-    const overlapping = [line(1_000, 4_000), line(3_500, 6_000), line(10_000, 12_000)];
+    const overlapping = [
+      line(1_000, 4_000),
+      line(3_500, 6_000),
+      line(10_000, 12_000),
+    ];
     expect(skipTarget(overlapping, 3_800)).toBeNull();
     expect(skipTarget(overlapping, 7_000)).toBe(10_000);
   });

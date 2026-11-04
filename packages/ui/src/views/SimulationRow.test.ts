@@ -17,9 +17,15 @@ afterEach(() => {
   cleanup();
 });
 
-const WPM: WpmThreshold = { thresholdWpm: 120, isDefault: true, basis: "default" };
+const WPM: WpmThreshold = {
+  thresholdWpm: 120,
+  isDefault: true,
+  basis: "default",
+};
 
-function baseSim(overrides: Partial<ShowSimulationSummary>): ShowSimulationSummary {
+function baseSim(
+  overrides: Partial<ShowSimulationSummary>,
+): ShowSimulationSummary {
   return {
     id: "sim-1",
     lang: "es",

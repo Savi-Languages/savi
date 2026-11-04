@@ -2,25 +2,29 @@ import { describe, it, expect } from "vitest";
 import { coherentScene, relatedEpisodes } from "./immersion";
 import { dueWatchItems, type WatchReviewItem } from "./watchReview";
 describe("immersion boundaries", () => {
-  it("never makes candidates or bookmarks due, while retaining legacy reviews", () => {
-    const base = {
-      lang: "ja",
-      dueAtMs: 1,
-      createdAtMs: 1,
-      dismissed: false,
-    } as WatchReviewItem;
-    expect(
-      dueWatchItems(
-        [
-          { ...base, id: "legacy" },
-          { ...base, id: "candidate", state: "candidate" },
-          { ...base, id: "bookmark", state: "bookmark" },
-        ],
-        "ja",
-        10,
-      ).map((i) => i.id),
-    ).toEqual(["legacy"]);
-  });
+  it(
+    "never makes candidates or bookmarks due, while retaining legacy " +
+      "reviews",
+    () => {
+      const base = {
+        lang: "ja",
+        dueAtMs: 1,
+        createdAtMs: 1,
+        dismissed: false,
+      } as WatchReviewItem;
+      expect(
+        dueWatchItems(
+          [
+            { ...base, id: "legacy" },
+            { ...base, id: "candidate", state: "candidate" },
+            { ...base, id: "bookmark", state: "bookmark" },
+          ],
+          "ja",
+          10,
+        ).map((i) => i.id),
+      ).toEqual(["legacy"]);
+    },
+  );
   it("keeps adjacent dialogue but stops at a scene gap", () => {
     const lines = [
       {

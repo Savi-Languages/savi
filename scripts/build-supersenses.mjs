@@ -26,20 +26,59 @@ import path from "node:path";
 /** WordNet's 45 lexicographer files. Index = `lex_filenum` in data.*, which is
  *  what a "supersense" actually is. */
 const LEXNAMES = [
-  "adj.all", "adj.pert", "adv.all", "noun.Tops", "noun.act", "noun.animal",
-  "noun.artifact", "noun.attribute", "noun.body", "noun.cognition",
-  "noun.communication", "noun.event", "noun.feeling", "noun.food",
-  "noun.group", "noun.location", "noun.motive", "noun.object", "noun.person",
-  "noun.phenomenon", "noun.plant", "noun.possession", "noun.process",
-  "noun.quantity", "noun.relation", "noun.shape", "noun.state",
-  "noun.substance", "noun.time", "verb.body", "verb.change",
-  "verb.cognition", "verb.communication", "verb.competition",
-  "verb.consumption", "verb.contact", "verb.creation", "verb.emotion",
-  "verb.motion", "verb.perception", "verb.possession", "verb.social",
-  "verb.stative", "verb.weather", "adj.ppl",
+  "adj.all",
+  "adj.pert",
+  "adv.all",
+  "noun.Tops",
+  "noun.act",
+  "noun.animal",
+  "noun.artifact",
+  "noun.attribute",
+  "noun.body",
+  "noun.cognition",
+  "noun.communication",
+  "noun.event",
+  "noun.feeling",
+  "noun.food",
+  "noun.group",
+  "noun.location",
+  "noun.motive",
+  "noun.object",
+  "noun.person",
+  "noun.phenomenon",
+  "noun.plant",
+  "noun.possession",
+  "noun.process",
+  "noun.quantity",
+  "noun.relation",
+  "noun.shape",
+  "noun.state",
+  "noun.substance",
+  "noun.time",
+  "verb.body",
+  "verb.change",
+  "verb.cognition",
+  "verb.communication",
+  "verb.competition",
+  "verb.consumption",
+  "verb.contact",
+  "verb.creation",
+  "verb.emotion",
+  "verb.motion",
+  "verb.perception",
+  "verb.possession",
+  "verb.social",
+  "verb.stative",
+  "verb.weather",
+  "adj.ppl",
 ];
 
-const POS_FILES = { n: "data.noun", v: "data.verb", a: "data.adj", r: "data.adv" };
+const POS_FILES = {
+  n: "data.noun",
+  v: "data.verb",
+  a: "data.adj",
+  r: "data.adv",
+};
 
 /** `<offset>-<pos>` → supersense, read from each data file's `lex_filenum`. */
 async function readLexFileNums(dictDir) {
@@ -70,18 +109,27 @@ const OUTPUT_LANG = { spa: "es", fra: "fr", deu: "de", jpn: "ja", eng: "en" };
 
 const [dictDir, omwTab] = process.argv.slice(2);
 if (!dictDir || !omwTab) {
-  console.error("usage: node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-XXX.tab>");
+  console.error(
+    "usage: node scripts/build-supersenses.mjs <wn30-dict-dir> " +
+      "<wn-data-XXX.tab>",
+  );
   process.exit(1);
 }
 
 const iso3 = path.basename(omwTab).match(/^wn-data-([a-z]{3})\.tab$/)?.[1];
 if (!iso3) {
-  console.error(`expected a file named wn-data-<iso639-3>.tab, got ${path.basename(omwTab)}`);
+  console.error(
+    `expected a file named wn-data-<iso639-3>.tab, got ` +
+      `${path.basename(omwTab)}`,
+  );
   process.exit(1);
 }
 const outLang = OUTPUT_LANG[iso3];
 if (!outLang) {
-  console.error(`no Savi language code mapped for ISO 639-3 "${iso3}" — add one to OUTPUT_LANG`);
+  console.error(
+    `no Savi language code mapped for ISO 639-3 "${iso3}" — add one to ` +
+      `OUTPUT_LANG`,
+  );
   process.exit(1);
 }
 const lemmaField = `${iso3}:lemma`;
@@ -137,8 +185,14 @@ if (rows.length === 0) {
   // Almost always a field-prefix mismatch (the file's own rows use a different
   // ISO code than its name), which would otherwise commit an empty map that
   // silently disables the domains chart for that language.
-  console.error(`no rows matched "${lemmaField}" in ${path.basename(omwTab)} — refusing to write`);
+  console.error(
+    `no rows matched "${lemmaField}" in ${path.basename(omwTab)} — refusing ` +
+      `to write`,
+  );
   process.exit(1);
 }
 await writeFile(outPath, rows.join("\n") + "\n");
-console.error(`${outPath}: lemmas: ${rows.length}, synsets with no supersense: ${unmatched}`);
+console.error(
+  `${outPath}: lemmas: ${rows.length}, synsets with no supersense: ` +
+    `${unmatched}`,
+);

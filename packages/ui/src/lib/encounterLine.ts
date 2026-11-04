@@ -45,7 +45,9 @@ export function captureIdOf(platformId: string): string {
 }
 
 /** Parse an encounter `source`, or `null` when it addresses no line. */
-export function parseLineRef(source: string | undefined | null): EncounterRef | null {
+export function parseLineRef(
+  source: string | undefined | null,
+): EncounterRef | null {
   if (!source) return null;
 
   if (source.startsWith("episode:")) {
@@ -56,7 +58,8 @@ export function parseLineRef(source: string | undefined | null): EncounterRef | 
     if (marker < 0) return null;
     const episodeId = source.slice("episode:".length, marker);
     const lineIndex = Number(source.slice(marker + ":line:".length));
-    if (!episodeId || !Number.isInteger(lineIndex) || lineIndex < 0) return null;
+    if (!episodeId || !Number.isInteger(lineIndex) || lineIndex < 0)
+      return null;
     return { kind: "library", episodeId, lineIndex };
   }
 
@@ -68,7 +71,8 @@ export function parseLineRef(source: string | undefined | null): EncounterRef | 
     if (marker <= "watch:".length - 1) return null;
     const platformId = source.slice("watch:".length, marker);
     const lineStartMs = Number(source.slice(marker + 1));
-    if (!platformId || !Number.isFinite(lineStartMs) || lineStartMs < 0) return null;
+    if (!platformId || !Number.isFinite(lineStartMs) || lineStartMs < 0)
+      return null;
     return { kind: "watch", platformId, lineStartMs };
   }
 
@@ -91,7 +95,8 @@ export class SidecarCache {
   /** Resolve a ref to its episode: by library id, or by capture id for a
    *  `watch:` ref, which only knows the platform id. */
   episodeFor(ref: EncounterRef): LibraryEpisode | undefined {
-    if (ref.kind === "library") return this.episodes.find((e) => e.id === ref.episodeId);
+    if (ref.kind === "library")
+      return this.episodes.find((e) => e.id === ref.episodeId);
     const captureId = captureIdOf(ref.platformId);
     return this.episodes.find((e) => e.captureId === captureId);
   }
@@ -141,10 +146,13 @@ export async function resolveEncounterLine(
     // holds only the lines that survived the cut, each carrying its ORIGINAL
     // index — which is what the encounter recorded. Using the position would
     // return a different sentence on every condensed episode, silently.
-    ref.kind === "library" ? l.index === ref.lineIndex : l.sourceStartMs === ref.lineStartMs,
+    ref.kind === "library"
+      ? l.index === ref.lineIndex
+      : l.sourceStartMs === ref.lineStartMs,
   );
   const text = line?.text;
-  if (!line || !episode || typeof text !== "string" || !text.trim()) return null;
+  if (!line || !episode || typeof text !== "string" || !text.trim())
+    return null;
   return { text, startMs: line.startMs, endMs: line.endMs, episode };
 }
 
@@ -165,5 +173,9 @@ export function splitAroundSurface(
   if (!surface) return null;
   const at = line.toLocaleLowerCase().indexOf(surface.toLocaleLowerCase());
   if (at < 0) return null;
-  return [line.slice(0, at), line.slice(at, at + surface.length), line.slice(at + surface.length)];
+  return [
+    line.slice(0, at),
+    line.slice(at, at + surface.length),
+    line.slice(at + surface.length),
+  ];
 }

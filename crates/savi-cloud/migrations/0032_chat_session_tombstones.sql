@@ -1,0 +1,20 @@
+-- SV-10: a deleted scene leaves a TOMBSTONE row rather than no row.
+--
+-- DELETE used to remove the row after deleting the objects it counted, and
+-- both halves raced the writers. An append could land a part after the delete
+-- had read `part_count` (both requests answered 200, GET answered 404, and the
+-- turn sat in the bucket with nothing pointing at it); a head write in flight
+-- could recreate the scene outright.
+--
+-- With the marker, DELETE stamps `deleted_at_ms` FIRST, in one statement that
+-- also wipes the row's text, and only then deletes objects up to the
+-- `part_count` that statement returned. Every writer's row write is
+-- conditional on the marker being NULL, so it is ordered wholly before the
+-- stamp (its part is counted, and deleted) or wholly after (it is refused with
+-- 410, and removes the object it had just put). The row is kept so that a
+-- refused writer still has something to count its part on, and so a retried
+-- DELETE can finish a cleanup that failed part-way.
+--
+-- Additive and nullable: every existing row is live, and a cloud that
+-- predates this ignores the column. Idempotent, like every file here.
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS deleted_at_ms BIGINT;

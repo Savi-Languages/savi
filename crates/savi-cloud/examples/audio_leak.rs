@@ -26,7 +26,10 @@ async fn main() -> anyhow::Result<()> {
 
     let lang = "es";
     let url = std::env::var("DATABASE_URL")?;
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?;
     let seq = extract::latest_seq(&pool).await?;
     let snap = extract::load(&pool, lang, None, seq).await?;
 
@@ -59,7 +62,12 @@ async fn main() -> anyhow::Result<()> {
         audio_by_lemma.len()
     );
 
-    let dataset = Dataset::prepare(lang, snap.encounters, snap.reviews, analyzer.as_deref());
+    let dataset = Dataset::prepare(
+        lang,
+        snap.encounters,
+        snap.reviews,
+        analyzer.as_deref(),
+    );
     let kept = dataset.kept_ids().clone();
     let obs: Vec<_> = dataset
         .observe(DepthWeights::ANCHORED)
@@ -71,22 +79,28 @@ async fn main() -> anyhow::Result<()> {
     let mut gaps: Vec<i64> = Vec::new();
     for o in &obs {
         if let Some(times) = audio_by_lemma.get(&o.lemma) {
-            if let Some(t) = times.iter().rev().find(|t| **t <= o.occurred_at_ms) {
+            if let Some(t) =
+                times.iter().rev().find(|t| **t <= o.occurred_at_ms)
+            {
                 gaps.push(o.occurred_at_ms - t);
             }
         }
     }
     gaps.sort_unstable();
     if !gaps.is_empty() {
-        let pick = |q: f64| gaps[((gaps.len() - 1) as f64 * q) as usize] as f64 / 1000.0;
+        let pick = |q: f64| {
+            gaps[((gaps.len() - 1) as f64 * q) as usize] as f64 / 1000.0
+        };
         println!(
-            "seconds from a card's last audio play to its rating: p10 {:.1}  p50 {:.1}  p90 {:.1}",
+            "seconds from a card's last audio play to its rating: p10 {:.1}  \
+                 p50 {:.1}  p90 {:.1}",
             pick(0.10),
             pick(0.50),
             pick(0.90)
         );
         println!(
-            "  within 5 min: {}   within 60 s: {}   of {} examples with any prior audio\n",
+            "  within 5 min: {}   within 60 s: {}   of {} examples with any \
+                 prior audio\n",
             gaps.iter().filter(|g| **g < 300_000).count(),
             gaps.iter().filter(|g| **g < 60_000).count(),
             gaps.len()
@@ -107,7 +121,10 @@ async fn main() -> anyhow::Result<()> {
         "{:<12} {:>26} {:>26}",
         "bucket", "AUDIO JUST PLAYED", "no recent audio"
     );
-    println!("{:<12} {:>26} {:>26}", "", "n   pred   obs", "n   pred   obs");
+    println!(
+        "{:<12} {:>26} {:>26}",
+        "", "n   pred   obs", "n   pred   obs"
+    );
     let mut tot = [(0usize, 0.0f64, 0usize); 2];
     for b in 0..10 {
         let lo = b as f64 / 10.0;
@@ -141,12 +158,19 @@ async fn main() -> anyhow::Result<()> {
                 )
             }
         };
-        println!("{:.1}–{:.1}      {:>26} {:>26}", lo, hi, fmt(cell[0]), fmt(cell[1]));
+        println!(
+            "{:.1}–{:.1}      {:>26} {:>26}",
+            lo,
+            hi,
+            fmt(cell[0]),
+            fmt(cell[1])
+        );
     }
     for (label, t) in [("AUDIO", tot[0]), ("no audio", tot[1])] {
         if t.0 > 0 {
             println!(
-                "\n{label:<10} n={:<5} mean predicted {:.3}   observed {:.3}   gap {:+.3}",
+                "\n{label:<10} n={:<5} mean predicted {:.3}   observed {:.3}   \
+                     gap {:+.3}",
                 t.0,
                 t.1 / t.0 as f64,
                 t.2 as f64 / t.0 as f64,

@@ -120,7 +120,10 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
     const identity = fullIdentity(audio);
     const fullCaptureId = identity.saviCaptureId ?? captureId;
     const fullEpisodeId =
-      identity.saviEpisodeId ?? legacyEpisodeId(audio) ?? props.saviEpisodeId ?? captureId;
+      identity.saviEpisodeId ??
+      legacyEpisodeId(audio) ??
+      props.saviEpisodeId ??
+      captureId;
     episodes.push({
       captureId: fullCaptureId,
       episodeId: fullEpisodeId,
@@ -130,7 +133,9 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
       show: props.saviShow ?? null,
       showId: props.saviShowId ?? null,
-      createdAtMs: audio.createdTime ? Date.parse(audio.createdTime) || null : null,
+      createdAtMs: audio.createdTime
+        ? Date.parse(audio.createdTime) || null
+        : null,
       audioFileId: audio.id,
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
@@ -204,8 +209,12 @@ function localIdentity(id: string, captureId?: string | null): string {
 }
 
 /** An episode's durable identity — what its resume point is keyed on, so a
- *  daemon episode and its Drive copy (and the phone and the desktop) share one. */
-export function episodeKey(episode: { id: string; captureId?: string | null }): string {
+ *  daemon episode and its Drive copy (and the phone and the desktop) share one.
+ */
+export function episodeKey(episode: {
+  id: string;
+  captureId?: string | null;
+}): string {
   return localIdentity(episode.id, episode.captureId);
 }
 
@@ -216,11 +225,18 @@ export function episodeKey(episode: { id: string; captureId?: string | null }): 
  * local episode that reclaimed a freed library path from covering up a distinct
  * synced episode that happens to share that path.
  */
-export function mergeLibrary(local: EpisodeSummary[], drive: DriveEpisode[]): LibraryEpisode[] {
+export function mergeLibrary(
+  local: EpisodeSummary[],
+  drive: DriveEpisode[],
+): LibraryEpisode[] {
   const localKeys = new Set(local.map((e) => localIdentity(e.id, e.captureId)));
-  const merged: LibraryEpisode[] = local.map((e) => ({ ...e, source: "daemon" }));
+  const merged: LibraryEpisode[] = local.map((e) => ({
+    ...e,
+    source: "daemon",
+  }));
   for (const ep of drive) {
-    if (!localKeys.has(localIdentity(ep.episodeId, ep.captureId))) merged.push(driveLibraryEpisode(ep));
+    if (!localKeys.has(localIdentity(ep.episodeId, ep.captureId)))
+      merged.push(driveLibraryEpisode(ep));
   }
   merged.sort((a, b) => a.id.localeCompare(b.id));
   return merged;
@@ -246,9 +262,12 @@ export function driveCopyOf(
 
 /** Every Drive file that makes up one synced episode. */
 export function driveFileIdsOf(ep: DriveEpisode): string[] {
-  return [ep.audioFileId, ep.sidecarFileId, ep.subtitlesFileId, ep.recapFileId].filter(
-    (id): id is string => typeof id === "string" && id.length > 0,
-  );
+  return [
+    ep.audioFileId,
+    ep.sidecarFileId,
+    ep.subtitlesFileId,
+    ep.recapFileId,
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 /**

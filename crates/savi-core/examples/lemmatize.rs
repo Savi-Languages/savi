@@ -18,10 +18,18 @@ fn main() {
         Some((lang, rest)) if !rest.is_empty() => (lang.clone(), rest.to_vec()),
         _ => (
             "es".into(),
-            ["discurso", "discursos", "discursar", "llama", "llamas", "casa", "casas"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            [
+                "discurso",
+                "discursos",
+                "discursar",
+                "llama",
+                "llamas",
+                "casa",
+                "casas",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         ),
     };
 
@@ -43,8 +51,14 @@ fn main() {
             .map_or("—".to_string(), |r| r.to_string())
     };
 
-    println!("\n  surface        → lemma          reportable  rank(surface)  rank(lemma)");
-    println!("  ──────────────────────────────────────────────────────────────────────");
+    println!(
+        "\n  surface        → lemma          reportable  rank(surface)  \
+         rank(lemma)"
+    );
+    println!(
+        "  \
+         ───────────────────────────────────────────────────────────"
+    );
     for word in &words {
         // `analyze`, not `reportable_lemmas`, so a dropped token still shows
         // WHY it was dropped rather than silently vanishing.
