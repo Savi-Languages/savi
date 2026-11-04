@@ -652,9 +652,13 @@ export async function driveSyncCycle(
         break; // abort the cycle; resume next tick after backoff
       }
       result.failed += 1;
-      result.note ??= e instanceof DriveError
-        ? `A recording could not sync (Drive ${e.status}${e.reason ? `: ${e.reason}` : ""}). Its local files were kept.`
-        : "A recording could not sync. Its local files were kept; other recordings will still be tried.";
+      result.note ??=
+        e instanceof DriveError
+          ? `A recording could not sync (Drive ` +
+            `${e.status}${e.reason ? `: ${e.reason}` : ""}). Its local ` +
+            `files were kept.`
+          : "A recording could not sync. Its local files were kept; other " +
+            "recordings will still be tried.";
     }
   }
 

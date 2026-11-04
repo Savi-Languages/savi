@@ -81,13 +81,17 @@ export function setAppLang(lang: string, api?: ApiClient): void {
   const choice = ++choiceGeneration;
   setLocal(lang);
   if (api) {
-    void api.putSetting(CLOUD_KEY, lang, Date.now()).then(() => {
-      if (choice !== choiceGeneration) return;
-      generation++;
-      setLocal(lang);
-    }).catch(() => {
-      // Offline / lost race — the local cache still has it; reconciled next load.
-    });
+    void api
+      .putSetting(CLOUD_KEY, lang, Date.now())
+      .then(() => {
+        if (choice !== choiceGeneration) return;
+        generation++;
+        setLocal(lang);
+      })
+      .catch(() => {
+        // Offline / lost race — the local cache still has it; reconciled next
+        // load.
+      });
   }
 }
 
@@ -108,10 +112,12 @@ export function resetAppLang(): void {
 /** Load the roaming target language from the cloud (call on sign-in). A missing
  *  row or unreachable cloud leaves the local value in place — same path as
  *  offline. Does not write back, so it can't loop with the write-through. */
-export async function loadAppLang(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
+export async function loadAppLang(
+  api: ApiClient,
+): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("appLang");
     if (request !== generation) return "stale";
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {

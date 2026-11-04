@@ -54,7 +54,6 @@ export type ConsentState =
   | { status: "accepted"; consent: CaptureConsent }
   | { status: "needed" };
 
-let consentGeneration = 0;
 let current: ConsentState = { status: "unknown" };
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -89,21 +88,25 @@ function parse(value: unknown): CaptureConsent | null {
  * network blip must not re-ask somebody who already agreed, and it must not
  * silently let capture proceed either.
  */
-export async function loadCaptureConsent(api: ApiClient, options: { retry?: boolean } = {}): Promise<void> {
+export async function loadCaptureConsent(
+  api: ApiClient,
+  options: { retry?: boolean } = {},
+): Promise<void> {
   const request = ++generation;
   // Keep the recovery card mounted during retries instead of flashing a blank
   // loading screen. This preserves an ERROR, never an accepted consent record.
-  if (!options.retry || current.status !== "error") current = { status: "unknown" };
+  if (!options.retry || current.status !== "error")
+    current = { status: "unknown" };
   emit();
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("captureConsent");
     if (request !== generation) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
   } catch {
     if (request === generation) current = { status: "error" };
   } finally {
-    if (generation === consentGeneration) emit();
+    emit();
   }
 }
 
@@ -117,10 +120,14 @@ export async function loadCaptureConsent(api: ApiClient, options: { retry?: bool
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
-  const request = generation;
-  const consent: CaptureConsent = { acceptedAtMs: Date.now(), version: CONSENT_VERSION };
+  const request = ++generation;
+  const consent: CaptureConsent = {
+    acceptedAtMs: Date.now(),
+    version: CONSENT_VERSION,
+  };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
-  if (request !== generation) throw new Error("Account changed. Please try again.");
+  if (request !== generation)
+    throw new Error("Account changed. Please try again.");
   current = { status: "accepted", consent };
   emit();
 }

@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
-import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
-import { loadCondensedPlayback, resetCondensedPlayback } from "../lib/condensedPlayback";
+import {
+  loadCaptureConsent,
+  resetCaptureConsent,
+  useConsentState,
+} from "../lib/captureConsent";
+import {
+  loadCondensedPlayback,
+  resetCondensedPlayback,
+} from "../lib/condensedPlayback";
 import { loadAppLang, resetAppLang } from "../lib/appLang";
-import { api } from "../lib/instances";
+import { api, positions } from "../lib/instances";
+import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
@@ -17,12 +25,14 @@ interface Props {
 
 async function loadPreferences() {
   // A failed boot may have left audio sync at its disabled default as well as
-  // failing consent. Restore the preferences too before starting background I/O.
+  // failing consent. Restore the preferences too before starting background
+  // I/O.
   const results = await Promise.all([
-    loadAudioSync(api), loadAppLang(api),
+    loadAudioSync(api),
+    loadAppLang(api),
     loadCondensedPlayback(api),
   ]);
-  return results.every(result => result === "loaded") ? "loaded" : "failed";
+  return results.every((result) => result === "loaded") ? "loaded" : "failed";
 }
 
 /**
@@ -35,8 +45,12 @@ async function loadPreferences() {
 export default function AuthGate({ client, signedIn }: Props) {
   const { session, ready } = useSession(client);
   const consent = useConsentState();
-  const [configuredAccount,setConfiguredAccount] = useState<string|null>(null);
-  const [preferences, setPreferences] = useState<"loading" | "ready" | "error">("loading");
+  const [configuredAccount, setConfiguredAccount] = useState<string | null>(
+    null,
+  );
+  const [preferences, setPreferences] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const [admitted, setAdmitted] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -66,6 +80,10 @@ export default function AuthGate({ client, signedIn }: Props) {
       setPreferences("loading");
       setAdmitted(false);
       setSignOutError(false);
+      // Here and not in <App>'s unmount: App also unmounts for a consent
+      // re-check or a StrictMode remount, and resetting there threw away
+      // the URL the user was on.
+      if (hadTokenRef.current) resetRoute();
     }
     // URL tokens are keyed by the user, so the next account's links (and its
     // back stack) don't resolve to this one's shows. Stable per user, so a
@@ -98,13 +116,15 @@ export default function AuthGate({ client, signedIn }: Props) {
     return () => {
       if (isCurrent()) settingsGeneration.current++;
     };
-  }, [session, ready]);
+  }, [session?.access_token, session?.user.id, ready]);
 
   useEffect(() => {
     if (
-      !session || configuredAccount !== session.user.id ||
+      !session ||
+      configuredAccount !== session.user.id ||
       (consent.status !== "error" && preferences !== "error")
-    ) return;
+    )
+      return;
     let stopped = false;
     let busy = false;
     let delay = 5_000;
@@ -119,7 +139,10 @@ export default function AuthGate({ client, signedIn }: Props) {
     const retry = async () => {
       if (stopped || busy) return;
       clearTimeout(timer);
-      if (navigator.onLine === false) { schedule(); return; }
+      if (navigator.onLine === false) {
+        schedule();
+        return;
+      }
       busy = true;
       setRetrying(true);
       try {
@@ -145,7 +168,9 @@ export default function AuthGate({ client, signedIn }: Props) {
       lastWake = Date.now();
       void retry();
     };
-    const onWake = () => { if (!document.hidden) onOnline(); };
+    const onWake = () => {
+      if (!document.hidden) onOnline();
+    };
     retrySettings.current = () => void retry();
     window.addEventListener("online", onOnline);
     window.addEventListener("focus", onWake);
@@ -165,11 +190,14 @@ export default function AuthGate({ client, signedIn }: Props) {
     try {
       const result = await client.auth.signOut();
       setSignOutError(Boolean(result?.error));
-    } catch { setSignOutError(true); }
+    } catch {
+      setSignOutError(true);
+    }
   };
 
   if (
-    !ready || (session && configuredAccount !== session.user.id) ||
+    !ready ||
+    (session && configuredAccount !== session.user.id) ||
     (session && preferences === "loading")
   ) {
     return (
@@ -180,17 +208,49 @@ export default function AuthGate({ client, signedIn }: Props) {
   }
   if (!session) return <LoginForm client={client} />;
   if (consent.status === "error" || (preferences === "error" && !admitted)) {
-    return <div className="auth">
-      <section className="auth-card" aria-labelledby="settings-recovery-title" aria-busy={retrying}>
-        <h1 className="auth-title" id="settings-recovery-title">Let’s reconnect</h1>
-        <p className="auth-sub" role="alert">Your account settings could not load.</p>
-        <p className="auth-notice">Your local recordings are still on this device. Sync is paused until we can verify your settings.</p>
-        <p className="auth-notice" role="status">{retrying ? "Checking your connection…" : "We’ll retry automatically. You can also try again now."}</p>
-        <button className="auth-button" disabled={retrying} onClick={() => retrySettings.current()}>{retrying ? "Retrying…" : "Retry now"}</button>
-        <button className="auth-switch auth-recovery-signout" onClick={() => void signOut()}>Sign out</button>
-        {signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}
-      </section>
-    </div>;
+    return (
+      <div className="auth">
+        <section
+          className="auth-card"
+          aria-labelledby="settings-recovery-title"
+          aria-busy={retrying}
+        >
+          <h1 className="auth-title" id="settings-recovery-title">
+            Let’s reconnect
+          </h1>
+          <p className="auth-sub" role="alert">
+            Your account settings could not load.
+          </p>
+          <p className="auth-notice">
+            Your local recordings are still on this device. Sync is paused until
+            we can verify your settings.
+          </p>
+          <p className="auth-notice" role="status">
+            {retrying
+              ? "Checking your connection…"
+              : "We’ll retry automatically. You can also try again now."}
+          </p>
+          <button
+            className="auth-button"
+            disabled={retrying}
+            onClick={() => retrySettings.current()}
+          >
+            {retrying ? "Retrying…" : "Retry now"}
+          </button>
+          <button
+            className="auth-switch auth-recovery-signout"
+            onClick={() => void signOut()}
+          >
+            Sign out
+          </button>
+          {signOutError && (
+            <p role="alert">
+              Sign out could not finish. Check your connection and try again.
+            </p>
+          )}
+        </section>
+      </div>
+    );
   }
   // Consent is loaded by the effect above, which runs AFTER the first render —
   // so `unknown` is the normal state for a moment on every boot, not an error.
@@ -204,7 +264,25 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (consent.status === "needed") {
-    return <><ConsentScreen onDecline={() => void signOut()} />{signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}</>;
+    return (
+      <>
+        <ConsentScreen onDecline={() => void signOut()} />
+        {signOutError && (
+          <p role="alert">
+            Sign out could not finish. Check your connection and try again.
+          </p>
+        )}
+      </>
+    );
   }
-  return <>{signedIn(session, () => void signOut())}{signOutError && <p role="alert">Sign out could not finish. Check your connection and try again.</p>}</>;
+  return (
+    <>
+      {signedIn(session, () => void signOut())}
+      {signOutError && (
+        <p role="alert">
+          Sign out could not finish. Check your connection and try again.
+        </p>
+      )}
+    </>
+  );
 }

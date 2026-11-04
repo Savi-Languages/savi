@@ -115,7 +115,10 @@ export class DriveError extends Error {
       const code = body.error?.errors?.find((e) => e.reason)?.reason;
       // Keep a bounded machine code, never Google's free-text message, which
       // may contain private recording titles or filenames.
-      reason = typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code) ? code : null;
+      reason =
+        typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code)
+          ? code
+          : null;
     } catch {
       // Non-JSON body (HTML error page) — the status alone will have to do.
     }
@@ -524,20 +527,27 @@ export class DriveClient {
     fileId: string,
     metadata: { appProperties?: SaviAppProperties; description?: string },
   ): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(metadata),
-    });
-    if (!res.ok) throw await DriveError.fromResponse(res, "Drive metadata update");
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(metadata),
+      },
+    );
+    if (!res.ok)
+      throw await DriveError.fromResponse(res, "Drive metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
-    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ trashed: true }),
-    });
+    const res = await this.driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      },
+    );
     if (!res.ok) throw await DriveError.fromResponse(res, "Drive trash");
   }
 

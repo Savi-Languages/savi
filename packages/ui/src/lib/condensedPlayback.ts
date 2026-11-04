@@ -93,10 +93,12 @@ function normalize(value: unknown): CondensedPlaybackSettings {
 
 /** Load from the cloud (call on sign-in). Failures keep the default — same
  *  code path as offline / opted-out. */
-export async function loadCondensedPlayback(api: ApiClient): Promise<"loaded" | "failed" | "stale"> {
+export async function loadCondensedPlayback(
+  api: ApiClient,
+): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("condensedPlayback");
     if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_CONDENSED_PLAYBACK };
@@ -116,14 +118,17 @@ export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
   const choice = ++choiceGeneration;
   current = { enabled };
   emit();
-  void api.putSetting(SETTING_KEY, current, Date.now()).then(() => {
-    if (choice !== choiceGeneration) return;
-    generation++;
-    current = { enabled };
-    emit();
-  }).catch(() => {
-    // A lost write keeps working on this device; the next load reconciles.
-  });
+  void api
+    .putSetting(SETTING_KEY, current, Date.now())
+    .then(() => {
+      if (choice !== choiceGeneration) return;
+      generation++;
+      current = { enabled };
+      emit();
+    })
+    .catch(() => {
+      // A lost write keeps working on this device; the next load reconciles.
+    });
 }
 
 /** Clear account-scoped state and invalidate a cloud read already in flight. */

@@ -69,10 +69,12 @@ function normalize(value: unknown): AudioSyncSettings {
 
 /** Load the setting from the cloud (call on sign-in). Failures leave the
  *  default in place — same code path as offline / opted-out. */
-export async function loadAudioSync(api: ApiClient): Promise<AudioSyncLoadResult> {
+export async function loadAudioSync(
+  api: ApiClient,
+): Promise<AudioSyncLoadResult> {
   const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("audioSyncSettings");
     if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_AUDIO_SYNC };
@@ -95,13 +97,12 @@ export async function loadAudioSync(api: ApiClient): Promise<AudioSyncLoadResult
     emit();
     return "failed";
   }
-  loaded = true;
-  emit();
 }
 
 /** Merge a partial change, write through to the cloud (LWW), and notify. The
- *  in-memory value adopts the server winner after confirmation. Throws if the cloud write fails so the caller
- *  can surface it (and the toggle can revert). */
+ *  in-memory value adopts the server winner after confirmation. Throws if the
+ *  cloud write fails so the caller can surface it (and the toggle can revert).
+ */
 export async function updateAudioSync(
   api: ApiClient,
   patch: Partial<AudioSyncSettings>,
