@@ -27,7 +27,7 @@ export default function ReadingPlaybackTools({
           setPanel("replay");
         }}
       >
-        ↶ Replay
+        Replay options
       </button>
       <button
         className={remaining ? "reading-timer-active" : ""}

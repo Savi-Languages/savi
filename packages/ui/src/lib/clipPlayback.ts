@@ -62,11 +62,19 @@ export interface EpisodeAudioMeta {
 }
 
 /** Is clip playback usable in this runtime at all? */
-export function isSupported(): boolean {
+function sourceConstructor(): typeof MediaSource | undefined {
   return (
-    typeof MediaSource !== "undefined" &&
-    typeof MediaSource.isTypeSupported === "function" &&
-    MediaSource.isTypeSupported(CLIP_MIME)
+    globalThis.MediaSource ??
+    (globalThis as unknown as { ManagedMediaSource?: typeof MediaSource })
+      .ManagedMediaSource
+  );
+}
+export function isSupported(): boolean {
+  const ctor = sourceConstructor();
+  return (
+    !!ctor &&
+    typeof ctor.isTypeSupported === "function" &&
+    ctor.isTypeSupported(CLIP_MIME)
   );
 }
 
@@ -342,7 +350,10 @@ export async function playClip(
   endMs: number,
   audio: HTMLAudioElement = new Audio(),
 ): Promise<PlayingClip> {
-  const media = new MediaSource();
+  const ctor = sourceConstructor();
+  if (!ctor) throw new Error("Clip playback is unavailable on this device");
+  audio.disableRemotePlayback = true;
+  const media = new ctor();
   const url = URL.createObjectURL(media);
   audio.src = url;
 

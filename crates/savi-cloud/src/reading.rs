@@ -25,6 +25,56 @@ pub struct Word {
     pub end_ms: Option<i64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceCue {
+    pub index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeSource {
+    pub kind: String,
+    pub episode_key: String,
+    pub episode_id: String,
+    pub capture_id: Option<String>,
+    pub show_key: String,
+    pub show_title: String,
+    pub transcript_hash: String,
+    pub sidecar_hash: String,
+    pub audio_md5: Option<String>,
+    pub adapter_version: u32,
+    pub transcript_scope: String,
+    pub audio_coverage: String,
+}
+impl EpisodeSource {
+    fn valid(&self) -> bool {
+        let hex = |s: &str, n| {
+            s.len() == n
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        self.kind == "episode"
+            && self.adapter_version == 1
+            && ["raw-track", "captured-only"]
+                .contains(&self.transcript_scope.as_str())
+            && ["complete", "partial", "none"]
+                .contains(&self.audio_coverage.as_str())
+            && [
+                &self.episode_key,
+                &self.episode_id,
+                &self.show_key,
+                &self.show_title,
+            ]
+            .iter()
+            .all(|v| !v.is_empty() && v.len() <= 2048)
+            && self.capture_id.as_ref().is_none_or(|v| v.len() <= 512)
+            && hex(&self.transcript_hash, 64)
+            && hex(&self.sidecar_hash, 64)
+            && self.audio_md5.as_ref().is_none_or(|v| hex(v, 32))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Ruby {
     pub word: String,
     pub reading: String,
@@ -32,6 +82,8 @@ pub struct Ruby {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sentence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cue: Option<SourceCue>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_ms: Option<i64>,
@@ -50,6 +102,10 @@ pub struct Chapter {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EpisodeSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<Chapter>,
     pub id: String,
@@ -62,6 +118,10 @@ pub struct Document {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Progress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_read_at_ms: Option<i64>,
     pub sentence: usize,
     pub audio_ms: i64,
     pub finished: bool,
@@ -80,6 +140,12 @@ pub struct Record {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EpisodeSource>,
+    #[serde(default)]
+    pub preview: String,
     pub id: String,
     pub title: String,
     pub author: String,
@@ -93,6 +159,14 @@ pub struct Summary {
 impl Record {
     pub fn summary(&self) -> Summary {
         Summary {
+            origin: self.document.origin.clone(),
+            source: self.document.source.clone(),
+            preview: self
+                .document
+                .sentences
+                .get(self.progress.sentence)
+                .map(|s| s.text.chars().take(240).collect())
+                .unwrap_or_default(),
             id: self.document.id.clone(),
             title: self.document.title.clone(),
             author: self.document.author.clone(),
@@ -132,6 +206,12 @@ impl Document {
         {
             return Err("Invalid reading identity, title or language");
         }
+        if self.origin.as_ref().is_some_and(|s| s != "device-capture") {
+            return Err("Invalid reading origin");
+        }
+        if self.source.as_ref().is_some_and(|s| !s.valid()) {
+            return Err("Invalid episode reading source");
+        }
         if self.sentences.is_empty() || self.sentences.len() > 50000 {
             return Err("A document needs 1–50,000 sentences");
         }
@@ -148,6 +228,11 @@ impl Document {
         let mut chars = 0;
         let mut last_start = -1;
         for s in &self.sentences {
+            if s.source_cue.as_ref().is_some_and(|c| {
+                c.index > 50000 || !valid_time(Some(c.start_ms), Some(c.end_ms))
+            }) {
+                return Err("Invalid source cue");
+            }
             chars += s.text.chars().count();
             if s.text.trim().is_empty()
                 || s.text.len() > 16000
@@ -208,9 +293,10 @@ pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<serde_json::Value>> {
-    Ok(Json(
-        serde_json::json!({"books":s.store.reading_list(&user).await?}),
-    ))
+    Ok(Json(serde_json::json!({
+    "books":s.store.reading_list(&user).await?,
+     "capabilities":["episode-reading-v1", "device-capture-reading-v1"]
+    })))
 }
 pub async fn get(
     State(s): State<Arc<AppState>>,
@@ -263,16 +349,28 @@ pub async fn update(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-    Json(body): Json<Update>,
+    Json(mut body): Json<Update>,
 ) -> ApiResult<Json<Record>> {
     let Some(old) = s.store.reading_get(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
     };
+    // Older clients do not know these fields. Preserve recency instead of
+    // clearing it.
+    body.progress.started_at_ms =
+        body.progress.started_at_ms.or(old.progress.started_at_ms);
+    body.progress.last_read_at_ms = body
+        .progress
+        .last_read_at_ms
+        .or(old.progress.last_read_at_ms);
     let p = &body.progress;
     if body.expected_version < 1
         || p.sentence >= old.document.sentences.len()
         || p.audio_ms < 0
         || p.audio_ms > 604800000
+        || [p.started_at_ms, p.last_read_at_ms]
+            .into_iter()
+            .flatten()
+            .any(|t| t < 0 || t > 9007199254740991)
         || p.bookmarks.len() > 5000
         || p.bookmarks
             .iter()

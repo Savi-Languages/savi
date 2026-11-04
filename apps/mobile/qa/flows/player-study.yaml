@@ -1,0 +1,55 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "player"
+    timeout: 30000
+- tapOn: "player"
+- extendedWaitUntil:
+    visible: "Words to listen for"
+    timeout: 15000
+- tapOn: "Words to listen for"
+- assertVisible: >-
+    A short personalized list from this episode’s subtitles and your
+    learning history.
+- tapOn: "Words to listen for"
+- extendedWaitUntil:
+    visible: "Furigana"
+    timeout: 15000
+- takeScreenshot: native-synced-word-tools
+- tapOn: "(?s).*秩序.*"
+- takeScreenshot: native-synced-dictionary
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "(?s).*order.*"
+      - tapOn: "Close"
+# Android WebView's accessibility snapshot retains the underlying page while
+# this sheet is open. Its dictionary content is checked in the screenshot.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          point: "91%,85%"
+- tapOn: "Play from 0:02"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 10000
+- tapOn: "Synthesis report"
+- extendedWaitUntil:
+    visible: "(?s)(50|.*50%.*)"
+    timeout: 10000
+- assertVisible: "(?is).*word box.*"
+- takeScreenshot: native-synced-synthesis
+- tapOn: "Build recap"
+- extendedWaitUntil:
+    visible: "Rebuild"
+    timeout: 30000
+- tapOn: "Play audio"
+- extendedWaitUntil:
+    visible: "Pause audio"
+    timeout: 10000
+- takeScreenshot: native-synthesis-recap-playing

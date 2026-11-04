@@ -288,6 +288,14 @@ export function openingPosition(
     : local;
 }
 
+/** The unscoped keys an episode's row may sit under, newest format first. */
+function legacyKeysOf(episodeKey: string, legacyId?: string): string[] {
+  const keys = [KEY_PREFIX + episodeKey];
+  if (legacyId !== undefined && legacyId !== episodeKey)
+    keys.push(KEY_PREFIX + legacyId);
+  return keys;
+}
+
 /** Remembers the last playback offset for each episode, locally and (when a
  *  remote is attached) in the cloud. */
 export class PlaybackPositions {
@@ -498,9 +506,7 @@ export class PlaybackPositions {
     try {
       const own = parseStored(storage.getItem(this.key(episodeKey)));
       if (own) return own;
-      const legacyKeys = [KEY_PREFIX + episodeKey];
-      if (legacyId !== undefined && legacyId !== episodeKey)
-        legacyKeys.push(KEY_PREFIX + legacyId);
+      const legacyKeys = legacyKeysOf(episodeKey, legacyId);
       if (this.user === null) {
         // Unscoped: the legacy rows ARE this store's rows.
         for (const k of legacyKeys.slice(1)) {
@@ -616,6 +622,47 @@ export class PlaybackPositions {
       clearTimeout(retryTimer);
       clearTimeout(hangTimer);
     };
+  }
+
+  /** An unscoped row this account could claim by hand ({@link recoverLegacy}),
+   *  in ms. Opening the episode adopts it anyway ({@link loadLocal}), so this
+   *  is only ever non-null before that first open. */
+  legacyPosition(episodeKey: string, legacyId?: string): number | null {
+    if (!this.storage || this.user === null) return null;
+    try {
+      for (const k of legacyKeysOf(episodeKey, legacyId)) {
+        const row = parseStored(this.storage.getItem(k));
+        if (row && row.positionMs >= MIN_RESUME_MS) return row.positionMs;
+      }
+    } catch {
+      // treat as absent
+    }
+    return null;
+  }
+
+  /** Move an unscoped row under the account that claimed it. Like an adopted
+   *  row it has no known write time, so it can't overwrite the account's own
+   *  cloud position. Throws if the account changed since the offer was made. */
+  recoverLegacy(
+    episodeKey: string,
+    expectedAccount: string,
+    legacyId?: string,
+  ): number | null {
+    if (!expectedAccount || this.user !== expectedAccount)
+      throw Error(
+        "Account changed. Reopen this episode before recovering its position.",
+      );
+    const legacy = this.legacyPosition(episodeKey, legacyId);
+    if (legacy === null || !this.storage) return null;
+    // Remove only after the durable write; a quota failure leaves the original
+    // intact.
+    this.storage.setItem(
+      this.key(episodeKey),
+      JSON.stringify({ positionMs: legacy, durationMs: null, updatedAtMs: 0 }),
+    );
+    for (const k of legacyKeysOf(episodeKey, legacyId))
+      this.storage.removeItem(k);
+    return legacy;
   }
 }
 

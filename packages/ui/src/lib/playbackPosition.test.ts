@@ -845,3 +845,48 @@ describe("readUntilAnswered (PR #84 review)", () => {
     }
   });
 });
+
+describe("legacy position recovery", () => {
+  it(
+    "an explicit claim moves a resume " + "point only to the claiming account",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:show/episode", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("alice");
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBe(65000);
+      expect(positions.recoverLegacy("cap-1", "alice", "show/episode")).toBe(
+        65000,
+      );
+      expect(positions.loadLocal("cap-1")?.positionMs).toBe(65000);
+      positions.setUser("bob");
+      expect(positions.loadLocal("cap-1")).toBeNull();
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBeNull();
+    },
+  );
+  it(
+    "preserves legacy data on account change or failed storage and honors " +
+      "an explicit restore after autosave",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:ep", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("bob");
+      expect(() => positions.recoverLegacy("ep", "alice")).toThrow(/account/i);
+      positions.save("ep", 120000);
+      expect(positions.recoverLegacy("ep", "bob")).toBe(65000);
+      expect(positions.loadLocal("ep")?.positionMs).toBe(65000);
+      store.setItem("savi.pos:ep", "65000");
+      const failing = new PlaybackPositions({
+        getItem: (k) => store.getItem(k),
+        removeItem: (k) => store.removeItem(k),
+        setItem: () => {
+          throw Error("full");
+        },
+      });
+      failing.setUser("alice");
+      expect(() => failing.recoverLegacy("ep", "alice")).toThrow("full");
+      expect(store.getItem("savi.pos:ep")).toBe("65000");
+    },
+  );
+});

@@ -108,9 +108,15 @@ async function enter() {
     }),
   );
 }
-function grade() {
-  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
-  fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
+async function grade() {
+  const reveal = await screen.findByRole("button", { name: "Show answer" });
+  await waitFor(() =>
+    expect((reveal as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(reveal);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /I remembered it/ }),
+  );
 }
 it(
   "lets the learner mark an item already known before revealing or opening " +
@@ -151,10 +157,10 @@ it(
     setup();
     await enter();
     expect(screen.getByText("Item 1 of 2")).toBeTruthy();
-    grade();
+    await grade();
     await screen.findByRole("heading", { name: "Second moment" });
     expect(screen.getByText("Item 2 of 2")).toBeTruthy();
-    grade();
+    await grade();
     await screen.findByRole("heading", { name: "Episode complete" });
     expect(screen.getAllByText(/2 reviewed/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
@@ -178,7 +184,7 @@ it(
       return { ...first, dueAtMs: Date.now() + 600000 };
     });
     await enter();
-    grade();
+    await grade();
     await screen.findByRole("alert");
     expect(screen.getByText("Item 1 of 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
@@ -434,6 +440,44 @@ it(
     expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
   },
 );
+it("touch replay restarts current card audio without grading", async () => {
+  const audios: Array<{ currentTime: number; pause: () => void }> = [];
+  class FakeAudio extends EventTarget {
+    currentTime = 0;
+    constructor() {
+      super();
+      audios.push(this);
+    }
+    load() {
+      this.dispatchEvent(new Event("loadedmetadata"));
+    }
+    play() {
+      this.dispatchEvent(new Event("playing"));
+      return Promise.resolve();
+    }
+    pause() {
+      this.dispatchEvent(new Event("pause"));
+    }
+  }
+  vi.stubGlobal("Audio", FakeAudio);
+  mocks.reviewAudio.mockResolvedValue({
+    url: "clip",
+    startMs: 4000,
+    endMs: 6000,
+  });
+  setup([first]);
+  await enter();
+  fireEvent.keyDown(window, { key: "s" });
+  await waitFor(() => expect(audios).toHaveLength(1));
+  expect(audios[0].currentTime).toBe(4);
+  audios[0].currentTime = 5;
+  await screen.findByRole("button", { name: "Replay from start" });
+  fireEvent.click(screen.getByRole("button", { name: "Replay from start" }));
+  await waitFor(() => expect(audios).toHaveLength(2));
+  expect(audios[1].currentTime).toBe(4);
+  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
+});
 it(
   "ignores S in editors, during composition, " +
     "repeats and modified shortcuts",
@@ -478,7 +522,7 @@ it(
     });
     const view = render(createElement(WatchingReview, { onBack: () => {} }));
     await enter();
-    grade();
+    await grade();
     await screen.findByRole("heading", { name: "Episode complete" });
     fireEvent.click(
       screen.getByRole("button", { name: "Choose another episode" }),
@@ -543,7 +587,7 @@ it(
           }),
     );
     act(() => refresh?.());
-    grade();
+    await grade();
     await screen.findByRole("heading", { name: "Episode complete" });
     await act(async () => resolve({ items: [first], savePausedHovers: false }));
     fireEvent.click(

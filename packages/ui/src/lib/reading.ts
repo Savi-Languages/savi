@@ -7,7 +7,27 @@ export interface ReadingWord {
   startMs?: number;
   endMs?: number;
 }
+export interface ReadingSourceCue {
+  index: number;
+  startMs: number;
+  endMs: number;
+}
+export interface EpisodeReadingSource {
+  kind: "episode";
+  episodeKey: string;
+  episodeId: string;
+  captureId: string | null;
+  showKey: string;
+  showTitle: string;
+  transcriptHash: string;
+  sidecarHash: string;
+  audioMd5: string | null;
+  adapterVersion: number;
+  transcriptScope: "raw-track" | "captured-only";
+  audioCoverage: "complete" | "partial" | "none";
+}
 export interface ReadingSentence {
+  sourceCue?: ReadingSourceCue;
   text: string;
   startMs?: number;
   endMs?: number;
@@ -15,6 +35,8 @@ export interface ReadingSentence {
   furigana?: { word: string; reading: string }[];
 }
 export interface ReadingDocument {
+  origin?: "device-capture";
+  source?: EpisodeReadingSource;
   id: string;
   title: string;
   author: string;
@@ -23,6 +45,8 @@ export interface ReadingDocument {
   chapters?: { title: string; sentence: number }[];
 }
 export interface ReadingProgress {
+  startedAtMs?: number;
+  lastReadAtMs?: number;
   sentence: number;
   audioMs: number;
   finished: boolean;
@@ -37,6 +61,9 @@ export interface ReadingRecord {
   updatedAtMs: number;
 }
 export interface ReadingSummary {
+  origin?: "device-capture";
+  source?: EpisodeReadingSource;
+  preview?: string;
   id: string;
   title: string;
   author: string;
@@ -56,8 +83,8 @@ export const emptyReadingProgress = (): ReadingProgress => ({
   audioFileId: null,
 });
 export const MAX_READING_CHARACTERS = 2_000_000;
-const MAX_TIME = 604800000;
 const utf8Length = (value: string) => new TextEncoder().encode(value).length;
+const MAX_TIME = 604800000;
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Expected a reading document object.");
@@ -102,7 +129,7 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
           !c ||
           typeof c.title !== "string" ||
           !c.title.trim() ||
-          utf8Length(c.title) > 512 ||
+          new TextEncoder().encode(c.title).length > 512 ||
           !Number.isInteger(c.sentence) ||
           c.sentence < 0 ||
           c.sentence >= d.sentences.length ||
@@ -117,10 +144,17 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
       !s ||
       typeof s.text !== "string" ||
       !s.text.trim() ||
-      utf8Length(s.text) > 16000 ||
+      new TextEncoder().encode(s.text).length > 16000 ||
       !timePair(s)
     )
       throw Error("Invalid sentence or timestamps.");
+    if (
+      s.sourceCue &&
+      (!Number.isSafeInteger(s.sourceCue.index) ||
+        s.sourceCue.index < 0 ||
+        !timePair(s.sourceCue))
+    )
+      throw Error("Invalid source cue.");
     total += Array.from(s.text).length;
     if (s.startMs !== undefined) {
       if (s.startMs < last) throw Error("Sentence times must be ordered.");
@@ -179,6 +213,9 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
   }
   if (total > MAX_READING_CHARACTERS)
     throw Error("Reading exceeds two million characters.");
+  if (d.origin !== undefined && d.origin !== "device-capture")
+    throw Error("Invalid reading origin.");
+  if (d.source) validateEpisodeSource(d.source);
   return d;
 }
 function pair(s: Record<string, unknown>): {
@@ -338,6 +375,9 @@ export function readingSummary(r: ReadingRecord): ReadingSummary {
   const { sentences, chapters: _chapters, ...meta } = r.document;
   return {
     ...meta,
+    preview: Array.from(sentences[r.progress.sentence]?.text ?? "")
+      .slice(0, 240)
+      .join(""),
     sentenceCount: sentences.length,
     durationMs: sentences.reduce<number | null>(
       (n, s) => (s.endMs === undefined ? n : Math.max(n ?? 0, s.endMs)),
@@ -347,4 +387,28 @@ export function readingSummary(r: ReadingRecord): ReadingSummary {
     version: r.version,
     updatedAtMs: r.updatedAtMs,
   };
+}
+
+export function validateEpisodeSource(s: EpisodeReadingSource): void {
+  if (
+    s.kind !== "episode" ||
+    s.adapterVersion !== 1 ||
+    !["raw-track", "captured-only"].includes(s.transcriptScope) ||
+    !["complete", "partial", "none"].includes(s.audioCoverage) ||
+    ![s.episodeKey, s.episodeId, s.showKey, s.showTitle].every(
+      (v) =>
+        typeof v === "string" &&
+        v.length > 0 &&
+        new TextEncoder().encode(v).length <= 2048,
+    ) ||
+    ![s.transcriptHash, s.sidecarHash].every(
+      (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v),
+    ) ||
+    !(
+      s.captureId === null ||
+      (typeof s.captureId === "string" && s.captureId.length <= 512)
+    ) ||
+    !(s.audioMd5 === null || /^[a-f0-9]{32}$/.test(s.audioMd5))
+  )
+    throw Error("Invalid episode reading source.");
 }

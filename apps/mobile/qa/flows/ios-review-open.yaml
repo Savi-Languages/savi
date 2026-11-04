@@ -1,0 +1,5 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "review"
+- takeScreenshot: ios-episode-list

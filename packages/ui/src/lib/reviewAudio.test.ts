@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./instances", () => ({
   api: {},
-  daemonApi: { getEpisodes: mocks.episodes },
+  daemonApi: { hasBaseUrl: true, getEpisodes: mocks.episodes },
 }));
 vi.mock("./immersion", () => ({ immersionLibrary: mocks.library }));
 vi.mock("./audioSource", () => ({

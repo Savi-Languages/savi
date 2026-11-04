@@ -47,6 +47,14 @@ vi.mock("../lib/appLang", () => ({
   loadAppLang: mocks.lang,
   resetAppLang: mocks.resetLang,
 }));
+vi.mock("../lib/transcriptSyncSettings", () => ({
+  loadTranscriptSync: vi.fn(),
+  resetTranscriptSync: vi.fn(),
+}));
+vi.mock("../lib/wordToolsPreference", () => ({
+  loadWordToolsPreference: vi.fn(),
+  resetWordToolsPreference: vi.fn(),
+}));
 vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
 vi.mock("./LoginForm", () => ({ default: () => <p>Sign in</p> }));
 

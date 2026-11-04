@@ -34,6 +34,7 @@ import type {
 export interface QueuePayloadMap {
   netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   targetFeedback: { account: string; actions: unknown[] };
+  flaggedWords: { account: string; actions: unknown[] };
   heard: HeardPayload;
   /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
   heardText: HeardTextPayload;
@@ -52,6 +53,7 @@ export type QueuedEventKind = keyof QueuePayloadMap;
 export type QueuedEvent = {
   [K in QueuedEventKind]: {
     id: string;
+    account?: string;
     ts: number;
     kind: K;
     payload: QueuePayloadMap[K];
@@ -61,6 +63,7 @@ export type QueuedEvent = {
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
   readonly token?: string | null;
+  readonly hasBaseUrl?: boolean;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -76,6 +79,18 @@ export interface QueueStore {
   getAll(): Promise<QueuedEvent[]>;
   delete(id: string): Promise<void>;
   count(): Promise<number>;
+  claimLegacy(account: string): Promise<number>;
+}
+
+function eventOwner(event: QueuedEvent): string | undefined {
+  if (event.account) return event.account;
+  if (
+    event.kind === "netflixImport" ||
+    event.kind === "targetFeedback" ||
+    event.kind === "flaggedWords"
+  )
+    return event.payload.account;
+  return undefined;
 }
 
 function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
@@ -92,6 +107,15 @@ export class MemoryQueueStore implements QueueStore {
 
   async put(event: QueuedEvent): Promise<void> {
     this.map.set(event.id, event);
+  }
+  async claimLegacy(account: string): Promise<number> {
+    let claimed = 0;
+    for (const [id, event] of this.map) {
+      if (eventOwner(event)) continue;
+      this.map.set(id, { ...event, account });
+      claimed++;
+    }
+    return claimed;
   }
 
   async getAll(): Promise<QueuedEvent[]> {
@@ -166,6 +190,28 @@ export class IndexedDbQueueStore implements QueueStore {
     await this.withStore("readwrite", (s) => s.delete(id));
   }
 
+  // One readwrite transaction also serializes recovery from different tabs.
+  async claimLegacy(account: string): Promise<number> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const request = tx.objectStore(STORE_NAME).openCursor();
+      let claimed = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const event = cursor.value as QueuedEvent;
+        if (!eventOwner(event)) {
+          cursor.update({ ...event, account });
+          claimed++;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(claimed);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  }
+
   async count(): Promise<number> {
     return this.withStore("readonly", (s) => s.count());
   }
@@ -205,14 +251,21 @@ export interface DrainResult {
 export class OfflineQueue {
   private draining = false;
 
-  constructor(private readonly store: QueueStore) {}
+  constructor(
+    private readonly store: QueueStore,
+    private readonly account?: () => string | null,
+  ) {}
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
+    const owner = this.account?.();
+    if (this.account && !owner)
+      throw new Error("Sign in before saving activity");
     const event = {
+      ...(owner ? { account: owner } : {}),
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
       kind,
@@ -248,8 +301,36 @@ export class OfflineQueue {
     return hidden;
   }
 
-  count(): Promise<number> {
-    return this.store.count();
+  async count(): Promise<number> {
+    if (!this.account) return this.store.count();
+    const owner = this.account();
+    return (await this.store.getAll()).filter(
+      (event) => owner && eventOwner(event) === owner,
+    ).length;
+  }
+
+  async recoverableCount(): Promise<number> {
+    return (await this.store.getAll()).filter((event) => !eventOwner(event))
+      .length;
+  }
+
+  /**
+   * User-confirmed ownership only. Preserve original IDs, ordering and
+   * payloads.
+   */
+  async recoverLegacy(expectedAccount: string): Promise<number> {
+    if (!expectedAccount || this.account?.() !== expectedAccount)
+      throw Error(
+        "Account changed. Reopen Settings before recovering activity.",
+      );
+    return this.store.claimLegacy(expectedAccount);
+  }
+
+  /**
+   * Preserved events with unknown ownership or belonging to another account.
+   */
+  async retainedCount(): Promise<number> {
+    return (await this.store.count()) - (await this.count());
   }
 
   /**
@@ -262,13 +343,34 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
-      return { posted: 0, remaining: await this.store.count() };
+      return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
     try {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
+        // Legacy unowned events are retained but never attributed to a new
+        // user.
+        if (
+          this.account &&
+          (!eventOwner(event) || eventOwner(event) !== this.account())
+        )
+          continue;
+        if (this.account) {
+          try {
+            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+          } catch {
+            continue;
+          }
+        }
+        // A mobile/web host cannot deliver a legacy daemon event. Retain it
+        // for desktop without blocking cloud-bound activity behind it.
+        if (
+          (event.kind === "heard" || event.kind === "flag") &&
+          daemonApi.hasBaseUrl === false
+        )
+          continue;
         if (event.kind === "netflixImport") {
           try {
             if (importAccount(cloudApi.token ?? "") !== event.payload.account)
@@ -293,7 +395,7 @@ export class OfflineQueue {
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.store.count() };
+      return { posted, remaining: await this.count() };
     } finally {
       this.draining = false;
     }
@@ -327,9 +429,10 @@ async function postEvent(
         throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
+    case "flaggedWords":
     case "targetFeedback":
       if (accountSubject(cloudApi.token) !== event.payload.account)
-        throw new Error("Target feedback belongs to another account");
+        throw new Error("Learning action belongs to another account");
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":

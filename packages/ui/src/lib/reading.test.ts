@@ -102,34 +102,6 @@ describe("reading imports", () => {
       parseReadingImport("a.json", JSON.stringify(doc), "ja").sentences,
     ).toEqual(doc.sentences);
   });
-  it("uses the cloud UTF-8 byte limits for Japanese annotations", () => {
-    const base = parseReadingImport("a.txt", "猫。", "ja");
-    expect(() =>
-      validateReadingDocument({ ...base, title: "猫".repeat(171) }),
-    ).toThrow(/title/i);
-    expect(() =>
-      validateReadingDocument({
-        ...base,
-        sentences: [
-          {
-            text: "猫。",
-            words: [{ text: "猫", reading: "ね".repeat(342) }],
-          },
-        ],
-      }),
-    ).toThrow(/word annotation/i);
-    expect(() =>
-      validateReadingDocument({
-        ...base,
-        sentences: [
-          {
-            text: "猫。",
-            furigana: [{ word: "猫", reading: "ね".repeat(342) }],
-          },
-        ],
-      }),
-    ).toThrow(/furigana/i);
-  });
 });
 
 it(
@@ -186,3 +158,34 @@ it(
     ).toThrow(/chapter/i);
   },
 );
+
+describe("restored cloud limits", () => {
+  it("uses the cloud UTF-8 byte limits for Japanese annotations", () => {
+    const base = parseReadingImport("a.txt", "猫。", "ja");
+    expect(() =>
+      validateReadingDocument({ ...base, title: "猫".repeat(171) }),
+    ).toThrow(/title/i);
+    expect(() =>
+      validateReadingDocument({
+        ...base,
+        sentences: [
+          {
+            text: "猫。",
+            words: [{ text: "猫", reading: "ね".repeat(342) }],
+          },
+        ],
+      }),
+    ).toThrow(/word annotation/i);
+    expect(() =>
+      validateReadingDocument({
+        ...base,
+        sentences: [
+          {
+            text: "猫。",
+            furigana: [{ word: "猫", reading: "ね".repeat(342) }],
+          },
+        ],
+      }),
+    ).toThrow(/furigana/i);
+  });
+});

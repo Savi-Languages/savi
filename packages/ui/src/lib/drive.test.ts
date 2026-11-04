@@ -271,6 +271,16 @@ describe("folderExists", () => {
   });
 });
 
+it("does not restore a token whose mint finished after sign-out", async () => {
+  let finish!: (value: MintedToken) => void;
+  const drive = new DriveClient({
+    mintToken: () => new Promise((resolve) => (finish = resolve)),
+  });
+  const pending = drive.accessToken();
+  drive.clearToken();
+  finish(freshToken());
+  await expect(pending).rejects.toThrow("Account changed");
+});
 describe("DriveError classification", () => {
   it(
     "keeps diagnostic codes but never " + "exposes private Google messages",

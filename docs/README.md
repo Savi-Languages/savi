@@ -26,8 +26,9 @@ the per-endpoint and per-table pages are the detail.)
 | `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
 | `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| `apps/mobile` | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
 | `apps/web` | The browser client — the shared UI pointed at the cloud. |
-| `packages/ui` | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop and web. |
+| `packages/ui` | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
 | `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
 | `docs/` | You are here. See the [map](#the-docs) at the bottom. |
 

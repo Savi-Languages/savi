@@ -46,7 +46,9 @@ export default function ReadingImport({
   onClose,
   onAdded,
   initialAudio,
+  origin,
   draftId,
+  heading = "Add a book",
 }: {
   lang: string;
   repository: ReadingRepository;
@@ -54,7 +56,11 @@ export default function ReadingImport({
   onAdded: (id: string) => void;
   /** Native captures keep their corrections separate from ordinary imports. */
   initialAudio?: File;
+  origin?: ReadingDocument["origin"];
   draftId?: string;
+  /** What the dialog calls itself. A device recording arrives here to be
+   *  reviewed, so "Add a book" does not describe what the user just tapped. */
+  heading?: string;
 }) {
   const key =
     `account:${repository.scope}:import-draft` +
@@ -127,8 +133,8 @@ export default function ReadingImport({
       if (!text && !audio) throw Error("Choose a text or audio file.");
       if (text && text.size > 16 * 1024 * 1024)
         throw Error("Text file must be smaller than 16 MB.");
-      if (audio && audio.size > 64 * 1024 * 1024)
-        throw Error("Audio file must be smaller than 64 MB.");
+      if (audio && audio.size > 500 * 1024 * 1024)
+        throw Error("Audio file must be smaller than 500 MB.");
       setPhase("Saving import files on this device…");
       let saved: Draft = draft ?? {
         text: await pack(text),
@@ -157,6 +163,7 @@ export default function ReadingImport({
       controller.signal.throwIfAborted();
       doc = {
         ...doc,
+        ...(origin ? { origin } : {}),
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
@@ -220,12 +227,7 @@ export default function ReadingImport({
       validateReadingDocument(doc);
       await repository.cache.put(key, { ...saved, document: doc });
       setPhase("Saving your reading library…");
-      await repository.add(
-        doc,
-        saved.audio
-          ? { bytes: saved.audio.bytes, type: saved.audio.type }
-          : undefined,
-      );
+      await repository.add(doc, audio ?? undefined);
       await repository.cache.put(key, null);
       if (!controller.signal.aborted) onAdded(doc.id);
     } catch (e) {
@@ -243,15 +245,19 @@ export default function ReadingImport({
   }
   return (
     <ReadingDialog
-      title="Add a book"
+      title={heading}
       onClose={() => {
         abort.current?.abort();
         onClose();
       }}
     >
       <p>
-        Your text syncs to your Savi account. Audio stays on this device until
-        you choose Drive sync.
+        {origin === "device-capture"
+          ? "This transcript is saved locally unless transcript sync is " +
+            "enabled in Settings. Translations you enable and explicit " +
+            "study actions may send selected passages."
+          : "Your text syncs to your Savi account."}{" "}
+        Audio stays on this device until you choose Drive sync.
       </p>
       {draft && (
         <p className="reading-small">

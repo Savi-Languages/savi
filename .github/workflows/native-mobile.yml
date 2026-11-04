@@ -1,0 +1,61 @@
+name: Native mobile builds
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "apps/mobile/**"
+      - "packages/ui/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/native-mobile.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    # Match main's CI policy: draft work must not consume build minutes.
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @savi/mobile sync
+        env:
+          VITE_SAVI_MOBILE_QA: "1"
+      - run: node apps/mobile/scripts/ensure-whisper.mjs
+      - run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "ndk;28.2.13676358"
+      - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
+        working-directory: apps/mobile/android
+  ios:
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/mobile/scripts/build.mjs ios --qa

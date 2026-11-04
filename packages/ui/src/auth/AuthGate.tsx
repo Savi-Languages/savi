@@ -1,3 +1,11 @@
+import {
+  loadTranscriptSync,
+  resetTranscriptSync,
+} from "../lib/transcriptSyncSettings";
+import {
+  loadWordToolsPreference,
+  resetWordToolsPreference,
+} from "../lib/wordToolsPreference";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
@@ -24,6 +32,8 @@ interface Props {
 }
 
 async function loadPreferences() {
+  void loadTranscriptSync(api);
+  void loadWordToolsPreference(api);
   // A failed boot may have left audio sync at its disabled default as well as
   // failing consent. Restore the preferences too before starting background
   // I/O.
@@ -43,7 +53,7 @@ async function loadPreferences() {
  * across hosts, so the auth structure is never duplicated per platform.
  */
 export default function AuthGate({ client, signedIn }: Props) {
-  const { session, ready } = useSession(client);
+  const { session, ready, error, retry } = useSession(client);
   const consent = useConsentState();
   const [configuredAccount, setConfiguredAccount] = useState<string | null>(
     null,
@@ -74,6 +84,8 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Account-scoped values must neither remain visible nor be repopulated by
       // an old request while signed out or while the next account is loading.
       resetCaptureConsent();
+      resetTranscriptSync();
+      resetWordToolsPreference();
       resetAudioSync();
       if (configuredAccount !== null) resetAppLang();
       resetCondensedPlayback();
@@ -195,6 +207,13 @@ export default function AuthGate({ client, signedIn }: Props) {
     }
   };
 
+  if (error)
+    return (
+      <div className="auth">
+        <p role="alert">{error}</p>
+        <button onClick={retry}>Retry sign-in</button>
+      </div>
+    );
   if (
     !ready ||
     (session && configuredAccount !== session.user.id) ||

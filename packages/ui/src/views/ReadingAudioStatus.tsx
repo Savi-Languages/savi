@@ -27,6 +27,19 @@ export default function ReadingAudioStatus({
       alive = false;
     };
   }, [repository, book.id]);
+  if (book.source)
+    return (
+      <span className="reading-audio-status">
+        {book.source.transcriptScope === "captured-only"
+          ? "Captured transcript · "
+          : ""}
+        {book.source.audioCoverage === "partial"
+          ? "Audio for some passages"
+          : book.source.audioCoverage === "none"
+            ? "Text only"
+            : "Original episode audio"}
+      </span>
+    );
   const label =
     state === "checking"
       ? "Checking audio…"

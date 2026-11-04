@@ -672,8 +672,6 @@ function buildIndex(files: DriveFile[]): Map<string, DriveFile> {
   for (const f of files) {
     const captureId = f.appProperties?.saviCaptureId;
     const kind = f.appProperties?.saviType;
-    // Reading audio has its own content-digest reconciliation, outside episode
-    // sync.
     if (!captureId || !kind || kind === "reading-audio") continue;
     const key = indexKey(captureId, kind);
     const prev = index.get(key);

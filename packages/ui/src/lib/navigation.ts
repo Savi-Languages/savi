@@ -44,6 +44,11 @@ export type Route =
       episode: LibraryEpisode;
       view: EpisodeView;
       showKey?: string;
+      /** Ordered episodes from the list that opened this player. Kept in the
+       * route so completion can advance without a second library fetch. */
+      episodeQueue?: LibraryEpisode[];
+      /** True only for the episode reached automatically at completion. */
+      autoPlay?: boolean;
     }
   /** A show reached by URL alone (a reload, a restored tab, history forward):
    *  the URL carries only an opaque token, resolved against the library. */
@@ -51,7 +56,17 @@ export type Route =
   /** An episode drill-down reached by URL alone, likewise unresolved. App
    *  resolves it against the library and replaces it with the real route. */
   | { page: "relisten"; pendingEpisode: PendingEpisode }
-  | { page: "reading"; bookId?: string }
+  /**
+   * `pendingShow`: a Reading show's URL token, not yet resolved (see
+   * `hydrate`).
+   */
+  | {
+      page: "reading";
+      bookId?: string;
+      shows?: boolean;
+      showKey?: string;
+      pendingShow?: string;
+    }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -112,8 +127,14 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
-  if (route.page === "reading")
-    return route.bookId ? { page: "reading" } : null;
+  if (route.page === "reading") {
+    if (route.bookId)
+      return route.showKey
+        ? { page: "reading", shows: true, showKey: route.showKey }
+        : { page: "reading" };
+    if (route.showKey) return { page: "reading", shows: true };
+    return route.shows ? { page: "reading" } : null;
+  }
   if (route.page !== "relisten") return null;
 
   if ("pendingEpisode" in route) {
@@ -242,6 +263,19 @@ function episodePath(
   return `${base}/episode/${token}${view === "player" ? "" : `/${view}`}`;
 }
 
+function readingPath(route: Extract<Route, { page: "reading" }>): string {
+  // A show key holds the show's title: only its token may reach a URL.
+  const showTok =
+    route.showKey !== undefined ? showToken(route.showKey) : route.pendingShow;
+  const base =
+    showTok !== undefined
+      ? `/reading/shows/${showTok}`
+      : route.shows
+        ? "/reading/shows"
+        : "/reading";
+  return route.bookId !== undefined ? `${base}/${route.bookId}` : base;
+}
+
 /** The path for a route. Pure; `parsePath` is its inverse up to resolution
  *  (it gives back tokens, which `hydrate` or the resolver turn into data). */
 export function routeToPath(route: Route): string {
@@ -263,9 +297,7 @@ export function routeToPath(route: Route): string {
         return `/relisten/show/${showToken(route.showKey)}`;
       return "/relisten";
     case "reading":
-      return route.bookId !== undefined
-        ? `/reading/${route.bookId}`
-        : "/reading";
+      return readingPath(route);
     case "review":
       return "/review";
     // A default tab is the bare page: `/media` and `/media/shows` are one
@@ -285,6 +317,16 @@ export function routeToPath(route: Route): string {
   }
 }
 
+function parseReadingPath(rest: string[]): Route {
+  if (rest[0] !== "shows")
+    return BOOK_ID_RE.test(rest[0] ?? "")
+      ? { page: "reading", bookId: rest[0] }
+      : { page: "reading" };
+  if (!TOKEN_RE.test(rest[1] ?? "")) return { page: "reading", shows: true };
+  const route = { page: "reading", shows: true, pendingShow: rest[1] } as const;
+  return BOOK_ID_RE.test(rest[2] ?? "") ? { ...route, bookId: rest[2] } : route;
+}
+
 /** The route a path names. Anything unrecognised — including `/` and a
  *  malformed token — is the landing page, so a stale or mistyped URL never
  *  strands the app. Shows and episodes come back PENDING: a URL carries only
@@ -294,9 +336,7 @@ export function parsePath(pathname: string): Route {
   const [head, ...rest] = parts;
   switch (head) {
     case "reading":
-      return BOOK_ID_RE.test(rest[0] ?? "")
-        ? { page: "reading", bookId: rest[0] }
-        : { page: "reading" };
+      return parseReadingPath(rest);
     case "review":
       return { page: "review" };
     case "settings":
@@ -370,8 +410,15 @@ export function redactRoutePath(pathname: string): string {
     return "/:other";
   }
   const route = parsePath(pathname);
-  if (route.page === "reading")
-    return route.bookId !== undefined ? "/reading/:book" : "/reading";
+  if (route.page === "reading") {
+    const base =
+      route.pendingShow !== undefined
+        ? "/reading/shows/:show"
+        : route.shows
+          ? "/reading/shows"
+          : "/reading";
+    return route.bookId !== undefined ? `${base}/:book` : base;
+  }
   if (route.page !== "relisten") return routeToPath(route);
   if ("pendingEpisode" in route) {
     const { view, showToken: show } = route.pendingEpisode;
@@ -391,6 +438,8 @@ const knownShows = new Map<string, string>();
 const knownEpisodes = new Map<string, LibraryEpisode>();
 
 function remember(route: Route): void {
+  if (route.page === "reading" && route.showKey !== undefined)
+    knownShows.set(showToken(route.showKey), route.showKey);
   if (route.page !== "relisten") return;
   if ("showKey" in route && route.showKey !== undefined)
     knownShows.set(showToken(route.showKey), route.showKey);
@@ -401,6 +450,12 @@ function remember(route: Route): void {
 
 /** A pending show/episode this session already holds becomes the real route. */
 function hydrate(route: Route): Route {
+  if (route.page === "reading" && route.pendingShow !== undefined) {
+    // Unknown to this session: its show list is the nearest honest screen.
+    const { pendingShow, ...rest } = route;
+    const showKey = knownShows.get(pendingShow);
+    return showKey !== undefined ? { ...rest, showKey } : rest;
+  }
   if (route.page !== "relisten") return route;
   if ("pendingShow" in route) {
     const showKey = knownShows.get(route.pendingShow);

@@ -30,6 +30,7 @@ export class ReadingPlayer {
   };
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
+  private stoppedAtBoundary = false;
   private waitingAfter = -1;
   private restoreRate: number | null = null;
   private release: (() => void) | undefined;
@@ -38,6 +39,7 @@ export class ReadingPlayer {
     readonly audio: ReaderAudio,
     readonly sentences: ReadingSentence[],
     private hold: () => () => void = () => () => {},
+    private onEpisodeEnded?: () => void,
   ) {
     audio.preservesPitch = true;
     const listen = (name: string, fn: () => void) => {
@@ -55,10 +57,14 @@ export class ReadingPlayer {
       this.tick();
     });
     listen("ended", () => {
+      // Native sentence boundaries can surface as `ended`; those still have a
+      // stop boundary armed and must never advance the episode.
+      const stoppedAtBoundary = this.stopAt !== null || this.stoppedAtBoundary;
       this.release?.();
       this.release = undefined;
       this.restore();
       this.tick();
+      if (!stoppedAtBoundary && this.audio.ended) this.onEpisodeEnded?.();
     });
     listen("timeupdate", () => this.tick());
     listen("loadedmetadata", () => this.tick());
@@ -125,6 +131,9 @@ export class ReadingPlayer {
     }
     if (this.stopAt !== null && this.audio.currentTime * 1000 >= this.stopAt) {
       const stop = this.stopAt;
+      // NativeAudio delivers timeupdate before ended. Retain why we stopped
+      // after consuming the boundary, including repeated native snapshots.
+      this.stoppedAtBoundary = true;
       this.stopAt = null;
       this.audio.setPlaybackBoundary?.(null);
       this.audio.pause();
@@ -160,6 +169,7 @@ export class ReadingPlayer {
     }
     if (this.stopAt === null) this.armIntensive();
     try {
+      this.stoppedAtBoundary = false;
       await this.audio.play();
       this.tick();
     } catch (e) {
@@ -179,6 +189,7 @@ export class ReadingPlayer {
     this.tick();
   }
   seek(ms: number) {
+    this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
     this.audio.setPlaybackBoundary?.(null);
@@ -211,6 +222,15 @@ export class ReadingPlayer {
       this.restoreRate = this.state.rate;
       this.audio.playbackRate = Math.max(0.25, this.state.rate / 2);
     }
+    await this.play();
+  }
+  /** Start a selected passage and continue naturally into later passages.
+   * Sentence mode still arms its normal stop boundary through seek(). */
+  async playFromSentence(index: number) {
+    const sentence = this.sentences[index];
+    if (sentence?.startMs === undefined) return;
+    this.pause();
+    this.seek(sentence.startMs);
     await this.play();
   }
   async replay(slow = false, previous = false) {

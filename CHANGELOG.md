@@ -1,5 +1,111 @@
 # Changelog
 
+## 0.80.0 — Native mobile and offline study
+
+- Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.
+- Add native iOS and Android apps with account-scoped offline study, local transcription, system media playback, and durable recovery across app restarts.
+- Bring captured shows into Reading with resumable transcripts, verified original audio, neighboring-episode continuation, and transcript cloud sync that stays off by default.
+- Add native recording, downloadable speech models, offline dictionary and Anki evidence/import flows without uploading private source collections.
+- Keep sentence pauses and replay boundaries from advancing early, and use known recording duration when a media container omits it.
+
+## 0.80.0 — Android reading playback
+
+- Keep sentence pauses and replay boundaries from triggering an early next-episode transition.
+- Use the known recording duration for captured audio whose container omits it, keeping the reader seek bar consistent with Android media controls.
+
+## 0.80.0 — Native show-reading fixes
+
+- Keep saved mobile recordings available in Reading after Drive disconnects.
+- Preserve the saved audio timestamp while the original audio loads.
+- Supply reader title and passage timing to native playback controls.
+
+## 0.80.0 — Read from your shows
+
+- Browse saved shows and episodes directly from Reading; turn original subtitle tracks into readable, resumable transcripts.
+- Show a passage preview in Continue reading, preserve progress locally during slow sync, and continue to the next available episode.
+- Link verified original audio, distinguish partial recordings, and explicitly save episode audio offline.
+- Add backward-compatible episode provenance and reading recency; retain local documents until the server supports episode sync.
+
+## 0.80.0 — Re-listen sleep timer
+
+- Add a moon button with 5–90 minute presets, a remaining-time display, restart and cancel actions to the re-listen player.
+- Keep counting during pauses; save the playback position on expiry; clear the timer when the episode ends or closes.
+- Forward deadlines to the native audio adapter so the Android/iOS audio engine can pause independently of WebView timers. Browser playback also checks deadlines on media and page-resume events.
+- Include a seven-minute isolated audio fixture for real-device sleep-timer checks in the separate QA app (`?sleepTimerQA=1`).
+- Recover Android playback at the saved position when the system retires the paused audio service after a timer expires.
+
+## 0.80.0
+
+- Add an iOS broadcast extension for explicitly approved, local device-audio recordings, with numbered parts, account isolation, recoverable interruptions and local transcript review. Physical-device capture acceptance requires App Group provisioning.
+- Stop iOS capture before Savi playback or speech, revoke consent even when a full disk prevents control-file updates, and reject incomplete recording files during review.
+
+## 0.80.0
+
+- Name Stats sources from the current local, synced and downloaded library on every device, and refresh labels as that library changes. Correct the unavailable frequency-chart message.
+
+## 0.80.0
+
+- Continue Android device recording for up to four hours in numbered ten-minute parts, preserving audio buffers across file boundaries and completed parts after interruption. Review each part locally before saving a transcript.
+
+## 0.80.0
+
+- Remove a native episode’s saved files and index when its Drive deletion succeeds. Keep the local download available if Drive deletion fails, and prevent late deletions from crossing accounts.
+
+## 0.80.0
+
+- Keep downloaded mobile recordings visible and playable after disabling Drive sync or disconnecting. Preserve their transcripts and synced recaps in account-specific storage.
+- Offer Download & disconnect on iOS and Android, verify native files against Drive checksums, and keep the connection available when the inventory or a download fails.
+
+## 0.80.0
+
+- Add Small, Medium and Large Turbo native speech models alongside Tiny, with explicit quantization labels, separate verified caches and immutable downloads.
+- Check available memory and storage before local transcription; report resource shortages without silently switching models.
+
+## 0.80.0
+
+- Import full Anki collection exports on iOS, preview their original evidence date and confirm before analyzing study text and syncing compact evidence. Read both modern and legacy packages locally without changing cards or uploading the collection.
+- Keep Reading dialogs open when the native file chooser is cancelled.
+
+## 0.80.0
+
+- Refresh Japanese Anki study evidence directly from AnkiDroid after explicit access, preserving card contents and scheduling. Analyze cleaned study text and sync bounded evidence through existing cloud services.
+- Preserve account isolation during refresh and display the newer server snapshot when an older upload is ignored.
+- Show Reading kanji and mnemonics immediately, and recover expired alignment jobs using their saved source.
+
+## 0.80.0
+
+- Record permitted device playback on Android 10+ with explicit system consent, foreground Stop controls, bounded private audio and account isolation. Review local transcripts in separate resumable drafts.
+- Add direct Reading replay and sleep-timer menus, and show whether each book has on-device audio, a Drive link, missing audio or text only.
+
+## 0.80.0
+
+- Select exact characters or phrases across Reading tokens, with precise occurrence highlighting and the separate native Anki deck export flow.
+- Keep Reader dialog content inset on small screens.
+- Correct the native iOS minimum to 16.4 to match the bundled speech engine.
+
+## 0.80.0
+
+- Bring the complete optional Japanese offline dictionary to native Reading, with verified installation, removal, and longer-expression lookup across adjacent tokens.
+- Preserve an exact-token lookup action and original word timings when a complete expression is available.
+
+## 0.80.0
+
+- Transcribe imported audio on iOS and Android using native Whisper, with a verified downloadable multilingual model, foreground cancellation and account guards.
+- Review and edit generated passages before explicitly saving a Reading book; preserve unfinished corrections locally.
+- Include persistent Reading study aids and precise original word audio in native builds.
+
+## 0.80.0
+
+- Export Reading cards as native Anki deck files, including dictionary meanings, source context and optional original audio. Preserve duplicate identity and keep file preparation distinct from confirmed Anki import.
+- Show cloud-synced Anki knowledge on phones without a local daemon.
+- Fix Android file sharing for Anki packages by supplying the correct MIME type.
+
+## 0.80.0
+
+- Extend native iOS/Android study with synced-transcript furigana, knowledge colors, dictionary taps, durable flagging, synthesis and local recap audio assembly. Episode analysis uses the shared desktop analyzer through an authenticated, read-only cloud route; that new route needs its own rollout.
+- Add explicit revision-aware offline downloads and removal, native sentence controls and media metadata, installed-voice speech, native SRS audio clips, touch replay, and system document sharing for Reading exports.
+- Integrate the continuous Reading layout, intensive-mode audio boundaries, selectable unanalyzed text and export failure recovery. Surface consent restore errors with retry and preserve account boundaries throughout caches.
+
 ## 0.79.0 — Immersive reading and sentence study
 
 - Add an account-owned Reading library with text, PDF, subtitle/JSON, and original-audio imports; synced progress, bookmarks, archive, chapter navigation, and independent reading and listening positions.
