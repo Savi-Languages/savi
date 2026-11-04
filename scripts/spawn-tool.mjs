@@ -10,7 +10,7 @@
 //     up), `spawn` REFUSES a `.cmd` or `.bat` unless `shell: true`, and it
 //     refuses by throwing EINVAL *synchronously* — so a `child.on("error")`
 //     fallback never runs. That is what upgrading this repo's Node to 24
-//     turned into `Error: spawn EINVAL` out of `dev:remote:*`.
+//     turned into `Error: spawn EINVAL` out of `dev:prod:*`.
 //
 // So the shim has to be run through a shell, and `shell: true` is exactly the
 // thing the old comment here warned about: it concatenates argv into one

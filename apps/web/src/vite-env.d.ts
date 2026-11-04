@@ -6,8 +6,8 @@ interface ImportMetaEnv {
   readonly VITE_SAVI_API_URL?: string;
   readonly VITE_POSTHOG_KEY?: string;
   readonly VITE_POSTHOG_HOST?: string;
-  /** Set to "1" by `pnpm dev:remote:*` so a dev run against the DEPLOYED
-   *  cloud reports; every other dev run stays silent. */
+  /** Set to "1" by `dev-local.sh --db`, the runs against real data, so they
+   *  report; every other dev run stays silent. */
   readonly VITE_POSTHOG_ENABLE_IN_DEV?: string;
 }
 interface ImportMeta {

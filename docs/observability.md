@@ -252,7 +252,8 @@ pseudonymous analytics into personal data held by a third party.
 | --- | --- |
 | production (`import.meta.env.PROD`) | yes |
 | `pnpm dev:local:* --db` | yes — the script sets `VITE_POSTHOG_ENABLE_IN_DEV=1` |
-| `pnpm dev:remote:*` | **no** |
+| `pnpm dev:remote:* --db` | yes — same script, same flag |
+| `pnpm dev:prod:*` | **no** |
 | `pnpm dev:local:*` without `--db`, any other dev run | **no** |
 | no `VITE_POSTHOG_KEY`/`HOST` | no — a silent no-op, never an error |
 
@@ -263,7 +264,7 @@ Reporting follows `--db`, not the backend's address. `--db` is the run that
 touches the REAL Supabase data, so its events describe real study sessions and
 are worth keeping; every other local run uses a throwaway in-memory store.
 
-`dev:remote:*` deliberately does NOT report, even though it talks to the
+`dev:prod:*` deliberately does NOT report, even though it talks to the
 deployed cloud. It is the casual "does this work against prod" run, and its
 events would be indistinguishable from genuine production usage — which is
 exactly the data they would corrupt.
@@ -277,7 +278,7 @@ Every build says which mode it is in, on startup:
 
 ```
 savi: analytics ON -> https://us.i.posthog.com
-savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1
+savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1
 savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)
 ```
 
@@ -303,7 +304,7 @@ VITE_POSTHOG_ENABLE_IN_DEV=1 pnpm dev:local:desktop
 ```
 
 (Vite exposes any `VITE_`-prefixed variable from the process environment — the
-same mechanism `dev:remote:*` uses for `VITE_SAVI_API_URL`.)
+same mechanism `dev:prod:*` uses for `VITE_SAVI_API_URL`.)
 
 To confirm the GATE works rather than the pipe — that an ordinary dev run is
 silent — run plain `pnpm dev:local:desktop` and filter the inspector's Network

@@ -23,7 +23,7 @@ describe("analyticsEnabled", () => {
 
   it("reports from dev when the run opts in", () => {
     // `pnpm dev:local:* --db` sets this — the run against the REAL database,
-    // so its sessions are real study rather than scratch data. `dev:remote:*`
+    // so its sessions are real study rather than scratch data. `dev:prod:*`
     // deliberately does not: its events would be indistinguishable from
     // genuine production usage.
     expect(

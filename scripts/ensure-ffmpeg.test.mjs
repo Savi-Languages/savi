@@ -27,7 +27,11 @@ test(
     // dev goes through package.json; build goes through build-desktop.mjs,
     // which has its own guards to run first (it must not spend ten minutes
     // building ffmpeg before failing "wrong host OS").
-    for (const name of ["dev:remote:desktop", "dev:local:desktop"]) {
+    for (const name of [
+      "dev:prod:desktop",
+      "dev:remote:desktop",
+      "dev:local:desktop",
+    ]) {
       assert.match(
         scripts[name],
         /ensure-ffmpeg\.mjs/,
@@ -46,7 +50,12 @@ test(
 test("web-only commands do not", () => {
   // apps/web never bundles a sidecar; making a browser dev run build ffmpeg
   // would be a minutes-long detour for nothing.
-  for (const name of ["dev:remote:web", "dev:local:web", "build:web"]) {
+  for (const name of [
+    "dev:prod:web",
+    "dev:remote:web",
+    "dev:local:web",
+    "build:web",
+  ]) {
     assert.doesNotMatch(scripts[name], /ffmpeg/, `${name} has no use for it`);
   }
 });

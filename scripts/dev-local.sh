@@ -3,6 +3,10 @@
 #   `scripts/dev-local.sh web|desktop [--db] [--no-sw] [--log <level>]`
 # (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
 #
+# `--cloud-url=<url>` skips the local cloud and wires the app to that one. It
+# is how `pnpm dev:remote:*` (scripts/dev-remote.mjs) gets the same app startup
+# against the dev cloud, and it requires --db because that cloud uses real data.
+#
 # The service worker is ON BY DEFAULT for web (0.45.4): it is how production
 # serves audio (the /drive-audio range proxy), and an SW-less session runs a
 # DIFFERENT audio path than the one that ships — a malformed-206 bug
@@ -46,6 +50,7 @@ use_sw=""
 # the detail back; the cloud defaults to INFO when it runs on Cloud Run.
 log_level="${SAVI_LOG:-warning}"
 want_log=0
+remote_cloud=""
 # One message, three callers: a bad flag, a bare `--log`, and no app at all.
 usage() {
   echo "usage: $0 web|desktop [--db] [--no-sw]" \
@@ -66,6 +71,7 @@ for arg in "$@"; do
     --no-sw) use_sw=0 ;;
     --log) want_log=1 ;;
     --log=*) log_level="${arg#--log=}" ;;
+    --cloud-url=*) remote_cloud="${arg#--cloud-url=}" ;;
     *)
       usage
       ;;
@@ -91,7 +97,7 @@ export SAVI_LOG="$log_level"
 # poking at half-built things against a throwaway in-memory store, and its
 # events would land in the same funnels as the real ones.
 #
-# `dev:remote:*` deliberately does NOT report, even though it talks to the
+# `dev:prod:*` deliberately does NOT report, even though it talks to the
 # deployed cloud: it is the casual "does this work against prod" run, and its
 # events are indistinguishable from genuine production usage — which is exactly
 # the data they would corrupt.
@@ -101,6 +107,10 @@ fi
 if [[ -z "$app" ]]; then
   usage
 fi
+if [[ -n "$remote_cloud" && "$use_db" != 1 ]]; then
+  echo "[dev-local] --cloud-url needs --db: that cloud uses real data" >&2
+  exit 1
+fi
 
 # Resolve the service-worker default now that the app is known: web mirrors
 # production (worker on), desktop has no worker to mirror.
@@ -109,7 +119,7 @@ if [[ -z "$use_sw" ]]; then
 fi
 
 port="${SAVI_CLOUD_PORT:-8080}"
-cloud_url="http://localhost:$port"
+cloud_url="${remote_cloud:-http://localhost:$port}"
 cloud_pid=""
 
 sw_public="apps/web/public/sw.js"
@@ -169,7 +179,12 @@ elif [[ "$app" == "web" ]]; then
   echo "[dev-local]   NOT production's /drive-audio range proxy."
 fi
 
-if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
+# Checked first and unprobed: a remote cloud may be mid cold start, and a slow
+# answer must not read as "nothing there, spawn a local one".
+if [[ -n "$remote_cloud" ]]; then
+  echo "[dev-local] using the remote cloud at $cloud_url —" \
+    "REAL Supabase database (writes are LIVE)"
+elif curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
   echo "[dev-local] reusing the cloud already serving at $cloud_url"
   if [[ "$use_db" == 1 ]]; then
     echo "[dev-local] note: --db ignored — can't change an" \

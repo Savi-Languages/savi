@@ -65,7 +65,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * not escaped, only concatenated." It is right — the quoting has to happen
  * on the way in. `spawn-tool.mjs` already does exactly that (it exists
  * because Node 24 turned the same mistake into `spawn EINVAL` out of
- * `dev:remote:*`), so this borrows its three pieces rather than keeping a
+ * `dev:prod:*`), so this borrows its three pieces rather than keeping a
  * second, worse answer to the same question.
  */
 export const SHELL_METACHARACTERS = /[&|<>^]/;
