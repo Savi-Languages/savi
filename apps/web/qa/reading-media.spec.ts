@@ -12,7 +12,8 @@ function textPdf() {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << " +
+      "/Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
   ];
@@ -48,53 +49,60 @@ test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
     page.getByRole("button", { name: "Play passage 1", exact: true }),
   ).toHaveCount(0);
 });
-test("transcribes real Japanese audio locally using the downloaded Tiny model", async ({
-  page,
-}, info) => {
-  test.skip(
-    process.env.RUN_READING_MODEL_QA !== "1" || info.project.name !== "desktop",
-    "Opt-in model download",
-  );
-  test.setTimeout(240000);
-  await page.routeWebSocket(
-    (url) => url.hostname === "127.0.0.1",
-    (ws) => ws.close(),
-  );
-  page.on("pageerror", (error) =>
-    console.log("ASR page error:", error.message),
-  );
-  await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
-  await page
-    .locator("input[type=file]")
-    .nth(1)
-    .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
-  await page.getByLabel("On-device model").selectOption("Xenova/whisper-tiny");
-  await page.getByRole("button", { name: "Transcribe and preview" }).click();
-  await expect(
-    page
-      .getByRole("heading", { name: "Review transcript" })
-      .or(page.getByRole("alert")),
-  ).toBeVisible({ timeout: 220000 });
-  if (await page.getByRole("alert").count())
-    throw Error(await page.getByRole("alert").innerText());
-  await page.getByRole("button", { name: "Save reviewed transcript" }).click();
-  await expect(
-    page
-      .getByRole("heading", { name: "speech", exact: true })
-      .or(page.getByRole("alert")),
-  ).toBeVisible({ timeout: 220000 });
-  if (await page.getByRole("alert").count())
-    throw Error(await page.getByRole("alert").innerText());
-  const saved = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem("savi.qa.reading.remote")!).find(
-      (r: any) => r.document.title === "speech",
-    ),
-  );
-  expect(
-    saved.document.sentences.some((s: any) => /[\u3040-\u9fff]/.test(s.text)),
-  ).toBe(true);
-  expect(saved.document.sentences.some((s: any) => s.endMs > s.startMs)).toBe(
-    true,
-  );
-});
+test(
+  "transcribes real Japanese audio locally using the downloaded Tiny " +
+    "model",
+  async ({ page }, info) => {
+    test.skip(
+      process.env.RUN_READING_MODEL_QA !== "1" ||
+        info.project.name !== "desktop",
+      "Opt-in model download",
+    );
+    test.setTimeout(240000);
+    await page.routeWebSocket(
+      (url) => url.hostname === "127.0.0.1",
+      (ws) => ws.close(),
+    );
+    page.on("pageerror", (error) =>
+      console.log("ASR page error:", error.message),
+    );
+    await page.goto("/qa/reading.html");
+    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await page
+      .locator("input[type=file]")
+      .nth(1)
+      .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
+    await page
+      .getByLabel("On-device model")
+      .selectOption("Xenova/whisper-tiny");
+    await page.getByRole("button", { name: "Transcribe and preview" }).click();
+    await expect(
+      page
+        .getByRole("heading", { name: "Review transcript" })
+        .or(page.getByRole("alert")),
+    ).toBeVisible({ timeout: 220000 });
+    if (await page.getByRole("alert").count())
+      throw Error(await page.getByRole("alert").innerText());
+    await page
+      .getByRole("button", { name: "Save reviewed transcript" })
+      .click();
+    await expect(
+      page
+        .getByRole("heading", { name: "speech", exact: true })
+        .or(page.getByRole("alert")),
+    ).toBeVisible({ timeout: 220000 });
+    if (await page.getByRole("alert").count())
+      throw Error(await page.getByRole("alert").innerText());
+    const saved = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("savi.qa.reading.remote")!).find(
+        (r: any) => r.document.title === "speech",
+      ),
+    );
+    expect(
+      saved.document.sentences.some((s: any) => /[\u3040-\u9fff]/.test(s.text)),
+    ).toBe(true);
+    expect(saved.document.sentences.some((s: any) => s.endMs > s.startMs)).toBe(
+      true,
+    );
+  },
+);

@@ -1,5 +1,5 @@
-import {hasNativePlayback} from '../lib/playbackElement';
-import {playNativeEpisodeClip} from '../lib/nativeEpisodeClip';
+import { hasNativePlayback } from "../lib/playbackElement";
+import { playNativeEpisodeClip } from "../lib/nativeEpisodeClip";
 // SV-20: the Anki-style word reviewer, re-parented into SV-22's sidebar shell.
 //
 // The shell supplies the page chrome, so `embedded` drops the view's own
@@ -284,7 +284,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
   /** Bytes for the handful of clips around where the learner is. */
   const clipBytes = useMemo(() => new ClipBytesCache(), []);
   const nativeClips = hasNativePlayback();
-  const clipSupported = useMemo(() => nativeClips || isSupported(), [nativeClips]);
+  const clipSupported = useMemo(
+    () => nativeClips || isSupported(),
+    [nativeClips],
+  );
   const clipRequest = useRef(0);
   /** The line text whose real audio is being fetched, so its play button can
    *  say so. Keyed by text rather than by card: the same line can back two
@@ -553,21 +556,29 @@ export default function ReviewView({ onBack, embedded }: Props) {
         speak(line.text, lang);
         return;
       }
-      const request=++clipRequest.current;
-      stopSpeaking();playingClip.current?.stop();playingClip.current=null;
+      const request = ++clipRequest.current;
+      stopSpeaking();
+      playingClip.current?.stop();
+      playingClip.current = null;
       void (async () => {
         const began = Date.now();
         let indexed = began;
         setLoadingLine(line.text);
         try {
-          if(nativeClips) {
-            playingClip.current=await playNativeEpisodeClip(line.episode,line.startMs,line.endMs,()=>request===clipRequest.current);
-            setClipError(null);return;
+          if (nativeClips) {
+            playingClip.current = await playNativeEpisodeClip(
+              line.episode,
+              line.startMs,
+              line.endMs,
+              () => request === clipRequest.current,
+            );
+            setClipError(null);
+            return;
           }
           const fetchRange = episodeRangeFetcher(line.episode);
           const probe = await clipCache.get(line.episode.id, fetchRange);
           indexed = Date.now();
-          if(request!==clipRequest.current)return;
+          if (request !== clipRequest.current) return;
           // Say which of the two happened. "not fragmented" is a claim about
           // the FILE and must not be made about a request that never arrived.
           if (probe.error) throw probe.error;
@@ -629,7 +640,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
             });
           }
         } catch (e) {
-          if(request!==clipRequest.current)return;
+          if (request !== clipRequest.current) return;
           setClipError(e instanceof Error ? e.message : String(e));
           trackAnalyticsEvent({
             event: "clip_playback_failed",

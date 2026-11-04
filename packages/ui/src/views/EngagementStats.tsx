@@ -14,11 +14,21 @@ import {
   YAxis,
 } from "recharts";
 import { useAppLang } from "../lib/appLang";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { useShowLibrary } from "../lib/showLibrary";
-import { buildSourceNames, sourceLabel, type SourceNames } from "../lib/sourceLabel";
-import { formatDuration, KIND_FIELD, KIND_META, kindColors } from "../lib/kindPalette";
+import {
+  buildSourceNames,
+  sourceLabel,
+  type SourceNames,
+} from "../lib/sourceLabel";
+import {
+  formatDuration,
+  KIND_FIELD,
+  KIND_META,
+  kindColors,
+} from "../lib/kindPalette";
 import type { ActivityKind } from "../lib/engagementClock";
 import {
   currentStreak,
@@ -64,7 +74,10 @@ export default function EngagementStats() {
   // The same account/language library used by Re-listen includes local,
   // synced and saved episodes. Names refresh when that library changes.
   const library = useShowLibrary();
-  const names = useMemo(() => buildSourceNames(library.episodes), [library.episodes]);
+  const names = useMemo(
+    () => buildSourceNames(library.episodes),
+    [library.episodes],
+  );
 
   // The window is derived from the viewer's own local midnights, then sent as
   // UTC instants — "the last 30 days" is a calendar idea, and the calendar

@@ -23,6 +23,11 @@ const appVersion: string = JSON.parse(
 const cloudProxy = process.env.SAVI_CLOUD_PROXY ?? "http://localhost:8080";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@ui": fileURLToPath(new URL("../../packages/ui/src", import.meta.url)),
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

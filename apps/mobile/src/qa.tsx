@@ -1,38 +1,44 @@
 import modernAnkiCollectionUrl from "../qa/fixtures/anki-modern.colpkg?url";
 import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
-import {ankiDroid,nativeAnkiEvidence} from "./nativeAnkiEvidence";
-import {configureAnkiKnowledgeReader,refreshAnkiKnowledge,resetAnkiKnowledgeStatus,type KnowledgeSnapshot} from "../../../packages/ui/src/lib/ankiKnowledge";
+import { ankiDroid, nativeAnkiEvidence } from "./nativeAnkiEvidence";
+import {
+  configureAnkiKnowledgeReader,
+  refreshAnkiKnowledge,
+  resetAnkiKnowledgeStatus,
+  type KnowledgeSnapshot,
+} from "../../../packages/ui/src/lib/ankiKnowledge";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
-let qaAnkiSnapshot:KnowledgeSnapshot|null=null;
-import {setAppLang} from "../../../packages/ui/src/lib/appLang";
+let qaAnkiSnapshot: KnowledgeSnapshot | null = null;
+import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import NativeCapturePanel from "./NativeCapturePanel";
-import {capture,captureAvailable} from "./nativeCapture";
-import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
-import {nativeTranscription} from './nativeTranscription';
+import { capture, captureAvailable } from "./nativeCapture";
+import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
+import { nativeTranscription } from "./nativeTranscription";
 configureReadingTranscription(nativeTranscription);
-import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
-import {nativeAnkiExport} from './nativeAnkiExport';
+import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
+import { nativeAnkiExport } from "./nativeAnkiExport";
 configureAnkiFileExport(nativeAnkiExport);
-import ReviewView from '../../../packages/ui/src/views/ReviewView';
-import {configureRecapHost} from '../../../packages/ui/src/lib/recapSource';
-import PlayerView from '../../../packages/ui/src/views/PlayerView';
-import SynthesisView from '../../../packages/ui/src/views/SynthesisView';
-import type {LibraryEpisode} from '../../../packages/ui/src/lib/driveLibrary';
-import {configureFileExport} from '../../../packages/ui/src/lib/fileExport';
-import {nativeFileExport} from './nativeFileExport';
+import ReviewView from "../../../packages/ui/src/views/ReviewView";
+import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
+import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import SynthesisView from "../../../packages/ui/src/views/SynthesisView";
+import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
+import { nativeFileExport } from "./nativeFileExport";
 configureFileExport(nativeFileExport);
-import {configureSpeechHost} from '../../../packages/ui/src/lib/speech';
-import {nativeSpeech} from './nativeSpeech';
+import { configureSpeechHost } from "../../../packages/ui/src/lib/speech";
+import { nativeSpeech } from "./nativeSpeech";
 configureSpeechHost(nativeSpeech);
-// Development-only entry: real shared components, in-memory sample API responses.
-// Never imports App/AuthGate, calls AI, or writes the learner's actual history.
+// Development-only entry: real shared components, in-memory sample API
+// responses. Never imports App/AuthGate, calls AI, or writes the learner's
+// actual history.
 import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
 import "./style.css";
-import {registerPlugin,Capacitor} from "@capacitor/core";
-import {materializeAudio} from "./materializeAudio";
+import { registerPlugin, Capacitor } from "@capacitor/core";
+import { materializeAudio } from "./materializeAudio";
 import { nativeAudio } from "./nativeAudio";
-import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
+import { configurePlaybackElement } from "@ui/lib/playbackElement";
 configurePlaybackElement(nativeAudio);
 import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 import { sessionStorage } from "./sessionStorage";
@@ -42,12 +48,12 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import { api, daemonApi, queue } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
-import NetflixImportSection from "../../../packages/ui/src/views/NetflixImportSection";
-import NetflixImportPreview from "../../../packages/ui/src/views/NetflixImportPreview";
+import NetflixImportSection from "@ui/views/NetflixImportSection";
+import NetflixImportPreview from "@ui/views/NetflixImportPreview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
-import type { EngagementSessionPayload } from "../../../packages/ui/src/lib/types";
-import type { NetflixPreviewRow } from "../../../packages/ui/src/lib/netflixPreview";
+import type { EngagementSessionPayload } from "@ui/lib/types";
+import type { NetflixPreviewRow } from "@ui/lib/netflixPreview";
 
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
 const base: WatchReviewItem = {
@@ -61,7 +67,8 @@ const base: WatchReviewItem = {
   lineText: line,
   focus: "著しい",
   meaning:
-    "Marked, striking, considerable; here, significantly undermining trust and order.",
+    "Marked, striking, considerable; here, significantly undermining trust " +
+    "and order.",
   reason: "A useful expression in the dialogue you paused over.",
   kind: "hover",
   createdAtMs: 1,
@@ -79,9 +86,12 @@ let items: WatchReviewItem[] = [
     ...base,
     id: "sample-long",
     episodeId: "sample-long-episode",
-    show: "A show with a very long title that should still fit on a small phone",
+    show:
+      "A show with a very long title that should still fit on a small " +
+      "phone",
     episodeTitle:
-      "The unexpectedly long episode title — an investigation with many questions",
+      "The unexpectedly long episode title — an investigation with many " +
+      "questions",
     focus: "国際連合教育科学文化機関",
   },
 ];
@@ -99,12 +109,32 @@ ctx.fillStyle = "#d8ecf4";
 ctx.font = "64px sans-serif";
 ctx.fillText("Sample scene · mobile layout test", 100, 450);
 const shot = canvas.toDataURL("image/jpeg");
-const html = `<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch information</div>
-<div class="section"><div class="section-title">Kanji</div><div class="kanji-block"><span class="kanji-char">著</span><span class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and spacing.</p></div></div>
-<div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
-<div class="section"><div class="section-title">Meaning</div><p>A noticeable or considerable change, often used in formal descriptions.</p></div>
-<div class="section"><div class="section-title">Examples</div><div class="example"><p class="example-jp">技術は著しく進歩した。</p><p class="example-reading">ぎじゅつはいちじるしくしんぽした。</p><p class="example-en">Technology advanced considerably.</p></div></div>
-<div class="section"><div class="section-title">In Context</div><p class="ctx-translation">You significantly undermined the trust and order of the legal profession.</p><div class="ctx-block"><span class="ctx-label">Word in context</span><p>著しく intensifies the accusation. The speaker stresses how serious the damage is.</p></div><div class="ctx-block"><span class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks long English text wrapping inside a narrow review card.</p></div></div>`;
+const html = `\
+<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch \
+information</div>
+<div class="section"><div class="section-title">Kanji</div><div \
+class="kanji-block"><span class="kanji-char">著</span><span \
+class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div \
+class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span \
+class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and \
+spacing.</p></div></div>
+<div class="section"><div class="section-title">読み方</div><div \
+class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ru\
+by>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt\
+></ruby>させたんだぞ</div></div>
+<div class="section"><div class="section-title">Meaning</div><p>A noticeable \
+or considerable change, often used in formal descriptions.</p></div>
+<div class="section"><div class="section-title">Examples</div><div \
+class="example"><p class="example-jp">技術は著しく進歩した。</p><p \
+class="example-reading">ぎじゅつはいちじるしくしんぽした。</p><p class="example-en">Technology \
+advanced considerably.</p></div></div>
+<div class="section"><div class="section-title">In Context</div><p \
+class="ctx-translation">You significantly undermined the trust and order of \
+the legal profession.</p><div class="ctx-block"><span class="ctx-label">Word \
+in context</span><p>著しく intensifies the accusation. The speaker stresses how \
+serious the damage is.</p></div><div class="ctx-block"><span \
+class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks \
+long English text wrapping inside a narrow review card.</p></div></div>`;
 const prompt =
   "You are a Japanese language card generator.\nWord: 著しい\nSubtitle: " +
   line +
@@ -127,37 +157,145 @@ const identity = {
 };
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
 const netflixFixtureSource = "netflix-title:Antihero: Season 1: Episode 1";
-const netflixFixtureKey = (await identitySettingKey(netflixFixtureSource)).split(".")[1];
+const netflixFixtureKey = (
+  await identitySettingKey(netflixFixtureSource)
+).split(".")[1];
 const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-  if(path==='/v2/watch-review/knowledge'){
-    if(init?.method==='PUT'){qaAnkiSnapshot=body;return respond({saved:true});}
-    return respond(qaAnkiSnapshot?{available:true,observedAtMs:qaAnkiSnapshot.observedAtMs,entries:qaAnkiSnapshot.entries.length}:{available:false});
-  }
-  if(path==='/v2/study/episode'&&body.episodeId==='anki-evidence')return respond({annotated:{lang:'ja',lines:body.lines.map((line:{index:number;text:string})=>({index:line.index,tokens:[{text:line.text,lemma:line.text.includes('秩序')?'秩序':line.text.includes('雨')?'雨':null}]}))},synthesis:{}});
-  if(path==='/v2/study/episode')return respond({
-    annotated:{lang:'ja',lines:[{index:0,flagLemmas:['秩序'],tokens:[{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を守る。',lemma:null}]}]},
-    synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
-  });
-  if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
-  if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
-  if(path==='/v2/events/heard')return respond({lemmas:1});
-  if(path==='/v2/events/flag')return respond({flagged:[{lemma:'秩序',reading:'ちつじょ',bucket:'word_box'}]});
-  if(path==='/v2/history/sessions') {
-    const params=new URL(String(input),location.origin).searchParams;
-    return respond({sessions:[...qaImportedSessions.values()].filter(s=>s.startedAtMs>=Number(params.get('fromMs'))&&s.startedAtMs<Number(params.get('toMs')))});
-  }
-  if(path==='/v2/events') {
-    for(const session of body.sessions??[]) {
-      if(!session.source?.startsWith('import:netflix:')) continue;
-      if(session.engagedMs<=0||session.engagedMs>300000) throw Error('CSV QA received an invalid runtime chunk');
-      qaImportedSessions.set(session.id,session);
+  if (path === "/v2/watch-review/knowledge") {
+    if (init?.method === "PUT") {
+      qaAnkiSnapshot = body;
+      return respond({ saved: true });
     }
-    return respond({stored:(body.sessions?.length??0)+(body.actions?.length??0),maxSeq:qaImportedSessions.size});
+    return respond(
+      qaAnkiSnapshot
+        ? {
+            available: true,
+            observedAtMs: qaAnkiSnapshot.observedAtMs,
+            entries: qaAnkiSnapshot.entries.length,
+          }
+        : { available: false },
+    );
   }
-  if(path==='/v2/words/mark-known')return respond({ok:true});
+  if (path === "/v2/study/episode" && body.episodeId === "anki-evidence")
+    return respond({
+      annotated: {
+        lang: "ja",
+        lines: body.lines.map((line: { index: number; text: string }) => ({
+          index: line.index,
+          tokens: [
+            {
+              text: line.text,
+              lemma: line.text.includes("秩序")
+                ? "秩序"
+                : line.text.includes("雨")
+                  ? "雨"
+                  : null,
+            },
+          ],
+        })),
+      },
+      synthesis: {},
+    });
+  if (path === "/v2/study/episode")
+    return respond({
+      annotated: {
+        lang: "ja",
+        lines: [
+          {
+            index: 0,
+            flagLemmas: ["秩序"],
+            tokens: [
+              {
+                text: "秩序",
+                lemma: "秩序",
+                reading: "ちつじょ",
+                bucket: "word_box",
+              },
+              { text: "を守る。", lemma: null },
+            ],
+          },
+        ],
+      },
+      synthesis: {
+        episodeId: "sample-synced",
+        lang: "ja",
+        reportableTokens: 2,
+        knownTokens: 1,
+        new: [],
+        wordBox: [
+          {
+            lemma: "秩序",
+            reading: "ちつじょ",
+            pos: "noun",
+            bucket: "word_box",
+            occurrences: 1,
+            lineIndexes: [0],
+          },
+        ],
+      },
+    });
+  if (path === "/v2/words/ja/report")
+    return respond({ lang: "ja", new: [], wordBox: [] });
+  if (path === "/v2/review/ja/session")
+    return respond({
+      cards: [
+        {
+          lemma: "秩序",
+          direction:
+            new URL(String(input), location.origin).searchParams.get("mode") ??
+            "comprehension",
+          urgency: 1,
+          senses: [
+            {
+              senseKey: "order",
+              gloss: "order; discipline",
+              generated: false,
+              urgency: 1,
+              retrievability: 0.5,
+            },
+          ],
+          context: {
+            surface: "秩序",
+            source: "episode:sample-ep2:line:0",
+            atMs: 1,
+          },
+        },
+      ],
+      backlogSize: 1,
+      throughputPerDay: 1,
+      generatedAt: Date.now(),
+    });
+  if (path === "/v2/events/heard") return respond({ lemmas: 1 });
+  if (path === "/v2/events/flag")
+    return respond({
+      flagged: [{ lemma: "秩序", reading: "ちつじょ", bucket: "word_box" }],
+    });
+  if (path === "/v2/history/sessions") {
+    const params = new URL(String(input), location.origin).searchParams;
+    return respond({
+      sessions: [...qaImportedSessions.values()].filter(
+        (s) =>
+          s.startedAtMs >= Number(params.get("fromMs")) &&
+          s.startedAtMs < Number(params.get("toMs")),
+      ),
+    });
+  }
+  if (path === "/v2/events") {
+    for (const session of body.sessions ?? []) {
+      if (!session.source?.startsWith("import:netflix:")) continue;
+      if (session.engagedMs <= 0 || session.engagedMs > 300000)
+        throw Error("CSV QA received an invalid runtime chunk");
+      qaImportedSessions.set(session.id, session);
+    }
+    return respond({
+      stored: (body.sessions?.length ?? 0) + (body.actions?.length ?? 0),
+      maxSeq: qaImportedSessions.size,
+    });
+  }
+  if (path === "/v2/words/mark-known") return respond({ ok: true });
   if (path === "/v2/settings")
     return respond({
       settings: {
@@ -166,7 +304,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
         mediaIdentity: {
           value: {
             [identityKey]: { schema: 1, source: "sample-targets", identity },
-            [netflixFixtureKey]: {schema:1,source:netflixFixtureSource,identity:{...identity,episode:1}},
+            [netflixFixtureKey]: {
+              schema: 1,
+              source: netflixFixtureSource,
+              identity: { ...identity, episode: 1 },
+            },
           },
         },
       },
@@ -398,94 +540,174 @@ configureHostAudio({
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
 api.setToken("dev:mobile-qa");
-if(captureAvailable) void capture.selectOwner({owner:"dev:mobile-qa"});
+if (captureAvailable) void capture.selectOwner({ owner: "dev:mobile-qa" });
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
-let qaRecapUrl:string|null=null;
+let qaRecapUrl: string | null = null;
 configureRecapHost({
- existing:async()=>qaRecapUrl?{url:Capacitor.convertFileSrc(qaRecapUrl)}:null,
- build:async(_episode,segments)=>{
-  const blobUrl=URL.createObjectURL(await(await fetch('/qa-audio.m4a')).blob());
-  const source=await materializeAudio(blobUrl);
-  try {
-   const media=registerPlugin<{buildReel(options:unknown):Promise<{url:string}>}>('SaviMedia');
-   const result=await media.buildReel({url:source.url,segments});
-   if(qaRecapUrl)await Filesystem.deleteFile({path:qaRecapUrl}).catch(()=>{});
-   qaRecapUrl=result.url;return {url:Capacitor.convertFileSrc(result.url)};
-  } finally {await source.dispose();URL.revokeObjectURL(blobUrl);}
- }
+  existing: async () =>
+    qaRecapUrl ? { url: Capacitor.convertFileSrc(qaRecapUrl) } : null,
+  build: async (_episode, segments) => {
+    const blobUrl = URL.createObjectURL(
+      await (await fetch("/qa-audio.m4a")).blob(),
+    );
+    const source = await materializeAudio(blobUrl);
+    try {
+      const media = registerPlugin<{
+        buildReel(options: unknown): Promise<{ url: string }>;
+      }>("SaviMedia");
+      const result = await media.buildReel({ url: source.url, segments });
+      if (qaRecapUrl)
+        await Filesystem.deleteFile({ path: qaRecapUrl }).catch(() => {});
+      qaRecapUrl = result.url;
+      return { url: Capacitor.convertFileSrc(result.url) };
+    } finally {
+      await source.dispose();
+      URL.revokeObjectURL(blobUrl);
+    }
+  },
 });
-function CaptureChecks(){
-  const [captureCheck,setCaptureCheck]=useState("");
-  async function iosRecordingFixture(){
+function CaptureChecks() {
+  const [captureCheck, setCaptureCheck] = useState("");
+  async function iosRecordingFixture() {
     try {
       setCaptureCheck("Preparing original local recording fixture");
-      const plugin=registerPlugin<{qaFixture(input:{owner:string}):Promise<{durationMs:number}>}>("SaviCapture");
-      const result=await plugin.qaFixture({owner:"dev:mobile-qa"});
-      setCaptureCheck(`PASS: original local recording fixture · ${result.durationMs}ms · not a cross-app capture test`);
-    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+      const plugin = registerPlugin<{
+        qaFixture(input: { owner: string }): Promise<{ durationMs: number }>;
+      }>("SaviCapture");
+      const result = await plugin.qaFixture({ owner: "dev:mobile-qa" });
+      setCaptureCheck(
+        `PASS: original local recording fixture · ${result.durationMs}ms · ` +
+          `not a cross-app capture test`,
+      );
+    } catch (e) {
+      setCaptureCheck("FAIL: " + String(e));
+    }
   }
-  async function startSegmentCapture(){
+  async function startSegmentCapture() {
     try {
       setCaptureCheck("Opening consent for 10-second fixture parts");
-      const options={owner:"dev:mobile-qa",qaPartSeconds:10};
+      const options = { owner: "dev:mobile-qa", qaPartSeconds: 10 };
       await capture.start(options);
-      setCaptureCheck("Started accelerated capture. Play the original background sample, then stop after 30 seconds.");
-    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+      setCaptureCheck(
+        "Started accelerated capture. Play the original background sample, " +
+          "then stop after 30 seconds.",
+      );
+    } catch (e) {
+      setCaptureCheck("FAIL: " + String(e));
+    }
   }
-  async function checkCaptureSegments(){
+  async function checkCaptureSegments() {
     try {
-      const state=await capture.status({owner:"dev:mobile-qa"});
-      if(state.recording)throw Error("Stop capture before checking all parts");
-      const latest=state.entries.find(e=>e.sessionId);
-      if(!latest)throw Error("No segmented session found");
-      const parts=state.entries.filter(e=>e.sessionId===latest.sessionId).sort((a,b)=>a.partNumber!-b.partNumber!);
-      if(parts.length<3)throw Error("Record at least three parts");
-      let total=0,audible=0;
-      for(let i=0;i<parts.length;i++){
-        const part=parts[i];
-        if(part.partNumber!==i+1)throw Error("Part numbering has a gap");
-        const {url}=await capture.audio({owner:"dev:mobile-qa",id:part.id});
-        const data=await(await fetch(Capacitor.convertFileSrc(url))).arrayBuffer();
-        const wav=new DataView(data),bytes=wav.getUint32(40,true);
-        if(bytes!==data.byteLength-44||bytes>320000||!bytes)throw Error("Invalid part WAV size");
-        if(i<parts.length-1&&bytes!==320000)throw Error("A completed part is short");
-        if(part.durationMs!==Math.floor(bytes/32))throw Error("Part duration does not match PCM");
-        let energy=0;for(let n=44;n<data.byteLength;n+=2)energy+=Math.pow(wav.getInt16(n,true)/32768,2);
-        if(Math.sqrt(energy/(bytes/2))>=0.0001)audible++;
-        total+=bytes/32;
+      const state = await capture.status({ owner: "dev:mobile-qa" });
+      if (state.recording)
+        throw Error("Stop capture before checking all parts");
+      const latest = state.entries.find((e) => e.sessionId);
+      if (!latest) throw Error("No segmented session found");
+      const parts = state.entries
+        .filter((e) => e.sessionId === latest.sessionId)
+        .sort((a, b) => a.partNumber! - b.partNumber!);
+      if (parts.length < 3) throw Error("Record at least three parts");
+      let total = 0,
+        audible = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        if (part.partNumber !== i + 1) throw Error("Part numbering has a gap");
+        const { url } = await capture.audio({
+          owner: "dev:mobile-qa",
+          id: part.id,
+        });
+        const data = await (
+          await fetch(Capacitor.convertFileSrc(url))
+        ).arrayBuffer();
+        const wav = new DataView(data),
+          bytes = wav.getUint32(40, true);
+        if (bytes !== data.byteLength - 44 || bytes > 320000 || !bytes)
+          throw Error("Invalid part WAV size");
+        if (i < parts.length - 1 && bytes !== 320000)
+          throw Error("A completed part is short");
+        if (part.durationMs !== Math.floor(bytes / 32))
+          throw Error("Part duration does not match PCM");
+        let energy = 0;
+        for (let n = 44; n < data.byteLength; n += 2)
+          energy += Math.pow(wav.getInt16(n, true) / 32768, 2);
+        if (Math.sqrt(energy / (bytes / 2)) >= 0.0001) audible++;
+        total += bytes / 32;
       }
-      if(audible<2)throw Error("At least two parts must contain the original audio");
-      setCaptureCheck(`PASS: ${parts.length} numbered parts, ${total} ms exact PCM, ${audible} audible parts, one session`);
-    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+      if (audible < 2)
+        throw Error("At least two parts must contain the original audio");
+      setCaptureCheck(
+        `PASS: ${parts.length} numbered parts, ${total} ms exact PCM, ` +
+          `${audible} audible parts, one session`,
+      );
+    } catch (e) {
+      setCaptureCheck("FAIL: " + String(e));
+    }
   }
-  async function checkCaptureOwner(){
-    try{
-      const before=await capture.status({owner:"dev:mobile-qa"});
-      if(!before.recording)throw Error("Start an isolated recording first");
-      const previous=before.entries.find(e=>e.state==="recording");
-      if(!previous)throw Error("Recording did not start");
-      await capture.selectOwner({owner:"dev:other-capture-qa"});
-      const other=await capture.status({owner:"dev:other-capture-qa"});
-      if(other.recording||other.entries.length)throw Error("Other account could see a recording");
-      let rejected=false;
-      try{await capture.audio({owner:"dev:other-capture-qa",id:previous.id})}catch{rejected=true}
-      if(!rejected)throw Error("Other account could open audio");
-      await capture.selectOwner({owner:"dev:mobile-qa"});
-      const deadline=Date.now()+10000;
-      while((await capture.status({owner:"dev:mobile-qa"})).recording){if(Date.now()>deadline)throw Error("Recording did not stop on account change");await new Promise(r=>setTimeout(r,100))}
-      setCaptureCheck("PASS: account change stopped recording and isolated its audio");
-    }catch(e){setCaptureCheck("FAIL: "+String(e))}
-    finally{await capture.selectOwner({owner:"dev:mobile-qa"})}
+  async function checkCaptureOwner() {
+    try {
+      const before = await capture.status({ owner: "dev:mobile-qa" });
+      if (!before.recording) throw Error("Start an isolated recording first");
+      const previous = before.entries.find((e) => e.state === "recording");
+      if (!previous) throw Error("Recording did not start");
+      await capture.selectOwner({ owner: "dev:other-capture-qa" });
+      const other = await capture.status({ owner: "dev:other-capture-qa" });
+      if (other.recording || other.entries.length)
+        throw Error("Other account could see a recording");
+      let rejected = false;
+      try {
+        await capture.audio({ owner: "dev:other-capture-qa", id: previous.id });
+      } catch {
+        rejected = true;
+      }
+      if (!rejected) throw Error("Other account could open audio");
+      await capture.selectOwner({ owner: "dev:mobile-qa" });
+      const deadline = Date.now() + 10000;
+      while ((await capture.status({ owner: "dev:mobile-qa" })).recording) {
+        if (Date.now() > deadline)
+          throw Error("Recording did not stop on account change");
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      setCaptureCheck(
+        "PASS: account change stopped recording and isolated its audio",
+      );
+    } catch (e) {
+      setCaptureCheck("FAIL: " + String(e));
+    } finally {
+      await capture.selectOwner({ owner: "dev:mobile-qa" });
+    }
   }
 
-  return <section className="p-3 space-y-3 native-checks"><p role="status">{captureCheck}</p><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button>{Capacitor.getPlatform()==="ios"?<button onClick={()=>void iosRecordingFixture()}>Prepare iOS local recording fixture</button>:<button onClick={()=>void startSegmentCapture()}>Start 10-second capture parts</button>}<button onClick={()=>void checkCaptureSegments()}>Verify capture parts</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button></section>;
+  return (
+    <section className="p-3 space-y-3 native-checks">
+      <p role="status">{captureCheck}</p>
+      <button onClick={() => setAppLang("en")}>
+        Prepare device capture QA
+      </button>
+      {Capacitor.getPlatform() === "ios" ? (
+        <button onClick={() => void iosRecordingFixture()}>
+          Prepare iOS local recording fixture
+        </button>
+      ) : (
+        <button onClick={() => void startSegmentCapture()}>
+          Start 10-second capture parts
+        </button>
+      )}
+      <button onClick={() => void checkCaptureSegments()}>
+        Verify capture parts
+      </button>
+      <NativeCapturePanel owner="dev:mobile-qa" />
+      <button onClick={() => void checkCaptureOwner()}>
+        Check capture account isolation
+      </button>
+    </section>
+  );
 }
 function NativeChecks() {
-  const [speechModelId,setSpeechModelId]=useState("native-tiny");
-  const [speechLang,setSpeechLang]=useState<"en"|"ja">("en");
+  const [speechModelId, setSpeechModelId] = useState("native-tiny");
+  const [speechLang, setSpeechLang] = useState<"en" | "ja">("en");
   // Japanese fixture is 3.716s; leave a small margin for decoder rounding.
-  const speechClipEndMs=speechLang==="ja"?3700:10000;
+  const speechClipEndMs = speechLang === "ja" ? 3700 : 10000;
   const [status, setStatus] = useState("");
   const [blobStatus, setBlobStatus] = useState("");
   async function testBlob() {
@@ -510,7 +732,7 @@ function NativeChecks() {
     element.addEventListener(
       "error",
       () => {
-        setBlobStatus("FAIL: imported audio: "+(element as any).diagnostic);
+        setBlobStatus("FAIL: imported audio: " + (element as any).diagnostic);
         cleanup();
       },
       { once: true },
@@ -520,95 +742,206 @@ function NativeChecks() {
 
   async function testRecap() {
     setBlobStatus("Building native recap…");
-    const blob=await(await fetch('/qa-fragmented-audio.m4a')).blob();
-    const blobUrl=URL.createObjectURL(blob);
-    let materialized:Awaited<ReturnType<typeof materializeAudio>>|undefined;
-    let resultUrl:string|undefined;
-    let player:HTMLAudioElement|undefined;
+    const blob = await (await fetch("/qa-fragmented-audio.m4a")).blob();
+    const blobUrl = URL.createObjectURL(blob);
+    let materialized: Awaited<ReturnType<typeof materializeAudio>> | undefined;
+    let resultUrl: string | undefined;
+    let player: HTMLAudioElement | undefined;
     try {
-      materialized=await materializeAudio(blobUrl);
-      const plugin=registerPlugin<{buildReel(options:unknown):Promise<{url:string}>}>('SaviMedia');
-      const result=await plugin.buildReel({url:materialized.url,segments:[{startMs:12500,endMs:14500},{silenceMs:400},{startMs:12500,endMs:14500}]});
-      resultUrl=result.url;
-      player=nativeAudio(Capacitor.convertFileSrc(result.url));
-      await new Promise<void>((resolve,reject)=>{
-        const timeout=setTimeout(()=>reject(Error('Recap timed out')),15000);
-        player!.addEventListener('loadedmetadata',()=>{
-          if(Math.abs(player!.duration-4.4)>0.12){clearTimeout(timeout);reject(Error('Recap duration '+player!.duration));return;}
-          void player!.play().catch(reject);
-        },{once:true});
-        player!.addEventListener('ended',()=>{clearTimeout(timeout);resolve();},{once:true});
-        player!.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Recap decode'));},{once:true});
+      materialized = await materializeAudio(blobUrl);
+      const plugin = registerPlugin<{
+        buildReel(options: unknown): Promise<{ url: string }>;
+      }>("SaviMedia");
+      const result = await plugin.buildReel({
+        url: materialized.url,
+        segments: [
+          { startMs: 12500, endMs: 14500 },
+          { silenceMs: 400 },
+          { startMs: 12500, endMs: 14500 },
+        ],
+      });
+      resultUrl = result.url;
+      player = nativeAudio(Capacitor.convertFileSrc(result.url));
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(Error("Recap timed out")),
+          15000,
+        );
+        player!.addEventListener(
+          "loadedmetadata",
+          () => {
+            if (Math.abs(player!.duration - 4.4) > 0.12) {
+              clearTimeout(timeout);
+              reject(Error("Recap duration " + player!.duration));
+              return;
+            }
+            void player!.play().catch(reject);
+          },
+          { once: true },
+        );
+        player!.addEventListener(
+          "ended",
+          () => {
+            clearTimeout(timeout);
+            resolve();
+          },
+          { once: true },
+        );
+        player!.addEventListener(
+          "error",
+          () => {
+            clearTimeout(timeout);
+            reject(Error("Recap decode"));
+          },
+          { once: true },
+        );
         player!.load();
       });
-      setBlobStatus('PASS: native recap exported and played');
-    } catch(e){setBlobStatus('FAIL: '+String(e));}
-    finally {
-      (player as any)?.dispose?.();await materialized?.dispose();URL.revokeObjectURL(blobUrl);
-      if(resultUrl)await Filesystem.deleteFile({path:resultUrl}).catch(()=>{});
+      setBlobStatus("PASS: native recap exported and played");
+    } catch (e) {
+      setBlobStatus("FAIL: " + String(e));
+    } finally {
+      (player as any)?.dispose?.();
+      await materialized?.dispose();
+      URL.revokeObjectURL(blobUrl);
+      if (resultUrl)
+        await Filesystem.deleteFile({ path: resultUrl }).catch(() => {});
     }
   }
 
   async function testRemote() {
-    setBlobStatus('Checking native line controls…');
-    const audio=nativeAudio(new URL('/qa-audio.m4a',location.href).href) as HTMLAudioElement & {id:string;setMediaInfo:(info:unknown)=>void};
-    const plugin=registerPlugin<{next(o:{id:string}):Promise<void>;previous(o:{id:string}):Promise<void>}>('SaviPlayback');
-    const wait=async(position:number)=>{
+    setBlobStatus("Checking native line controls…");
+    const audio = nativeAudio(
+      new URL("/qa-audio.m4a", location.href).href,
+    ) as HTMLAudioElement & {
+      id: string;
+      setMediaInfo: (info: unknown) => void;
+    };
+    const plugin = registerPlugin<{
+      next(o: { id: string }): Promise<void>;
+      previous(o: { id: string }): Promise<void>;
+    }>("SaviPlayback");
+    const wait = async (position: number) => {
       // Setters update optimistically; let the native decoder finish its seek.
-      await new Promise(r=>setTimeout(r,200));
-      for(let n=0;n<80;n++){if(audio.readyState&&Math.abs(audio.currentTime-position)<0.15)return;await new Promise(r=>setTimeout(r,50));}
-      throw Error('Expected '+position+', got '+audio.currentTime);
+      await new Promise((r) => setTimeout(r, 200));
+      for (let n = 0; n < 80; n++) {
+        if (audio.readyState && Math.abs(audio.currentTime - position) < 0.15)
+          return;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw Error("Expected " + position + ", got " + audio.currentTime);
     };
     try {
-      audio.setMediaInfo({title:'QA line navigation',lineStartsMs:[1000,3000,7000]});audio.load();await wait(0);
-      audio.currentTime=1;await wait(1);await plugin.next({id:audio.id});await wait(3);
-      audio.currentTime=3.3;await wait(3.3);await plugin.previous({id:audio.id});await wait(1);
-      audio.currentTime=6;await wait(6);await plugin.previous({id:audio.id});await wait(3);
-      setBlobStatus('PASS: native line controls and seeking');
-    }catch(error){setBlobStatus('FAIL: '+String(error));}
-    finally{(audio as any).dispose?.();}
+      audio.setMediaInfo({
+        title: "QA line navigation",
+        lineStartsMs: [1000, 3000, 7000],
+      });
+      audio.load();
+      await wait(0);
+      audio.currentTime = 1;
+      await wait(1);
+      await plugin.next({ id: audio.id });
+      await wait(3);
+      audio.currentTime = 3.3;
+      await wait(3.3);
+      await plugin.previous({ id: audio.id });
+      await wait(1);
+      audio.currentTime = 6;
+      await wait(6);
+      await plugin.previous({ id: audio.id });
+      await wait(3);
+      setBlobStatus("PASS: native line controls and seeking");
+    } catch (error) {
+      setBlobStatus("FAIL: " + String(error));
+    } finally {
+      (audio as any).dispose?.();
+    }
   }
   async function testSpeech() {
-    setBlobStatus('Checking installed speech…');
-    const plugin=registerPlugin<{voices():Promise<{voices:{lang:string}[]}>;speak(options:{text:string;lang:string}):Promise<void>}>('SaviSpeech');
+    setBlobStatus("Checking installed speech…");
+    const plugin = registerPlugin<{
+      voices(): Promise<{ voices: { lang: string }[] }>;
+      speak(options: { text: string; lang: string }): Promise<void>;
+    }>("SaviSpeech");
     try {
-      const result=await plugin.voices();
-      const voice=result.voices.find(v=>v.lang.startsWith('en'));
-      if(!voice){setBlobStatus('UNAVAILABLE: no installed English voice');return;}
-      await plugin.speak({text:'Savi native speech test.',lang:voice.lang});
-      setBlobStatus('PASS: native installed voice spoken');
-    }catch(error){setBlobStatus('FAIL: '+String(error));}
+      const result = await plugin.voices();
+      const voice = result.voices.find((v) => v.lang.startsWith("en"));
+      if (!voice) {
+        setBlobStatus("UNAVAILABLE: no installed English voice");
+        return;
+      }
+      await plugin.speak({
+        text: "Savi native speech test.",
+        lang: voice.lang,
+      });
+      setBlobStatus("PASS: native installed voice spoken");
+    } catch (error) {
+      setBlobStatus("FAIL: " + String(error));
+    }
   }
   async function testFragmented() {
     setBlobStatus("Checking fragmented capture…");
     const blob = await (await fetch("/qa-fragmented-audio.m4a")).blob();
     const url = URL.createObjectURL(blob);
     const element = nativeAudio(url, { startMs: 12500, endMs: 14500 });
-    let started = false, phase = 0;
-    const cleanup = () => { (element as any).dispose?.(); URL.revokeObjectURL(url); };
-    element.addEventListener("loadedmetadata", () => {
-      if (Math.abs(element.duration - 30.26) > 0.1 || Math.abs(element.currentTime - 12.5) > 0.05) {
-        setBlobStatus("FAIL: fragmented capture duration or seek"); cleanup(); return;
-      }
-      started = true;
-      void element.play().catch(() => { setBlobStatus("FAIL: fragmented capture play"); cleanup(); });
-    }, { once: true });
+    let started = false,
+      phase = 0;
+    const cleanup = () => {
+      (element as any).dispose?.();
+      URL.revokeObjectURL(url);
+    };
+    element.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (
+          Math.abs(element.duration - 30.26) > 0.1 ||
+          Math.abs(element.currentTime - 12.5) > 0.05
+        ) {
+          setBlobStatus("FAIL: fragmented capture duration or seek");
+          cleanup();
+          return;
+        }
+        started = true;
+        void element.play().catch(() => {
+          setBlobStatus("FAIL: fragmented capture play");
+          cleanup();
+        });
+      },
+      { once: true },
+    );
     element.addEventListener("ended", () => {
       const boundary = phase === 0 ? 14.5 : 23.5;
-      if (!started || element.currentTime < boundary || element.currentTime > boundary + 0.2) {
-        setBlobStatus("FAIL: fragmented capture boundary"); cleanup(); return;
+      if (
+        !started ||
+        element.currentTime < boundary ||
+        element.currentTime > boundary + 0.2
+      ) {
+        setBlobStatus("FAIL: fragmented capture boundary");
+        cleanup();
+        return;
       }
       if (phase++ === 0) {
         (element as any).setPlaybackBoundary(23500);
         element.currentTime = 21.5;
-        void element.play().catch(() => { setBlobStatus("FAIL: fragmented capture replay"); cleanup(); });
+        void element.play().catch(() => {
+          setBlobStatus("FAIL: fragmented capture replay");
+          cleanup();
+        });
       } else {
-        setBlobStatus("PASS: fragmented capture decoded, sought and clipped"); cleanup();
+        setBlobStatus("PASS: fragmented capture decoded, sought and clipped");
+        cleanup();
       }
     });
-    element.addEventListener("error", () => {
-      setBlobStatus("FAIL: fragmented capture: " + (element as any).diagnostic); cleanup();
-    }, { once: true });
+    element.addEventListener(
+      "error",
+      () => {
+        setBlobStatus(
+          "FAIL: fragmented capture: " + (element as any).diagnostic,
+        );
+        cleanup();
+      },
+      { once: true },
+    );
     element.load();
   }
 
@@ -696,73 +1029,264 @@ function NativeChecks() {
   return (
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
-      <label className="block">QA speech model<select className="block min-h-11 w-full" value={speechModelId} onChange={e=>setSpeechModelId(e.target.value)}>{nativeTranscription.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
-      <label className="block">QA speech language<select className="block min-h-11 w-full" value={speechLang} onChange={e=>setSpeechLang(e.target.value as "en"|"ja")}><option value="en">English</option><option value="ja">Japanese</option></select></label>
-      <button onClick={()=>void(async()=>{
-        const blob=await(await fetch(modernAnkiCollectionUrl)).blob();
-        await nativeFileExport({filename:'Savi-QA-collection.colpkg',mime:'application/octet-stream',blob});
-      })().catch(e=>setBlobStatus(String(e)))}>Save Anki collection QA fixture</button>
-      {Capacitor.getPlatform()==="ios"&&<button onClick={()=>void(async()=>{
-        resetAnkiKnowledgeStatus();
-        const status=await refreshAnkiKnowledge('ja',{force:true});
-        if(status.state!=='ready')throw Error(status.note??'Import failed');
-        setBlobStatus(`PASS: ${status.entries} imported Anki evidence entries saved only to QA memory`);
-      })().catch(e=>setBlobStatus(String(e)))}>Import Anki evidence</button>}
-      {captureAvailable&&<CaptureChecks/>}
-      <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
+      <label className="block">
+        QA speech model
+        <select
+          className="block min-h-11 w-full"
+          value={speechModelId}
+          onChange={(e) => setSpeechModelId(e.target.value)}
+        >
+          {nativeTranscription.models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        QA speech language
+        <select
+          className="block min-h-11 w-full"
+          value={speechLang}
+          onChange={(e) => setSpeechLang(e.target.value as "en" | "ja")}
+        >
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+        </select>
+      </label>
+      <button
+        onClick={() =>
+          void (async () => {
+            const blob = await (await fetch(modernAnkiCollectionUrl)).blob();
+            await nativeFileExport({
+              filename: "Savi-QA-collection.colpkg",
+              mime: "application/octet-stream",
+              blob,
+            });
+          })().catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Save Anki collection QA fixture
+      </button>
+      {Capacitor.getPlatform() === "ios" && (
+        <button
+          onClick={() =>
+            void (async () => {
+              resetAnkiKnowledgeStatus();
+              const status = await refreshAnkiKnowledge("ja", { force: true });
+              if (status.state !== "ready")
+                throw Error(status.note ?? "Import failed");
+              setBlobStatus(
+                `PASS: ${status.entries} imported Anki evidence entries ` +
+                  `saved only to QA memory`,
+              );
+            })().catch((e) => setBlobStatus(String(e)))
+          }
+        >
+          Import Anki evidence
+        </button>
+      )}
+      {captureAvailable && <CaptureChecks />}
+      <button
+        onClick={() => {
+          location.href = "/?readingQA=1&expression=1&studyOffline=1";
+        }}
+      >
+        Open offline dictionary QA
+      </button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
-      <button onClick={() => void testFragmented()}>Test fragmented capture</button>
+      <button onClick={() => void testFragmented()}>
+        Test fragmented capture
+      </button>
       <button onClick={testRecap}>Test native recap export</button>
-      {Capacitor.getPlatform()==="android"&&<><button onClick={()=>void(async()=>{
-        setBlobStatus('Reading isolated AnkiDroid QA collection…');
-        const before=await ankiDroid.read();
-        resetAnkiKnowledgeStatus();
-        const status=await refreshAnkiKnowledge('ja',{force:true});
-        if(status.state!=='ready')throw Error(status.note??'Anki evidence refresh failed');
-        const after=await ankiDroid.read();
-        if(JSON.stringify(before.notes)!==JSON.stringify(after.notes))throw Error('Anki collection changed during the read');
-        const cards=before.notes.flatMap(n=>n.cards);
-        if(!qaAnkiSnapshot?.entries.length||!cards.length)throw Error('Isolated Japanese Anki QA fixture is missing');
-        setBlobStatus(`PASS: AnkiDroid ${before.notes.length} notes, ${cards.length} cards unchanged; ${qaAnkiSnapshot.entries.length} evidence entries saved only to QA memory`);
-      })().catch(e=>setBlobStatus('FAIL: '+String(e)))}>Test AnkiDroid evidence</button></>}
-      <button onClick={()=>void nativeAnkiExport({key:"fixture-only",deck:"Savi QA",front:"秩序を守る。",back:"Keep order.",reading:"ちつじょ"}).catch(e=>setBlobStatus(String(e)))}>Test Anki deck export</button>
-      <button onClick={()=>void(async()=>{
-        setBlobStatus("Transcribing original QA speech locally…");
-        const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
-        const blob=await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob();
-        const data=await readingClip(blob,0,speechClipEndMs);
-        await Filesystem.writeFile({path:'transcription-qa.wav',directory:Directory.Cache,data});
-        const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'original-speech.wav',{type:'audio/wav'});
-        const result=await nativeTranscription.transcribe(file,speechLang,speechModelId,setBlobStatus,new AbortController().signal);
-        setBlobStatus('Local transcript: ['+speechModelId+'] ['+speechLang+'] '+result.sentences.map(s=>s.text).join(' '));
-      })().catch(e=>setBlobStatus(String(e)))}>Test on-device transcription</button>
-      <button onClick={()=>void(async()=>{
-        const {ReadingRepository}=await import('../../../packages/ui/src/lib/readingRepository');
-        const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
-        const data=await readingClip(await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob(),0,speechClipEndMs);
-        const repository=new ReadingRepository(`${location.origin}|dev:reading-qa`);
-        await repository.cache.put(`account:${repository.scope}:import-draft`,{text:null,audio:{name:`Original ${speechLang} speech.wav`,type:'audio/wav',bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer},title:'Original speech transcription',author:'Savi QA',model:speechModelId,align:false});
-        const {setAppLang}=await import('../../../packages/ui/src/lib/appLang');
-        setAppLang(speechLang);
-        setBlobStatus('Transcription import prepared. Open Reading, then Add a book.');
-      })().catch(e=>setBlobStatus(String(e)))}>Prepare transcription import</button>
-      <button onClick={()=>void(async()=>{
-        const blob=await(await fetch('/qa-audio.m4a')).blob();
-        const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let inferenceStart=0;
-        try {
-          await nativeTranscription.transcribe(new File([blob],'cancel-original.m4a',{type:blob.type}),'en',speechModelId,status=>{
-            setBlobStatus(status);
-            if(status.startsWith('Transcribing on this device')){inferenceStart=performance.now();timer=setTimeout(()=>controller.abort(),250);}
-          },controller.signal);
-          throw Error('Inference finished before cancellation was exercised');
-        }catch(error){
-          if(!controller.signal.aborted||!inferenceStart||performance.now()-inferenceStart>10000)throw error;
-          setBlobStatus('PASS: native transcription cancelled');
-        }finally{if(timer)clearTimeout(timer);}
-      })().catch(e=>setBlobStatus(String(e)))}>Test native transcription cancellation</button>
+      {Capacitor.getPlatform() === "android" && (
+        <>
+          <button
+            onClick={() =>
+              void (async () => {
+                setBlobStatus("Reading isolated AnkiDroid QA collection…");
+                const before = await ankiDroid.read();
+                resetAnkiKnowledgeStatus();
+                const status = await refreshAnkiKnowledge("ja", {
+                  force: true,
+                });
+                if (status.state !== "ready")
+                  throw Error(status.note ?? "Anki evidence refresh failed");
+                const after = await ankiDroid.read();
+                if (
+                  JSON.stringify(before.notes) !== JSON.stringify(after.notes)
+                )
+                  throw Error("Anki collection changed during the read");
+                const cards = before.notes.flatMap((n) => n.cards);
+                if (!qaAnkiSnapshot?.entries.length || !cards.length)
+                  throw Error("Isolated Japanese Anki QA fixture is missing");
+                setBlobStatus(
+                  `PASS: AnkiDroid ${before.notes.length} notes, ` +
+                    `${cards.length} cards unchanged; ` +
+                    `${qaAnkiSnapshot.entries.length} evidence entries ` +
+                    `saved only to QA memory`,
+                );
+              })().catch((e) => setBlobStatus("FAIL: " + String(e)))
+            }
+          >
+            Test AnkiDroid evidence
+          </button>
+        </>
+      )}
+      <button
+        onClick={() =>
+          void nativeAnkiExport({
+            key: "fixture-only",
+            deck: "Savi QA",
+            front: "秩序を守る。",
+            back: "Keep order.",
+            reading: "ちつじょ",
+          }).catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Test Anki deck export
+      </button>
+      <button
+        onClick={() =>
+          void (async () => {
+            setBlobStatus("Transcribing original QA speech locally…");
+            const { readingClip } =
+              await import("../../../packages/ui/src/lib/readingLocalTools");
+            const blob = await (
+              await fetch(
+                speechLang === "ja" ? "/qa-speech-ja.m4a" : "/qa-audio.m4a",
+              )
+            ).blob();
+            const data = await readingClip(blob, 0, speechClipEndMs);
+            await Filesystem.writeFile({
+              path: "transcription-qa.wav",
+              directory: Directory.Cache,
+              data,
+            });
+            const file = new File(
+              [Uint8Array.from(atob(data), (c) => c.charCodeAt(0))],
+              "original-speech.wav",
+              { type: "audio/wav" },
+            );
+            const result = await nativeTranscription.transcribe(
+              file,
+              speechLang,
+              speechModelId,
+              setBlobStatus,
+              new AbortController().signal,
+            );
+            setBlobStatus(
+              "Local transcript: [" +
+                speechModelId +
+                "] [" +
+                speechLang +
+                "] " +
+                result.sentences.map((s) => s.text).join(" "),
+            );
+          })().catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Test on-device transcription
+      </button>
+      <button
+        onClick={() =>
+          void (async () => {
+            const { ReadingRepository } =
+              await import("../../../packages/ui/src/lib/readingRepository");
+            const { readingClip } =
+              await import("../../../packages/ui/src/lib/readingLocalTools");
+            const data = await readingClip(
+              await (
+                await fetch(
+                  speechLang === "ja" ? "/qa-speech-ja.m4a" : "/qa-audio.m4a",
+                )
+              ).blob(),
+              0,
+              speechClipEndMs,
+            );
+            const repository = new ReadingRepository(
+              `${location.origin}|dev:reading-qa`,
+            );
+            await repository.cache.put(
+              `account:${repository.scope}:import-draft`,
+              {
+                text: null,
+                audio: {
+                  name: `Original ${speechLang} speech.wav`,
+                  type: "audio/wav",
+                  bytes: Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+                    .buffer,
+                },
+                title: "Original speech transcription",
+                author: "Savi QA",
+                model: speechModelId,
+                align: false,
+              },
+            );
+            const { setAppLang } =
+              await import("../../../packages/ui/src/lib/appLang");
+            setAppLang(speechLang);
+            setBlobStatus(
+              "Transcription import prepared. Open Reading, then Add a book.",
+            );
+          })().catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Prepare transcription import
+      </button>
+      <button
+        onClick={() =>
+          void (async () => {
+            const blob = await (await fetch("/qa-audio.m4a")).blob();
+            const controller = new AbortController();
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            let inferenceStart = 0;
+            try {
+              await nativeTranscription.transcribe(
+                new File([blob], "cancel-original.m4a", { type: blob.type }),
+                "en",
+                speechModelId,
+                (status) => {
+                  setBlobStatus(status);
+                  if (status.startsWith("Transcribing on this device")) {
+                    inferenceStart = performance.now();
+                    timer = setTimeout(() => controller.abort(), 250);
+                  }
+                },
+                controller.signal,
+              );
+              throw Error(
+                "Inference finished before cancellation was exercised",
+              );
+            } catch (error) {
+              if (
+                !controller.signal.aborted ||
+                !inferenceStart ||
+                performance.now() - inferenceStart > 10000
+              )
+                throw error;
+              setBlobStatus("PASS: native transcription cancelled");
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          })().catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Test native transcription cancellation
+      </button>
       <button onClick={testRemote}>Test native line controls</button>
       <button onClick={testSpeech}>Test native speech</button>
-      <button onClick={()=>void nativeFileExport({filename:'savi-qa-export.json',mime:'application/json',blob:new Blob(['{"fixture":true}'],{type:'application/json'})}).catch(e=>setBlobStatus(String(e)))}>Test native export</button>
+      <button
+        onClick={() =>
+          void nativeFileExport({
+            filename: "savi-qa-export.json",
+            mime: "application/json",
+            blob: new Blob(['{"fixture":true}'], { type: "application/json" }),
+          }).catch((e) => setBlobStatus(String(e)))
+        }
+      >
+        Test native export
+      </button>
       <p role="status">{blobStatus}</p>
       <p>Isolated synthetic QA. No personal account activity.</p>
       <button onClick={() => void check()}>Run native checks</button>
@@ -838,13 +1362,30 @@ function NativeChecks() {
   );
 }
 function ImportHistoryCheck() {
-  const [status,setStatus]=useState("");
-  return <><button className="min-h-11" onClick={()=>void(async()=>{
-    await queue.drain(api,daemonApi);
-    const sessions=[...qaImportedSessions.values()];
-    const minutes=sessions.reduce((n,s)=>n+s.engagedMs,0)/60000;
-    setStatus(`${sessions.length===11&&minutes===54?'PASS':'FAIL'}: ${minutes} imported minutes in ${sessions.length} unique chunks; QA memory only.`);
-  })().catch(e=>setStatus(String(e)))}>Check imported runtime</button><p role="status">{status}</p></>;
+  const [status, setStatus] = useState("");
+  return (
+    <>
+      <button
+        className="min-h-11"
+        onClick={() =>
+          void (async () => {
+            await queue.drain(api, daemonApi);
+            const sessions = [...qaImportedSessions.values()];
+            const minutes =
+              sessions.reduce((n, s) => n + s.engagedMs, 0) / 60000;
+            setStatus(
+              (sessions.length === 11 && minutes === 54 ? "PASS" : "FAIL") +
+                `: ${minutes} imported minutes in ${sessions.length} ` +
+                `unique chunks; QA memory only.`,
+            );
+          })().catch((e) => setStatus(String(e)))
+        }
+      >
+        Check imported runtime
+      </button>
+      <p role="status">{status}</p>
+    </>
+  );
 }
 function ImportPreviewSample() {
   const [rows, setRows] = useState<NetflixPreviewRow[]>(
@@ -897,19 +1438,54 @@ function ImportPreviewSample() {
     />
   );
 }
-const sampleEpisode={id:'sample-synced',title:'Synced episode QA',lang:'ja',source:'drive',lineCount:1,durationMs:30000,takeCount:1,captureId:'qa-only',drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode;
-function PlayerSample(){
- const [synthesis,setSynthesis]=useState(false);
- return synthesis?<SynthesisView episode={sampleEpisode} onBack={()=>setSynthesis(false)}/>:<PlayerView episode={sampleEpisode} onBack={()=>location.reload()} onSynthesis={()=>setSynthesis(true)}/>;
+const sampleEpisode = {
+  id: "sample-synced",
+  title: "Synced episode QA",
+  lang: "ja",
+  source: "drive",
+  lineCount: 1,
+  durationMs: 30000,
+  takeCount: 1,
+  captureId: "qa-only",
+  drive: { audioFileId: "qa-only", sidecarFileId: "qa-only" },
+} as LibraryEpisode;
+function PlayerSample() {
+  const [synthesis, setSynthesis] = useState(false);
+  return synthesis ? (
+    <SynthesisView episode={sampleEpisode} onBack={() => setSynthesis(false)} />
+  ) : (
+    <PlayerView
+      episode={sampleEpisode}
+      onBack={() => location.reload()}
+      onSynthesis={() => setSynthesis(true)}
+    />
+  );
 }
 function QAShell() {
-  const [tab, setTab] = useState(new URLSearchParams(location.search).has("sleepTimerQA") ? "player" : "review");
+  const [tab, setTab] = useState(
+    new URLSearchParams(location.search).has("sleepTimerQA")
+      ? "player"
+      : "review",
+  );
   return (
     <>
       <div className="qa-toolbar">
         <strong>Savi QA</strong>
-        <button aria-label="Open Stats display QA" onClick={()=>{location.href="/?statsQA=1";}}>stats</button>
-        <button onClick={()=>{location.href="/?downloadsQA=1";}}>downloads</button>
+        <button
+          aria-label="Open Stats display QA"
+          onClick={() => {
+            location.href = "/?statsQA=1";
+          }}
+        >
+          stats
+        </button>
+        <button
+          onClick={() => {
+            location.href = "/?downloadsQA=1";
+          }}
+        >
+          downloads
+        </button>
         <button
           aria-label="Open reading QA"
           onClick={() => {
@@ -918,14 +1494,28 @@ function QAShell() {
         >
           reading
         </button>
-        {["review", "native", "capture", "import", "targets", "player", "SRS"].map((t) => (
+        {[
+          "review",
+          "native",
+          "capture",
+          "import",
+          "targets",
+          "player",
+          "SRS",
+        ].map((t) => (
           <button key={t} onClick={() => setTab(t)}>
             {t}
           </button>
         ))}
       </div>
       <AppShell route={{ page: "review" }}>
-        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "player" ? <PlayerSample/> : tab === "native" ? (
+        {tab === "capture" ? (
+          <CaptureChecks />
+        ) : tab === "SRS" ? (
+          <ReviewView embedded />
+        ) : tab === "player" ? (
+          <PlayerSample />
+        ) : tab === "native" ? (
           <NativeChecks />
         ) : tab === "import" ? (
           <div className="p-3">
@@ -946,4 +1536,9 @@ function QAShell() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<><NativeAnkiImportDialog owner="dev:mobile-qa"/><QAShell /></>);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <NativeAnkiImportDialog owner="dev:mobile-qa" />
+    <QAShell />
+  </>,
+);

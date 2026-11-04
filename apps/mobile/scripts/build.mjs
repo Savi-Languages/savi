@@ -10,10 +10,13 @@ const args = process.argv.slice(2),
 const target = args.find((a) => !a.startsWith("--")) ?? "all";
 if (!["ios", "ios-device", "android", "all"].includes(target))
   throw Error(
-    "Usage: node apps/mobile/scripts/build.mjs [ios|ios-device|android|all] [--qa]",
+    "Usage: node apps/mobile/scripts/build.mjs [ios|ios-device|android|all] " +
+      "[--qa]",
   );
 if (target === "ios-device" && !process.env.SAVI_DEVELOPMENT_TEAM)
-  throw Error("Set SAVI_DEVELOPMENT_TEAM to an existing Apple development team.");
+  throw Error(
+    "Set SAVI_DEVELOPMENT_TEAM to an existing Apple development team.",
+  );
 const mode = qa ? "qa" : "app",
   bundle = "com.savilanguages.mobile" + (qa ? ".qa" : "");
 const output = resolve(root, "artifacts/mobile", mode);
@@ -42,7 +45,10 @@ if (target === "android" || target === "all") {
 }
 if (target === "ios" || target === "ios-device" || target === "all") {
   const device = target === "ios-device";
-  const derived = resolve(root, ".test-runtime/native-" + (device ? (qa ? "qa-device" : "device") : mode));
+  const derived = resolve(
+    root,
+    ".test-runtime/native-" + (device ? (qa ? "qa-device" : "device") : mode),
+  );
   run("xcodebuild", [
     "-project",
     "apps/mobile/ios/App/App.xcodeproj",
@@ -55,7 +61,12 @@ if (target === "ios" || target === "ios-device" || target === "all") {
     "-derivedDataPath",
     derived,
     "CODE_SIGNING_ALLOWED=YES",
-    ...(device ? ["CODE_SIGN_IDENTITY=Apple Development", "DEVELOPMENT_TEAM=" + env.SAVI_DEVELOPMENT_TEAM] : ["CODE_SIGN_IDENTITY=-"]),
+    ...(device
+      ? [
+          "CODE_SIGN_IDENTITY=Apple Development",
+          "DEVELOPMENT_TEAM=" + env.SAVI_DEVELOPMENT_TEAM,
+        ]
+      : ["CODE_SIGN_IDENTITY=-"]),
     "SAVI_BUNDLE_ID=" + bundle,
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=" + (qa ? "DEBUG SAVI_QA" : "DEBUG"),
     "SAVI_APP_NAME=" + (qa ? "Savi QA" : "Savi"),
@@ -65,16 +76,27 @@ if (target === "ios" || target === "ios-device" || target === "all") {
   if (device) {
     const payload = resolve(derived, "ipa/Payload");
     mkdirSync(payload, { recursive: true });
-    run("ditto", [resolve(derived, "Build/Products/Debug-iphoneos/App.app"), resolve(payload, "Savi.app")]);
-    run("ditto", ["-c", "-k", "--keepParent", payload, resolve(output, "Savi-" + mode + "-development.ipa")]);
-  } else run("ditto", [
-    "-c",
-    "-k",
-    "--keepParent",
-    resolve(derived, "Build/Products/Debug-iphonesimulator/App.app"),
-    resolve(output, "Savi-" + mode + "-simulator.zip"),
-  ]);
+    run("ditto", [
+      resolve(derived, "Build/Products/Debug-iphoneos/App.app"),
+      resolve(payload, "Savi.app"),
+    ]);
+    run("ditto", [
+      "-c",
+      "-k",
+      "--keepParent",
+      payload,
+      resolve(output, "Savi-" + mode + "-development.ipa"),
+    ]);
+  } else
+    run("ditto", [
+      "-c",
+      "-k",
+      "--keepParent",
+      resolve(derived, "Build/Products/Debug-iphonesimulator/App.app"),
+      resolve(output, "Savi-" + mode + "-simulator.zip"),
+    ]);
 }
 console.log(
-  `Artifacts: ${output}\nBundle: ${bundle}\nVersion: ${JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version}`,
+  `Artifacts: ${output}\nBundle: ${bundle}\nVersion: ` +
+    JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version,
 );

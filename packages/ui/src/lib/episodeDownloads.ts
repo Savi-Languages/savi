@@ -1,4 +1,8 @@
-import { driveLibraryEpisode, type DriveEpisode, type LibraryEpisode } from "./driveLibrary";
+import {
+  driveLibraryEpisode,
+  type DriveEpisode,
+  type LibraryEpisode,
+} from "./driveLibrary";
 export interface EpisodeDownloads {
   list?(): Promise<DriveEpisode[]>;
   verify?(episode: LibraryEpisode): Promise<boolean>;
@@ -16,27 +20,40 @@ export function nativeEpisodeDownloads() {
 
 /** Explicitly saved copies keep their exact audio/transcript revision until
  * removed and downloaded again, just as a local desktop copy wins its twin. */
-export function withSavedEpisodes(remote:DriveEpisode[],saved:DriveEpisode[]):DriveEpisode[] {
-  const all=new Map(remote.map(ep=>[ep.captureId,ep]));
-  for(const ep of saved)all.set(ep.captureId,ep);
+export function withSavedEpisodes(
+  remote: DriveEpisode[],
+  saved: DriveEpisode[],
+): DriveEpisode[] {
+  const all = new Map(remote.map((ep) => [ep.captureId, ep]));
+  for (const ep of saved) all.set(ep.captureId, ep);
   return [...all.values()];
 }
 export async function preserveDriveEpisodes(
-  episodes:DriveEpisode[], downloads:EpisodeDownloads, disconnect:()=>Promise<void>,
-  progress:(value:{done:number;total:number})=>void,
-  check:()=>void=()=>{},
-):Promise<void> {
-  progress({done:0,total:episodes.length});
-  for(let i=0;i<episodes.length;i++) {
+  episodes: DriveEpisode[],
+  downloads: EpisodeDownloads,
+  disconnect: () => Promise<void>,
+  progress: (value: { done: number; total: number }) => void,
+  check: () => void = () => {},
+): Promise<void> {
+  progress({ done: 0, total: episodes.length });
+  for (let i = 0; i < episodes.length; i++) {
     check();
     await downloads.download(driveLibraryEpisode(episodes[i]));
     check();
-    progress({done:i+1,total:episodes.length});
+    progress({ done: i + 1, total: episodes.length });
   }
-  for(const ep of episodes) {
+  for (const ep of episodes) {
     check();
-    if(!await (downloads.verify??downloads.has).call(downloads,driveLibraryEpisode(ep)))
-      throw Error("A recording did not finish downloading. Staying connected so you can retry.");
+    if (
+      !(await (downloads.verify ?? downloads.has).call(
+        downloads,
+        driveLibraryEpisode(ep),
+      ))
+    )
+      throw Error(
+        "A recording did not finish downloading. Staying connected so you " +
+          "can retry.",
+      );
   }
   check();
   await disconnect();

@@ -1,5 +1,6 @@
 # Both platforms: first choose qa/fixtures/Savi-native.csv and enter Native QA.
-# iOS Files grid: tap the document icon; the caption does not reliably select it.
+# iOS Files grid: tap the document icon; the caption does not reliably select
+# it.
 appId: com.savilanguages.mobile.qa
 ---
 - tapOn: "Preview import"

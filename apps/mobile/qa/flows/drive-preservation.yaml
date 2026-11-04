@@ -42,14 +42,18 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Verify saved files"
 - extendedWaitUntil:
-    visible: ".*PASS: saved audio, transcript, recap, integrity, account isolation; connected false.*"
+    visible: >-
+      .*PASS: saved audio, transcript, recap, integrity, account
+      isolation; connected false.*
     timeout: 30000
 - stopApp
 - launchApp
 - tapOn: "downloads"
 - tapOn: "Verify saved files"
 - extendedWaitUntil:
-    visible: ".*PASS: saved audio, transcript, recap, integrity, account isolation; connected false.*"
+    visible: >-
+      .*PASS: saved audio, transcript, recap, integrity, account
+      isolation; connected false.*
     timeout: 30000
 - scrollUntilVisible:
     element: "(?s).*Original downloaded recording.*"

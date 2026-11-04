@@ -1,5 +1,6 @@
-# Original bundled audio -> native converter/storage/review. This does not assert
-# a ReplayKit cross-app capture; that acceptance requires a physical iPhone.
+# Original bundled audio -> native converter/storage/review. This does not
+# assert a ReplayKit cross-app capture; that acceptance requires a physical
+# iPhone.
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp

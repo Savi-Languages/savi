@@ -48,7 +48,11 @@ export const nativeRecap = {
     if (!ep.drive?.recapFileId) return null;
     return {
       url: Capacitor.convertFileSrc(
-        await savedOrCached(ep.drive.recapFileId, ".m4a", ep.drive.recapRevision),
+        await savedOrCached(
+          ep.drive.recapFileId,
+          ".m4a",
+          ep.drive.recapRevision,
+        ),
       ),
     };
   },

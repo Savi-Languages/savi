@@ -26,19 +26,23 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.platform = "android";
 });
-it("passes the supplied Anki MIME type to Android instead of guessing from its extension", async () => {
-  await nativeFileExport({
-    filename: "Savi-card.apkg",
-    mime: "application/apkg",
-    blob: new Blob(["deck"]),
-  });
-  expect(m.native).toHaveBeenCalledWith({
-    url: "file:///cache/exports/test/Savi-card.apkg",
-    mime: "application/apkg",
-    title: "Savi-card.apkg",
-  });
-  expect(m.share).not.toHaveBeenCalled();
-});
+it(
+  "passes the supplied Anki MIME type to Android instead of guessing from " +
+    "its extension",
+  async () => {
+    await nativeFileExport({
+      filename: "Savi-card.apkg",
+      mime: "application/apkg",
+      blob: new Blob(["deck"]),
+    });
+    expect(m.native).toHaveBeenCalledWith({
+      url: "file:///cache/exports/test/Savi-card.apkg",
+      mime: "application/apkg",
+      title: "Savi-card.apkg",
+    });
+    expect(m.share).not.toHaveBeenCalled();
+  },
+);
 it("keeps the iOS system file share path", async () => {
   m.platform = "ios";
   await nativeFileExport({

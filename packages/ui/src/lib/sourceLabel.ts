@@ -31,7 +31,9 @@ export const EMPTY_SOURCE_NAMES: SourceNames = {
 };
 
 /** Build display lookups from local, synced or saved library episodes. */
-export function buildSourceNames(episodes: readonly EpisodeSummary[]): SourceNames {
+export function buildSourceNames(
+  episodes: readonly EpisodeSummary[],
+): SourceNames {
   const groups = showGroups([...episodes]);
   const shows = new Map<string, string>();
   const episodeTitles = new Map<string, string>();

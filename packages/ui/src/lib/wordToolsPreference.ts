@@ -23,7 +23,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 function normalize(value: unknown): WordToolsPreference {
-  return { enabled: (value as Partial<WordToolsPreference> | null)?.enabled !== false };
+  return {
+    enabled: (value as Partial<WordToolsPreference> | null)?.enabled !== false,
+  };
 }
 
 /** Load the roaming preference after sign-in. Word help defaults on offline. */
@@ -56,5 +58,9 @@ export function resetWordToolsPreference(): void {
 }
 
 export function useWordToolsPreference(): WordToolsPreference {
-  return useSyncExternalStore(subscribe, () => current, () => current);
+  return useSyncExternalStore(
+    subscribe,
+    () => current,
+    () => current,
+  );
 }

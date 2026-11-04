@@ -45,7 +45,8 @@ function ImportDialog({ id }: { id: string }) {
       const value = await readAnkiCollectionFile(file, controller.signal);
       if (value.observedAtMs > Date.now() + 60000)
         throw Error(
-          "This collection has a future evidence date. Check its clock before using it.",
+          "This collection has a future evidence date. Check its clock " +
+            "before using it.",
         );
       controller.signal.throwIfAborted();
       setSource(value);
@@ -81,7 +82,10 @@ function ImportDialog({ id }: { id: string }) {
         <input
           type="file"
           accept=".colpkg,.apkg,application/octet-stream"
-          className="block w-full py-2 file:mr-3 file:rounded-lg file:border file:border-border file:bg-surface-2 file:px-4 file:py-3"
+          className={
+            "block w-full py-2 file:mr-3 file:rounded-lg file:border " +
+            "file:border-border file:bg-surface-2 file:px-4 file:py-3"
+          }
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void choose(file);

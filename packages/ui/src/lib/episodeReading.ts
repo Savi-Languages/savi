@@ -38,7 +38,9 @@ function clock(s: string, tickRate = 1): number {
     throw Error("Invalid subtitle timestamp.");
   return Math.round(n);
 }
-/** Same canonical cue ordering as savi-core. Does not infer speech or timing. */
+/**
+ * Same canonical cue ordering as savi-core. Does not infer speech or timing.
+ */
 export function parseEpisodeSubtitles(raw: string): SubtitleCue[] {
   if (raw.length > 4 * 1024 * 1024) throw Error("Subtitle track exceeds 4 MB.");
   const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -163,10 +165,13 @@ export async function buildEpisodeReading(
             : "partial",
     },
   };
-  // All immutable fields participate; retries/another device cannot send different
-  // content under one ID. Revisions are grouped by episodeKey in the library.
+  // All immutable fields participate; retries/another device cannot send
+  // different content under one ID. Revisions are grouped by episodeKey in the
+  // library.
   const hash = await readingDigest(body);
-  const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  const id =
+    `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-` +
+    `a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   return validateReadingDocument({ id, ...body });
 }
 function number(ep: LibraryEpisode): [number, number] | null {
@@ -223,7 +228,9 @@ export function nextReadingEpisode(
       (n[0] === current[0] + 1 && n[1] === 1));
   return {
     episode: next,
-    label: `${immediate ? "Next episode" : "Next available"}: ${episodeLabel(next)}`,
+    label:
+      `${immediate ? "Next episode" : "Next available"}: ` +
+      `${episodeLabel(next)}`,
   };
 }
 export function latestEpisodeReadings(

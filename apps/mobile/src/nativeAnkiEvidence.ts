@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { api } from "../../../packages/ui/src/lib/instances";
-import type { AnkiKnowledgeReader } from "../../../packages/ui/src/lib/ankiKnowledge";
-import type { EvidenceNote } from "../../../packages/ui/src/lib/ankiKnowledgeSnapshot";
+import type { AnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
+import type { EvidenceNote } from "@ui/lib/ankiKnowledgeSnapshot";
 import type { EpisodeStudy } from "../../../packages/ui/src/lib/episodeStudy";
 import { analyzeAnkiEvidence } from "./ankiEvidence";
 import { requestAnkiCollection } from "./ankiImportRequest";
@@ -16,8 +16,12 @@ export const nativeAnkiEvidence: AnkiKnowledgeReader | null = [
   ? {
       description:
         platform === "ios"
-          ? "Tap Refresh Anki evidence to choose a full AnkiMobile collection export. Preview it on this device before analyzing study text and syncing compact evidence."
-          : "Tap Refresh Anki evidence to read AnkiDroid. Cleaned study text is analyzed online; only compact study evidence is saved. Cards and scheduling stay unchanged.",
+          ? "Tap Refresh Anki evidence to choose a full AnkiMobile " +
+            "collection export. Preview it on this device before analyzing " +
+            "study text and syncing compact evidence."
+          : "Tap Refresh Anki evidence to read AnkiDroid. Cleaned study " +
+            "text is analyzed online; only compact study evidence is saved. " +
+            "Cards and scheduling stay unchanged.",
       async read(lang) {
         if (lang !== "ja")
           throw Error("Anki evidence currently supports Japanese only");

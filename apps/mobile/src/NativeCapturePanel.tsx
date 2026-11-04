@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReadingDialog from "../../../packages/ui/src/views/ReadingDialog";
 import ReadingImport from "../../../packages/ui/src/views/ReadingImport";
-import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import { ReadingRepository } from "@ui/lib/readingRepository";
 import { useAppLang } from "../../../packages/ui/src/lib/appLang";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import {
@@ -12,7 +12,8 @@ import {
   type CaptureStatus,
 } from "./nativeCapture";
 const time = (ms: number) =>
-  `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  `${Math.floor(ms / 60000)}:` +
+  `${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 export default function NativeCapturePanel({ owner }: { owner: string }) {
   const ios = capturePlatform === "ios";
   const [open, setOpen] = useState(false),
@@ -62,7 +63,12 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
     await action(async () => {
       const abort = new AbortController();
       controller.current = abort;
-      const file = await captureFile(owner, entry.id, abort.signal, entry.partNumber);
+      const file = await captureFile(
+        owner,
+        entry.id,
+        abort.signal,
+        entry.partNumber,
+      );
       if (alive.current) setReview({ id: entry.id, file });
     });
   }
@@ -81,21 +87,28 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
       {open && !review && (
         <ReadingDialog title="Device audio" onClose={() => setOpen(false)}>
           <p>
-            Start here, approve {ios ? "iOS’s broadcast prompt" : "Android’s prompt"}, then switch to the app you
-            want to listen to. Only audio is saved; no screen video or
-            microphone audio is recorded.
+            Start here, approve{" "}
+            {ios ? "iOS’s broadcast prompt" : "Android’s prompt"}, then switch
+            to the app you want to listen to. Only audio is saved; no screen
+            video or microphone audio is recorded.
           </p>
           <p className="reading-small">
-            Recordings stay on this device. Record for up to four hours,
-            saved as ten-minute parts that you can review separately. Some apps block audio capture; Savi’s own playback is
-            excluded. {ios
-              ? "Starting Savi playback stops recording. Stop from iOS’s broadcast indicator or return here to stop. iOS asks for broadcast permission; screen video is discarded."
-              : "Allow notifications for a Stop control in the notification tray, or return here to stop."}
+            Recordings stay on this device. Record for up to four hours, saved
+            as ten-minute parts that you can review separately. Some apps block
+            audio capture; Savi’s own playback is excluded.{" "}
+            {ios
+              ? "Starting Savi playback stops recording. Stop from iOS’s " +
+                "broadcast indicator or return here to stop. iOS asks for " +
+                "broadcast permission; screen video is discarded."
+              : "Allow notifications for a Stop control in the notification " +
+                "tray, or return here to stop."}
           </p>
           {state && !state.supported ? (
             <p>
-              {ios ? "Device audio recording is unavailable in this installation." : "Device audio recording needs Android 10 or later."} You can still
-              import audio files in Reading.
+              {ios
+                ? "Device audio recording is unavailable in this installation."
+                : "Device audio recording needs Android 10 or later."}{" "}
+              You can still import audio files in Reading.
             </p>
           ) : state?.recording ? (
             <>
@@ -112,8 +125,16 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
             </>
           ) : ios && state?.requesting ? (
             <>
-              <p role="status">Waiting for {ios ? "iOS broadcast" : "Android recording"} consent…</p>
-              <button disabled={busy} onClick={() => void action(() => capture.stop({ owner }))}>Cancel recording request</button>
+              <p role="status">
+                Waiting for {ios ? "iOS broadcast" : "Android recording"}{" "}
+                consent…
+              </p>
+              <button
+                disabled={busy}
+                onClick={() => void action(() => capture.stop({ owner }))}
+              >
+                Cancel recording request
+              </button>
             </>
           ) : (
             <button
@@ -121,7 +142,9 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
               disabled={!state || busy || state.requesting}
               onClick={() => void action(() => capture.start({ owner }))}
             >
-              {busy ? `Opening ${ios ? "iOS" : "Android"} consent…` : "Start recording"}
+              {busy
+                ? `Opening ${ios ? "iOS" : "Android"} consent…`
+                : "Start recording"}
             </button>
           )}
           {(error || state?.error) && (
@@ -131,16 +154,21 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
           {!state?.entries.length && <p>No recordings yet.</p>}
           {state?.entries.map((entry) => (
             <article className="native-capture-entry" key={entry.id}>
-              <strong>{new Date(entry.createdAt).toLocaleString()}{entry.partNumber ? ` · Part ${entry.partNumber}` : ""}</strong>
+              <strong>
+                {new Date(entry.createdAt).toLocaleString()}
+                {entry.partNumber ? ` · Part ${entry.partNumber}` : ""}
+              </strong>
               <p>
                 {entry.state === "recording"
                   ? "Recording"
                   : entry.state === "ready"
                     ? `${time(entry.durationMs)} · Ready for review`
                     : entry.state === "silent"
-                      ? "No audible audio. The source may block capture or was not playing."
+                      ? "No audible audio. The source may block capture or " +
+                        "was not playing."
                       : entry.state === "interrupted"
-                        ? "Interrupted before completion. Any recoverable audio remains here."
+                        ? "Interrupted before completion. Any recoverable " +
+                          "audio remains here."
                         : entry.error || "Recording could not finish."}
               </p>
               {entry.state !== "recording" && (
@@ -156,7 +184,8 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
                     onClick={() =>
                       void action(async () => {
                         await repository.cache.put(
-                          `account:${repository.scope}:import-draft:capture-${entry.id}`,
+                          `account:${repository.scope}:import-draft:` +
+                            `capture-${entry.id}`,
                           null,
                         );
                         await capture.remove({ owner, id: entry.id });

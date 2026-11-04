@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import ReadingImport from "../../../packages/ui/src/views/ReadingImport";
-import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
-import { configureReadingTranscription } from "../../../packages/ui/src/lib/readingImportMedia";
+import { ReadingRepository } from "@ui/lib/readingRepository";
+import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 import "../../../packages/ui/src/styles.css";
 const values = new Map<string, unknown>();
 const repository = new ReadingRepository("isolated-capture-fixture", {

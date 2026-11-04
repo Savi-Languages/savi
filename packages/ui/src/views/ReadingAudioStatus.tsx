@@ -54,7 +54,12 @@ export default function ReadingAudioStatus({
               : "Text only";
   return (
     <span
-      className={`reading-audio-status ${state === "missing" && book.durationMs && !book.progress.audioFileId ? "needs-audio" : ""}`}
+      className={
+        "reading-audio-status " +
+        (state === "missing" && book.durationMs && !book.progress.audioFileId
+          ? "needs-audio"
+          : "")
+      }
     >
       {label}
     </span>

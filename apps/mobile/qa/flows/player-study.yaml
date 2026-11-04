@@ -7,15 +7,18 @@ appId: com.savilanguages.mobile.qa
     timeout: 30000
 - tapOn: "player"
 - extendedWaitUntil:
-    visible: "Load word tools"
+    visible: "Words to listen for"
     timeout: 15000
-- tapOn: "Load word tools"
+- tapOn: "Words to listen for"
+- assertVisible: >-
+    A short personalized list from this episode’s subtitles and your
+    learning history.
+- tapOn: "Words to listen for"
 - extendedWaitUntil:
     visible: "Furigana"
     timeout: 15000
 - takeScreenshot: native-synced-word-tools
 - tapOn: "(?s).*秩序.*"
-- waitForAnimationToEnd
 - takeScreenshot: native-synced-dictionary
 - runFlow:
     when:
@@ -31,8 +34,10 @@ appId: com.savilanguages.mobile.qa
     commands:
       - tapOn:
           point: "91%,85%"
-- tapOn: "Flag this line for review"
-- assertVisible: "Flagged"
+- tapOn: "Play from 0:02"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 10000
 - tapOn: "Synthesis report"
 - extendedWaitUntil:
     visible: "(?s)(50|.*50%.*)"

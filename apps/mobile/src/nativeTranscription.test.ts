@@ -77,18 +77,21 @@ beforeEach(() => {
   );
 });
 const audio = () => new File(["audio"], "hello.wav");
-it("uses a verified cached model offline and removes temporary PCM", async () => {
-  const doc = await nativeTranscription.transcribe(
-    audio(),
-    "en",
-    "native-tiny",
-    () => {},
-    new AbortController().signal,
-  );
-  expect(doc.sentences[0].text).toBe("Hello.");
-  expect(m.download).not.toHaveBeenCalled();
-  expect(m.remove).toHaveBeenCalled();
-});
+it(
+  "uses a verified cached model " + "offline and removes temporary PCM",
+  async () => {
+    const doc = await nativeTranscription.transcribe(
+      audio(),
+      "en",
+      "native-tiny",
+      () => {},
+      new AbortController().signal,
+    );
+    expect(doc.sentences[0].text).toBe("Hello.");
+    expect(m.download).not.toHaveBeenCalled();
+    expect(m.remove).toHaveBeenCalled();
+  },
+);
 it("rejects model corruption before inference", async () => {
   m.valid = false;
   m.download.mockResolvedValue({});
@@ -181,34 +184,60 @@ it.each([
     expect(m.download).not.toHaveBeenCalled();
   },
 );
-it("fails low-memory capacity checks before downloading or running a model", async () => {
-  m.valid = false;
-  m.capacity.mockRejectedValue(Error("Not enough available memory"));
-  await expect(
-    nativeTranscription.transcribe(
-      audio(),
-      "ja",
-      "native-medium",
-      () => {},
-      new AbortController().signal,
-    ),
-  ).rejects.toThrow(/memory/);
-  expect(m.download).not.toHaveBeenCalled();
-  expect(m.transcribe).not.toHaveBeenCalled();
-});
+it(
+  "fails low-memory capacity checks " + "before downloading or running a model",
+  async () => {
+    m.valid = false;
+    m.capacity.mockRejectedValue(Error("Not enough available memory"));
+    await expect(
+      nativeTranscription.transcribe(
+        audio(),
+        "ja",
+        "native-medium",
+        () => {},
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/memory/);
+    expect(m.download).not.toHaveBeenCalled();
+    expect(m.transcribe).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ["native-small", "ggml-small-q5_1.bin"],
   ["native-medium", "ggml-medium-q5_0.bin"],
   ["native-turbo", "ggml-large-v3-turbo-q5_0.bin"],
-])("downloads immutable weights for %s and verifies before inference", async (id, file) => {
-  m.verify.mockResolvedValueOnce({valid:false}).mockResolvedValue({valid:true});
-  m.download.mockResolvedValue({});
-  await nativeTranscription.transcribe(audio(), "ja", id, () => {}, new AbortController().signal);
-  expect(m.capacity).toHaveBeenCalledWith({modelId:id,download:true});
-  expect(m.download).toHaveBeenCalledWith(expect.objectContaining({
-    url:`https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/${file}`,
-  }));
-  expect(m.verify).toHaveBeenLastCalledWith({modelId:id,modelUrl:expect.stringMatching(/\.partial$/)});
-  expect(m.transcribe).toHaveBeenCalledWith(expect.objectContaining({modelId:id,modelUrl:`file:///models/${file}`}));
-});
+])(
+  "downloads immutable weights for %s and verifies before inference",
+  async (id, file) => {
+    m.verify
+      .mockResolvedValueOnce({ valid: false })
+      .mockResolvedValue({ valid: true });
+    m.download.mockResolvedValue({});
+    await nativeTranscription.transcribe(
+      audio(),
+      "ja",
+      id,
+      () => {},
+      new AbortController().signal,
+    );
+    expect(m.capacity).toHaveBeenCalledWith({ modelId: id, download: true });
+    expect(m.download).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url:
+          `https://huggingface.co/ggerganov/whisper.cpp/resolve/` +
+          `5359861c739e955e79d9a303bcbc70fb988958b1/${file}`,
+      }),
+    );
+    expect(m.verify).toHaveBeenLastCalledWith({
+      modelId: id,
+      modelUrl: expect.stringMatching(/\.partial$/),
+    });
+    expect(m.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: id,
+        modelUrl: `file:///models/${file}`,
+      }),
+    );
+  },
+);

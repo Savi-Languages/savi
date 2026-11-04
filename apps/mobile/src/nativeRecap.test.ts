@@ -52,14 +52,17 @@ it("cleans exported audio if preferences cannot persist it", async () => {
   );
   expect(m.remove).toHaveBeenCalledWith({ path: "file:///new.m4a" });
 });
-it("never returns or saves a recap completed after account switch", async () => {
-  m.build.mockImplementation(async () => {
-    m.owner = "bob";
-    return { url: "file:///new.m4a" };
-  });
-  await expect(nativeRecap.build({ id: "ep" } as never, [])).rejects.toThrow(
-    "Account changed",
-  );
-  expect(m.set).not.toHaveBeenCalled();
-  expect(m.remove).toHaveBeenCalledWith({ path: "file:///new.m4a" });
-});
+it(
+  "never returns or saves a recap " + "completed after account switch",
+  async () => {
+    m.build.mockImplementation(async () => {
+      m.owner = "bob";
+      return { url: "file:///new.m4a" };
+    });
+    await expect(nativeRecap.build({ id: "ep" } as never, [])).rejects.toThrow(
+      "Account changed",
+    );
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.remove).toHaveBeenCalledWith({ path: "file:///new.m4a" });
+  },
+);

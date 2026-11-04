@@ -37,29 +37,36 @@ beforeEach(() => {
     },
   });
 });
-it("sends cleaned candidate text, never raw answer fields or media", async () => {
-  const result = await nativeAnkiEvidence!.read("ja");
-  expect(mocks.post).toHaveBeenCalledWith("/v2/study/episode", {
-    episodeId: "anki-evidence",
-    lang: "ja",
-    lines: [{ index: 0, text: "雨" }],
-  });
-  expect(result.entries[0]).toMatchObject({
-    text: "雨",
-    reviewed: false,
-    intervalDays: 0,
-  });
-});
-it("does not analyze a collection if the account changed during native access", async () => {
-  mocks.read.mockImplementation(async () => {
-    mocks.token = "account-b";
-    return source;
-  });
-  await expect(nativeAnkiEvidence!.read("ja")).rejects.toThrow(
-    "Account changed",
-  );
-  expect(mocks.post).not.toHaveBeenCalled();
-});
+it(
+  "sends cleaned candidate text, " + "never raw answer fields or media",
+  async () => {
+    const result = await nativeAnkiEvidence!.read("ja");
+    expect(mocks.post).toHaveBeenCalledWith("/v2/study/episode", {
+      episodeId: "anki-evidence",
+      lang: "ja",
+      lines: [{ index: 0, text: "雨" }],
+    });
+    expect(result.entries[0]).toMatchObject({
+      text: "雨",
+      reviewed: false,
+      intervalDays: 0,
+    });
+  },
+);
+it(
+  "does not analyze a collection if the account changed during native " +
+    "access",
+  async () => {
+    mocks.read.mockImplementation(async () => {
+      mocks.token = "account-b";
+      return source;
+    });
+    await expect(nativeAnkiEvidence!.read("ja")).rejects.toThrow(
+      "Account changed",
+    );
+    expect(mocks.post).not.toHaveBeenCalled();
+  },
+);
 it("rejects analysis completion after an account switch", async () => {
   mocks.post.mockImplementation(async () => {
     mocks.token = "account-b";

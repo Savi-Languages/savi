@@ -199,7 +199,8 @@ export class DriveClient {
     }
     const generation = this.generation;
     const minted = await this.mintToken();
-    if (generation !== this.generation) throw new Error("Account changed while connecting Drive");
+    if (generation !== this.generation)
+      throw new Error("Account changed while connecting Drive");
     this.cached = minted;
     return minted.accessToken;
   }
@@ -512,11 +513,19 @@ export class DriveClient {
   /** Range-aware media fetch for streaming playback. Returns the raw Response
    *  (200 or 206) so the caller (service worker) can pass it through. */
   async getMetadata(fileId: string): Promise<DriveFile> {
-    return this.json<DriveFile>(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,size,md5Checksum,appProperties,modifiedTime`, {method:"GET"});
+    return this.json<DriveFile>(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}` +
+        `?fields=id,name,size,md5Checksum,appProperties,modifiedTime`,
+      { method: "GET" },
+    );
   }
 
-  async getMedia(fileId: string, range?: string | null): Promise<Response> {
-    const init: RequestInit = { method: "GET" };
+  async getMedia(
+    fileId: string,
+    range?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const init: RequestInit = { method: "GET", signal };
     if (range) init.headers = { range };
     return this.driveFetch(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,

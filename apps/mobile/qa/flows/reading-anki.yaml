@@ -1,4 +1,5 @@
-# Isolated synthetic account only. Original 3-second fixture audio stays enabled.
+# Isolated synthetic account only. Original 3-second fixture audio stays
+# enabled.
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp:

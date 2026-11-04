@@ -84,7 +84,11 @@ export interface QueueStore {
 
 function eventOwner(event: QueuedEvent): string | undefined {
   if (event.account) return event.account;
-  if (event.kind === "netflixImport" || event.kind === "targetFeedback" || event.kind === "flaggedWords")
+  if (
+    event.kind === "netflixImport" ||
+    event.kind === "targetFeedback" ||
+    event.kind === "flaggedWords"
+  )
     return event.payload.account;
   return undefined;
 }
@@ -247,7 +251,10 @@ export interface DrainResult {
 export class OfflineQueue {
   private draining = false;
 
-  constructor(private readonly store: QueueStore, private readonly account?: () => string | null) {}
+  constructor(
+    private readonly store: QueueStore,
+    private readonly account?: () => string | null,
+  ) {}
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
@@ -255,9 +262,10 @@ export class OfflineQueue {
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
     const owner = this.account?.();
-    if (this.account && !owner) throw new Error("Sign in before saving activity");
+    if (this.account && !owner)
+      throw new Error("Sign in before saving activity");
     const event = {
-      ...(owner ? { account:owner } : {}),
+      ...(owner ? { account: owner } : {}),
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
       kind,
@@ -295,24 +303,34 @@ export class OfflineQueue {
 
   async count(): Promise<number> {
     if (!this.account) return this.store.count();
-    const owner=this.account();
-    return (await this.store.getAll()).filter(event=>owner && eventOwner(event)===owner).length;
+    const owner = this.account();
+    return (await this.store.getAll()).filter(
+      (event) => owner && eventOwner(event) === owner,
+    ).length;
   }
 
   async recoverableCount(): Promise<number> {
-    return (await this.store.getAll()).filter(event => !eventOwner(event)).length;
+    return (await this.store.getAll()).filter((event) => !eventOwner(event))
+      .length;
   }
 
-  /** User-confirmed ownership only. Preserve original IDs, ordering and payloads. */
+  /**
+   * User-confirmed ownership only. Preserve original IDs, ordering and
+   * payloads.
+   */
   async recoverLegacy(expectedAccount: string): Promise<number> {
     if (!expectedAccount || this.account?.() !== expectedAccount)
-      throw Error("Account changed. Reopen Settings before recovering activity.");
+      throw Error(
+        "Account changed. Reopen Settings before recovering activity.",
+      );
     return this.store.claimLegacy(expectedAccount);
   }
 
-  /** Preserved events with unknown ownership or belonging to another account. */
+  /**
+   * Preserved events with unknown ownership or belonging to another account.
+   */
   async retainedCount(): Promise<number> {
-    return (await this.store.count())-(await this.count());
+    return (await this.store.count()) - (await this.count());
   }
 
   /**
@@ -332,15 +350,27 @@ export class OfflineQueue {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
-        // Legacy unowned events are retained but never attributed to a new user.
-        if (this.account && (!eventOwner(event) || eventOwner(event) !== this.account())) continue;
+        // Legacy unowned events are retained but never attributed to a new
+        // user.
+        if (
+          this.account &&
+          (!eventOwner(event) || eventOwner(event) !== this.account())
+        )
+          continue;
         if (this.account) {
-          try { if (accountSubject(cloudApi.token) !== eventOwner(event)) continue; }
-          catch { continue; }
+          try {
+            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+          } catch {
+            continue;
+          }
         }
         // A mobile/web host cannot deliver a legacy daemon event. Retain it
         // for desktop without blocking cloud-bound activity behind it.
-        if ((event.kind === "heard" || event.kind === "flag") && daemonApi.hasBaseUrl === false) continue;
+        if (
+          (event.kind === "heard" || event.kind === "flag") &&
+          daemonApi.hasBaseUrl === false
+        )
+          continue;
         if (event.kind === "netflixImport") {
           try {
             if (importAccount(cloudApi.token ?? "") !== event.payload.account)

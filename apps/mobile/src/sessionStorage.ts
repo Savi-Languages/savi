@@ -5,7 +5,9 @@ interface Credentials {
   remove(options: { key: string }): Promise<void>;
 }
 const credentials = registerPlugin<Credentials>("SaviCredentials");
-/** Supabase session/PKCE verifier live in Keychain/Keystore, not Preferences. */
+/**
+ * Supabase session/PKCE verifier live in Keychain/Keystore, not Preferences.
+ */
 export const sessionStorage = {
   getItem: async (key: string) => (await credentials.get({ key })).value,
   setItem: async (key: string, value: string) =>

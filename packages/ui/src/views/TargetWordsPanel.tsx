@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { targetPreparationError } from "../lib/targetErrors";
 import {
   readIdentity,
@@ -15,8 +16,11 @@ import {
 } from "../lib/targets";
 import { accountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
+import {
+  readTargetWordsCache,
+  writeTargetWordsCache,
+} from "../lib/targetWordsCache";
 import MediaIdentityPicker from "./MediaIdentityPicker";
-import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
 
 interface Props {
@@ -41,7 +45,9 @@ export default function TargetWordsPanel({
   const resultAccount = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
+  const [notice, setNotice] = useState("");
   const [matching, setMatching] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const revision = useRef(0);
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -55,6 +61,7 @@ export default function TargetWordsPanel({
     setAccepted(new Set());
     resultAccount.current = null;
     setError(null);
+    setNotice("");
     setMatching(false);
     callback.current?.([]);
     return () => {
@@ -87,6 +94,8 @@ export default function TargetWordsPanel({
     };
     setBusy(true);
     setError(null);
+    setNotice("");
+    let usedCachedResult = false;
     try {
       const settings = (await api.getSettings()).settings;
       if (stale()) return;
@@ -109,8 +118,20 @@ export default function TargetWordsPanel({
       if (stale()) return;
       setIdentity(media);
       setMatching(false);
+      const account = accountSubject(accountToken);
+      const cached = readTargetWordsCache(account, media, lang);
+      if (cached) {
+        usedCachedResult = true;
+        resultAccount.current = account;
+        setAccepted(new Set());
+        setResult(cached.response);
+        callback.current?.(cached.response.targets);
+        // Keep the cached list visible while the request below verifies whether
+        // the learner's profile/deck changed on this or another device.
+        setBusy(false);
+      }
       const pendingBefore = await queue.pendingTargetDismissals(
-        accountSubject(accountToken),
+        account,
         lang,
         media.tmdbId,
       );
@@ -131,12 +152,20 @@ export default function TargetWordsPanel({
         (target) =>
           !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
       );
-      resultAccount.current = accountSubject(accountToken);
+      writeTargetWordsCache(account, media, lang, response);
+      resultAccount.current = account;
       setAccepted(new Set());
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
-      if (!stale() && !automatic) setError(targetPreparationError(e));
+      if (!stale() && !automatic) {
+        // Not a fault: the saved list is on screen and nothing was lost.
+        if (usedCachedResult) {
+          setNotice(
+            "Showing the saved list. It will refresh when you are back online.",
+          );
+        } else setError(targetPreparationError(e));
+      }
     } finally {
       if (generation === revision.current) setBusy(false);
     }
@@ -167,7 +196,9 @@ export default function TargetWordsPanel({
         setAccepted((previous) => new Set([...previous, lemma]));
       else {
         const targets = result.targets.filter((t) => t.lemma !== lemma);
-        setResult({ ...result, targets });
+        const next = { ...result, targets };
+        setResult(next);
+        writeTargetWordsCache(account, identity, lang, next);
         callback.current?.(targets);
       }
       drainSoon();
@@ -232,119 +263,161 @@ export default function TargetWordsPanel({
       }
       aria-label="Target words"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">Words to listen for</h2>
-        <button
-          type="button"
-          className="min-h-11 text-sm text-accent disabled:opacity-50"
-          disabled={busy || playing}
-          onClick={() => void prepare()}
-        >
-          {busy
-            ? "Preparing…"
-            : result
-              ? "Refresh words"
-              : "Prepare target words"}
-        </button>
-      </div>
-      <p className="text-sm text-muted">
-        A short list for this episode, based on your vocabulary. Choose what
-        deserves your attention.
-      </p>
-      {playing && (
-        <p className="mt-2 text-xs text-muted">
-          This list stays fixed during playback. Pause to prepare or refresh it.
+      <button
+        type="button"
+        className={
+          "flex min-h-11 w-full items-center justify-between gap-2 text-left " +
+          "font-medium"
+        }
+        aria-expanded={!collapsed}
+        aria-controls="target-words-details"
+        onClick={() => setCollapsed((value) => !value)}
+      >
+        <span>Words to listen for</span>
+        <span aria-hidden="true" className="text-muted">
+          {collapsed ? "⌄" : "⌃"}
+        </span>
+      </button>
+      {collapsed ? (
+        <p className="text-sm text-muted">
+          A short personalized list from this episode’s subtitles and your
+          learning history.
         </p>
-      )}
-      {error && (
-        <div>
-          <FaultNotice fault={error} tone="muted" />
-          <p className="text-xs text-muted">Playback is still available.</p>
-        </div>
-      )}
-      {matching && !playing && (
-        <MediaIdentityPicker
-          tvOnly
-          initialTitle={title}
-          onChoose={(media) => void prepare(media)}
-          onCancel={() => setMatching(false)}
-        />
-      )}
-      {identity && (
-        <p className="mt-2 text-xs text-muted">
-          {identity.title} · S{identity.season}E{identity.episode}
-          {!playing && (
+      ) : (
+        <div id="target-words-details">
+          <p className="text-sm text-muted">
+            Savi compares this episode’s subtitle vocabulary with words you
+            already know, are learning, or have dismissed, then suggests a short
+            list worth noticing. It never changes playback.
+          </p>
+          <div className="mt-2">
             <button
               type="button"
-              disabled={busy}
-              className="ml-3 min-h-11 text-accent"
-              onClick={() => setMatching(true)}
+              className="min-h-11 text-sm text-accent disabled:opacity-50"
+              disabled={busy || playing}
+              onClick={() => void prepare()}
             >
-              Change episode
+              {busy
+                ? "Preparing…"
+                : result
+                  ? "Refresh words"
+                  : "Prepare target words"}
             </button>
-          )}
-        </p>
-      )}
-      {result && (
-        <>
-          <p className="mt-2 text-xs text-muted">
-            {result.targets.length} words ·{" "}
-            {result.source === "ai"
-              ? "Context checked"
-              : "Ranked by expected comprehension"}
-            . Subtitle examples and timings may differ from your track.
-          </p>
-          {result.targets.length === 0 && (
-            <p className="mt-3 text-sm">
-              No useful new targets were found for this episode.
+          </div>
+          {playing && (
+            <p className="mt-2 text-xs text-muted">
+              This list stays fixed during playback. Pause to prepare or refresh
+              it.
             </p>
           )}
-          <ul className="mt-3 divide-y divide-border">
-            {result.targets.map((target) => (
-              <li key={target.lemma} className="py-3">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <strong>{target.lemma}</strong>
-                  {target.reading && target.reading !== target.lemma && (
-                    <span className="text-sm text-muted">{target.reading}</span>
-                  )}
-                  <span className="text-xs text-muted">{target.count}×</span>
-                </div>
-                <p className="text-sm">{target.gloss ?? "Gloss unavailable"}</p>
-                <p className="mt-1 text-xs text-muted">{target.reason}</p>
-                <p className="mt-1 text-sm text-muted">{target.exampleCue}</p>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                  <button
-                    className="min-h-11 text-accent"
-                    disabled={decisionBusy || accepted.has(target.lemma)}
-                    onClick={() => void decide(target.lemma, "target_accepted")}
-                  >
-                    {accepted.has(target.lemma)
-                      ? "Listening for this"
-                      : "Listen for this"}
-                  </button>
-                  <button
-                    disabled={decisionBusy}
-                    className="min-h-11 text-muted"
-                    onClick={() =>
-                      void decide(target.lemma, "target_dismissed_known")
-                    }
-                  >
-                    I know this
-                  </button>
-                  <button
-                    disabled={decisionBusy}
-                    className="min-h-11 text-muted"
-                    onClick={() =>
-                      void decide(target.lemma, "target_dismissed_not_this")
-                    }
-                  >
-                    Not for this show
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
+          {error && (
+            <div>
+              <FaultNotice fault={error} tone="muted" />
+              <p className="text-xs text-muted">Playback is still available.</p>
+            </div>
+          )}
+          {notice && (
+            <p className="mt-2 text-sm text-muted" role="status">
+              {notice}
+            </p>
+          )}
+          {matching && !playing && (
+            <MediaIdentityPicker
+              tvOnly
+              initialTitle={title}
+              onChoose={(media) => void prepare(media)}
+              onCancel={() => setMatching(false)}
+            />
+          )}
+          {identity && (
+            <p className="mt-2 text-xs text-muted">
+              {identity.title} · S{identity.season}E{identity.episode}
+              {!playing && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="ml-3 min-h-11 text-accent"
+                  onClick={() => setMatching(true)}
+                >
+                  Change episode
+                </button>
+              )}
+            </p>
+          )}
+          {result && (
+            <>
+              <p className="mt-2 text-xs text-muted">
+                {result.targets.length} words ·{" "}
+                {result.source === "ai"
+                  ? "Context checked"
+                  : "Ranked by expected comprehension"}
+                . Subtitle examples and timings may differ from your track.
+              </p>
+              {result.targets.length === 0 && (
+                <p className="mt-3 text-sm">
+                  No useful new targets were found for this episode.
+                </p>
+              )}
+              <ul className="mt-3 divide-y divide-border">
+                {result.targets.map((target) => (
+                  <li key={target.lemma} className="py-3">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <strong>{target.lemma}</strong>
+                      {target.reading && target.reading !== target.lemma && (
+                        <span className="text-sm text-muted">
+                          {target.reading}
+                        </span>
+                      )}
+                      <span className="text-xs text-muted">
+                        {target.count}×
+                      </span>
+                    </div>
+                    <p className="text-sm">
+                      {target.gloss ?? "Gloss unavailable"}
+                    </p>
+                    <p className="mt-1 text-xs text-muted">{target.reason}</p>
+                    <p className="mt-1 text-sm text-muted">
+                      {target.exampleCue}
+                    </p>
+                    <div
+                      className={"mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs"}
+                    >
+                      <button
+                        className="min-h-11 text-accent"
+                        disabled={decisionBusy || accepted.has(target.lemma)}
+                        onClick={() =>
+                          void decide(target.lemma, "target_accepted")
+                        }
+                      >
+                        {accepted.has(target.lemma)
+                          ? "Listening for this"
+                          : "Listen for this"}
+                      </button>
+                      <button
+                        disabled={decisionBusy}
+                        className="min-h-11 text-muted"
+                        onClick={() =>
+                          void decide(target.lemma, "target_dismissed_known")
+                        }
+                      >
+                        I know this
+                      </button>
+                      <button
+                        disabled={decisionBusy}
+                        className="min-h-11 text-muted"
+                        onClick={() =>
+                          void decide(target.lemma, "target_dismissed_not_this")
+                        }
+                      >
+                        Not for this show
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
       )}
     </section>
   );

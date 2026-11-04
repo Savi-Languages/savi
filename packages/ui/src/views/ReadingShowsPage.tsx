@@ -157,7 +157,9 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
                     {book?.progress.finished
                       ? "Finished"
                       : book
-                        ? `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`
+                        ? Math.round(
+                            (book.progress.sentence / book.sentenceCount) * 100,
+                          ) + "% read"
                         : "Not started"}
                   </small>
                 </span>

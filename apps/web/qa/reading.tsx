@@ -1,11 +1,11 @@
 // Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
-import { configureAnkiFileExport } from "../../../packages/ui/src/lib/ankiFileExport";
+import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
-import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import { ReadingRepository } from "@ui/lib/readingRepository";
 import {
   emptyReadingProgress,
   readingSummary,
@@ -23,15 +23,57 @@ if (new URLSearchParams(location.search).get("failFileExport") === "once") {
 }
 if (new URLSearchParams(location.search).has("ankiFilePreview")) {
   configureAnkiFileExport(async (payload) => {
-    window.dispatchEvent(new CustomEvent("savi.qa.anki-file", { detail: payload }));
+    window.dispatchEvent(
+      new CustomEvent("savi.qa.anki-file", { detail: payload }),
+    );
   });
 }
 const showFixture = new URLSearchParams(location.search).has("shows");
-const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
-const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
-const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
-const showSidecar={title:'QA episode',source:'fixture',lang:'ja',spans:[],lines:[{index:0,text:cueText(0),sourceStartMs:10000,startMs:0,endMs:3000},{index:2,text:cueText(2),sourceStartMs:18000,startMs:4000,endMs:7000}]};
-const showSubtitles='WEBVTT\n\n'+Array.from({length:60},(_,i)=>{const time=(t:number)=>`00:${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}.000`;return `${time(10+i*4)} --> ${time(13+i*4)}\n${cueText(i)}`;}).join('\n\n');
+const showLanguage =
+  new URLSearchParams(location.search).get("showLanguage") ?? "ja";
+const showEpisodes = [1, 2, 10].map((n) => ({
+  id: `QA Show/S01E${String(n).padStart(2, "0")}`,
+  title: `S01E${String(n).padStart(2, "0")} · A walk after rain`,
+  show: "QA Show",
+  showId: "qa-show",
+  captureId: `qa-capture-${n}`,
+  lang: showLanguage,
+  lineCount: 2,
+  durationMs: 12000,
+  takeCount: 1,
+}));
+const cueText = (n: number) =>
+  `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
+const showSidecar = {
+  title: "QA episode",
+  source: "fixture",
+  lang: "ja",
+  spans: [],
+  lines: [
+    {
+      index: 0,
+      text: cueText(0),
+      sourceStartMs: 10000,
+      startMs: 0,
+      endMs: 3000,
+    },
+    {
+      index: 2,
+      text: cueText(2),
+      sourceStartMs: 18000,
+      startMs: 4000,
+      endMs: 7000,
+    },
+  ],
+};
+const showSubtitles =
+  "WEBVTT\n\n" +
+  Array.from({ length: 60 }, (_, i) => {
+    const time = (t: number) =>
+      `00:${String(Math.floor(t / 60)).padStart(2, "0")}:` +
+      `${String(t % 60).padStart(2, "0")}.000`;
+    return `${time(10 + i * 4)} --> ${time(13 + i * 4)}\n${cueText(i)}`;
+  }).join("\n\n");
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {
@@ -68,10 +110,18 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
-if (new URLSearchParams(location.search).has("expression") && records[0]?.document.id === ID) {
+if (
+  new URLSearchParams(location.search).has("expression") &&
+  records[0]?.document.id === ID
+) {
   records[0].document.sentences[0] = {
-    text: "屋根裏の散歩者。", startMs: 0, endMs: 3000,
-    words: [{ text: "屋根", reading: "やね", startMs: 0, endMs: 1000 }, { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 }],
+    text: "屋根裏の散歩者。",
+    startMs: 0,
+    endMs: 3000,
+    words: [
+      { text: "屋根", reading: "やね", startMs: 0, endMs: 1000 },
+      { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 },
+    ],
   };
 }
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
@@ -122,32 +172,68 @@ function previewTokens(text: string): Promise<unknown[]> {
   return tokenCache.get(text)!;
 }
 const sampleFetch: typeof fetch = async (input, init) => {
-  if (new URLSearchParams(location.search).has("studyOffline") && /\/v2\/(dict|ai\/translate)/.test(String(input)))
-    return new Response(JSON.stringify({ error: "Study services offline" }), { status: 503, headers: { "content-type": "application/json" } });
+  if (
+    new URLSearchParams(location.search).has("studyOffline") &&
+    /\/v2\/(dict|ai\/translate)/.test(String(input))
+  )
+    return new Response(JSON.stringify({ error: "Study services offline" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
   const url = new URL(String(input), location.origin),
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
-  if (path === '/v2/episodes') {
-    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
-    return respond({episodes:showFixture?showEpisodes:[]});
+  if (path === "/v2/episodes") {
+    if (new URLSearchParams(location.search).has("libraryOffline"))
+      throw Error("Library offline");
+    return respond({ episodes: showFixture ? showEpisodes : [] });
   }
-  if (showFixture && path.startsWith('/v2/episodes/')) {
-    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
-    if(path.split('/').length===4)return respond(showSidecar);
-    if(path.endsWith('/subtitles'))return new Response(showSubtitles);
-    if(path.endsWith('/sync-manifest'))return respond({capturing:false,files:[{kind:'audio',md5:'a'.repeat(32)}]});
+  if (showFixture && path.startsWith("/v2/episodes/")) {
+    if (new URLSearchParams(location.search).has("libraryOffline"))
+      throw Error("Library offline");
+    if (path.split("/").length === 4) return respond(showSidecar);
+    if (path.endsWith("/subtitles")) return new Response(showSubtitles);
+    if (path.endsWith("/sync-manifest"))
+      return respond({
+        capturing: false,
+        files: [{ kind: "audio", md5: "a".repeat(32) }],
+      });
   }
   if (new URLSearchParams(location.search).has("alignmentRecovery")) {
-    if (path === "/v2/reading/tools") return respond({alignment:true,anki:false});
+    if (path === "/v2/reading/tools")
+      return respond({ alignment: true, anki: false });
     if (path === "/v2/reading/align" && method === "POST") {
-      const ids: string[] = JSON.parse(sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]");
+      const ids: string[] = JSON.parse(
+        sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]",
+      );
       ids.push(body.id);
       sessionStorage.setItem("savi.qa.alignment-starts", JSON.stringify(ids));
-      if (ids.length === 1) return respond({error:"Another audiobook is still aligning on this computer. Try again later."},429);
-      return respond({state:"done",message:"QA alignment complete",result:{sentences:body.sentences.map((text:string,i:number)=>({text,startMs:i*1000,endMs:(i+1)*1000})),aligned:body.sentences.length,total:body.sentences.length}});
+      if (ids.length === 1)
+        return respond(
+          {
+            error:
+              "Another audiobook is still aligning on this computer. Try " +
+              "again later.",
+          },
+          429,
+        );
+      return respond({
+        state: "done",
+        message: "QA alignment complete",
+        result: {
+          sentences: body.sentences.map((text: string, i: number) => ({
+            text,
+            startMs: i * 1000,
+            endMs: (i + 1) * 1000,
+          })),
+          aligned: body.sentences.length,
+          total: body.sentences.length,
+        },
+      });
     }
-    if (path.startsWith("/v2/reading/align/")) return respond({error:"Alignment job not found"},404);
+    if (path.startsWith("/v2/reading/align/"))
+      return respond({ error: "Alignment job not found" }, 404);
   }
   if (path === "/v2/reading/tools")
     return respond({ alignment: false, anki: false });
@@ -168,7 +254,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return new Response(null, { status: 404 });
   }
   if (path === "/v2/reading" && method === "GET")
-    return respond({ books: records.map(readingSummary), capabilities:new URLSearchParams(location.search).has("oldReadingServer")?[]:["episode-reading-v1"] });
+    return respond({
+      books: records.map(readingSummary),
+      capabilities: new URLSearchParams(location.search).has("oldReadingServer")
+        ? []
+        : ["episode-reading-v1"],
+    });
   if (path === "/v2/reading" && method === "POST") {
     const old = records.find((r) => r.document.id === body.id);
     if (old) return respond(old);
@@ -254,7 +345,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond(
         {
           error:
-            "This test preview has a limited sample dictionary. Use the reading preview with its local dictionary for other words.",
+            "This test preview has a limited sample dictionary. Use the " +
+            "reading preview with its local dictionary for other words.",
         },
         503,
       );
@@ -277,12 +369,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
     const sample = dictionarySamples[body.term ?? ""];
     const detailSample =
       body.term === "雨"
-        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 · あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under a cloud.</p></div><div class="section"><div class="section-title">Examples</div><p>雨が降っています。</p><p>It is raining.</p></div>'
+        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 ' +
+          "· あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under " +
+          'a cloud.</p></div><div class="section"><div ' +
+          'class="section-title">Examples</div><p>雨が降っています。</p><p>It is ' +
+          "raining.</p></div>"
         : "";
     return respond({
       html: sample
-        ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>${detailSample}`
-        : "<p>QA preview: no dictionary sample or live AI service for this word.</p>",
+        ? `<div class="reading">${sample.reading}</div><div ` +
+          `class="section"><div class="section-title">Dictionary</div><span ` +
+          `class="gloss">${sample.gloss}</span></div>${detailSample}`
+        : "<p>QA preview: no dictionary sample or live AI service for this " +
+          "word.</p>",
       enriched: body.enrich === true,
       source: "savi",
       media: {},
@@ -293,6 +392,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/ai/translate") {
     const translations: Record<string, string> = {
       "雨が止んだ。": "The rain stopped.",
+      雨: "rain",
       "ありがとうございます！ よろしくお願いします":
         "Thank you! I look forward to working with you.",
     };
@@ -302,7 +402,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
       : respond(
           {
             error:
-              "QA preview: no translation sample for this passage. Live AI is disabled.",
+              "QA preview: no translation sample for this passage. Live AI " +
+              "is disabled.",
           },
           503,
         );
@@ -360,11 +461,15 @@ function App() {
     <ReaderView id={route.bookId} onBack={goBack} />
   ) : (
     <AppShell route={{ page: "reading" }}>
-      {route.page === "reading" && route.shows ? <ReadingShowsPage showKey={route.showKey}/> : <ReadingPage />}
+      {route.page === "reading" && route.shows ? (
+        <ReadingShowsPage showKey={route.showKey} />
+      ) : (
+        <ReadingPage />
+      )}
     </AppShell>
   );
 }
-if(showFixture) daemonApi.audioUrl=()=>URL.createObjectURL(wav());
+if (showFixture) daemonApi.audioUrl = () => URL.createObjectURL(wav());
 const repository = new ReadingRepository();
 void repository
   .setAudio(ID, wav())

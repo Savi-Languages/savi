@@ -24,6 +24,9 @@ fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     }))
 }
 async fn call(
@@ -54,7 +57,14 @@ async fn call(
 }
 const ID: &str = "7d831788-0a18-4fd4-9c89-c2e2aa382789";
 fn book() -> Value {
-    json!({"id":ID,"title":"夜の本","author":"Fixture","lang":"ja","sentences":[{"text":"猫が歩く。","startMs":0,"endMs":1500,"words":[{"text":"猫","reading":"ねこ","startMs":0,"endMs":500}]}]})
+    json!({"id":ID,
+        "title":"夜の本",
+        "author":"Fixture",
+        "lang":"ja",
+        "sentences":[{"text":"猫が歩く。",
+        "startMs":0,
+        "endMs":1500,
+    "words":[{"text":"猫","reading":"ねこ","startMs":0,"endMs":500}]}]})
 }
 
 #[tokio::test]
@@ -86,7 +96,13 @@ async fn reading_roundtrip_idempotency_isolation_and_optimistic_progress() {
         call(&app, "b", "GET", "/v2/reading", Value::Null).await.1["books"],
         json!([])
     );
-    let state = json!({"expectedVersion":1,"progress":{"sentence":0,"audioMs":800,"finished":false,"archived":false,"bookmarks":[0],"audioFileId":null}});
+    let state = json!({"expectedVersion":1,
+        "progress":{"sentence":0,
+        "audioMs":800,
+        "finished":false,
+        "archived":false,
+        "bookmarks":[0],
+    "audioFileId":null}});
     let (status, updated) = call(&app, "a", "PUT", &path, state.clone()).await;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["version"], 2);
@@ -120,7 +136,12 @@ async fn reading_rejects_invalid_documents_and_progress() {
         json!([]),
         json!([{"text":"x","startMs":200,"endMs":100}]),
         json!([{"text":"x","startMs":0}]),
-        json!([{"text":"x","startMs":0,"endMs":100,"words":[{"text":"y","startMs":0,"endMs":200}]}]),
+        json!([{
+        "text":"x",
+        "startMs":0,
+        "endMs":100,
+        "words":[{"text":"y","startMs":0,"endMs":200}]
+        }]),
     ] {
         let mut b = book();
         b["sentences"] = sentences;
@@ -149,7 +170,8 @@ async fn reading_preserves_and_validates_chapter_boundaries() {
     let app = app();
     let mut b = book();
     b["chapters"] = json!([{"title":"First","sentence":0}]);
-    let (status, saved) = call(&app, "chapters", "POST", "/v2/reading", b.clone()).await;
+    let (status, saved) =
+        call(&app, "chapters", "POST", "/v2/reading", b.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(saved["document"]["chapters"], b["chapters"]);
     b["chapters"] = json!([{"title":"Outside","sentence":1}]);
@@ -160,11 +182,18 @@ async fn reading_preserves_and_validates_chapter_boundaries() {
 }
 
 #[tokio::test]
-async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events() {
+async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events()
+{
     use savi_cloud::store::Store;
     let store = Arc::new(InMemoryStore::default());
     let app = app_with_store(store.clone());
-    let snapshot = json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"猫","method":"fixture","intervalDays":30,"suspended":false,"reviewed":true}]});
+    let snapshot = json!({"lang":"ja",
+        "observedAtMs":savi_core::event::now_ms(),
+        "entries":[{"text":"猫",
+        "method":"fixture",
+        "intervalDays":30,
+        "suspended":false,
+    "reviewed":true}]});
     store
         .watch_context_put("evidence", "anki:ja", &snapshot.to_string())
         .await
@@ -223,9 +252,24 @@ async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events()
 async fn episode_reading_provenance_preview_and_old_client_progress() {
     let app = app();
     let mut b = book();
-    b["source"] = json!({"kind":"episode","episodeKey":"capture:ja","episodeId":"Show/2","captureId":"capture","showKey":"netflix:1","showTitle":"Show","transcriptHash":"a".repeat(64),"sidecarHash":"b".repeat(64),"audioMd5":null,"adapterVersion":1,"transcriptScope":"raw-track","audioCoverage":"complete"});
-    b["sentences"][0]["sourceCue"] = json!({"index":302,"startMs":8000,"endMs":9500});
-    let (status, r) = call(&app, "source", "POST", "/v2/reading", b.clone()).await;
+    b["source"] = json!({
+        "kind":"episode",
+        "episodeKey":"capture:ja",
+        "episodeId":"Show/2",
+        "captureId":"capture",
+        "showKey":"netflix:1",
+        "showTitle":"Show",
+        "transcriptHash":"a".repeat(64),
+        "sidecarHash":"b".repeat(64),
+        "audioMd5":null,
+        "adapterVersion":1,
+        "transcriptScope":"raw-track",
+        "audioCoverage":"complete"
+    });
+    b["sentences"][0]["sourceCue"] =
+        json!({"index":302,"startMs":8000,"endMs":9500});
+    let (status, r) =
+        call(&app, "source", "POST", "/v2/reading", b.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{r}");
     assert_eq!(r["document"]["source"], b["source"]);
     let path = format!("/v2/reading/{ID}");
@@ -234,7 +278,10 @@ async fn episode_reading_provenance_preview_and_old_client_progress() {
         "source",
         "PUT",
         &path,
-        json!({"expectedVersion":1,"progress":{"sentence":0,"startedAtMs":100,"lastReadAtMs":200}}),
+        json!({
+        "expectedVersion":1,
+        "progress":{"sentence":0,"startedAtMs":100,"lastReadAtMs":200}
+        }),
     )
     .await;
     assert_eq!(r["progress"]["lastReadAtMs"], 200);
@@ -248,7 +295,8 @@ async fn episode_reading_provenance_preview_and_old_client_progress() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(r["progress"]["lastReadAtMs"], 200);
-    let (_, list) = call(&app, "source", "GET", "/v2/reading", Value::Null).await;
+    let (_, list) =
+        call(&app, "source", "GET", "/v2/reading", Value::Null).await;
     assert_eq!(
         list["capabilities"],
         json!(["episode-reading-v1", "device-capture-reading-v1"])
@@ -266,7 +314,8 @@ async fn device_capture_origin_survives_create_list_get_and_progress() {
     let app = app();
     let mut b = book();
     b["origin"] = json!("device-capture");
-    let (status, saved) = call(&app, "capture", "POST", "/v2/reading", b.clone()).await;
+    let (status, saved) =
+        call(&app, "capture", "POST", "/v2/reading", b.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(saved["document"]["origin"], b["origin"]);
     let path = format!("/v2/reading/{ID}");
@@ -279,7 +328,8 @@ async fn device_capture_origin_survives_create_list_get_and_progress() {
     )
     .await;
     assert_eq!(saved["document"]["origin"], b["origin"]);
-    let (_, list) = call(&app, "capture", "GET", "/v2/reading", Value::Null).await;
+    let (_, list) =
+        call(&app, "capture", "GET", "/v2/reading", Value::Null).await;
     assert_eq!(list["books"][0]["origin"], b["origin"]);
     let (_, fetched) = call(&app, "capture", "GET", &path, Value::Null).await;
     assert_eq!(fetched["document"]["origin"], b["origin"]);
@@ -295,7 +345,8 @@ async fn device_capture_origin_survives_create_list_get_and_progress() {
 #[ignore = "explicit isolated PostgreSQL compatibility check"]
 async fn postgres_reading_preserves_ownership_and_single_winner_progress() {
     use savi_cloud::store::{PgStore, Store};
-    let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").expect("isolated database required");
+    let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
+        .expect("isolated database required");
     assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
     let a = PgStore::connect_for_tests(&url).await.unwrap();
     a.migrate().await.unwrap();
@@ -305,7 +356,8 @@ async fn postgres_reading_preserves_ownership_and_single_winner_progress() {
         "document": book(), "progress": {}, "version": 1, "updatedAtMs": 1
     }))
     .unwrap();
-    let (saved, created) = a.reading_create(&user, record.clone()).await.unwrap();
+    let (saved, created) =
+        a.reading_create(&user, record.clone()).await.unwrap();
     assert!(created);
     assert_eq!(saved.document.title, "夜の本");
     assert!(!b.reading_create(&user, record).await.unwrap().1);

@@ -4,7 +4,10 @@ import {
   type EvidenceNote,
 } from "../../../packages/ui/src/lib/ankiKnowledgeSnapshot";
 import type { AnnotatedResponse } from "../../../packages/ui/src/lib/types";
-/** Validate complete analyzer coverage before publishing any collection evidence. */
+/**
+ * Validate complete analyzer coverage before publishing any collection
+ * evidence.
+ */
 export async function analyzeAnkiEvidence(
   notes: EvidenceNote[],
   observedAtMs: number,
@@ -15,7 +18,7 @@ export async function analyzeAnkiEvidence(
   const candidates = ankiCandidateTexts(notes),
     reportable = new Set<string>();
   const encoder = new TextEncoder();
-  for (let offset = 0; offset < candidates.length; ) {
+  for (let offset = 0; offset < candidates.length;) {
     const batch: { index: number; text: string }[] = [];
     let bytes = 0;
     while (offset < candidates.length && batch.length < 1000) {
@@ -33,24 +36,32 @@ export async function analyzeAnkiEvidence(
     // never the note text itself, which is the user's own study material.
     const invalid = (reason: string) =>
       Error(
-        `Anki text analysis was incomplete (${reason}). Retry before syncing evidence.`,
+        `Anki text analysis was incomplete (${reason}). Retry before ` +
+          `syncing evidence.`,
       );
     if (result.lang !== "ja")
-      throw invalid(`analyzer answered lang ${String(result.lang)}, expected ja`);
+      throw invalid(
+        `analyzer answered lang ${String(result.lang)}, expected ja`,
+      );
     if (!Array.isArray(result.lines)) throw invalid("no lines in the response");
     if (result.lines.length !== batch.length)
-      throw invalid(`${result.lines.length} lines returned for ${batch.length} sent`);
+      throw invalid(
+        `${result.lines.length} lines returned for ${batch.length} sent`,
+      );
     const seen = new Set<number>();
     for (const line of result.lines) {
       const expected = batch[line.index];
-      if (!expected) throw invalid(`line index ${String(line.index)} is outside the batch`);
-      if (seen.has(line.index)) throw invalid(`line index ${line.index} returned twice`);
+      if (!expected)
+        throw invalid(`line index ${String(line.index)} is outside the batch`);
+      if (seen.has(line.index))
+        throw invalid(`line index ${line.index} returned twice`);
       if (!Array.isArray(line.tokens))
         throw invalid(`line ${line.index} carries no tokens`);
       const rebuilt = line.tokens.map((t) => t.text).join("");
       if (rebuilt !== expected.text)
         throw invalid(
-          `line ${line.index} rebuilt ${rebuilt.length} chars from ${line.tokens.length} tokens, expected ${expected.text.length}` +
+          `line ${line.index} rebuilt ${rebuilt.length} chars from ` +
+            `${line.tokens.length} tokens, expected ${expected.text.length}` +
             describeFirstDifference(rebuilt, expected.text),
         );
       seen.add(line.index);
@@ -64,7 +75,8 @@ export async function analyzeAnkiEvidence(
         const fromParts = token.parts.map((p) => p.text).join("");
         if (fromParts !== token.text)
           throw invalid(
-            `line ${line.index}: ${token.parts.length} parts rebuilt ${fromParts.length} chars, token has ${token.text.length}` +
+            `line ${line.index}: ${token.parts.length} parts rebuilt ` +
+              `${fromParts.length} chars, token has ${token.text.length}` +
               describeFirstDifference(fromParts, token.text),
           );
       }

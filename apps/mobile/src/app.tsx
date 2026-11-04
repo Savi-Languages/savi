@@ -1,14 +1,14 @@
 import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
-import {configureAnkiKnowledgeReader} from "../../../packages/ui/src/lib/ankiKnowledge";
-import {nativeAnkiEvidence} from "./nativeAnkiEvidence";
+import { configureAnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
+import { nativeAnkiEvidence } from "./nativeAnkiEvidence";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
 import NativeCapturePanel from "./NativeCapturePanel";
-import {capture, captureAvailable} from "./nativeCapture";
-import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
-import {nativeTranscription} from './nativeTranscription';
+import { capture, captureAvailable } from "./nativeCapture";
+import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
+import { nativeTranscription } from "./nativeTranscription";
 configureReadingTranscription(nativeTranscription);
-import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
-import {nativeAnkiExport} from './nativeAnkiExport';
+import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
+import { nativeAnkiExport } from "./nativeAnkiExport";
 configureAnkiFileExport(nativeAnkiExport);
 import { identifyMobileAnalytics } from "./analytics";
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
@@ -29,7 +29,7 @@ import {
 import { App as NativeApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Network } from "@capacitor/network";
-import { configureEpisodeDownloads } from "../../../packages/ui/src/lib/episodeDownloads";
+import { configureEpisodeDownloads } from "@ui/lib/episodeDownloads";
 import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
 import { nativeRecap } from "./nativeRecap";
 import { cachedNativeFetch } from "./nativeFetch";
@@ -43,11 +43,17 @@ import {
   libraryCache,
   mobileDownloads,
 } from "./mediaCache";
-import { configureLibraryCache } from "../../../packages/ui/src/lib/driveLibrary";
+import { configureLibraryCache } from "@ui/lib/driveLibrary";
+import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import {
+  compareEpisodesLatestFirst,
+  showGroups,
+} from "../../../packages/ui/src/lib/episodeDisplay";
 import { selectAccountCache } from "./accountCache";
-import { authCode } from "./deepLink";
+import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
-import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
+import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
@@ -74,20 +80,72 @@ const auth =
 function AccountApp({
   owner,
   signOut,
+  pendingEpisodeId,
+  onEpisodeHandled,
 }: {
   owner: string;
   signOut: () => void;
+  pendingEpisodeId: string | null;
+  onEpisodeHandled: () => void;
 }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
-    if(captureAvailable) void capture.selectOwner({owner}).catch(()=>{});
-    return ()=>{if(captureAvailable) void capture.selectOwner({owner:""}).catch(()=>{})};
-  },[owner]);
+    if (captureAvailable) void capture.selectOwner({ owner }).catch(() => {});
+    return () => {
+      if (captureAvailable)
+        void capture.selectOwner({ owner: "" }).catch(() => {});
+    };
+  }, [owner]);
   useEffect(() => {
     identifyMobileAnalytics(owner);
     return () => identifyMobileAnalytics(null);
   }, [owner]);
+  useEffect(() => {
+    if (!ready || !pendingEpisodeId) return;
+    let live = true;
+    // The current native player can only have started from this account's
+    // cached library, so this is reliable offline and never reaches across
+    // account storage.
+    void libraryCache
+      .read(owner)
+      .then((episodes) => {
+        if (!live) return;
+        const episode = episodes.find(
+          (item) => item.episodeId === pendingEpisodeId,
+        );
+        if (episode) {
+          // A notification opens the player directly rather than through the
+          // episode list. Carry the same oldest-to-newest cached queue so its
+          // completion can continue into the next episode offline as well.
+          const cachedEpisodes = episodes.map(driveLibraryEpisode);
+          const currentEpisode = cachedEpisodes.find(
+            (item) => item.id === pendingEpisodeId,
+          )!;
+          const groups = showGroups(cachedEpisodes);
+          const showKey = groups.keyFor(currentEpisode);
+          const episodeQueue = cachedEpisodes
+            .filter(
+              (candidate) =>
+                showKey !== null && groups.keyFor(candidate) === showKey,
+            )
+            .sort((a, b) => compareEpisodesLatestFirst(b, a));
+          navigate({
+            page: "relisten",
+            episode: currentEpisode,
+            view: "player",
+            episodeQueue,
+          });
+        }
+        onEpisodeHandled();
+      })
+      .catch(() => {
+        if (live) onEpisodeHandled();
+      });
+    return () => {
+      live = false;
+    };
+  }, [owner, ready, pendingEpisodeId, onEpisodeHandled]);
   useEffect(() => {
     let live = true;
     setReady(false);
@@ -110,18 +168,25 @@ function AccountApp({
       </div>
     );
   if (!ready) return <div className="auth">Opening your library…</div>;
-  return (<>
-    <NativeAnkiImportDialog owner={owner}/>
-    <SaviApp
-      mobile
-      mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
-      onSignOut={signOut}
-      openExternal={(url) => void Browser.open({ url })}
-    />
-  </>);
+  return (
+    <>
+      <NativeAnkiImportDialog owner={owner} />
+      <SaviApp
+        mobile
+        mobileCapture={
+          captureAvailable ? (
+            <NativeCapturePanel key={owner} owner={owner} />
+          ) : undefined
+        }
+        onSignOut={signOut}
+        openExternal={(url) => void Browser.open({ url })}
+      />
+    </>
+  );
 }
 function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
+  const [pendingEpisodeId, setPendingEpisodeId] = useState<string | null>(null);
   useEffect(() => {
     const open = NativeApp.addListener("appUrlOpen", ({ url }) => {
       const code = authCode(url);
@@ -129,9 +194,16 @@ function MobileApp() {
         void auth.auth.exchangeCodeForSession(code).then(({ error }) => {
           if (error)
             window.alert(
-              "Sign-in link could not be completed. Sign in with your email and password.",
+              "Sign-in link could not be completed. Sign in with your email " +
+                "and password.",
             );
         });
+      const episode = playerEpisodeId(url);
+      if (episode) setPendingEpisodeId(episode);
+    });
+    void NativeApp.getLaunchUrl().then((launch) => {
+      const episode = launch?.url ? playerEpisodeId(launch.url) : null;
+      if (episode) setPendingEpisodeId(episode);
     });
     const state = NativeApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
@@ -165,7 +237,8 @@ function MobileApp() {
     <>
       <div className="connection" role="status">
         {offline
-          ? "Offline · Saved audio remains available. Changes that need the cloud will offer retry."
+          ? "Offline · Saved audio remains available. Changes that need the " +
+            "cloud will offer retry."
           : ""}
       </div>
       <AuthGate
@@ -175,6 +248,8 @@ function MobileApp() {
             key={session.user.id}
             owner={session.user.id}
             signOut={signOut}
+            pendingEpisodeId={pendingEpisodeId}
+            onEpisodeHandled={() => setPendingEpisodeId(null)}
           />
         )}
       />

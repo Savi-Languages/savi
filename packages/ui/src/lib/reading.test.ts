@@ -104,17 +104,21 @@ describe("reading imports", () => {
   });
 });
 
-it("handles a mixture of timed and untimed passages without borrowing timing", () => {
-  const spans = [
-    { text: "preface" },
-    { text: "a", startMs: 100, endMs: 200 },
-    { text: "aside" },
-    { text: "b", startMs: 300, endMs: 400 },
-  ];
-  expect(activeReadingIndex(spans, 150)).toBe(1);
-  expect(activeReadingIndex(spans, 350)).toBe(3);
-  expect(activeReadingIndex(spans, 250)).toBe(-1);
-});
+it(
+  "handles a mixture of timed and untimed " +
+    "passages without borrowing timing",
+  () => {
+    const spans = [
+      { text: "preface" },
+      { text: "a", startMs: 100, endMs: 200 },
+      { text: "aside" },
+      { text: "b", startMs: 300, endMs: 400 },
+    ];
+    expect(activeReadingIndex(spans, 150)).toBe(1);
+    expect(activeReadingIndex(spans, 350)).toBe(3);
+    expect(activeReadingIndex(spans, 250)).toBe(-1);
+  },
+);
 it("rejects coerced times and malformed word arrays", () => {
   for (const sentence of [
     { text: "猫", start: null, end: 1 },
@@ -130,26 +134,30 @@ it("rejects coerced times and malformed word arrays", () => {
     ).toThrow();
 });
 
-it("retains named chapter boundaries and rejects ambiguous chapter ordering", () => {
-  const raw = {
-    title: "Book",
-    sentences: [{ text: "一。" }, { text: "二。" }],
-    chapters: [
-      { title: "First", sentence: 0 },
-      { title: "Second", sentence: 1 },
-    ],
-  };
-  expect(
-    parseReadingImport("book.json", JSON.stringify(raw), "ja").chapters,
-  ).toEqual(raw.chapters);
-  expect(() =>
-    parseReadingImport(
-      "book.json",
-      JSON.stringify({ ...raw, chapters: [{ title: "Bad", sentence: 2 }] }),
-      "ja",
-    ),
-  ).toThrow(/chapter/i);
-});
+it(
+  "retains named chapter boundaries and " +
+    "rejects ambiguous chapter ordering",
+  () => {
+    const raw = {
+      title: "Book",
+      sentences: [{ text: "一。" }, { text: "二。" }],
+      chapters: [
+        { title: "First", sentence: 0 },
+        { title: "Second", sentence: 1 },
+      ],
+    };
+    expect(
+      parseReadingImport("book.json", JSON.stringify(raw), "ja").chapters,
+    ).toEqual(raw.chapters);
+    expect(() =>
+      parseReadingImport(
+        "book.json",
+        JSON.stringify({ ...raw, chapters: [{ title: "Bad", sentence: 2 }] }),
+        "ja",
+      ),
+    ).toThrow(/chapter/i);
+  },
+);
 
 describe("restored cloud limits", () => {
   it("uses the cloud UTF-8 byte limits for Japanese annotations", () => {

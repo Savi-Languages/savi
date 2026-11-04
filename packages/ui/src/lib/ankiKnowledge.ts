@@ -27,7 +27,9 @@ export interface AnkiKnowledgeReader {
   read(lang: string): Promise<KnowledgeSnapshot>;
 }
 let nativeReader: AnkiKnowledgeReader | null = null;
-/** Device access is invoked only by an explicit refresh, never at app startup. */
+/**
+ * Device access is invoked only by an explicit refresh, never at app startup.
+ */
 export function configureAnkiKnowledgeReader(
   reader: AnkiKnowledgeReader | null,
 ): void {
@@ -142,7 +144,7 @@ export function refreshAnkiKnowledge(
   publish({ state: "syncing", note: null });
   const task = (async () => {
     try {
-      const settings = await api.getSettings();
+      const settings = await api.getSettings("ankiKnowledge");
       if (requestGeneration !== generation || api.token !== cloudToken)
         return current;
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {
@@ -195,9 +197,11 @@ export function refreshAnkiKnowledge(
           state: hasSnapshot ? "ready" : "unavailable",
           ...(hasSnapshot ? {} : { lastUpdatedMs: null, entries: 0 }),
           note: nativeReader
-            ? `${hasSnapshot ? "Using your synced Anki evidence. " : ""}${nativeReader.description}`
+            ? (hasSnapshot ? "Using your synced Anki evidence. " : "") +
+              nativeReader.description
             : hasSnapshot
-              ? "Using your synced Anki evidence. Refresh it from Anki on your computer."
+              ? "Using your synced Anki evidence. Refresh it from Anki on " +
+                "your computer."
               : "Open Anki and Savi on your computer to sync study evidence.",
         });
         return current;
@@ -251,7 +255,8 @@ export function refreshAnkiKnowledge(
         if (saved.reason !== "newer_snapshot_exists")
           throw Error("Anki evidence was not saved");
         const latest = await api.fetchRaw(
-          `${cloudBaseUrl}/v2/watch-review/knowledge?lang=${encodeURIComponent(lang)}`,
+          `${cloudBaseUrl}/v2/watch-review/knowledge?lang=` +
+            encodeURIComponent(lang),
           { headers: authHeaders(cloudToken) },
         );
         if (!latest.ok) throw Error(await detail(latest));

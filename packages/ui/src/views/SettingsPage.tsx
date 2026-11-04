@@ -6,6 +6,10 @@ import {
   setCondensedPlayback,
   useCondensedPlayback,
 } from "../lib/condensedPlayback";
+import {
+  setWordToolsPreference,
+  useWordToolsPreference,
+} from "../lib/wordToolsPreference";
 import { api, daemonApi, queue } from "../lib/instances";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
@@ -13,12 +17,17 @@ import ScenePracticeSection from "./ScenePracticeSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
-import { updateTranscriptSync, useTranscriptSync } from "../lib/transcriptSyncSettings";
+import {
+  updateTranscriptSync,
+  useTranscriptSync,
+} from "../lib/transcriptSyncSettings";
 
 interface Props {
   mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
-  /** When provided (the web/desktop hosts pass it), render a sign-out action. */
+  /**
+   * When provided (the web/desktop hosts pass it), render a sign-out action.
+   */
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
    *  Tauri opener; defaults to window.open. */
@@ -38,13 +47,24 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 // auto-configures its daemon at boot, web has no daemon yet, and a hand-edited
 // token was a foot-gun. DriveSyncSection is reused verbatim; it brings its own
 // styles.css classes.
-export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCapture }: Props) {
+export default function SettingsPage({
+  onSignOut,
+  openExternal,
+  mobile,
+  mobileCapture,
+}: Props) {
   const [queued, setQueued] = useState(0);
   const [retained, setRetained] = useState(0);
   const [recoverable, setRecoverable] = useState(0);
   const [ownsLegacy, setOwnsLegacy] = useState(false);
   const [recovering, setRecovering] = useState(false);
-  const [recoveryOwner] = useState(() => { try { return accountSubject(api.token); } catch { return ""; } });
+  const [recoveryOwner] = useState(() => {
+    try {
+      return accountSubject(api.token);
+    } catch {
+      return "";
+    }
+  });
   const [status, setStatus] = useState<string | null>(null);
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
@@ -167,11 +187,35 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
         }
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="savi-word-tools" className="text-sm font-medium">
+            Word help while listening
+          </label>
+          <input
+            id="savi-word-tools"
+            type="checkbox"
+            checked={wordTools.enabled}
+            onChange={(e) => setWordToolsPreference(api, e.target.checked)}
+            className="h-5 w-5 accent-[var(--color-accent)]"
+          />
+        </div>
+        <p className="text-sm text-muted">
+          Show furigana, word-status colors, and tap-for-definition help in
+          episode transcripts. Turn this off when you want a plain transcript.
+        </p>
+      </section>
+
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface " +
+          "p-4"
+        }
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <label
             htmlFor="savi-condensed-playback"
             className="text-sm font-medium"
           >
-            Condensed playback
+            Default to dialogue only
           </label>
           <input
             id="savi-condensed-playback"
@@ -182,14 +226,18 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
           />
         </div>
         <p className="text-sm text-muted">
-          Skip the long gaps between dialogue lines while re-listening. Episodes
-          are always captured in full — music and scene context stay in the
-          recording — so this only changes how they play, and you can flip it
-          any time, on any device.
+          Skip the long gaps between dialogue lines while re-listening. Leave
+          this off to play the full episode, including music, ambience, and
+          scene context. You can also change this directly in the player at any
+          time.
         </p>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
+        }
+      >
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
         </label>
@@ -243,11 +291,36 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
           }}
         />
       </section>
-      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Anki evidence refresh options appear in Watch & Review. Sync recordings in desktop settings to listen here. Recording options available on this phone appear below.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
+      {mobile && (
+        <section
+          className={
+            "rounded-card border border-border bg-surface p-4 " + "space-y-2"
+          }
+        >
+          <h2 className="font-medium">Savi on your phone</h2>
+          <p>
+            Your account, knowledge, history, and synced recordings are shared
+            with desktop Savi.
+          </p>
+          <p>
+            Anki evidence refresh options appear in Watch & Review. Sync
+            recordings in desktop settings to listen here. Recording options
+            available on this phone appear below.
+          </p>
+          <p>
+            Played recordings are cached on this device. Use Download for
+            offline on an episode to keep a copy until you remove it.
+          </p>
+        </section>
+      )}
       {/* Below the card that says "Recording options … appear below". */}
       {mobileCapture}
 
-      <section className="rounded-card border border-border bg-surface p-4 space-y-2">
+      <section
+        className={
+          "rounded-card border border-border bg-surface p-4 " + "space-y-2"
+        }
+      >
         <h2 className="font-medium">Transcript privacy</h2>
         <label className="flex items-start gap-3 text-sm">
           <input
@@ -258,17 +331,47 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
               const enabled = event.currentTarget.checked;
               setStatus("Saving transcript sync preference…");
               void updateTranscriptSync(api, enabled)
-                .then(() => setStatus(enabled ? "Captured transcripts can sync across devices." : "Captured transcripts stay on this device."))
-                .catch(() => setStatus("Transcript sync preference could not be saved. Captured transcripts remain local."));
+                .then(() =>
+                  setStatus(
+                    enabled
+                      ? "Captured transcripts can sync across devices."
+                      : "Captured transcripts stay on this device.",
+                  ),
+                )
+                .catch(() =>
+                  setStatus(
+                    "Transcript sync preference could not be saved. " +
+                      "Captured transcripts remain local.",
+                  ),
+                );
             }}
           />
-          <span><span className="block text-text">Sync captured transcript text</span>Off by default. When off—or while Savi is offline—new captured show and device-audio readings and their progress are saved locally. Turning this off does not delete previously synced copies. Translations you enable and explicit study actions may send selected passages.</span>
+          <span>
+            <span className="block text-text">
+              Sync captured transcript text
+            </span>
+            Off by default. When off—or while Savi is offline—new captured show
+            and device-audio readings and their progress are saved locally.
+            Turning this off does not delete previously synced copies.
+            Translations you enable and explicit study actions may send selected
+            passages.
+          </span>
         </label>
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
+      <section
+        className={
+          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
+          "border border-border bg-surface p-4"
+        }
+      >
         <span className="text-[15px]">
-          {retained > 0 && <span className="block text-sm">{retained} older or other-account events remain safely stored on this device. Their ownership must be established before syncing.</span>}
+          {retained > 0 && (
+            <span className="block text-sm">
+              {retained} older or other-account events remain safely stored on
+              this device. Their ownership must be established before syncing.
+            </span>
+          )}
           {queued} event{queued === 1 ? "" : "s"} queued offline
         </span>
         <button
@@ -283,21 +386,59 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
         {status && <p className="w-full text-sm text-muted">{status}</p>}
       </section>
 
-      {recoverable > 0 && <section className="rounded-card border border-border bg-surface p-4 space-y-2">
-        <h2 className="font-medium">Recover older offline activity</h2>
-        <p>{recoverable} older events on this device have no account recorded. Recover them only if they belong to you. Recovery adds them to this account’s sync queue.</p>
-        <label className="flex items-start gap-3"><input type="checkbox" checked={ownsLegacy} onChange={event => setOwnsLegacy(event.target.checked)} />This older activity belongs to me.</label>
-        <button type="button" disabled={!ownsLegacy || recovering} className="min-h-11 rounded-[10px] border border-border px-4 text-accent" onClick={() => {
-          setRecovering(true);
-          void queue.recoverLegacy(recoveryOwner).then(async count => {
-            setQueued(await queue.count());
-            setRetained(await queue.retainedCount());
-            setRecoverable(await queue.recoverableCount());
-            setStatus(`Recovered ${count} events. Choose Sync now to send them.`);
-          }).catch(e => setStatus(e instanceof Error ? e.message : "Recovery failed. Your activity is still stored."))
-            .finally(() => setRecovering(false));
-        }}>Recover my activity</button>
-      </section>}
+      {recoverable > 0 && (
+        <section
+          className={
+            "rounded-card border border-border bg-surface p-4 " + "space-y-2"
+          }
+        >
+          <h2 className="font-medium">Recover older offline activity</h2>
+          <p>
+            {recoverable} older events on this device have no account recorded.
+            Recover them only if they belong to you. Recovery adds them to this
+            account’s sync queue.
+          </p>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={ownsLegacy}
+              onChange={(event) => setOwnsLegacy(event.target.checked)}
+            />
+            This older activity belongs to me.
+          </label>
+          <button
+            type="button"
+            disabled={!ownsLegacy || recovering}
+            className={
+              "min-h-11 rounded-[10px] border border-border px-4 " +
+              "text-accent"
+            }
+            onClick={() => {
+              setRecovering(true);
+              void queue
+                .recoverLegacy(recoveryOwner)
+                .then(async (count) => {
+                  setQueued(await queue.count());
+                  setRetained(await queue.retainedCount());
+                  setRecoverable(await queue.recoverableCount());
+                  setStatus(
+                    `Recovered ${count} events. Choose Sync now to send them.`,
+                  );
+                })
+                .catch((e) =>
+                  setStatus(
+                    e instanceof Error
+                      ? e.message
+                      : "Recovery failed. Your activity is still stored.",
+                  ),
+                )
+                .finally(() => setRecovering(false));
+            }}
+          >
+            Recover my activity
+          </button>
+        </section>
+      )}
 
       <TargetSettingsSection />
       <ScenePracticeSection />

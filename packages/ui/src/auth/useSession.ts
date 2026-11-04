@@ -14,18 +14,26 @@ export function useSession(client: SupabaseClient): {
 } {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
-  const [error,setError] = useState<string|null>(null);
-  const [attempt,setAttempt] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     setError(null);
-    client.auth.getSession().then(({ data, error: restoreError }) => {
-      if (!active) return;
-      if (restoreError) throw restoreError;
-      setSession(data.session);
-      setReady(true);
-    }).catch(()=>{if(active){setError("Your saved sign-in could not be restored. Please retry.");setReady(true);}});
+    client.auth
+      .getSession()
+      .then(({ data, error: restoreError }) => {
+        if (!active) return;
+        if (restoreError) throw restoreError;
+        setSession(data.session);
+        setReady(true);
+      })
+      .catch(() => {
+        if (active) {
+          setError("Your saved sign-in could not be restored. Please retry.");
+          setReady(true);
+        }
+      });
     const { data: sub } = client.auth.onAuthStateChange((_event, s) => {
       setSession(s);
     });
@@ -33,7 +41,15 @@ export function useSession(client: SupabaseClient): {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [client,attempt]);
+  }, [client, attempt]);
 
-  return { session, ready, error, retry:()=>{setReady(false);setAttempt(n=>n+1);} };
+  return {
+    session,
+    ready,
+    error,
+    retry: () => {
+      setReady(false);
+      setAttempt((n) => n + 1);
+    },
+  };
 }

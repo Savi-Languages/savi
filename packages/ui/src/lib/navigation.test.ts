@@ -183,6 +183,48 @@ const E = episodeToken(episode);
 
 describe("URLs (routeToPath / parsePath)", () => {
   it(
+    "a Reading show's title never reaches its URL, and analytics sees only " +
+      "placeholders",
+    () => {
+      const book = "11111111-1111-4111-8111-111111111111";
+      const path = routeToPath({
+        page: "reading",
+        shows: true,
+        showKey: "My Private Show",
+      });
+      expect(path).toMatch(/^\/reading\/shows\/[0-9a-f]{16}$/);
+      expect(routeToPath({ page: "reading", shows: true })).toBe(
+        "/reading/shows",
+      );
+      expect(parsePath("/reading/shows")).toEqual({
+        page: "reading",
+        shows: true,
+      });
+      const token = path.split("/")[3];
+      expect(parsePath(path)).toEqual({
+        page: "reading",
+        shows: true,
+        pendingShow: token,
+      });
+      expect(parsePath(`${path}/${book}`)).toEqual({
+        page: "reading",
+        shows: true,
+        pendingShow: token,
+        bookId: book,
+      });
+      expect(routeToPath(parsePath(`${path}/${book}`))).toBe(`${path}/${book}`);
+      expect(redactRoutePath(path)).toBe("/reading/shows/:show");
+      expect(redactRoutePath(`${path}/${book}`)).toBe(
+        "/reading/shows/:show/:book",
+      );
+      expect(parsePath("/reading/shows/My%20Private%20Show")).toEqual({
+        page: "reading",
+        shows: true,
+      });
+    },
+  );
+
+  it(
     "a malformed Reading book id is the Reading library, and never reaches " +
       "analytics",
     () => {

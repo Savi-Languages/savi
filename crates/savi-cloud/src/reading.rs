@@ -1,5 +1,5 @@
-//! Account-owned immutable reading documents and versioned mutable resume state.
-//! Reading progress is not knowledge, an exposure, or a review rating.
+//! Account-owned immutable reading documents and versioned mutable resume
+//! state. Reading progress is not knowledge, an exposure, or a review rating.
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
@@ -56,8 +56,10 @@ impl EpisodeSource {
         };
         self.kind == "episode"
             && self.adapter_version == 1
-            && ["raw-track", "captured-only"].contains(&self.transcript_scope.as_str())
-            && ["complete", "partial", "none"].contains(&self.audio_coverage.as_str())
+            && ["raw-track", "captured-only"]
+                .contains(&self.transcript_scope.as_str())
+            && ["complete", "partial", "none"]
+                .contains(&self.audio_coverage.as_str())
             && [
                 &self.episode_key,
                 &self.episode_id,
@@ -184,7 +186,10 @@ impl Record {
 }
 fn valid_time(start: Option<i64>, end: Option<i64>) -> bool {
     matches!((start, end), (None, None))
-        || matches!((start,end),(Some(s),Some(e)) if s>=0 && e>s && e<=604800000)
+        || matches!(
+            (start,end),
+            (Some(s),Some(e)) if s>=0 && e>s && e<=604800000
+        )
 }
 impl Document {
     pub fn validate(&self) -> Result<(), &'static str> {
@@ -223,14 +228,15 @@ impl Document {
         let mut chars = 0;
         let mut last_start = -1;
         for s in &self.sentences {
-            if s.source_cue
-                .as_ref()
-                .is_some_and(|c| c.index > 50000 || !valid_time(Some(c.start_ms), Some(c.end_ms)))
-            {
+            if s.source_cue.as_ref().is_some_and(|c| {
+                c.index > 50000 || !valid_time(Some(c.start_ms), Some(c.end_ms))
+            }) {
                 return Err("Invalid source cue");
             }
             chars += s.text.chars().count();
-            if s.text.trim().is_empty() || s.text.len() > 16000 || !valid_time(s.start_ms, s.end_ms)
+            if s.text.trim().is_empty()
+                || s.text.len() > 16000
+                || !valid_time(s.start_ms, s.end_ms)
             {
                 return Err("Invalid sentence text or timing");
             }
@@ -287,9 +293,10 @@ pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<serde_json::Value>> {
-    Ok(Json(
-        serde_json::json!({"books":s.store.reading_list(&user).await?, "capabilities":["episode-reading-v1", "device-capture-reading-v1"]}),
-    ))
+    Ok(Json(serde_json::json!({
+    "books":s.store.reading_list(&user).await?,
+     "capabilities":["episode-reading-v1", "device-capture-reading-v1"]
+    })))
 }
 pub async fn get(
     State(s): State<Arc<AppState>>,
@@ -300,7 +307,9 @@ pub async fn get(
         .reading_get(&user, &id)
         .await?
         .map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Reading not found"))
+        .ok_or_else(|| {
+            ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
+        })
 }
 pub async fn create(
     State(s): State<Arc<AppState>>,
@@ -345,8 +354,10 @@ pub async fn update(
     let Some(old) = s.store.reading_get(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
     };
-    // Older clients do not know these fields. Preserve recency instead of clearing it.
-    body.progress.started_at_ms = body.progress.started_at_ms.or(old.progress.started_at_ms);
+    // Older clients do not know these fields. Preserve recency instead of
+    // clearing it.
+    body.progress.started_at_ms =
+        body.progress.started_at_ms.or(old.progress.started_at_ms);
     body.progress.last_read_at_ms = body
         .progress
         .last_read_at_ms
@@ -406,16 +417,13 @@ pub async fn evidence(
     if q.count == 0 || q.count > 50 {
         return Err(ApiError::bad_request("Choose 1–50 sentences"));
     }
-    let record = s
-        .store
-        .reading_get(&user, &id)
-        .await?
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Reading not found"))?;
+    let record = s.store.reading_get(&user, &id).await?.ok_or_else(|| {
+        ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
+    })?;
     let lang = &record.document.lang;
-    let analyzer = s
-        .analyzers
-        .get(lang)
-        .ok_or_else(|| ApiError::not_implemented("No analyzer for this language"))?;
+    let analyzer = s.analyzers.get(lang).ok_or_else(|| {
+        ApiError::not_implemented("No analyzer for this language")
+    })?;
     let projections = crate::routes::projections(&s, &user, lang).await?;
     let mature = savi_core::review::known_lemmas(
         &projections.deck,
@@ -425,33 +433,101 @@ pub async fn evidence(
         .store
         .watch_context_get(&user, &format!("anki:{lang}"))
         .await?
-        .map(|raw| serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(&raw))
+        .map(|raw| {
+            serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(
+                &raw,
+            )
+        })
         .transpose()
         .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
     let now = savi_core::event::now_ms();
-    let baseline = crate::watch_selection::knowledge_baseline(&s, &user).await?;
-    let result=tokio::task::spawn_blocking(move || {
-    let entries=snapshot.as_ref().filter(|v|v.observed_at_ms<=now && now-v.observed_at_ms<=30*86400000).map(|v|v.entries.as_slice()).unwrap_or(&[]);
-    let mut anki=std::collections::HashMap::<&str,bool>::new();
-    for entry in entries { let known=entry.reviewed&&!entry.suspended&&entry.interval_days>=21; anki.entry(&entry.text).and_modify(|v|*v|=known).or_insert(known); }
-    let mut rows=vec![];
-    for (i,sentence) in record.document.sentences.iter().enumerate().skip(q.offset).take(q.count) {
-        let mut tokens=vec![];let mut cursor=0;
-        for t in analyzer.analyze(&sentence.text) {
-            let Some(offset)=sentence.text[cursor..].find(&t.surface) else {continue};
-            if offset>0{tokens.push(serde_json::json!({"text":&sentence.text[cursor..cursor+offset]}));}
-            cursor+=offset+t.surface.len();
-            let agg=projections.aggs.get(&t.lemma);
-            let reviewed=projections.deck.cards.get(&(t.lemma.clone(),savi_core::review::Direction::Comprehension)).is_some_and(|c|c.senses.values().any(|v|v.reviews>0));
-            let matching=[anki.get(t.lemma.as_str()),anki.get(t.surface.as_str())];
-            let known=matching.iter().any(|e|e.is_some_and(|v|*v))||agg.and_then(|a|a.bucket())==Some(savi_core::vocab::Bucket::Known)||(mature.contains(&t.lemma)&&reviewed);
-            let status=if known{"known"}else if reviewed||matching.iter().any(|e|e.is_some()){"studied"}else if agg.is_some(){"encountered"}else if baseline=="recorded_history_complete"{"new_to_baseline"}else{"no_evidence"};
-            tokens.push(serde_json::json!({"text":t.surface,"lemma":t.lemma,"reading":t.reading,"status":status,"reportable":t.is_reportable()}));
+    let baseline =
+        crate::watch_selection::knowledge_baseline(&s, &user).await?;
+    let result = tokio::task::spawn_blocking(move || {
+        let entries = snapshot
+            .as_ref()
+            .filter(|v| {
+                v.observed_at_ms <= now
+                    && now - v.observed_at_ms <= 30 * 86400000
+            })
+            .map(|v| v.entries.as_slice())
+            .unwrap_or(&[]);
+        let mut anki = std::collections::HashMap::<&str, bool>::new();
+        for entry in entries {
+            let known =
+                entry.reviewed && !entry.suspended && entry.interval_days >= 21;
+            anki.entry(&entry.text)
+                .and_modify(|v| *v |= known)
+                .or_insert(known);
         }
-        if cursor<sentence.text.len(){tokens.push(serde_json::json!({"text":&sentence.text[cursor..]}));}
-        rows.push(serde_json::json!({"index":i,"tokens":tokens}));
-    }
-    serde_json::json!({"sentences":rows,"baseline":baseline,"ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)})
-    }).await.map_err(|_|ApiError::internal("Reading analysis failed"))?;
+        let mut rows = vec![];
+        for (i, sentence) in record
+            .document
+            .sentences
+            .iter()
+            .enumerate()
+            .skip(q.offset)
+            .take(q.count)
+        {
+            let mut tokens = vec![];
+            let mut cursor = 0;
+            for t in analyzer.analyze(&sentence.text) {
+                let Some(offset) = sentence.text[cursor..].find(&t.surface)
+                else {
+                    continue;
+                };
+                if offset > 0 {
+                    let text = &sentence.text[cursor..cursor + offset];
+                    tokens.push(serde_json::json!({ "text": text }));
+                }
+                cursor += offset + t.surface.len();
+                let agg = projections.aggs.get(&t.lemma);
+                let reviewed = projections
+                    .deck
+                    .cards
+                    .get(&(
+                        t.lemma.clone(),
+                        savi_core::review::Direction::Comprehension,
+                    ))
+                    .is_some_and(|c| c.senses.values().any(|v| v.reviews > 0));
+                let matching =
+                    [anki.get(t.lemma.as_str()), anki.get(t.surface.as_str())];
+                let known = matching.iter().any(|e| e.is_some_and(|v| *v))
+                    || agg.and_then(|a| a.bucket())
+                        == Some(savi_core::vocab::Bucket::Known)
+                    || (mature.contains(&t.lemma) && reviewed);
+                let status = if known {
+                    "known"
+                } else if reviewed || matching.iter().any(|e| e.is_some()) {
+                    "studied"
+                } else if agg.is_some() {
+                    "encountered"
+                } else if baseline == "recorded_history_complete" {
+                    "new_to_baseline"
+                } else {
+                    "no_evidence"
+                };
+                tokens.push(serde_json::json!({
+                    "text":t.surface,
+                    "lemma":t.lemma,
+                    "reading":t.reading,
+                    "status":status,
+                    "reportable":t.is_reportable()
+                }));
+            }
+            if cursor < sentence.text.len() {
+                let text = &sentence.text[cursor..];
+                tokens.push(serde_json::json!({ "text": text }));
+            }
+            rows.push(serde_json::json!({"index":i,"tokens":tokens}));
+        }
+        serde_json::json!({
+            "sentences":rows,
+            "baseline":baseline,
+            "ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)
+        })
+    })
+    .await
+    .map_err(|_| ApiError::internal("Reading analysis failed"))?;
     Ok(Json(result))
 }

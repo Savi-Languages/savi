@@ -1,12 +1,15 @@
 import type { SqlJsStatic, Database, SqlValue } from "sql.js";
 import { unzipSync } from "fflate";
 import { Decompress } from "fzstd";
-import type { EvidenceNote } from "../../../packages/ui/src/lib/ankiKnowledgeSnapshot";
+import type { EvidenceNote } from "@ui/lib/ankiKnowledgeSnapshot";
 const MAX_DATABASE = 64 * 1024 * 1024,
   MAX_WINDOW = 32 * 1024 * 1024,
   MAX_FIELDS = 20_000_000,
   MAX_ROWS = 50_000;
-/** Check the complete single-frame envelope before the decoder can allocate its window. */
+/**
+ * Check the complete single-frame envelope before the decoder can allocate its
+ * window.
+ */
 export function boundedZstd(input: Uint8Array): Uint8Array {
   if (input.length > MAX_DATABASE)
     throw Error("Anki compression exceeds the mobile size limit");
@@ -107,7 +110,10 @@ function rows(
     statement.free();
   }
 }
-/** Only reads a detached in-memory database. No media extraction or Anki mutation. */
+/**
+ * Only reads a detached in-memory database. No media extraction or Anki
+ * mutation.
+ */
 export function readAnkiCollection(
   input: Uint8Array,
   SQL: SqlJsStatic,
@@ -134,14 +140,16 @@ export function readAnkiCollection(
   });
   let name: string;
   if (files.meta) {
-    // PackageMetadata currently contains the single version enum. Fail closed on newer formats.
+    // PackageMetadata currently contains the single version enum. Fail closed
+    // on newer formats.
     if (
       files.meta.length !== 2 ||
       files.meta[0] !== 8 ||
       ![1, 2, 3].includes(files.meta[1])
     )
       throw Error(
-        "Unsupported Anki export version. Export with support for older Anki versions.",
+        "Unsupported Anki export version. Export with support for older " +
+          "Anki versions.",
       );
     name = ["", "collection.anki2", "collection.anki21", "collection.anki21b"][
       files.meta[1]
@@ -182,7 +190,8 @@ export function readAnkiCollection(
     );
     if (![11, 18].includes(version))
       throw Error(
-        "Unsupported Anki database schema. Export with support for older Anki versions.",
+        "Unsupported Anki database schema. Export with support for older " +
+          "Anki versions.",
       );
     if (observedAtMs <= 0) throw Error("Anki collection date is missing");
     const fields = new Map<number, string[]>();

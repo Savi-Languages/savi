@@ -63,11 +63,19 @@ export interface EpisodeAudioMeta {
 
 /** Is clip playback usable in this runtime at all? */
 function sourceConstructor(): typeof MediaSource | undefined {
-  return globalThis.MediaSource ?? (globalThis as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  return (
+    globalThis.MediaSource ??
+    (globalThis as unknown as { ManagedMediaSource?: typeof MediaSource })
+      .ManagedMediaSource
+  );
 }
 export function isSupported(): boolean {
-  const ctor=sourceConstructor();
-  return !!ctor && typeof ctor.isTypeSupported === 'function' && ctor.isTypeSupported(CLIP_MIME);
+  const ctor = sourceConstructor();
+  return (
+    !!ctor &&
+    typeof ctor.isTypeSupported === "function" &&
+    ctor.isTypeSupported(CLIP_MIME)
+  );
 }
 
 /**

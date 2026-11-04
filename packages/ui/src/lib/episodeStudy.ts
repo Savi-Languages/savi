@@ -42,7 +42,9 @@ export async function studyEpisode(
   return task;
 }
 
-/** A flag is explicit learner intent. Analyze first; never invent encounters. */
+/**
+ * A flag is explicit learner intent. Analyze first; never invent encounters.
+ */
 export function flaggedActions(
   lang: string,
   episodeId: string,

@@ -18,7 +18,9 @@ if (enabled) {
     posthog.capture(event, properties),
   );
 }
-/** Same pseudonymous account identity as other hosts; no study content or email. */
+/**
+ * Same pseudonymous account identity as other hosts; no study content or email.
+ */
 export function identifyMobileAnalytics(owner: string | null): void {
   if (!enabled) return;
   if (owner) {

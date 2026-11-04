@@ -10,42 +10,86 @@ export interface OfflineDictionaryStatus {
 }
 let status: OfflineDictionaryStatus = { state: "idle", progress: 0 };
 const listeners = new Set<() => void>();
-function update(next: OfflineDictionaryStatus) { status = next; for (const listener of listeners) listener(); }
+function update(next: OfflineDictionaryStatus) {
+  status = next;
+  for (const listener of listeners) listener();
+}
 let worker: Worker | undefined;
 let sequence = 0;
-const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; progress?: (percent: number) => void; timeout?: ReturnType<typeof setTimeout> }>();
+const pending = new Map<
+  number,
+  {
+    resolve: (value: unknown) => void;
+    reject: (error: Error) => void;
+    progress?: (percent: number) => void;
+    timeout?: ReturnType<typeof setTimeout>;
+  }
+>();
 function stop(message: string) {
-  worker?.terminate(); worker = undefined;
-  for (const item of pending.values()) { clearTimeout(item.timeout); item.reject(Error(message)); }
+  worker?.terminate();
+  worker = undefined;
+  for (const item of pending.values()) {
+    clearTimeout(item.timeout);
+    item.reject(Error(message));
+  }
   pending.clear();
 }
-async function request<T>(type: string, value = "", progress?: (percent: number) => void): Promise<T> {
+async function request<T>(
+  type: string,
+  value = "",
+  progress?: (percent: number) => void,
+): Promise<T> {
   if (!worker) {
-    worker = new Worker(new URL("./readingLexicon.worker.ts", import.meta.url), { type: "module" });
-    worker.onerror = () => stop("Offline dictionary could not start. You can retry its download in Reader settings.");
+    worker = new Worker(
+      new URL("./readingLexicon.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    worker.onerror = () =>
+      stop(
+        "Offline dictionary could not start. You can retry its download in " +
+          "Reader settings.",
+      );
     worker.onmessage = (event) => {
       const { id, result, progress, error } = event.data;
       const item = pending.get(id);
       if (!item) return;
-      if (progress !== undefined) { item.progress?.(progress); return; }
+      if (progress !== undefined) {
+        item.progress?.(progress);
+        return;
+      }
       pending.delete(id);
       clearTimeout(item.timeout);
-      if (error) item.reject(Error(error)); else item.resolve(result);
+      if (error) item.reject(Error(error));
+      else item.resolve(result);
     };
   }
   return new Promise<T>((resolve, reject) => {
     const id = ++sequence;
-    const timeout = setTimeout(() => {
-      pending.delete(id);
-      reject(Error("Offline dictionary stopped responding. Try again."));
-      if (type === "install" || status.state !== "downloading") stop("Offline dictionary stopped responding. Try again.");
-    }, type === "install" ? 600000 : 10000);
-    pending.set(id, { resolve: value => resolve(value as T), reject, progress, timeout });
+    const timeout = setTimeout(
+      () => {
+        pending.delete(id);
+        reject(Error("Offline dictionary stopped responding. Try again."));
+        if (type === "install" || status.state !== "downloading")
+          stop("Offline dictionary stopped responding. Try again.");
+      },
+      type === "install" ? 600000 : 10000,
+    );
+    pending.set(id, {
+      resolve: (value) => resolve(value as T),
+      reject,
+      progress,
+      timeout,
+    });
     worker!.postMessage({ id, type, value });
   });
 }
 export const offlineReadingDictionary = {
-  subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  subscribe: (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
   status: () => status,
   available: async () => {
     if (status.state === "downloading") return false;
@@ -54,23 +98,53 @@ export const offlineReadingDictionary = {
       const ready = await request<boolean>("status");
       update({ state: ready ? "ready" : "missing", progress: ready ? 100 : 0 });
       return ready;
-    } catch (error) { update({ state: "error", progress: 0, error: String(error) }); return false; }
+    } catch (error) {
+      update({ state: "error", progress: 0, error: String(error) });
+      return false;
+    }
   },
   install: async () => {
     if (status.state === "downloading") return;
     update({ state: "downloading", progress: 0 });
     try {
-      if (typeof Worker === "undefined" || typeof DecompressionStream === "undefined" || !globalThis.crypto?.subtle)
-        throw Error("Offline dictionary needs a current browser and a secure connection (HTTPS or localhost).");
-      await request<boolean>("install", new URL(packUrl, document.baseURI).href, progress => update({ state: "downloading", progress }));
+      if (
+        typeof Worker === "undefined" ||
+        typeof DecompressionStream === "undefined" ||
+        !globalThis.crypto?.subtle
+      )
+        throw Error(
+          "Offline dictionary needs a current browser and a secure " +
+            "connection (HTTPS or localhost).",
+        );
+      await request<boolean>(
+        "install",
+        new URL(packUrl, document.baseURI).href,
+        (progress) => update({ state: "downloading", progress }),
+      );
       update({ state: "ready", progress: 100 });
-    } catch (error) { update({ state: "error", progress: 0, error: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) {
+      update({
+        state: "error",
+        progress: 0,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   },
   remove: async () => {
-    try { await request<boolean>("remove"); update({ state: "missing", progress: 0 }); }
-    catch (error) { update({ state: "error", progress: 0, error: String(error) }); }
+    try {
+      await request<boolean>("remove");
+      update({ state: "missing", progress: 0 });
+    } catch (error) {
+      update({ state: "error", progress: 0, error: String(error) });
+    }
   },
   cancel: () => stop("Dictionary download cancelled. You can try again."),
-  lookup: (lang: string, term: string) => lang === "ja" && status.state !== "downloading" ? request<DictResponse | null>("lookup", term) : Promise.resolve(null),
-  longest: (text: string) => status.state === "downloading" ? Promise.resolve(null) : request<DictResponse | null>("longest", text),
+  lookup: (lang: string, term: string) =>
+    lang === "ja" && status.state !== "downloading"
+      ? request<DictResponse | null>("lookup", term)
+      : Promise.resolve(null),
+  longest: (text: string) =>
+    status.state === "downloading"
+      ? Promise.resolve(null)
+      : request<DictResponse | null>("longest", text),
 };

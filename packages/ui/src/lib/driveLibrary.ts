@@ -34,7 +34,9 @@ export interface DriveEpisode {
   sidecarFileId: string;
   subtitlesFileId: string | null;
   recapFileId: string | null;
-  /** Content revisions, not creation time: Drive updates existing IDs in place. */
+  /**
+   * Content revisions, not creation time: Drive updates existing IDs in place.
+   */
   audioRevision?: string;
   sidecarRevision?: string;
   recapRevision?: string;
@@ -146,28 +148,68 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       recapFileId: kinds.get("recap")?.id ?? null,
       audioRevision: audio.md5Checksum ?? audio.modifiedTime,
       sidecarRevision: sidecar.md5Checksum ?? sidecar.modifiedTime,
-      recapRevision: kinds.get("recap")?.md5Checksum ?? kinds.get("recap")?.modifiedTime,
+      recapRevision:
+        kinds.get("recap")?.md5Checksum ?? kinds.get("recap")?.modifiedTime,
     });
   }
   episodes.sort((a, b) => a.episodeId.localeCompare(b.episodeId));
   return episodes;
 }
 
-let hostCache: { scope():string; read(scope:string):Promise<DriveEpisode[]>; write(episodes:DriveEpisode[],scope:string):Promise<void> } | null = null;
-export function configureLibraryCache(cache:typeof hostCache):void {hostCache=cache;}
+let hostCache: {
+  scope(): string;
+  read(scope: string): Promise<DriveEpisode[]>;
+  write(episodes: DriveEpisode[], scope: string): Promise<void>;
+} | null = null;
+export function configureLibraryCache(cache: typeof hostCache): void {
+  hostCache = cache;
+}
 /** Fetch + assemble in one call. */
-export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">): Promise<DriveEpisode[]> {
-  const cache=hostCache;
-  const scope=cache?.scope();
+export async function loadDriveLibrary(
+  drive: Pick<DriveClient, "listSaviFiles"> &
+    Partial<Pick<DriveClient, "updateMetadata">>,
+): Promise<DriveEpisode[]> {
+  const cache = hostCache;
+  const scope = cache?.scope();
   try {
-    const episodes=assembleDriveEpisodes(await drive.listSaviFiles());
-    if(cache && scope && cache.scope()!==scope) throw new Error("Account changed while loading the library");
-    if(cache && scope) await cache.write(episodes,scope);
+    const files = await drive.listSaviFiles();
+    if (cache && scope && cache.scope() !== scope)
+      throw new Error("Account changed while loading the library");
+    if (drive.updateMetadata)
+      await Promise.allSettled(
+        files.flatMap((file) => {
+          if (file.description) return [];
+          const episodeId = legacyEpisodeId(file);
+          return episodeId
+            ? [
+                drive.updateMetadata!(file.id, {
+                  description: JSON.stringify({ saviEpisodeId: episodeId }),
+                }),
+              ]
+            : [];
+        }),
+      );
+    if (cache && scope && cache.scope() !== scope)
+      throw new Error("Account changed while loading the library");
+    const episodes = assembleDriveEpisodes(files);
+    if (cache && scope) await cache.write(episodes, scope);
     return episodes;
-  } catch(error) {
-    // Auth and permission failures must never reveal a previous account's cache.
-    if(cache && scope && cache.scope()===scope && !(error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status)))) {
-      const cached=await cache.read(scope); if(cached.length) return cached;
+  } catch (error) {
+    // Auth and permission failures must never reveal a previous account's
+    // cache.
+    if (
+      cache &&
+      scope &&
+      cache.scope() === scope &&
+      !(
+        error &&
+        typeof error === "object" &&
+        "status" in error &&
+        [401, 403].includes(Number(error.status))
+      )
+    ) {
+      const cached = await cache.read(scope);
+      if (cached.length) return cached;
     }
     throw error;
   }
@@ -259,9 +301,14 @@ export function driveCopyOf(
 ): DriveEpisode | undefined {
   // A native download may intentionally hold an older revision. Use the
   // currently listed remote twin for cloud actions and its own payload for
-  // local playback/removal. Durable identity, never the recyclable display path.
+  // local playback/removal. Durable identity, never the recyclable display
+  // path.
   const captureId = episode.captureId ?? episode.drive?.captureId;
-  return (captureId ? driveEpisodes.find((d) => d.captureId === captureId) : undefined) ?? episode.drive;
+  return (
+    (captureId
+      ? driveEpisodes.find((d) => d.captureId === captureId)
+      : undefined) ?? episode.drive
+  );
 }
 
 /** Every Drive file that makes up one synced episode. */

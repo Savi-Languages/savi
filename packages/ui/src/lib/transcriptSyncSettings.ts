@@ -3,7 +3,9 @@ import { accountScope } from "./accountSubject";
 import type { ApiClient } from "./api";
 
 const SETTING_KEY = "transcriptSync";
-export interface TranscriptSyncSettings { enabled: boolean }
+export interface TranscriptSyncSettings {
+  enabled: boolean;
+}
 
 const disabled: TranscriptSyncSettings = { enabled: false };
 let current: TranscriptSyncSettings = disabled;
@@ -13,7 +15,9 @@ const ownerOf = (api: ApiClient) => `${api.baseUrl}|${accountScope(api.token)}`;
 let generation = 0;
 let accountGeneration = 0;
 const listeners = new Set<() => void>();
-const emit = () => { for (const listener of listeners) listener(); };
+const emit = () => {
+  for (const listener of listeners) listener();
+};
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -23,7 +27,9 @@ const normalize = (value: unknown): TranscriptSyncSettings => ({
 });
 
 export function getTranscriptSync(): TranscriptSyncSettings {
-  return currentApi && currentOwner === ownerOf(currentApi) ? current : disabled;
+  return currentApi && currentOwner === ownerOf(currentApi)
+    ? current
+    : disabled;
 }
 
 export async function loadTranscriptSync(api: ApiClient): Promise<void> {
@@ -58,7 +64,8 @@ export async function updateTranscriptSync(
   const account = accountGeneration;
   generation++;
   const winner = await api.putSetting(SETTING_KEY, { enabled }, Date.now());
-  if (account !== accountGeneration || ownerOf(api) !== owner) throw Error("Account changed while saving transcript settings");
+  if (account !== accountGeneration || ownerOf(api) !== owner)
+    throw Error("Account changed while saving transcript settings");
   generation++;
   currentApi = api;
   currentOwner = owner;

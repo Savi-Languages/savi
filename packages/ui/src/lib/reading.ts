@@ -1,4 +1,6 @@
-/** Original reading format. Times are milliseconds; absent times stay absent. */
+/**
+ * Original reading format. Times are milliseconds; absent times stay absent.
+ */
 export interface ReadingWord {
   text: string;
   reading?: string;
@@ -171,7 +173,8 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
         !w.text ||
         utf8Length(w.text) > 1024 ||
         !timePair(w) ||
-        (w.reading !== undefined && (typeof w.reading !== "string" || utf8Length(w.reading) > 1024))
+        (w.reading !== undefined &&
+          (typeof w.reading !== "string" || utf8Length(w.reading) > 1024))
       )
         throw Error("Invalid word annotation.");
       const at = s.text.indexOf(w.text, cursor);
@@ -210,7 +213,8 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
   }
   if (total > MAX_READING_CHARACTERS)
     throw Error("Reading exceeds two million characters.");
-  if (d.origin !== undefined && d.origin !== "device-capture") throw Error("Invalid reading origin.");
+  if (d.origin !== undefined && d.origin !== "device-capture")
+    throw Error("Invalid reading origin.");
   if (d.source) validateEpisodeSource(d.source);
   return d;
 }
@@ -295,7 +299,10 @@ export function parseReadingImport(
       const i = lines.findIndex((l) => l.includes("-->"));
       if (i < 0) continue;
       const match = lines[i].match(
-        /((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})/,
+        new RegExp(
+          /((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+/.source +
+            /((?:\d+:)?\d{2}:\d{2}[.,]\d{3})/.source,
+        ),
       );
       if (!match) throw Error("Invalid subtitle timestamp.");
       const content = lines
@@ -315,7 +322,8 @@ export function parseReadingImport(
       throw Error("Reading exceeds two million characters.");
     sentences = text.split(/\n+/).flatMap((p) => {
       if (!p.trim()) return [];
-      // Bounded paragraphs: split at Japanese/Latin sentence boundaries, then hard-wrap only pathological long input.
+      // Bounded paragraphs: split at Japanese/Latin sentence boundaries, then
+      // hard-wrap only pathological long input.
       return (p.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu) ?? [p])
         .flatMap((s) =>
           Array.from(s).length <= 3000
@@ -338,7 +346,8 @@ export function parseReadingImport(
         : {}),
   });
 }
-// Immutable document arrays are indexed once; lookups stay logarithmic for long books.
+// Immutable document arrays are indexed once; lookups stay logarithmic for long
+// books.
 const timeIndexes = new WeakMap<
   readonly { startMs?: number; endMs?: number }[],
   number[]

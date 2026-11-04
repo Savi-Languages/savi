@@ -1,4 +1,4 @@
-import type { EvidenceNote } from "../../../packages/ui/src/lib/ankiKnowledgeSnapshot";
+import type { EvidenceNote } from "@ui/lib/ankiKnowledgeSnapshot";
 export interface AnkiCollectionSource {
   notes: EvidenceNote[];
   observedAtMs: number;
@@ -37,7 +37,8 @@ export async function readAnkiCollectionFile(
       cleanup();
       reject(
         Error(
-          "Anki collection took too long to read. Export your full collection without media or refresh from desktop Savi.",
+          "Anki collection took too long to read. Export your full " +
+            "collection without media or refresh from desktop Savi.",
         ),
       );
     }, 30000);
@@ -52,7 +53,8 @@ export async function readAnkiCollectionFile(
       cleanup();
       reject(
         Error(
-          "This Anki collection could not be read. Export with support for older Anki versions.",
+          "This Anki collection could not be read. Export with support for " +
+            "older Anki versions.",
         ),
       );
     };

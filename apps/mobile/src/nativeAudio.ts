@@ -28,12 +28,17 @@ interface Player {
   stop(options: { id: string }): Promise<void>;
   boundary(options: { id: string; endMs: number }): Promise<void>;
   sleep(options: { id: string; deadline: number }): Promise<void>;
+  status(options: { id: string }): Promise<State>;
   addListener(
     event: "state",
     cb: (state: State) => void,
   ): Promise<PluginListenerHandle>;
 }
 const player = registerPlugin<Player>("SaviPlayback");
+// The episode player can leave the transcript page while Android's foreground
+// service keeps speaking. Hold its bridge object here so a later visit to the
+// same (or another) player can adopt it instead of tearing the service down.
+let retainedEpisodeAudio: NativeAudio | null = null;
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
 class NativeAudio extends EventTarget {
@@ -121,6 +126,13 @@ class NativeAudio extends EventTarget {
     this.dispatchEvent(new Event("timeupdate"));
     if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
   }
+  /** Pull the foreground service's state when a retained player gets a new
+   * React view.  Events are lossy across a WebView remount, so this makes the
+   * central control reflect the audio that is actually audible right now. */
+  async refresh() {
+    const state = await player.status({ id: this.id });
+    this.update(state);
+  }
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number) {
     const gen = ++this.generation;
@@ -207,7 +219,10 @@ class NativeAudio extends EventTarget {
       // Android may retire a paused service while the WebView stays alive.
       // Reload only on an explicit missing-service response, and preserve the
       // saved position, metadata, speed and any still-active sleep deadline.
-      if (!allowRecovery || (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE")
+      if (
+        !allowRecovery ||
+        (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE"
+      )
         throw error;
       if (generation !== this.generation || intent !== this.playIntent)
         throw Error("Playback was cancelled");
@@ -226,6 +241,7 @@ class NativeAudio extends EventTarget {
       .then(() => file?.dispose())
       .catch((error) => {});
     void this.listener.then((h) => h.remove());
+    if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;
   }
   setPlaybackBoundary(endMs: number | null) {
     this.boundary = endMs;
@@ -250,5 +266,10 @@ export function nativeAudio(
   src: string,
   options?: AudioOptions,
 ): HTMLAudioElement {
-  return new NativeAudio(src, options) as unknown as HTMLAudioElement;
+  if (options?.keepAlive && retainedEpisodeAudio) {
+    return retainedEpisodeAudio as unknown as HTMLAudioElement;
+  }
+  const audio = new NativeAudio(src, options);
+  if (options?.keepAlive) retainedEpisodeAudio = audio;
+  return audio as unknown as HTMLAudioElement;
 }

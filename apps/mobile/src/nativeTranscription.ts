@@ -8,8 +8,8 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import { api } from "@savi/ui";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
-import type { ReadingTranscriptionHost } from "../../../packages/ui/src/lib/readingImportMedia";
-import { encodeReadingWav } from "../../../packages/ui/src/lib/readingLocalTools";
+import type { ReadingTranscriptionHost } from "@ui/lib/readingImportMedia";
+import { encodeReadingWav } from "@ui/lib/readingLocalTools";
 import {
   prepareSamples,
   transcriptDocument,
@@ -33,15 +33,23 @@ let busy = false;
 export const nativeTranscription: ReadingTranscriptionHost = {
   models: [...speechModels],
   description:
-    "First use downloads the selected multilingual model. Q5 models use quantized weights to reduce size; larger models need more memory and time. Audio stays on this device. Use a chapter under 15 minutes and 20 MB, and keep Savi open while it transcribes. Review the machine transcript and timings. Pausing stops transcription; a model download already started may finish in the background.",
+    "First use downloads the selected multilingual model. Q5 models use " +
+    "quantized weights to reduce size; larger models need more memory and " +
+    "time. Audio stays on this device. Use a chapter under 15 minutes and " +
+    "20 MB, and keep Savi open while it transcribes. Review the machine " +
+    "transcript and timings. Pausing stops transcription; a model " +
+    "download already started may finish in the background.",
   async transcribe(file, lang, model, onProgress, signal) {
     signal.throwIfAborted();
     if (busy)
       throw Error(
-        "A local transcription or model download is still finishing. Try again shortly.",
+        "A local transcription or model download is still finishing. Try " +
+          "again shortly.",
       );
     const selected = speechModel(model);
-    const modelUrlRemote = `https://huggingface.co/ggerganov/whisper.cpp/resolve/${SPEECH_MODEL_REVISION}/${selected.filename}`;
+    const modelUrlRemote =
+      `https://huggingface.co/ggerganov/whisper.cpp/resolve/` +
+      `${SPEECH_MODEL_REVISION}/${selected.filename}`;
     if (file.size > 20 * 1024 * 1024)
       throw Error("Choose an audio file smaller than 20 MB.");
     const owner = accountSubject(api.token);
@@ -51,7 +59,8 @@ export const nativeTranscription: ReadingTranscriptionHost = {
       signal.throwIfAborted();
       if (hidden)
         throw Error(
-          "Transcription paused when Savi left the foreground. Reopen the import to retry.",
+          "Transcription paused when Savi left the foreground. Reopen the " +
+            "import to retry.",
         );
       if (accountSubject(api.token) !== owner)
         throw Error("Account changed. Reopen the import.");
@@ -108,7 +117,12 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         const listener = await FileTransfer.addListener("progress", (event) => {
           if (!signal.aborted && !hidden && event.url === modelUrlRemote)
             onProgress(
-              `Downloading speech model · ${Math.min(100, Math.round((event.bytes / selected.bytes) * 100))}% · ${selected.label}`,
+              `Downloading speech model · ` +
+                Math.min(
+                  100,
+                  Math.round((event.bytes / selected.bytes) * 100),
+                ) +
+                `% · ${selected.label}`,
             );
         });
         try {
@@ -128,7 +142,8 @@ export const nativeTranscription: ReadingTranscriptionHost = {
             ).valid
           )
             throw Error(
-              "Speech model verification failed. Check your connection and retry.",
+              "Speech model verification failed. Check your connection and " +
+                "retry.",
             );
           check();
           await Filesystem.deleteFile({

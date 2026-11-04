@@ -2,23 +2,56 @@ import { useState } from "react";
 import { drainSoon, queue } from "../lib/instances";
 import Icon from "./Icon";
 
-/** Keep flagging separate from timestamp playback and confirm durable storage. */
-export default function LineFlagButton({ episodeId, lineId, onFlag }: { episodeId: string; lineId: number; onFlag?(): Promise<void> }) {
+/**
+ * Keep flagging separate from timestamp playback and confirm durable storage.
+ */
+export default function LineFlagButton({
+  episodeId,
+  lineId,
+  onFlag,
+}: {
+  episodeId: string;
+  lineId: number;
+  onFlag?(): Promise<void>;
+}) {
   const [flagged, setFlagged] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  return <>
-    <button type="button" className="line-flag-button" disabled={flagged || saving}
-      aria-label={flagged ? `Line ${lineId + 1} flagged` : `Flag line ${lineId + 1} for review`}
-      aria-pressed={flagged}
-      onClick={() => {
-        setSaving(true);
-        setError("");
-        void (onFlag ? onFlag() : queue.enqueue("flag", { episodeId, lineId })).then(() => {
-          setFlagged(true);
-          drainSoon();
-        }).catch(error => setError(error instanceof Error ? error.message : "Could not save the flag. Try again.")).finally(() => setSaving(false));
-      }}><Icon name="flag" size={16} /></button>
-    {error && <span role="alert">{error}</span>}
-  </>;
+  return (
+    <>
+      <button
+        type="button"
+        className="line-flag-button"
+        disabled={flagged || saving}
+        aria-label={
+          flagged
+            ? `Line ${lineId + 1} flagged`
+            : `Flag line ${lineId + 1} for review`
+        }
+        aria-pressed={flagged}
+        onClick={() => {
+          setSaving(true);
+          setError("");
+          void (
+            onFlag ? onFlag() : queue.enqueue("flag", { episodeId, lineId })
+          )
+            .then(() => {
+              setFlagged(true);
+              drainSoon();
+            })
+            .catch((error) =>
+              setError(
+                error instanceof Error
+                  ? error.message
+                  : "Could not save the flag. Try again.",
+              ),
+            )
+            .finally(() => setSaving(false));
+        }}
+      >
+        <Icon name="flag" size={16} />
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </>
+  );
 }

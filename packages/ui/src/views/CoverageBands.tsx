@@ -98,8 +98,8 @@ export default function CoverageBands() {
   if (state === "unavailable") {
     return (
       <Note>
-        Frequency bands aren't available for this language yet. You can still browse
-        your tracked words below.
+        Frequency bands aren't available for this language yet. Use Browse all
+        words below to open your tracked vocabulary.
       </Note>
     );
   }

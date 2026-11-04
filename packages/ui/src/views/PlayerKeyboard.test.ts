@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest";
 import { blocksPlayerShortcut } from "./PlayerView";
 
 describe("player keyboard shortcut target guard", () => {
-  it("keeps arrows and Space active after ordinary player buttons are clicked", () => {
-    const button = document.createElement("button");
-    expect(blocksPlayerShortcut(button)).toBe(false);
-  });
+  it(
+    "keeps arrows and Space active after ordinary player buttons are " +
+      "clicked",
+    () => {
+      const button = document.createElement("button");
+      expect(blocksPlayerShortcut(button)).toBe(false);
+    },
+  );
 
   it("leaves sleep-timer controls and text entry elements alone", () => {
     const timer = document.createElement("div");

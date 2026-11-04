@@ -29,49 +29,61 @@ const card = {
   reading: "ちつじょ",
   audioBase64: Buffer.from(wav).toString("base64"),
 };
-it("exports a real SQLite deck with stable identity, escaped content and original media", async () => {
-  const SQL = await initSqlJs();
-  const template = new Uint8Array(
-    readFileSync(resolve("src/assets/anki-template.anki2")),
-  );
-  const first = unzipSync(await createAnkiPackage(card, SQL, template, "qa"));
-  const second = unzipSync(await createAnkiPackage(card, SQL, template, "qa"));
-  const a = new SQL.Database(first["collection.anki2"]),
-    b = new SQL.Database(second["collection.anki2"]);
-  expect(a.exec("SELECT guid FROM notes")).toEqual(
-    b.exec("SELECT guid FROM notes"),
-  );
-  expect(a.exec("SELECT count(*) FROM cards")[0].values[0][0]).toBe(1);
-  expect(a.exec("SELECT reps FROM cards")[0].values[0][0]).toBe(0);
-  expect(String(a.exec("SELECT flds FROM notes")[0].values[0][0])).toContain(
-    "&lt;literal&gt;",
-  );
-  expect(
-    String(a.exec("SELECT flds FROM notes")[0].values[0][0]).split("\x1f"),
-  ).toHaveLength(3);
-  const media = JSON.parse(strFromU8(first.media));
-  expect(media["0"]).toMatch(/^savi-.*\.wav$/);
-  expect(first["0"]).toEqual(wav);
-  a.close();
-  b.close();
-  const plain = await createAnkiPackage(card, SQL, template, "qa");
-  mkdirSync(resolve("../../.test-runtime"), { recursive: true });
-  writeFileSync(resolve("../../.test-runtime/anki-export-fixture.apkg"), plain);
-});
-it("refuses empty front or oversized media before package construction", async () => {
-  const SQL = await initSqlJs();
-  const template = new Uint8Array(
-    readFileSync(resolve("src/assets/anki-template.anki2")),
-  );
-  await expect(
-    createAnkiPackage({ ...card, front: "" }, SQL, template, "qa"),
-  ).rejects.toThrow("front");
-  await expect(
-    createAnkiPackage(
-      { ...card, audioBase64: "x".repeat(12_000_001) },
-      SQL,
-      template,
-      "qa",
-    ),
-  ).rejects.toThrow("shorter");
-});
+it(
+  "exports a real SQLite deck with stable identity, escaped content and " +
+    "original media",
+  async () => {
+    const SQL = await initSqlJs();
+    const template = new Uint8Array(
+      readFileSync(resolve("src/assets/anki-template.anki2")),
+    );
+    const first = unzipSync(await createAnkiPackage(card, SQL, template, "qa"));
+    const second = unzipSync(
+      await createAnkiPackage(card, SQL, template, "qa"),
+    );
+    const a = new SQL.Database(first["collection.anki2"]),
+      b = new SQL.Database(second["collection.anki2"]);
+    expect(a.exec("SELECT guid FROM notes")).toEqual(
+      b.exec("SELECT guid FROM notes"),
+    );
+    expect(a.exec("SELECT count(*) FROM cards")[0].values[0][0]).toBe(1);
+    expect(a.exec("SELECT reps FROM cards")[0].values[0][0]).toBe(0);
+    expect(String(a.exec("SELECT flds FROM notes")[0].values[0][0])).toContain(
+      "&lt;literal&gt;",
+    );
+    expect(
+      String(a.exec("SELECT flds FROM notes")[0].values[0][0]).split("\x1f"),
+    ).toHaveLength(3);
+    const media = JSON.parse(strFromU8(first.media));
+    expect(media["0"]).toMatch(/^savi-.*\.wav$/);
+    expect(first["0"]).toEqual(wav);
+    a.close();
+    b.close();
+    const plain = await createAnkiPackage(card, SQL, template, "qa");
+    mkdirSync(resolve("../../.test-runtime"), { recursive: true });
+    writeFileSync(
+      resolve("../../.test-runtime/anki-export-fixture.apkg"),
+      plain,
+    );
+  },
+);
+it(
+  "refuses empty front or oversized " + "media before package construction",
+  async () => {
+    const SQL = await initSqlJs();
+    const template = new Uint8Array(
+      readFileSync(resolve("src/assets/anki-template.anki2")),
+    );
+    await expect(
+      createAnkiPackage({ ...card, front: "" }, SQL, template, "qa"),
+    ).rejects.toThrow("front");
+    await expect(
+      createAnkiPackage(
+        { ...card, audioBase64: "x".repeat(12_000_001) },
+        SQL,
+        template,
+        "qa",
+      ),
+    ).rejects.toThrow("shorter");
+  },
+);

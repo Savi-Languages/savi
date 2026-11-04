@@ -1,4 +1,5 @@
-# Public dictionary with isolated local fixture; no real dictionary/network data.
+# Public dictionary with isolated local fixture; no real dictionary/network
+# data.
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp:

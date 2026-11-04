@@ -124,7 +124,8 @@ export class IndexedReadingCache implements ReadingCache {
 export function readingAccountScope(): string {
   const token = api.token;
   if (!token) throw Error("Sign in to open your reading library.");
-  // Decode only for local cache isolation; the server remains the auth authority.
+  // Decode only for local cache isolation; the server remains the auth
+  // authority.
   let owner: string;
   if (token.startsWith("dev:")) owner = token;
   else {
@@ -140,7 +141,10 @@ export function readingAccountScope(): string {
   return `${api.baseUrl}|${owner}`;
 }
 const readingTasks = new Map<string, Promise<unknown>>();
-/** Serializes cache/network mutations across repositories and, where supported, tabs. */
+/**
+ * Serializes cache/network mutations across repositories and, where supported,
+ * tabs.
+ */
 export function withReadingLock<T>(
   key: string,
   fn: () => Promise<T>,
@@ -322,7 +326,8 @@ export class ReadingRepository {
           await this.sync(c.record.document.id);
         } catch (e) {
           failures.push(
-            `${c.record.document.title}: ${e instanceof Error ? e.message : String(e)}`,
+            `${c.record.document.title}: ` +
+              `${e instanceof Error ? e.message : String(e)}`,
           );
         }
       }
@@ -335,7 +340,8 @@ export class ReadingRepository {
     // Captured-show readings contain subtitle text. With transcript sync off
     // (the default, and the state used when settings cannot load), keep the
     // exact same local pending record used offline and make no cloud request.
-    const captured = !!record.document.source || record.document.origin === "device-capture";
+    const captured =
+      !!record.document.source || record.document.origin === "device-capture";
     if (captured && !getTranscriptSync().enabled) return c;
     try {
       if (captured) {
@@ -346,9 +352,14 @@ export class ReadingRepository {
           this.scope,
         );
         // Do not send episode documents to an older server which would silently
-        // strip their provenance. Keep the full local reading usable until rollout.
-        if ((record.document.source && !capabilities.capabilities?.includes("episode-reading-v1")) ||
-            (record.document.origin === "device-capture" && !capabilities.capabilities?.includes("device-capture-reading-v1")))
+        // strip their provenance. Keep the full local reading usable until
+        // rollout.
+        if (
+          (record.document.source &&
+            !capabilities.capabilities?.includes("episode-reading-v1")) ||
+          (record.document.origin === "device-capture" &&
+            !capabilities.capabilities?.includes("device-capture-reading-v1"))
+        )
           return { record, pending: true };
       }
       if (captured && !getTranscriptSync().enabled) return c;
@@ -393,7 +404,8 @@ export class ReadingRepository {
           },
         );
       }
-      if (captured && !getTranscriptSync().enabled) return { record, pending: true };
+      if (captured && !getTranscriptSync().enabled)
+        return { record, pending: true };
       let saved: ReadingRecord;
       try {
         saved = await this.requestFn<ReadingRecord>(
@@ -419,7 +431,8 @@ export class ReadingRepository {
           } else {
             record = { ...record, version: remote.version };
             try {
-              if (captured && !getTranscriptSync().enabled) return { record, pending: true };
+              if (captured && !getTranscriptSync().enabled)
+                return { record, pending: true };
               saved = await this.requestFn<ReadingRecord>(
                 "/" + record.document.id,
                 "PUT",
@@ -490,7 +503,9 @@ export class ReadingRepository {
       });
     });
   }
-  /** Conflict resolution is explicit. Do not silently overwrite a newer device. */
+  /**
+   * Conflict resolution is explicit. Do not silently overwrite a newer device.
+   */
   async useCloudVersion(id: string): Promise<ReadingRecord> {
     return this.serial(id, async () => {
       const r = await this.requestFn<ReadingRecord>(
@@ -538,7 +553,7 @@ async function readingRequest<T>(
   if (readingAccountScope() !== scope)
     throw new ApiError(401, "Account changed. Reopen your reading library.");
   try {
-    return await withRequestTimeout(async signal => {
+    return await withRequestTimeout(async (signal) => {
       let response: Response;
       try {
         response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
@@ -557,11 +572,15 @@ async function readingRequest<T>(
         );
       }
       if (readingAccountScope() !== scope)
-        throw new ApiError(401, "Account changed. Reopen your reading library.");
+        throw new ApiError(
+          401,
+          "Account changed. Reopen your reading library.",
+        );
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
         // A missing collection route means this server has not enabled reading.
-        // Preserve individual-book 404s and all auth/conflict errors as failures.
+        // Preserve individual-book 404s and all auth/conflict errors as
+        // failures.
         const missingService =
           path === "" && (response.status === 404 || response.status === 405);
         throw new ApiError(
@@ -576,13 +595,17 @@ async function readingRequest<T>(
       } catch {
         throw new ApiError(
           0,
-          "Reading service returned an unreadable response. Showing local data.",
+          "Reading service returned an unreadable response. Showing local " +
+            "data.",
         );
       }
     });
   } catch (error) {
     if (error instanceof RequestTimeoutError)
-      throw new ApiError(0, "Reading sync timed out. Changes are saved on this device.");
+      throw new ApiError(
+        0,
+        "Reading sync timed out. Changes are saved on this device.",
+      );
     throw error;
   }
 }

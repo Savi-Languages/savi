@@ -10,7 +10,8 @@ const digest = async (value: string) =>
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
 /** Cached reads only. Explicit AI calls and activity writes never become fake
- * successes. Successful mutations invalidate older snapshots of that resource. */
+ * successes. Successful mutations invalidate older snapshots of that resource.
+ */
 export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
   return async (input, init) => {
     const req = new Request(input, init);
@@ -34,10 +35,15 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     let saveGeneratedCard = false;
     if (
       req.method === "POST" &&
-      ["/v2/review/card", "/v2/tokenize", "/v2/study/episode"].includes(url.pathname)
+      ["/v2/review/card", "/v2/tokenize", "/v2/study/episode"].includes(
+        url.pathname,
+      )
     ) {
       const body = await req.clone().json();
-      if (url.pathname === "/v2/tokenize" || url.pathname === "/v2/study/episode") {
+      if (
+        url.pathname === "/v2/tokenize" ||
+        url.pathname === "/v2/study/episode"
+      ) {
         readOnly = true;
         cacheIdentity += JSON.stringify(body);
       } else if (!body.promptOnly && !body.defaultPrompt) {

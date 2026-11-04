@@ -3,8 +3,7 @@ import type { LibraryEpisode } from "./driveLibrary";
 import type { ResolvedAudio } from "./audioSource";
 
 export type RecapSegment =
-  | { startMs: number; endMs: number }
-  | { silenceMs: number };
+  { startMs: number; endMs: number } | { silenceMs: number };
 type RecapHost = {
   existing(episode: LibraryEpisode): Promise<ResolvedAudio | null>;
   build(

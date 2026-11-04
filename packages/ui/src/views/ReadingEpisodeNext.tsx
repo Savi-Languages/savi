@@ -11,10 +11,12 @@ export default function ReadingEpisodeNext({
   document,
   repository,
   beforeOpen,
+  autoplay = false,
 }: {
   document: ReadingDocument;
   repository: ReadingRepository;
   beforeOpen: () => Promise<unknown>;
+  autoplay?: boolean;
 }) {
   const mounted = useRef(true);
   useEffect(() => {
@@ -54,35 +56,37 @@ export default function ReadingEpisodeNext({
       alive = false;
     };
   }, [document.id, repository]);
+  const openNext = () => {
+    if (!next || busy) return;
+    setBusy(true);
+    setError("");
+    void beforeOpen()
+      .then(() => prepareEpisodeReading(repository, next.episode))
+      .then((r) => {
+        if (r.document.lang !== document.lang)
+          throw Error(
+            "The next recording is in another language. Choose an episode " +
+              "from your shows.",
+          );
+        if (mounted.current)
+          navigate({
+            page: "reading",
+            bookId: r.document.id,
+            showKey: document.source!.showKey,
+          });
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    if (autoplay && next && !loading && !busy && !error) openNext();
+  }, [autoplay, next, loading]);
   return (
     <div className="reading-next-episode">
       {loading ? (
         <p>Finding the next episode…</p>
       ) : next ? (
-        <button
-          className="reading-primary"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setError("");
-            void beforeOpen()
-              .then(() => prepareEpisodeReading(repository, next.episode))
-              .then((r) => {
-                if (r.document.lang !== document.lang)
-                  throw Error(
-                    "The next recording is in another language. Choose an episode from your shows.",
-                  );
-                if (mounted.current)
-                  navigate({
-                    page: "reading",
-                    bookId: r.document.id,
-                    showKey: document.source!.showKey,
-                  });
-              })
-              .catch((e) => setError(String(e)))
-              .finally(() => setBusy(false));
-          }}
-        >
+        <button className="reading-primary" disabled={busy} onClick={openNext}>
           {busy ? "Opening…" : `${next.label} →`}
         </button>
       ) : (

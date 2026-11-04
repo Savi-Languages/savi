@@ -2,7 +2,10 @@ import {
   validateReadingDocument,
   type ReadingSentence,
 } from "../../../packages/ui/src/lib/reading";
-/** Match the desktop's annotation policy: these are model commentary, not speech. */
+/**
+ * Match the desktop's annotation policy: these are model commentary, not
+ * speech.
+ */
 export function cleanTranscript(text: string): string {
   let depth = 0,
     out = "";
@@ -62,7 +65,8 @@ export function transcriptDocument(
   }
   if (!sentences.length)
     throw Error(
-      "No speech was recognized. Try a clearer recording or import a corrected transcript.",
+      "No speech was recognized. Try a clearer recording or import a " +
+        "corrected transcript.",
     );
   return validateReadingDocument({
     id: crypto.randomUUID(),

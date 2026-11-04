@@ -597,32 +597,296 @@ describe("resumePositionMs", () => {
   });
 });
 
+describe("noticeMissingRoute", () => {
+  const err = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { status });
+
+  it(
+    "reports a missing endpoint once, " +
+      "and still fails the call so the local copy is used",
+    async () => {
+      const onMissing = vi.fn();
+      const remote = noticeMissingRoute(
+        {
+          get: async () => Promise.reject(err(404)),
+          put: async () => Promise.reject(err(404)),
+        },
+        onMissing,
+      );
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(
+        remote.put(
+          "h",
+          { positionMs: 1, durationMs: null, updatedAtMs: 1 },
+          { keepalive: false },
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(onMissing).toHaveBeenCalledTimes(1);
+      // And the store treats it as "the cloud couldn't say".
+      const positions = new PlaybackPositions(new MemoryStorage(), {
+        remote,
+        hash: async (k) => k,
+      });
+      expect(await positions.readRemote("ep")).toBeUndefined();
+    },
+  );
+
+  it(
+    "stops calling the route for the " + "rest of the session after a 404",
+    async () => {
+      // A cloud without the route would otherwise get a 404 on every episode
+      // open and every 30 s while playing — log noise, nothing for anyone.
+      const calls = { get: 0, put: 0 };
+      const remote = noticeMissingRoute(
+        {
+          get: async () => (calls.get++, Promise.reject(err(404))),
+          put: async () => (calls.put++, Promise.reject(err(404))),
+        },
+        () => {},
+      );
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(remote.get("h")).rejects.toMatchObject({ status: 404 });
+      await expect(
+        remote.put(
+          "h",
+          { positionMs: 1, durationMs: null, updatedAtMs: 1 },
+          { keepalive: true },
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(calls).toEqual({ get: 1, put: 0 });
+    },
+  );
+
+  it(
+    "stays quiet for other failures (offline, " +
+      "signed out, 5xx) and for success",
+    async () => {
+      const onMissing = vi.fn();
+      for (const status of [0, 401, 500]) {
+        const remote = noticeMissingRoute(
+          {
+            get: async () => Promise.reject(err(status)),
+            put: async () => null,
+          },
+          onMissing,
+        );
+        await expect(remote.get("h")).rejects.toBeTruthy();
+      }
+      const ok = noticeMissingRoute(
+        { get: async () => null, put: async () => null },
+        onMissing,
+      );
+      expect(await ok.get("h")).toBeNull();
+      expect(onMissing).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("local rows belong to the signed-in account (PR #84 review)", () => {
+  const row = (positionMs: number, updatedAtMs: number) =>
+    JSON.stringify({ positionMs, durationMs: null, updatedAtMs });
+
+  it("one account never reads another's row", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.setUser("user-a");
+    positions.save("cap-1", 600_000);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+    positions.setUser("user-b");
+    expect(positions.loadLocal("cap-1")).toBeNull();
+    positions.setUser("user-a");
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+  });
+
+  it(
+    "an unscoped (pre-0.76.12) row is adopted ONCE, " +
+      "by the first account, with no write time",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:cap-1", row(600_000, 1_700_000_000_000));
+      const positions = new PlaybackPositions(store);
+      positions.setUser("user-a");
+      // Resumes this device, but any position with a write time beats it.
+      expect(positions.loadLocal("cap-1")).toEqual({
+        positionMs: 600_000,
+        durationMs: null,
+        updatedAtMs: 0,
+      });
+      expect(store.has("savi.pos:cap-1")).toBe(false);
+      expect(
+        newerPosition(positions.loadLocal("cap-1"), {
+          positionMs: 120_000,
+          durationMs: null,
+          updatedAtMs: 1,
+        })?.positionMs,
+      ).toBe(120_000);
+      // Moved: the next account on this device never sees it.
+      positions.setUser("user-b");
+      expect(positions.loadLocal("cap-1")).toBeNull();
+    },
+  );
+
+  it(
+    "adopts the pre-0.76.4 display-id row too, " +
+      "and clears both legacy keys",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:Show/Ep 1", "90000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("user-a");
+      expect(positions.loadLocal("cap-1", "Show/Ep 1")?.positionMs).toBe(
+        90_000,
+      );
+      expect(store.has("savi.pos:Show/Ep 1")).toBe(false);
+      positions.setUser("user-b");
+      expect(positions.loadLocal("cap-1", "Show/Ep 1")).toBeNull();
+    },
+  );
+
+  it("with no account set, rows stay unscoped exactly as before", () => {
+    const store = new MemoryStorage();
+    const positions = new PlaybackPositions(store);
+    positions.save("cap-1", 600_000);
+    expect(store.has("savi.pos:cap-1")).toBe(true);
+    expect(positions.loadLocal("cap-1")?.positionMs).toBe(600_000);
+  });
+});
+
+describe("readUntilAnswered (PR #84 review)", () => {
+  it(
+    "keeps asking after a failed read, " +
+      "and only an actual answer is delivered",
+    async () => {
+      vi.useFakeTimers();
+      try {
+        const remote = new FakeRemote();
+        remote.failGet = true;
+        remote.rows.set("h(ep)", {
+          positionMs: 600_000,
+          durationMs: null,
+          updatedAtMs: 5,
+        });
+        const positions = cloudStore(remote);
+        const answers: unknown[] = [];
+        positions.readUntilAnswered("ep", (r) => answers.push(r));
+        await vi.advanceTimersByTimeAsync(
+          REMOTE_RETRY_MS[0] + REMOTE_RETRY_MS[1],
+        );
+        expect(answers).toEqual([]); // "couldn't say" is never handed over
+        remote.failGet = false;
+        await vi.advanceTimersByTimeAsync(REMOTE_RETRY_MS[2]);
+        expect(answers).toEqual([
+          { positionMs: 600_000, durationMs: null, updatedAtMs: 5 },
+        ]);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(answers).toHaveLength(1); // once
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it(
+    "asks again when a read hangs, " +
+      "and still takes the hung read's late answer",
+    async () => {
+      vi.useFakeTimers();
+      try {
+        let answerFirst!: (r: StoredPosition | null) => void;
+        let calls = 0;
+        const remote: RemotePositions = {
+          get: () => {
+            calls++;
+            return calls === 1
+              ? new Promise((r) => (answerFirst = r))
+              : new Promise(() => {});
+          },
+          put: async () => null,
+        };
+        const positions = new PlaybackPositions(new MemoryStorage(), {
+          remote,
+          hash: fakeHash,
+        });
+        const answers: unknown[] = [];
+        positions.readUntilAnswered("ep", (r) => answers.push(r));
+        await vi.advanceTimersByTimeAsync(
+          REMOTE_HOLD_MAX_MS + REMOTE_RETRY_MS[0],
+        );
+        expect(calls).toBe(2);
+        answerFirst(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(answers).toEqual([null]); // "nothing stored" IS an answer
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("stops when cancelled, and asks nothing without a remote", async () => {
+    vi.useFakeTimers();
+    try {
+      const remote = new FakeRemote();
+      remote.failGet = true;
+      const get = vi.spyOn(remote, "get");
+      const cancel = cloudStore(remote).readUntilAnswered("ep", () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      cancel();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(get).toHaveBeenCalledTimes(1);
+      const onAnswer = vi.fn();
+      new PlaybackPositions(new MemoryStorage()).readUntilAnswered(
+        "ep",
+        onAnswer,
+      );
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(onAnswer).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("legacy position recovery", () => {
-  it("requires an explicit claim and moves a resume point only to the selected account", () => {
-    const store = new MemoryStorage();
-    store.setItem("savi.pos:show/episode", "65000");
-    let owner: string | null = "alice";
-    const positions = new PlaybackPositions(store, () => owner);
-    expect(positions.load("show/episode")).toBeNull();
-    expect(positions.legacyPosition("show/episode")).toBe(65000);
-    expect(positions.recoverLegacy("show/episode", "alice")).toBe(65000);
-    expect(positions.load("show/episode")).toBe(65000);
-    owner = "bob";
-    expect(positions.load("show/episode")).toBeNull();
-    expect(positions.legacyPosition("show/episode")).toBeNull();
-  });
-  it("preserves legacy data on account change or failed storage and honors an explicit restore after autosave", () => {
-    const store = new MemoryStorage();
-    store.setItem("savi.pos:ep", "65000");
-    const positions = new PlaybackPositions(store, () => "bob");
-    expect(() => positions.recoverLegacy("ep", "alice")).toThrow(/account/i);
-    positions.save("ep", 120000);
-    expect(positions.recoverLegacy("ep", "bob")).toBe(65000);
-    expect(positions.load("ep")).toBe(65000);
-    store.setItem("savi.pos:ep", "65000");
-    const failing = new PlaybackPositions({ ...store, getItem: store.getItem.bind(store), removeItem: store.removeItem.bind(store), setItem: () => { throw Error("full"); } }, () => "alice");
-    expect(() => failing.recoverLegacy("ep", "alice")).toThrow("full");
-    expect(store.getItem("savi.pos:ep")).toBe("65000");
-  });
+  it(
+    "an explicit claim moves a resume " + "point only to the claiming account",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:show/episode", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("alice");
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBe(65000);
+      expect(positions.recoverLegacy("cap-1", "alice", "show/episode")).toBe(
+        65000,
+      );
+      expect(positions.loadLocal("cap-1")?.positionMs).toBe(65000);
+      positions.setUser("bob");
+      expect(positions.loadLocal("cap-1")).toBeNull();
+      expect(positions.legacyPosition("cap-1", "show/episode")).toBeNull();
+    },
+  );
+  it(
+    "preserves legacy data on account change or failed storage and honors " +
+      "an explicit restore after autosave",
+    () => {
+      const store = new MemoryStorage();
+      store.setItem("savi.pos:ep", "65000");
+      const positions = new PlaybackPositions(store);
+      positions.setUser("bob");
+      expect(() => positions.recoverLegacy("ep", "alice")).toThrow(/account/i);
+      positions.save("ep", 120000);
+      expect(positions.recoverLegacy("ep", "bob")).toBe(65000);
+      expect(positions.loadLocal("ep")?.positionMs).toBe(65000);
+      store.setItem("savi.pos:ep", "65000");
+      const failing = new PlaybackPositions({
+        getItem: (k) => store.getItem(k),
+        removeItem: (k) => store.removeItem(k),
+        setItem: () => {
+          throw Error("full");
+        },
+      });
+      failing.setUser("alice");
+      expect(() => failing.recoverLegacy("ep", "alice")).toThrow("full");
+      expect(store.getItem("savi.pos:ep")).toBe("65000");
+    },
+  );
 });

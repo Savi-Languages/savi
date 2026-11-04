@@ -9,7 +9,8 @@ export async function materializeAudio(
 ): Promise<{ url: string; dispose(): Promise<void> }> {
   if (!src.startsWith("blob:")) return { url: src, dispose: async () => {} };
   // Capacitor 8 proxies external GETs to native HTTP, which cannot resolve
-  // browser-owned blob URLs. Use the original WebView fetch retained by the bridge.
+  // browser-owned blob URLs. Use the original WebView fetch retained by the
+  // bridge.
   const localFetch =
     (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch })
       .CapacitorWebFetch ?? fetch;

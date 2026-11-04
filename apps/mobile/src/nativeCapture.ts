@@ -17,7 +17,8 @@ export interface CaptureStatus {
   error: string;
 }
 export const capturePlatform = Capacitor.getPlatform();
-export const captureAvailable = capturePlatform === "android" || capturePlatform === "ios";
+export const captureAvailable =
+  capturePlatform === "android" || capturePlatform === "ios";
 export const capture = registerPlugin<{
   selectOwner(input: { owner: string }): Promise<void>;
   start(input: { owner: string }): Promise<void>;
@@ -47,13 +48,29 @@ export async function captureFile(
   if (bytes.byteLength <= 44 || bytes.byteLength > 19_200_044)
     throw Error("This recording has no usable audio");
   const header = new DataView(bytes);
-  const text = (offset: number, count: number) => String.fromCharCode(...new Uint8Array(bytes, offset, count));
-  if (text(0, 4) !== "RIFF" || text(8, 8) !== "WAVEfmt " || text(36, 4) !== "data" ||
-    header.getUint32(4, true) !== bytes.byteLength - 8 || header.getUint32(16, true) !== 16 ||
-    header.getUint16(20, true) !== 1 || header.getUint16(22, true) !== 1 ||
-    header.getUint32(24, true) !== 16000 || header.getUint32(28, true) !== 32000 ||
-    header.getUint16(32, true) !== 2 || header.getUint16(34, true) !== 16 ||
-    header.getUint32(40, true) !== bytes.byteLength - 44 || bytes.byteLength % 2 !== 0)
+  const text = (offset: number, count: number) =>
+    String.fromCharCode(...new Uint8Array(bytes, offset, count));
+  if (
+    text(0, 4) !== "RIFF" ||
+    text(8, 8) !== "WAVEfmt " ||
+    text(36, 4) !== "data" ||
+    header.getUint32(4, true) !== bytes.byteLength - 8 ||
+    header.getUint32(16, true) !== 16 ||
+    header.getUint16(20, true) !== 1 ||
+    header.getUint16(22, true) !== 1 ||
+    header.getUint32(24, true) !== 16000 ||
+    header.getUint32(28, true) !== 32000 ||
+    header.getUint16(32, true) !== 2 ||
+    header.getUint16(34, true) !== 16 ||
+    header.getUint32(40, true) !== bytes.byteLength - 44 ||
+    bytes.byteLength % 2 !== 0
+  )
     throw Error("This recording has no usable audio");
-  return new File([bytes], partNumber ? `Device recording - Part ${partNumber}.wav` : "Device recording.wav", { type: "audio/wav" });
+  return new File(
+    [bytes],
+    partNumber
+      ? `Device recording - Part ${partNumber}.wav`
+      : "Device recording.wav",
+    { type: "audio/wav" },
+  );
 }

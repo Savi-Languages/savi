@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./instances", () => ({
   daemonApi: {
-    get hasBaseUrl() { return mocks.localAvailable; },
+    get hasBaseUrl() {
+      return mocks.localAvailable;
+    },
     token: "daemon-token",
     baseUrl: "http://127.0.0.1:4030",
     fetchRaw: mocks.daemonFetch,
@@ -129,12 +131,27 @@ it("keeps the cloud snapshot visible when Anki is unavailable", async () => {
   });
 });
 
-it("shows previously synced Anki evidence on a phone without contacting a daemon", async()=>{
- mocks.localAvailable=false;
- mocks.cloudFetch.mockResolvedValue(Response.json({available:true,lang:"ja",observedAtMs:9876,entries:2237}));
- await refreshAnkiKnowledge("ja",{force:true});
- expect(mocks.daemonFetch).not.toHaveBeenCalled();
- expect(mocks.cloudFetch).toHaveBeenCalledTimes(1);
- expect(getAnkiKnowledgeStatus()).toMatchObject({state:"ready",lastUpdatedMs:9876,entries:2237});
- expect(getAnkiKnowledgeStatus().note).toContain("computer");
-});
+it(
+  "shows previously synced Anki evidence on a phone without contacting a " +
+    "daemon",
+  async () => {
+    mocks.localAvailable = false;
+    mocks.cloudFetch.mockResolvedValue(
+      Response.json({
+        available: true,
+        lang: "ja",
+        observedAtMs: 9876,
+        entries: 2237,
+      }),
+    );
+    await refreshAnkiKnowledge("ja", { force: true });
+    expect(mocks.daemonFetch).not.toHaveBeenCalled();
+    expect(mocks.cloudFetch).toHaveBeenCalledTimes(1);
+    expect(getAnkiKnowledgeStatus()).toMatchObject({
+      state: "ready",
+      lastUpdatedMs: 9876,
+      entries: 2237,
+    });
+    expect(getAnkiKnowledgeStatus().note).toContain("computer");
+  },
+);

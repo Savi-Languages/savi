@@ -21,18 +21,28 @@ import { singleEpisodeId } from "../lib/showLibrary";
 import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
 import { accountSubject } from "../lib/accountSubject";
 import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
-import { nativeEpisodeDownloads, withSavedEpisodes } from "../lib/episodeDownloads";
+import {
+  nativeEpisodeDownloads,
+  withSavedEpisodes,
+} from "../lib/episodeDownloads";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { describeError } from "../lib/api";
-import { api as cloudApi, daemonApi as api, drive, episodeCache } from "../lib/instances";
+import {
+  api as cloudApi,
+  daemonApi as api,
+  drive,
+  episodeCache,
+} from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 import FaultNotice from "./FaultNotice";
 import { faultHeadline } from "./faultPresentation";
 
 interface Props {
-  onOpen(episode: LibraryEpisode): void;
+  onOpen(episode: LibraryEpisode, episodeQueue: LibraryEpisode[]): void;
   onOpenTakes(episode: LibraryEpisode): void;
   /** Restrict to one show (a `showGroups` key). Empty string = every episode,
    *  which is how the Re-listen page's "browse all" entry point works. */
@@ -53,11 +63,14 @@ export default function EpisodeList({
   // library has no local episodes, so gating the empty state on the daemon
   // fetch alone flashed "No episodes" before Drive arrived.
   const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const nativeDownloads = nativeEpisodeDownloads();
   const saved = useSavedEpisodeLibrary();
-  const availableDrive = useMemo(()=>withSavedEpisodes(driveEps ?? [], saved ?? []),[driveEps,saved]);
+  const availableDrive = useMemo(
+    () => withSavedEpisodes(driveEps ?? [], saved ?? []),
+    [driveEps, saved],
+  );
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<
     ReadonlyMap<string, DownloadState>
@@ -97,7 +110,9 @@ export default function EpisodeList({
   // collision (a re-captured episode hides its still-present Drive copy).
   const merged = mergeLibrary(episodes ?? [], availableDrive);
   const settled = episodes !== null && driveEps !== null && saved !== null;
-  const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+  const langEpisodes = merged.filter(
+    (ep) => ep.lang == null || ep.lang === lang,
+  );
 
   // Scope comes from the route: a show key (the shows grid is the navigation
   // now — the old in-page dropdown duplicated it and is gone), an
@@ -138,6 +153,13 @@ export default function EpisodeList({
     // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
     .slice()
     .sort(compareEpisodesLatestFirst);
+  // The list is newest-first for browsing, but a finishing episode should
+  // continue forward through the show (S01E01 → S01E02). Pass this compact
+  // in-memory queue to the player rather than making completion wait on Drive.
+  const playbackQueue = useMemo(
+    () => [...visibleEpisodes].sort((a, b) => compareEpisodesLatestFirst(b, a)),
+    [visibleEpisodes],
+  );
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
@@ -148,31 +170,56 @@ export default function EpisodeList({
     }
     let alive = true;
     setDriveEps(null);
-    const refreshDrive = () => void loadDriveLibrary(drive)
-      .then(eps=>{if(alive)setDriveEps(eps);})
-      .catch(()=>{if(alive)setDriveEps(prev=>prev??[]);});
+    const refreshDrive = () =>
+      void loadDriveLibrary(drive)
+        .then((eps) => {
+          if (alive) setDriveEps(eps);
+        })
+        .catch(() => {
+          if (alive) setDriveEps((prev) => prev ?? []);
+        });
     refreshDrive();
-    const wake=()=>{if(!document.hidden)refreshDrive();};
-    const timer=window.setInterval(wake,20000);
-    window.addEventListener('focus',wake);
-    document.addEventListener('visibilitychange',wake);
-    return ()=>{alive=false;window.clearInterval(timer);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};
+    const wake = () => {
+      if (!document.hidden) refreshDrive();
+    };
+    const timer = window.setInterval(wake, 20000);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
   }, [audioSync.enabled]);
 
-
-  useEffect(()=>{
-    if(!nativeDownloads)return;
-    let active=true;
-    void Promise.all(availableDrive.map(async ep=>[ep.episodeId,await nativeDownloads.has(driveLibraryEpisode(ep))] as const))
-      .then(states=>{if(active)setDownloads(prev=>{
-        const next=new Map(prev);
-        for(const [id,saved] of states)if(next.get(id)!=='downloading') {
-          if(saved)next.set(id,'downloaded');else next.delete(id);
-        }
-        return next;
-      });});
-    return()=>{active=false;};
-  },[availableDrive,nativeDownloads]);
+  useEffect(() => {
+    if (!nativeDownloads) return;
+    let active = true;
+    void Promise.all(
+      availableDrive.map(
+        async (ep) =>
+          [
+            ep.episodeId,
+            await nativeDownloads.has(driveLibraryEpisode(ep)),
+          ] as const,
+      ),
+    ).then((states) => {
+      if (active)
+        setDownloads((prev) => {
+          const next = new Map(prev);
+          for (const [id, saved] of states)
+            if (next.get(id) !== "downloading") {
+              if (saved) next.set(id, "downloaded");
+              else next.delete(id);
+            }
+          return next;
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, [availableDrive, nativeDownloads]);
 
   // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
   // you're normally in the language you're capturing). Durable on the daemon
@@ -292,8 +339,14 @@ export default function EpisodeList({
   const download = (ep: LibraryEpisode) => {
     setDownload(ep.id, "downloading");
     setDownloadError(null);
-    (nativeDownloads && ep.source === 'drive' ? nativeDownloads.download(ep) : episodeCache.downloadEpisode(ep.id))
-      .then(() => {setDownload(ep.id, "downloaded");bumpLibrary();})
+    (nativeDownloads && ep.source === "drive"
+      ? nativeDownloads.download(ep)
+      : episodeCache.downloadEpisode(ep.id)
+    )
+      .then(() => {
+        setDownload(ep.id, "downloaded");
+        bumpLibrary();
+      })
       .catch((e: unknown) => {
         setDownloadError(`Download failed: ${describeError(e)}`);
         setDownload(ep.id, null);
@@ -301,11 +354,23 @@ export default function EpisodeList({
   };
 
   const remove = (ep: LibraryEpisode) => {
-    if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
+    if (
+      !window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)
+    )
+      return;
     setDownloadError(null);
-    void (nativeDownloads && ep.source === 'drive' ? nativeDownloads.remove(ep) : episodeCache.removeDownload(ep.id))
-      .then(() => {setDownload(ep.id, null);bumpLibrary();})
-      .catch((e:unknown) => setDownloadError(`Download could not be removed: ${describeError(e)}`));
+    void (
+      nativeDownloads && ep.source === "drive"
+        ? nativeDownloads.remove(ep)
+        : episodeCache.removeDownload(ep.id)
+    )
+      .then(() => {
+        setDownload(ep.id, null);
+        bumpLibrary();
+      })
+      .catch((e: unknown) =>
+        setDownloadError(`Download could not be removed: ${describeError(e)}`),
+      );
   };
 
   const downloadButton = (ep: LibraryEpisode) => {
@@ -346,7 +411,11 @@ export default function EpisodeList({
 
   return (
     <div className="screen">
-      {downloadError && <p className="state-detail" role="alert">{downloadError}</p>}
+      {downloadError && (
+        <p className="state-detail" role="alert">
+          {downloadError}
+        </p>
+      )}
       {/* The shell owns the app chrome now (SV-22); this header is just the
           drill-down's own title + back. */}
       <div className="p-4 pb-2">
@@ -415,7 +484,7 @@ export default function EpisodeList({
                     event: "episode_opened",
                     properties: { source: ep.source },
                   });
-                  onOpen(ep);
+                  onOpen(ep, playbackQueue);
                 }}
               >
                 <span className="episode-title">
@@ -451,7 +520,9 @@ export default function EpisodeList({
                   <span className="takes-n">{ep.takeCount}</span>
                 </button>
               )}
-              {((ep.source === "daemon" && episodeCache.available) || (ep.source === "drive" && nativeDownloads)) && downloadButton(ep)}
+              {((ep.source === "daemon" && episodeCache.available) ||
+                (ep.source === "drive" && nativeDownloads)) &&
+                downloadButton(ep)}
               <DeleteEpisodeButton
                 episode={ep}
                 driveCopy={driveCopyOf(ep, driveEps ?? [])}
@@ -544,7 +615,11 @@ function DeleteEpisodeButton({
             ? `Delete ${episode.title} from this device and Google Drive`
             : `Delete ${episode.title} from this device`
         }
-        title={driveCopy ? "Delete here and from Google Drive" : "Delete from this device"}
+        title={
+          driveCopy
+            ? "Delete here and from Google Drive"
+            : "Delete from this device"
+        }
         onClick={() => setArmed(true)}
       >
         <Icon name="trash" />
@@ -568,10 +643,15 @@ function DeleteEpisodeButton({
         setBusy(true);
         void (async () => {
           try {
-            const owner=accountSubject(cloudApi.token);
-            await deleteLibraryEpisode(episode,driveCopy,{
-              daemon:api,drive,downloads:nativeEpisodeDownloads(),
-              check:()=>{if(accountSubject(cloudApi.token)!==owner)throw Error("Account changed during deletion");},
+            const owner = accountSubject(cloudApi.token);
+            await deleteLibraryEpisode(episode, driveCopy, {
+              daemon: api,
+              drive,
+              downloads: nativeEpisodeDownloads(),
+              check: () => {
+                if (accountSubject(cloudApi.token) !== owner)
+                  throw Error("Account changed during deletion");
+              },
             });
             onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
           } catch (e: unknown) {

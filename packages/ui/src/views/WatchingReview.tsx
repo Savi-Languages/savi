@@ -1,8 +1,11 @@
-import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
+import {
+  createPlaybackAudio,
+  disposePlaybackAudio,
+} from "../lib/playbackElement";
 import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
-import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
-import ReviewSentence from './ReviewSentence';
-import ReviewTargetPicker from './ReviewTargetPicker';
+import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
+import ReviewSentence from "./ReviewSentence";
+import ReviewTargetPicker from "./ReviewTargetPicker";
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import Icon from "./Icon";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
@@ -59,9 +62,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [completed, setCompleted] = useState<string[]>([]);
   useEffect(() => {
     if (!session) return;
-    const back = (event: Event) => { event.preventDefault(); setSession(null); };
-    window.addEventListener('savi:native-back', back);
-    return () => window.removeEventListener('savi:native-back', back);
+    const back = (event: Event) => {
+      event.preventDefault();
+      setSession(null);
+    };
+    window.addEventListener("savi:native-back", back);
+    return () => window.removeEventListener("savi:native-back", back);
   }, [session]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
@@ -326,7 +332,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       disposePlaybackAudio(player.current);
       audioRevoke.current?.();
       audioRevoke.current = clip.revoke;
-      const audio = createPlaybackAudio(clip.url,{startMs:clip.startMs,endMs:clip.endMs});
+      const audio = createPlaybackAudio(clip.url, {
+        startMs: clip.startMs,
+        endMs: clip.endMs,
+      });
       player.current = audio;
       const active = () =>
         alive.current && generation === playGeneration.current;
@@ -588,100 +597,32 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {!session ? (
         <>
-        {lang === "ja" && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
-        <section aria-label="Episodes" className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
-            <button className={secondaryButton} disabled={busy || loading} onClick={() => { void load(); refreshLibrary(); }}>Sync now</button>
-          </div>
-          {libraryWarning && <p className="text-sm text-muted">{libraryWarning}</p>}
-          {loading ? <p className="p-8 text-center text-muted">Loading your episodes…</p> : groupedItems.length === 0 ? (
-            <div className="rounded-2xl border border-border bg-surface p-8 text-center">
-              <h2 className="text-xl font-semibold">No saved episodes yet</h2>
-              <p className="mt-2 text-muted">Saved words and subtitle moments from your watching will appear here by episode.</p>
-            </div>
-          ) : groupedItems.map(show => (
-            <div key={show.show} className="overflow-hidden rounded-2xl border border-border bg-surface">
-              <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
-                <h2 className="font-semibold">{show.show}</h2>
-                <span className="shrink-0 whitespace-nowrap text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
-              </div>
-              <div className="divide-y divide-border">
-                {show.episodes.map(episode => (
-                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
-                    className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
-                    disabled={busy || episode.ready.length === 0}
-                    onClick={() => startEpisode(show.show, episode.title, episode.items.filter(ready))}>
-                    <span className="min-w-0">
-                      <span className="block font-medium">{episode.title}</span>
-                      <span className="mt-1 block text-sm text-muted">{episode.ready.length} {episode.ready.length === 1 ? "item" : "items"} ready{episode.items.length === 0 ? " · No saved review items yet" : ` · ${episode.items.length} saved`}</span>
-                      {Number.isFinite(episode.nextDue) && <span className="mt-1 block text-xs text-muted">Next review {new Date(episode.nextDue).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
-                    </span>
-                    {episode.ready.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
-        </>
-      ) : (
-      <section ref={practicePanel} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-2 px-5 py-4">
-          <span className="text-sm font-semibold">Episode session</span>
-          <span role="status" className="text-sm text-muted">{item ? `Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}` : "Session finished"}</span>
-        </div>
-        <div role="progressbar" aria-label="Episode progress" aria-valuemin={0} aria-valuemax={session.ids.length} aria-valuenow={session.ids.length - remaining.length} className="h-1 w-full bg-surface-2">
-          <div className="h-full bg-accent transition-all" style={{ width: `${100 * (session.ids.length - remaining.length) / (session.ids.length || 1)}%` }} />
-        </div>
-        {loading ? (
-          <div className="p-8 text-center text-muted">Loading your next moment…</div>
-        ) : item ? (
-          <article
-            key={item.id}
-            ref={reviewCard}
-            tabIndex={-1}
-            className="flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none sm:p-6"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-                <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
-                  {item.kind === "discovery" ? "AI discovery" : item.kind === "hover"
-                    ? "Paused moment"
-                    : item.kind === "refresh"
-                      ? "Brush up"
-                      : "Pick up"}
-                </span>
-                <span className="text-muted">{item.show || "Your watching"}</span>
-                {item.episodeTitle && (
-                  <>
-                    <span aria-hidden="true" className="text-muted">·</span>
-                    <span className="text-muted">{item.episodeTitle}</span>
-                  </>
-                )}
-              </div>
-              <button className={secondaryButton} disabled={busy} onClick={() => void rate("already_known")}>
-                I already know this
+          {lang === "ja" && (
+            <EpisodeDiscoveryPanel
+              episodes={recordedEpisodes}
+              items={items}
+              onAdded={() => void load(true)}
+            />
+          )}
+          <section aria-label="Episodes" className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-muted">
+                {groupedItems.reduce((n, s) => n + s.episodes.length, 0)}{" "}
+                episodes · {filteredItems.length} items ready
+              </p>
+              <button
+                className={secondaryButton}
+                disabled={busy || loading}
+                onClick={() => {
+                  void load();
+                  refreshLibrary();
+                }}
+              >
+                Sync now
               </button>
             </div>
-
-            <div className="flex flex-col gap-2">
-              <h2 className="text-2xl font-semibold leading-snug sm:text-3xl">
-                {item.learningKind === "listening" && !revealed
-                  ? "What did you hear?"
-                  : item.focus || "What does this line mean?"}
-              </h2>
-            </div>
-
-            {hasReviewTiming(item) && <div className="flex flex-wrap gap-2"><button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
-              {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
-              <kbd aria-hidden="true" className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
-            </button>
-            <button className={secondaryButton} onClick={()=>void play(true)} aria-label="Replay from start">Replay from start</button></div>}
-            {!hasReviewTiming(item) && <p className="text-sm text-muted">Untimed text · exact line replay is unavailable. Open the source to listen.</p>}
-            {reviewSourceLink(item) && <a className="text-accent underline py-2" href={reviewSourceLink(item)!.url} target="_blank" rel="noreferrer">{reviewSourceLink(item)!.label}</a>}
-            {audioMessage && (
-              <p role="status" className="text-sm text-muted">{audioMessage}</p>
+            {libraryWarning && (
+              <p className="text-sm text-muted">{libraryWarning}</p>
             )}
             {loading ? (
               <p className="p-8 text-center text-muted">
@@ -715,7 +656,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     }
                   >
                     <h2 className="font-semibold">{show.show}</h2>
-                    <span className="text-sm text-muted">
+                    <span
+                      className={
+                        "shrink-0 whitespace-nowrap text-sm text-muted"
+                      }
+                    >
                       {show.episodes.length}{" "}
                       {show.episodes.length === 1 ? "episode" : "episodes"}
                     </span>
@@ -891,33 +836,43 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
 
               {hasReviewTiming(item) && (
-                <button
-                  className={`${primaryButton} w-full sm:w-fit`}
-                  disabled={audioState === "loading"}
-                  onClick={() => void play()}
-                  aria-keyshortcuts="s"
-                  title="Press S to replay this card’s audio"
-                >
-                  {audioState === "loading" ? (
-                    "Loading audio…"
-                  ) : audioState === "playing" ? (
-                    "Pause audio"
-                  ) : (
-                    <>
-                      <Icon name="play" size={14} className="mr-1.5" />
-                      Play episode audio
-                    </>
-                  )}
-                  <kbd
-                    aria-hidden="true"
-                    className={
-                      "review-shortcut ml-3 rounded border border-current/30 " +
-                      "px-1.5 py-0.5 text-xs font-normal"
-                    }
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className={`${primaryButton} w-full sm:w-fit`}
+                    disabled={audioState === "loading"}
+                    onClick={() => void play()}
+                    aria-keyshortcuts="s"
+                    title="Press S to replay this card’s audio"
                   >
-                    S
-                  </kbd>
-                </button>
+                    {audioState === "loading" ? (
+                      "Loading audio…"
+                    ) : audioState === "playing" ? (
+                      "Pause audio"
+                    ) : (
+                      <>
+                        <Icon name="play" size={14} className="mr-1.5" />
+                        Play episode audio
+                      </>
+                    )}
+                    <kbd
+                      aria-hidden="true"
+                      className={
+                        "review-shortcut ml-3 rounded border " +
+                        "border-current/30 " +
+                        "px-1.5 py-0.5 text-xs font-normal"
+                      }
+                    >
+                      S
+                    </kbd>
+                  </button>
+                  <button
+                    className={secondaryButton}
+                    onClick={() => void play(true)}
+                    aria-label="Replay from start"
+                  >
+                    Replay from start
+                  </button>
+                </div>
               )}
               {!hasReviewTiming(item) && (
                 <p className="text-sm text-muted">

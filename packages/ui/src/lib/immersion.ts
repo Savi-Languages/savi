@@ -15,13 +15,15 @@ export async function immersionLibrary(): Promise<{
   warnings: string[];
 }> {
   const warnings: string[] = [];
-  const local = !daemonApi.hasBaseUrl ? [] : await daemonApi
-    .getEpisodes()
-    .then((r) => r.episodes)
-    .catch(() => {
-      warnings.push("Local recordings are unavailable.");
-      return [];
-    });
+  const local = !daemonApi.hasBaseUrl
+    ? []
+    : await daemonApi
+        .getEpisodes()
+        .then((r) => r.episodes)
+        .catch(() => {
+          warnings.push("Local recordings are unavailable.");
+          return [];
+        });
   const remote = getAudioSync().enabled
     ? await loadDriveLibrary(drive).catch(() => {
         warnings.push("Drive recordings are unavailable.");

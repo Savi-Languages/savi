@@ -62,7 +62,9 @@ export default function ReadingImport({
    *  reviewed, so "Add a book" does not describe what the user just tapped. */
   heading?: string;
 }) {
-  const key = `account:${repository.scope}:import-draft${draftId ? ":" + encodeURIComponent(draftId) : ""}`;
+  const key =
+    `account:${repository.scope}:import-draft` +
+    (draftId ? ":" + encodeURIComponent(draftId) : "");
   const [text, setText] = useState<File | null>(null),
     [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
@@ -196,7 +198,8 @@ export default function ReadingImport({
         while (job.state === "running") {
           controller.signal.throwIfAborted();
           setPhase(
-            `${job.message}${job.progress === undefined ? "" : ` · ${job.progress}%`}`,
+            job.message +
+              (job.progress === undefined ? "" : ` · ${job.progress}%`),
           );
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => {
@@ -250,13 +253,18 @@ export default function ReadingImport({
     >
       <p>
         {origin === "device-capture"
-          ? "This transcript is saved locally unless transcript sync is enabled in Settings. Translations you enable and explicit study actions may send selected passages."
-          : "Your text syncs to your Savi account."} Audio stays on this device until you choose Drive sync.
+          ? "This transcript is saved locally unless transcript sync is " +
+            "enabled in Settings. Translations you enable and explicit " +
+            "study actions may send selected passages."
+          : "Your text syncs to your Savi account."}{" "}
+        Audio stays on this device until you choose Drive sync.
       </p>
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
-          {draft.jobId ? "Your saved alignment will be checked when you resume." : ""}
+          {draft.jobId
+            ? "Your saved alignment will be checked when you resume."
+            : ""}
         </p>
       )}
       <div
@@ -380,7 +388,8 @@ export default function ReadingImport({
                     .put(key, next)
                     .catch(() =>
                       setError(
-                        "Could not save your correction on this device. Keep this import open and retry.",
+                        "Could not save your correction on this device. " +
+                          "Keep this import open and retry.",
                       ),
                     );
                 }}

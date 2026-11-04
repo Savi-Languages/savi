@@ -17,10 +17,12 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Fail Drive deletion"
 - scrollUntilVisible:
-    element: "Delete Original downloaded recording from this device and Google Drive"
+    element: >-
+      Delete Original downloaded recording from this device and Google Drive
     direction: DOWN
     centerElement: true
-- tapOn: "Delete Original downloaded recording from this device and Google Drive"
+- tapOn: >-
+    Delete Original downloaded recording from this device and Google Drive
 - tapOn: "Confirm deleting Original downloaded recording"
 - extendedWaitUntil:
     visible: "(?s)Delete failed:.*kept on this device.*"
@@ -33,7 +35,9 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Verify saved files"
 - extendedWaitUntil:
-    visible: "(?s).*PASS: saved audio, transcript, recap, integrity, account isolation; connected true.*"
+    visible: >-
+      (?s).*PASS: saved audio, transcript, recap, integrity, account
+      isolation; connected true.*
     timeout: 30000
 - scrollUntilVisible:
     element: "Allow retry"
@@ -41,10 +45,12 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Allow retry"
 - scrollUntilVisible:
-    element: "Delete Original downloaded recording from this device and Google Drive"
+    element: >-
+      Delete Original downloaded recording from this device and Google Drive
     direction: DOWN
     centerElement: true
-- tapOn: "Delete Original downloaded recording from this device and Google Drive"
+- tapOn: >-
+    Delete Original downloaded recording from this device and Google Drive
 - tapOn: "Confirm deleting Original downloaded recording"
 - scrollUntilVisible:
     element: "Check empty downloads"

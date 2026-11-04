@@ -126,9 +126,11 @@ function compare(a: AnkiEvidenceEntry, b: AnkiEvidenceEntry): number {
   for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
   return 0;
 }
-// Rust string ordering follows Unicode scalar order, including supplementary kanji.
+// Rust string ordering follows Unicode scalar order, including supplementary
+// kanji.
 function compareText(a: string, b: string): number {
-  const left = [...a], right = [...b];
+  const left = [...a],
+    right = [...b];
   for (let i = 0; i < Math.min(left.length, right.length); i++) {
     const delta = left[i].codePointAt(0)! - right[i].codePointAt(0)!;
     if (delta) return delta;
