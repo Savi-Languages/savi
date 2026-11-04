@@ -1,5 +1,8 @@
 import { useEffect, useRef, type ButtonHTMLAttributes } from "react";
-/** A held word seeks; movement cancels the gesture so reading remains scrollable. */
+/**
+ * A held word seeks; movement cancels the gesture so reading remains
+ * scrollable.
+ */
 export default function ReadingWordButton({
   onHold,
   ...props

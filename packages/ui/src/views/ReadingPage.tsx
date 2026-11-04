@@ -165,8 +165,11 @@ export default function ReadingPage() {
                 <small>
                   {book.progress.finished
                     ? "Finished"
-                    : `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`}{" "}
-                  · {book.sentenceCount.toLocaleString()} {book.sentenceCount === 1 ? "passage" : "passages"}
+                    : Math.round(
+                        (book.progress.sentence / book.sentenceCount) * 100,
+                      ) + "% read"}{" "}
+                  · {book.sentenceCount.toLocaleString()}{" "}
+                  {book.sentenceCount === 1 ? "passage" : "passages"}
                 </small>
               </div>
             </button>
@@ -194,7 +197,8 @@ export default function ReadingPage() {
           <p>
             {query
               ? "Try a different title or author, or clear your search."
-              : "Add text and its audiobook, or start with a transcript. Your place follows your Savi account."}
+              : "Add text and its audiobook, or start with a transcript. " +
+                "Your place follows your Savi account."}
           </p>
           {query ? (
             <button className="reading-primary" onClick={() => setQuery("")}>

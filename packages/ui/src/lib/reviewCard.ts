@@ -1,6 +1,14 @@
-import { studyApi } from './studyApi';
-import type { WatchReviewItem } from './watchReview';
-export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string>; prompt?: string; promptStatus?: 'sent' | 'prepared'; instructions?: string }
+import { studyApi } from "./studyApi";
+import type { WatchReviewItem } from "./watchReview";
+export interface RichReviewCard {
+  html: string;
+  source: "savi" | "anki";
+  enriched: boolean;
+  media: Record<string, string>;
+  prompt?: string;
+  promptStatus?: "sent" | "prepared";
+  instructions?: string;
+}
 export const cardSections = {
   reading: "Word reading",
   pitch: "Pitch accent",
@@ -53,14 +61,44 @@ export function saveCardDisplay(display: CardDisplay): void {
     /* usable for this session even without storage */
   }
 }
-async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {instructions?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
-  if (item.lang && item.lang !== "ja") throw Error("Rich card details currently support Japanese only.");
+async function fetchReviewCard(
+  item: WatchReviewItem,
+  enrich = false,
+  options: {
+    instructions?: string;
+    promptOnly?: boolean;
+    defaultPrompt?: boolean;
+  } = {},
+): Promise<RichReviewCard> {
+  if (item.lang && item.lang !== "ja")
+    throw Error("Rich card details currently support Japanese only.");
   const daemonApi = studyApi();
-  const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
-    method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
-    body:JSON.stringify({...options,enrich,lang:item.lang ?? "ja",episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
-  });
-  if (!response.ok) { const detail = await response.json().catch(()=>null); throw Error(detail?.error ?? 'Card details are unavailable. Your previous explanation is unchanged.'); }
+  const response = await daemonApi.fetchRaw(
+    `${daemonApi.baseUrl}/v2/review/card`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${daemonApi.token ?? ""}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        ...options,
+        enrich,
+        lang: item.lang ?? "ja",
+        episodeId: item.episodeId,
+        lineText: item.lineText,
+        term: item.focus,
+        context: item.context ?? [],
+      }),
+    },
+  );
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw Error(
+      detail?.error ??
+        "Card details are unavailable. Your previous explanation is unchanged.",
+    );
+  }
   return response.json();
 }
 export function splitCardSections(
@@ -100,24 +138,43 @@ export function splitCardSections(
 // Share pending work across quick back/forward navigation. Successful AI work
 // is retained in a bounded, account-scoped memory cache, never browser storage.
 const requests = new Map<string, Promise<RichReviewCard>>();
-export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
+export function loadReviewCard(
+  item: WatchReviewItem,
+  enrich = false,
+): Promise<RichReviewCard> {
   const daemonApi = studyApi();
-  const identity = [daemonApi.baseUrl,daemonApi.token,item.lang,item.episodeId,item.focus,item.lineText,item.context];
-  const key = JSON.stringify([...identity,enrich]);
-  const pending = requests.get(key); if (pending) return pending;
-  const request = fetchReviewCard(item,enrich).then(result=>{
-    if (enrich && !result.enriched && requests.get(key) === request) requests.delete(key);
-    if (enrich && result.enriched && requests.get(key) === request) {
-      // Reopening should display the details the learner just requested, without
-      // requiring another generation click or reverting to cached dictionary data.
-      const savedKey = JSON.stringify([...identity,false]);
-      requests.set(savedKey,request);
-      if(requests.size>8) requests.delete(requests.keys().next().value!);
-    }
-    return result;
-  }).catch(error=>{if(requests.get(key) === request)requests.delete(key);throw error;});
-  requests.set(key,request);
-  if(requests.size>8) requests.delete(requests.keys().next().value!);
+  const identity = [
+    daemonApi.baseUrl,
+    daemonApi.token,
+    item.lang,
+    item.episodeId,
+    item.focus,
+    item.lineText,
+    item.context,
+  ];
+  const key = JSON.stringify([...identity, enrich]);
+  const pending = requests.get(key);
+  if (pending) return pending;
+  const request = fetchReviewCard(item, enrich)
+    .then((result) => {
+      if (enrich && !result.enriched && requests.get(key) === request)
+        requests.delete(key);
+      if (enrich && result.enriched && requests.get(key) === request) {
+        // Reopening should display the details the learner just requested,
+        // without requiring another generation click or reverting to cached
+        // dictionary data.
+        const savedKey = JSON.stringify([...identity, false]);
+        requests.set(savedKey, request);
+        if (requests.size > 8) requests.delete(requests.keys().next().value!);
+      }
+      return result;
+    })
+    .catch((error) => {
+      if (requests.get(key) === request) requests.delete(key);
+      throw error;
+    });
+  requests.set(key, request);
+  if (requests.size > 8) requests.delete(requests.keys().next().value!);
   return request;
 }
 

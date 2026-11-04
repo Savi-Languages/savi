@@ -69,7 +69,8 @@ export class ReadingPlayer {
       this.update({
         playing: false,
         error:
-          "This audio could not play. Choose a supported audio file to replace it.",
+          "This audio could not play. Choose a supported audio file to " +
+          "replace it.",
       });
     });
     this.timer = setInterval(() => this.tick(), 50);

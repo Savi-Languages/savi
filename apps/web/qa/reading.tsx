@@ -1,12 +1,13 @@
-// Isolated preview: account writes are fixtures. Optional local study worker uses real
-// Savi dictionary/tokenizer/card handlers with no database, providers or network socket.
+// Isolated preview: account writes are fixtures. Optional local study worker
+// uses real Savi dictionary/tokenizer/card handlers with no database, providers
+// or network socket.
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
-import { configureAnkiFileExport } from "../../../packages/ui/src/lib/ankiFileExport";
+import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
-import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import { ReadingRepository } from "@ui/lib/readingRepository";
 import {
   emptyReadingProgress,
   readingSummary,
@@ -23,7 +24,9 @@ if (new URLSearchParams(location.search).get("failFileExport") === "once") {
 }
 if (new URLSearchParams(location.search).has("ankiFilePreview")) {
   configureAnkiFileExport(async (payload) => {
-    window.dispatchEvent(new CustomEvent("savi.qa.anki-file", { detail: payload }));
+    window.dispatchEvent(
+      new CustomEvent("savi.qa.anki-file", { detail: payload }),
+    );
   });
 }
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -62,10 +65,18 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
-if (new URLSearchParams(location.search).has("expression") && records[0]?.document.id === ID) {
+if (
+  new URLSearchParams(location.search).has("expression") &&
+  records[0]?.document.id === ID
+) {
   records[0].document.sentences[0] = {
-    text: "屋根裏の散歩者。", startMs: 0, endMs: 3000,
-    words: [{ text: "屋根", reading: "やね", startMs: 0, endMs: 1000 }, { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 }],
+    text: "屋根裏の散歩者。",
+    startMs: 0,
+    endMs: 3000,
+    words: [
+      { text: "屋根", reading: "やね", startMs: 0, endMs: 1000 },
+      { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 },
+    ],
   };
 }
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
@@ -116,22 +127,52 @@ function previewTokens(text: string): Promise<unknown[]> {
   return tokenCache.get(text)!;
 }
 const sampleFetch: typeof fetch = async (input, init) => {
-  if (new URLSearchParams(location.search).has("studyOffline") && /\/v2\/(dict|ai\/translate)/.test(String(input)))
-    return new Response(JSON.stringify({ error: "Study services offline" }), { status: 503, headers: { "content-type": "application/json" } });
+  if (
+    new URLSearchParams(location.search).has("studyOffline") &&
+    /\/v2\/(dict|ai\/translate)/.test(String(input))
+  )
+    return new Response(JSON.stringify({ error: "Study services offline" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
   const url = new URL(String(input), location.origin),
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
   if (new URLSearchParams(location.search).has("alignmentRecovery")) {
-    if (path === "/v2/reading/tools") return respond({alignment:true,anki:false});
+    if (path === "/v2/reading/tools")
+      return respond({ alignment: true, anki: false });
     if (path === "/v2/reading/align" && method === "POST") {
-      const ids: string[] = JSON.parse(sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]");
+      const ids: string[] = JSON.parse(
+        sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]",
+      );
       ids.push(body.id);
       sessionStorage.setItem("savi.qa.alignment-starts", JSON.stringify(ids));
-      if (ids.length === 1) return respond({error:"Another audiobook is still aligning on this computer. Try again later."},429);
-      return respond({state:"done",message:"QA alignment complete",result:{sentences:body.sentences.map((text:string,i:number)=>({text,startMs:i*1000,endMs:(i+1)*1000})),aligned:body.sentences.length,total:body.sentences.length}});
+      if (ids.length === 1)
+        return respond(
+          {
+            error:
+              "Another audiobook is still aligning on this computer. Try " +
+              "again later.",
+          },
+          429,
+        );
+      return respond({
+        state: "done",
+        message: "QA alignment complete",
+        result: {
+          sentences: body.sentences.map((text: string, i: number) => ({
+            text,
+            startMs: i * 1000,
+            endMs: (i + 1) * 1000,
+          })),
+          aligned: body.sentences.length,
+          total: body.sentences.length,
+        },
+      });
     }
-    if (path.startsWith("/v2/reading/align/")) return respond({error:"Alignment job not found"},404);
+    if (path.startsWith("/v2/reading/align/"))
+      return respond({ error: "Alignment job not found" }, 404);
   }
   if (path === "/v2/reading/tools")
     return respond({ alignment: false, anki: false });
@@ -238,7 +279,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond(
         {
           error:
-            "This test preview has a limited sample dictionary. Use the reading preview with its local dictionary for other words.",
+            "This test preview has a limited sample dictionary. Use the " +
+            "reading preview with its local dictionary for other words.",
         },
         503,
       );
@@ -261,12 +303,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
     const sample = dictionarySamples[body.term ?? ""];
     const detailSample =
       body.term === "雨"
-        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 · あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under a cloud.</p></div><div class="section"><div class="section-title">Examples</div><p>雨が降っています。</p><p>It is raining.</p></div>'
+        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 ' +
+          "· あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under " +
+          'a cloud.</p></div><div class="section"><div ' +
+          'class="section-title">Examples</div><p>雨が降っています。</p><p>It is ' +
+          "raining.</p></div>"
         : "";
     return respond({
       html: sample
-        ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>${detailSample}`
-        : "<p>QA preview: no dictionary sample or live AI service for this word.</p>",
+        ? `<div class="reading">${sample.reading}</div><div ` +
+          `class="section"><div class="section-title">Dictionary</div><span ` +
+          `class="gloss">${sample.gloss}</span></div>${detailSample}`
+        : "<p>QA preview: no dictionary sample or live AI service for this " +
+          "word.</p>",
       enriched: body.enrich === true,
       source: "savi",
       media: {},
@@ -286,7 +335,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
       : respond(
           {
             error:
-              "QA preview: no translation sample for this passage. Live AI is disabled.",
+              "QA preview: no translation sample for this passage. Live AI " +
+              "is disabled.",
           },
           503,
         );

@@ -22,19 +22,28 @@ fn owner(identity: Option<Extension<OwnerJwt>>) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError {
             status: StatusCode::FORBIDDEN,
             message: "Sign in to use local reading tools".into(),
+            component: None,
+            code: None,
         })?;
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(jwt.split('.').nth(1).unwrap_or(""))
         .map_err(|_| ApiError {
             status: StatusCode::FORBIDDEN,
-            message: "Sign in to your Savi account before using local reading tools".into(),
+            message:
+                "Sign in to your Savi account before using local reading tools"
+                    .into(),
+            component: None,
+            code: None,
         })?;
     let value: Value = serde_json::from_slice(&raw).map_err(io)?;
     let sub = value["sub"]
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ApiError::bad_request("Missing owner"))?;
-    Ok(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, sub.as_bytes()).to_string())
+    Ok(
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, sub.as_bytes())
+            .to_string(),
+    )
 }
 fn root(s: &AppState) -> PathBuf {
     s.config.library_dir.join(".reading-tools")
@@ -68,7 +77,8 @@ fn directory(path: &FsPath) -> Result<(), ApiError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .map_err(io)?;
     }
     Ok(())
 }
@@ -77,9 +87,11 @@ pub async fn capabilities(
     identity: Option<Extension<OwnerJwt>>,
 ) -> Result<Json<Value>, ApiError> {
     owner(identity)?;
-    Ok(Json(
-        json!({"alignment":python(&s).is_file(),"anki":true,"maxAudioBytes":67108864}),
-    ))
+    Ok(Json(json!({
+        "alignment": python(&s).is_file(),
+        "anki": true,
+        "maxAudioBytes": 67108864,
+    })))
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,10 +159,13 @@ fn prune_old_jobs(jobs: &FsPath) {
     }
 }
 fn status(dir: &FsPath) -> Result<Value, ApiError> {
-    let bytes = std::fs::read(dir.join("status.json")).map_err(|_| ApiError {
-        status: StatusCode::NOT_FOUND,
-        message: "Alignment job not found".into(),
-    })?;
+    let bytes =
+        std::fs::read(dir.join("status.json")).map_err(|_| ApiError {
+            status: StatusCode::NOT_FOUND,
+            message: "Alignment job not found".into(),
+            component: None,
+            code: None,
+        })?;
     let mut value: Value = serde_json::from_slice(&bytes).map_err(io)?;
     if value["state"] == "running"
         && std::fs::metadata(dir.join("status.json"))
@@ -159,17 +174,23 @@ fn status(dir: &FsPath) -> Result<Value, ApiError> {
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|elapsed| elapsed.as_secs() > 4 * 3600)
     {
-        value = json!({"state":"failed","message":"Alignment has not reported progress in four hours. Check the local runtime and retry."});
+        value = json!({
+            "state": "failed",
+            "message": "Alignment has not reported progress in four hours. \
+                        Check the local runtime and retry.",
+        });
         let _ = write(
             &dir.join("status.json"),
-            br#"{"state":"failed","message":"Alignment has not reported progress in four hours. Check the local runtime and retry."}"#,
+            b"{\"state\":\"failed\",\"message\":\"Alignment has not reported \
+              progress in four hours. Check the local runtime and retry.\"}",
         );
         cleanup_job_inputs(dir);
     }
     if value["state"] == "done" {
-        value["result"] =
-            serde_json::from_slice(&std::fs::read(dir.join("result.json")).map_err(io)?)
-                .map_err(io)?;
+        value["result"] = serde_json::from_slice(
+            &std::fs::read(dir.join("result.json")).map_err(io)?,
+        )
+        .map_err(io)?;
     }
     Ok(value)
 }
@@ -190,7 +211,11 @@ pub async fn align(
         .await
         .map_err(io)?
 }
-fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<Value>, ApiError> {
+fn start_alignment(
+    s: &AppState,
+    account: &str,
+    body: AlignBody,
+) -> Result<Json<Value>, ApiError> {
     body.validate()?;
     static START: OnceLock<Mutex<()>> = OnceLock::new();
     let _start = START
@@ -203,7 +228,11 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
         return Ok(Json(status(&dir)?));
     }
     if !python(&s).is_file() {
-        return Err(ApiError::bad_request("Local alignment needs the optional reading runtime. Run scripts/reading/setup.sh once on this Mac, or import text without alignment."));
+        return Err(ApiError::bad_request(
+            "Local alignment needs the optional reading runtime. Run \
+             scripts/reading/setup.sh once on this Mac, or import text without \
+             alignment.",
+        ));
     }
     // One acoustic model at a time, including jobs surviving a webview restart.
     let jobs = root(&s).join("jobs");
@@ -217,7 +246,15 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
                 .ok()
                 .is_some_and(|v| v["state"] == "running")
             {
-                return Err(ApiError{status:StatusCode::TOO_MANY_REQUESTS,message:"Another audiobook is still aligning on this computer. Resume it or wait for completion.".into()});
+                return Err(ApiError {
+                    status: StatusCode::TOO_MANY_REQUESTS,
+                    message:
+                        "Another audiobook is still aligning on this computer. \
+                              Resume it or wait for completion."
+                            .into(),
+                    component: None,
+                    code: None,
+                });
             }
         }
     }
@@ -261,8 +298,17 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
             tokio::task::spawn_blocking(move || {
                 let exit = child.wait();
                 if exit.as_ref().is_err() || exit.is_ok_and(|e| !e.success()) {
-                    if status(&saved).ok().is_none_or(|v| v["state"] == "running") {
-                        let _=write(&saved.join("status.json"),br#"{"state":"failed","message":"Alignment worker stopped. Check the local reading runtime and retry."}"#);
+                    if status(&saved)
+                        .ok()
+                        .is_none_or(|v| v["state"] == "running")
+                    {
+                        let _ = write(
+                            &saved.join("status.json"),
+                            b"{\"state\":\"failed\",\"message\":\"Alignment \
+                              worker \
+                            stopped. \
+                              Check the local reading runtime and retry.\"}",
+                        );
                     }
                 }
                 cleanup_job_inputs(&saved);
@@ -271,7 +317,9 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
         Err(_) => {
             write(
                 &dir.join("status.json"),
-                br#"{"state":"failed","message":"Could not start the local alignment runtime"}"#,
+                b"{\"state\":\"failed\",\"message\":\"Could not start the \
+                local \
+                  alignment runtime\"}",
             )?;
             cleanup_job_inputs(&dir);
         }
@@ -349,16 +397,21 @@ pub async fn anki(
         .transpose()
         .map_err(|_| ApiError::bad_request("Invalid audio encoding"))?;
     if audio.as_ref().is_some_and(|b| {
-        b.len() < 44 || !b.starts_with(b"RIFF") || &b[8..12] != b"WAVE" || b.len() > 8_000_000
+        b.len() < 44
+            || !b.starts_with(b"RIFF")
+            || &b[8..12] != b"WAVE"
+            || b.len() > 8_000_000
     }) {
         return Err(ApiError::bad_request(
             "Audio clip must be WAV and smaller than 8 MB",
         ));
     }
-    tokio::task::spawn_blocking(move || export(&s, &account, &body, audio.as_deref()))
-        .await
-        .map_err(io)?
-        .map(Json)
+    tokio::task::spawn_blocking(move || {
+        export(&s, &account, &body, audio.as_deref())
+    })
+    .await
+    .map_err(io)?
+    .map(Json)
 }
 fn export(
     s: &AppState,
@@ -374,8 +427,14 @@ fn export(
     let id = card_id(account, b);
     let tag = format!("savi_reading_{id}");
     let url = &s.config.anki_url;
-    if let Some(note) = crate::anki_client::find_target_note(url, &tag).map_err(io)? {
-        return Ok(json!({"noteId":note,"alreadyExported":true,"hadAudio":audio.is_some()}));
+    if let Some(note) =
+        crate::anki_client::find_target_note(url, &tag).map_err(io)?
+    {
+        return Ok(json!({
+            "noteId": note,
+            "alreadyExported": true,
+            "hadAudio": audio.is_some(),
+        }));
     }
     let filename = format!("savi_reading_{id}.wav");
     if let Some(bytes) = audio {
@@ -386,41 +445,46 @@ fn export(
         )
         .map_err(io)?;
     }
-    let entries: Vec<savi_study::card::CardEntry> = savi_study::dict::lookup(&b.term)
-        .into_iter()
-        .map(|e| savi_study::card::CardEntry {
-            kanji: e.kanji,
-            readings: e.readings,
-            senses: e
-                .senses
-                .into_iter()
-                .map(|s| savi_study::card::CardSense {
-                    pos: s.pos,
-                    glosses: s.glosses,
-                })
-                .collect(),
-        })
-        .collect();
-    let kanji: Vec<savi_study::card::CardKanji> = savi_study::kanji::breakdown(&b.term)
-        .into_iter()
-        .map(|k| savi_study::card::CardKanji {
-            ch: k.kanji.chars().next().unwrap_or(' '),
-            keyword: k.keyword,
-            on: k.on,
-            kun: k.kun,
-            meanings: k.meanings,
-            components: k.components,
-            story: None,
-            community_story: k.community_story,
-            examples: savi_study::dict::words_with_kanji(k.kanji.chars().next().unwrap_or(' '), 4)
+    let entries: Vec<savi_study::card::CardEntry> =
+        savi_study::dict::lookup(&b.term)
+            .into_iter()
+            .map(|e| savi_study::card::CardEntry {
+                kanji: e.kanji,
+                readings: e.readings,
+                senses: e
+                    .senses
+                    .into_iter()
+                    .map(|s| savi_study::card::CardSense {
+                        pos: s.pos,
+                        glosses: s.glosses,
+                    })
+                    .collect(),
+            })
+            .collect();
+    let kanji: Vec<savi_study::card::CardKanji> =
+        savi_study::kanji::breakdown(&b.term)
+            .into_iter()
+            .map(|k| savi_study::card::CardKanji {
+                ch: k.kanji.chars().next().unwrap_or(' '),
+                keyword: k.keyword,
+                on: k.on,
+                kun: k.kun,
+                meanings: k.meanings,
+                components: k.components,
+                story: None,
+                community_story: k.community_story,
+                examples: savi_study::dict::words_with_kanji(
+                    k.kanji.chars().next().unwrap_or(' '),
+                    4,
+                )
                 .into_iter()
                 .map(|e| savi_study::card::CardKanjiExample {
                     word: e.word,
                     reading: e.reading,
                 })
                 .collect(),
-        })
-        .collect();
+            })
+            .collect();
     let furigana = s
         .analyzer("ja")
         .ok()
@@ -470,7 +534,11 @@ fn export(
             .map_err(io)?
             .ok_or_else(|| io(e))?,
     };
-    Ok(json!({"noteId":note,"hadAudio":audio.is_some(),"alreadyExported":false}))
+    Ok(json!({
+        "noteId": note,
+        "hadAudio": audio.is_some(),
+        "alreadyExported": false,
+    }))
 }
 #[cfg(test)]
 mod tests {
@@ -494,8 +562,10 @@ mod tests {
         for name in ["audio", "request.json", "worker.py", "worker.log"] {
             std::fs::write(temp.path().join(name), b"private").unwrap();
         }
-        std::fs::write(temp.path().join("status.json"), br#"{"state":"done"}"#).unwrap();
-        std::fs::write(temp.path().join("result.json"), br#"{"sentences":[]}"#).unwrap();
+        std::fs::write(temp.path().join("status.json"), br#"{"state":"done"}"#)
+            .unwrap();
+        std::fs::write(temp.path().join("result.json"), br#"{"sentences":[]}"#)
+            .unwrap();
         cleanup_job_inputs(temp.path());
         for name in ["audio", "request.json", "worker.py", "worker.log"] {
             assert!(!temp.path().join(name).exists());

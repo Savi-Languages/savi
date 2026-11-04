@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { studyApi } from '../lib/studyApi';
+import { useEffect, useId, useRef, useState } from "react";
+import { studyApi } from "../lib/studyApi";
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
 type Entry = {

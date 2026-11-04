@@ -114,7 +114,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     );
   }
 
-  if (route.page === "reading" && route.bookId) return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
+  if (route.page === "reading" && route.bookId)
+    return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
 
   return (
     // Remount the shell when its top-level destination changes. WKWebView can

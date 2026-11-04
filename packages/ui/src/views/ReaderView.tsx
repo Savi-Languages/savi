@@ -12,7 +12,10 @@ import {
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { exportReadingAnki } from "../lib/readingAnkiExport";
-import { ReadingRepository, readingAccountScope } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  readingAccountScope,
+} from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
@@ -626,10 +629,14 @@ export function ReaderSession({
         (prefs.mode === "listen" && (playback.playing || playback.waiting)) ||
         undefined
       }
-      className={`reading-reader ${prefs.night ? "reading-night" : ""} reading-mode-${prefs.mode}`}
+      className={
+        `reading-reader ${prefs.night ? "reading-night" : ""} ` +
+        `reading-mode-${prefs.mode}`
+      }
       style={
         {
-          "--reading-font": `${prefs.mode === "read" ? prefs.readSize : prefs.listenSize}px`,
+          "--reading-font":
+            (prefs.mode === "read" ? prefs.readSize : prefs.listenSize) + "px",
         } as CSSProperties
       }
     >
@@ -685,7 +692,12 @@ export function ReaderSession({
           {syncing ? "Syncing…" : pending ? "Sync pending" : "Synced"}
         </button>
       </div>
-      {!hasAnkiFileExport() && <ReadingExportQueue repository={repository} onOpen={() => setExportQueue(true)} />}
+      {!hasAnkiFileExport() && (
+        <ReadingExportQueue
+          repository={repository}
+          onOpen={() => setExportQueue(true)}
+        />
+      )}
       {(error || preferenceStatus) && (
         <div role="alert" className="reading-error">
           {error || preferenceStatus}
@@ -908,14 +920,22 @@ export function ReaderSession({
                 ))}
               </select>
               <ReadingPlaybackTools
-                remaining={playback.sleepUntil ? time(playback.sleepUntil - Date.now()) : null}
+                remaining={
+                  playback.sleepUntil
+                    ? time(playback.sleepUntil - Date.now())
+                    : null
+                }
                 onSleep={(minutes) => controller.current?.setSleep(minutes)}
-                onReplay={(slow, previous) => void run(() => controller.current!.replay(slow, previous))}
-                onBack={() => void run(async () => {
-                  const player = controller.current!;
-                  player.seek(player.snapshot().timeMs - 10000);
-                  await player.play();
-                })}
+                onReplay={(slow, previous) =>
+                  void run(() => controller.current!.replay(slow, previous))
+                }
+                onBack={() =>
+                  void run(async () => {
+                    const player = controller.current!;
+                    player.seek(player.snapshot().timeMs - 10000);
+                    await player.play();
+                  })
+                }
               />
             </div>
             <label className="reading-intensive-toggle">
@@ -945,7 +965,10 @@ export function ReaderSession({
       )}
       {selection && (
         <ReadingDictionary
-          key={`${selection.index}:${selection.token?.text}:${selection.token?.textOffset}`}
+          key={
+            `${selection.index}:${selection.token?.text}:` +
+            `${selection.token?.textOffset}`
+          }
           doc={doc}
           selection={selection}
           tokens={readingTokens(
@@ -974,7 +997,10 @@ export function ReaderSession({
         />
       )}
       {exportQueue && (
-        <ReadingDialog title="Anki exports" onClose={() => setExportQueue(false)}>
+        <ReadingDialog
+          title="Anki exports"
+          onClose={() => setExportQueue(false)}
+        >
           <ReadingExportQueue repository={repository} />
         </ReadingDialog>
       )}
@@ -1130,7 +1156,10 @@ export function ReaderSession({
                 are labeled separately.
               </small>
               <a
-                href="https://github.com/davidluzgouveia/kanji-data/blob/master/LICENSE"
+                href={
+                  "https://github.com/davidluzgouveia/kanji-data/blob/master/" +
+                  "LICENSE"
+                }
                 target="_blank"
                 rel="noreferrer"
               >
@@ -1208,7 +1237,8 @@ export function ReaderSession({
                     setContents(false);
                   }}
                 >
-                  <Icon name="star" /> {index + 1} · {doc.sentences[index].text.slice(0, 70)}
+                  <Icon name="star" /> {index + 1} ·{" "}
+                  {doc.sentences[index].text.slice(0, 70)}
                 </button>
               ))}
           </div>
@@ -1253,15 +1283,31 @@ function ReadingDictionary({
   const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
   const tokenOffsets = useMemo(() => {
     let offset = 0;
-    return tokens.map(word => { const start = offset; offset += word.text.length; return start; });
+    return tokens.map((word) => {
+      const start = offset;
+      offset += word.text.length;
+      return start;
+    });
   }, [tokens]);
-  const selectionStart = token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
+  const selectionStart =
+    token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
   const quoteText = (word: ReadingToken, i: number) => {
     if (!token) return word.text;
     const from = Math.max(0, selectionStart - tokenOffsets[i]);
-    const to = Math.min(word.text.length, selectionStart + token.text.length - tokenOffsets[i]);
+    const to = Math.min(
+      word.text.length,
+      selectionStart + token.text.length - tokenOffsets[i],
+    );
     if (to <= from) return word.text;
-    return <>{word.text.slice(0, from)}<span className="reading-selected-word">{word.text.slice(from, to)}</span>{word.text.slice(to)}</>;
+    return (
+      <>
+        {word.text.slice(0, from)}
+        <span className="reading-selected-word">
+          {word.text.slice(from, to)}
+        </span>
+        {word.text.slice(to)}
+      </>
+    );
   };
   const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
   const studyCache = useMemo(
@@ -1288,11 +1334,25 @@ function ReadingDictionary({
     if (token) {
       const word = token.lemma ?? token.text;
       void (async () => {
-        if (doc.lang === "ja" && token.textOffset !== undefined && !token.exactLookup) {
-          const match = await offlineReadingDictionary.longest(sentence.text.slice(token.textOffset)).catch(() => null);
+        if (
+          doc.lang === "ja" &&
+          token.textOffset !== undefined &&
+          !token.exactLookup
+        ) {
+          const match = await offlineReadingDictionary
+            .longest(sentence.text.slice(token.textOffset))
+            .catch(() => null);
           if (!alive || readingAccountScope() !== repository.scope) return;
-          if (match && match.term.startsWith(token.text) && match.term.length > token.text.length) {
-            onSelect({ ...readingExpression(match.term, token.textOffset, tokens), expressionBase: token, reading: match.entries[0]?.readings[0] });
+          if (
+            match &&
+            match.term.startsWith(token.text) &&
+            match.term.length > token.text.length
+          ) {
+            onSelect({
+              ...readingExpression(match.term, token.textOffset, tokens),
+              expressionBase: token,
+              reading: match.entries[0]?.readings[0],
+            });
             return;
           }
         }
@@ -1303,7 +1363,9 @@ function ReadingDictionary({
           setDictionarySaved(true);
           if (!lookupRevision) return;
         }
-        const offline = await offlineReadingDictionary.lookup(doc.lang, word).catch(() => null);
+        const offline = await offlineReadingDictionary
+          .lookup(doc.lang, word)
+          .catch(() => null);
         if (!alive) return;
         if (offline?.entries.length) {
           setDictionary(offline);
@@ -1336,13 +1398,15 @@ function ReadingDictionary({
     setTranslation("");
     setTranslationSaved(false);
     setShowTranslation(true);
-    void studyCache.translation(doc.lang, "en", sentence.text)
+    void studyCache
+      .translation(doc.lang, "en", sentence.text)
       .then((saved) => {
         if (alive && saved) {
           setTranslation(saved);
           setTranslationSaved(true);
         }
-      }).catch(() => {});
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -1422,8 +1486,13 @@ function ReadingDictionary({
                 <button
                   key={i}
                   className="reading-word"
-                  aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
-                  onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
+                  aria-label={
+                    `${word.text}${word.reading ? ` (${word.reading})` : ""}` +
+                    ": look up"
+                  }
+                  onClick={() =>
+                    onSelect({ ...word, textOffset: tokenOffsets[i] })
+                  }
                 >
                   {quoteText(word, i)}
                 </button>
@@ -1447,11 +1516,23 @@ function ReadingDictionary({
         </div>
         {token?.expressionBase && (
           <p className="reading-small">
-            Matched a longer expression. {" "}
-            <button onClick={() => onSelect({ ...token.expressionBase!, exactLookup: true })}>Look up only {token.expressionBase.text}</button>
+            Matched a longer expression.{" "}
+            <button
+              onClick={() =>
+                onSelect({ ...token.expressionBase!, exactLookup: true })
+              }
+            >
+              Look up only {token.expressionBase.text}
+            </button>
           </p>
         )}
-        <ReadingTextSelection text={sentence.text} lang={doc.lang} tokens={tokens} token={token} onSelect={onSelect} />
+        <ReadingTextSelection
+          text={sentence.text}
+          lang={doc.lang}
+          tokens={tokens}
+          token={token}
+          onSelect={onSelect}
+        />
         {!!item.context?.length && (
           <details>
             <summary>Preceding context</summary>
@@ -1463,14 +1544,23 @@ function ReadingDictionary({
           </details>
         )}
         {translation && showTranslation && (
-          <section className="reading-translation" aria-label="Sentence translation">
+          <section
+            className="reading-translation"
+            aria-label="Sentence translation"
+          >
             <p lang="en">{translation}</p>
-            <p className="reading-small">{translationSaved ? "Translation saved on this device" : "Translation available for this session"}</p>
+            <p className="reading-small">
+              {translationSaved
+                ? "Translation saved on this device"
+                : "Translation available for this session"}
+            </p>
           </section>
         )}
         {dictionaryError && (
           <p role="alert" className="reading-error">
-            {dictionarySaved || dictionaryOffline ? "Could not refresh. Your saved definition is still available." : "Dictionary unavailable."}{" "}
+            {dictionarySaved || dictionaryOffline
+              ? "Could not refresh. Your saved definition is still available."
+              : "Dictionary unavailable."}{" "}
             {dictionaryError}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
@@ -1511,10 +1601,19 @@ function ReadingDictionary({
         {dictionarySaved && (
           <div className="reading-cache-status reading-small">
             <span>Definition saved for offline use</span>
-            <button disabled={busy} onClick={() => setLookupRevision((n) => n + 1)}>Refresh definition</button>
+            <button
+              disabled={busy}
+              onClick={() => setLookupRevision((n) => n + 1)}
+            >
+              Refresh definition
+            </button>
           </div>
         )}
-        {dictionaryOffline && <p className="reading-small" role="status">From your offline Japanese dictionary · JMdict / EDRDG</p>}
+        {dictionaryOffline && (
+          <p className="reading-small" role="status">
+            From your offline Japanese dictionary · JMdict / EDRDG
+          </p>
+        )}
         {dictionary?.metadata && (
           <div className="reading-dictionary-metadata reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}
@@ -1539,7 +1638,10 @@ function ReadingDictionary({
         <div className="reading-dictionary-actions">
           {!token && (
             <button
-              aria-label={`${bookmarked ? "Remove" : "Add"} bookmark for passage ${index + 1}`}
+              aria-label={
+                `${bookmarked ? "Remove" : "Add"} bookmark for ` +
+                `passage ${index + 1}`
+              }
               aria-pressed={bookmarked}
               onClick={onBookmark}
             >
@@ -1559,10 +1661,18 @@ function ReadingDictionary({
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                const result = await api.translate(sentence.text, "en", doc.lang);
-                if (!result.text.trim()) throw Error("No translation returned. Try again.");
+                const result = await api.translate(
+                  sentence.text,
+                  "en",
+                  doc.lang,
+                );
+                if (!result.text.trim())
+                  throw Error("No translation returned. Try again.");
                 const saved = await studyCache.saveTranslation(
-                  doc.lang, "en", sentence.text, result.text,
+                  doc.lang,
+                  "en",
+                  sentence.text,
+                  result.text,
                 );
                 setTranslation(result.text);
                 setTranslationSaved(saved);
@@ -1572,7 +1682,11 @@ function ReadingDictionary({
           >
             {translation ? "Update translation" : "Translate sentence"}
           </button>
-          {translation && <button onClick={() => setShowTranslation((show) => !show)}>{showTranslation ? "Hide translation" : "Show translation"}</button>}
+          {translation && (
+            <button onClick={() => setShowTranslation((show) => !show)}>
+              {showTranslation ? "Hide translation" : "Show translation"}
+            </button>
+          )}
         </div>
         {token && (
           <>
@@ -1612,11 +1726,17 @@ function ReadingDictionary({
                   disabled={!player || !cardAudio}
                   onChange={(e) => setIncludeAudio(e.target.checked)}
                 />
-                <span>Original {cardAudio?.kind ?? "sentence"} audio on the back</span>
+                <span>
+                  Original {cardAudio?.kind ?? "sentence"} audio on the back
+                </span>
               </label>
-              {preferences.cardType === "word" && cardAudio?.kind === "sentence" && (
-                <p className="reading-small">Word timing is unavailable. The audio option uses the original sentence.</p>
-              )}
+              {preferences.cardType === "word" &&
+                cardAudio?.kind === "sentence" && (
+                  <p className="reading-small">
+                    Word timing is unavailable. The audio option uses the
+                    original sentence.
+                  </p>
+                )}
               <button
                 disabled={
                   busy || (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
@@ -1756,7 +1876,10 @@ const ReadingPassage = memo(function ReadingPassage({
             const rawReading =
               token.reading ??
               sentence.furigana?.find((r) => r.word === token.text)?.reading;
-            const reading = rawReading && lang === "ja" ? hiraganaReading(rawReading) : rawReading;
+            const reading =
+              rawReading && lang === "ja"
+                ? hiraganaReading(rawReading)
+                : rawReading;
             const text =
               furigana && reading && reading !== token.text ? (
                 <ruby>
@@ -1774,9 +1897,22 @@ const ReadingPassage = memo(function ReadingPassage({
                     ? () => onSeek(token.startMs ?? sentence.startMs!)
                     : undefined
                 }
-                className={`reading-word ${token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
-                onClick={() => onOpen(index, { ...token, textOffset: tokens.slice(0, i).reduce((n, t) => n + t.text.length, 0) })}
-                aria-label={`${token.text}${reading ? ` (${reading})` : ""}: look up`}
+                className={
+                  `reading-word ` +
+                  `${token.status ? `word-${token.status}` : ""} ` +
+                  `${wordIndex === i ? "word-speaking" : ""}`
+                }
+                onClick={() =>
+                  onOpen(index, {
+                    ...token,
+                    textOffset: tokens
+                      .slice(0, i)
+                      .reduce((n, t) => n + t.text.length, 0),
+                  })
+                }
+                aria-label={
+                  `${token.text}${reading ? ` (${reading})` : ""}` + ": look up"
+                }
               >
                 {text}
               </ReadingWordButton>

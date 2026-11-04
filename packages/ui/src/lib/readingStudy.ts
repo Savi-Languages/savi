@@ -3,18 +3,16 @@ import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingWord } from "./reading";
 export interface ReadingToken extends ReadingWord {
-  /** UTF-16 offset in the unchanged passage; identifies repeated occurrences. */
+  /**
+   * UTF-16 offset in the unchanged passage; identifies repeated occurrences.
+   */
   textOffset?: number;
   /** Original tap retained so the reader can undo a longer-expression match. */
   expressionBase?: ReadingToken;
   exactLookup?: boolean;
   lemma?: string;
   status?:
-    | "known"
-    | "studied"
-    | "encountered"
-    | "new_to_baseline"
-    | "no_evidence";
+    "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence";
   reportable?: boolean;
 }
 export interface ReadingEvidence {
@@ -32,7 +30,10 @@ export function readingEvidence(
     `/v2/reading/${id}/evidence?offset=${offset}&count=${count}`,
   );
 }
-/** Imported word timings may cover part of a sentence. Never invent timings for uncovered text. */
+/**
+ * Imported word timings may cover part of a sentence. Never invent timings for
+ * uncovered text.
+ */
 export function readingTokens(
   text: string,
   words: ReadingWord[] | undefined,
@@ -97,7 +98,8 @@ export function readingTokens(
   return segmentReadingText(text);
 }
 function segmentReadingText(text: string): ReadingToken[] {
-  // Word boundaries are only a lookup fallback, never knowledge or alignment evidence.
+  // Word boundaries are only a lookup fallback, never knowledge or alignment
+  // evidence.
   const Segmenter = (
     Intl as unknown as {
       Segmenter?: new (

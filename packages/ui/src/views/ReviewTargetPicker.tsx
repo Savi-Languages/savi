@@ -1,34 +1,86 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { studyApi } from '../lib/studyApi';
-import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
+import { useEffect, useId, useRef, useState } from "react";
+import { studyApi } from "../lib/studyApi";
+import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 type Target = { quote: string; focus: string };
-export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;onAdded:(items:WatchReviewItem[])=>void}) {
-  const [open,setOpen]=useState(false);
-  const panelId=useId();
-  const [choices,setChoices]=useState<Target[]>([]);
-  const [selected,setSelected]=useState<Target[]>([]);
-  const [phrase,setPhrase]=useState('');
-  const [busy,setBusy]=useState(false);
-  const [message,setMessage]=useState('');
-  const [error,setError]=useState('');
-  const alive=useRef(true);
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
-  useEffect(()=>{
-    if(!open)return;
-    let current=true;
+export default function ReviewTargetPicker({
+  item,
+  onAdded,
+}: {
+  item: WatchReviewItem;
+  onAdded: (items: WatchReviewItem[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const [choices, setChoices] = useState<Target[]>([]);
+  const [selected, setSelected] = useState<Target[]>([]);
+  const [phrase, setPhrase] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
     const daemonApi = studyApi();
-    daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/tokenize`,{method:'POST',headers:{authorization:`Bearer ${daemonApi.token??''}`,'content-type':'application/json'},body:JSON.stringify({lang:item.lang,text:item.lineText})})
-      .then(async r=>{if(!r.ok)throw Error();return r.json();})
-      .then(r=>{
-        if(!current)return;
-        const seen=new Set<string>();
-        setChoices((r.tokens??[]).filter((t:any)=>typeof t.text==='string'&&typeof t.lemma==='string'&&t.text.trim()&&item.lineText.includes(t.text)&&t.lemma!==item.focus&&t.text!==item.focus&&!seen.has(t.lemma)&&seen.add(t.lemma)).map((t:any)=>({quote:t.text,focus:t.lemma})));
-      }).catch(()=>{if(current)setMessage('Word suggestions are unavailable. You can still enter an expression from the subtitle.');});
-    return()=>{current=false;};
-  },[open,item.id,item.lang,item.lineText,item.focus]);
-  function toggle(target:Target) {
-    setError('');setMessage('');
-    setSelected(old=>old.some(t=>t.focus===target.focus)?old.filter(t=>t.focus!==target.focus):old.length<8?[...old,target]:old);
+    daemonApi
+      .fetchRaw(`${daemonApi.baseUrl}/v2/tokenize`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${daemonApi.token ?? ""}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ lang: item.lang, text: item.lineText }),
+      })
+      .then(async (r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((r) => {
+        if (!current) return;
+        const seen = new Set<string>();
+        setChoices(
+          (r.tokens ?? [])
+            .filter(
+              (t: any) =>
+                typeof t.text === "string" &&
+                typeof t.lemma === "string" &&
+                t.text.trim() &&
+                item.lineText.includes(t.text) &&
+                t.lemma !== item.focus &&
+                t.text !== item.focus &&
+                !seen.has(t.lemma) &&
+                seen.add(t.lemma),
+            )
+            .map((t: any) => ({ quote: t.text, focus: t.lemma })),
+        );
+      })
+      .catch(() => {
+        if (current)
+          setMessage(
+            "Word suggestions are unavailable. You can still enter an " +
+              "expression from the subtitle.",
+          );
+      });
+    return () => {
+      current = false;
+    };
+  }, [open, item.id, item.lang, item.lineText, item.focus]);
+  function toggle(target: Target) {
+    setError("");
+    setMessage("");
+    setSelected((old) =>
+      old.some((t) => t.focus === target.focus)
+        ? old.filter((t) => t.focus !== target.focus)
+        : old.length < 8
+          ? [...old, target]
+          : old,
+    );
   }
   function selectPhrase() {
     const quote = phrase.trim();

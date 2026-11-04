@@ -20,10 +20,6 @@
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod ambient;
-pub mod annotate;
-mod review_prompt;
-pub mod reading_tools;
-mod target_mining;
 pub mod anki;
 pub mod anki_client;
 pub mod annotate;
@@ -40,6 +36,7 @@ mod index_migration;
 pub mod kanji;
 mod library_sources;
 pub mod proc;
+pub mod reading_tools;
 pub mod recap;
 mod review_prompt;
 pub mod silence_watch;
@@ -1003,9 +1000,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/anki/import", post(post_anki_import))
         .route("/v2/anki/mine", post(post_anki_mine))
         .route("/v2/reading/tools", get(reading_tools::capabilities))
-        .route("/v2/reading/align", post(reading_tools::align).layer(axum::extract::DefaultBodyLimit::max(96*1024*1024)))
-        .route("/v2/reading/align/{id}", get(reading_tools::alignment_status))
-        .route("/v2/reading/anki", post(reading_tools::anki).layer(axum::extract::DefaultBodyLimit::max(16*1024*1024)))
+        .route(
+            "/v2/reading/align",
+            post(reading_tools::align)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
+        .route(
+            "/v2/reading/align/{id}",
+            get(reading_tools::alignment_status),
+        )
+        .route(
+            "/v2/reading/anki",
+            post(reading_tools::anki)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/v2/review/card", post(post_review_card))
         .route("/v2/targets/mine", post(target_mining::mine_target))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -2618,7 +2626,16 @@ async fn get_dict(
     } else {
         (Vec::new(), Vec::new())
     };
-    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji, "metadata": if base=="ja" {savi_study::dict::reading_metadata(&term)}else{serde_json::Value::Null} })))
+    let metadata = if base == "ja" {
+        savi_study::dict::reading_metadata(&term)
+    } else {
+        serde_json::Value::Null
+    };
+    Ok(Json(serde_json::json!({ "lang": base,
+             "term": term,
+             "entries": entries,
+             "kanji": kanji,
+             "metadata": metadata })))
 }
 
 #[derive(Serialize)]

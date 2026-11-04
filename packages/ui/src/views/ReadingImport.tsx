@@ -56,7 +56,9 @@ export default function ReadingImport({
   initialAudio?: File;
   draftId?: string;
 }) {
-  const key = `account:${repository.scope}:import-draft${draftId ? ":" + encodeURIComponent(draftId) : ""}`;
+  const key =
+    `account:${repository.scope}:import-draft` +
+    (draftId ? ":" + encodeURIComponent(draftId) : "");
   const [text, setText] = useState<File | null>(null),
     [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
@@ -189,7 +191,8 @@ export default function ReadingImport({
         while (job.state === "running") {
           controller.signal.throwIfAborted();
           setPhase(
-            `${job.message}${job.progress === undefined ? "" : ` · ${job.progress}%`}`,
+            job.message +
+              (job.progress === undefined ? "" : ` · ${job.progress}%`),
           );
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => {
@@ -253,7 +256,9 @@ export default function ReadingImport({
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
-          {draft.jobId ? "Your saved alignment will be checked when you resume." : ""}
+          {draft.jobId
+            ? "Your saved alignment will be checked when you resume."
+            : ""}
         </p>
       )}
       <div
@@ -377,7 +382,8 @@ export default function ReadingImport({
                     .put(key, next)
                     .catch(() =>
                       setError(
-                        "Could not save your correction on this device. Keep this import open and retry.",
+                        "Could not save your correction on this device. " +
+                          "Keep this import open and retry.",
                       ),
                     );
                 }}

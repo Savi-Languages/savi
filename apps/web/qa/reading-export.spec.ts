@@ -77,6 +77,8 @@ test("a host file-export failure is visible and the reader can retry", async ({
   await page
     .getByRole("button", { name: "Export text and alignment", exact: true })
     .click();
-  expect((await download).suggestedFilename().normalize("NFC")).toBe("雨上がりの散歩.json");
+  expect((await download).suggestedFilename().normalize("NFC")).toBe(
+    "雨上がりの散歩.json",
+  );
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
 });

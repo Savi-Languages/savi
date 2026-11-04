@@ -26,7 +26,8 @@ import { episodeKey, type LibraryEpisode } from "./driveLibrary";
 import { sha256Hex } from "./sha256";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "settings";
+export type PageId =
+  "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -38,7 +39,18 @@ export type Route =
   /** One show's episodes, newest first. */
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
-  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | {
+      page: "relisten";
+      episode: LibraryEpisode;
+      view: EpisodeView;
+      showKey?: string;
+    }
+  /** A show reached by URL alone (a reload, a restored tab, history forward):
+   *  the URL carries only an opaque token, resolved against the library. */
+  | { page: "relisten"; pendingShow: string }
+  /** An episode drill-down reached by URL alone, likewise unresolved. App
+   *  resolves it against the library and replaces it with the real route. */
+  | { page: "relisten"; pendingEpisode: PendingEpisode }
   | { page: "reading"; bookId?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
@@ -61,7 +73,14 @@ export interface PendingEpisode {
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
 
-export const PAGES: readonly PageId[] = ["relisten", "reading", "review", "media", "stats", "settings"];
+export const PAGES: readonly PageId[] = [
+  "relisten",
+  "reading",
+  "review",
+  "media",
+  "stats",
+  "settings",
+];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
@@ -93,7 +112,8 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
-  if (route.page === "reading") return route.bookId ? {page:"reading"} : null;
+  if (route.page === "reading")
+    return route.bookId ? { page: "reading" } : null;
   if (route.page !== "relisten") return null;
 
   if ("pendingEpisode" in route) {
@@ -144,6 +164,10 @@ const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
 const STATS_TABS: readonly StatsTab[] = ["time", "words"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
 const TOKEN_RE = /^[0-9a-f]{16}$/;
+/** A Reading book's id: a client-generated UUID (the cloud rejects anything
+ *  else), so unlike a show key or capture id it says nothing about the book. */
+const BOOK_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A Drive file id: URL-safe, and never 16 lowercase hex like a hash token. */
 const DRIVE_TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
 
@@ -238,6 +262,10 @@ export function routeToPath(route: Route): string {
       if ("showKey" in route)
         return `/relisten/show/${showToken(route.showKey)}`;
       return "/relisten";
+    case "reading":
+      return route.bookId !== undefined
+        ? `/reading/${route.bookId}`
+        : "/reading";
     case "review":
       return "/review";
     // A default tab is the bare page: `/media` and `/media/shows` are one
@@ -265,6 +293,10 @@ export function parsePath(pathname: string): Route {
   const parts = pathname.split("/").filter((p) => p !== "");
   const [head, ...rest] = parts;
   switch (head) {
+    case "reading":
+      return BOOK_ID_RE.test(rest[0] ?? "")
+        ? { page: "reading", bookId: rest[0] }
+        : { page: "reading" };
     case "review":
       return { page: "review" };
     case "settings":
@@ -329,6 +361,7 @@ export function redactRoutePath(pathname: string): string {
   if (head === undefined) return "/";
   if (
     head !== "relisten" &&
+    head !== "reading" &&
     head !== "review" &&
     head !== "media" &&
     head !== "stats" &&
@@ -337,6 +370,8 @@ export function redactRoutePath(pathname: string): string {
     return "/:other";
   }
   const route = parsePath(pathname);
+  if (route.page === "reading")
+    return route.bookId !== undefined ? "/reading/:book" : "/reading";
   if (route.page !== "relisten") return routeToPath(route);
   if ("pendingEpisode" in route) {
     const { view, showToken: show } = route.pendingEpisode;

@@ -385,7 +385,12 @@ export interface DictEntry {
 }
 
 export interface DictResponse {
-  metadata?:{common:boolean;frequencyBand:{min:number;max:number;source:string}|null;kanjiLevels:{kanji:string;level:number}[];levelSource:string};
+  metadata?: {
+    common: boolean;
+    frequencyBand: { min: number; max: number; source: string } | null;
+    kanjiLevels: { kanji: string; level: number }[];
+    levelSource: string;
+  };
   lang: string;
   term: string;
   entries: DictEntry[];

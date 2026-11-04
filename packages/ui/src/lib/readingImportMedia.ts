@@ -36,7 +36,9 @@ export const readingDefaultModel = () =>
   transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
 export const readingModelDescription = () =>
   transcriptionHost?.description ??
-  "The first run downloads and caches a model. Larger models can need several GB of memory. Your audio is processed locally. Machine transcripts and timings may need correction.";
+  "The first run downloads and caches a model. Larger models can need " +
+    "several GB of memory. Your audio is processed locally. Machine " +
+    "transcripts and timings may need correction.";
 export async function extractReadingPdf(
   file: File,
   lang: string,
@@ -46,9 +48,8 @@ export async function extractReadingPdf(
   if (file.size > 10 * 1024 * 1024)
     throw Error("PDF must be smaller than 10 MB.");
   const pdfjs = await import("pdfjs-dist");
-  const { default: workerUrl } = await import(
-    "pdfjs-dist/build/pdf.worker.min.mjs?url"
-  );
+  const { default: workerUrl } =
+    await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const loading = pdfjs.getDocument({
     data: await file.arrayBuffer(),
@@ -79,7 +80,8 @@ export async function extractReadingPdf(
     }
     if (!parts.join("").trim())
       throw Error(
-        "This PDF has no selectable text. Use a text PDF or an aligned transcript.",
+        "This PDF has no selectable text. Use a text PDF or an aligned " +
+          "transcript.",
       );
     return parseReadingImport(
       file.name.replace(/\.pdf$/i, ".txt"),
@@ -133,7 +135,8 @@ export async function transcribeReadingAudio(
     return transcriptionHost.transcribe(file, lang, model, onProgress, signal);
   if (file.size > 20 * 1024 * 1024)
     throw Error(
-      "On-device transcription supports audio up to 20 MB. Import an aligned transcript for larger audiobooks.",
+      "On-device transcription supports audio up to 20 MB. Import an " +
+        "aligned transcript for larger audiobooks.",
     );
   signal.throwIfAborted();
   onProgress("Decoding audio on this device…");
@@ -185,7 +188,8 @@ export async function transcribeReadingAudio(
         const p = m.progress;
         onProgress(
           p.status === "progress"
-            ? `Downloading ${p.file ?? "model"} · ${Math.round(p.progress ?? 0)}%`
+            ? `Downloading ${p.file ?? "model"} · ` +
+                `${Math.round(p.progress ?? 0)}%`
             : p.status === "ready"
               ? "Model ready"
               : "Loading model · first use may download hundreds of MB",

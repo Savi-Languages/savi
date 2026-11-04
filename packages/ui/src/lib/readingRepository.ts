@@ -34,8 +34,16 @@ export class IndexedReadingCache implements ReadingCache {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("cache");
       const req = tx.objectStore("cache").getKey(key);
-      tx.oncomplete = () => { db.close(); resolve(req.result !== undefined); };
-      tx.onabort = tx.onerror = () => { db.close(); reject(Error("Audio availability could not be checked on this device.")); };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(req.result !== undefined);
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(
+          Error("Audio availability could not be checked on this device."),
+        );
+      };
     });
   }
   async get<T>(key: string): Promise<T | undefined> {
@@ -114,7 +122,8 @@ export class IndexedReadingCache implements ReadingCache {
 export function readingAccountScope(): string {
   const token = api.token;
   if (!token) throw Error("Sign in to open your reading library.");
-  // Decode only for local cache isolation; the server remains the auth authority.
+  // Decode only for local cache isolation; the server remains the auth
+  // authority.
   let owner: string;
   if (token.startsWith("dev:")) owner = token;
   else {
@@ -130,7 +139,10 @@ export function readingAccountScope(): string {
   return `${api.baseUrl}|${owner}`;
 }
 const readingTasks = new Map<string, Promise<unknown>>();
-/** Serializes cache/network mutations across repositories and, where supported, tabs. */
+/**
+ * Serializes cache/network mutations across repositories and, where supported,
+ * tabs.
+ */
 export function withReadingLock<T>(
   key: string,
   fn: () => Promise<T>,
@@ -299,7 +311,8 @@ export class ReadingRepository {
           await this.sync(c.record.document.id);
         } catch (e) {
           failures.push(
-            `${c.record.document.title}: ${e instanceof Error ? e.message : String(e)}`,
+            `${c.record.document.title}: ` +
+              `${e instanceof Error ? e.message : String(e)}`,
           );
         }
       }
@@ -387,7 +400,10 @@ export class ReadingRepository {
             await this.cache.put(this.key(record.document.id), {
               record,
               pending: true,
-              lastAttempt: { version: record.version, progress: record.progress },
+              lastAttempt: {
+                version: record.version,
+                progress: record.progress,
+              },
             });
           throw e;
         }
@@ -408,7 +424,9 @@ export class ReadingRepository {
       return { record, pending: true };
     }
   }
-  /** Conflict resolution is explicit. Do not silently overwrite a newer device. */
+  /**
+   * Conflict resolution is explicit. Do not silently overwrite a newer device.
+   */
   async useCloudVersion(id: string): Promise<ReadingRecord> {
     return this.serial(id, async () => {
       const r = await this.requestFn<ReadingRecord>(
@@ -424,7 +442,9 @@ export class ReadingRepository {
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
     // IndexedDB checks the key without materializing hundreds of MB of audio.
-    return this.cache.has ? this.cache.has(key) : (await this.cache.get(key)) !== undefined;
+    return this.cache.has
+      ? this.cache.has(key)
+      : (await this.cache.get(key)) !== undefined;
   }
   async audio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<
@@ -481,7 +501,7 @@ async function readingRequest<T>(
       response.status,
       missingService
         ? "Reading sync isn’t available yet. Please try again later."
-        : detail?.error ?? "Could not sync reading.",
+        : (detail?.error ?? "Could not sync reading."),
     );
   }
   try {

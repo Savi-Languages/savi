@@ -1091,7 +1091,9 @@ button.reading-primary,
   min-height: 44px;
 }
 
-/* Book-first reader: one quiet passage handle, with study actions in the sheet. */
+/*
+ * Book-first reader: one quiet passage handle, with study actions in the sheet.
+ */
 .reading-reader-head {
   flex-shrink: 0;
   display: flex;
@@ -1331,7 +1333,9 @@ button.reading-primary,
   color: var(--muted, #98a0ab);
 }
 
-/* Dictionary stays connected to the text; its primary actions remain reachable. */
+/*
+ * Dictionary stays connected to the text; its primary actions remain reachable.
+ */
 .reading-dialog-body {
   display: contents;
 }
@@ -1433,7 +1437,9 @@ button.reading-primary,
   background: var(--surface-2, #202730);
   border-radius: 0 10px 10px 0;
 }
-.reading-translation p { margin: 4px 0; }
+.reading-translation p {
+  margin: 4px 0;
+}
 .reading-cache-status {
   display: flex;
   align-items: center;
@@ -1441,34 +1447,91 @@ button.reading-primary,
   flex-wrap: wrap;
   gap: 8px;
 }
-.reading-cache-status button { font-size: 12px; min-height: 36px; padding: 6px 10px; }
+.reading-cache-status button {
+  font-size: 12px;
+  min-height: 36px;
+  padding: 6px 10px;
+}
 
 /* Exact text selection stays usable with touch, keyboard and long passages. */
-.reading-character-grid { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0; }
-.reading-character-grid button { min-width:36px; min-height:44px; padding:6px; font-size:20px; }
-.reading-dialog .reading-character-grid button[aria-pressed="true"] { background:var(--accent, #4cc2ff); color:var(--accent-ink, #06222e); }
-.reading-selection-pages { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; }
-.reading-selection-preview { overflow-wrap:anywhere; }
+.reading-character-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 12px 0;
+}
+.reading-character-grid button {
+  min-width: 36px;
+  min-height: 44px;
+  padding: 6px;
+  font-size: 20px;
+}
+.reading-dialog .reading-character-grid button[aria-pressed="true"] {
+  background: var(--accent, #4cc2ff);
+  color: var(--accent-ink, #06222e);
+}
+.reading-selection-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.reading-selection-preview {
+  overflow-wrap: anywhere;
+}
 
-.reading-export-card { padding:14px 0; border-bottom:1px solid var(--border, #2b333d); overflow-wrap:anywhere; }
-.reading-export-card p { margin:8px 0; }
-.reading-export-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
-.reading-export-queue > small { display:block; margin-top:16px; }
+.reading-export-card {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border, #2b333d);
+  overflow-wrap: anywhere;
+}
+.reading-export-card p {
+  margin: 8px 0;
+}
+.reading-export-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.reading-export-queue > small {
+  display: block;
+  margin-top: 16px;
+}
 
-.reading-queue-notice { margin:4px 16px; padding:8px 12px; font-size:12px; text-align:left; }
+.reading-queue-notice {
+  margin: 4px 16px;
+  padding: 8px 12px;
+  font-size: 12px;
+  text-align: left;
+}
 
-/* Playback shortcuts keep the reader quiet while retaining comfortable targets. */
+/*
+ * Playback shortcuts keep the reader quiet while retaining comfortable targets.
+ */
 .reading-playback-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 16px 0;
 }
-.reading-playback-options button { padding: 10px 12px; min-height: 48px; }
-.reading-timer-cancel { width: 100%; margin-top: 4px; }
-.reading-controls > .reading-timer-active { color: var(--accent, #4cc2ff); font-variant-numeric: tabular-nums; }
+.reading-playback-options button {
+  padding: 10px 12px;
+  min-height: 48px;
+}
+.reading-timer-cancel {
+  width: 100%;
+  margin-top: 4px;
+}
+.reading-controls > .reading-timer-active {
+  color: var(--accent, #4cc2ff);
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 380px) {
-  .reading-controls { gap: 8px; }
+  .reading-controls {
+    gap: 8px;
+  }
 }
 .reading-audio-status {
   display: block;
@@ -1477,4 +1540,6 @@ button.reading-primary,
   font-size: 11px;
   line-height: 1.5;
 }
-.reading-audio-status.needs-audio { color: var(--accent, #4cc2ff); }
+.reading-audio-status.needs-audio {
+  color: var(--accent, #4cc2ff);
+}
