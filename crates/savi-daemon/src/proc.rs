@@ -64,10 +64,21 @@ pub(crate) fn tool(program: &str) -> std::process::Command {
     let tools_dir =
         std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
     let resolved = resolve(program, tools_dir.as_deref());
+    tool_path(resolved)
+}
+
+/// As [`tool`], but for an already-resolved executable path.
+///
+/// Reading's isolated Python environment is selected per account and cannot
+/// be represented by the bare tool-name resolver above. It still needs the
+/// same Windows no-console configuration as every bundled executable.
+pub(crate) fn tool_path(
+    program: impl AsRef<std::ffi::OsStr>,
+) -> std::process::Command {
     // `mut` is load-bearing on Windows only; everywhere else this returns the
     // command untouched, which is the entire point of the abstraction.
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
-    let mut command = std::process::Command::new(resolved);
+    let mut command = std::process::Command::new(program);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -89,6 +100,12 @@ mod tests {
         let command = tool("ffmpeg");
         assert_eq!(command.get_program(), "ffmpeg");
         assert_eq!(command.get_args().count(), 0, "no args are added for us");
+    }
+
+    #[test]
+    fn tool_path_preserves_an_explicit_executable_path() {
+        let command = tool_path(std::path::Path::new("some runtime/python"));
+        assert_eq!(command.get_program(), "some runtime/python");
     }
 
     /// The whole point of the module: a tool spawned through it still runs.

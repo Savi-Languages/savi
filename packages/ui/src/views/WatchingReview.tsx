@@ -1,3 +1,4 @@
+import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
 import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import ReviewSentence from "./ReviewSentence";
 import ReviewTargetPicker from "./ReviewTargetPicker";
@@ -814,33 +815,51 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 </h2>
               </div>
 
-              <button
-                className={`${primaryButton} w-full sm:w-fit`}
-                disabled={audioState === "loading"}
-                onClick={() => void play()}
-                aria-keyshortcuts="s"
-                title="Press S to replay this card’s audio"
-              >
-                {audioState === "loading" ? (
-                  "Loading audio…"
-                ) : audioState === "playing" ? (
-                  "Pause audio"
-                ) : (
-                  <>
-                    <Icon name="play" size={14} className="mr-1.5" />
-                    Play episode audio
-                  </>
-                )}
-                <kbd
-                  aria-hidden="true"
-                  className={
-                    "review-shortcut ml-3 rounded border border-current/30 " +
-                    "px-1.5 py-0.5 text-xs font-normal"
-                  }
+              {hasReviewTiming(item) && (
+                <button
+                  className={`${primaryButton} w-full sm:w-fit`}
+                  disabled={audioState === "loading"}
+                  onClick={() => void play()}
+                  aria-keyshortcuts="s"
+                  title="Press S to replay this card’s audio"
                 >
-                  S
-                </kbd>
-              </button>
+                  {audioState === "loading" ? (
+                    "Loading audio…"
+                  ) : audioState === "playing" ? (
+                    "Pause audio"
+                  ) : (
+                    <>
+                      <Icon name="play" size={14} className="mr-1.5" />
+                      Play episode audio
+                    </>
+                  )}
+                  <kbd
+                    aria-hidden="true"
+                    className={
+                      "review-shortcut ml-3 rounded border border-current/30 " +
+                      "px-1.5 py-0.5 text-xs font-normal"
+                    }
+                  >
+                    S
+                  </kbd>
+                </button>
+              )}
+              {!hasReviewTiming(item) && (
+                <p className="text-sm text-muted">
+                  Untimed text · exact line replay is unavailable. Open the
+                  source to listen.
+                </p>
+              )}
+              {reviewSourceLink(item) && (
+                <a
+                  className="text-accent underline py-2"
+                  href={reviewSourceLink(item)!.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {reviewSourceLink(item)!.label}
+                </a>
+              )}
               {audioMessage && (
                 <p role="status" className="text-sm text-muted">
                   {audioMessage}

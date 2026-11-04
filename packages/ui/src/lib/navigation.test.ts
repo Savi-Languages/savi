@@ -10,6 +10,7 @@ import {
   episodeToken,
   isDriveFileToken,
   parsePath,
+  redactRoutePath,
   resetRoute,
   routeToPath,
   setRouteSalt,
@@ -181,9 +182,29 @@ const S = showToken(SHOW_KEY);
 const E = episodeToken(episode);
 
 describe("URLs (routeToPath / parsePath)", () => {
+  it(
+    "a malformed Reading book id is the Reading library, and never reaches " +
+      "analytics",
+    () => {
+      expect(parsePath("/reading/My%20Private%20Book")).toEqual({
+        page: "reading",
+      });
+      expect(redactRoutePath("/reading")).toBe("/reading");
+      expect(
+        redactRoutePath("/reading/11111111-1111-4111-8111-111111111111"),
+      ).toBe("/reading/:book");
+      expect(redactRoutePath("/reading/My%20Private%20Book")).toBe("/reading");
+    },
+  );
+
   it("maps every fixed screen to its own path and back", () => {
     const cases: [Route, string][] = [
       [{ page: "relisten" }, "/relisten"],
+      [{ page: "reading" }, "/reading"],
+      [
+        { page: "reading", bookId: "11111111-1111-4111-8111-111111111111" },
+        "/reading/11111111-1111-4111-8111-111111111111",
+      ],
       [{ page: "review" }, "/review"],
       [{ page: "media" }, "/media"],
       [{ page: "media", tab: "movies" }, "/media/movies"],

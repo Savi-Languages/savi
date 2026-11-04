@@ -161,9 +161,11 @@ export function CardDisplayOptions({
 export default function ReviewCardDetails({
   item,
   display,
+  kanjiFirst = false,
 }: {
   item: WatchReviewItem;
   display: CardDisplay;
+  kanjiFirst?: boolean;
 }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
@@ -266,8 +268,66 @@ export default function ReviewCardDetails({
         label={"Loading saved card and dictionary details…"}
       />
     );
-  return (
-    <div className="space-y-4 border-t border-border pt-4">
+  const visibleSections = (Object.keys(cardSections) as CardSection[]).filter(
+    (k) => display[k] || (k === "meaning" && !item.meaning),
+  );
+  const renderSection = (key: CardSection) => {
+    const elements = sections[key] ?? [];
+    if (key === "screenshot" && screenshot)
+      return (
+        <section key={key}>
+          <h3 className="mb-2 font-medium">Screenshot</h3>
+          <img
+            src={screenshot}
+            alt="Saved episode moment"
+            className="max-h-72 max-w-full rounded-xl object-contain"
+          />
+        </section>
+      );
+    if (key === "audio") {
+      const name = elements
+        .map((el) => el.textContent)
+        .join("")
+        .match(/\[sound:([^\]]+)\]/)?.[1];
+      const src = name ? card.media[name] : undefined;
+      return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? (
+        <section key={key}>
+          <h3 className="mb-2 font-medium">Original Anki audio</h3>
+          <audio controls src={src} className="w-full" />
+        </section>
+      ) : null;
+    }
+    if (!elements.length && key !== "context")
+      return key === "screenshot" ? (
+        <p key={key} className="text-sm text-muted">
+          No screenshot was captured for this moment.
+        </p>
+      ) : null;
+    return (
+      <section key={key} aria-label={cardSections[key]} className="space-y-2">
+        {key === "context" && (
+          <ReviewPromptEditor
+            key={item.id}
+            item={item}
+            card={card}
+            onRegenerated={(next) => {
+              setGenerationError("");
+              setCard(next);
+            }}
+            disabled={enriching}
+            onBusyChange={setEditing}
+          />
+        )}
+        <h3 className="font-medium">
+          {cardSections[key]}
+          {key === "pitch" && card.source === "savi" ? " · AI suggestion" : ""}
+        </h3>
+        {elements.map((el, i) => safeCardNode(el, card.media, i))}
+      </section>
+    );
+  };
+  const extraDetails = (
+    <div className="space-y-4">
       <p className="text-xs text-muted">
         {card.source === "anki"
           ? "From your existing Anki Savi card"
@@ -303,70 +363,22 @@ export default function ReviewCardDetails({
           {generationError}
         </p>
       )}
-      {(Object.keys(cardSections) as CardSection[])
-        .filter((k) => display[k] || (k === "meaning" && !item.meaning))
-        .map((key) => {
-          const elements = sections[key] ?? [];
-          if (key === "screenshot" && screenshot)
-            return (
-              <section key={key}>
-                <h3 className="mb-2 font-medium">Screenshot</h3>
-                <img
-                  src={screenshot}
-                  alt="Saved episode moment"
-                  className="max-h-72 max-w-full rounded-xl object-contain"
-                />
-              </section>
-            );
-          if (key === "audio") {
-            const name = elements
-              .map((el) => el.textContent)
-              .join("")
-              .match(/\[sound:([^\]]+)\]/)?.[1];
-            const src = name ? card.media[name] : undefined;
-            return src &&
-              /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? (
-              <section key={key}>
-                <h3 className="mb-2 font-medium">Original Anki audio</h3>
-                <audio controls src={src} className="w-full" />
-              </section>
-            ) : null;
-          }
-          if (!elements.length && key !== "context")
-            return key === "screenshot" ? (
-              <p key={key} className="text-sm text-muted">
-                No screenshot was captured for this moment.
-              </p>
-            ) : null;
-          return (
-            <section
-              key={key}
-              aria-label={cardSections[key]}
-              className="space-y-2"
-            >
-              {key === "context" && (
-                <ReviewPromptEditor
-                  key={item.id}
-                  item={item}
-                  card={card}
-                  onRegenerated={(next) => {
-                    setGenerationError("");
-                    setCard(next);
-                  }}
-                  disabled={enriching}
-                  onBusyChange={setEditing}
-                />
-              )}
-              <h3 className="font-medium">
-                {cardSections[key]}
-                {key === "pitch" && card.source === "savi"
-                  ? " · AI suggestion"
-                  : ""}
-              </h3>
-              {elements.map((el, i) => safeCardNode(el, card.media, i))}
-            </section>
-          );
-        })}
+      {visibleSections
+        .filter((key) => !kanjiFirst || key !== "kanji")
+        .map(renderSection)}
+    </div>
+  );
+  return (
+    <div className="space-y-4 border-t border-border pt-4">
+      {kanjiFirst && display.kanji && renderSection("kanji")}
+      {kanjiFirst ? (
+        <details className="reading-study-disclosure">
+          <summary>Examples and AI explanation</summary>
+          {extraDetails}
+        </details>
+      ) : (
+        extraDetails
+      )}
     </div>
   );
 }

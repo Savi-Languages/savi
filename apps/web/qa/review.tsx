@@ -19,6 +19,8 @@ import SceneDebrief from "../../../packages/ui/src/views/chat/SceneDebrief";
 import type { SceneState } from "../../../packages/ui/src/lib/chat/types";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
 
+const spotifyQa =
+  new URLSearchParams(location.search).get("surface") === "spotify";
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
 const base: WatchReviewItem = {
   id: "sample-1",
@@ -59,6 +61,27 @@ let items = [
     focus: "国際連合教育科学文化機関",
   },
 ];
+if (spotifyQa)
+  items = [
+    {
+      ...base,
+      id: "spotify-untimed",
+      episodeId: "spotify:track:1234567890123456789012",
+      show: "Synthetic artist",
+      episodeTitle: "Synthetic song",
+      textTiming: "untimed",
+      lineStartMs: 0,
+      lineEndMs: 0,
+    },
+    {
+      ...base,
+      id: "spotify-podcast",
+      episodeId: "spotify:episode:abcdefghijklmnopqrstuv",
+      show: "Synthetic podcast",
+      episodeTitle: "Synthetic episode",
+      textTiming: "timed",
+    },
+  ];
 const canvas = document.createElement("canvas");
 canvas.width = 1600;
 canvas.height = 900;

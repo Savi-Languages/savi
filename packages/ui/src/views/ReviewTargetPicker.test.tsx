@@ -3,7 +3,12 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn() }));
 vi.mock("../lib/instances", () => ({
-  daemonApi: { baseUrl: "http://daemon", token: "test", fetchRaw: mocks.fetch },
+  daemonApi: {
+    hasBaseUrl: true,
+    baseUrl: "http://daemon",
+    token: "test",
+    fetchRaw: mocks.fetch,
+  },
 }));
 vi.mock("../lib/watchReview", () => ({ watchReviewRequest: mocks.save }));
 import ReviewTargetPicker from "./ReviewTargetPicker";

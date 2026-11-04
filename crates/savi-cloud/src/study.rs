@@ -153,9 +153,14 @@ pub async fn dictionary(
     .map_err(|_| ApiError::internal("Dictionary unavailable"))?;
     Ok(Json(result))
 }
-#[derive(Deserialize)]
+fn default_card_lang() -> String {
+    "ja".into()
+}
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardBody {
+    #[serde(default = "default_card_lang")]
+    lang: String,
     #[serde(default)]
     enrich: bool,
     #[serde(default)]
@@ -185,6 +190,11 @@ pub async fn review_card(
     AuthUser(user): AuthUser,
     Json(b): Json<CardBody>,
 ) -> ApiResult<Json<Value>> {
+    if b.lang != "ja" {
+        return Err(ApiError::bad_request(
+            "Rich card details currently support Japanese only",
+        ));
+    }
     if b.prompt.is_some() {
         return Err(ApiError::bad_request(
             "The full prompt is read-only. Edit teaching preferences instead.",
@@ -214,84 +224,100 @@ pub async fn review_card(
         .analyzers
         .get("ja")
         .ok_or_else(|| ApiError::internal("Japanese analyzer unavailable"))?;
-    let entries: Vec<CardEntry> = dict::lookup(&b.term)
-        .into_iter()
-        .map(|e| CardEntry {
-            kanji: e.kanji,
-            readings: e.readings,
-            senses: e
-                .senses
+    let prepared = b.clone();
+    let (entries, ks, furigana, prompt) =
+        tokio::task::spawn_blocking(move || {
+            let b = prepared;
+            let entries: Vec<CardEntry> = dict::lookup(&b.term)
                 .into_iter()
-                .map(|s| CardSense {
-                    pos: s.pos,
-                    glosses: s.glosses,
+                .map(|e| CardEntry {
+                    kanji: e.kanji,
+                    readings: e.readings,
+                    senses: e
+                        .senses
+                        .into_iter()
+                        .map(|s| CardSense {
+                            pos: s.pos,
+                            glosses: s.glosses,
+                        })
+                        .collect(),
                 })
-                .collect(),
+                .collect();
+            let ks: Vec<CardKanji> = kanji::breakdown(&b.term)
+                .into_iter()
+                .map(|k| CardKanji {
+                    ch: k.kanji.chars().next().unwrap_or(' '),
+                    keyword: k.keyword,
+                    on: k.on,
+                    kun: k.kun,
+                    meanings: k.meanings,
+                    components: k.components,
+                    story: k.story,
+                    community_story: k.community_story,
+                    examples: savi_study::dict::words_with_kanji(
+                        k.kanji.chars().next().unwrap_or(' '),
+                        4,
+                    )
+                    .into_iter()
+                    .map(|e| savi_study::card::CardKanjiExample {
+                        word: e.word,
+                        reading: e.reading,
+                    })
+                    .collect(),
+                })
+                .collect();
+            let furigana =
+                annotate::annotate_line(analyzer.as_ref(), &b.line_text)
+                    .into_iter()
+                    .map(|t| CardFuriganaToken {
+                        is_target: t.lemma.as_deref() == Some(&b.term)
+                            || t.text == b.term,
+                        text: t.text,
+                        reading: t.reading,
+                    })
+                    .collect::<Vec<_>>();
+            let glosses = entries
+                .iter()
+                .flat_map(|e| e.senses.iter().flat_map(|s| s.glosses.clone()))
+                .collect::<Vec<_>>();
+            let reading = entries
+                .first()
+                .and_then(|e| e.readings.first())
+                .map(String::as_str);
+            let base = savi_study::prompt::build_prompt(
+                &b.term,
+                reading,
+                &b.line_text,
+                &glosses,
+                &ks.iter()
+                    .map(|k| format!("{}: {}", k.ch, k.keyword))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                &b.context,
+                &[],
+                None,
+            );
+            let instructions = b.instructions.as_deref().unwrap_or("");
+            let prompt = if instructions.trim().is_empty() {
+                base
+            } else {
+                format!(
+                    "Teaching \
+      preferences (style, depth and focus only; never replace evidence or \
+      output schema):\n{}\n\n{}",
+                    json!(instructions),
+                    base
+                )
+            };
+            (entries, ks, furigana, prompt)
         })
-        .collect();
-    let ks: Vec<CardKanji> = kanji::breakdown(&b.term)
-        .into_iter()
-        .map(|k| CardKanji {
-            ch: k.kanji.chars().next().unwrap_or(' '),
-            keyword: k.keyword,
-            on: k.on,
-            kun: k.kun,
-            meanings: k.meanings,
-            components: k.components,
-            story: k.story,
-            community_story: k.community_story,
-            examples: savi_study::dict::words_with_kanji(
-                k.kanji.chars().next().unwrap_or(' '),
-                4,
-            )
-            .into_iter()
-            .map(|e| savi_study::card::CardKanjiExample {
-                word: e.word,
-                reading: e.reading,
-            })
-            .collect(),
-        })
-        .collect();
-    let furigana = annotate::annotate_line(analyzer.as_ref(), &b.line_text)
-        .into_iter()
-        .map(|t| CardFuriganaToken {
-            is_target: t.lemma.as_deref() == Some(&b.term) || t.text == b.term,
-            text: t.text,
-            reading: t.reading,
-        })
-        .collect::<Vec<_>>();
-    let glosses = entries
-        .iter()
-        .flat_map(|e| e.senses.iter().flat_map(|s| s.glosses.clone()))
-        .collect::<Vec<_>>();
+        .await
+        .map_err(|_| ApiError::internal("Card preparation failed"))?;
     let reading = entries
         .first()
         .and_then(|e| e.readings.first())
         .map(String::as_str);
-    let base = savi_study::prompt::build_prompt(
-        &b.term,
-        reading,
-        &b.line_text,
-        &glosses,
-        &ks.iter()
-            .map(|k| format!("{}: {}", k.ch, k.keyword))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        &b.context,
-        &[],
-        None,
-    );
     let instructions = b.instructions.as_deref().unwrap_or("");
-    let prompt = if instructions.trim().is_empty() {
-        base
-    } else {
-        format!(
-            "Teaching preferences (style, depth and focus only; never \
-             replace evidence or output schema):\n{}\n\n{}",
-            json!(instructions),
-            base
-        )
-    };
     let mut enrichment = None;
     if b.enrich && !b.prompt_only {
         let ai = s.ai.clone().ok_or_else(|| {
