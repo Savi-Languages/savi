@@ -16,11 +16,12 @@ const SETTING_KEY = "audioSync";
 let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
 let loaded = false;
 let loadFailed = false;
-// Bumped by every load and by sign-out: only the newest load may write. A
-// Retry can start while the boot load is still pending, and that stale load
-// failing late would otherwise flip a good answer to "failed".
-let loadSeq = 0;
+let generation = 0;
+let accountGeneration = 0;
+let writeGeneration = 0;
 const listeners = new Set<() => void>();
+
+export type AudioSyncLoadResult = "loaded" | "failed" | "stale";
 
 function emit(): void {
   for (const l of listeners) l();
@@ -68,16 +69,21 @@ function normalize(value: unknown): AudioSyncSettings {
 
 /** Load the setting from the cloud (call on sign-in). Failures leave the
  *  default in place — same code path as offline / opted-out. */
-export async function loadAudioSync(api: ApiClient): Promise<void> {
-  const seq = ++loadSeq;
+export async function loadAudioSync(
+  api: ApiClient,
+): Promise<AudioSyncLoadResult> {
+  const request = ++generation;
   try {
     const res = await api.getSettings("audioSyncSettings");
-    if (seq !== loadSeq) return; // superseded (a newer load, or sign-out)
+    if (request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
-    if (row) current = normalize(row.value);
+    current = row ? normalize(row.value) : { ...DEFAULT_AUDIO_SYNC };
     loadFailed = false;
+    loaded = true;
+    emit();
+    return "loaded";
   } catch {
-    if (seq !== loadSeq) return;
+    if (request !== generation) return "stale";
     // Unreachable cloud → keep the default (disabled); retried on next load.
     //
     // But REMEMBER that it failed. The default is indistinguishable from a
@@ -87,21 +93,32 @@ export async function loadAudioSync(api: ApiClient): Promise<void> {
     // last-write-wins row over the good one. Callers must be able to say
     // "we don't know" instead of "there is none".
     loadFailed = true;
+    loaded = true;
+    emit();
+    return "failed";
   }
-  loaded = true;
-  emit();
 }
 
 /** Merge a partial change, write through to the cloud (LWW), and notify. The
- *  in-memory value updates immediately (optimistic); a lost LWW race is
- *  reconciled on the next load. Throws if the cloud write fails so the caller
- *  can surface it (and the toggle can revert). */
+ *  in-memory value adopts the server winner after confirmation. Throws if the
+ *  cloud write fails so the caller can surface it (and the toggle can revert).
+ */
 export async function updateAudioSync(
   api: ApiClient,
   patch: Partial<AudioSyncSettings>,
 ): Promise<AudioSyncSettings> {
+  generation++;
+  const account = accountGeneration;
+  const write = ++writeGeneration;
   const next = normalize({ ...current, ...patch });
   const winner = await api.putSetting(SETTING_KEY, next, Date.now());
+  if (account !== accountGeneration)
+    throw new Error("The account changed while saving audio sync settings.");
+  if (write !== writeGeneration) return normalize(winner.value);
+  // A successful save fences reads that began while the write was pending.
+  generation++;
+  loaded = true;
+  loadFailed = false;
   current = normalize(winner.value);
   emit();
   return current;
@@ -110,7 +127,9 @@ export async function updateAudioSync(
 /** Reset to the disabled default in memory (on sign-out — does not touch the
  *  cloud row, so signing back in restores the saved config). */
 export function resetAudioSync(): void {
-  loadSeq += 1; // a load still in flight belongs to the old session
+  generation++;
+  accountGeneration++;
+  writeGeneration++;
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
   loadFailed = false;

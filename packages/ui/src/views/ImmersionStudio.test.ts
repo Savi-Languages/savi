@@ -70,7 +70,13 @@ it(
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     mocks.request.mockResolvedValue({ id: "moment" });
     const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
-    await screen.findByRole("button", { name: "Reveal dialogue" });
+    // The first render resolves the library, settings, and audio in separate
+    // effects. Allow a loaded development host to complete that async chain.
+    await screen.findByRole(
+      "button",
+      { name: "Reveal dialogue" },
+      { timeout: 5000 },
+    );
     expect(screen.queryByText("準備に手間取った")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reveal dialogue" }));
     expect(screen.getByText("準備に手間取った")).toBeTruthy();

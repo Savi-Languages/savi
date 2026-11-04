@@ -2,13 +2,14 @@
 // on change, sharing the "targetLanguage" cloud key with the browser extension.
 // Uses a real ApiClient over a scripted fetch, like audioSyncSettings.test.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, type KeyValueStore } from "./api";
 import {
   LANGS,
   getAppLang,
   langName,
   loadAppLang,
+  resetAppLang,
   setAppLang,
   subscribeToAppLang,
 } from "./appLang";
@@ -74,6 +75,77 @@ describe("loadAppLang", () => {
     await loadAppLang(api);
     expect(getAppLang()).toBe("es");
   });
+
+  it(
+    "ignores an older account response " + "that resolves after the next load",
+    async () => {
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const first = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const second = {
+        getSettings: vi
+          .fn()
+          .mockResolvedValue({ settings: { targetLanguage: { value: "de" } } }),
+      } as unknown as ApiClient;
+      const stale = loadAppLang(first);
+      await loadAppLang(second);
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await stale;
+      expect(getAppLang()).toBe("de");
+    },
+  );
+
+  it(
+    "does not let a pending cloud load " + "overwrite an explicit local choice",
+    async () => {
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const pending = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const load = loadAppLang(pending);
+      setAppLang("fr");
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await load;
+      expect(getAppLang()).toBe("fr");
+    },
+  );
+
+  it(
+    "uses the default when the next account has no row and ignores the " +
+      "previous account's load",
+    async () => {
+      setAppLang("es");
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const pending = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const load = loadAppLang(pending);
+      resetAppLang();
+      const next = {
+        getSettings: vi.fn().mockResolvedValue({ settings: {} }),
+      } as unknown as ApiClient;
+      await loadAppLang(next);
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await load;
+      expect(getAppLang()).toBe("ja");
+    },
+  );
 
   it(
     "keeps the local value when the " + "cloud has no targetLanguage row",
@@ -190,3 +262,28 @@ describe("subscribeToAppLang", () => {
     expect(seen).toEqual(["fr"]);
   });
 });
+
+it(
+  "a successful language choice fences " + "a read begun during the save",
+  async () => {
+    let save!: () => void;
+    let read!: (value: unknown) => void;
+    const api = {
+      putSetting: () =>
+        new Promise<void>((r) => {
+          save = r;
+        }),
+      getSettings: () =>
+        new Promise((r) => {
+          read = r;
+        }),
+    } as unknown as ApiClient;
+    setAppLang("es", api);
+    const load = loadAppLang(api);
+    save();
+    await Promise.resolve();
+    read({ settings: { targetLanguage: { value: "ja" } } });
+    expect(await load).toBe("stale");
+    expect(getAppLang()).toBe("es");
+  },
+);
