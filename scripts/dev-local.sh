@@ -231,8 +231,13 @@ elif [[ "$use_db" == 1 ]]; then
   ) &
   cloud_pid=$!
 else
-  supabase_url="$(grep -E '^VITE_SUPABASE_URL=' apps/.env 2>/dev/null \
-    | cut -d= -f2- || true)"
+  # The environment wins, so a checkout without the gitignored apps/.env (CI)
+  # can still start a cloud.
+  supabase_url="${VITE_SUPABASE_URL:-}"
+  if [[ -z "$supabase_url" ]]; then
+    supabase_url="$(grep -E '^VITE_SUPABASE_URL=' apps/.env 2>/dev/null \
+      | cut -d= -f2- || true)"
+  fi
   if [[ -z "$supabase_url" ]]; then
     echo "[dev-local] VITE_SUPABASE_URL not found in apps/.env —" \
       "see apps/.env.example" >&2
