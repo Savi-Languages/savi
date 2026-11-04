@@ -185,7 +185,7 @@ test("a deployed commit this repo has never seen gets replaced", async (t) => {
   assert.equal(state.calls.length, 2);
 });
 
-test("uncommitted cloud edits deploy once, stamped, and only once", async (t) => {
+test("uncommitted cloud edits deploy once, stamped", async (t) => {
   const cwd = scratchRepo(t);
   const head = sh(cwd, "rev-parse", "HEAD");
   const { state, deps } = harness(cwd, head);
@@ -331,6 +331,10 @@ test("the gcloud calls name only the dev service, region and image", () => {
   assert.deepEqual(deploy.slice(0, 3), ["run", "deploy", "savi-cloud-dev"]);
   assert.equal(deploy[deploy.indexOf("--region") + 1], "asia-southeast1");
   assert.equal(deploy[deploy.indexOf("--project") + 1], DEV_CLOUD.project);
+  assert.equal(
+    deploy[deploy.indexOf("--service-account") + 1],
+    "savi-cloud-dev-runtime@savi-languages-prod.iam.gserviceaccount.com",
+  );
   assert.equal(build[build.indexOf("--project") + 1], DEV_CLOUD.project);
   assert.equal(
     deploy[deploy.indexOf("--image") + 1],
@@ -345,7 +349,15 @@ test("the gcloud calls name only the dev service, region and image", () => {
 test("the guard refuses anything aimed at production", () => {
   const refuse = (args) => assert.throws(() => assertDevOnly(args), /refusing/);
   // The production service, by name.
-  refuse(["run", "deploy", "savi-cloud", "--region", "asia-southeast1"]);
+  refuse([
+    "run",
+    "deploy",
+    "savi-cloud",
+    "--service-account",
+    DEV_CLOUD.runtimeAccount,
+    "--region",
+    "asia-southeast1",
+  ]);
   // The dev name, in production's region.
   refuse(["run", "deploy", "savi-cloud-dev", "--region", "asia-northeast2"]);
   // The dev service, on a production image.
@@ -364,6 +376,18 @@ test("the guard refuses anything aimed at production", () => {
     "submit",
     "--substitutions",
     "_IMAGE=x/savi/savi-cloud:latest",
+  ]);
+  // The dev service with no account named, which means the default one.
+  refuse(["run", "deploy", "savi-cloud-dev", "--region", "asia-southeast1"]);
+  // The dev service, under some other account.
+  refuse([
+    "run",
+    "deploy",
+    "savi-cloud-dev",
+    "--service-account",
+    "503292349846-compute@developer.gserviceaccount.com",
+    "--region",
+    "asia-southeast1",
   ]);
   // Anything else gcloud can do.
   refuse(["run", "services", "update-traffic", "savi-cloud-dev"]);

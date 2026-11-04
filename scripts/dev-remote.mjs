@@ -43,6 +43,10 @@ export const DEV_CLOUD = Object.freeze({
   project: "savi-languages-prod",
   region: "asia-southeast1",
   service: "savi-cloud-dev",
+  // Holds no roles: the cloud uses no Google identity, and the default compute
+  // account it would otherwise run as has Editor on the whole project.
+  runtimeAccount:
+    "savi-cloud-dev-runtime@savi-languages-prod.iam.gserviceaccount.com",
   url: "https://savi-cloud-dev-503292349846.asia-southeast1.run.app",
   image:
     "asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud-dev",
@@ -204,6 +208,8 @@ export function deployArgs(stamp, envFile) {
     DEV_CLOUD.service,
     "--image",
     `${DEV_CLOUD.image}:${stamp}`,
+    "--service-account",
+    DEV_CLOUD.runtimeAccount,
     "--region",
     DEV_CLOUD.region,
     "--env-vars-file",
@@ -232,7 +238,8 @@ export function assertDevOnly(args) {
     (args[0] === "run" &&
       args[1] === "deploy" &&
       args[2] === DEV_CLOUD.service &&
-      args[args.indexOf("--region") + 1] === DEV_CLOUD.region);
+      args[args.indexOf("--region") + 1] === DEV_CLOUD.region &&
+      args[args.indexOf("--service-account") + 1] === DEV_CLOUD.runtimeAccount);
   if (!allowed || /savi-cloud(?!-dev)/.test(named)) {
     throw new Error(`refusing a gcloud call beyond the dev cloud: ${named}`);
   }
@@ -243,7 +250,7 @@ function runGcloud(args, cwd) {
   assertDevOnly(args);
   const program = resolveTool("gcloud");
   const useShell = needsShell(program);
-  // cmd.exe also splits on `,` `;` `=`, and --substitutions carries all but one.
+  // cmd.exe also splits on `,` `;` `=`; --substitutions has all but one.
   const quote = (arg) =>
     /[,;=]/.test(arg) && !/[\s"]/.test(arg) ? `"${arg}"` : quoteForCmd(arg);
   const child = spawn(program, useShell ? args.map(quote) : args, {
