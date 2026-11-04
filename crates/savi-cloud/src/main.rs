@@ -108,21 +108,34 @@ async fn main() -> anyhow::Result<()> {
         let maintenance = store.clone();
         tokio::spawn(async move {
             // Scale-to-zero can delay cleanup, never shorten replay protection.
-            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(3600));
-            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut ticks =
+                tokio::time::interval(std::time::Duration::from_secs(3600));
+            ticks.set_missed_tick_behavior(
+                tokio::time::MissedTickBehavior::Skip,
+            );
             loop {
                 ticks.tick().await;
                 for batch in 0..10 {
-                    match maintenance.prune_heard_receipts(savi_core::event::now_ms()).await {
+                    match maintenance
+                        .prune_heard_receipts(savi_core::event::now_ms())
+                        .await
+                    {
                         Ok(0) => break,
                         Ok(n) => {
                             savi_notice!("heard_receipt_cleanup deleted={n}");
                             if batch == 9 && n == 1000 {
-                                savi_warn!("heard_receipt_cleanup batch_limit_reached; remaining rows wait for next tick");
+                                savi_warn!(
+                                    "heard_receipt_cleanup \
+                                     batch_limit_reached; remaining rows wait \
+                                     for next tick"
+                                );
                             }
                         }
                         Err(_) => {
-                            savi_warn!("heard_receipt_cleanup failed; receipts retained; retry on next hourly tick");
+                            savi_warn!(
+                                "heard_receipt_cleanup failed; receipts \
+                                 retained; retry on next hourly tick"
+                            );
                             break;
                         }
                     }

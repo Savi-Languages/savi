@@ -56,12 +56,20 @@ jobs:
       - name: Default feature compilation
         run: cargo check -p savi-cloud --all-targets --locked
       - name: Cloud library and API regressions
-        run: cargo test -p savi-cloud --features postgres --locked --lib --test api --test live_route_compat --test mobile_study --test reading --test watch_review --test settings
+        run: |
+          cargo test -p savi-cloud --features postgres --locked --lib \
+            --test api --test live_route_compat --test mobile_study \
+            --test reading --test watch_review --test settings
       - name: Real PostgreSQL receipt acceptance
         env:
-          SAVI_HEARD_TEST_DATABASE_URL: postgres://savi_receipts@127.0.0.1:55483/savi_heard_qa
-        run: cargo test -p savi-cloud --features postgres --locked --test heard_receipts_postgres -- --ignored --test-threads=1
+          SAVI_HEARD_TEST_DATABASE_URL: >-
+            postgres://savi_receipts@127.0.0.1:55483/savi_heard_qa
+        run: |
+          cargo test -p savi-cloud --features postgres --locked \
+            --test heard_receipts_postgres -- --ignored --test-threads=1
       - name: Existing PostgreSQL ingestion and storage
         env:
           DATABASE_URL: postgres://savi_receipts@127.0.0.1:55483/savi_heard_qa
-        run: cargo test -p savi-cloud --features postgres --locked --test postgres -- --test-threads=1
+        run: |
+          cargo test -p savi-cloud --features postgres --locked \
+            --test postgres -- --test-threads=1
