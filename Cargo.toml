@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.77.62"
+version = "0.77.63"
 edition = "2021"
 
 [workspace.dependencies]

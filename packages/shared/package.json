@@ -1,6 +1,6 @@
 {
   "name": "@savi/shared",
-  "version": "0.77.62",
+  "version": "0.77.63",
   "private": true,
   "type": "module",
   "exports": {
