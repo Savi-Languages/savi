@@ -281,7 +281,11 @@ async fn run(
     }
     let hovered: HashSet<_> = saved
         .iter()
-        .filter(|i| i.kind == "hover" && i.lang == b.lang && i.episode_id == b.episode_id)
+        .filter(|i| {
+            i.kind == "hover"
+                && i.lang == b.lang
+                && i.episode_id == b.episode_id
+        })
         .filter(|i| i.text_timing == "timed")
         .map(|i| i.line_start_ms)
         .collect();

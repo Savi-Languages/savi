@@ -1,4 +1,5 @@
-//! Prevent a main-based rollout from silently deleting routes already used by clients.
+//! Prevent a main-based rollout from silently deleting routes already used by
+//! clients.
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -21,6 +22,9 @@ async fn existing_live_routes_remain_authenticated_instead_of_becoming_404s() {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     }));
     for (method, path) in [
         ("POST", "/v2/tokenize"),

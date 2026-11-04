@@ -11,7 +11,12 @@ dict = ["dep:jmdict"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 savi-core = { path = "../savi-core" }
-jmdict = { version = "2", optional = true, default-features = false, features = ["translations-eng", "scope-uncommon"] }
 
 [dev-dependencies]
 savi-core = { path = "../savi-core", features = ["ja"] }
+
+[dependencies.jmdict]
+version = "2"
+optional = true
+default-features = false
+features = ["translations-eng", "scope-uncommon"]

@@ -1,5 +1,5 @@
-//! Shared read-only episode synthesis: diff an episode's transcript against the bucket
-//! projections — "which words in this episode don't I know yet?"
+//! Shared read-only episode synthesis: diff an episode's transcript against the
+//! bucket projections — "which words in this episode don't I know yet?"
 //!
 //! Synthesis is READ-ONLY by design. It emits no events: exposure (`heard`)
 //! events come from actual playback (daemon receipt), and `mined` /
