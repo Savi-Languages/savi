@@ -1,11 +1,11 @@
 # POST /v2/study/episode
 
-Authenticated, read-only analysis for a user-selected synced recording. Reuses
+Authenticated, read-only analysis for a user-selected library recording. Reuses
 `savi-study` annotation, compound decomposition and synthesis with the cloud's
 account-scoped vocabulary buckets. No database migration, AI call, recording,
 encounter, learning action or transcript retention occurs. Request bodies must
 not be logged. This is library transcript processing, not ambient transcript
-sync. When the learner enables word tools (on by default), opening a synced recording analyzes its subtitle text. Turning word tools off prevents this analysis. This transient request is distinct from optional transcript retention, which stays off by default.
+sync. When the learner enables word tools (on by default), opening a local or synced recording analyzes its subtitle text. Turning word tools off prevents this analysis. This transient request is distinct from optional transcript retention, which stays off by default.
 
 Body: `{episodeId, lang, lines: [{index, text}]}`. At most 10,000 unique line
 indexes, 16,000 bytes per line, 500,000 bytes total, and a 1,000-byte episode ID.
@@ -15,7 +15,15 @@ it is not a filesystem path or authorization handle.
 
 Response: `{annotated: {lang, lines: [{index, tokens, flagLemmas}]}, synthesis}`.
 Token surfaces reproduce the source text exactly. Tokens include optional
-reading, lemma, knowledge bucket and raw compound parts. `flagLemmas` uses the
+reading, lemma, knowledge bucket and raw compound parts. Optional `status` and
+`reportable` provide the Reader's combined, account-scoped Anki + Savi evidence,
+using the same classifier as Reading evidence. Fresh (at most 30 days old),
+reviewed, unsuspended Anki targets with an interval of at least 21 days are known;
+whole sentence cards do not confer knowledge on their constituent words.
+Grammar-only compounds retain their lookup lemma but have `reportable: false`
+and `status: null`. Missing evidence is unassessed, not proof of ignorance.
+Existing `bucket`, synthesis and `flagLemmas` semantics remain unchanged for
+older clients. `flagLemmas` uses the
 same pre-compound analyzer identities and Known shield as desktop flagging.
 Synthesis matches the existing desktop report, including occurrence counts and
 source line indexes. Clients create immutable UUID actions only when the user

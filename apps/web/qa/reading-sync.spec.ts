@@ -32,6 +32,10 @@ test(
     await expect(
       page.getByRole("button", { name: /雨上がりの散歩/ }),
     ).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("Library synced");
+    // Successful background sync stays quiet; only errors should interrupt
+    // reading.
+    await expect(page.getByText("Library synced", { exact: true })).toHaveCount(
+      0,
+    );
   },
 );

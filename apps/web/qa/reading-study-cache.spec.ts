@@ -7,14 +7,22 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
+      .getByRole("button", { name: "Reader settings", exact: true })
+      .click();
+    await page
+      .getByLabel("Show English translations", {
+        exact: true,
+      })
+      .check();
+    await page
+      .getByRole("button", { name: "Close Reader settings", exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "雨 (あめ): look up", exact: true })
       .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Translate sentence", exact: true })
-      .click();
     await expect(
       page.getByText("Translation saved on this device", { exact: true }),
     ).toBeVisible();

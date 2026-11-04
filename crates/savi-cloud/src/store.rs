@@ -3662,14 +3662,24 @@ mod pg {
             user: &str,
             key: &str,
         ) -> anyhow::Result<Option<String>> {
-            Ok(sqlx::query_scalar(
+            let started = std::time::Instant::now();
+            let value: Option<String> = sqlx::query_scalar(
                 "SELECT payload FROM watch_review_context WHERE user_id=$1 AND \
                      key=$2",
             )
             .bind(user)
             .bind(key)
+            .persistent(false)
             .fetch_optional(&self.pool)
-            .await?)
+            .await?;
+            crate::savi_info!(
+                "db_read family=watch_context rows={} \
+                 payload_bytes={} elapsed_ms={}",
+                usize::from(value.is_some()),
+                value.as_ref().map_or(0, |v| v.len()),
+                started.elapsed().as_millis()
+            );
+            Ok(value)
         }
         async fn watch_context_put(
             &self,

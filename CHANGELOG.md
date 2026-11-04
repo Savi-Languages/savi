@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.81.1 — Persistent playback and bounded study refresh
+
+- Keep playback alive across navigation, account-settings recovery, and library metadata refreshes. Native Retry reloads a failed engine even when its URL is unchanged.
+- Replace recurring full transcript analysis with conditional coverage refresh, bounded caches, and retry cooldowns.
+- Preserve Android listening and word encounters while the WebView is suspended, using account-scoped local journals and strict receipt-gated uploads. Before backend receipt support arrives, encounters stay local for up to 30 days.
+- Retain deterministic sentence replay, translation error recovery, native successor playback, and sleep deadlines. iOS background learning parity is not claimed.
+- See docs/egress-final-readiness-2026-10-11.md for tests, source identities, consent approval and release order.
+
 ## 0.80.0 — Native mobile and offline study
 
 - Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.

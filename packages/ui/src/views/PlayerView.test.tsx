@@ -102,7 +102,12 @@ vi.mock("../lib/instances", async () => {
         now: () => Date.now(),
       },
     ),
-    daemonApi: { getAnnotated: () => Promise.reject(new Error("no daemon")) },
+    api: { baseUrl: "", token: "dev:test" },
+    daemonApi: {
+      baseUrl: "",
+      token: "",
+      getAnnotated: () => Promise.reject(new Error("no daemon")),
+    },
     drainSoon: () => {},
     queue: {
       enqueue: (kind: string, payload: unknown) => {
@@ -314,9 +319,14 @@ function setVisibility(v: "visible" | "hidden") {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-async function mount() {
+async function mount(extra: { autoPlay?: boolean } = {}) {
   const view = render(
-    <PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />,
+    <PlayerView
+      {...extra}
+      episode={episode}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+    />,
   );
   const media = fakeMedia(view.container.querySelector("audio")!);
   h.state.audio = view.container.querySelector("audio");
@@ -930,6 +940,24 @@ describe("PlayerView resume points", () => {
       expect((h.state.cloud.get(KEY) as StoredPosition).positionMs).toBe(
         600_000,
       );
+    },
+  );
+
+  it(
+    "an auto-advanced episode starts at 0, " + "whatever the cloud says late",
+    async () => {
+      let release!: () => void;
+      h.state.gate = new Promise((r) => (release = r));
+      h.state.cloud.set(KEY, {
+        positionMs: 1_000_000,
+        durationMs: null,
+        updatedAtMs: 2,
+      });
+      const { media } = await mount({ autoPlay: true });
+      media.metadata();
+      release();
+      await flush();
+      expect(media.m.currentTime).toBe(0);
     },
   );
 

@@ -77,9 +77,10 @@ test(
           .evaluate((el: HTMLAudioElement) => el.currentTime),
       )
       .toBeGreaterThan(4);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Study passage 2", exact: true })
+    const sentenceStudy = page.getByRole("group", { name: "Sentence study" });
+    await expect(sentenceStudy).toBeVisible({ timeout: 7000 });
+    await sentenceStudy
+      .getByRole("button", { name: "Study sentence", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add bookmark for passage 2", exact: true })

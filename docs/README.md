@@ -409,3 +409,15 @@ keeping some silence.
 
 **Existing deliverables are not repaired by this** — they are already written.
 Re-capturing or rebuilding an affected episode regenerates it correctly.
+
+### Existing production study and Reading routes
+
+- [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [rich review cards](cloud-api/post-review-card.md).
+- [Reading routes](cloud-api/reading.md) and [reading_documents](database/reading_documents.md).
+- [Live backend compatibility](live-backend-compat.md): source reconciliation required before a main-based production rollout.
+- [Request and database egress controls](egress-controls.md) — settings deduplication, vocabulary snapshot consistency, connection budgets, and verification.
+- [Heard-event receipts](database/heard_event_receipts.md), [endpoint contract](cloud-api/post-events-heard.md), [backend rollout](heard-receipt-rollout.md), and [review record](heard-receipt-review.md) — retry-safe listening ingestion, local acceptance and release dependencies.
+
+## Pending study API (SV-63)
+
+[Conditional knowledge coverage](cloud-api/post-study-coverage.md) is an unmerged route paired with the #72 client. It is not part of the existing production contract.

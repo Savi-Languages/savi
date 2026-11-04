@@ -29,6 +29,7 @@ if (new URLSearchParams(location.search).has("ankiFilePreview")) {
   });
 }
 const showFixture = new URLSearchParams(location.search).has("shows");
+const colorStates = new URLSearchParams(location.search).has("colorStates");
 const showLanguage =
   new URLSearchParams(location.search).get("showLanguage") ?? "ja";
 const showEpisodes = [1, 2, 10].map((n) => ({
@@ -278,6 +279,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
     const record = records.find((r) => r.document.id === id);
     if (!record) return respond({ error: "Not found" }, 404);
     if (path.endsWith("/evidence")) {
+      if (new URLSearchParams(location.search).has("evidenceOffline"))
+        return respond({ error: "Word analysis offline" }, 503);
       const offset = Number(url.searchParams.get("offset")),
         count = Number(url.searchParams.get("count"));
       if (localDictionary) {
@@ -297,21 +300,49 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond({
         sentences: record.document.sentences
           .slice(offset, offset + count)
-          .map((s, i) => ({
-            index: offset + i,
-            tokens: s.words?.length
-              ? [
-                  {
-                    text: s.words[0].text,
-                    lemma: s.words[0].text,
-                    reading: s.words[0].reading,
-                    status: "known",
-                    reportable: true,
-                  },
-                  { text: s.text.slice(s.words[0].text.length) },
-                ]
-              : [{ text: s.text }],
-          })),
+          .map((s, i) => {
+            const sentenceIndex = offset + i;
+            return {
+              index: sentenceIndex,
+              tokens:
+                colorStates && sentenceIndex === 0
+                  ? [
+                      {
+                        text: "雨",
+                        lemma: "雨",
+                        reading: "あめ",
+                        status: "known",
+                        reportable: true,
+                      },
+                      {
+                        text: "が",
+                        lemma: "が",
+                        status: "encountered",
+                        reportable: false,
+                      },
+                      {
+                        text: "止んだ",
+                        lemma: "止む",
+                        reading: "やんだ",
+                        status: "studied",
+                        reportable: true,
+                      },
+                      { text: "。" },
+                    ]
+                  : s.words?.length
+                    ? [
+                        {
+                          text: s.words[0].text,
+                          lemma: s.words[0].text,
+                          reading: s.words[0].reading,
+                          status: "known",
+                          reportable: true,
+                        },
+                        { text: s.text.slice(s.words[0].text.length) },
+                      ]
+                    : [{ text: s.text }],
+            };
+          }),
         baseline: "recorded_history_complete",
         ankiObservedAtMs: Date.now(),
       });
@@ -472,5 +503,9 @@ function App() {
 if (showFixture) daemonApi.audioUrl = () => URL.createObjectURL(wav());
 const repository = new ReadingRepository();
 void repository
-  .setAudio(ID, wav())
+  // Seed the fixture once. Replacing it on every QA launch would hide the
+  // exact upgrade regression this surface is meant to catch: native audio
+  // must survive an install -r and be reopened from the existing Data file.
+  .hasAudio(ID)
+  .then((saved) => (saved ? undefined : repository.setAudio(ID, wav())))
   .then(() => createRoot(document.getElementById("root")!).render(<App />));

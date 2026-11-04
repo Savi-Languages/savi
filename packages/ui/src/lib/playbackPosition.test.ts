@@ -9,6 +9,10 @@ import {
   openingPosition,
   parseStored,
   PlaybackPositions,
+  nativeCheckpointMayStart,
+  playbackCheckpointDue,
+  playbackDisplayDurationMs,
+  resolveResumePositionMs,
   type PositionStore,
   REMOTE_INTERVAL_MS,
   REMOTE_HOLD_MAX_MS,
@@ -19,6 +23,23 @@ import {
   resumePositionMs,
   type StoredPosition,
 } from "./playbackPosition";
+
+describe("playbackDisplayDurationMs", () => {
+  it(
+    "never reports a total below the " + "transcript or current playback clock",
+    () => {
+      expect(playbackDisplayDurationMs(1_409_000, 1_440_000, 1_434_000)).toBe(
+        1_440_000,
+      );
+    },
+  );
+
+  it("prefers a longer native duration and ignores invalid candidates", () => {
+    expect(
+      playbackDisplayDurationMs(1_500_000, 1_440_000, Number.NaN, -1),
+    ).toBe(1_500_000);
+  });
+});
 
 class MemoryStorage implements PositionStore {
   private map = new Map<string, string>();
@@ -560,6 +581,18 @@ describe("provisional rows (saved while a cloud answer was undecided)", () => {
   );
 });
 
+it(
+  "does not arm native checkpoints until the saved resume point was " +
+    "evaluated",
+  () => {
+    expect(nativeCheckpointMayStart(false, false, null, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, null, 4)).toBe(true);
+    expect(nativeCheckpointMayStart(true, true, null, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, 60_000, 4)).toBe(false);
+    expect(nativeCheckpointMayStart(true, false, null, 0)).toBe(false);
+  },
+);
+
 describe("resumePositionMs", () => {
   it("starts fresh when there's no saved position", () => {
     expect(resumePositionMs(null, 600_000)).toBe(0);
@@ -889,4 +922,46 @@ describe("legacy position recovery", () => {
       expect(store.getItem("savi.pos:ep")).toBe("65000");
     },
   );
+});
+
+describe("resolveResumePositionMs", () => {
+  it(
+    "prefers the native checkpoint captured when a background sleep timer " +
+      "fired",
+    () => {
+      expect(resolveResumePositionMs(300_359, 42_000, 600_000)).toBe(300_359);
+    },
+  );
+
+  it(
+    "honors a native restart tombstone instead of reviving an older web " +
+      "checkpoint",
+    () => {
+      expect(resolveResumePositionMs(0, 42_000, 600_000)).toBe(0);
+    },
+  );
+
+  it(
+    "falls back to the web checkpoint " +
+      "before the native app has stored one",
+    () => {
+      expect(resolveResumePositionMs(null, 42_000, 600_000)).toBe(42_000);
+    },
+  );
+});
+
+describe("playbackCheckpointDue", () => {
+  it(
+    "does not burn the save interval before playback reaches a resumable " +
+      "position",
+    () => {
+      expect(playbackCheckpointDue(1_000, 10_000, 0)).toBe(false);
+      expect(playbackCheckpointDue(MIN_RESUME_MS, 10_100, 0)).toBe(true);
+    },
+  );
+
+  it("throttles later resumable checkpoints", () => {
+    expect(playbackCheckpointDue(8_000, 14_999, 10_000)).toBe(false);
+    expect(playbackCheckpointDue(8_000, 15_001, 10_000)).toBe(true);
+  });
 });

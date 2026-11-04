@@ -93,6 +93,13 @@ public class SaviCredentials extends Plugin {
       call.reject("Secure session could not be removed");
       return;
     }
-    call.resolve();
+    // Revoke native cold-resume access when Supabase removes its session,
+    // before resolving the credential operation back to a possibly dying UI.
+    if (name.startsWith("sb-") && name.endsWith("-auth-token")) {
+      getActivity().runOnUiThread(() -> {
+        PlaybackService.selectOwner(getContext(), "");
+        call.resolve();
+      });
+    } else call.resolve();
   }
 }

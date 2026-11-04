@@ -24,5 +24,21 @@ export function targetPreparationError(error: unknown): SaviError {
       facts: { status: 429 },
     });
   }
+  if (error instanceof ApiError && error.status === 404) {
+    if (/no public subtitles/i.test(error.message)) {
+      return fault({
+        component: "targets",
+        code: "subtitles_not_found",
+        facts: { status: 404 },
+      });
+    }
+    if (/no subtitle cues/i.test(error.message)) {
+      return fault({
+        component: "targets",
+        code: "subtitles_unusable",
+        facts: { status: 404 },
+      });
+    }
+  }
   return toSaviError(error, { component: "targets", code: "load_failed" });
 }

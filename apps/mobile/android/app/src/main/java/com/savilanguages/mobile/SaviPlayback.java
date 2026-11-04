@@ -8,6 +8,39 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SaviPlayback")
 public class SaviPlayback extends Plugin {
+  @PluginMethod public void heardEvents(PluginCall call) {heardAction(call,false);}
+  @PluginMethod public void acknowledgeHeard(PluginCall call) {heardAction(call,true);}
+  private void heardAction(PluginCall call,boolean acknowledge) {
+    getActivity().runOnUiThread(()->{
+      String owner=call.getString("owner","");
+      String selected=getContext().getSharedPreferences(PlaybackResume.PREFERENCES,0).getString(PlaybackResume.OWNER,"");
+      if(!PlaybackCheckpoint.canRead(selected,owner)){call.reject("Account changed");return;}
+      try {
+        HeardJournal journal=PlaybackService.heard(getContext());
+        if(acknowledge){journal.acknowledge(owner,call.getArray("ids",new JSArray()));call.resolve();}
+        else call.resolve(new JSObject().put("events",journal.read(owner)));
+      } catch(RuntimeException unavailable){call.reject("Listening storage unavailable");}
+    });
+  }
+  @PluginMethod public void listeningEvents(PluginCall call) { listeningAction(call,false); }
+  @PluginMethod public void acknowledgeListening(PluginCall call) { listeningAction(call,true); }
+  private void listeningAction(PluginCall call,boolean acknowledge) {
+    getActivity().runOnUiThread(() -> {
+      String owner=call.getString("owner","");
+      String selected=getContext().getSharedPreferences(PlaybackResume.PREFERENCES,0)
+          .getString(PlaybackResume.OWNER,"");
+      if(!PlaybackCheckpoint.canRead(selected,owner)) {call.reject("Account changed");return;}
+      ListeningJournal journal=PlaybackService.listening(getContext());
+      if(acknowledge) {journal.acknowledge(owner,call.getArray("ids",new JSArray()));call.resolve();}
+      else call.resolve(new JSObject().put("sessions",journal.read(owner)));
+    });
+  }
+  @PluginMethod public void selectOwner(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      PlaybackService.selectOwner(getContext(), call.getString("owner", ""));
+      call.resolve();
+    });
+  }
   @Override
   public void load() {
     PlaybackService.events = value -> notifyListeners("state", value);
@@ -18,8 +51,20 @@ public class SaviPlayback extends Plugin {
     getActivity()
         .runOnUiThread(
             () -> {
-              getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
-              waitService(call, 0);
+              PlaybackService service = PlaybackService.instance;
+              if (service != null) {
+                service.load(call);
+                return;
+              }
+              try {
+                getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
+                waitService(call, 0);
+              } catch (IllegalStateException | SecurityException error) {
+                call.reject(
+                    "Open Savi before starting playback",
+                    "PLAYER_START_NOT_ALLOWED",
+                    error);
+              }
             });
   }
 
@@ -41,6 +86,16 @@ public class SaviPlayback extends Plugin {
             () -> {
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
+              else if (s == null && "stop".equals(action)) {
+                android.content.SharedPreferences prefs=getContext().getSharedPreferences(PlaybackResume.PREFERENCES, 0);
+                PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
+                    prefs.getString(PlaybackResume.OWNER, ""));
+                if (saved != null && saved.id.equals(call.getString("id"))) {
+                  prefs.edit().remove(PlaybackResume.TRACK).commit();
+                  getContext().getSystemService(android.app.NotificationManager.class).cancel(4031);
+                }
+                call.resolve();
+              }
               else if (s == null && "play".equals(action))
                 call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
               else if ("play".equals(action))
@@ -50,6 +105,39 @@ public class SaviPlayback extends Plugin {
   }
 
   @PluginMethod public void info(PluginCall call) {action(call,"info");}
+  @PluginMethod public void queue(PluginCall call) {action(call,"queue");}
+  @PluginMethod public void checkpoint(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      String owner = call.getString("owner", "");
+      String episodeId = call.getString("episodeId", "");
+      owner = owner == null ? "" : owner;
+      episodeId = episodeId == null ? "" : episodeId;
+      PlaybackService service = PlaybackService.instance;
+      if (service != null) {
+        call.resolve(service.checkpoint(owner, episodeId));
+        return;
+      }
+      android.content.SharedPreferences resume = getContext().getSharedPreferences(
+          PlaybackResume.PREFERENCES,
+          android.content.Context.MODE_PRIVATE);
+      if (!PlaybackCheckpoint.canRead(
+          resume.getString(PlaybackResume.OWNER, ""), owner)) {
+        JSObject unavailable = new JSObject();
+        unavailable.put("found", false);
+        unavailable.put("positionMs", 0);
+        call.resolve(unavailable);
+        return;
+      }
+      android.content.SharedPreferences saved = getContext().getSharedPreferences(
+          PlaybackCheckpoint.PREFERENCES,
+          android.content.Context.MODE_PRIVATE);
+      String key = PlaybackCheckpoint.key(owner, episodeId);
+      JSObject result = new JSObject();
+      result.put("found", saved.contains(key));
+      result.put("positionMs", saved.getLong(key, 0));
+      call.resolve(result);
+    });
+  }
   @PluginMethod public void status(PluginCall call) {
     getActivity().runOnUiThread(() -> {
       PlaybackService s = PlaybackService.instance;

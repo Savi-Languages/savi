@@ -10,18 +10,31 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import SaviApp from "../../../packages/ui/src/App";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
-import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import {
+  api,
+  daemonApi,
+  positions,
+} from "../../../packages/ui/src/lib/instances";
+import { setNowPlaying } from "../../../packages/ui/src/lib/nowPlaying";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
 import ChatComposer from "../../../packages/ui/src/views/chat/ChatComposer";
 import SceneDebrief from "../../../packages/ui/src/views/chat/SceneDebrief";
 import type { SceneState } from "../../../packages/ui/src/lib/chat/types";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
+import type { NetflixPreviewRow } from "@ui/lib/netflixPreview";
+import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 
 const spotifyQa =
   new URLSearchParams(location.search).get("surface") === "spotify";
+const continuousQa =
+  new URLSearchParams(location.search).get("surface") === "continuous-audio";
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
+const playerSentence = "弁護士の信用と秩序を著しく低下させたんだぞ。";
+const playerTranslation =
+  "You significantly undermined the trust and order of the legal profession.";
 const base: WatchReviewItem = {
   id: "sample-1",
   lang: "ja",
@@ -45,6 +58,9 @@ const base: WatchReviewItem = {
 };
 let discoveriesEnabled = false;
 let discoveryUsed = 0;
+const qaActivity = { heard: [] as unknown[], sessions: [] as unknown[] };
+(window as Window & { __saviQaActivity?: typeof qaActivity }).__saviQaActivity =
+  qaActivity;
 let items = [
   base,
   { ...base, id: "sample-2", focus: "秩序" },
@@ -138,6 +154,44 @@ const identity = {
   episode: 2,
   runtimeMinutes: 54,
 };
+const continuousEpisodes: LibraryEpisode[] = [
+  {
+    id: "continuous-one-1",
+    title: "S01E01 First",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "First show",
+    showId: "show-one",
+    createdAtMs: 10,
+    source: "daemon",
+  },
+  {
+    id: "continuous-one-2",
+    title: "S01E02 Finale",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "First show",
+    showId: "show-one",
+    createdAtMs: 30,
+    source: "daemon",
+  },
+  {
+    id: "continuous-two-1",
+    title: "S01E01 Next show",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "Second show",
+    showId: "show-two",
+    createdAtMs: 20,
+    source: "daemon",
+  },
+];
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
@@ -173,20 +227,22 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
   if (path === "/v2/episodes")
     return respond({
-      episodes: new URLSearchParams(location.search).has("discover")
-        ? [
-            {
-              id: "sample-ep2",
-              title: "S01E02 Episode 2",
-              lang: "ja",
-              lineCount: 1,
-              durationMs: 5000,
-              takeCount: 1,
-              show: "Antihero",
-              createdAtMs: 1,
-            },
-          ]
-        : [],
+      episodes: continuousQa
+        ? continuousEpisodes.map(({ source, ...episode }) => episode)
+        : new URLSearchParams(location.search).has("discover")
+          ? [
+              {
+                id: "sample-ep2",
+                title: "S01E02 Episode 2",
+                lang: "ja",
+                lineCount: 1,
+                durationMs: 5000,
+                takeCount: 1,
+                show: "Antihero",
+                createdAtMs: 1,
+              },
+            ]
+          : [],
     }); // Exercise the honest unavailable-audio state.
   if (path === "/v2/episodes/1/1/2/targets")
     return respond({
@@ -213,6 +269,29 @@ const sampleFetch: typeof fetch = async (input, init) => {
         },
       ],
     });
+  if (path === "/v2/episodes/sample-ep2/annotated")
+    return respond({
+      lang: "ja",
+      lines: [
+        {
+          index: 0,
+          tokens: [
+            { text: "弁護士の信用と" },
+            { text: "秩序", lemma: "秩序", reading: "ちつじょ" },
+            { text: "を" },
+          ],
+        },
+        {
+          index: 1,
+          tokens: [
+            { text: "著しく", lemma: "著しい" },
+            { text: "低下させたんだぞ。" },
+          ],
+        },
+      ],
+    });
+  if (path === "/v2/episodes/sample-ep2/synthesis")
+    return respond({ new: [], wordBox: [] });
   if (path === "/v2/episodes/sample-ep2")
     return respond({
       title: "S01E02 Episode 2",
@@ -224,12 +303,74 @@ const sampleFetch: typeof fetch = async (input, init) => {
         {
           index: 0,
           startMs: 0,
-          endMs: 5000,
+          endMs: 600,
           sourceStartMs: 852000,
-          text: line,
+          text: "弁護士の信用と秩序を",
+        },
+        {
+          index: 1,
+          startMs: 600,
+          endMs: 1200,
+          sourceStartMs: 852600,
+          text: "著しく低下させたんだぞ。",
         },
       ],
     });
+  if (/^\/v2\/episodes\/sample-ep[13]$/.test(path)) {
+    const number = path.endsWith("1") ? 1 : 3;
+    return respond({
+      title: `S01E0${number} Episode ${number}`,
+      source: "sample",
+      lang: "ja",
+      show: "Antihero",
+      spans: [],
+      lines: [
+        {
+          index: 0,
+          startMs: 0,
+          endMs: 600,
+          sourceStartMs: 852000,
+          text: "弁護士の信用と秩序を",
+        },
+        {
+          index: 1,
+          startMs: 600,
+          endMs: 1200,
+          sourceStartMs: 852600,
+          text: "著しく低下させたんだぞ。",
+        },
+      ],
+    });
+  }
+  if (path === "/v2/episodes/sample-current")
+    return respond({
+      title: "The episode that stays",
+      source: "sample",
+      lang: "ja",
+      show: "Antihero",
+      spans: [],
+      lines: Array.from({ length: 25 }, (_, index) => ({
+        index,
+        startMs: index * 1200,
+        endMs: (index + 1) * 1200,
+        sourceStartMs: index * 1200,
+        text: index === 10 ? line : `字幕 ${index + 1}`,
+      })),
+    });
+  if (path.startsWith("/v2/episodes/continuous-")) {
+    const id = decodeURIComponent(path.slice("/v2/episodes/".length));
+    const episode = continuousEpisodes.find((candidate) => candidate.id === id);
+    return respond({
+      title: episode?.title ?? "Continuous playback fixture",
+      source: "sample",
+      lang: "ja",
+      show: episode?.show ?? "Fixture",
+      spans: [],
+      lines: [
+        { index: 0, startMs: 0, endMs: 30000, sourceStartMs: 0, text: line },
+      ],
+    });
+  }
   if (path === "/v2/episodes/sample-ep2/subtitles")
     return new Response("1\n00:14:12,000 --> 00:14:17,000\n" + line + "\n");
   if (path === "/v2/watch-review/discover") {
@@ -274,6 +415,16 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
+  if (path === "/v2/events/heard") {
+    qaActivity.heard.push(body);
+    return respond({ ok: true });
+  }
+  if (path === "/v2/events") {
+    qaActivity.sessions.push(
+      ...(Array.isArray(body.sessions) ? body.sessions : []),
+    );
+    return respond({ accepted: 1 });
+  }
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
   if (path === "/v2/review/card") {
     if (new URLSearchParams(location.search).get("ai") === "slow") {
@@ -317,6 +468,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
         reading: text === "秩序" ? "ちつじょ" : null,
       })),
     });
+  if (path === "/v2/ai/translate")
+    return respond({
+      text:
+        body.text === playerSentence ? playerTranslation : "Sample translation",
+    });
   if (path.startsWith("/v2/dict/"))
     return respond({
       kanji: [
@@ -338,6 +494,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ],
       entries: [
         {
+          kanji: ["秩序"],
           readings: ["ちつじょ"],
           senses: [
             {
@@ -382,9 +539,59 @@ const sampleFetch: typeof fetch = async (input, init) => {
 };
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
-api.setToken("dev:mobile-qa");
+api.setToken(`x.${btoa(JSON.stringify({ sub: "qa-account" }))}.x`);
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
+const playerAudioUrl = new URL(
+  "../../mobile/public/qa-audio.m4a",
+  import.meta.url,
+).href;
+configureHostAudio({
+  audio: async (episode) => ({
+    url: `${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`,
+  }),
+  sidecar: async (episode) => ({
+    title: episode.title,
+    source: "sample",
+    lang: "ja",
+    spans: [],
+    lines:
+      episode.id === "sample-current"
+        ? Array.from({ length: 25 }, (_, index) => ({
+            index,
+            startMs: index * 1200,
+            endMs: (index + 1) * 1200,
+            sourceStartMs: index * 1200,
+            text: index === 10 ? line : `字幕 ${index + 1}`,
+          }))
+        : episode.id.startsWith("continuous-")
+          ? [
+              {
+                index: 0,
+                startMs: 0,
+                endMs: 30000,
+                sourceStartMs: 0,
+                text: line,
+              },
+            ]
+          : [
+              {
+                index: 0,
+                startMs: 0,
+                endMs: 600,
+                sourceStartMs: 852000,
+                text: "弁護士の信用と秩序を",
+              },
+              {
+                index: 1,
+                startMs: 600,
+                endMs: 1200,
+                sourceStartMs: 852600,
+                text: "著しく低下させたんだぞ。",
+              },
+            ],
+  }),
+});
 function ImportPreviewSample() {
   const [rows, setRows] = useState<NetflixPreviewRow[]>(
     [1, 2].map((n) => ({
@@ -464,21 +671,106 @@ const playerEpisode: LibraryEpisode = {
   id: "sample-ep2",
   title: "S01E02 Episode 2",
   lang: "ja",
-  lineCount: 1,
+  lineCount: 2,
   durationMs: 5000,
   takeCount: 2,
   show: "Antihero",
   createdAtMs: 1,
   source: "daemon",
 };
-createRoot(document.getElementById("root")!).render(
-  surface === "player" ? (
+const playerEpisodes: LibraryEpisode[] = [1, 2, 3].map((number) => ({
+  ...playerEpisode,
+  id: `sample-ep${number}`,
+  title: `S01E0${number} Episode ${number}`,
+  createdAtMs: number,
+}));
+function PlayerSample() {
+  const [index, setIndex] = useState(1);
+  const episode = playerEpisodes[index];
+  return (
     <PlayerView
-      episode={playerEpisode}
+      key={episode.id}
+      episode={episode}
       onBack={() => location.reload()}
       onSynthesis={() => {}}
       onTakes={() => {}}
+      episodeNavigation={{
+        position: index + 1,
+        total: playerEpisodes.length,
+        previous:
+          index > 0
+            ? {
+                label: playerEpisodes[index - 1].title,
+                open: () => setIndex(index - 1),
+              }
+            : undefined,
+        next:
+          index < playerEpisodes.length - 1
+            ? {
+                label: playerEpisodes[index + 1].title,
+                open: () => setIndex(index + 1),
+              }
+            : undefined,
+      }}
     />
+  );
+}
+function ReaderPlayerOwnershipSample() {
+  return (
+    <div className="screen">
+      <PlayerView
+        episode={playerEpisode}
+        minimized
+        hideCompactControls
+        onBack={() => {}}
+        onSynthesis={() => {}}
+      />
+      <main className="transcript">Reading document owns this surface.</main>
+      <footer className="reading-audio-bar" data-testid="reading-audio-owner">
+        Reading playback
+      </footer>
+    </div>
+  );
+}
+const currentEpisode: LibraryEpisode = {
+  ...playerEpisode,
+  id: "sample-current",
+  title: "The episode that stays",
+  durationMs: 30261,
+  takeCount: 1,
+};
+const currentAudioSeed = new URLSearchParams(location.search).get("seed");
+if (surface === "current-audio" && currentAudioSeed !== null) {
+  setNowPlaying("qa-account", currentEpisode, {
+    showKey: "sample-show",
+    episodeQueue: [currentEpisode],
+  });
+  if (currentAudioSeed === "1")
+    positions.save(currentEpisode.id, 12500, "qa-account");
+  else positions.clear(currentEpisode.id, "qa-account");
+  // Reproduce mobile startup: the durable owner is already known while the
+  // ambient API token can still change. Player resume must stay pinned to the
+  // App account instead of switching storage namespaces underneath it.
+  api.setToken(`x.${btoa(JSON.stringify({ sub: "startup-token-race" }))}.x`);
+}
+if (
+  surface === "continuous-audio" &&
+  new URLSearchParams(location.search).has("seed")
+) {
+  // Deliberately seed the old show-only queue. App must upgrade it from the
+  // live library before this finale ends, then cross into the next show.
+  setNowPlaying("qa-account", continuousEpisodes[1], {
+    showKey: "show-one",
+    episodeQueue: continuousEpisodes.slice(0, 2),
+  });
+}
+createRoot(document.getElementById("root")!).render(
+  surface === "current-audio" || surface === "continuous-audio" ? (
+    <SaviApp accountId="qa-account" />
+  ) : surface === "reader-player-ownership" ? (
+    <ReaderPlayerOwnershipSample />
+  ) : surface === "player" ? (
+    <PlayerSample />
   ) : (
     <AppShell route={{ page: surface === "import" ? "settings" : "review" }}>
       {surface === "menu" ? (

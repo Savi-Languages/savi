@@ -3,14 +3,18 @@ import ReadingDialog from "./ReadingDialog";
 
 export default function ReadingPlaybackTools({
   remaining,
+  pauseAfterSentence,
   onSleep,
   onReplay,
   onBack,
+  onPauseAfterSentence,
 }: {
   remaining: string | null;
+  pauseAfterSentence: boolean;
   onSleep: (minutes: number | null) => void;
   onReplay: (slow?: boolean, previous?: boolean) => void;
   onBack: () => void;
+  onPauseAfterSentence: (enabled: boolean) => void;
 }) {
   const [panel, setPanel] = useState<"replay" | "sleep" | null>(null);
   function choose(action: () => void) {
@@ -56,6 +60,21 @@ export default function ReadingPlaybackTools({
               Replay sentence at half speed
             </button>
           </div>
+          <label className="reading-playback-setting">
+            <span>
+              <strong>Pause after each sentence</strong>
+              <small>
+                Wait for Continue before moving to the next sentence.
+              </small>
+            </span>
+            <input
+              aria-label="Pause after each sentence"
+              role="switch"
+              type="checkbox"
+              checked={pauseAfterSentence}
+              onChange={(event) => onPauseAfterSentence(event.target.checked)}
+            />
+          </label>
           <p className="reading-small">
             Replay starts the original audio. Half-speed replay returns to your
             chosen speed when the sentence ends.

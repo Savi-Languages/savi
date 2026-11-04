@@ -131,6 +131,12 @@ export const FAULT_SUMMARIES: Record<string, string> = {
     "You have stored as many keys as allowed. Delete one in Settings first",
   opensubs_key_missing:
     "Add an OpenSubtitles API key in Settings to prepare target words",
+  subtitles_not_found:
+    "No public subtitles were found for this episode. Check the episode " +
+    "match or try another subtitle source",
+  subtitles_unusable:
+    "The matched subtitle file has no usable dialogue. Check the episode " +
+    "match or try another subtitle source",
   quota_exhausted:
     "Every stored key is out of quota. Try again after midnight UTC",
   unauthorized: "Not signed in, or the session expired",

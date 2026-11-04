@@ -82,8 +82,14 @@ test(
     expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
     await page
-      .getByRole("checkbox", { name: "Sentence mode", exact: true })
+      .getByRole("button", { name: "Replay options", exact: true })
+      .click();
+    await page
+      .getByRole("switch", { name: "Pause after each sentence", exact: true })
       .check();
+    await page
+      .getByRole("button", { name: "Close Replay options", exact: true })
+      .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(

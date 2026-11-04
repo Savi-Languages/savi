@@ -46,16 +46,21 @@ import {
 import { configureLibraryCache } from "@ui/lib/driveLibrary";
 import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import {
-  compareEpisodesLatestFirst,
-  showGroups,
-} from "../../../packages/ui/src/lib/episodeDisplay";
+  buildContinuousPlaybackQueue,
+  continuousShowKey,
+} from "../../../packages/ui/src/lib/continuousPlaybackQueue";
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
+import { installNativeListening } from "./nativeListening";
+import { selectPlaybackAccount } from "./playbackAccount";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
+import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
+configureReadingAudioStorage(mobileReadingAudioStorage);
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);
@@ -76,6 +81,12 @@ const auth =
         detectSessionInUrl: false,
       })
     : null;
+
+// Auth removal (including expiry) invalidates resumable controls even if the
+// player service is not alive. Do not tie this to an Activity cleanup effect.
+auth?.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") void selectPlaybackAccount("");
+});
 
 function AccountApp({
   owner,
@@ -116,24 +127,18 @@ function AccountApp({
         );
         if (episode) {
           // A notification opens the player directly rather than through the
-          // episode list. Carry the same oldest-to-newest cached queue so its
-          // completion can continue into the next episode offline as well.
+          // episode list. Carry the full circular cached-library queue so its
+          // completion crosses show boundaries offline as well.
           const cachedEpisodes = episodes.map(driveLibraryEpisode);
           const currentEpisode = cachedEpisodes.find(
             (item) => item.id === pendingEpisodeId,
           )!;
-          const groups = showGroups(cachedEpisodes);
-          const showKey = groups.keyFor(currentEpisode);
-          const episodeQueue = cachedEpisodes
-            .filter(
-              (candidate) =>
-                showKey !== null && groups.keyFor(candidate) === showKey,
-            )
-            .sort((a, b) => compareEpisodesLatestFirst(b, a));
+          const episodeQueue = buildContinuousPlaybackQueue(cachedEpisodes);
           navigate({
             page: "relisten",
             episode: currentEpisode,
             view: "player",
+            showKey: continuousShowKey(episodeQueue, currentEpisode),
             episodeQueue,
           });
         }
@@ -149,7 +154,8 @@ function AccountApp({
   useEffect(() => {
     let live = true;
     setReady(false);
-    void selectAccountCache(owner)
+    void selectPlaybackAccount(owner)
+      .then(() => selectAccountCache(owner))
       .then(() => {
         if (live) setReady(true);
       })
@@ -160,6 +166,9 @@ function AccountApp({
       live = false;
     };
   }, [owner]);
+  useEffect(() => {
+    if (ready) return installNativeListening(owner);
+  }, [owner, ready]);
   if (error)
     return (
       <div className="auth">
@@ -172,13 +181,18 @@ function AccountApp({
     <>
       <NativeAnkiImportDialog owner={owner} />
       <SaviApp
+        accountId={owner}
         mobile
         mobileCapture={
           captureAvailable ? (
             <NativeCapturePanel key={owner} owner={owner} />
           ) : undefined
         }
-        onSignOut={signOut}
+        onSignOut={() => {
+          void selectPlaybackAccount("")
+            .then(signOut)
+            .catch(() => setError(true));
+        }}
         openExternal={(url) => void Browser.open({ url })}
       />
     </>

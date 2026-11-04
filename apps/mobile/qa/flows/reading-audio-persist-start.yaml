@@ -1,0 +1,21 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Open reading QA"
+    timeout: 30000
+- tapOn: "Open reading QA"
+- scrollUntilVisible:
+    element: "(?s).*雨上がりの散歩.*Audio on this device.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "(?s).*雨上がりの散歩.*"
+- assertVisible: "^Play$"
+- tapOn: "^Play$"
+- extendedWaitUntil:
+    visible: "0:0[1-6]"
+    timeout: 10000
+- takeScreenshot: reading-audio-before-update
+- tapOn: "^Pause$"
+- assertVisible: "^Play$"

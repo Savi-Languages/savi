@@ -1,7 +1,18 @@
+import { accountScope } from "./accountSubject";
+import { ApiError } from "./api";
+import { knowledgeRevision } from "./knowledgeChanges";
 import { api, daemonApi } from "./instances";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
-import type { AnnotatedResponse, Sidecar, SynthesisReport } from "./types";
+import type {
+  AnnotatedResponse,
+  AnnotatedToken,
+  Sidecar,
+  SynthesisReport,
+} from "./types";
+
+export const studyAccountScope = () =>
+  JSON.stringify([api.baseUrl, accountScope(api.token)]);
 
 export interface EpisodeStudy {
   annotated: AnnotatedResponse;
@@ -9,9 +20,21 @@ export interface EpisodeStudy {
 }
 // Only share in-flight work; knowledge can change between visits.
 const pending = new Map<string, Promise<EpisodeStudy>>();
+export type StudyEpisodeIdentity = Pick<
+  LibraryEpisode,
+  "source" | "id" | "lang"
+>;
+export type StudyTranscript = Pick<Sidecar, "lang"> & {
+  lines: Array<Pick<Sidecar["lines"][number], "index" | "text">>;
+};
+export function studyEpisode(episode: LibraryEpisode): Promise<EpisodeStudy>;
+export function studyEpisode(
+  episode: StudyEpisodeIdentity,
+  sidecar: StudyTranscript,
+): Promise<EpisodeStudy>;
 export async function studyEpisode(
-  episode: LibraryEpisode,
-  sidecar?: Sidecar,
+  episode: StudyEpisodeIdentity,
+  sidecar?: StudyTranscript,
 ): Promise<EpisodeStudy> {
   if (episode.source === "daemon") {
     const [annotated, synthesis] = await Promise.all([
@@ -20,26 +43,191 @@ export async function studyEpisode(
     ]);
     return { annotated, synthesis };
   }
-  const transcript = sidecar ?? (await resolveSidecar(episode));
-  const token = api.token;
+  const transcript =
+    sidecar ?? (await resolveSidecar(episode as LibraryEpisode));
+  const account = studyAccountScope();
+  const base = api.baseUrl;
+  const revision = knowledgeRevision();
   const body = {
     episodeId: episode.id,
     lang: episode.lang ?? transcript.lang,
     lines: transcript.lines.map(({ index, text }) => ({ index, text })),
   };
-  const key = JSON.stringify([token, body]);
+  const key = JSON.stringify([base, account, revision, body]);
   const existing = pending.get(key);
   if (existing) return existing;
   const task = api
     .postJson<EpisodeStudy>("/v2/study/episode", body)
     .then((result) => {
-      if (api.token !== token)
+      if (
+        studyAccountScope() !== account ||
+        api.baseUrl !== base ||
+        knowledgeRevision() !== revision
+      )
         throw Error("Account changed while analyzing the episode");
       return result;
     })
     .finally(() => pending.delete(key));
   pending.set(key, task);
   return task;
+}
+
+// Weak references keep coverage revisions tied to the mounted annotation, never
+// a process-wide transcript archive. Unsupported deployments are retried after
+// five minutes, without falling back to a large automatic analysis request.
+type CoverageIdentity = {
+  scope: string;
+  lang: string;
+  revision: string;
+  termsKey?: string;
+};
+const coverageRevisions = new WeakMap<AnnotatedResponse, CoverageIdentity>();
+let unsupported: { scope: string; until: number } | null = null;
+export async function refreshEpisodeCoverage(
+  annotated: AnnotatedResponse,
+  episode: StudyEpisodeIdentity,
+  sidecar: StudyTranscript,
+  explicit = false,
+): Promise<AnnotatedResponse> {
+  if (episode.source === "daemon") {
+    // The local daemon has no bandwidth charge. Refresh only explicit edits;
+    // passive playback should not recompute a whole local transcript either.
+    return explicit
+      ? (await studyEpisode(episode, sidecar)).annotated
+      : annotated;
+  }
+  const scope = studyAccountScope();
+  const revision = knowledgeRevision();
+  if (unsupported?.scope === scope && Date.now() < unsupported.until)
+    return explicit
+      ? (await studyEpisode(episode, sidecar)).annotated
+      : annotated;
+  const terms: { lemma: string; surface: string; reportable: boolean }[] = [];
+  const indexes = new Map<string, number>();
+  const tokenKey = (t: AnnotatedToken) =>
+    JSON.stringify([t.lemma, t.text, t.reportable ?? true]);
+  for (const line of annotated.lines)
+    for (const token of line.tokens) {
+      if (!token.lemma) continue;
+      const key = tokenKey(token);
+      if (!indexes.has(key)) {
+        indexes.set(key, terms.length);
+        terms.push({
+          lemma: token.lemma,
+          surface: token.text,
+          reportable: token.reportable ?? true,
+        });
+      }
+    }
+  if (!terms.length) return annotated;
+  if (
+    terms.length > 10_000 ||
+    terms.reduce(
+      (n, t) => n + new TextEncoder().encode(t.lemma + t.surface).length,
+      0,
+    ) > 500_000
+  )
+    return explicit
+      ? (await studyEpisode(episode, sidecar)).annotated
+      : annotated;
+  try {
+    type Response = {
+      revision?: string;
+      termsKey?: string;
+      termsRequired?: boolean;
+      labels?: {
+        bucket: AnnotatedToken["bucket"] | null;
+        status?: AnnotatedToken["status"] | null;
+      }[];
+    };
+    const lang = episode.lang ?? sidecar.lang;
+    const saved = coverageRevisions.get(annotated);
+    const identity =
+      saved?.scope === scope && saved.lang === lang ? saved : undefined;
+    let response: Response;
+    try {
+      response = await api.postJson<Response>("/v2/study/coverage", {
+        lang,
+        ...(identity?.termsKey ? { termsKey: identity.termsKey } : { terms }),
+        previous: identity?.revision,
+        fresh: explicit,
+      });
+    } catch (error) {
+      if (
+        !identity?.termsKey ||
+        !(error instanceof ApiError) ||
+        ![400, 422].includes(error.status)
+      )
+        throw error;
+      // Older coverage revision requires terms.
+      response = { termsRequired: true };
+    }
+    if (response.termsRequired) {
+      if (scope !== studyAccountScope() || knowledgeRevision() !== revision)
+        throw Error("Knowledge scope changed");
+      // Instance replacement/eviction is expected. Resend once, never loop.
+      response = await api.postJson<Response>("/v2/study/coverage", {
+        lang,
+        terms,
+        previous: identity?.revision,
+        fresh: explicit,
+      });
+    }
+    if (scope !== studyAccountScope() || knowledgeRevision() !== revision)
+      throw Error("Knowledge scope changed");
+    if (
+      typeof response.revision !== "string" ||
+      (response.labels && response.labels.length !== terms.length)
+    )
+      throw Error("Invalid coverage response");
+    if (!response.labels) {
+      if (identity?.revision !== response.revision)
+        throw Error("Missing coverage labels");
+      coverageRevisions.set(annotated, {
+        scope,
+        lang,
+        revision: response.revision,
+        termsKey: response.termsKey,
+      });
+      return annotated;
+    }
+    const labels = response.labels;
+    const next = {
+      ...annotated,
+      lines: annotated.lines.map((line) => ({
+        ...line,
+        tokens: line.tokens.map((token) => {
+          if (!token.lemma) return token;
+          const label = labels[indexes.get(tokenKey(token))!];
+          return {
+            ...token,
+            bucket: label.bucket ?? undefined,
+            ...(label.status !== undefined
+              ? { status: label.status ?? undefined }
+              : {}),
+          };
+        }),
+      })),
+    };
+    coverageRevisions.set(next, {
+      scope,
+      lang,
+      revision: response.revision,
+      termsKey: response.termsKey,
+    });
+    return next;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 404 || error.status === 501)
+    ) {
+      unsupported = { scope, until: Date.now() + 300_000 };
+      return explicit
+        ? (await studyEpisode(episode, sidecar)).annotated
+        : annotated;
+    }
+    throw error;
+  }
 }
 
 /**

@@ -9,7 +9,9 @@ const mock = vi.hoisted(() => ({
   stop: vi.fn().mockResolvedValue(undefined),
   boundary: vi.fn().mockResolvedValue(undefined),
   info: vi.fn().mockResolvedValue(undefined),
+  queue: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
+  checkpoint: vi.fn().mockResolvedValue({ found: false, positionMs: 0 }),
   status: vi.fn(),
   remove: vi.fn(),
 }));
@@ -24,12 +26,192 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+
+it(
+  "claims word accounting only after " +
+    "native confirms this player owns cues",
+  () => {
+    const audio = nativeAudio("file:///heard.m4a", {
+      resumeOwner: "alice",
+      resumeEpisodeId: "heard-episode",
+    }) as any;
+    expect(audio.ownsHeard()).toBe(false);
+    mock.callback!({ id: "another-player", heardTracking: true });
+    expect(audio.ownsHeard()).toBe(false);
+    mock.callback!({
+      id: audio.id,
+      episodeId: "previous-episode",
+      position: 0,
+      duration: 10,
+      playing: false,
+      ready: true,
+      ended: false,
+      heardTracking: true,
+    });
+    expect(audio.ownsHeard()).toBe(false);
+    mock.callback!({
+      id: audio.id,
+      episodeId: "heard-episode",
+      position: 0,
+      duration: 10,
+      playing: false,
+      ready: true,
+      ended: false,
+      heardTracking: true,
+    });
+    expect(audio.ownsHeard()).toBe(true);
+    mock.callback!({
+      id: audio.id,
+      position: 0,
+      duration: 10,
+      playing: false,
+      ready: true,
+      ended: false,
+    });
+    expect(audio.ownsHeard()).toBe(false);
+    audio.dispose();
+  },
+);
+
+it(
+  "uses the live system-resumed clock " + "before dispatching loadedmetadata",
+  async () => {
+    mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 4000 });
+    const audio = nativeAudio("file:///episode.m4a", {
+      keepAlive: true,
+      resumeOwner: "account-a",
+      resumeEpisodeId: "episode-4",
+    }) as any;
+    let checkpoint: number | null = null;
+    audio.addEventListener("loadedmetadata", () => {
+      checkpoint = audio.resumeCheckpointMs();
+    });
+    audio.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    mock.callback!({
+      id: audio.id,
+      position: 6.125,
+      duration: 60,
+      playing: true,
+      ready: true,
+      ended: false,
+      resumePositionMs: 6125,
+    });
+    expect(checkpoint).toBe(6125);
+    expect(audio.paused).toBe(false);
+    audio.dispose();
+  },
+);
+
+it(
+  "loads an account-scoped native " + "checkpoint after a cold app start",
+  async () => {
+    mock.checkpoint.mockResolvedValueOnce({ found: true, positionMs: 300_359 });
+    const audio = nativeAudio("file:///episode.m4a", {
+      keepAlive: true,
+      resumeOwner: "account-a",
+      resumeEpisodeId: "episode-4",
+    }) as any;
+
+    audio.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mock.checkpoint).toHaveBeenCalledWith({
+      owner: "account-a",
+      episodeId: "episode-4",
+    });
+    expect(mock.load).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "file:///episode.m4a",
+        startMs: 300_359,
+        owner: "account-a",
+        episodeId: "episode-4",
+      }),
+    );
+    expect(audio.resumeCheckpointMs()).toBe(300_359);
+    audio.dispose();
+  },
+);
+it(
+  "reloads a retained recording when " + "its account checkpoint owner changes",
+  () => {
+    const audio = nativeAudio("file:///episode.m4a", {
+      keepAlive: true,
+      resumeOwner: "account-a",
+      resumeEpisodeId: "episode-4",
+    }) as any;
+    audio.load();
+
+    audio.setResumeIdentity("account-b", "episode-4");
+
+    expect(audio.src).toBe("");
+    audio.dispose();
+  },
+);
 it("retains an episode player for a transcript remount", () => {
   const first = nativeAudio("file:///episode.m4a", { keepAlive: true });
   const remounted = nativeAudio("", { keepAlive: true });
   expect(remounted).toBe(first);
   (first as any).dispose();
 });
+it(
+  "restores the retained episode paused at its exact position after Reader " +
+    "audio closes",
+  async () => {
+    const episode = nativeAudio("file:///episode.m4a", {
+      keepAlive: true,
+    }) as any;
+    episode.setMediaInfo({
+      title: "Episode 4",
+      episodeId: "episode-4",
+      lineStartsMs: [0, 20_000],
+    });
+    episode.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const episodeId = mock.load.mock.calls.at(-1)![0].id;
+    mock.callback!({
+      id: episodeId,
+      episodeId: "episode-4",
+      position: 47.125,
+      duration: 300,
+      ready: true,
+      playing: false,
+      ended: false,
+    });
+
+    const reader = nativeAudio("file:///reader.m4a") as any;
+    expect(mock.pause).toHaveBeenLastCalledWith({ id: episodeId });
+    reader.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const readerId = mock.load.mock.calls.at(-1)![0].id;
+    mock.callback!({
+      id: readerId,
+      position: 3,
+      duration: 30,
+      ready: true,
+      playing: false,
+      ended: false,
+    });
+    reader.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const restored = mock.load.mock.calls.at(-1)![0];
+    expect(restored).toMatchObject({
+      url: "file:///episode.m4a",
+      startMs: 47_125,
+    });
+    expect(mock.info).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: restored.id,
+        title: "Episode 4",
+        episodeId: "episode-4",
+      }),
+    );
+    expect(mock.play).not.toHaveBeenCalledWith({ id: restored.id });
+    episode.dispose();
+  },
+);
 it(
   "reconciles a remounted player with " + "the native service's live state",
   async () => {
@@ -73,6 +255,8 @@ it(
       endMs: 5000,
     });
     const end = vi.fn();
+    const timeupdate = vi.fn();
+    audio.addEventListener("timeupdate", timeupdate);
     audio.addEventListener("ended", end);
     const state = {
       id,
@@ -88,9 +272,13 @@ it(
     mock.callback!(state);
     expect(audio.currentTime).toBe(5);
     expect(end).toHaveBeenCalledTimes(1);
+    expect(timeupdate).toHaveBeenCalledTimes(1);
     (audio as any).dispose();
     await Promise.resolve();
-    expect(mock.stop).toHaveBeenCalledWith({ id });
+    // Transient disposal must release the clip without retiring the service
+    // underneath the next Review replay. The physical Pixel reproduced that
+    // race.
+    expect(mock.stop).toHaveBeenCalledWith({ id, keepService: true });
     expect(mock.remove).toHaveBeenCalledOnce();
   },
 );
@@ -116,6 +304,114 @@ it(
       ended: false,
     });
     expect(audio.currentTime).toBe(0);
+  },
+);
+it(
+  "replaces an ended episode without stopping the foreground service " +
+    "between loads",
+  async () => {
+    const audio = nativeAudio("file:///first.m4a");
+    audio.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const first = mock.load.mock.calls.at(-1)![0].id;
+    mock.callback!({
+      id: first,
+      position: 10,
+      duration: 10,
+      ready: true,
+      playing: false,
+      ended: true,
+    });
+
+    audio.src = "file:///second.m4a";
+    audio.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = mock.load.mock.calls.at(-1)![0].id;
+
+    expect(second).not.toBe(first);
+    expect(mock.stop).not.toHaveBeenCalled();
+    mock.callback!({
+      id: second,
+      position: 0,
+      duration: 20,
+      ready: true,
+      playing: false,
+      ended: false,
+    });
+    await audio.play();
+    expect(mock.play).toHaveBeenLastCalledWith({ id: second });
+    (audio as any).dispose();
+  },
+);
+it(
+  "adopts a successor advanced by the native service while the WebView was " +
+    "frozen",
+  async () => {
+    const audio = nativeAudio("file:///first.m4a", {
+      keepAlive: true,
+      resumeOwner: "account-a",
+      resumeEpisodeId: "episode-1",
+    }) as any;
+    audio.setMediaInfo({
+      title: "Episode 1",
+      episodeId: "episode-1",
+      lineStartsMs: [],
+    });
+    audio.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const id = mock.load.mock.calls.at(-1)![0].id;
+    mock.callback!({
+      id,
+      episodeId: "episode-1",
+      position: 8,
+      duration: 10,
+      ready: true,
+      playing: true,
+      ended: false,
+    });
+    let changedAt = -1;
+    const changed = vi.fn(() => {
+      changedAt = audio.currentTime;
+    });
+    audio.addEventListener("trackchange", changed);
+
+    await audio.queueNext("file:///second.m4a", {
+      title: "Episode 2",
+      episodeId: "episode-2",
+      lineStartsMs: [],
+    });
+    expect(mock.queue).toHaveBeenCalledWith({
+      id,
+      url: "file:///second.m4a",
+      title: "Episode 2",
+      episodeId: "episode-2",
+      lineStartsMs: [],
+    });
+
+    mock.callback!({
+      id,
+      episodeId: "episode-2",
+      position: 1,
+      duration: 20,
+      ready: true,
+      playing: true,
+      ended: false,
+    });
+    expect(changed).toHaveBeenCalledOnce();
+    // The event sees the successor's state, rather than the completed source's
+    // final clock, before React changes the keyed PlayerView.
+    expect(changedAt).toBe(1);
+    expect(audio.src).toBe("file:///second.m4a");
+    expect(audio.currentTime).toBe(1);
+    // The keyed React view now adopts the successor. This must not invalidate
+    // the source, restart it at zero, or leave it paused waiting for metadata.
+    audio.setResumeIdentity("account-a", "episode-2");
+    expect(audio.src).toBe("file:///second.m4a");
+    expect(audio.paused).toBe(false);
+    expect(mock.load).toHaveBeenCalledTimes(1);
+    audio.setResumeIdentity("account-b", "episode-2");
+    expect(audio.src).toBe("");
+    audio.dispose();
   },
 );
 it("cannot start a pending load after the view has unmounted", async () => {

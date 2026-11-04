@@ -310,7 +310,7 @@ fn field_candidates(
     note: &NoteInfo,
     reportable: &impl Fn(&str) -> Vec<String>,
 ) -> Vec<(String, String)> {
-    const PREFERRED: [&str; 8] = [
+    const PREFERRED: [&str; 9] = [
         "expression",
         "word",
         "vocabulary",
@@ -319,6 +319,7 @@ fn field_candidates(
         "front",
         "sentence",
         "text",
+        "back",
     ];
     for name in PREFERRED {
         let Some(raw) = note
@@ -1469,14 +1470,14 @@ mod tests {
             model_name: "Reversed".into(),
             fields: HashMap::from([
                 (
-                    "Expression".into(),
+                    "Front".into(),
                     NoteField {
                         value: "our company".into(),
                         order: 0,
                     },
                 ),
                 (
-                    "Sentence".into(),
+                    "Back".into(),
                     NoteField {
                         value: "弊社です。".into(),
                         order: 1,

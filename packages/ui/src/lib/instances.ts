@@ -79,8 +79,9 @@ export const episodeCache = new EpisodeCache({
 
 /**
  * Fire-and-forget drain. Safe to call after every enqueue and on 'online':
- * OfflineQueue.drain is single-flight and stops on the first failure, so
- * spamming this is cheap. Routes markKnown → cloud, heard/flag → daemon.
+ * OfflineQueue.drain is single-flight and stops on transient failures;
+ * permanent heard-ID conflicts stay queued without blocking later events.
+ * Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
   void queue.drain(api, daemonApi).catch(() => {

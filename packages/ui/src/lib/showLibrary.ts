@@ -10,7 +10,17 @@
 // (If a third caller ever appears, fold the fetch+refresh below and
 // EpisodeList's `load`/`refresh` into one hook then.)
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { withSavedEpisodes } from "./episodeDownloads";
 import { useSavedEpisodeLibrary } from "./savedEpisodeLibrary";
 import { useAppLang } from "./appLang";
@@ -151,9 +161,17 @@ function byNewest(
   return b.newestAtMs - a.newestAtMs;
 }
 
-export function useShowLibrary(): ShowLibrary {
+const EMPTY_SHOW_LIBRARY: ShowLibrary = {
+  shows: [],
+  episodes: [],
+  loading: false,
+  unwired: true,
+  error: null,
+};
+
+function useShowLibrarySource(enabled = true): ShowLibrary {
   const lang = useAppLang();
-  const saved = useSavedEpisodeLibrary();
+  const saved = useSavedEpisodeLibrary(enabled);
   const audioSync = useAudioSync();
   const revision = useLibraryRevision();
   const unwired = !daemonApi.hasBaseUrl;
@@ -176,6 +194,7 @@ export function useShowLibrary(): ShowLibrary {
 
   const fetchLocal = useCallback(
     (silent: boolean) => {
+      if (!enabled) return;
       if (unwired) {
         setLocal([]);
         return;
@@ -195,16 +214,18 @@ export function useShowLibrary(): ShowLibrary {
           }
         });
     },
-    [unwired],
+    [enabled, unwired],
   );
 
   useEffect(() => {
+    if (!enabled) return;
     fetchLocal(false);
-  }, [fetchLocal, revision]);
+  }, [enabled, fetchLocal, revision]);
 
   // A capture finishing in the browser must show up without navigating away
   // and back; focus catches the tab switch, the interval covers sitting still.
   useEffect(() => {
+    if (!enabled) return;
     const onWake = () => {
       if (!document.hidden) fetchLocal(true);
     };
@@ -216,11 +237,12 @@ export function useShowLibrary(): ShowLibrary {
       document.removeEventListener("visibilitychange", onWake);
       window.clearInterval(timer);
     };
-  }, [fetchLocal]);
+  }, [enabled, fetchLocal]);
 
   // Drive is best-effort: not connected on this device, or a revoked grant,
   // just leaves the synced half empty.
   useEffect(() => {
+    if (!enabled) return;
     if (!audioSync.enabled) {
       setDriveEps([]); // nothing to wait for
       return;
@@ -255,9 +277,10 @@ export function useShowLibrary(): ShowLibrary {
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [audioSync.enabled]);
+  }, [enabled, audioSync.enabled]);
 
   return useMemo(() => {
+    if (!enabled) return EMPTY_SHOW_LIBRARY;
     const merged = mergeLibrary(
       local ?? [],
       withSavedEpisodes(driveEps ?? [], saved ?? []),
@@ -275,5 +298,25 @@ export function useShowLibrary(): ShowLibrary {
       unwired,
       error,
     };
-  }, [local, driveEps, saved, lang, unwired, error]);
+  }, [enabled, local, driveEps, saved, lang, unwired, error]);
+}
+
+const ShowLibraryContext = createContext<ShowLibrary | null>(null);
+
+/** Share the polling library source across the shell and every active page. */
+export function ShowLibraryProvider({ children }: { children: ReactNode }) {
+  const library = useShowLibrarySource();
+  return createElement(
+    ShowLibraryContext.Provider,
+    { value: library },
+    children,
+  );
+}
+
+export function useShowLibrary(): ShowLibrary {
+  const shared = useContext(ShowLibraryContext);
+  // Keep a stable hook shape for independently rendered components while the
+  // production provider disables this fallback's I/O completely.
+  const local = useShowLibrarySource(shared === null);
+  return shared ?? local;
 }
