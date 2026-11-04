@@ -56,6 +56,8 @@ env:
   REGION: asia-northeast2
   SERVICE: savi-cloud
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+  DB_POOL_MAX: 3
+  CLOUD_MAX_INSTANCES: 2
 
 jobs:
   # Compile-only, and deliberately not a dependency of `deploy`: a broken build
@@ -96,8 +98,9 @@ jobs:
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
       IS_PROD: >-
-        ${{ github.event_name == 'push'
-        || github.event_name == 'workflow_dispatch' }}
+        ${{ github.ref == 'refs/heads/main'
+        && (github.event_name == 'push'
+        || github.event_name == 'workflow_dispatch') }}
       # `draft == false` (SV-51): a draft PR does not get a backend preview
       # even if already labeled — building one is the same 1× compute either
       # way, but the point of a draft is "not ready for anyone to look at yet."
@@ -130,6 +133,8 @@ jobs:
           env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
           || env.IS_CLEANUP == 'true'
         uses: google-github-actions/setup-gcloud@v2
+        with:
+          version: ">= 552.0.0"
 
       - name: Deploy production
         if: env.IS_PROD == 'true'
@@ -148,8 +153,13 @@ jobs:
           # of passively inheriting drift. This is a personal-scale service
           # (two users) — the trade is an occasional cold start after idle,
           # not a latency budget worth paying an always-warm instance for.
+          DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX"
+          DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-production"
+          DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=0 \
+            --min-instances=0 --max="$CLOUD_MAX_INSTANCES" \
+            --max-instances="$CLOUD_MAX_INSTANCES" \
+            --update-env-vars="$DEPLOY_ENV" \
             --region "$REGION" --project "$PROJECT_ID" \
             --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
@@ -169,9 +179,14 @@ jobs:
           # waste (nobody's requests reach it by default), and see the
           # production deploy step above for why this is pinned rather than
           # inherited.
+          DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=1"
+          DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM"
+          DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" \
             --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
+            --tag "pr-$PR_NUM" --no-traffic \
+            --min-instances=0 --max-instances=1 \
+            --update-env-vars="$DEPLOY_ENV" \
             --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is

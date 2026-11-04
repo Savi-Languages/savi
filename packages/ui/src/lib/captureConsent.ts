@@ -53,6 +53,7 @@ export type ConsentState =
   | { status: "accepted"; consent: CaptureConsent }
   | { status: "needed" };
 
+let consentGeneration = 0;
 let current: ConsentState = { status: "unknown" };
 const listeners = new Set<() => void>();
 
@@ -87,14 +88,16 @@ function parse(value: unknown): CaptureConsent | null {
  * silently let capture proceed either. The caller waits.
  */
 export async function loadCaptureConsent(api: ApiClient): Promise<void> {
+  const generation = ++consentGeneration;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("captureConsent");
+    if (generation !== consentGeneration) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
   } catch {
-    current = { status: "unknown" };
+    if (generation === consentGeneration) current = { status: "unknown" };
   } finally {
-    emit();
+    if (generation === consentGeneration) emit();
   }
 }
 
@@ -108,11 +111,13 @@ export async function loadCaptureConsent(api: ApiClient): Promise<void> {
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
+  const generation = ++consentGeneration;
   const consent: CaptureConsent = {
     acceptedAtMs: Date.now(),
     version: CONSENT_VERSION,
   };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
+  if (generation !== consentGeneration) return;
   current = { status: "accepted", consent };
   emit();
 }
@@ -120,6 +125,7 @@ export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
 /** Reset to `unknown` — used on sign-out so the next account starts clean
  *  rather than inheriting the previous user's answer. */
 export function resetCaptureConsent(): void {
+  consentGeneration++;
   current = { status: "unknown" };
   emit();
 }
