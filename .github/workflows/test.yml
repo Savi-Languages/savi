@@ -1,25 +1,24 @@
 name: Tests
 
-# Merges into main, and manual runs. NOT pull requests: PR-time testing was
-# removed on purpose — PRs get only their preview deploys (deploy-web.yml,
-# and deploy-cloud.yml behind the `backend preview` label), and the suite
-# below runs once the change lands. A failure here therefore shows up on main,
-# after the merge; run the checks locally (or *Run workflow* on the branch)
-# before merging anything where that matters.
+# Merges into main, manual runs, and the 1× jobs on every push to a PR that is
+# ready for review. PR-time testing was removed once (#76) and came back when
+# a merge went red on two failures these jobs would have caught before it. The
+# platform tier stays off PRs: that is where the minutes went.
 #
 # Two tiers (SV-51). A private repo is billed 10× for macOS minutes and 2× for
 # Windows. Now:
 #
-#   • `rust (ubuntu)`, `typescript`, `mobile-review` run on EVERY merge, all on
-#     1× runners: savi-core (with its perf guard), savi-cloud, the version and
-#     script checks, plus a cross-check of savi-daemon for
+#   • `rust (ubuntu)`, `typescript`, `mobile-review` run on EVERY merge and PR
+#     push, all on 1× runners: savi-core (with its perf guard), savi-cloud, the
+#     version and script checks, plus a cross-check of savi-daemon for
 #     x86_64-pc-windows-gnu so it — and every `cfg(windows)` arm — keeps
 #     compiling. (The daemon's TESTS cannot run on Linux; see the job.)
 #   • `rust (macos-latest)` / `rust (windows-latest)` — savi-core and
-#     savi-daemon tests on the two shipping hosts — run only when `gate` says
-#     the change could behave differently per host: a platform-sensitive
-#     path, a file with a platform `cfg` on either side of the merge's diff,
-#     or a manual run. The rule is .github/scripts/platform-gate.sh.
+#     savi-daemon tests on the two shipping hosts — never run on a PR, and on a
+#     merge only when `gate` says the change could behave differently per host:
+#     a platform-sensitive path, a file with a platform `cfg` on either side of
+#     the merge's diff, or a manual run. The rule is
+#     .github/scripts/platform-gate.sh.
 #
 # The trade named in docs/ci-cd.md: on an ordinary merge the daemon is
 # compiled but its tests are not run, and a change OUTSIDE the gate's paths
@@ -28,6 +27,11 @@ name: Tests
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    # ready_for_review: leaving draft fires no other event, so without it a PR
+    # opened as a draft would sit untested until its next push.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
 
 # A force-push should not leave two runs racing over the same branch.
@@ -43,6 +47,7 @@ permissions:
 jobs:
   mobile-review:
     name: mobile review (Chromium + WebKit)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -83,6 +88,7 @@ jobs:
     # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
     # leg — the wrong host at ten times the price.
     name: rust (ubuntu)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -160,6 +166,9 @@ jobs:
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
     name: platform gate
+    # Skipped on a PR, which also skips `rust-platforms`: a job does not run
+    # when something it needs was skipped.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -267,6 +276,7 @@ jobs:
     # package with a `test` or `typecheck` script is picked up with no edit
     # here, which is exactly how packages/ui went years without CI coverage.
     name: typescript
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
