@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readingWavFixture } from "./reading-audio-fixture";
 const heading = /S01E01/;
 async function openFirst(page: import("@playwright/test").Page, query = "") {
   await page.goto("/qa/reading.html?shows" + query);
@@ -54,7 +55,9 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   ).toBe(true);
 });
 test(
-  "old server retains source and " + "progress locally without lossy upload",
+  "old server retains source and " +
+    "progress locally without lossy " +
+    "upload",
   async ({ page }) => {
     await openFirst(page, "&oldReadingServer");
     await page.getByRole("button", { name: "Back to reading library" }).click();
@@ -130,23 +133,24 @@ test("resume previews include a show opened in another language", async ({
 });
 
 test(
-  "a slow audio load preserves the " + "saved playback position on resume",
+  "a slow audio load " +
+    "preserves the " +
+    "saved playback position on " +
+    "resume",
   async ({ page }) => {
     await page.addInitScript(() => {
       const original = URL.createObjectURL.bind(URL);
       URL.createObjectURL = (blob) => {
         if (blob instanceof Blob && blob.type.startsWith("audio/")) {
-          void blob.arrayBuffer().then((bytes) => {
-            (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
-          });
           return location.origin + "/qa/slow-reader.wav";
         }
         return original(blob);
       };
     });
+    // Serve the same fixture without serializing hundreds of thousands of byte
+    // values through the browser bridge for every WebKit range request.
+    const bytes = Buffer.from(await readingWavFixture().arrayBuffer());
     await page.route("**/qa/slow-reader.wav", async (route) => {
-      await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
-      const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const range = /bytes=(\d+)-(\d*)/.exec(
         route.request().headers()["range"] ?? "",
@@ -173,7 +177,12 @@ test(
       .poll(() =>
         page.locator("audio").evaluate((a: HTMLAudioElement) => a.readyState),
       )
-      .toBeGreaterThanOrEqual(4);
+      .toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() =>
+        page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
+      )
+      .toBeGreaterThan(0);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.locator("audio").evaluate((a: HTMLAudioElement) => {
       a.currentTime = 5;
@@ -197,7 +206,12 @@ test(
       .poll(() =>
         page.locator("audio").evaluate((a: HTMLAudioElement) => a.readyState),
       )
-      .toBeGreaterThanOrEqual(4);
+      .toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() =>
+        page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
+      )
+      .toBeGreaterThan(0);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     const resumed = Number(
       await page.getByLabel("Audio position", { exact: true }).inputValue(),

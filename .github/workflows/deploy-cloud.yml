@@ -18,7 +18,8 @@ name: Deploy savi-cloud (Cloud Run)
 #
 # Backend previews are LABEL-gated (each is a full Rust build); the tagged
 # revision scales to zero, so it costs ~nothing at rest. A preview inherits the
-# live service's env vars, so it hits the prod Supabase — use a throwaway user.
+# live service's env vars, so it hits prod Supabase. Mutation QA belongs in an
+# isolated local database, never a preview account on the shared database.
 # Runtime secrets live on the service; `gcloud run deploy --image` preserves
 # them, so none touch CI.
 
@@ -116,6 +117,13 @@ jobs:
         && contains(github.event.pull_request.labels.*.name,
         'backend preview') }}
     steps:
+      - name: Reject production dispatch from an unmerged branch
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && github.ref != 'refs/heads/main'
+        run: |
+          echo 'Production releases require the user-merged main branch.' >&2
+          exit 1
       - name: Checkout
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
         uses: actions/checkout@v4
@@ -143,22 +151,18 @@ jobs:
           gcloud builds submit --config cloudbuild.yaml \
             --substitutions "_IMAGE=$IMAGE,_GIT_SHA=$GITHUB_SHA" \
             --project "$PROJECT_ID"
-          # --min-instances=0 EXPLICIT (SV-51): `gcloud run deploy` otherwise
-          # just carries forward whatever the previous revision had — it
-          # neither sets scale-to-zero nor breaks it, so a one-off manual
-          # change (Console, `gcloud run services update`, anyone with
-          # project access) drifts the service away from it with nothing to
-          # catch or revert that on the next merge. Pinning it here makes
-          # every production deploy actively re-assert scale-to-zero instead
-          # of passively inheriting drift. This is a personal-scale service
-          # (two users) — the trade is an occasional cold start after idle,
-          # not a latency budget worth paying an always-warm instance for.
-          DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX"
+          # Persistent review jobs must progress without an active HTTP request.
+          # Instance-based CPU and one warm production instance keep the bounded
+          # worker alive. This intentionally trades scale-to-zero for background
+          # progress; leases recover jobs after restarts. Preview workers stay
+          # off.
+          DEPLOY_ENV="SAVI_REVIEW_WORKER=1"
+          DEPLOY_ENV+=",SAVI_DB_MAX_CONNECTIONS=$DB_POOL_MAX"
           DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-production"
           DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=1"
-          DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
-            --min-instances=0 --max="$CLOUD_MAX_INSTANCES" \
+            --min-instances=1 --no-cpu-throttling \
+            --max="$CLOUD_MAX_INSTANCES" \
             --max-instances="$CLOUD_MAX_INSTANCES" \
             --update-env-vars="$DEPLOY_ENV" \
             --region "$REGION" --project "$PROJECT_ID" \
@@ -168,6 +172,9 @@ jobs:
           BODY=$(curl -fsS "$URL/v2/health")
           echo "GET $URL/v2/health -> '$BODY'"
           test "$BODY" = "ok"
+          curl --fail --silent --show-error --retry 5 \
+            --retry-delay 5 --retry-all-errors \
+            "$URL/v2/review-worker/health"
 
       - name: Deploy preview (no traffic)
         if: env.IS_PREVIEW == 'true'
@@ -180,10 +187,10 @@ jobs:
           # waste (nobody's requests reach it by default), and see the
           # production deploy step above for why this is pinned rather than
           # inherited.
-          DEPLOY_ENV="SAVI_DB_MAX_CONNECTIONS=1"
+          DEPLOY_ENV="SAVI_REVIEW_WORKER=0"
+          DEPLOY_ENV+=",SAVI_DB_MAX_CONNECTIONS=1"
           DEPLOY_ENV+=",SAVI_DB_APPLICATION_NAME=savi-preview-$PR_NUM"
           DEPLOY_ENV+=",SAVI_HEARD_RECEIPT_GC=0"
-          DEPLOY_ENV="$DEPLOY_ENV"
           gcloud run deploy "$SERVICE" \
             --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
             --tag "pr-$PR_NUM" --no-traffic \

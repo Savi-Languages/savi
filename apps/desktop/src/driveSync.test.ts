@@ -925,3 +925,46 @@ describe("appProperties byte fitting", () => {
     expect(bytes(fitted)).toBeLessThanOrEqual(124 - bytes("saviTitle"));
   });
 });
+
+describe("review preparation before Drive reclamation", () => {
+  it.each([false, "failure"])(
+    "retains verified uploads while preparation is pending: %s",
+    async (outcome) => {
+      const { fetchFn, calls } = daemonFetch({});
+      const result = await driveSyncCycle(
+        deps({
+          fetchFn,
+          beforeReclaim: async () => {
+            if (outcome === "failure") throw new Error("offline");
+            return false;
+          },
+        }),
+      );
+      expect(result.uploaded).toBe(4);
+      expect(result.keptLocal).toBe(1);
+      expect(result.deleted).toBe(0);
+      expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+      expect(result.note).toContain("vocabulary preparation");
+    },
+  );
+  it("reclaims after acknowledgment", async () => {
+    const result = await driveSyncCycle(
+      deps({ beforeReclaim: async () => true }),
+    );
+    expect(result.deleted).toBe(1);
+  });
+  it("retains files when account changes during preparation", async () => {
+    let token = "first";
+    const result = await driveSyncCycle(
+      deps({
+        cloudToken: () => token,
+        beforeReclaim: async () => {
+          token = "second";
+          return true;
+        },
+      }),
+    );
+    expect(result.deleted).toBe(0);
+    expect(result.keptLocal).toBe(1);
+  });
+});

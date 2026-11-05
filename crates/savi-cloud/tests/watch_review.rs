@@ -11,8 +11,14 @@ fn app() -> axum::Router {
     app_with_ai(None)
 }
 fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
+    app_with_store(Arc::new(InMemoryStore::default()), ai)
+}
+fn app_with_store(
+    store: Arc<InMemoryStore>,
+    ai: Option<Arc<savi_cloud::ai::AiState>>,
+) -> axum::Router {
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         reading_evidence_cache: Default::default(),
         coverage_cache: Default::default(),
@@ -222,16 +228,37 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
     use savi_cloud::store::{PgStore, Store};
-    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+    let url = if let Ok(base) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") {
+        let mut parsed = url::Url::parse(&base).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert!(matches!(parsed.port(), Some(55439 | 55441)));
+        let pool = sqlx::PgPool::connect(&base)
+            .await
+            .expect("configured test database must be reachable");
+        let name = format!("savi79_contract_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!(
+            "CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'"
+        ))
+        .execute(&pool)
+        .await
+        .expect("isolated test database creation");
+        pool.close().await;
+        parsed.set_path(&format!("/{name}"));
+        parsed.to_string()
+    } else if let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") {
+        let parsed = url::Url::parse(&url).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert_eq!(parsed.path(), "/savi_feature_test");
+        url
+    } else {
         return;
     };
-    let parsed = url::Url::parse(&url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/savi_feature_test");
     let store = PgStore::connect_for_tests(&url).await.unwrap();
+    store.migrate().await.unwrap();
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         text_timing: "timed".into(),
+        learning_point: None,
         id: "test-line".into(),
         lang: "ja".into(),
         episode_id: "test:1".into(),
@@ -1448,5 +1475,317 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
             .await
             .0,
         StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn savi_owned_vocabulary_blocks_legacy_snapshot_discoveries() {
+    let a = app();
+    for key in ["saviEpisodeDiscoveries", "saviBackgroundReview"] {
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            &format!("/v2/settings/{key}"),
+            serde_json::json!({"value":true,"updatedAtMs":1}),
+        )
+        .await;
+    }
+    let (_, result) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review/discover",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(result["enabled"], false);
+    let input = serde_json::json!({
+        "lang":"ja",
+        "episodeId":"test",
+        "subtitles":"1\n00:00:01,000 --> 00:00:02,000\n食べました\n",
+        "watchedStartsMs":[1000]
+    });
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "POST",
+            "/v2/watch-review/discover",
+            input
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn one_time_baseline_accepts_realistic_size_and_stops_recurring_anki() {
+    use serde_json::json;
+    let a = app();
+    let records: Vec<_> = (0..1200)
+        .map(|n| {
+            json!({
+                "id":format!("seed:{n}"),
+                "forms":[format!("語{n}")],
+                "meaning":"x".repeat(2000),
+                "source":"confirmed",
+                "points":[]
+            })
+        })
+        .collect();
+    let body = json!({"records":records});
+    let path = "/v2/watch-review/baseline";
+    assert_eq!(
+        req(&a, "", "PUT", path, body.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, result) =
+        req(&a, "Bearer dev:a", "PUT", path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["imported"], true);
+    assert_eq!(
+        req(&a, "Bearer dev:a", "PUT", path, body).await.1["imported"],
+        false
+    );
+    let snapshot = json!({"lang":"ja","observedAtMs":1,"entries":[]});
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            "/v2/watch-review/knowledge",
+            snapshot
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, settings) =
+        req(&a, "Bearer dev:a", "GET", "/v2/settings", json!(null)).await;
+    assert_eq!(
+        settings["settings"]["saviVocabularyBootstrapped"]["value"],
+        true
+    );
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut hover = item();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1800.into();
+    let (status, result) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", hover).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        result["error"].as_str().unwrap().contains("paused"),
+        "never resume the legacy selector after bootstrap"
+    );
+}
+
+#[tokio::test]
+async fn conditional_review_read_omits_history_and_invalidates_on_action() {
+    let store = Arc::new(InMemoryStore::default());
+    let a = app_with_store(store.clone(), None);
+    let (_, initial) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    let old = initial["revision"].as_str().unwrap();
+    let path = format!("/v2/watch-review?previous={old}");
+    let (_, unchanged) =
+        req(&a, "Bearer dev:a", "GET", &path, serde_json::Value::Null).await;
+    assert!(unchanged.get("items").is_none());
+    assert!(unchanged.get("aiDecisions").is_none());
+    let before = store.review_snapshot_reads();
+    let mut bytes = 0;
+    for _ in 0..240 {
+        let (_, body) =
+            req(&a, "Bearer dev:a", "GET", &path, serde_json::Value::Null)
+                .await;
+        bytes += body.to_string().len();
+    }
+    assert_eq!(
+        store.review_snapshot_reads(),
+        before,
+        "an hour of 15-second polling must not fetch history"
+    );
+    assert!(
+        bytes < 256_000,
+        "unchanged Review responses exceeded 256 KB/hour: {bytes}"
+    );
+    println!(
+        "240 unchanged Review polls: {bytes} response bytes, zero history \
+         reads"
+    );
+
+    req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
+    let (_, changed) =
+        req(&a, "Bearer dev:a", "GET", &path, serde_json::Value::Null).await;
+    assert_ne!(changed["revision"], initial["revision"]);
+    assert!(!changed["items"].as_array().unwrap().is_empty());
+    assert_ne!(
+        req(
+            &a,
+            "Bearer dev:b",
+            "GET",
+            "/v2/watch-review",
+            serde_json::Value::Null
+        )
+        .await
+        .1["revision"],
+        changed["revision"]
+    );
+}
+
+#[tokio::test]
+async fn japanese_background_mode_does_not_capture_spanish_hovers() {
+    use serde_json::json;
+    let completion = concat!(
+        r#"{"decision":"save","category":"new_expression","focus":"preparar "#,
+        r#"la comida","quote":"Preparé la comida","meaning":"prepared the "#,
+        r#"food","reason":"Useful expression","novelty":"A reusable "#,
+        r#"collocation for meal "#,
+        r#"preparation","confidence":0.95,"targetLemmas":[]}"#,
+    );
+    let fake = Arc::new(
+        savi_cloud::ai::FakeLlm::default()
+            .with_chat("watch-review-openrouter", Ok(completion)),
+    );
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new(
+            "openrouter",
+            false,
+            "openrouter/free",
+        )],
+        vec![],
+        fake.clone(),
+    )));
+    for key in ["saviSavePausedHovers", "saviBackgroundReview"] {
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            &format!("/v2/settings/{key}"),
+            json!({"value":true,"updatedAtMs":1}),
+        )
+        .await;
+    }
+    let mut hover = item();
+    hover["lang"] = "es".into();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1800.into();
+    hover["lineText"] = "Preparé la comida".into();
+    let (status, body) = req(
+        &a,
+        "Bearer dev:a",
+        "POST",
+        "/v2/watch-review",
+        hover.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/watch-review/baseline",
+        json!({"records":[{"id":"seed",
+        "forms":["食べる"],
+        "meaning":"eat",
+        "source":"confirmed",
+    "points":[]}]}),
+    )
+    .await;
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviBackgroundReview",
+        json!({"value":false,"updatedAtMs":2}),
+    )
+    .await;
+    let (status, body) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", hover).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !fake.chat_calls().is_empty(),
+        "Spanish keeps its existing selector"
+    );
+}
+
+#[tokio::test]
+async fn background_upload_requires_transcript_consent_but_retirement_does_not()
+{
+    use serde_json::json;
+    let a = app();
+    let user = "Bearer dev:a";
+    req(
+        &a,
+        user,
+        "PUT",
+        "/v2/settings/saviBackgroundReview",
+        json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let upload = json!({"staged":true,"lines":[item()]});
+    assert_eq!(
+        req(&a, user, "POST", "/v2/watch-review/prepare", upload.clone())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    req(
+        &a,
+        user,
+        "PUT",
+        "/v2/settings/transcriptSync",
+        json!({"value":{"enabled":true},"updatedAtMs":2}),
+    )
+    .await;
+    let (status, staged) =
+        req(&a, user, "POST", "/v2/watch-review/prepare", upload).await;
+    assert_eq!(status, StatusCode::OK);
+    req(
+        &a,
+        user,
+        "PUT",
+        "/v2/settings/transcriptSync",
+        json!({"value":{"enabled":false},"updatedAtMs":3}),
+    )
+    .await;
+    let body = json!({
+        "sourceId":"captured:netflix:1",
+        "episodeId":"netflix:1",
+        "expectedRevision":0,
+        "analysisIds":staged["analysisIds"]
+    });
+    assert_eq!(
+        req(&a, user, "PUT", "/v2/watch-review/content", body)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let retired = json!({
+        "sourceId":"captured:netflix:1",
+        "episodeId":"netflix:1",
+        "expectedRevision":0,
+        "analysisIds":[],
+        "deleted":true
+    });
+    assert_eq!(
+        req(&a, user, "PUT", "/v2/watch-review/content", retired)
+            .await
+            .0,
+        StatusCode::OK
     );
 }

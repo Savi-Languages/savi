@@ -35,7 +35,7 @@ test(
     await page.goto("/qa/reading.html?expression=1&studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
+      .getByRole("button", { name: /^屋根 \(やね\)(?:, known)?: look up$/ })
       .click();
     await expect(
       page.getByRole("dialog", { name: "屋根裏", exact: true }),
@@ -135,7 +135,7 @@ test(
       .click();
     try {
       await page
-        .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+        .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
         .first()
         .click();
       await expect(
@@ -198,7 +198,7 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
     .click();
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),

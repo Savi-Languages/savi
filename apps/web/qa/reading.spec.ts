@@ -23,7 +23,7 @@ test(
       ),
     ).toBe(true);
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
@@ -31,8 +31,7 @@ test(
     await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
     await page
       .getByRole("button", {
-        name: "Translate selected word or phrase",
-        exact: true,
+        name: /^(Translate selected word or phrase|Update translation)$/,
       })
       .click();
     await expect(
@@ -148,8 +147,7 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     const word = page.getByRole("button", {
-      name: "猫 (ねこ): look up",
-      exact: true,
+      name: /^猫 \(ねこ\)(?:, known)?: look up$/,
     });
     await word.scrollIntoViewIfNeeded();
     await word.dispatchEvent("pointerdown", {

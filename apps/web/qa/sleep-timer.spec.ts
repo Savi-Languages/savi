@@ -119,7 +119,9 @@ test("expiry pauses real playback and permits deliberate resuming", async ({
   await expect(page.getByRole("status")).toContainText("Sleep timer finished");
   await expect
     .poll(() =>
-      page.evaluate(() => Number(localStorage.getItem("savi.pos:sample-ep2"))),
+      page.evaluate(() =>
+        Number(localStorage.getItem("savi.pos:qa-account:sample-ep2")),
+      ),
     )
     .toBeGreaterThanOrEqual(10_000);
   await expect(

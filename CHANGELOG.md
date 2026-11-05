@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.82.0 — Background Japanese review preparation
+
+- Prepare Japanese reviews in the background, using a one-time Savi vocabulary baseline and synchronized Known/Learn/Undo decisions. Preserve bounded database reads and playback caching.
+
 ## 0.81.1 — Persistent playback and bounded study refresh
 
 - Keep playback alive across navigation, account-settings recovery, and library metadata refreshes. Native Retry reloads a failed engine even when its URL is unchanged.

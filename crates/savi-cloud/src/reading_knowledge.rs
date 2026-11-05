@@ -13,7 +13,7 @@ use savi_core::{
 use std::{collections::HashMap, sync::Arc};
 
 pub(crate) struct ReadingKnowledge {
-    projection: Arc<Projections>,
+    pub(crate) projection: Arc<Projections>,
     anki: Arc<HashMap<String, bool>>,
     pub baseline: &'static str,
     pub observed_at_ms: Option<i64>,
@@ -24,16 +24,10 @@ impl ReadingKnowledge {
         user: &str,
         lang: &str,
     ) -> ApiResult<Self> {
-        let projection = crate::routes::projections(s, user, lang).await?;
-        Self::with_projection(s, user, lang, projection).await
-    }
-    pub async fn with_projection(
-        s: &Arc<AppState>,
-        user: &str,
-        lang: &str,
-        projection: Arc<Projections>,
-    ) -> ApiResult<Self> {
         let evidence = Self::evidence(s, user, lang).await?;
+        // Observe the cutover before selecting the projection, so retiring Anki
+        // and loading the Savi baseline happen in the same response.
+        let projection = crate::routes::projections(s, user, lang).await?;
         Ok(Self::from_evidence(lang, projection, &evidence))
     }
     pub async fn evidence(
@@ -41,6 +35,15 @@ impl ReadingKnowledge {
         user: &str,
         lang: &str,
     ) -> ApiResult<Arc<crate::reading_evidence_cache::Evidence>> {
+        // The indexed import marker is authoritative across instances. Never
+        // reuse a pre-cutover Anki cache, even while its TTL is still fresh.
+        if lang == "ja" && s.store.review_imported(user).await? {
+            s.deck_cache.observe_imported(user);
+            return Ok(Arc::new(crate::reading_evidence_cache::Evidence::new(
+                None,
+                "open_world",
+            )));
+        }
         let evidence = s
             .reading_evidence_cache
             .load(user, lang, || async {

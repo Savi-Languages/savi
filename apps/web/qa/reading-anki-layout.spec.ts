@@ -6,7 +6,7 @@ test("Anki audio option stays beside its label and toggles as one row", async ({
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
     .click();
   await page.getByText("Export to Anki", { exact: true }).click();
   const label = page

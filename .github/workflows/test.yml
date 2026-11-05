@@ -28,13 +28,21 @@ name: Tests
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      browser_probe:
+        description: >-
+          Diagnostic only: run Reading playback tests without Rust/build checks
+        type: boolean
+        default: false
 
 # A force-push should not leave two runs racing over the same branch.
 # Superseding an in-flight run is safe here — unlike the release workflow,
 # nothing is published.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: >-
+    tests-${{ github.ref }}-${{
+    inputs.browser_probe && 'probe' || 'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -42,9 +50,15 @@ permissions:
 
 jobs:
   mobile-review:
-    name: mobile review (Chromium + WebKit)
+    name: >-
+      ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
+      (Chromium + WebKit, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -56,16 +70,31 @@ jobs:
       - run: |
           pnpm --filter @savi/web exec playwright install \
             --with-deps chromium webkit
-      - run: pnpm test:mobile
+      # One viewport per runner, one browser worker: parallel WebKit media tests
+      # can starve playback timers on shared CI CPUs. Preserve every case and
+      # stop Playwright before our job budget to flush failure diagnostics.
+      - env:
+          BROWSER_PROBE: ${{ inputs.browser_probe }}
+        run: |
+          ARGS="--shard=${{ matrix.shard }}/6 --workers=1"
+          ARGS="$ARGS --global-timeout=660000"
+          if [ "$BROWSER_PROBE" = "true" ]; then
+            pnpm test:mobile qa/reading-playback-tools.spec.ts $ARGS
+          else
+            pnpm test:mobile $ARGS
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mobile-review-screenshots-and-traces
-          path: .test-runtime/mobile-review/results
+          name: mobile-review-screenshots-and-traces-${{ matrix.shard }}
+          path: |
+            .test-runtime/mobile-review/results
+            !.test-runtime/mobile-review/results/.playwright-artifacts-*/**
           include-hidden-files: true
           retention-days: 7
 
   rust:
+    if: ${{ !inputs.browser_probe }}
     # savi-core and savi-cloud, on the cheapest runner, every push.
     #
     # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
@@ -83,6 +112,13 @@ jobs:
     # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
     # leg — the wrong host at ten times the price.
     name: rust (ubuntu)
+    # Embedded Japanese dictionaries make each integration-test executable
+    # large. Keep assertions, but omit debug symbols and incremental artifacts
+    # in CI.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -107,7 +143,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: tests-ubuntu
+          key: tests-ubuntu-no-debug-v2
 
       - uses: pnpm/action-setup@v4
 
@@ -152,6 +188,14 @@ jobs:
       # schema changes land. The tests needing a live database skip themselves.
       - name: savi-cloud
         run: cargo test -p savi-cloud --features postgres
+
+      - name: PostgreSQL Review pipeline regressions (isolated service)
+        env:
+          SAVI_REVIEW_TEST_DATABASE_URL: >-
+            postgres://savi_egress@127.0.0.1:55441/postgres
+        run: |
+          cargo test -p savi-cloud --features postgres \
+            --test review_pipeline --test watch_review -- --test-threads=1
 
       - name: PostgreSQL egress consistency regressions (isolated service)
         env:
@@ -201,6 +245,7 @@ jobs:
   # (with its own tests, run right here) rather than in `paths:` filters,
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
+    if: ${{ !inputs.browser_probe }}
     name: platform gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -296,6 +341,7 @@ jobs:
         run: cargo test -p savi-daemon
 
   typescript:
+    if: ${{ !inputs.browser_probe }}
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
     # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above

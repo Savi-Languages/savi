@@ -18,7 +18,7 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
@@ -38,7 +38,7 @@ test(
     await page.goto("/qa/reading.html?studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
@@ -79,7 +79,7 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await page.getByText("Export to Anki", { exact: true }).click();
     await page.getByLabel("Card front", { exact: true }).selectOption("word");
@@ -113,7 +113,7 @@ test(
     await page.goto("/qa/reading.html?ankiFilePreview=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),

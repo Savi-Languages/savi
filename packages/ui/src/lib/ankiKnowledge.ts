@@ -147,6 +147,18 @@ export function refreshAnkiKnowledge(
       const settings = await api.getSettings("ankiKnowledge");
       if (requestGeneration !== generation || api.token !== cloudToken)
         return current;
+      if (
+        settings.settings.saviBackgroundReview?.value === true ||
+        settings.settings.saviVocabularyBootstrapped?.value === true
+      ) {
+        publish({
+          state: "idle",
+          note:
+            "Savi owns your vocabulary baseline. Recurring Anki sync is " +
+            "disabled.",
+        });
+        return current;
+      }
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {
         publish({
           state: "idle",

@@ -6,7 +6,7 @@ use crate::{
     AppState,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -17,6 +17,8 @@ use std::sync::Arc;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchItem {
+    #[serde(default)]
+    pub learning_point: Option<crate::review_pipeline::Point>,
     pub id: String,
     pub lang: String,
     pub episode_id: String,
@@ -85,28 +87,60 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) context: Vec<String>,
 }
+#[derive(Deserialize, Default)]
+pub struct ListQuery {
+    pub previous: Option<String>,
+}
 pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
+    Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let enabled = s
-        .store
-        .settings(&user)
-        .await?
+    let settings = s.store.settings(&user).await?;
+    let enabled = settings
         .get("saviSavePausedHovers")
         .is_some_and(|r| r.value == true);
-    let decisions: Vec<_> = s
-        .store
-        .watch_context_recent(&user)
-        .await?
-        .iter()
-        .filter_map(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-        .collect();
-    Ok(Json(serde_json::json!({
-        "items": s.store.watch_review_list(&user).await?,
-        "savePausedHovers": enabled,
-        "aiDecisions": decisions,
-    })))
+    let knowledge = s.store.review_revision(&user).await?;
+    // Read BEFORE loading items. A concurrent mutation makes the next poll miss
+    // this revision instead of blessing stale data with a newer cursor.
+    let revision = format!(
+        "{}:{}",
+        s.store.review_view_revision(&user).await?,
+        knowledge
+    );
+    let worker_health = crate::review_pipeline::worker_status(
+        s.store.review_worker_seen().await?,
+        savi_core::event::now_ms(),
+    );
+    let mut response = serde_json::json!({
+        "revision":revision,
+        "workerHealth":worker_health,
+        "knowledgeRevision":knowledge,
+            "contentProgress":s.store.review_progress(&user).await?,
+        "backgroundAnalysis":s.store.review_recent(&user).await?,
+        "savePausedHovers":enabled
+    });
+    if query.previous.as_deref() != Some(revision.as_str()) {
+        response["items"] =
+            serde_json::json!(s.store.watch_review_list(&user).await?);
+        response["aiDecisions"] = if settings
+            .get("saviVocabularyBootstrapped")
+            .is_some_and(|r| r.value == true)
+        {
+            serde_json::json!([])
+        } else {
+            serde_json::json!(s
+                .store
+                .watch_context_recent(&user)
+                .await?
+                .iter()
+                .filter_map(
+                    |v| serde_json::from_str::<serde_json::Value>(v).ok()
+                )
+                .collect::<Vec<_>>())
+        };
+    }
+    Ok(Json(response))
 }
 pub async fn save(
     State(s): State<Arc<AppState>>,
@@ -166,6 +200,34 @@ async fn save_inner(
         return Err(ApiError::bad_request(
             "Untimed text cannot attach a timed scene screenshot",
         ));
+    }
+    if b.kind == "hover" && b.lang == "ja" {
+        if let Some(image) = &b.screenshot_data_url {
+            if !valid_screenshot(image) {
+                return Err(ApiError::bad_request(
+                    "Invalid or oversized screenshot",
+                ));
+            }
+            s.store
+                .watch_context_put(
+                    &user,
+                    &screenshot_key(&b.lang, &b.episode_id, b.line_start_ms),
+                    image,
+                )
+                .await?;
+        }
+        if crate::review_pipeline::enabled(&s, &user).await? {
+            return crate::review_pipeline::interest(s, user, b).await;
+        }
+        if s.store.review_imported(&user).await? {
+            // Pausing the new mode must not silently restore the old Anki
+            // selector. The existing client outbox retains this hover until
+            // processing resumes.
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
+                "Savi vocabulary review is paused; enable background review to \
+                     process hovers",
+            ));
+        }
     }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {
@@ -326,6 +388,7 @@ async fn save_inner(
         "scheduled"
     };
     let item = WatchItem {
+        learning_point: None,
         id,
         lang: b.lang,
         episode_id: b.episode_id,
@@ -407,6 +470,37 @@ pub struct WatchAction {
     pub at_ms: i64,
 }
 
+/// Explicit knowledge corrections also feed the shared word projection, with
+/// the SAME durable action ID and timestamp. Store writes both atomically.
+pub fn word_action(
+    item: &WatchItem,
+    action: &WatchAction,
+) -> Option<savi_core::encounter::LearningAction> {
+    if item.learning_kind != "vocabulary" || item.focus.trim().is_empty() {
+        return None;
+    }
+    let lemma = item
+        .learning_point
+        .as_ref()
+        .map(|p| p.term.as_str())
+        .unwrap_or(item.focus.trim());
+    let mut event = match action.action.as_str() {
+        "already_known" => savi_core::encounter::LearningAction::marked_known(
+            &item.lang, lemma,
+        ),
+        "learn" | "undo_known" => {
+            savi_core::encounter::LearningAction::flagged(
+                &item.lang, lemma, None,
+            )
+        }
+        _ => return None,
+    };
+    event.id = action.id.to_string();
+    event.source = Some(format!("watch-review:{}", item.id));
+    event.occurred_at_ms = action.at_ms;
+    event.created_at_ms = action.at_ms;
+    Some(event)
+}
 /// Immutable actions project over the original record. Archive is a visibility
 /// flag so restore preserves both the admission state and retrieval schedule.
 pub fn apply_action(
@@ -429,6 +523,25 @@ pub fn apply_action(
         "bookmark" | "candidate" => {
             item.state = action.action.clone();
             item.dismissed = false;
+        }
+        "undo_known" => {
+            if item.feedback.as_deref() != Some("already_known") {
+                return Err("Only a known confirmation can be undone");
+            }
+            item.feedback = None;
+            item.state = if item.admitted_at_ms.is_some() {
+                "scheduled"
+            } else {
+                "candidate"
+            }
+            .into();
+        }
+        "learn" => {
+            item.feedback = None;
+            item.dismissed = false;
+            item.state = "scheduled".into();
+            item.due_at_ms = action.at_ms;
+            item.admitted_at_ms = Some(action.at_ms);
         }
         "admit" => {
             if item.state != "scheduled" {
@@ -612,6 +725,8 @@ pub async fn rate(
             | "bookmark"
             | "candidate"
             | "admit"
+            | "learn"
+            | "undo_known"
             | "listening"
             | "already_known"
             | "too_hard"
@@ -673,24 +788,9 @@ pub async fn rate(
         .ok_or_else(|| {
             ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
         })?;
-    if rating == "already_known" && !item.focus.trim().is_empty() {
-        // Same intent ID on retries. A failed event write can be repaired by
-        // retrying the rating without double-grading or duplicating knowledge.
-        let mut action = savi_core::encounter::LearningAction::marked_known(
-            &item.lang,
-            item.focus.trim(),
-        );
-        action.id = b.action_id.to_string();
-        action.source = Some(format!("watch-review:{}", item.id));
-        crate::routes::ingest(
-            &s,
-            &user,
-            savi_core::sync::EventBatch {
-                actions: vec![action],
-                ..Default::default()
-            },
-        )
-        .await?;
+    if matches!(rating.as_str(), "already_known" | "learn" | "undo_known") {
+        s.deck_cache.invalidate_user(&user);
+        s.deck_cache.invalidate_knowledge(&user);
     }
     Ok(Json(item))
 }

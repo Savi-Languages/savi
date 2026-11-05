@@ -1,12 +1,15 @@
 import { test, expect } from "@playwright/test";
 
 test(
-  "queued Anki failure and retry remain " + "visible in their active sheets",
+  "queued Anki failure " +
+    "and retry remain " +
+    "visible in their " +
+    "active sheets",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await page.getByText("Export to Anki", { exact: true }).click();
     await page

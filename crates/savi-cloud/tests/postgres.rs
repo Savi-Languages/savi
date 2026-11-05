@@ -527,6 +527,7 @@ async fn lemma_state_round_trips_on_real_postgres() {
         encountered_as,
         review_days: vec![20_291, 20_293],
         agg: savi_core::vocab::LemmaAgg {
+            knowledge_bucket: None,
             exposures: 9,
             exposure_days: [20_290i64, 20_291, 20_295].into_iter().collect(),
             first_seen_ms: Some(1_753_000_000_000),
@@ -743,6 +744,7 @@ async fn every_maturity_state_round_trips_on_real_postgres() {
             encountered_as: Vec::new(),
             review_days: Vec::new(),
             agg: savi_core::vocab::LemmaAgg {
+                knowledge_bucket: None,
                 exposures: 1,
                 exposure_days: Default::default(),
                 first_seen_ms: Some(1_753_000_000_000),

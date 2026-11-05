@@ -8,6 +8,7 @@ import {
   setPlaybackMediaInfo,
 } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
+import { prepareEpisodeVocabulary } from "../lib/reviewPreparation";
 import type { TargetWord } from "../lib/targets";
 import {
   Fragment,
@@ -646,6 +647,9 @@ export default function PlayerView({
       .then((s) => {
         if (cancelled) return;
         linesRef.current = s.lines;
+        void prepareEpisodeVocabulary(episode, s).catch(() => {
+          /* Durable retry occurs on next open; playback must not wait. */
+        });
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
           speechRef.current.addLine(line);

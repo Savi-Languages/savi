@@ -127,7 +127,10 @@ test("reader settings, replay controls, timer, and display persist", async ({
 });
 
 test(
-  "study actions, empty search, " + "finished filter, archive and restore",
+  "study actions, " +
+    "empty search, " +
+    "finished filter, archive and " +
+    "restore",
   async ({ page }, info) => {
     await page.goto("/qa/reading.html");
     await page
@@ -145,7 +148,7 @@ test(
     ).toHaveValue("");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: /^雨 \(あめ\)(?:, known)?: look up$/ })
       .click();
     await page
       .getByRole("button", { name: "Learn this word", exact: true })

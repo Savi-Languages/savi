@@ -193,9 +193,16 @@ const continuousEpisodes: LibraryEpisode[] = [
   },
 ];
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const pipelineQa = new URLSearchParams(location.search).has("pipeline");
+const nativeFetch = globalThis.fetch.bind(globalThis);
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (
+    pipelineQa &&
+    (path.startsWith("/v2/watch-review") || path.startsWith("/v2/settings"))
+  )
+    return nativeFetch(path, init);
   if (path === "/v2/settings")
     return respond({
       settings: {
@@ -415,9 +422,9 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
-  if (path === "/v2/events/heard") {
+  if (path === "/v2/events/heard" || path === "/v2/events/heard-once") {
     qaActivity.heard.push(body);
-    return respond({ ok: true });
+    return respond({ ok: true, eventId: body.eventId });
   }
   if (path === "/v2/events") {
     qaActivity.sessions.push(
@@ -539,7 +546,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
 };
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
-api.setToken(`x.${btoa(JSON.stringify({ sub: "qa-account" }))}.x`);
+api.setToken(
+  pipelineQa
+    ? "dev:review-qa"
+    : `x.${btoa(JSON.stringify({ sub: "qa-account" }))}.x`,
+);
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
 const playerAudioUrl = new URL(

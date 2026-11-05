@@ -97,7 +97,7 @@ function setup(items = [first, second, other]) {
           ...items.find((i) => `/${i.id}` === path),
           dueAtMs: Date.now() + 600000,
         }
-      : { items, savePausedHovers: false },
+      : { items, savePausedHovers: false, knowledgeRevision: 0 },
   );
   render(createElement(WatchingReview, { onBack: () => {} }));
 }
@@ -197,19 +197,14 @@ it(
     );
   },
 );
-it("rates a candidate directly without an admission step", async () => {
-  const candidate = { ...first, state: "candidate" };
-  setup([candidate]);
-  await enter();
-  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
-  expect(
-    screen.queryByRole("button", { name: "Add this moment to review" }),
-  ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
-  await screen.findByRole("heading", { name: "Episode complete" });
-  expect(mocks.request.mock.calls.find((c) => c[1] === "PUT")?.[2].rating).toBe(
-    "episode_good",
-  );
+it("keeps candidates out of scheduled practice", async () => {
+  setup([{ ...first, state: "candidate" }]);
+  const row = await screen.findByRole("button", {
+    name: /Review Trillion Game.*0 items ready/,
+  });
+  expect((row as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Show answer" })).toBeNull();
+  expect(mocks.request.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
 });
 it("skips locally without rating the learner", async () => {
   setup([first]);
@@ -382,23 +377,17 @@ it(
     expect(screen.queryByRole("heading", { name: "First moment" })).toBeNull();
   },
 );
-it(
-  "excludes previously known targets on initial load but retains ordinary " +
-    "bookmarks",
-  async () => {
-    setup([
-      {
-        ...first,
-        feedback: "already_known",
-        state: "bookmark",
-      } as typeof first,
-      { ...second, state: "bookmark" },
-    ]);
-    await enter();
-    expect(screen.getByRole("heading", { name: "Second moment" })).toBeTruthy();
-    expect(screen.getByText("Item 1 of 1")).toBeTruthy();
-  },
-);
+it("retains bookmarks outside the practice queue", async () => {
+  setup([
+    { ...first, feedback: "already_known", state: "bookmark" } as typeof first,
+    { ...second, state: "bookmark" },
+  ]);
+  const row = await screen.findByRole("button", {
+    name: /Review Trillion Game.*0 items ready/,
+  });
+  expect((row as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
+});
 
 it(
   "S replays current card audio from " + "its start even while playing",
@@ -557,15 +546,17 @@ it(
     expect(screen.getByRole("heading", { name: "First moment" })).toBeTruthy();
   },
 );
-it("excludes future scheduled cards but includes new candidates", async () => {
+it("excludes future scheduled cards and unadmitted candidates", async () => {
   setup([
     { ...first, dueAtMs: Date.now() + 86400000 },
     { ...second, state: "candidate", dueAtMs: 8e15 },
   ]);
-  await enter();
+  const row = await screen.findByRole("button", {
+    name: /Review Trillion Game.*0 items ready/,
+  });
+  expect((row as HTMLButtonElement).disabled).toBe(true);
   expect(screen.queryByRole("heading", { name: "First moment" })).toBeNull();
-  expect(screen.getByRole("heading", { name: "Second moment" })).toBeTruthy();
-  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
 });
 
 it(
@@ -603,5 +594,123 @@ it(
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
+  },
+);
+it("lets the learner deliberately learn an optional candidate", async () => {
+  setup([{ ...first, state: "candidate" }]);
+  fireEvent.click(await screen.findByText(/Optional vocabulary/));
+  fireEvent.click(screen.getByRole("button", { name: "Learn this" }));
+  await waitFor(() =>
+    expect(
+      mocks.request.mock.calls.some(
+        (c) => c[1] === "PUT" && c[2].rating === "learn",
+      ),
+    ).toBe(true),
+  );
+});
+it("offers an undo after a known confirmation", async () => {
+  setup();
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Return to learning" }),
+  );
+  await waitFor(() =>
+    expect(
+      mocks.request.mock.calls.some(
+        (c) => c[1] === "PUT" && c[2].rating === "undo_known",
+      ),
+    ).toBe(true),
+  );
+});
+
+it(
+  "does not display an invented review " + "date for an optional candidate",
+  async () => {
+    setup([{ ...first, state: "candidate", dueAtMs: 1 }]);
+    await screen.findByRole("button", {
+      name: /Review Trillion Game.*0 items ready/,
+    });
+    expect(screen.queryByText(/Next review/)).toBeNull();
+  },
+);
+
+it("hides unsupported correction actions against an older server", async () => {
+  mocks.request.mockResolvedValue({
+    items: [{ ...first, state: "candidate" }],
+    savePausedHovers: false,
+  });
+  render(createElement(WatchingReview, { onBack: () => {} }));
+  await screen.findByRole("button", {
+    name: /Review Trillion Game.*0 items ready/,
+  });
+  expect(screen.queryByText(/Optional vocabulary/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Learn this" })).toBeNull();
+});
+
+it(
+  "distinguishes a stopped background " + "service from retryable analysis",
+  async () => {
+    mocks.request.mockResolvedValue({
+      items: [],
+      savePausedHovers: false,
+      knowledgeRevision: 1,
+      backgroundAnalysis: [],
+      contentProgress: [],
+      workerHealth: "stalled",
+    });
+    mocks.putSetting.mockResolvedValue({ value: true });
+    render(createElement(WatchingReview, { onBack: () => {} }));
+    await screen.findByText("No saved episodes yet");
+    fireEvent.click(screen.getByText("Review preferences"));
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Prepare vocabulary in the background/,
+      }),
+    );
+    expect(
+      await screen.findByText(/waiting for the background service to recover/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Retry vocabulary analysis" }),
+    ).toBeNull();
+  },
+);
+
+it(
+  "explains a daily preparation limit without pretending the episode is " +
+    "empty or failed",
+  async () => {
+    mocks.request.mockResolvedValue({
+      items: [first],
+      savePausedHovers: true,
+      knowledgeRevision: 1,
+      backgroundAnalysis: [],
+      contentProgress: [
+        {
+          episodeId: "ep10",
+          status: "budget_wait",
+          count: 8,
+          nextAttemptAtMs: Date.now() + 86400000,
+        },
+      ],
+      workerHealth: "healthy",
+    });
+    mocks.putSetting.mockResolvedValue({ value: true });
+    render(createElement(WatchingReview, { onBack: () => {} }));
+    await screen.findByRole("button", {
+      name: /Review Trillion Game.*Episode 10/,
+    });
+    fireEvent.click(screen.getByText("Review preferences"));
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Prepare vocabulary in the background/,
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /analysis limit reached; resumes after the daily reset/,
+      ),
+    ).toBeTruthy();
   },
 );

@@ -619,7 +619,7 @@ test(
       info,
     );
     const playSubtitle = page.getByRole("button", {
-      name: "Play this subtitle",
+      name: "Play sentence",
       exact: true,
     });
     await expect(playSubtitle).toBeVisible();
@@ -647,7 +647,7 @@ test(
 
     // The one-shot boundary must be cleared. Regular playback should continue
     // into the rest of the episode after the learner closes the definition.
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: /^Close (著しく|秩序)$/ }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(() =>
@@ -689,7 +689,7 @@ test(
       info,
     );
     await expect(
-      page.getByRole("dialog", { name: "Definition of 著しい" }),
+      page.getByRole("dialog", { name: "著しく", exact: true }),
     ).toBeVisible();
     await expect
       .poll(() => audio.evaluate((node) => (node as HTMLAudioElement).paused), {
@@ -704,7 +704,7 @@ test(
 
     // Dismissing the sheet removes its temporary guard. The learner explicitly
     // chose to return to the episode, so ordinary Play can continue onward.
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: /^Close (著しく|秩序)$/ }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(() =>
@@ -727,20 +727,24 @@ test(
     // Word details translate the whole displayed thought even while persistent
     // inline translations are still off.
     await activate(word, info);
-    const definition = page.getByRole("dialog", { name: "Definition of 秩序" });
+    const definition = page.getByRole("dialog", { name: "秩序", exact: true });
     await expect(
-      definition.getByText("弁護士の信用と秩序を著しく低下させたんだぞ。", {
-        exact: true,
-      }),
+      definition
+        .locator("p.reading-quote")
+        .filter({ hasText: "弁護士の信用と秩序を著しく低下させたんだぞ。" }),
     ).toBeVisible();
     await expect(
-      definition.getByText(
-        "You significantly undermined the trust and order of the legal " +
-          "profession.",
-        { exact: true },
-      ),
+      definition
+        .getByRole("region", { name: "Sentence translation" })
+        .getByText(
+          "You significantly undermined the trust and order of the legal " +
+            "profession.",
+          { exact: true },
+        ),
     ).toBeVisible();
-    await definition.getByRole("button", { name: "Close" }).click();
+    await definition
+      .getByRole("button", { name: "Close 秩序", exact: true })
+      .click();
 
     await activate(page.getByRole("button", { name: "Player settings" }), info);
     const toggle = page.getByRole("switch", { name: "Show translations" });

@@ -29,6 +29,7 @@ pub mod read_cache;
 pub mod reading;
 pub mod reading_evidence_cache;
 pub mod reading_knowledge;
+pub mod review_pipeline;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -145,8 +146,40 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/reading/{id}", get(reading::get).put(reading::update))
         .route("/v2/reading/{id}/evidence", get(reading::evidence))
         .route(
+            "/v2/review-worker/health",
+            get(review_pipeline::worker_health),
+        )
+        .route(
             "/v2/watch-review",
             get(watch_review::list).post(watch_review::save),
+        )
+        .route(
+            "/v2/watch-review/vocabulary",
+            get(review_pipeline::vocabulary),
+        )
+        .route(
+            "/v2/watch-review/reconcile",
+            post(review_pipeline::reconcile_legacy),
+        )
+        .route(
+            "/v2/watch-review/retry",
+            post(review_pipeline::retry_failed),
+        )
+        .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
+        .route(
+            "/v2/watch-review/content",
+            get(review_pipeline::content::get)
+                .put(review_pipeline::content::commit)
+                .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/v2/watch-review/analysis/{id}",
+            get(review_pipeline::status).post(review_pipeline::retry),
+        )
+        .route(
+            "/v2/watch-review/baseline",
+            put(review_pipeline::bootstrap)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
         .route(
             "/v2/watch-review/discover",

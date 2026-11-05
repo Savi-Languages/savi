@@ -42,7 +42,7 @@ struct Entry {
     terms: Arc<Vec<Term>>,
     labels: Vec<Label>,
     revision: String,
-    projection: (i64, i64, i64),
+    projection: (i64, i64, i64, i64),
     evidence: String,
     evidence_current: bool,
     created: Instant,
@@ -197,6 +197,7 @@ pub async fn coverage(
     // writes are bounded by the existing projection/evidence cache TTLs.
     if body.fresh {
         s.deck_cache.invalidate_user(&user);
+        s.deck_cache.invalidate_knowledge(&user);
         s.reading_evidence_cache.invalidate_user(&user);
     }
     let terms = match supplied
@@ -207,13 +208,14 @@ pub async fn coverage(
             return Ok(Json(json!({"termsRequired":true,"termsKey":terms_key})))
         }
     };
-    let projection = crate::routes::projections(&s, &user, &body.lang).await?;
     let evidence = ReadingKnowledge::evidence(&s, &user, &body.lang).await?;
+    let projection = crate::routes::projections(&s, &user, &body.lang).await?;
     let current = evidence_current(&evidence, &body.lang);
     let projection_id = (
         projection.folded_through_seq,
         projection.folded_rows,
         projection.max_occurred_at_ms,
+        projection.knowledge_revision,
     );
     if let Some(entry) = cached.filter(|e| {
         e.projection == projection_id
@@ -280,7 +282,7 @@ mod tests {
                 terms: Arc::new(vec![]),
                 labels: vec![],
                 revision: "r".into(),
-                projection: (0, 0, 0),
+                projection: (0, 0, 0, 0),
                 evidence: "e".into(),
                 evidence_current: false,
                 created: Instant::now(),
