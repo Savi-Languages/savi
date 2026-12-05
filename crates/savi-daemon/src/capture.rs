@@ -390,6 +390,13 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
     Ok(())
 }
 
+fn write_start_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
+    write_manifest(session)?;
+    // Only a successful start supersedes the previous finish failure.
+    let _ = std::fs::remove_file(session.dir.join(FINISH_FAILED_MARKER));
+    Ok(())
+}
+
 /// Keep the activity stamp with its session so a write and an idle sweep
 /// require only one lock. Restored sessions get a fresh idle window.
 struct ActiveCapture {
@@ -552,25 +559,25 @@ impl CaptureManager {
         // the dir is already present, so true resumes are unaffected.
         std::fs::create_dir_all(&dir)?;
 
-        // A fresh start is new data: whatever made the last finish fail no
-        // longer describes this session, so it earns finishing (and, if it
-        // comes to that, failing loudly) again.
-        let _ = std::fs::remove_file(dir.join(FINISH_FAILED_MARKER));
-
         // Already live in memory → resume as-is (keep its segments/subtitles),
         // but re-record the audio intent: the user may have toggled audio
         // recording between the two starts, and a stale intent would either
         // strand the tap or arm it against the user's setting.
         if let Some(active) = sessions.get_mut(&capture_id) {
-            active.last_activity = Instant::now();
             let session = &mut active.session;
-            session.audio = audio;
-            session.browser = browser;
+            let old_audio = std::mem::replace(&mut session.audio, audio);
+            let old_browser = std::mem::replace(&mut session.browser, browser);
             // A new `start` means a new segmenter on the client, numbering from
             // s0 again. Bump the generation so those ids cannot land on the
             // previous run's segments.
             session.segment_generation += 1;
-            write_manifest(session)?;
+            if let Err(error) = write_start_manifest(session) {
+                session.audio = old_audio;
+                session.browser = old_browser;
+                session.segment_generation -= 1;
+                return Err(error);
+            }
+            active.last_activity = Instant::now();
             return Ok(capture_id);
         }
 
@@ -583,7 +590,7 @@ impl CaptureManager {
                     session.audio = audio;
                     session.browser = browser;
                     session.segment_generation += 1; // see the in-memory branch
-                    write_manifest(&session)?;
+                    write_start_manifest(&session)?;
                     sessions.insert(
                         capture_id.clone(),
                         ActiveCapture::new(session),
@@ -610,7 +617,7 @@ impl CaptureManager {
             browser,
             segment_generation: 0,
         };
-        write_manifest(&session)?;
+        write_start_manifest(&session)?;
         sessions.insert(capture_id.clone(), ActiveCapture::new(session));
         Ok(capture_id)
     }
@@ -759,11 +766,11 @@ impl CaptureManager {
         } = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
-        *last_activity = Instant::now();
         let key = segment_key(session.segment_generation, segment_id);
         if let Some(meta) =
             session.segments.iter().find(|s| s.segment_id == key)
         {
+            *last_activity = Instant::now();
             return Ok((key, meta.path.clone()));
         }
         let path = session.dir.join(format!("{key}.wav"));
@@ -781,15 +788,15 @@ impl CaptureManager {
         // the first chunk, and an empty file that never got one measures as
         // nothing — which is what it is. `create_new` so a resumed session
         // re-announcing a segment that already has audio can't wipe it.
-        match std::fs::OpenOptions::new()
+        let created = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
         {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(e) => return Err(CaptureError::Io(e)),
-        }
+        };
         session.segments.push(SegmentMeta {
             segment_id: key.clone(),
             media_time_ms,
@@ -797,7 +804,14 @@ impl CaptureManager {
             path: path.clone(),
             bytes: 0,
         });
-        write_manifest(session)?;
+        if let Err(error) = write_manifest(session) {
+            session.segments.pop();
+            if created {
+                std::fs::remove_file(&path)?;
+            }
+            return Err(error);
+        }
+        *last_activity = Instant::now();
         Ok((key, path))
     }
 
@@ -849,8 +863,11 @@ impl CaptureManager {
         } = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
-        session.subtitles = Some((content, format));
-        write_manifest(session)?;
+        let old = session.subtitles.replace((content, format));
+        if let Err(error) = write_manifest(session) {
+            session.subtitles = old;
+            return Err(error);
+        }
         *last_activity = Instant::now();
         Ok(())
     }
@@ -1868,6 +1885,76 @@ mod tests {
             b"firstsecond"
         );
         assert_eq!(session.segments[1].bytes, 3);
+    }
+
+    #[test]
+    fn failed_resume_preserves_the_active_recording_intent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = manager_at(tmp.path());
+        let start = |audio, browser: &str| {
+            mgr.start(
+                "resume".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(audio),
+                Some(browser.into()),
+            )
+        };
+        let id = start(false, "firefox").unwrap();
+        let dir = mgr.root().join(&id);
+        let marker = dir.join(FINISH_FAILED_MARKER);
+        std::fs::write(&marker, b"earlier failure").unwrap();
+        let blocked = dir.join("manifest.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(start(true, "chrome").is_err());
+        assert_eq!(mgr.audio_hint(&id), None);
+        assert_eq!(mgr.segment_generation(&id), 0);
+        assert!(marker.exists());
+        std::fs::remove_dir(blocked).unwrap();
+        start(true, "chrome").unwrap();
+        assert_eq!(mgr.audio_hint(&id), Some(Some("chrome".into())));
+        assert_eq!(mgr.segment_generation(&id), 1);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn failed_caption_and_local_segment_changes_can_be_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = manager_at(tmp.path());
+        let id = mgr
+            .start("retry".into(), None, None, None, None, None, None)
+            .unwrap();
+        mgr.set_subtitles(&id, "first".into(), "srt".into())
+            .unwrap();
+        let dir = mgr.root().join(&id);
+        let blocked = dir.join("manifest.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(mgr
+            .set_subtitles(&id, "second".into(), "vtt".into())
+            .is_err());
+        assert!(mgr.begin_local_segment(&id, "s0", 400, 1.0).is_err());
+        assert!(!dir.join("s0.wav").exists());
+        let kept = dir.join("s1.wav");
+        std::fs::write(&kept, b"existing recording").unwrap();
+        assert!(mgr.begin_local_segment(&id, "s1", 500, 1.0).is_err());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"existing recording");
+        {
+            let sessions = mgr.sessions.lock().unwrap();
+            let session = &sessions[&id].session;
+            assert!(session.segments.is_empty());
+            assert_eq!(session.subtitles, Some(("first".into(), "srt".into())));
+        }
+        std::fs::remove_dir(blocked).unwrap();
+        mgr.set_subtitles(&id, "second".into(), "vtt".into())
+            .unwrap();
+        mgr.begin_local_segment(&id, "s0", 600, 1.0).unwrap();
+        let restored = manager_at(tmp.path());
+        restored.reload().unwrap();
+        let session = restored.take(&id).unwrap();
+        assert_eq!(session.subtitles, Some(("second".into(), "vtt".into())));
+        assert_eq!(session.segments[0].media_time_ms, 600);
     }
 
     #[test]
