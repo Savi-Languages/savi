@@ -287,6 +287,66 @@ describe("engagement sessions route to the cloud", () => {
     ]);
   });
 
+  it("keeps offline study time with the account that recorded it", async () => {
+    let owner = "first";
+    const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+    await queue.enqueue("session", session("first-session"));
+    owner = "second";
+    await queue.enqueue("session", session("second-session"));
+    const second = stubPoster();
+    const signedIn = { ...second.poster, token: "dev:second" };
+    await queue.drain(signedIn, signedIn);
+    expect(second.posted.map((e) => e.payload)).toEqual([
+      { sessions: [session("second-session")] },
+    ]);
+    owner = "first";
+    const first = stubPoster();
+    const returned = { ...first.poster, token: "dev:first" };
+    await queue.drain(returned, returned);
+    expect(first.posted.map((e) => e.payload)).toEqual([
+      { sessions: [session("first-session")] },
+    ]);
+  });
+
+  it("flushes an open clock to the account that started it", async () => {
+    const store = new MemoryQueueStore();
+    let owner = "first";
+    const queue = new OfflineQueue(store, () => owner);
+    owner = "second";
+    const second = stubPoster();
+    const api = { ...second.poster, token: "dev:second" };
+    // An open clock can flush after the next account has signed in.
+    await queue.enqueue("session", session("first-clock"), { owner: "first" });
+    expect(await queue.count()).toBe(0);
+    expect(await queue.drain(api, api)).toEqual({ posted: 0, remaining: 0 });
+    owner = "first";
+    expect(await queue.count()).toBe(1);
+    expect((await store.getAll())[0].account).toBe(owner);
+  });
+
+  it("stops when the account changes during a post", async () => {
+    let owner = "first";
+    const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+    await queue.enqueue("session", session("a"), { ts: 1 });
+    await queue.enqueue("session", session("b"), { ts: 2 });
+    const cloud = stubPoster();
+    const api = {
+      ...cloud.poster,
+      get token() {
+        return "dev:" + owner;
+      },
+      async postEvents(batch: EventBatchPayload) {
+        owner = "second";
+        return cloud.poster.postEvents(batch);
+      },
+    };
+    expect(await queue.drain(api, api)).toEqual({ posted: 1, remaining: 0 });
+    expect(cloud.posted[0].payload).toEqual({ sessions: [session("a")] });
+    expect(await queue.count()).toBe(0);
+    owner = "first";
+    expect(await queue.count()).toBe(1);
+  });
+
   it(
     "posts whole milliseconds for a " + "session queued with fractional times",
     async () => {

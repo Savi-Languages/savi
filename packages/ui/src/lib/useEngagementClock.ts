@@ -75,6 +75,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
   const optsRef = useRef(options);
   optsRef.current = options;
   const sampleRef = useRef<() => void>(() => {});
+  const owner = queue.currentOwner();
 
   useEffect(() => {
     let lastInteractionAt = performance.now();
@@ -111,7 +112,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
         };
         // Through the queue, so a flush while offline survives to the next
         // drain instead of being dropped on a failed fetch.
-        void queue.enqueue("session", payload);
+        void queue.enqueue("session", payload, { owner });
       },
     });
 
@@ -156,7 +157,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
     // Re-created only when the identity of what's being measured changes;
     // everything else is read through optsRef so a re-render can't restart the
     // clock and lose the open block.
-  }, [options.kind, options.backgroundKind]);
+  }, [options.kind, options.backgroundKind, owner]);
 
   return { sample: () => sampleRef.current() };
 }

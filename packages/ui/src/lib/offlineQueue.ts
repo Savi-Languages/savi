@@ -268,12 +268,17 @@ export class OfflineQueue {
     private readonly account?: () => string | null,
   ) {}
 
+  currentOwner(): string | null {
+    return this.account?.() ?? null;
+  }
+
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
-    options: { id?: string; ts?: number } = {},
+    options: { id?: string; ts?: number; owner?: string | null } = {},
   ): Promise<QueuedEvent> {
-    const owner = this.account?.();
+    const owner =
+      options.owner === undefined ? this.currentOwner() : options.owner;
     if (this.account && !owner)
       throw new Error("Sign in before saving activity");
     const event = {
@@ -368,14 +373,16 @@ export class OfflineQueue {
     }
     this.draining = true;
     try {
+      const initialOwner = this.currentOwner();
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
         // Legacy unowned events are retained but never attributed to a new
         // user.
+        if (this.currentOwner() !== initialOwner) break;
         if (
           this.account &&
-          (!eventOwner(event) || eventOwner(event) !== this.account())
+          (!initialOwner || eventOwner(event) !== initialOwner)
         )
           continue;
         if (this.account) {

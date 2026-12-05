@@ -1,7 +1,7 @@
 // App-wide singletons (module-level, never recreated on re-render — same
 // posture as ondoku's audioPlayer singleton).
 
-import { accountSubject } from "./accountSubject";
+import { optionalAccountSubject } from "./accountSubject";
 import { ApiClient } from "./api";
 import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
@@ -20,13 +20,9 @@ export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
-export const queue = new OfflineQueue(createQueueStore(), () => {
-  try {
-    return accountSubject(api.token);
-  } catch {
-    return null;
-  }
-});
+export const queue = new OfflineQueue(createQueueStore(), () =>
+  optionalAccountSubject(api.token),
+);
 
 /** The user's own Google Drive, for audio sync. The access token is minted by
  *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop
