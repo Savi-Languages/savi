@@ -162,6 +162,13 @@ describe("Netflix CSV", () => {
     "dedupes by row ID, " + "never guesses unknown captured identities",
     async () => {
       const sessions = await buildImportedSessions(row, identity, options);
+      const pending = new Set([`netflix:${await importRowId(row, options)}`]);
+      expect(await classifyImport(row, null, [], {}, options, pending)).toBe(
+        "queued",
+      );
+      expect(
+        await classifyImport(row, null, sessions, {}, options, pending),
+      ).toBe("already-imported");
       expect(await classifyImport(row, identity, sessions, {}, options)).toBe(
         "already-imported",
       );

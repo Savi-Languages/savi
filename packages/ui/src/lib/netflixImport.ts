@@ -276,11 +276,13 @@ export async function classifyImport(
   history: EngagementSessionPayload[],
   captureMap: Record<string, MediaIdentity>,
   options: ImportOptions,
+  pending?: ReadonlySet<string>,
 ): Promise<ImportStatus> {
   const id = await importRowId(row, options);
   // A previously accepted record keeps its immutable original interpretation.
   const prior = history.filter((s) => s.source?.endsWith(`:${id}`));
   if (prior.length) return "already-imported";
+  if (pending?.has(`netflix:${id}`)) return "queued";
   if (row.date > localDayOf(options.now, options.timeZone))
     return "future-date";
   if (!identity) return "needs-match";

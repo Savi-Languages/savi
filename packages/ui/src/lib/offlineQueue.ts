@@ -85,12 +85,13 @@ function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
 }
 
 /**
- * In-memory fallback with IndexedDB put-by-key semantics (same id overwrites).
+ * In-memory fallback with the same keyed writes as IndexedDB.
  */
 export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
 
   async put(event: QueuedEvent): Promise<void> {
+    if (event.kind === "netflixImport" && this.map.has(event.id)) return;
     this.map.set(event.id, event);
   }
 
@@ -151,6 +152,17 @@ export class IndexedDbQueueStore implements QueueStore {
   }
 
   async put(event: QueuedEvent): Promise<void> {
+    if (event.kind === "netflixImport") {
+      // The first accepted interpretation wins even if two tabs submit it.
+      await this.withStore("readwrite", (store) => {
+        const existing = store.getKey(event.id);
+        existing.onsuccess = () => {
+          if (existing.result === undefined) store.add(event);
+        };
+        return existing;
+      });
+      return;
+    }
     await this.withStore("readwrite", (s) => s.put(event));
   }
 
@@ -220,6 +232,15 @@ export class OfflineQueue {
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
     return event;
+  }
+
+  async pendingNetflixImports(account: string): Promise<Set<string>> {
+    const pending = new Set<string>();
+    for (const event of await this.store.getAll()) {
+      if (event.kind === "netflixImport" && event.payload.account === account)
+        pending.add(event.id);
+    }
+    return pending;
   }
 
   /** Apply queued dismissals while the cloud still has an older snapshot. */

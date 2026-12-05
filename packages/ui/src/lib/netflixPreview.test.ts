@@ -77,9 +77,11 @@ describe("grouped Netflix preview", () => {
         row("Show: Episode 1", 1, 1, "already-imported"),
         row("Show: Episode 2", 1, 2, "needs-runtime"),
         { ...row("Show: Episode 3", 1, 3, "needs-match"), skip: true },
+        row("Show: Episode 4", 1, 4, "queued"),
       ];
       expect(groupNetflixRows(rows)[0]).toMatchObject({
         imported: 1,
+        queued: 1,
         needsReview: 1,
         skipped: 1,
         ready: 0,
