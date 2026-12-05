@@ -143,10 +143,11 @@ describe(
         // for the same page. Deduping by identity listed it twice, halving its
         // share of the budget — so a mint slower than half the budget timed
         // out and the page was asked (and minted) again.
-        const mint = vi.fn(async () => {
-          await new Promise((r) => setTimeout(r, 120));
-          return "once";
+        let finishMint!: (token: string) => void;
+        const token = new Promise<string>((resolve) => {
+          finishMint = resolve;
         });
+        const mint = vi.fn(() => token);
         const listeners: ((e: MessageEvent) => void)[] = [];
         answerDriveTokenRequests(
           { addEventListener: (_t, l) => listeners.push(l) },
@@ -168,10 +169,18 @@ describe(
           get: async () => wrapper(),
           matchAll: async () => [wrapper()],
         };
-        expect(await requestDriveToken(clients, "page-1", true, 200)).toBe(
-          "once",
-        );
-        expect(mint).toHaveBeenCalledTimes(1);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          const result = requestDriveToken(clients, "page-1", true, 200);
+          await vi.advanceTimersByTimeAsync(0);
+          expect(mint).toHaveBeenCalledTimes(1);
+          await vi.advanceTimersByTimeAsync(120);
+          finishMint("once");
+          expect(await result).toBe("once");
+          expect(mint).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
       },
     );
   },
