@@ -118,7 +118,7 @@ test("reader settings, replay controls, timer, and display persist", async ({
   );
   await shot(page, info, "night-reading");
   await page.getByRole("button", { name: "Back to reading library" }).click();
-  await page.reload();
+  await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
   await expect(

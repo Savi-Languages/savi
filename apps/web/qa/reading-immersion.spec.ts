@@ -26,9 +26,11 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await expect(
-      page.locator('[data-sentence="0"] .reading-line-tools button'),
-    ).toHaveCount(1);
+    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
+    await expect(tools).toMatchAriaSnapshot(`
+      - button "Play passage 1"
+      - button "Study passage 1"
+    `);
     await page.getByLabel("Sentence mode", { exact: true }).check();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const study = page.getByRole("group", { name: "Sentence study" });

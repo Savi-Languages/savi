@@ -34,7 +34,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
   const resume = page.getByRole("region", { name: "Continue reading" });
   await expect(resume).toContainText("第25節");
-  await page.reload();
+  await page.goto("/qa/reading.html?shows");
   await resume.getByRole("button", { name: /S01E01/ }).click();
   await expect(
     page.getByRole("button", { name: "Play passage 25", exact: true }),
@@ -73,7 +73,7 @@ test(
           ).filter((r: any) => r.document.source).length,
       ),
     ).toBe(0);
-    await page.reload();
+    await page.goto("/qa/reading.html?shows&oldReadingServer");
     await page
       .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })
@@ -187,7 +187,7 @@ test(
       .getByRole("button", { name: "← Your shows", exact: true })
       .click();
     await page.getByRole("button", { name: "← Reading", exact: true }).click();
-    await page.reload();
+    await page.goto("/qa/reading.html?shows");
     await page
       .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })

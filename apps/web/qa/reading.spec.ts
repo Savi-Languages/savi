@@ -105,7 +105,7 @@ test(
             .progress.sentence,
       ),
     ).toBeGreaterThanOrEqual(24);
-    await page.reload();
+    await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
       page.getByRole("button", { name: "Play passage 25" }),

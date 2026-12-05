@@ -91,7 +91,7 @@ test(
       .getByRole("button", { name: "Undo removal", exact: true })
       .click();
     await expect(queue).toContainText("1 pending · 0 exported");
-    await page.reload();
+    await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
       .getByRole("button", {
