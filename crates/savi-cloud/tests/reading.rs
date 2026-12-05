@@ -11,7 +11,7 @@ use tower::ServiceExt;
 fn app() -> axum::Router {
     app_with_store(Arc::new(InMemoryStore::default()))
 }
-fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
+fn app_with_store(store: Arc<dyn savi_cloud::store::Store>) -> axum::Router {
     build_router(Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -117,6 +117,176 @@ async fn reading_roundtrip_idempotency_isolation_and_optimistic_progress() {
         "ねこ"
     );
     let list = call(&app, "a", "GET", "/v2/reading", Value::Null).await.1;
+    assert!(list["books"][0].get("sentences").is_none());
+    assert!(list["books"][0].get("document").is_none());
+}
+
+#[tokio::test]
+async fn partial_saves_preserve_bookmarks_audio_and_reading_state() {
+    let app = app();
+    let mut doc = book();
+    doc["sentences"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"text":"次の文。"}));
+    let route = format!("/v2/reading/{ID}");
+    let user = "resume";
+    assert_eq!(
+        call(&app, user, "POST", "/v2/reading", doc).await.0,
+        StatusCode::CREATED
+    );
+    let initial = json!({"sentence":1,"audioMs":800,"bookmarks":[1],
+        "audioFileId":"drive_file","finished":true,"archived":true,
+        "startedAtMs":10,"lastReadAtMs":20});
+    fn update(version: i64, progress: Value) -> Value {
+        json!({"expectedVersion":version,"progress":progress})
+    }
+    let (status, _) =
+        call(&app, user, "PUT", &route, update(1, initial.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, saved) = call(
+        &app,
+        user,
+        "PUT",
+        &route,
+        update(2, json!({"audioMs":900,"lastReadAtMs":null})),
+    )
+    .await;
+    let mut expected = initial;
+    expected["audioMs"] = json!(900);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["progress"], expected);
+    let clear = json!({"bookmarks":[],"audioFileId":null,
+        "archived":false,"finished":false,"sentence":0,"audioMs":0});
+    let (status, saved) =
+        call(&app, user, "PUT", &route, update(3, clear.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    for (key, value) in clear.as_object().unwrap() {
+        assert_eq!(&saved["progress"][key], value);
+    }
+    assert_eq!(saved["progress"]["startedAtMs"], 10);
+    assert_eq!(saved["progress"]["lastReadAtMs"], 20);
+}
+
+#[tokio::test]
+async fn invalid_updates_leave_the_record_and_its_version_intact() {
+    let app = app();
+    let user = "invalid-progress";
+    let path = format!("/v2/reading/{ID}");
+    let (_, initial) = call(&app, user, "POST", "/v2/reading", book()).await;
+    for change in [
+        json!({}),
+        json!({"misspelledBookmarks":[]}),
+        json!({"sentence":null}),
+        json!({"archived":"no"}),
+        json!({"bookmarks":[1]}),
+        json!({"audioMs":-1}),
+    ] {
+        let (status, _) = call(
+            &app,
+            user,
+            "PUT",
+            &path,
+            json!({"expectedVersion":1,"progress":change}),
+        )
+        .await;
+        assert!(status.is_client_error(), "{change}: {status}");
+        let (_, after) = call(&app, user, "GET", &path, Value::Null).await;
+        assert_eq!(after, initial);
+    }
+}
+
+#[tokio::test]
+async fn a_short_excerpt_preserves_the_original_subtitle_cue_number() {
+    let app = app();
+    for (index, expected) in [
+        (50_001_u64, StatusCode::CREATED),
+        (9_007_199_254_740_991, StatusCode::CREATED),
+        (9_007_199_254_740_992, StatusCode::BAD_REQUEST),
+    ] {
+        let mut doc = book();
+        doc["sentences"][0]["sourceCue"] =
+            json!({"index":index,"startMs":100,"endMs":300});
+        let user = format!("excerpt-{index}");
+        let (status, body) =
+            call(&app, &user, "POST", "/v2/reading", doc).await;
+        assert_eq!(status, expected, "{body}");
+        if status.is_success() {
+            let path = format!("/v2/reading/{ID}");
+            let (_, got) = call(&app, &user, "GET", &path, Value::Null).await;
+            assert_eq!(
+                got["document"]["sentences"][0]["sourceCue"]["index"],
+                index
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn evidence_pages_and_previews_preserve_unicode_passages() {
+    let app = app();
+    let user = "unicode";
+    let path = format!("/v2/reading/{ID}");
+    let preview = "猫🌙".repeat(120);
+    let text = format!("{preview}、雨です。");
+    let mut doc = book();
+    doc["sentences"] = json!([{"text":"序章。"},{"text":text}]);
+    assert_eq!(
+        call(&app, user, "POST", "/v2/reading", doc).await.0,
+        StatusCode::CREATED
+    );
+    let (status, _) = call(
+        &app,
+        user,
+        "PUT",
+        &path,
+        json!({"expectedVersion":1,"progress":{"sentence":1}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = call(&app, user, "GET", "/v2/reading", Value::Null).await;
+    assert_eq!(list["books"][0]["preview"], preview);
+    let page = format!("{path}/evidence?offset=1&count=1");
+    let (status, result) = call(&app, user, "GET", &page, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = result["sentences"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["index"], 1);
+    let reconstructed: String = rows[0]["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|token| token["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(reconstructed, text);
+    for count in [0, 51] {
+        let page = format!("{path}/evidence?count={count}");
+        assert_eq!(
+            call(&app, user, "GET", &page, Value::Null).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let page = format!("{path}/evidence?offset=2&count=50");
+    let (status, result) = call(&app, user, "GET", &page, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["sentences"], json!([]));
+}
+
+#[tokio::test]
+async fn a_multimegabyte_transcript_syncs_with_a_small_library_summary() {
+    let app = app();
+    let user = "long-transcript";
+    let mut doc = book();
+    let text = "字".repeat(5_000);
+    doc["sentences"] = json!(vec![json!({"text":text}); 150]);
+    assert!(doc.to_string().len() > 2 * 1024 * 1024);
+    let (status, saved) =
+        call(&app, user, "POST", "/v2/reading", doc.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(saved["document"], doc);
+    let (_, list) = call(&app, user, "GET", "/v2/reading", Value::Null).await;
+    assert_eq!(list["books"][0]["sentenceCount"], 150);
+    assert_eq!(list["books"][0]["preview"], "字".repeat(240));
     assert!(list["books"][0].get("sentences").is_none());
     assert!(list["books"][0].get("document").is_none());
 }
@@ -338,6 +508,55 @@ async fn device_capture_origin_survives_create_list_get_and_progress() {
         call(&app, "invalid", "POST", "/v2/reading", b).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn concurrent_imports_return_one_stable_book_per_account() {
+    use savi_cloud::store::PgStore;
+    let Ok(url) = std::env::var("READING_TEST_DATABASE_URL") else {
+        return;
+    };
+    let first = PgStore::connect_for_tests(&url).await.unwrap();
+    first.migrate().await.unwrap();
+    let a = app_with_store(Arc::new(first));
+    let b = app_with_store(Arc::new(
+        PgStore::connect_for_tests(&url).await.unwrap(),
+    ));
+    let user = uuid::Uuid::new_v4().to_string();
+    let second_user = uuid::Uuid::new_v4().to_string();
+    let collection = "/v2/reading";
+    let path = format!("{collection}/{ID}");
+    let (left, right) = tokio::join!(
+        call(&a, &user, "POST", collection, book()),
+        call(&b, &user, "POST", collection, book()),
+    );
+    let mut status = [left.0.as_u16(), right.0.as_u16()];
+    status.sort();
+    assert_eq!(status, [200, 201]);
+    assert_eq!(left.1, right.1);
+    let mut other_book = book();
+    other_book["title"] = json!("別の本");
+    let (left, right) = tokio::join!(
+        call(&a, &second_user, "POST", collection, book()),
+        call(&b, &second_user, "POST", collection, other_book),
+    );
+    let mut status = [left.0.as_u16(), right.0.as_u16()];
+    status.sort();
+    assert_eq!(status, [201, 409]);
+    let created = if left.0 == StatusCode::CREATED {
+        left.1
+    } else {
+        right.1
+    };
+    let (_, got) = call(&a, &second_user, "GET", &path, Value::Null).await;
+    assert_eq!(got, created);
+    let (_, personal) = call(&b, &user, "GET", &path, Value::Null).await;
+    assert_eq!(personal["document"], book());
+    for account in [&user, &second_user] {
+        let (_, list) = call(&a, account, "GET", collection, Value::Null).await;
+        assert_eq!(list["books"].as_array().unwrap().len(), 1);
+    }
 }
 
 #[cfg(feature = "postgres")]

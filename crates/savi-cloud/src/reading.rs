@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -27,7 +27,7 @@ pub struct Word {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCue {
-    pub index: usize,
+    pub index: u64,
     pub start_ms: i64,
     pub end_ms: i64,
 }
@@ -229,7 +229,10 @@ impl Document {
         let mut last_start = -1;
         for s in &self.sentences {
             if s.source_cue.as_ref().is_some_and(|c| {
-                c.index > 50000 || !valid_time(Some(c.start_ms), Some(c.end_ms))
+                // This indexes the original track, independent of the size of
+                // the imported excerpt. Its JavaScript client uses a Number.
+                c.index > 9_007_199_254_740_991
+                    || !valid_time(Some(c.start_ms), Some(c.end_ms))
             }) {
                 return Err("Invalid source cue");
             }
@@ -343,26 +346,63 @@ pub async fn create(
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     pub expected_version: i64,
-    pub progress: Progress,
+    progress: ProgressChanges,
+}
+
+// Omitted fields keep their saved values. Explicit false, zero, [], and a
+// null audioFileId are edits, e.g. unlinking a book from its Drive audio.
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct ProgressChanges {
+    started_at_ms: Option<i64>,
+    last_read_at_ms: Option<i64>,
+    #[serde(deserialize_with = "present")]
+    sentence: Option<usize>,
+    #[serde(deserialize_with = "present")]
+    audio_ms: Option<i64>,
+    #[serde(deserialize_with = "present")]
+    finished: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    archived: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    bookmarks: Option<Vec<usize>>,
+    #[serde(deserialize_with = "present")]
+    audio_file_id: Option<Option<String>>,
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+impl ProgressChanges {
+    fn apply(self, previous: Progress) -> ApiResult<Progress> {
+        if self == Self::default() {
+            return Err(ApiError::bad_request("No reading progress supplied"));
+        }
+        Ok(Progress {
+            started_at_ms: self.started_at_ms.or(previous.started_at_ms),
+            last_read_at_ms: self.last_read_at_ms.or(previous.last_read_at_ms),
+            sentence: self.sentence.unwrap_or(previous.sentence),
+            audio_ms: self.audio_ms.unwrap_or(previous.audio_ms),
+            finished: self.finished.unwrap_or(previous.finished),
+            archived: self.archived.unwrap_or(previous.archived),
+            bookmarks: self.bookmarks.unwrap_or(previous.bookmarks),
+            audio_file_id: self.audio_file_id.unwrap_or(previous.audio_file_id),
+        })
+    }
 }
 pub async fn update(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-    Json(mut body): Json<Update>,
+    Json(body): Json<Update>,
 ) -> ApiResult<Json<Record>> {
     let Some(old) = s.store.reading_get(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
     };
-    // Older clients do not know these fields. Preserve recency instead of
-    // clearing it.
-    body.progress.started_at_ms =
-        body.progress.started_at_ms.or(old.progress.started_at_ms);
-    body.progress.last_read_at_ms = body
-        .progress
-        .last_read_at_ms
-        .or(old.progress.last_read_at_ms);
-    let p = &body.progress;
+    let p = body.progress.apply(old.progress)?;
     if body.expected_version < 1
         || p.sentence >= old.document.sentences.len()
         || p.audio_ms < 0
@@ -370,7 +410,7 @@ pub async fn update(
         || [p.started_at_ms, p.last_read_at_ms]
             .into_iter()
             .flatten()
-            .any(|t| t < 0 || t > 9007199254740991)
+            .any(|t| !(0..=9_007_199_254_740_991).contains(&t))
         || p.bookmarks.len() > 5000
         || p.bookmarks
             .iter()
@@ -385,16 +425,23 @@ pub async fn update(
     {
         return Err(ApiError::bad_request("Invalid reading progress"));
     }
+    // Merge only onto the version the caller saw. The conditional write also
+    // checks this version in case another device saves after the read above.
+    if old.version != body.expected_version {
+        return Err(progress_conflict());
+    }
     s.store
-        .reading_update(&user, &id, body.expected_version, body.progress)
+        .reading_update(&user, &id, body.expected_version, p)
         .await?
         .map(Json)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::CONFLICT,
-                "Progress changed on another device. Reload before saving.",
-            )
-        })
+        .ok_or_else(progress_conflict)
+}
+
+fn progress_conflict() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "Progress changed on another device. Reload before saving.",
+    )
 }
 
 #[derive(Deserialize)]
