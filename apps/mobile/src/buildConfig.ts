@@ -1,3 +1,5 @@
+export const mobileCloudUrl = "https://savi.tianxiaocao.com";
+
 /**
  * Fail before packaging an ordinary app that cannot initialize account access.
  */
@@ -14,5 +16,12 @@ export function validateMobileBuildConfig(
     throw new Error(
       `Missing mobile build configuration: ${missing.join(", ")}. Set these ` +
         `in apps/.env or the build environment before packaging.`,
+    );
+  const configured = env.VITE_SAVI_API_URL!.trim();
+  const target = URL.canParse(configured) ? new URL(configured) : null;
+  if (target?.href.replace(/\/+$/, "") !== mobileCloudUrl)
+    throw new Error(
+      `Set VITE_SAVI_API_URL to ${mobileCloudUrl}. The native app uses ` +
+        "this cloud for signed-in requests.",
     );
 }

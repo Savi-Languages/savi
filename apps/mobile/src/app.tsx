@@ -55,14 +55,14 @@ import { nativeAudio } from "./nativeAudio";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
+import { mobileCloudUrl } from "./buildConfig";
 configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
-const CLOUD = "https://savi.tianxiaocao.com";
-api.setBaseUrl(CLOUD);
+api.setBaseUrl(mobileCloudUrl);
 api.setFetchFn(cachedNativeFetch((input, init) => fetch(input, init)));
 drive.setFetchFn((input, init) => fetch(input, init));
 daemonApi.setBaseUrl("");
