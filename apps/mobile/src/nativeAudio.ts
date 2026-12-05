@@ -52,11 +52,12 @@ class NativeAudio extends EventTarget {
   }
   private position = 0;
   private speed = 1;
-  private boundary: number | null = null;
+  private boundary: number | undefined;
   private sleepDeadline: number | null = null;
   duration = 0;
   paused = true;
   ended = false;
+  private lastNativeEnded = false;
   readyState = 0;
   error: { code: number; message: string } | null = null;
   diagnostic = "";
@@ -72,6 +73,7 @@ class NativeAudio extends EventTarget {
     super();
     this.src = src;
     this.options = options;
+    this.boundary = options.endMs;
     this.listener = player.addListener("state", (s) => this.update(s));
   }
   get currentTime() {
@@ -98,9 +100,13 @@ class NativeAudio extends EventTarget {
   }
   private update(s: State) {
     if (s.id !== this.id) return;
+    // Android can publish the same clip end for both pause and timer events.
+    // A listener may already have sought to the next clip between them.
+    if (s.ended && this.lastNativeEnded && !this.ended && !s.error) return;
     const wasReady = this.readyState > 0;
     const wasPaused = this.paused;
-    const wasEnded = this.ended;
+    const wasEnded = this.lastNativeEnded;
+    this.lastNativeEnded = s.ended;
     this.position = s.position;
     this.duration = s.duration;
     this.paused = !s.playing;
@@ -172,6 +178,7 @@ class NativeAudio extends EventTarget {
     }
     this.id = crypto.randomUUID();
     this.ended = false;
+    this.lastNativeEnded = false;
     this.readyState = 0;
     this.error = null;
     this.loading = this.listener
@@ -192,7 +199,7 @@ class NativeAudio extends EventTarget {
           id: this.id,
           url: source.url,
           startMs: resumeMs ?? this.options.startMs ?? 0,
-          endMs: this.boundary ?? this.options.endMs,
+          endMs: this.boundary,
         });
         if (this.mediaInfo)
           await player.info({ id: this.id, ...this.mediaInfo });
@@ -262,7 +269,7 @@ class NativeAudio extends EventTarget {
     if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;
   }
   setPlaybackBoundary(endMs: number | null) {
-    this.boundary = endMs;
+    this.boundary = endMs ?? undefined;
     void player.boundary({ id: this.id, endMs: endMs ?? -1 }).catch(() => {});
   }
   setSleepDeadline(epochMs: number | null) {

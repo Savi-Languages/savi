@@ -125,6 +125,31 @@ it(
     expect(mock.remove).toHaveBeenCalledOnce();
   },
 );
+it("keeps a seek from an ended handler across duplicate native reports", () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  const state = {
+    id: audio.id,
+    position: 14.6,
+    duration: 30,
+    ready: true,
+    playing: false,
+    ended: true,
+  };
+  const end = vi.fn(() => {
+    audio.currentTime = 21.5;
+  });
+  audio.addEventListener("ended", end);
+  mock.callback!(state);
+  mock.callback!(state);
+  expect(end).toHaveBeenCalledTimes(1);
+  expect(audio.currentTime).toBe(21.5);
+  expect(audio.ended).toBe(false);
+  mock.callback!({ ...state, playing: true, ended: false, position: 21.5 });
+  mock.callback!({ ...state, position: 23.5 });
+  expect(end).toHaveBeenCalledTimes(2);
+  audio.dispose();
+});
+
 it(
   "assigns each load a new generation so stale media cannot update a new " +
     "source",
@@ -229,7 +254,7 @@ it(
   "recovers a retired Android service at the paused position without " +
     "rearming an expired timer",
   async () => {
-    const audio = nativeAudio("file:///synthetic.m4a") as any;
+    const audio = nativeAudio("file:///synthetic.m4a", { endMs: 5000 }) as any;
     audio.setMediaInfo({ title: "Episode", lineStartsMs: [2000] });
     audio.playbackRate = 1.25;
     audio.load();
@@ -244,6 +269,7 @@ it(
       ended: false,
     });
     audio.setSleepDeadline(null);
+    audio.setPlaybackBoundary(null);
     mock.sleep.mockClear();
     mock.play.mockRejectedValueOnce(
       Object.assign(new Error("Service retired"), {
@@ -255,6 +281,7 @@ it(
     const loaded = mock.load.mock.calls.at(-1)![0];
     expect(loaded.id).not.toBe(oldId);
     expect(loaded.startMs).toBe(300359);
+    expect(loaded.endMs).toBeUndefined();
     expect(mock.play).toHaveBeenCalledTimes(1);
     mock.callback!({
       id: loaded.id,
