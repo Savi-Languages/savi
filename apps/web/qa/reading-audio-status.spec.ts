@@ -32,9 +32,9 @@ test(
       await page
         .getByRole("button", { name: "Back to reading library", exact: true })
         .click();
-      await expect(
-        page.getByRole("button", { name: new RegExp(title) }),
-      ).toContainText(label);
+      const resumed = page.getByRole("button", { name: new RegExp(title) });
+      await expect(resumed).toContainText(label);
+      await expect(resumed.locator("small")).toHaveText("0% read");
     }
     expect(
       await page.evaluate(

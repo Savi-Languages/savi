@@ -106,7 +106,7 @@ export default function ReadingPage() {
                 >
                   <strong>{book.title}</strong>
                   <small>
-                    {book.author} ·{" "}
+                    {book.author && `${book.author} · `}
                     {Math.round(
                       (book.progress.sentence / book.sentenceCount) * 100,
                     )}
