@@ -68,6 +68,7 @@ class NativeAudio extends EventTarget {
   private disposed = false;
   private loading = Promise.resolve();
   private readiness = Promise.resolve();
+  private lastSeek = Promise.resolve();
   private resolveReady: (() => void) | null = null;
   private rejectReady: ((error: Error) => void) | null = null;
   private playIntent = 0;
@@ -84,7 +85,8 @@ class NativeAudio extends EventTarget {
   set currentTime(value: number) {
     this.position = value;
     this.ended = false;
-    void player.seek({ id: this.id, position: value }).catch(() => {});
+    this.lastSeek = player.seek({ id: this.id, position: value });
+    void this.lastSeek.catch(() => {});
   }
   get playbackRate() {
     return this.speed;
@@ -226,6 +228,26 @@ class NativeAudio extends EventTarget {
   }
   async play() {
     return this.playNative(true);
+  }
+  async prepareClipSeek(seek: () => void) {
+    if (this.disposed) throw Error("Playback was closed");
+    if (!this.generation) this.load();
+    const id = this.id;
+    const intent = this.playIntent;
+    const check = () => {
+      if (this.id !== id || this.disposed || this.playIntent !== intent)
+        throw Error("Playback was cancelled");
+    };
+    await this.loading;
+    await this.readiness;
+    check();
+    // Restore-on-open and earlier pause snapshots must finish before the
+    // controller arms a boundary against the newly selected position.
+    seek();
+    await this.lastSeek;
+    const state = await player.status({ id });
+    check();
+    this.update(state);
   }
   private async playNative(allowRecovery: boolean): Promise<void> {
     if (this.disposed) throw Error("Playback was closed");

@@ -1,4 +1,5 @@
 import ReviewPromptEditor from "./ReviewPromptEditor";
+import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
 import {
   createElement,
@@ -252,15 +253,22 @@ export default function ReviewCardDetails({
   );
   if (error)
     return (
-      <div role="status" className="text-sm text-muted">
-        {error}{" "}
-        <button
-          className="text-accent"
-          onClick={() => setAttempt((n) => n + 1)}
-        >
-          Retry details
-        </button>
-      </div>
+      <>
+        {kanjiFirst && display.kanji && item.lang === "ja" && (
+          <OfflineKanjiDetails term={item.focus} />
+        )}
+        <div role="status" className="text-sm text-muted">
+          {kanjiFirst && item.lang === "ja"
+            ? "Online card details are unavailable."
+            : error}{" "}
+          <button
+            className="text-accent"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            Retry details
+          </button>
+        </div>
+      </>
     );
   if (!card)
     return (

@@ -12,6 +12,7 @@ export interface ReadingPlayback {
 }
 /** Owns one reader audio element. No review, knowledge or exposure writes. */
 type ReaderAudio = HTMLAudioElement & {
+  prepareClipSeek?: (seek: () => void) => Promise<void>;
   setPlaybackBoundary?: (ms: number | null) => void;
   setSleepDeadline?: (ms: number | null) => void;
 };
@@ -217,7 +218,9 @@ export class ReadingPlayer {
   async clip(startMs: number, endMs: number, slow = false) {
     if (endMs <= startMs) return;
     this.pause();
-    this.seek(startMs);
+    if (this.audio.prepareClipSeek)
+      await this.audio.prepareClipSeek(() => this.seek(startMs));
+    else this.seek(startMs);
     this.stopAt = endMs;
     this.audio.setPlaybackBoundary?.(endMs);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);

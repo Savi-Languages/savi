@@ -15,9 +15,11 @@ import {
 import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
 import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
+import PlayerView from "@ui/views/PlayerView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 // SPA navigation changes the address while the fixture is still running.
 const fixtureOptions = new URLSearchParams(location.search);
+const wordDialog = fixtureOptions.get("wordDialog");
 if (fixtureOptions.get("failFileExport") === "once") {
   configureFileExport(async () => {
     configureFileExport(null);
@@ -112,6 +114,13 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
+if (wordDialog) {
+  records[0].document.sentences = [
+    { text: "Opening credits." },
+    { text: "猫。", startMs: 0, endMs: 1000 },
+    { text: "雨が止んだ。雨。", startMs: 2000, endMs: 3500 },
+  ];
+}
 if (fixtureOptions.has("expression") && records[0]?.document.id === ID) {
   records[0].document.sentences[0] = {
     text: "屋根裏の散歩者。",
@@ -181,6 +190,30 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
+  if (
+    wordDialog &&
+    url.origin === location.origin &&
+    url.pathname.endsWith("/apps/mobile/public/qa-speech-ja.m4a")
+  )
+    return fetch(url);
+  if (wordDialog && path.startsWith("/v2/episodes/")) {
+    if (path.endsWith("/subtitles"))
+      return new Response(
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOpening credits.\n\n" +
+          "00:00:10.000 --> 00:00:11.000\n猫。\n\n" +
+          "00:00:12.000 --> 00:00:13.500\n雨が止んだ。雨。",
+      );
+    if (path.split("/").length === 4)
+      return respond({
+        ...showSidecar,
+        lines: records[0].document.sentences.flatMap((s, i) =>
+          s.startMs === undefined
+            ? []
+            : [{ ...s, index: i, sourceStartMs: 10_000 + s.startMs }],
+        ),
+      });
+    return respond({}, 404);
+  }
   if (path === "/v2/episodes") {
     if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
     return respond({ episodes: showFixture ? showEpisodes : [] });
@@ -365,6 +398,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/review/card") {
+    if (fixtureOptions.has("cardUnavailable")) return respond({}, 404);
     if (localDictionary) return localStudy(path, body);
     const sample = dictionarySamples[body.term ?? ""];
     const detailSample =
@@ -409,6 +443,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
         );
   }
   if (path === "/v2/watch-review" && method === "POST") {
+    if (wordDialog)
+      sessionStorage.setItem("qa.saved-word", JSON.stringify(body));
     const item = { ...body, id: "fixture-saved", state: "bookmark" };
     items.push(item);
     return respond(item);
@@ -428,6 +464,15 @@ daemonApi.setBaseUrl(location.origin);
 daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
+  if (wordDialog === "episode")
+    return (
+      <PlayerView
+        episode={{ ...showEpisodes[0], source: "daemon" }}
+        onEnded={() => sessionStorage.setItem("qa.episode-ended", "1")}
+        onBack={goBack}
+        onSynthesis={goBack}
+      />
+    );
   return route.page === "reading" && route.bookId ? (
     <ReaderView id={route.bookId} onBack={goBack} />
   ) : (
@@ -440,7 +485,7 @@ function App() {
     </AppShell>
   );
 }
-if (showFixture) {
+if (showFixture || wordDialog) {
   const audio = URL.createObjectURL(sampleAudio(12));
   daemonApi.audioUrl = () => audio;
 }

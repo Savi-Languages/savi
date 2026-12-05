@@ -1,7 +1,7 @@
 import { api } from "./instances";
 import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
-import type { ReadingDocument, ReadingWord } from "./reading";
+import type { ReadingDocument, ReadingSentence, ReadingWord } from "./reading";
 export interface ReadingToken extends ReadingWord {
   /**
    * UTF-16 offset in the unchanged passage; identifies repeated occurrences.
@@ -126,31 +126,51 @@ export function readingReviewItem(
   index: number,
   token?: ReadingToken,
 ): WatchReviewItem {
-  const s = doc.sentences[index];
+  return passageReviewItem(
+    {
+      id: `reading-${doc.id}-${index}-${token?.lemma ?? ""}`,
+      lang: doc.lang,
+      episodeId: `reading:${doc.id}:${index}`,
+      show: doc.author || "Reading",
+      episodeTitle: doc.title,
+      reason: "Saved while reading",
+    },
+    doc.sentences[index],
+    doc.sentences,
+    index,
+    token,
+  );
+}
+
+export function passageReviewItem(
+  source: Pick<
+    WatchReviewItem,
+    "id" | "lang" | "episodeId" | "show" | "episodeTitle" | "reason"
+  >,
+  s: ReadingSentence,
+  lines: readonly { text: string }[],
+  index: number,
+  token?: ReadingToken,
+): WatchReviewItem {
   const timed =
     s.startMs !== undefined &&
     s.endMs !== undefined &&
     s.endMs > s.startMs &&
     s.endMs - s.startMs <= 120_000;
   return {
-    id: `reading-${doc.id}-${index}-${token?.lemma ?? ""}`,
-    lang: doc.lang,
-    episodeId: `reading:${doc.id}:${index}`,
-    show: doc.author || "Reading",
-    episodeTitle: doc.title,
+    ...source,
     lineStartMs: timed ? s.startMs! : 0,
     lineEndMs: timed ? s.endMs! : 0,
     textTiming: timed ? "timed" : "untimed",
     lineText: s.text,
     focus: token?.lemma ?? token?.text ?? "",
     meaning: "",
-    reason: "Saved while reading",
     kind: "bookmark",
     state: "bookmark",
     createdAtMs: Date.now(),
     dueAtMs: 0,
     dismissed: false,
-    context: doc.sentences
+    context: lines
       .slice(Math.max(0, index - 3), index)
       .map((s) => s.text)
       // The cloud contract counts UTF-8 bytes, not JavaScript characters.

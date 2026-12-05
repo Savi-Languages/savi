@@ -47,8 +47,17 @@ import {
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
-import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
-import { segmentReadingText } from "../lib/readingStudy";
+import { readingEpisodeKey } from "../lib/episodeReading";
+import { episodeStudySubtitles } from "../lib/episodeReadingLibrary";
+import type { SubtitleCue } from "../lib/episodeReading";
+import { readingAccountScope } from "../lib/readingRepository";
+import { useEnglishSubtitle } from "../lib/readingPreferences";
+import EpisodeWordStudy from "./EpisodeWordStudy";
+import {
+  readingTokens,
+  segmentReadingText,
+  type ReadingToken,
+} from "../lib/readingStudy";
 import {
   findActiveLineIndex,
   nextLineStart,
@@ -58,17 +67,9 @@ import {
   groupTranscriptLines,
   transcriptJoiner,
 } from "../lib/transcriptGrouping";
-import type {
-  AnnotatedToken,
-  DictEntry,
-  DictResponse,
-  Sidecar,
-  SidecarLine,
-} from "../lib/types";
+import type { AnnotatedToken, Sidecar, SidecarLine } from "../lib/types";
 
 import { studyEpisode } from "../lib/episodeStudy";
-import { studyApi } from "../lib/studyApi";
-import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -93,7 +94,7 @@ export function blocksPlayerShortcut(target: EventTarget | null) {
     target instanceof Element &&
     Boolean(
       target.closest(
-        ".sleep-timer, input, select, textarea, " +
+        "dialog, .sleep-timer, input, select, textarea, " +
           '[contenteditable]:not([contenteditable="false"])',
       ),
     )
@@ -201,18 +202,43 @@ export default function PlayerView({
   const [wordColor, setWordColor] = useState(() =>
     storedBool(WORD_COLOR_KEY, true),
   );
-  // Tap-to-define popup: the looked-up term + its dictionary entries.
   const [definition, setDefinition] = useState<{
-    term: string;
-    sentence: string;
-    loading: boolean;
-    entries: DictEntry[];
-    metadata?: DictResponse["metadata"];
-    offline?: boolean;
-    error?: boolean;
+    line: SidecarLine;
+    token: ReadingToken;
+    tokens: ReadingToken[];
   } | null>(null);
-
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [studyNotice, setStudyNotice] = useState("");
+  const scope = useMemo(() => {
+    try {
+      return readingAccountScope();
+    } catch {
+      return "";
+    }
+  }, [api.token]);
+  const loadStudyTrack = useMemo(() => {
+    let track: Promise<SubtitleCue[]> | undefined;
+    return () => {
+      if (!sidecar) return Promise.resolve([]);
+      track ??= episodeStudySubtitles(episode, sidecar, scope).catch(() => {
+        track = undefined;
+        return [];
+      });
+      return track;
+    };
+  }, [episode, sidecar, scope]);
+  const [showEnglish, setShowEnglish] = useEnglishSubtitle(
+    scope,
+    readingEpisodeKey(episode),
+  );
+  const clipEnd = useRef<number | null>(null);
+  const studyingClip = useRef(false);
+  const audioRef = useRef<
+    | (HTMLAudioElement & {
+        prepareClipSeek?: (seek: () => void) => Promise<void>;
+        setPlaybackBoundary?: (endMs: number | null) => void;
+      })
+    | null
+  >(null);
   const appLang = useAppLang();
   // This player IS Savi making noise, so ambient capture must not transcribe
   // it back in as ambient exposure — it is already counted as `relisten`.
@@ -784,13 +810,29 @@ export default function PlayerView({
     // count.
     engagement.sample();
     const tMs = audio.currentTime * 1000;
+    if (
+      clipEnd.current !== null &&
+      pendingSeekRef.current === null &&
+      !audio.seeking &&
+      !audio.paused &&
+      tMs >= clipEnd.current
+    ) {
+      clipEnd.current = null;
+      audio.setPlaybackBoundary?.(null);
+      audio.pause();
+    }
     // Play-time condensation: jump long non-dialogue stretches when the
     // toggle is on. Runs off the same sample loop as everything else, so it
     // also works in a backgrounded tab (timeupdate keeps firing while audio
     // plays). Guarded on `playing` so scrubbing a paused episode never
     // fights the user's finger.
     const clock = { wallMs: Date.now(), rate: audio.playbackRate || 1 };
-    if (condensedRef.current && !audio.paused && !audio.ended) {
+    if (
+      clipEnd.current === null &&
+      condensedRef.current &&
+      !audio.paused &&
+      !audio.ended
+    ) {
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
         // Skipped, not listened: move the late-answer anchors with the jump.
@@ -921,9 +963,9 @@ export default function PlayerView({
           setStudyError(
             (episode.lang ?? sidecar.lang) === "ja"
               ? "Word colors and furigana are unavailable. You can still " +
-                "tap Japanese words for definitions."
+                  "tap Japanese words for definitions."
               : "Word tools could not load. You can still listen to the " +
-                "recording.",
+                  "recording.",
           );
         }
       });
@@ -1206,6 +1248,11 @@ export default function PlayerView({
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
+      studyingClip.current = false;
+      if (clipEnd.current !== null) {
+        clipEnd.current = null;
+        audio.setPlaybackBoundary?.(null);
+      }
       userSeekedRef.current = true;
       seekCountRef.current += 1;
       dirtyRef.current = true;
@@ -1476,65 +1523,33 @@ export default function PlayerView({
     userScrollAtRef.current = Date.now();
   };
 
-  // Tap a content word → look up its definition (the lemma, or the surface for
-  // function words) and open the popup.
-  const define = (token: AnnotatedToken, line: SidecarLine) => {
-    if (!(episode.lang ?? sidecar?.lang)) {
-      return;
+  const playStudyClip = async (start: number, end: number) => {
+    const audio = audioRef.current;
+    if (!audio) throw Error("Episode audio is unavailable.");
+    if (audio.prepareClipSeek)
+      await audio.prepareClipSeek(() => seekToMs(start));
+    else seekToMs(start);
+    clipEnd.current = end;
+    studyingClip.current = true;
+    audio.setPlaybackBoundary?.(end);
+    try {
+      await audio.play();
+    } catch (error) {
+      clipEnd.current = null;
+      studyingClip.current = false;
+      audio.setPlaybackBoundary?.(null);
+      throw error;
     }
-    const term = token.lemma ?? token.text;
-    const lang = episode.lang ?? sidecar!.lang;
-    setDefinition({ term, sentence: line.text, loading: true, entries: [] });
-    void (async () => {
-      // Match Reading's useful offline-first behavior. The local JMdict pack
-      // makes familiar Japanese definitions work on a train or weak network;
-      // the cloud response then refreshes it when available.
-      const offline = await offlineReadingDictionary
-        .lookup(lang, term)
-        .catch(() => null);
-      if (offline?.entries.length) {
-        setDefinition((current) =>
-          current?.term === term
-            ? {
-                ...current,
-                loading: false,
-                entries: offline.entries,
-                metadata: offline.metadata,
-                offline: true,
-              }
-            : current,
-        );
-      }
-      const response = await studyApi().getDict(lang, term).catch((error) => {
-        if (offline) return offline;
-        throw error;
-      });
-      if (offline?.entries.length && !response.entries.length) return;
-      setDefinition((current) =>
-        current?.term === term
-          ? {
-              ...current,
-              loading: false,
-              entries: response.entries,
-              metadata: response.metadata,
-              offline: response === offline,
-            }
-          : current,
-      );
-    })().catch(() =>
-      setDefinition((current) =>
-        current?.term === term
-          ? { ...current, loading: false, error: current.entries.length === 0 }
-          : current,
-      ),
-    );
   };
 
   const renderLineText = (line: SidecarLine) => {
     const local = localWords.get(line.index);
     const tokens = local ?? annotated.get(line.index);
     if (!tokens) return line.text;
+    let offset = 0;
     return tokens.map((t, i) => {
+      const textOffset = offset;
+      offset += t.text.length;
       const cls = wordColor && !local ? wordClass(t) : undefined;
       const surface = t.parts?.length
         ? t.parts.map((part, index) => (
@@ -1571,7 +1586,15 @@ export default function PlayerView({
             ]
               .filter(Boolean)
               .join(" ")}
-            onClick={() => define(t, line)}
+            onClick={() => {
+              audioRef.current?.pause();
+              setStudyNotice("");
+              setDefinition({
+                line,
+                tokens: readingTokens(line.text, undefined, tokens),
+                token: { ...t, textOffset },
+              });
+            }}
           >
             {body}
           </button>
@@ -1817,6 +1840,14 @@ export default function PlayerView({
                 <ReadingOfflineDictionary />
               )}
 
+              <label className="reading-inline-label">
+                <input
+                  type="checkbox"
+                  checked={showEnglish}
+                  onChange={(e) => setShowEnglish(e.target.checked)}
+                />
+                Show an English subtitle in the word dialog for this episode
+              </label>
               <TargetWordsPanel
                 source={`capture:${episode.captureId ?? episode.id}`}
                 title={
@@ -1857,109 +1888,32 @@ export default function PlayerView({
         </>
       )}
 
-      {definition && (
-        <div className="def-backdrop" onClick={() => setDefinition(null)}>
-          <div
-            className="def-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Definition of ${definition.term}`}
-            onClick={(e) => e.stopPropagation()}
+      {definition && sidecar && (
+        <EpisodeWordStudy
+          audioUrl={audioSrc ?? undefined}
+          episode={episode}
+          sidecar={sidecar}
+          line={definition.line}
+          token={definition.token}
+          tokens={definition.tokens}
+          scope={scope}
+          loadTrack={loadStudyTrack}
+          showEnglishSubtitle={showEnglish}
+          playClip={playStudyClip}
+          onSelect={(token) => setDefinition({ ...definition, token })}
+          onClose={() => setDefinition(null)}
+          onSaved={setStudyNotice}
+        />
+      )}
+      {studyNotice && !definition && (
+        <div role="status" className="reading-notice">
+          {studyNotice}
+          <button
+            aria-label="Dismiss message"
+            onClick={() => setStudyNotice("")}
           >
-            <div className="def-head">
-              <span className="def-term">{definition.term}</span>
-              <button
-                autoFocus
-                className="icon-btn"
-                aria-label="Close"
-                onClick={() => setDefinition(null)}
-              >
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="def-quote-card">
-              <p lang={episode.lang ?? sidecar?.lang}>{definition.sentence}</p>
-              <button
-                type="button"
-                className="def-quote-play"
-                aria-label="Play this subtitle"
-                onClick={() => {
-                  const line = sidecar?.lines.find(
-                    (candidate) => candidate.text === definition.sentence,
-                  );
-                  if (line) playFromLine(line);
-                }}
-              >
-                <Icon name="play" size={20} />
-              </button>
-            </div>
-            {definition.loading && <p className="def-status">Looking up…</p>}
-            {definition.error && (
-              <p role="alert">
-                {episodeLang === "ja"
-                  ? "Dictionary unavailable. Download the Japanese " +
-                    "dictionary in Player settings, then tap the word again."
-                  : "Dictionary unavailable. Close this sheet and tap the " +
-                    "word to retry."}
-              </p>
-            )}
-            {!definition.loading &&
-              !definition.error &&
-              definition.entries.length === 0 && (
-                <p className="def-status">No dictionary entry.</p>
-              )}
-            {definition.entries.map((entry, ei) => (
-              <div key={ei} className="def-entry">
-                <div className="def-forms">
-                  {entry.kanji.length > 0 && (
-                    <span className="def-kanji">{entry.kanji.join("、")}</span>
-                  )}
-                  {entry.readings.length > 0 && (
-                    <span className="def-reading">
-                      {entry.readings.join("、")}
-                    </span>
-                  )}
-                </div>
-                <ol className="def-senses">
-                  {entry.senses.map((sense, si) => (
-                    <li key={si}>
-                      {sense.pos.length > 0 && (
-                        <span className="def-pos">
-                          {sense.pos.map(partOfSpeechLabel).join(", ")}
-                        </span>
-                      )}
-                      {sense.glosses.join("; ")}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-            {definition.offline && (
-              <p className="def-source" role="status">
-                From your offline Japanese dictionary · JMdict / EDRDG
-              </p>
-            )}
-            {definition.metadata && (
-              <div className="def-metadata">
-                {definition.metadata.common && <p>Common word · JMdict</p>}
-                {definition.metadata.frequencyBand && (
-                  <p>
-                    Newspaper frequency band:{" "}
-                    {definition.metadata.frequencyBand.min.toLocaleString()}–
-                    {definition.metadata.frequencyBand.max.toLocaleString()}
-                  </p>
-                )}
-                {definition.metadata.kanjiLevels.length > 0 && (
-                  <p>
-                    Unofficial kanji JLPT:{" "}
-                    {definition.metadata.kanjiLevels
-                      .map((level) => `${level.kanji} N${level.level}`)
-                      .join(" · ")}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+            ×
+          </button>
         </div>
       )}
 
@@ -2092,6 +2046,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           handleTimeUpdate();
         }}
         onPlay={() => {
+          if (clipEnd.current === null) studyingClip.current = false;
           wantPlayRef.current = true;
           // No `dirtyRef` here: pressing Play doesn't move the position.
           // Dirty is set by the sample loop once it actually advances.
@@ -2106,6 +2061,10 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
             navigator.mediaSession.playbackState = "playing";
         }}
         onPause={() => {
+          if (clipEnd.current !== null && audioRef.current?.paused) {
+            clipEnd.current = null;
+            audioRef.current.setPlaybackBoundary?.(null);
+          }
           wantPlayRef.current = false;
           setPlaying(false);
           stopClock();
@@ -2138,6 +2097,9 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           if ("mediaSession" in navigator)
             navigator.mediaSession.playbackState = "none";
           trackerRef.current?.flush();
+          // Android also emits ended for a sentence boundary, after pause.
+          // Keep the episode and its saved position open for further study.
+          if (studyingClip.current) return;
           trackAnalyticsEvent({
             event: "episode_playback_completed",
             properties: { source: episode.source },

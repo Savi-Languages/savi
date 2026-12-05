@@ -142,3 +142,42 @@ export function useReadingPreferences(scope: string) {
   }
   return { preferences: saved.value, update, status };
 }
+/** One English subtitle setting for both views of an episode. */
+export function useEnglishSubtitle(
+  scope: string,
+  sourceId: string,
+  legacyId?: string,
+): [boolean, (value: boolean) => void] {
+  const prefix = `savi.reading.english-subtitle:${scope}:`;
+  const key = prefix + sourceId;
+  function read() {
+    try {
+      const old = legacyId && localStorage.getItem(prefix + legacyId);
+      return (localStorage.getItem(key) ?? old) === "true";
+    } catch {
+      return false;
+    }
+  }
+  const [choice, setChoice] = useState(() => ({ key, value: read() }));
+  const value = choice.key === key ? choice.value : read();
+  useEffect(() => {
+    if (legacyId && value) {
+      try {
+        localStorage.setItem(key, "true");
+      } catch {
+        /* The setting still works in this session. */
+      }
+    }
+  }, [key, legacyId, value]);
+  return [
+    value,
+    (next) => {
+      setChoice({ key, value: next });
+      try {
+        localStorage.setItem(key, String(next));
+      } catch {
+        /* Keep the in-memory choice. */
+      }
+    },
+  ];
+}

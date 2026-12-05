@@ -15,6 +15,7 @@ function update(next: OfflineDictionaryStatus) {
   for (const listener of listeners) listener();
 }
 let worker: Worker | undefined;
+let workerReady = false;
 let sequence = 0;
 const pending = new Map<
   number,
@@ -28,6 +29,7 @@ const pending = new Map<
 function stop(message: string) {
   worker?.terminate();
   worker = undefined;
+  workerReady = false;
   for (const item of pending.values()) {
     clearTimeout(item.timeout);
     item.reject(Error(message));
@@ -57,6 +59,7 @@ async function request<T>(
         item.progress?.(progress);
         return;
       }
+      workerReady = true;
       pending.delete(id);
       clearTimeout(item.timeout);
       if (error) item.reject(Error(error));
@@ -72,7 +75,9 @@ async function request<T>(
         if (type === "install" || status.state !== "downloading")
           stop("Offline dictionary stopped responding. Try again.");
       },
-      type === "install" ? 600000 : 10000,
+      // The first request reads, verifies and expands the 40 MB JMdict
+      // index. On a cold phone this takes longer than an in-memory lookup.
+      type === "install" ? 600_000 : workerReady ? 10_000 : 90_000,
     );
     pending.set(id, {
       resolve: (value) => resolve(value as T),

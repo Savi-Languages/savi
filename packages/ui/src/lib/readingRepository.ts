@@ -203,6 +203,22 @@ export class ReadingRepository {
     return withReadingLock(this.key(id), fn);
   }
 
+  async cachedEpisodeTranscript(episodeKey: string, sidecarHash: string) {
+    const rows = await this.cache.all<Cached>(this.prefix + "book:");
+    if (readingAccountScope() !== this.scope) return;
+    return rows
+      .filter(({ record }) => {
+        const source = record.document.source;
+        return (
+          source?.episodeKey === episodeKey &&
+          source.sidecarHash === sidecarHash &&
+          source.transcriptScope === "raw-track"
+        );
+      })
+      .sort((a, b) => b.record.updatedAtMs - a.record.updatedAtMs)[0]?.record
+      .document.sentences;
+  }
+
   async list(): Promise<{
     books: ReadingSummary[];
     offline: boolean;

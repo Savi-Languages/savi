@@ -130,16 +130,31 @@ export function encodeReadingWav(
     );
   return bytes;
 }
-export async function readingClip(
-  blob: Blob,
+type NativeStudyClip = (
+  source: string,
   startMs: number,
   endMs: number,
-): Promise<string> {
-  if (blob.size > 64 * 1024 * 1024)
-    throw Error(
-      "This audiobook is too large to decode for Anki on this device. " +
-        "Export a shorter chapter or choose a text-only card.",
-    );
+) => Promise<string>;
+let nativeStudyClip: NativeStudyClip | undefined;
+export function configureReadingClip(host: NativeStudyClip) {
+  nativeStudyClip = host;
+}
+export async function readingAnkiAudio(
+  source: string | undefined,
+  load: () => Promise<Blob | undefined>,
+  startMs: number,
+  endMs: number,
+) {
+  if (nativeStudyClip) {
+    checkClipRange(startMs, endMs);
+    if (!source) throw Error("Wait for the original recording to load.");
+    return nativeStudyClip(source, startMs, endMs);
+  }
+  const blob = await load();
+  if (!blob) throw Error("Choose this audiobook on the current device first.");
+  return readingClip(blob, startMs, endMs);
+}
+function checkClipRange(startMs: number, endMs: number) {
   if (
     !Number.isFinite(startMs) ||
     !Number.isFinite(endMs) ||
@@ -148,6 +163,23 @@ export async function readingClip(
     endMs - startMs > 120000
   )
     throw Error("Choose a clip shorter than two minutes.");
+}
+export async function readingClip(
+  blob: Blob,
+  startMs: number,
+  endMs: number,
+): Promise<string> {
+  checkClipRange(startMs, endMs);
+  if (blob.size > 64 * 1024 * 1024)
+    throw Error(
+      "This audiobook is too large to decode for Anki on this device. " +
+        "Export a shorter chapter or choose a text-only card.",
+    );
+  if (typeof OfflineAudioContext === "undefined")
+    throw Error(
+      "This browser cannot extract audio for Anki. Turn off original " +
+        "audio to export a text-only card.",
+    );
   const decoder = new OfflineAudioContext(1, 1, 16000),
     decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
   if (endMs > decoded.duration * 1000 + 100)

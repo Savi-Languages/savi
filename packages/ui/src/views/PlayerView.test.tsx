@@ -94,6 +94,11 @@ vi.mock("../lib/instances", async () => {
   };
   h.state.remote = remote;
   return {
+    api: {
+      token: "dev:player-test",
+      baseUrl: "http://player.test",
+      getSettings: async () => ({ settings: {} }),
+    },
     positions: new PlaybackPositions(
       h.state.storage as unknown as PositionStore,
       {
@@ -397,6 +402,21 @@ describe("PlayerView transcript tools", () => {
       ],
     });
     try {
+      vi.spyOn(offlineReadingDictionary, "longest").mockResolvedValue(null);
+      Object.defineProperties(HTMLDialogElement.prototype, {
+        showModal: {
+          configurable: true,
+          value() {
+            this.open = true;
+          },
+        },
+        close: {
+          configurable: true,
+          value() {
+            this.open = false;
+          },
+        },
+      });
       h.state.firstLine = "少佐の許可。";
       const { container } = await mount({
         ...episode,
@@ -411,11 +431,14 @@ describe("PlayerView transcript tools", () => {
       fireEvent.click(word);
       await flush();
       expect(lookup).toHaveBeenCalledWith("ja", "少佐");
-      const dialog = screen.getByRole("dialog", { name: "Definition of 少佐" });
+      const dialog = screen.getByRole("dialog", { name: "少佐" });
       expect(dialog.textContent).toContain("major");
+      expect(dialog.textContent).toContain("Export to Anki");
+      expect(dialog.textContent).toContain("Learn this word");
       expect(h.state.enqueued).toEqual([]);
     } finally {
       lookup.mockRestore();
+      vi.mocked(offlineReadingDictionary.longest).mockRestore();
     }
   });
 

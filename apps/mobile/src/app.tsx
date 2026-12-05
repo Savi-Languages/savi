@@ -31,7 +31,8 @@ import { Browser } from "@capacitor/browser";
 import { Network } from "@capacitor/network";
 import { configureEpisodeDownloads } from "@ui/lib/episodeDownloads";
 import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
-import { nativeRecap } from "./nativeRecap";
+import { nativeRecap, nativeStudyClip } from "./nativeRecap";
+import { configureReadingClip } from "@ui/lib/readingLocalTools";
 import { cachedNativeFetch } from "./nativeFetch";
 import { sessionStorage } from "./sessionStorage";
 import { useEffect, useState } from "react";
@@ -60,6 +61,7 @@ configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);
+configureReadingClip(nativeStudyClip);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
 api.setBaseUrl(mobileCloudUrl);

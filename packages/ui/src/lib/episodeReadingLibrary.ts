@@ -12,6 +12,7 @@ import { buildShowLibrary } from "./showLibrary";
 import {
   buildEpisodeReading,
   episodeSidecarDigest,
+  parseEpisodeSubtitles,
   latestEpisodeReadings,
   readingEpisodeKey,
 } from "./episodeReading";
@@ -20,6 +21,7 @@ import type { ReadingRecord } from "./reading";
 import type { Sidecar, SyncManifest } from "./types";
 import {
   resolveAudioUrl,
+  resolvedAudioBlob,
   resolveSidecar,
   type ResolvedAudio,
 } from "./audioSource";
@@ -157,6 +159,30 @@ async function subtitleTrack(ep: LibraryEpisode): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Include original subtitle cues that were omitted from the recording. */
+export async function episodeStudySubtitles(
+  ep: LibraryEpisode,
+  sidecar: Sidecar,
+  scope: string,
+) {
+  if (scope) {
+    const repository = new ReadingRepository(scope);
+    const cached = await repository
+      .cachedEpisodeTranscript(
+        readingEpisodeKey(ep),
+        await episodeSidecarDigest(sidecar),
+      )
+      .catch(() => undefined);
+    check(repository);
+    if (cached)
+      return cached.flatMap((s) =>
+        s.sourceCue ? [{ ...s.sourceCue, text: s.text }] : [],
+      );
+  }
+  const raw = await withRequestTimeout(() => subtitleTrack(ep));
+  return raw ? parseEpisodeSubtitles(raw) : [];
 }
 export async function prepareEpisodeReading(
   repository: ReadingRepository,
@@ -303,19 +329,9 @@ export async function episodeReadingAudioBlob(
   record: ReadingRecord,
 ): Promise<Blob> {
   const source = await resolveEpisodeReadingAudio(repository, record);
-  try {
-    // Local daemon reads use the host transport, preserving Tauri CORS
-    // behavior.
-    const r = source.url.startsWith(daemonApi.baseUrl + "/")
-      ? await daemonApi.fetchRaw(source.url)
-      : await fetch(source.url);
-    if (!r.ok) throw Error("Original episode audio is unavailable.");
-    const blob = await r.blob();
-    check(repository);
-    return blob;
-  } finally {
-    source.revoke?.();
-  }
+  const blob = await resolvedAudioBlob(source);
+  check(repository);
+  return blob;
 }
 
 /**

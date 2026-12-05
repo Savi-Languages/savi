@@ -25,6 +25,30 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+it("waits for native readiness and the study clip seek", async () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  const sought = vi.fn(() => {
+    audio.currentTime = 23.851;
+  });
+  const prepared = audio.prepareClipSeek(sought);
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  expect(sought).not.toHaveBeenCalled();
+  const state = {
+    id: audio.id,
+    position: 120,
+    duration: 300,
+    ready: true,
+    ended: false,
+    playing: false,
+  };
+  mock.status.mockResolvedValueOnce({ ...state, position: 23.851 });
+  mock.callback!(state);
+  await prepared;
+  expect(mock.seek).toHaveBeenCalledWith({ id: audio.id, position: 23.851 });
+  expect(audio.currentTime).toBe(23.851);
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
 it("ends native playback even when a new WebView has no player", () => {
   stopAccountPlayback();
   expect(mock.stopCurrent).toHaveBeenCalledOnce();
