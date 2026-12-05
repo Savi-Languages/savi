@@ -17,6 +17,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEpisode } from "../lib/driveLibrary";
+import type { AnnotatedResponse } from "../lib/types";
 import type {
   PositionStore,
   RemotePositions,
@@ -44,6 +45,7 @@ const h = vi.hoisted(() => {
     gate: null as Promise<void> | null,
     /** Cloud reads fail (offline, a 5xx) while writes still go through. */
     getFails: false,
+    annotations: null as AnnotatedResponse | null,
     remote: null as unknown,
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
@@ -102,7 +104,13 @@ vi.mock("../lib/instances", async () => {
         now: () => Date.now(),
       },
     ),
-    daemonApi: { getAnnotated: () => Promise.reject(new Error("no daemon")) },
+    daemonApi: {
+      getSynthesis: () => Promise.resolve({}),
+      async getAnnotated() {
+        if (!h.state.annotations) throw new Error("no daemon");
+        return h.state.annotations;
+      },
+    },
     drainSoon: () => {},
     queue: {
       enqueue: (kind: string, payload: unknown) => {
@@ -123,13 +131,16 @@ vi.mock("../lib/audioSource", () => ({
       spans: [],
       // A line every 10 s across the whole 20-minute episode, so any span the
       // tracker wrongly treats as listening fires lines.
-      lines: Array.from({ length: 120 }, (_, i) => ({
-        index: i,
-        text: i === 0 ? "hola" : `line ${i}`,
-        startMs: i * 10_000 + h.state.introMs,
-        endMs: i * 10_000 + h.state.introMs + 4_000,
-        sourceStartMs: i * 10_000 + h.state.introMs,
-      })),
+      lines: Array.from(
+        { length: h.state.annotations?.lines.length ?? 120 },
+        (_, i) => ({
+          index: i,
+          text: i === 0 ? "hola" : `line ${i}`,
+          startMs: i * 10_000 + h.state.introMs,
+          endMs: i * 10_000 + h.state.introMs + 4_000,
+          sourceStartMs: i * 10_000 + h.state.introMs,
+        }),
+      ),
     }),
   primeServiceWorkerToken: () => Promise.resolve(),
   episodeRangeFetcher: () => async () => ({
@@ -314,9 +325,9 @@ function setVisibility(v: "visible" | "hidden") {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-async function mount() {
+async function mount(item = episode) {
   const view = render(
-    <PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />,
+    <PlayerView episode={item} onBack={() => {}} onSynthesis={() => {}} />,
   );
   const media = fakeMedia(view.container.querySelector("audio")!);
   h.state.audio = view.container.querySelector("audio");
@@ -347,6 +358,7 @@ beforeEach(() => {
   h.state.puts.length = 0;
   h.state.gate = null;
   h.state.getFails = false;
+  h.state.annotations = null;
   positions.setUser(null);
   h.state.clockSamples.length = 0;
   h.state.enqueued.length = 0;
@@ -364,6 +376,42 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("PlayerView transcript tools", () => {
+  it("offers colors for Spanish annotations without readings", async () => {
+    h.state.annotations = {
+      lang: "es",
+      lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
+    };
+    await mount({ ...episode, source: "daemon" });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    expect(screen.getByRole("button", { name: "Colors" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Furigana" })).toBeNull();
+  });
+
+  it("toggles readings when a later line contains kanji", async () => {
+    h.state.annotations = {
+      lang: "ja",
+      lines: [
+        { index: 0, tokens: [{ text: "あ" }] },
+        { index: 1, tokens: [{ text: "猫", reading: "ねこ", lemma: "猫" }] },
+      ],
+    };
+    const { container } = await mount({
+      ...episode,
+      source: "daemon",
+      lang: "ja",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    const toggle = screen.getByRole("button", { name: "Furigana" });
+    expect(container.querySelector("rt")?.textContent).toBe("ねこ");
+    fireEvent.click(toggle);
+    expect(container.querySelector("rt")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(container.querySelector("rt")?.textContent).toBe("ねこ");
+  });
 });
 
 describe("PlayerView resume points", () => {

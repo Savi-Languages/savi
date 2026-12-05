@@ -165,7 +165,7 @@ export default function PlayerView({
   // here than the 16:9 backdrop the grid prefers.
   const artworkUrl =
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
-  // Furigana + word-status coloring (Japanese episodes with an analyzer).
+  // Analyzers can supply word status with or without pronunciation readings.
   const wordTools = useWordToolsPreference();
   const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
@@ -175,6 +175,12 @@ export default function PlayerView({
   const [annotated, setAnnotated] = useState<
     ReadonlyMap<number, AnnotatedToken[]>
   >(new Map());
+  const hasReadings = useMemo(() => {
+    for (const tokens of annotated.values()) {
+      if (tokens.some((token) => token.reading)) return true;
+    }
+    return false;
+  }, [annotated]);
   const [furigana, setFurigana] = useState(() =>
     storedBool(FURIGANA_KEY, true),
   );
@@ -1747,16 +1753,18 @@ export default function PlayerView({
                 >
                   <h3>Transcript</h3>
                   <div className="transcript-tools">
-                    <button
-                      type="button"
-                      className={["chip", furigana ? "on" : ""]
-                        .filter(Boolean)
-                        .join(" ")}
-                      aria-pressed={furigana}
-                      onClick={() => setFurigana((v) => !v)}
-                    >
-                      Furigana
-                    </button>
+                    {hasReadings && (
+                      <button
+                        type="button"
+                        className={["chip", furigana ? "on" : ""]
+                          .filter(Boolean)
+                          .join(" ")}
+                        aria-pressed={furigana}
+                        onClick={() => setFurigana((v) => !v)}
+                      >
+                        Furigana
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={["chip", wordColor ? "on" : ""]
