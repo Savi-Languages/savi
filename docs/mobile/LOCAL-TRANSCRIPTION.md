@@ -43,13 +43,15 @@ a cancellation API: a model download already in flight may finish after pause,
 but its result is discarded, temporary download removed, and inference does not
 start. Retry is available once that transfer settles.
 
-The model selector matches the desktop's four model families. Larger native
-weights are Q5 quantized, explicitly labelled in the picker; these are not a claim
-of numerical equivalence with the desktop browser's ONNX runtime. Sizes are MiB.
+The model selector offers four model families. Tiny has two downloads. The
+original Tiny remains the default, and Tiny Q5 uses quantized weights to reduce
+storage. The picker also labels the quantized versions of the larger models.
+Sizes are in MiB.
 
 | Model | File | Bytes | Required available memory |
 |---|---|---:|---:|
 | Tiny | `ggml-tiny.bin` | 77,691,713 | 384 MiB |
+| Tiny Q5 | `ggml-tiny-q5_1.bin` | 32,152,673 | 384 MiB |
 | Small Q5 | `ggml-small-q5_1.bin` | 190,085,487 | 768 MiB |
 | Medium Q5 | `ggml-medium-q5_0.bin` | 539,212,467 | 1,536 MiB |
 | Large v3 Turbo Q5 | `ggml-large-v3-turbo-q5_0.bin` | 574,041,195 | 1,536 MiB |
@@ -97,7 +99,14 @@ used. Both platforms downloaded and verified the model from scratch successfully
 bounded timings, cancellation, account changes and temporary-file cleanup.
 Native cancellation of the original 30-second fixture passed within ten seconds
 on both platforms. The shared import preview/edit/save behavior is tested in Chromium small-phone,
-desktop and WebKit iPhone viewports. Physical-device performance remains untested.
+desktop and WebKit iPhone viewports.
+
+On a 32-bit Redmi running Android 12, the native engine took 268 seconds with
+Tiny and 123 seconds with Tiny Q5 for the same 10-second English fixture.
+For a 3.72-second Japanese fixture it took 264 and 115 seconds respectively.
+Both used two threads. The English outputs matched, including recognition
+errors. The Japanese outputs differed in punctuation. Each measurement covers
+one inference, excluding model download and loading.
 
 Source references: [whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases),
 [official model repository](https://huggingface.co/ggerganov/whisper.cpp),

@@ -10,6 +10,7 @@ final class TranscriptionModel {
   static Spec spec(String id) {
     switch(id) {
       case "native-tiny": return new Spec(77691713L,"be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",384L*1024*1024);
+      case "native-tiny-q5": return new Spec(32152673L,"818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",384L*1024*1024);
       case "native-small": return new Spec(190085487L,"ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",768L*1024*1024);
       case "native-medium": return new Spec(539212467L,"19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",1536L*1024*1024);
       case "native-turbo": return new Spec(574041195L,"394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",1536L*1024*1024);
