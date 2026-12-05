@@ -9,7 +9,6 @@ import {
 } from "../../../packages/ui/src/lib/ankiKnowledge";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
 let qaAnkiSnapshot: KnowledgeSnapshot | null = null;
-import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import NativeCapturePanel from "./NativeCapturePanel";
 import { capture, captureAvailable } from "./nativeCapture";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
@@ -46,6 +45,7 @@ import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
+import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import { api, daemonApi, queue } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import NetflixImportSection from "@ui/views/NetflixImportSection";
@@ -1223,8 +1223,6 @@ function NativeChecks() {
                 align: false,
               },
             );
-            const { setAppLang } =
-              await import("../../../packages/ui/src/lib/appLang");
             setAppLang(speechLang);
             setBlobStatus(
               "Transcription import prepared. Open Reading, then Add a book.",
@@ -1353,6 +1351,7 @@ function NativeChecks() {
       <button
         onClick={() => {
           localStorage.removeItem("native-qa-items");
+          setAppLang(base.lang);
           location.reload();
         }}
       >
