@@ -415,10 +415,7 @@ export class OfflineQueue {
         interrupted = true;
         break;
       }
-      if (
-        this.account &&
-        (!initialOwner || eventOwner(event) !== initialOwner)
-      )
+      if (this.account && (!initialOwner || eventOwner(event) !== initialOwner))
         continue;
       if (this.account) {
         try {

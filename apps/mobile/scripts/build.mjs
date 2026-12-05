@@ -25,9 +25,9 @@ const env = { ...process.env, VITE_SAVI_MOBILE_QA: qa ? "1" : "0" };
 function run(cmd, args, cwd = root) {
   // These two build tools ship as batch files on Windows. Their arguments
   // are fixed by this script. Keep native executables on the direct path.
-  const batch = process.platform === "win32" &&
-    (cmd === "pnpm" || cmd === "./gradlew");
-  const program = batch ? (process.env.ComSpec || "cmd.exe") : cmd;
+  const batch =
+    process.platform === "win32" && (cmd === "pnpm" || cmd === "./gradlew");
+  const program = batch ? process.env.ComSpec || "cmd.exe" : cmd;
   const argv = batch
     ? ["/d", "/c", cmd === "./gradlew" ? "gradlew.bat" : "pnpm", ...args]
     : args;
