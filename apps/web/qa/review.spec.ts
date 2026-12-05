@@ -521,6 +521,9 @@ test("the composer says it is transcribing until the words land", async ({
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await activate(page.getByRole("button", { name: "+ do" }), info);
+  await expect(page.getByRole("textbox")).toHaveCount(2);
+  await checkLayout(page, info, "composer-speech-and-action");
   expect(errors).toEqual([]);
 });
 
