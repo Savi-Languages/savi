@@ -61,11 +61,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_savilanguages_mobile_WhisperNat
     if(cancelled)throw std::runtime_error("Transcription cancelled");
     if(status!=0)throw std::runtime_error("Local transcription failed");
     std::ostringstream out;out<<"{\"segments\":[";bool first=true;
+    const auto durationMs = static_cast<int64_t>(samples.size()) * 1000 / 16000;
     for(int i=0;i<whisper_full_n_segments(context);i++) {
       auto value=whisper_full_get_segment_text(context,i);if(!value||!*value)continue;
       if(!first)out<<',';first=false;
       out<<"{\"text\":"<<quote(value)<<",\"startMs\":"<<whisper_full_get_segment_t0(context,i)*10
-         <<",\"endMs\":"<<std::min<int64_t>(samples.size()*1000/16000,whisper_full_get_segment_t1(context,i)*10)<<'}';
+         <<",\"endMs\":"<<std::min<int64_t>(durationMs,whisper_full_get_segment_t1(context,i)*10)<<'}';
     }
     out<<"]}";whisper_free(context);context=nullptr;
     const auto result=out.str();auto bytes=env->NewByteArray(static_cast<jsize>(result.size()));

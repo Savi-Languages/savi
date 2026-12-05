@@ -7,7 +7,7 @@ android {
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     defaultConfig {
         applicationId "com.savilanguages.mobile"
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64' }
         if (project.hasProperty("saviQa")) applicationIdSuffix ".qa"
         manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
         minSdkVersion rootProject.ext.minSdkVersion
