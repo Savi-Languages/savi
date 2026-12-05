@@ -9,33 +9,31 @@ follow the same compose pattern as the cloud read contract grows.
 Same `@savi/ui` code as the desktop — only the backend (cloud vs local daemon)
 and the composed view set differ.
 
-## Local QA against the dev cloud
+## Local QA
 
-```bash
-# 1. Run the cloud with the in-memory store + dev auth:
-SAVI_ALLOW_DEV_AUTH=1 cargo run -p savi-cloud        # http://localhost:8080
+From the repository root, install the pinned dependencies and start the web
+client. Open `http://127.0.0.1:5194/qa/` for the episode review fixture. It
+includes example episodes, vocabulary and dictionary lookups.
 
-# 2. Seed a couple of events for user "leon" (so the report isn't empty):
-curl -X POST localhost:8080/v1/events \
-  -H 'authorization: Bearer dev:leon' -H 'content-type: application/json' \
-  -d '{"encounters":[
-        {"id":"e1","lang":"ja","surface":"黙秘","occurredAtMs":1,"createdAtMs":1},
-        {"id":"e2","lang":"ja","surface":"黙秘","occurredAtMs":2,"createdAtMs":2}],
-       "actions":[]}'
-
-# 3. Run the web app pointed at the cloud:
-VITE_SAVI_API_URL=http://localhost:8080 pnpm --filter @savi/web dev
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @savi/web dev --host 127.0.0.1 --port 5194 --strictPort
 ```
 
-Then in the browser console (one-time, to authenticate as the dev user):
+The regular app opens at `/`. Supply the project's public
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in the build or development
+environment, then sign in through the form. To run the local cloud and web
+client together, use `pnpm dev:local:web` from the repository root.
 
-```js
-localStorage["savi.token"] = "dev:leon";
-location.reload();
+The browser checks exercise the review flow at phone, tablet and desktop
+sizes. The offline check builds the production shell, then reloads it with
+the network disabled after its first online visit.
+
+```sh
+pnpm --filter @savi/web exec playwright install chromium webkit
+pnpm --filter @savi/web test:mobile
+pnpm --filter @savi/web test:offline
 ```
-
-You should see 黙秘 in the word box. (In production the token is the user's
-Supabase JWT, set after sign-in — not a manual step.)
 
 ## Build
 
@@ -47,7 +45,7 @@ pnpm --filter @savi/web build   # vite build → dist/
 
 Hosted on Firebase Hosting in the **same GCP project as savi-cloud**
 (`savi-languages-prod`), which also **proxies the API**: the repo-root
-[`firebase.json`](../../firebase.json) rewrites `/v1/**` to the `savi-cloud`
+[`firebase.json`](../../firebase.json) rewrites `/v2/**` to the `savi-cloud`
 Cloud Run service (`asia-northeast2`). The app and API therefore share one
 origin — **no CORS**, and **no `VITE_SAVI_API_URL`** in the deployed build (the
 ApiClient defaults to `window.location.origin`, which the proxy forwards).
@@ -59,7 +57,4 @@ firebase deploy --only hosting --project savi-languages-prod
 
 Live: <https://savi-languages-prod.web.app>. Custom domain: Firebase Console →
 Hosting → Add custom domain (free TLS; one domain covers both the app and the
-proxied `/v1` API).
-
-Until a Supabase login UI exists, authenticate out-of-band:
-`localStorage["savi.token"] = "<supabase-access-token>"`.
+proxied `/v2` API).

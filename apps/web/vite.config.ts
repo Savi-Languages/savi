@@ -35,6 +35,7 @@ export default defineConfig({
       ? [readingDictionaryPlugin()]
       : []),
   ],
+  build: { manifest: true },
 
   define: {
     __SAVI_VERSION__: JSON.stringify(appVersion),

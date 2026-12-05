@@ -123,6 +123,17 @@ const prompt =
   line +
   "\nOutput ONLY JSON with the protected fields.\n" +
   "Additional sample context for the read-only prompt.\n".repeat(12);
+// The browser test releases the mock after checking the pending UI. A slow
+// screenshot must not race a fixed transcription delay.
+const heldTranscript = new URLSearchParams(location.search).has(
+  "holdTranscript",
+)
+  ? new Promise<void>((resolve) => {
+      window.addEventListener("qa:transcript-ready", () => resolve(), {
+        once: true,
+      });
+    })
+  : null;
 const respond = (body: unknown, status = 200) =>
   Promise.resolve(
     new Response(JSON.stringify(body), {
@@ -157,7 +168,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   // Scene practice: a transcript that takes long enough to SEE the wait,
   // and a debrief reply that is not usable.
   if (path === "/v2/ai/transcribe") {
-    await new Promise((r) => setTimeout(r, 1500));
+    await (heldTranscript ?? new Promise((r) => setTimeout(r, 1500)));
     return respond({ text: "Quiero comprar un martillo", provider: "qa" });
   }
   if (path === "/v2/ai/chat")

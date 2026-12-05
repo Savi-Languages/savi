@@ -494,7 +494,9 @@ export default function EpisodeList({
                 </span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
-                  <span>{ep.lineCount} lines</span>
+                  <span>
+                    {ep.lineCount} {ep.lineCount === 1 ? "line" : "lines"}
+                  </span>
                   <span>{formatDuration(ep.durationMs)}</span>
                   {ep.source === "drive" && (
                     <span

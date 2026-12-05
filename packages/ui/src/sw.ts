@@ -300,10 +300,19 @@ async function refreshSidecar(
 /** Hashed build assets are immutable: cache hit wins, misses fill the cache. */
 async function cacheFirst(request: Request): Promise<Response> {
   const cache = await sw.caches.open(SHELL_CACHE);
-  const cached = await cache.match(request);
+  // The preload and the module request can carry different Origin headers.
+  // The hashed URL identifies the exact asset in both cases.
+  const key = request.url;
+  const cached = await cache.match(key);
   if (cached) return cached;
   const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  if (response.status === 200) {
+    try {
+      await cache.put(key, response.clone());
+    } catch {
+      // An exhausted cache must still let the online asset reach the page.
+    }
+  }
   return response;
 }
 

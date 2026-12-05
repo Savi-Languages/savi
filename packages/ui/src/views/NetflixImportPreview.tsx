@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import NetflixAiReview, { type NetflixAiReviewProps } from "./NetflixAiReview";
 import {
   groupNetflixRows,
+  viewingRecords,
   type NetflixPreviewRow,
 } from "../lib/netflixPreview";
 import type { ImportStatus } from "../lib/netflixImport";
@@ -72,8 +73,9 @@ export default function NetflixImportPreview({
         </label>
       </div>
       <p className="text-sm text-muted">
-        {groups.length} shows and films · {rows.length} viewing records ·{" "}
-        {groups.reduce((n, g) => n + g.needsReview, 0)} need review
+        {groups.length} {groups.length === 1 ? "title" : "titles"} ·{" "}
+        {viewingRecords(rows.length)} ·{" "}
+        {groups.reduce((n, g) => n + g.needsReview, 0)} to review
       </p>
       {visible.length === 0 && (
         <p className="text-sm text-muted">No shows match this filter.</p>
@@ -116,8 +118,7 @@ export default function NetflixImportPreview({
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{group.title}</span>
                 <span className="block text-xs text-muted">
-                  {group.entries.length} viewing record
-                  {group.entries.length === 1 ? "" : "s"}
+                  {viewingRecords(group.entries.length)}
                   {group.mediaType === "movie" ? " · Film" : ""}
                 </span>
               </span>
@@ -126,12 +127,15 @@ export default function NetflixImportPreview({
               >
                 {group.needsReview > 0 && (
                   <span className="text-accent">
-                    {group.needsReview} need review
+                    {group.needsReview} to review
                   </span>
                 )}
                 {group.ready > 0 && <span>{group.ready} ready</span>}
                 {group.imported > 0 && (
                   <span className="text-muted">{group.imported} imported</span>
+                )}
+                {group.queued > 0 && (
+                  <span className="text-muted">{group.queued} queued</span>
                 )}
                 {group.skipped > 0 && (
                   <span className="text-muted">{group.skipped} skipped</span>

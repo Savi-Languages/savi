@@ -356,7 +356,7 @@ export default function ChatComposer({
             aria-busy={awaiting("text")}
             className={
               "min-h-11 flex-1 resize-none rounded-md border " +
-              "bg-surface px-3 py-2 text-[15px] text-text " +
+              "bg-surface px-3 py-2 text-base text-text " +
               "disabled:opacity-50 " +
               // An action reads in italics in the transcript; it should look
               // the same while it is being written.
@@ -386,9 +386,9 @@ export default function ChatComposer({
               aria-busy={awaiting("extra")}
               className={
                 "min-h-11 flex-1 rounded-md border bg-surface " +
-                "px-3 py-2 text-[15px] text-text " +
+                "px-3 py-2 text-base text-text " +
                 "disabled:opacity-50 " +
-                (other === "action" ? "italic text-sm" : "") +
+                (other === "action" ? "italic" : "") +
                 fieldTone("extra")
               }
             />

@@ -131,16 +131,96 @@ fn gap_token(text: &str) -> AnnotatedToken {
     }
 }
 
+/// For a failed model split, return only the surfaces that can be restored
+/// from the caption without moving a word boundary. Offsets are UTF-8 bytes.
+pub(crate) fn caption_substitutions<'a>(
+    line: &str,
+    surfaces: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(usize, std::ops::Range<usize>)>, (usize, usize)> {
+    let mut changes = Vec::new();
+    let budget = line.chars().filter(|c| c.is_alphanumeric()).count() / 5;
+    let mut cursor = 0;
+    let mut count = 0;
+    for (index, surface) in surfaces.into_iter().enumerate() {
+        count = index + 1;
+        if surface.is_empty() {
+            return Err((index, cursor));
+        }
+        // Captioning models often omit spaces or punctuation between words.
+        // Preserve a delimiter the model included in its own surface.
+        while !line[cursor..].starts_with(surface) {
+            match line[cursor..].chars().next() {
+                Some(c) if caption_separator(c) => cursor += c.len_utf8(),
+                _ => break,
+            }
+        }
+        if line[cursor..].starts_with(surface) {
+            cursor += surface.len();
+            continue;
+        }
+        // A surface found elsewhere could be a reordered chunk.
+        if changes.len() >= budget || line.contains(surface) {
+            return Err((index, cursor));
+        }
+        let width = substitution_width(&line[cursor..], surface)
+            .ok_or((index, cursor))?;
+        changes.push((index, cursor..cursor + width));
+        cursor += width;
+    }
+    if !line[cursor..].chars().all(caption_separator) {
+        return Err((count, cursor));
+    }
+    Ok(changes)
+}
+
+fn caption_separator(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_ascii_punctuation()
+        || "、。！？・…「」『』（）【】".contains(c)
+}
+
+fn substitution_width(caption: &str, surface: &str) -> Option<usize> {
+    let mut source = caption.chars();
+    let mut difference = None;
+    let mut length = 0;
+    let mut bytes = 0;
+    for model in surface.chars() {
+        let original = source.next()?;
+        length += 1;
+        bytes += original.len_utf8();
+        if original != model {
+            if difference.is_some() {
+                return None;
+            }
+            difference = Some((original, model));
+        }
+    }
+    let (original, model) = difference?;
+    let kana =
+        |c| matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}');
+    let japanese = |c| kana(c) || is_kanji(c);
+    if !japanese(original) || !japanese(model) {
+        return None;
+    }
+    // A short surface needs stronger evidence: a mixed kana/kanji spelling
+    // such as caption 是ひ for 是非. Keep distinct short words like でも / です
+    // separate. Longer chunks retain at least four matching characters.
+    (length >= 5 || (length >= 2 && kana(original) != kana(model)))
+        .then_some(bytes)
+}
+
 /// True if `s` contains a CJK ideograph (kanji) — the only case furigana
 /// helps. Covers the common block, Extension A, and compatibility ideographs.
 pub fn contains_kanji(s: &str) -> bool {
-    s.chars().any(|c| {
-        matches!(c,
-            '\u{4E00}'..='\u{9FFF}'
-            | '\u{3400}'..='\u{4DBF}'
-            | '\u{F900}'..='\u{FAFF}'
-        )
-    })
+    s.chars().any(is_kanji)
+}
+
+fn is_kanji(c: char) -> bool {
+    matches!(c,
+        '\u{4E00}'..='\u{9FFF}'
+        | '\u{3400}'..='\u{4DBF}'
+        | '\u{F900}'..='\u{FAFF}'
+    )
 }
 
 /// Convert katakana (IPADIC readings come back in katakana) to hiragana for
@@ -189,6 +269,38 @@ mod tests {
             reading: None,
             lemma: None,
         }
+    }
+
+    #[test]
+    fn caption_repairs_keep_source_spelling_and_byte_boundaries() {
+        let line = "本日は 是ひ、お試しください。";
+        let changes =
+            caption_substitutions(line, ["本日は", "是非", "お試しください"])
+                .unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].0, 1);
+        assert_eq!(&line[changes[0].1.clone()], "是ひ");
+    }
+
+    #[test]
+    fn caption_repairs_reject_changes_of_length_order_or_word() {
+        let line = "本日は是ひお試しください";
+        for surface in ["是", "是非に", "是ひに", "別物", "是X", ""] {
+            assert!(
+                caption_substitutions(
+                    line,
+                    ["本日は", surface, "お試しください"]
+                )
+                .is_err(),
+                "unexpected match for {surface}"
+            );
+        }
+        assert!(caption_substitutions(
+            line,
+            ["お試しください", "是非", "本日は"]
+        )
+        .is_err());
+        assert!(caption_substitutions("本でも", ["本", "です"]).is_err());
     }
 
     #[test]

@@ -1,6 +1,9 @@
 import { createNetflixAi } from "../lib/netflixAi";
 import NetflixImportPreview from "./NetflixImportPreview";
-import type { NetflixPreviewRow as PreviewRow } from "../lib/netflixPreview";
+import {
+  viewingRecords,
+  type NetflixPreviewRow as PreviewRow,
+} from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
 import { useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
@@ -89,6 +92,7 @@ export default function NetflixImportSection() {
             "imports.",
         );
       const parsed = parseNetflixCsv(csv, order);
+      const pending = await queue.pendingNetflixImports(opts.account);
       const settings = (await api.getSettings()).settings;
       const map: Record<string, MediaIdentity> = {};
       const stored = settings.mediaIdentity?.value;
@@ -200,7 +204,14 @@ export default function NetflixImportSection() {
         result.push({
           row,
           identity,
-          status: await classifyImport(row, identity, events, map, opts),
+          status: await classifyImport(
+            row,
+            identity,
+            events,
+            map,
+            opts,
+            pending,
+          ),
         });
         if (result.length % 25 === 0)
           setStatus(
@@ -237,7 +248,7 @@ export default function NetflixImportSection() {
       setOptions(opts);
       setErrors(parsed.errors.map((e) => `Row ${e.line}: ${e.message}`));
       setStatus(
-        `${result.length} viewing records checked. Review matches and ` +
+        `${viewingRecords(result.length)} checked. Review matches and ` +
           "runtime estimates before importing." +
           (unavailable
             ? ` Metadata was unavailable for ${unavailable} records; ` +
@@ -276,6 +287,7 @@ export default function NetflixImportSection() {
     setBusy(true);
     try {
       let next = rows;
+      const pending = await queue.pendingNetflixImports(account);
       for (const { index, identity: proposed, onlyMissingRuntime } of changes) {
         const identity = await saveIdentity(
           {
@@ -292,6 +304,8 @@ export default function NetflixImportSection() {
         next = await Promise.all(
           next.map(async (r) =>
             r.row.title === rows[index].row.title &&
+            r.status !== "queued" &&
+            r.status !== "already-imported" &&
             (!onlyMissingRuntime || (r.status === "needs-runtime" && !r.skip))
               ? {
                   ...r,
@@ -302,6 +316,7 @@ export default function NetflixImportSection() {
                     history,
                     captureMap,
                     options,
+                    pending,
                   ),
                 }
               : r,
@@ -327,9 +342,8 @@ export default function NetflixImportSection() {
   const importRows = async () => {
     if (!options) return;
     setBusy(true);
-    setErrors([]);
     setFault(null);
-    let queued = 0;
+    const submitted = new Map<PreviewRow["row"], string>();
     try {
       if (importAccount(api.token) !== options.account)
         throw new Error("Account changed. Preview the file again.");
@@ -350,41 +364,49 @@ export default function NetflixImportSection() {
           options,
         );
         const id = await importRowId(r.row, options);
-        await queue.enqueue(
+        const event = await queue.enqueue(
           "netflixImport",
           { account: options.account, sessions },
           { id: `netflix:${id}` },
         );
-        queued++;
+        submitted.set(r.row, event.id);
       }
-      const drained = await queue.drain(api, daemonApi);
+      await queue.drain(api, daemonApi);
+      const pending = await queue.pendingNetflixImports(options.account);
+      const waiting = [...submitted.values()].filter((id) =>
+        pending.has(id),
+      ).length;
+      const imported = submitted.size - waiting;
       setStatus(
-        drained.remaining
-          ? `${queued} viewing records queued. ${drained.remaining} queued ` +
-              `items are waiting for sync.`
-          : `${queued} viewing records imported. Existing imports and ` +
-              `captured watches were skipped.`,
+        [
+          imported && `${viewingRecords(imported)} imported.`,
+          waiting && `${viewingRecords(waiting)} queued for sync.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       setRows((prev) =>
-        prev.map((r) =>
-          !r.skip &&
-          (r.status === "ready" ||
-            (["needs-capture-match", "already-captured"].includes(r.status) &&
-              r.overrideCapture))
-            ? {
-                ...r,
-                status: drained.remaining ? "queued" : "already-imported",
-              }
-            : r,
-        ),
+        prev.map((r) => {
+          const id = submitted.get(r.row);
+          if (!id) return r;
+          return {
+            ...r,
+            status: pending.has(id) ? "queued" : "already-imported",
+          };
+        }),
       );
     } catch (e) {
-      setErrors([
-        `${queued} records queued. ${toSaviError(e, {
+      setStatus(
+        submitted.size
+          ? `${viewingRecords(submitted.size)} saved. Preview again to check.`
+          : "",
+      );
+      setFault(
+        toSaviError(e, {
           component: "ui.netflixImportSection",
           code: "save_failed",
-        })}`,
-      ]);
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -618,7 +640,7 @@ export default function NetflixImportSection() {
             }
             onClick={() => void importRows()}
           >
-            Import {ready} viewing record{ready === 1 ? "" : "s"}
+            Import {viewingRecords(ready)}
           </button>
           <p className="text-xs text-muted">
             Unresolved rows remain here until matched. Confirmed show choices

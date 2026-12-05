@@ -42,19 +42,27 @@ export function importAccount(token: string | null): string {
   throw new Error("Sign in before importing Netflix history.");
 }
 export function dateParts(raw: string, order: DateOrder): string {
-  const p = raw
+  const parts = raw
     .trim()
     .split(/[\/.-]/)
-    .map(Number);
-  if (p.length !== 3 || p.some((n) => !Number.isInteger(n)))
-    throw new Error("Invalid date");
-  let [y, m, d] =
+    .map((part) => part.trim());
+  const [year, month, day] =
     order === "ymd"
-      ? p
+      ? parts
       : order === "dmy"
-        ? [p[2], p[1], p[0]]
-        : [p[2], p[0], p[1]];
-  if (y < 100) y += y >= 97 ? 1900 : 2000; // Netflix began in 1997.
+        ? [parts[2], parts[1], parts[0]]
+        : [parts[2], parts[0], parts[1]];
+  if (
+    parts.length !== 3 ||
+    !/^(?:\d{2}|\d{4})$/.test(year) ||
+    !/^\d{1,2}$/.test(month) ||
+    !/^\d{1,2}$/.test(day)
+  )
+    throw new Error("Invalid date");
+  let y = Number(year);
+  const m = Number(month),
+    d = Number(day);
+  if (year.length === 2) y += y >= 97 ? 1900 : 2000; // Netflix began in 1997.
   const date = new Date(Date.UTC(y, m - 1, d));
   if (
     y < 1997 ||
@@ -268,11 +276,13 @@ export async function classifyImport(
   history: EngagementSessionPayload[],
   captureMap: Record<string, MediaIdentity>,
   options: ImportOptions,
+  pending?: ReadonlySet<string>,
 ): Promise<ImportStatus> {
   const id = await importRowId(row, options);
   // A previously accepted record keeps its immutable original interpretation.
   const prior = history.filter((s) => s.source?.endsWith(`:${id}`));
   if (prior.length) return "already-imported";
+  if (pending?.has(`netflix:${id}`)) return "queued";
   if (row.date > localDayOf(options.now, options.timeZone))
     return "future-date";
   if (!identity) return "needs-match";

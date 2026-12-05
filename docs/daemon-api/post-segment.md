@@ -50,7 +50,16 @@ JSON body (`SegmentBody`):
 
 ## Behaviour
 
-Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — caller not signed in, cloud error, parse error, or a non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's verified Supabase JWT — from the `X-Savi-Account` header (the extension) or the Authorization bearer (the desktop webview) — to the cloud, which holds the keys and runs the provider chain; a caller with no verified identity has no JWT to relay, so AI is unavailable and the line falls back with the typed reason.
+Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile), aligns the returned chunks to the original caption, and caches the result on disk under `<library>/.segment`. Any failure — caller not signed in, cloud error, parse error, or a non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's verified Supabase JWT — from the `X-Savi-Account` header (the extension) or the Authorization bearer (the desktop webview) — to the cloud, which holds the keys and runs the provider chain; a caller with no verified identity has no JWT to relay, so AI is unavailable and the line falls back with the typed reason.
+
+The daemon first tries the exact model surfaces. If that fails, it accepts a
+single Japanese character substitution in a chunk of at least five characters.
+In a shorter chunk of at least two characters, the changed character must be
+kana in one spelling and kanji in the other. At most one change per five
+letters or digits is allowed across the line. Insertions, deletions, and
+ambiguous matches fall back. Each displayed chunk uses the original caption
+text and keeps its model reading and gloss. Omitted spaces and punctuation
+are preserved between chunks.
 
 ## Related
 

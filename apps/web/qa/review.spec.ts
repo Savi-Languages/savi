@@ -230,6 +230,22 @@ test(
   },
 );
 
+test("Netflix history preview reports an incomplete date", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=import");
+  await page
+    .getByLabel("Netflix profile", { exact: true })
+    .fill("Sample profile");
+  await page.getByLabel("Viewing activity CSV").setInputFiles({
+    name: "activity.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Title,Date\nMissing year,9/1/"),
+  });
+  await activate(page.getByRole("button", { name: "Preview import" }), info);
+  await expect(page.getByRole("alert")).toContainText("Row 2: Invalid date");
+});
+
 test("Netflix history form and grouped episode estimates fit a phone", async ({
   page,
 }, info) => {
@@ -501,7 +517,7 @@ test("the composer says it is transcribing until the words land", async ({
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await fakeMicrophone(page);
-  await page.goto("/qa/?surface=composer");
+  await page.goto("/qa/?surface=composer&holdTranscript");
   // One element held across the press: its accessible name changes from
   // "Hold to speak" to "Release to send" the moment it is pressed.
   const mic = await page
@@ -518,9 +534,15 @@ test("the composer says it is transcribing until the words land", async ({
   ).toBeDisabled();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await checkLayout(page, info, "composer-transcribing");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("qa:transcript-ready")),
+  );
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await activate(page.getByRole("button", { name: "+ do" }), info);
+  await expect(page.getByRole("textbox")).toHaveCount(2);
+  await checkLayout(page, info, "composer-speech-and-action");
   expect(errors).toEqual([]);
 });
 

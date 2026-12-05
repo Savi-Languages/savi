@@ -351,6 +351,11 @@ describe("Netflix import delivery", () => {
       );
       const other = { ...stubPoster().poster, token: "dev:leon" };
       expect((await queue.drain(other, other)).remaining).toBe(1);
+      await queue.enqueue(
+        "netflixImport",
+        { account: "ishaq", sessions: [] },
+        { id: "record-1" },
+      );
       const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
       expect((await queue.drain(failed, failed)).remaining).toBe(1);
       const accepted = stubPoster();
@@ -373,15 +378,18 @@ it(
   "retains another account import " + "without blocking this account's queue",
   async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue(
+    const previous = await queue.enqueue(
       "netflixImport",
       { account: "old", sessions: [] },
       { ts: 1 },
     );
-    await queue.enqueue(
+    const accepted = await queue.enqueue(
       "netflixImport",
       { account: "current", sessions: [] },
       { ts: 2 },
+    );
+    expect(await queue.pendingNetflixImports("current")).toEqual(
+      new Set([accepted.id]),
     );
     const current = { ...stubPoster().poster, token: "dev:current" };
     expect(await queue.drain(current, current)).toEqual({
@@ -389,6 +397,10 @@ it(
       remaining: 1,
     });
     const old = { ...stubPoster().poster, token: "dev:old" };
+    expect(await queue.pendingNetflixImports("current")).toEqual(new Set());
+    expect(await queue.pendingNetflixImports("old")).toEqual(
+      new Set([previous.id]),
+    );
     expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
   },
 );
