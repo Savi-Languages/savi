@@ -234,6 +234,33 @@ describe("OfflineQueue.drain", () => {
     },
   );
 
+  it("delivers an event queued and requested during an earlier post", async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const { poster, posted } = stubPoster();
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const post = poster.postHeard;
+    poster.postHeard = async (payload) => {
+      entered();
+      await gate;
+      return post(payload);
+    };
+    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+    const first = queue.drain(poster, poster);
+    await started;
+    await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
+    expect((await queue.drain(poster, poster)).posted).toBe(0);
+    release();
+    expect(await first).toEqual({ posted: 2, remaining: 0 });
+    expect(posted.map((row) => row.kind)).toEqual(["heard", "flag"]);
+  });
+
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster, posted } = stubPoster();
@@ -242,6 +269,27 @@ describe("OfflineQueue.drain", () => {
       remaining: 0,
     });
     expect(posted).toHaveLength(0);
+  });
+
+  it("pauses on a network failure even when another sync was requested", async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const { poster } = stubPoster();
+    let complete!: () => void;
+    let attempts = 0;
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    poster.postHeard = async () => {
+      attempts++;
+      await pending;
+      throw Error("offline");
+    };
+    await queue.enqueue("heard", heard(0));
+    const first = queue.drain(poster, poster);
+    await queue.drain(poster, poster);
+    complete();
+    expect(await first).toEqual({ posted: 0, remaining: 1 });
+    expect(attempts).toBe(1);
   });
 });
 

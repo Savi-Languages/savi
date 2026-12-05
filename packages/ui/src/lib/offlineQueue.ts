@@ -247,6 +247,7 @@ export interface DrainResult {
 
 export class OfflineQueue {
   private draining = false;
+  private drainRequested = false;
 
   constructor(
     private readonly store: QueueStore,
@@ -333,13 +334,15 @@ export class OfflineQueue {
   /**
    * Post queued events oldest-first. Stops on the first failure (network or
    * server) leaving the failed event and everything after it queued for the
-   * next drain. Single-flight: concurrent calls return without posting.
+   * next drain. A concurrent caller asks the active drain to check for newly
+   * queued events, then returns without posting the same batch twice.
    */
   async drain(
     cloudApi: EventPoster,
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
+      this.drainRequested = true;
       return { posted: 0, remaining: await this.store.count() };
     }
     this.draining = true;
@@ -349,12 +352,20 @@ export class OfflineQueue {
       // Other tabs can read the same row before its first post completes.
       // Re-read the store inside the lock; the browser also releases it if
       // the tab closes. Memory stores belong to one realm.
-      if (
-        this.store instanceof IndexedDbQueueStore &&
-        globalThis.navigator?.locks
-      )
-        return await navigator.locks.request(`${DB_NAME}:${STORE_NAME}`, post);
-      return await post();
+      const locks =
+        this.store instanceof IndexedDbQueueStore
+          ? globalThis.navigator?.locks
+          : undefined;
+      let total = 0;
+      for (;;) {
+        this.drainRequested = false;
+        const result = await (locks
+          ? locks.request(`${DB_NAME}:${STORE_NAME}`, post)
+          : post());
+        total += result.posted;
+        if (!this.drainRequested || result.interrupted)
+          return { posted: total, remaining: result.remaining };
+      }
     } finally {
       this.draining = false;
     }
@@ -364,22 +375,27 @@ export class OfflineQueue {
     cloudApi: EventPoster,
     daemonApi: EventPoster,
     owner: string | null,
-  ): Promise<DrainResult> {
+  ): Promise<DrainResult & { interrupted: boolean }> {
     const events = await this.store.getAll();
     let posted = 0;
+    let interrupted = false;
     for (const event of events) {
       // The active token can change while the previous post is in flight.
-      if (optionalAccountSubject(cloudApi.token) !== owner) break;
+      if (optionalAccountSubject(cloudApi.token) !== owner) {
+        interrupted = true;
+        break;
+      }
       if (eventOwner(event) !== owner) continue;
       try {
         await postEvent(cloudApi, daemonApi, event);
       } catch {
+        interrupted = true;
         break;
       }
       await this.store.delete(event.id);
       posted++;
     }
-    return { posted, remaining: await this.store.count() };
+    return { posted, remaining: await this.store.count(), interrupted };
   }
 }
 
