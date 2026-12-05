@@ -24,7 +24,7 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
-it("mounts an empty native player without asking for a playback session", async () => {
+it("mounts an empty player without querying a playback session", async () => {
   const audio = nativeAudio("") as any;
   await audio.refresh();
   expect(mock.status).not.toHaveBeenCalled();
@@ -32,7 +32,7 @@ it("mounts an empty native player without asking for a playback session", async 
   audio.dispose();
 });
 
-it("shows a retired service as paused and preserves the resume position", async () => {
+it("preserves the paused position when a service retires", async () => {
   const audio = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
   mock.callback!({
     id: audio.id,
