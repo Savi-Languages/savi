@@ -129,23 +129,26 @@ export class ReadingPlayer {
       this.audio.pause();
       this.restore();
     }
-    if (this.stopAt !== null && this.audio.currentTime * 1000 >= this.stopAt) {
-      const stop = this.stopAt;
+    const duration = this.audio.duration;
+    // A transcript ends on a whole millisecond, audio on an exact sample.
+    const stopSeconds =
+      this.stopAt === null
+        ? null
+        : Math.min(this.stopAt / 1000, duration > 0 ? duration : Infinity);
+    if (stopSeconds !== null && this.audio.currentTime >= stopSeconds) {
       // NativeAudio delivers timeupdate before ended. Retain why we stopped
       // after consuming the boundary, including repeated native snapshots.
       this.stoppedAtBoundary = true;
       this.stopAt = null;
       this.audio.setPlaybackBoundary?.(null);
       this.audio.pause();
-      this.audio.currentTime = stop / 1000;
+      this.audio.currentTime = stopSeconds;
       this.restore();
       this.update({ waiting: this.state.intensive });
     }
     this.update({
       timeMs: Math.max(0, Math.round(this.audio.currentTime * 1000)),
-      durationMs: Number.isFinite(this.audio.duration)
-        ? Math.round(this.audio.duration * 1000)
-        : 0,
+      durationMs: Number.isFinite(duration) ? Math.round(duration * 1000) : 0,
       playing: !this.audio.paused && !this.audio.ended,
       active: this.state.waiting
         ? this.waitingAfter

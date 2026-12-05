@@ -22,6 +22,27 @@ const sentences = [
   { text: "B", startMs: 4000, endMs: 7000 },
 ];
 afterEach(() => vi.useRealTimers());
+it("can study and finish a final cue rounded past the last audio sample", async () => {
+  const audio = new AudioStub();
+  audio.duration = 3.71575;
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "Last sentence", startMs: 0, endMs: 3716 },
+  ]);
+  try {
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = audio.duration;
+    audio.paused = audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(player.snapshot()).toMatchObject({ active: 0, waiting: true });
+    expect(audio.currentTime).toBe(audio.duration);
+    await player.play();
+    expect(player.snapshot().waiting).toBe(false);
+    expect(audio.paused).toBe(true);
+  } finally {
+    player.dispose();
+  }
+});
 describe("reading audio", () => {
   it(
     "replays the current sentence, restores slow replay speed, and honors " +
