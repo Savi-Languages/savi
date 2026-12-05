@@ -30,8 +30,8 @@
 // no matching target at all. CI never goes through this script — it drives
 // tauri-action with its own bundleArgs (.github/workflows/release-desktop.yml).
 
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { ensureBundledFfmpeg } from "./ensure-ffmpeg.mjs";
 import { spawnTool } from "./spawn-tool.mjs";
@@ -113,24 +113,19 @@ export function resolveBuildArgs({ requested, forwarded = [], platform }) {
  * Vite reads its own .env chain, so the value being absent from process.env
  * proves nothing — the files have to be consulted the way Vite would.
  */
-export function findApiUrl({ env = {}, readFile }) {
-  if (env.VITE_SAVI_API_URL?.trim())
-    return { found: true, from: "the environment" };
-  // Highest precedence last, matching Vite: .env.local overrides .env.
-  const candidates = [
-    "apps/.env",
-    "apps/desktop/.env",
-    "apps/desktop/.env.local",
-  ];
-  for (const file of candidates) {
-    const contents = readFile(file);
-    if (!contents) continue;
-    for (const line of contents.split(/\r?\n/)) {
-      const m = /^\s*VITE_SAVI_API_URL\s*=\s*(.*)$/.exec(line);
-      if (m && m[1].trim().replace(/^["']|["']$/g, ""))
-        return { found: true, from: file };
-    }
-  }
+export async function findApiUrl(
+  directory = fileURLToPath(new URL("../apps/desktop/", import.meta.url)),
+) {
+  // Resolve Vite from the workspace that owns it. Even a debug Tauri build
+  // runs `vite build` in production mode. This also handles variable
+  // expansion, blank overrides and the desktop's optional .env symlink.
+  const require = createRequire(
+    new URL("../apps/desktop/package.json", import.meta.url),
+  );
+  const { loadEnv } = await import(pathToFileURL(require.resolve("vite")).href);
+  const key = "VITE_SAVI_API_URL";
+  if (loadEnv("production", directory, key)[key]?.trim())
+    return { found: true };
   return {
     found: false,
     message:
@@ -164,21 +159,12 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
     process.exit(resolved.code);
   }
   // Checked before the toolchain work below, so the cheap failure comes first.
-  const apiUrl = findApiUrl({
-    env: process.env,
-    readFile: (f) => {
-      try {
-        return readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-      } catch {
-        return null;
-      }
-    },
-  });
+  const apiUrl = await findApiUrl();
   if (!apiUrl.found) {
     console.error(apiUrl.message);
     process.exit(1);
   }
-  console.log(`build-desktop: cloud URL from ${apiUrl.from}`);
+  console.log("build-desktop: cloud URL configured");
 
   // The bundled ffmpeg/ffprobe. Fetched here rather than left to the developer
   // because tauri reports a missing externalBin as an error naming a file that
