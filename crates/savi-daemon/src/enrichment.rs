@@ -22,7 +22,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::annotate::{
-    annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk,
+    annotate_line, caption_substitutions, contains_kanji, kata_to_hira,
+    reconcile_surfaces, RawChunk,
 };
 use crate::card::CardEnrichment;
 use savi_core::analyzer::Analyzer;
@@ -382,7 +383,7 @@ pub fn segment_line(
     let text =
         call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?
             .text;
-    let raw = match parse_segmentation(&text) {
+    let mut raw = match parse_segmentation(&text) {
         Some(raw) => raw,
         None => {
             let snippet: String = text.chars().take(160).collect();
@@ -392,29 +393,53 @@ pub fn segment_line(
     };
     // Validate the surfaces reproduce the line (offset invariant). A
     // hallucinated boundary is rejected here → fall back to rule-based tokens.
-    let raw_chunks: Vec<RawChunk> = raw
-        .iter()
-        .map(|c| RawChunk {
-            surface: c.surface.clone(),
-            // resolved after reconciliation (gaps may be spliced)
-            reading: None,
-            lemma: c.lemma.clone().filter(|s| !s.is_empty()),
-        })
-        .collect();
-    let reconciled = match reconcile_surfaces(line, raw_chunks) {
-        Some(r) => r,
-        None => {
-            let snippet: String = line.chars().take(60).collect();
+    let reconciled = reconcile_model_split(line, &mut raw)?;
+    let chunks = finalize_chunks(reconciled, &raw, analyzer);
+    write_segment_cache(cache_dir, &key, &chunks);
+    Some(chunks)
+}
+
+fn reconcile_model_split(
+    line: &str,
+    raw: &mut [RawSegment],
+) -> Option<Vec<crate::annotate::AnnotatedToken>> {
+    let exact = |segments: &[RawSegment]| {
+        let chunks = segments
+            .iter()
+            .map(|c| RawChunk {
+                surface: c.surface.clone(),
+                reading: None,
+                lemma: c.lemma.clone().filter(|s| !s.is_empty()),
+            })
+            .collect();
+        reconcile_surfaces(line, chunks)
+    };
+    if let Some(tokens) = exact(raw) {
+        return Some(tokens);
+    }
+    let surfaces = raw.iter().map(|chunk| chunk.surface.as_str());
+    let changes = match caption_substitutions(line, surfaces) {
+        Ok(changes) => changes,
+        Err((index, cursor)) => {
+            let surface = raw.get(index).map(|c| c.surface.as_str());
             eprintln!(
-                "savi segment: chunks didn't reconcile with the line: \
-                 {snippet}"
+                "savi segment: unmatched surface {:?} at caption byte {cursor}",
+                surface.unwrap_or("<end>")
             );
             return None;
         }
     };
-    let chunks = finalize_chunks(reconciled, &raw, analyzer);
-    write_segment_cache(cache_dir, &key, &chunks);
-    Some(chunks)
+    for (index, span) in changes {
+        let original = &line[span.clone()];
+        eprintln!(
+            "savi segment: model {:?} matched caption {:?} at byte {}",
+            raw[index].surface, original, span.start
+        );
+        // Keep model readings and glosses attached to the original caption.
+        // The existing exact gate still validates the final displayed text.
+        raw[index].surface = original.to_owned();
+    }
+    exact(raw)
 }
 
 /// Map the reconciled tokens (which may include spliced whitespace gaps) back
@@ -1450,6 +1475,51 @@ mod tests {
         assert_eq!(raw[0].surface, "でも");
         assert_eq!(raw[0].meaning.as_deref(), Some("but/however"));
         assert_eq!(raw[1].surface, "ね");
+    }
+
+    #[test]
+    fn segment_line_keeps_caption_typos_and_the_models_glosses() {
+        let line = "当たり前なんですそれは是ひ食べてくださいエバニラ炒め";
+        let split = serde_json::json!({"chunks": [
+            {"surface": "当たり前なんです"},
+            {"surface": "それは"},
+            {"surface": "是非", "reading": "ぜひ", "meaning": "by all means"},
+            {"surface": "食べてください"},
+            {"surface": "レバニラ炒め", "meaning": "stir-fried liver and chives"}
+        ]});
+        let base = fake_cloud(serde_json::json!({"text": split.to_string()}));
+        let cloud = Cloud {
+            base_url: &base,
+            jwt: "test-session",
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let analyzer = savi_core::analyzer::JaAnalyzer::new().unwrap();
+        let segment = || {
+            segment_line(
+                &cloud,
+                cache.path(),
+                "ja",
+                line,
+                &[],
+                &[],
+                None,
+                &analyzer,
+            )
+            .expect("the corrected model split is usable")
+        };
+        let chunks = segment();
+        let rendered: String = chunks.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(rendered, line);
+        assert_eq!(chunks[2].text, "是ひ");
+        assert_eq!(chunks[2].reading.as_deref(), Some("ぜひ"));
+        assert_eq!(chunks[2].gloss.as_deref(), Some("by all means"));
+        assert_eq!(chunks[4].text, "エバニラ炒め");
+        assert_eq!(
+            chunks[4].gloss.as_deref(),
+            Some("stir-fried liver and chives")
+        );
+        // The mock serves once. A repeat tap must use the corrected cache.
+        assert_eq!(segment()[2].text, "是ひ");
     }
 
     #[test]
