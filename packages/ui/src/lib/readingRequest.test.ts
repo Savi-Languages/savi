@@ -1,12 +1,54 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ReadingRepository } from "./readingRepository";
 import { api } from "./instances";
+import { emptyReadingProgress, type ReadingRecord } from "./reading";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   api.setToken("");
 });
+it.each([404, 405])(
+  "uses the cached book only when the Reading service is missing (%i)",
+  async (status) => {
+    api.setToken("dev:local-reader");
+    const record: ReadingRecord = {
+      document: {
+        id: "book",
+        title: "Cached",
+        author: "",
+        lang: "ja",
+        sentences: [{ text: "本。" }],
+      },
+      progress: emptyReadingProgress(),
+      version: 2,
+      updatedAtMs: 1,
+    };
+    const saved = { record, pending: false };
+    const cache = {
+      get: async <T>() => saved as T,
+      put: async () => {},
+      all: async <T>() => [saved as T],
+    };
+    const repo = new ReadingRepository(undefined, cache);
+    const request = vi
+      .spyOn(api, "fetchRaw")
+      .mockImplementation(async () => new Response(null, { status }));
+    expect((await repo.list()).books[0].title).toBe("Cached");
+    expect(await repo.open("book")).toEqual(saved);
+    // If the collection exists, the book's blank 404 remains a real failure.
+    request
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ books: [] }));
+    await expect(repo.open("book")).rejects.toMatchObject({ status: 404 });
+    request.mockResolvedValueOnce(
+      Response.json({ error: "Reading not found" }, { status: 404 }),
+    );
+    await expect(repo.open("book")).rejects.toThrow("Reading not found");
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await expect(repo.list()).rejects.toMatchObject({ status: 401 });
+  },
+);
 it("syncs readings on WebKit without AbortSignal.timeout", async () => {
   vi.stubGlobal("AbortSignal", class {});
   api.setToken("dev:webkit");

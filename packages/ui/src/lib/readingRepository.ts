@@ -174,8 +174,10 @@ function canonical(value: unknown): string {
       : v,
   );
 }
+class ReadingServiceMissing extends ApiError {}
 const unavailable = (e: unknown) =>
-  e instanceof ApiError && (e.status === 0 || e.status >= 500);
+  e instanceof ReadingServiceMissing ||
+  (e instanceof ApiError && (e.status === 0 || e.status >= 500));
 interface Cached {
   record: ReadingRecord;
   pending: boolean;
@@ -204,6 +206,7 @@ export class ReadingRepository {
   async list(): Promise<{
     books: ReadingSummary[];
     offline: boolean;
+    serviceMissing?: boolean;
     pending: number;
     episodeSyncAvailable?: boolean;
   }> {
@@ -226,14 +229,18 @@ export class ReadingRepository {
       };
     } catch (e) {
       if (!unavailable(e)) throw e;
-      const index =
-        (await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ?? [];
+      const serviceMissing = e instanceof ReadingServiceMissing;
+      const index = serviceMissing
+        ? []
+        : ((await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ??
+          []);
       const map = new Map(index.map((b) => [b.id, b]));
       for (const c of cached)
         map.set(c.record.document.id, readingSummary(c.record));
       return {
         books: [...map.values()],
         offline: true,
+        serviceMissing,
         pending: cached.filter((c) => c.pending).length,
       };
     }
@@ -318,12 +325,14 @@ export class ReadingRepository {
       return this.flush(c);
     });
   }
-  async syncAll(): Promise<void> {
+  async syncAll(): Promise<boolean> {
     const failures: string[] = [];
+    let synced = false;
     for (const c of await this.cache.all<Cached>(this.prefix + "book:"))
       if (c.pending) {
         try {
-          await this.sync(c.record.document.id);
+          const result = await this.sync(c.record.document.id);
+          if (!result.pending) synced = true;
         } catch (e) {
           failures.push(
             `${c.record.document.title}: ` +
@@ -332,6 +341,7 @@ export class ReadingRepository {
         }
       }
     if (failures.length) throw Error(failures.join("\n"));
+    return synced;
   }
 
   private async flush(c: Cached): Promise<Cached> {
@@ -578,16 +588,19 @@ async function readingRequest<T>(
         );
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
-        // A missing collection route means this server has not enabled reading.
-        // Preserve individual-book 404s and all auth/conflict errors as
-        // failures.
-        const missingService =
-          path === "" && (response.status === 404 || response.status === 405);
+        if (response.status === 404 || response.status === 405) {
+          if (path === "")
+            throw new ReadingServiceMissing(
+              response.status,
+              "This server does not provide Reading sync.",
+            );
+          // A deployed Reading API returns a JSON error for a missing book.
+          // A blank router 404 can also mean that the whole API is absent.
+          if (!detail?.error) await readingRequest("", "GET", undefined, scope);
+        }
         throw new ApiError(
           response.status,
-          missingService
-            ? "Reading sync isn’t available yet. Please try again later."
-            : (detail?.error ?? "Could not sync reading."),
+          detail?.error ?? "Could not sync reading.",
         );
       }
       try {

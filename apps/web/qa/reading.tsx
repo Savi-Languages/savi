@@ -248,6 +248,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
     failReadingOnce = false;
     return new Response(null, { status: 404 });
   }
+  if (
+    fixtureOptions.get("failReading") === "missing" &&
+    (path === "/v2/reading" || path.startsWith("/v2/reading/"))
+  )
+    return new Response(null, { status: 404 });
   if (path === "/v2/reading" && method === "GET")
     return respond({
       books: records.map(readingSummary),

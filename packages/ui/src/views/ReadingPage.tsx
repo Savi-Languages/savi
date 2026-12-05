@@ -16,6 +16,7 @@ export default function ReadingPage() {
     [query, setQuery] = useState(""),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true),
+    [serviceMissing, setServiceMissing] = useState(false),
     [status, setStatus] = useState("Loading your reading library…"),
     [adding, setAdding] = useState(false);
   const loadInFlight = useRef(false);
@@ -28,12 +29,21 @@ export default function ReadingPage() {
     );
     setError("");
     try {
-      if (sync) await repository.syncAll();
-      const r = await repository.list();
+      let r = await repository.list();
       setBooks(latestEpisodeReadings(r.books));
-      // Local progress and background synchronization are normal reader
-      // behavior, not a status task the learner needs to manage.
-      setStatus(r.offline ? "Offline" : "");
+      if (!r.offline && r.pending && (await repository.syncAll())) {
+        r = await repository.list();
+        setBooks(latestEpisodeReadings(r.books));
+      }
+      setServiceMissing(!!r.serviceMissing);
+      setStatus(
+        r.serviceMissing
+          ? "Cloud sync is unavailable. " +
+              "You can add books and save progress on this device."
+          : r.offline
+            ? "Offline"
+            : "",
+      );
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
@@ -173,6 +183,9 @@ export default function ReadingPage() {
       {!error && status && (
         <div className="reading-sync">
           <span role="status">{status}</span>
+          {serviceMissing && !loading && (
+            <button onClick={() => void load(true)}>Retry sync</button>
+          )}
         </div>
       )}
       {error && (
@@ -239,14 +252,15 @@ export default function ReadingPage() {
             {query
               ? "No matching books"
               : filter === "all"
-                ? "A place for your next good read"
+                ? serviceMissing
+                  ? "No books saved on this device"
+                  : "A place for your next good read"
                 : "Nothing here yet"}
           </h2>
           <p>
             {query
               ? "Try a different title or author, or clear your search."
-              : "Add text and its audiobook, or start with a transcript. " +
-                "Your place follows your Savi account."}
+              : "Add text and its audiobook, or start with a transcript."}
           </p>
           {query ? (
             <button className="reading-primary" onClick={() => setQuery("")}>
@@ -258,7 +272,7 @@ export default function ReadingPage() {
                 className="reading-primary"
                 onClick={() => setAdding(true)}
               >
-                Add your first book
+                {serviceMissing ? "Add a book" : "Add your first book"}
               </button>
             )
           )}
