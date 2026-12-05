@@ -230,6 +230,22 @@ test(
   },
 );
 
+test("Netflix history preview reports an incomplete date", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=import");
+  await page
+    .getByLabel("Netflix profile", { exact: true })
+    .fill("Sample profile");
+  await page.getByLabel("Viewing activity CSV").setInputFiles({
+    name: "activity.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Title,Date\nMissing year,9/1/"),
+  });
+  await activate(page.getByRole("button", { name: "Preview import" }), info);
+  await expect(page.getByRole("alert")).toContainText("Row 2: Invalid date");
+});
+
 test("Netflix history form and grouped episode estimates fit a phone", async ({
   page,
 }, info) => {
