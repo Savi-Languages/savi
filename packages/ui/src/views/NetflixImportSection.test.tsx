@@ -16,7 +16,7 @@ afterEach(() => {
   setAppLang(previous);
 });
 
-it("uses the current learning language until the viewer chooses another", () => {
+it("follows the app language until the viewer chooses another", () => {
   setAppLang("ja");
   render(<NetflixImportSection />);
   const watched = screen.getByLabelText<HTMLSelectElement>(
@@ -30,7 +30,7 @@ it("uses the current learning language until the viewer chooses another", () => 
   expect(watched.value).toBe("de");
 });
 
-it("keeps reading the selected file while the viewer fills in the profile", async () => {
+it("keeps reading the file while the viewer enters a profile", async () => {
   let finishRead!: (text: string) => void;
   const text = new Promise<string>((resolve) => {
     finishRead = resolve;

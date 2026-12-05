@@ -234,7 +234,7 @@ describe("OfflineQueue.drain", () => {
     },
   );
 
-  it("delivers an event queued and requested during an earlier post", async () => {
+  it("delivers new events requested during a post", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster, posted } = stubPoster();
     let entered!: () => void;
@@ -271,7 +271,7 @@ describe("OfflineQueue.drain", () => {
     expect(posted).toHaveLength(0);
   });
 
-  it("pauses on a network failure even when another sync was requested", async () => {
+  it("stops on failure despite a second sync request", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster } = stubPoster();
     let complete!: () => void;
