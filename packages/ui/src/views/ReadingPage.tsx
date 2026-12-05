@@ -114,7 +114,9 @@ export default function ReadingPage() {
                   </small>
                   <ReadingAudioStatus repository={repository} book={book} />
                   {book.preview && <p>{book.preview}</p>}
-                  <span className="reading-resume-link">Continue reading →</span>
+                  <span className="reading-resume-link">
+                    Continue reading →
+                  </span>
                 </button>
               ))}
             </div>

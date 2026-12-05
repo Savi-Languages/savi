@@ -101,14 +101,22 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Replay options", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Back 10 seconds", exact: true })
-    .click();
-  expect(
-    await page
-      .locator("audio")
-      .evaluate((a: HTMLAudioElement) => a.currentTime),
-  ).toBeLessThan(1);
+  const audio = page.locator("audio");
+  const beforeRewind = await audio.evaluate(
+    (a: HTMLAudioElement) => a.currentTime,
+  );
+  const [rewoundTo] = await Promise.all([
+    audio.evaluate(
+      (a: HTMLAudioElement) =>
+        new Promise<number>((resolve) => {
+          a.addEventListener("seeking", () => resolve(a.currentTime), {
+            once: true,
+          });
+        }),
+    ),
+    page.getByRole("button", { name: "Back 10 seconds", exact: true }).click(),
+  ]);
+  expect(rewoundTo).toBeCloseTo(Math.max(0, beforeRewind - 10), 1);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Read", exact: true }).click();
   await expect(page.locator(".reading-word rt")).toHaveCount(0);

@@ -1,11 +1,14 @@
 import { test, expect } from "@playwright/test";
-import path from "node:path";
 test(
   "generated transcript stays local " + "until reviewed and explicitly saved",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     const moduleUrl =
-      "/@fs" + path.resolve("../../packages/ui/src/lib/readingImportMedia.ts");
+      "/@fs" +
+      new URL(
+        "../../../packages/ui/src/lib/readingImportMedia.ts",
+        import.meta.url,
+      ).pathname;
     await page.evaluate(async (url) => {
       const module = await import(/* @vite-ignore */ url);
       module.configureReadingTranscription({

@@ -15,22 +15,23 @@ import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
 import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
-if (new URLSearchParams(location.search).get("failFileExport") === "once") {
+// SPA navigation changes the address while the fixture is still running.
+const fixtureOptions = new URLSearchParams(location.search);
+if (fixtureOptions.get("failFileExport") === "once") {
   configureFileExport(async () => {
     configureFileExport(null);
     throw new Error("Could not open the save sheet. Try exporting again.");
   });
 }
-if (new URLSearchParams(location.search).has("ankiFilePreview")) {
+if (fixtureOptions.has("ankiFilePreview")) {
   configureAnkiFileExport(async (payload) => {
     window.dispatchEvent(
       new CustomEvent("savi.qa.anki-file", { detail: payload }),
     );
   });
 }
-const showFixture = new URLSearchParams(location.search).has("shows");
-const showLanguage =
-  new URLSearchParams(location.search).get("showLanguage") ?? "ja";
+const showFixture = fixtureOptions.has("shows");
+const showLanguage = fixtureOptions.get("showLanguage") ?? "ja";
 const showEpisodes = [1, 2, 10].map((n) => ({
   id: `QA Show/S01E${String(n).padStart(2, "0")}`,
   title: `S01E${String(n).padStart(2, "0")} · A walk after rain`,
@@ -110,10 +111,7 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
-if (
-  new URLSearchParams(location.search).has("expression") &&
-  records[0]?.document.id === ID
-) {
+if (fixtureOptions.has("expression") && records[0]?.document.id === ID) {
   records[0].document.sentences[0] = {
     text: "屋根裏の散歩者。",
     startMs: 0,
@@ -127,10 +125,8 @@ if (
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
-let failDictionaryOnce =
-  new URLSearchParams(location.search).get("failDictionary") === "once";
-let failReadingOnce =
-  new URLSearchParams(location.search).get("failReading") === "once";
+let failDictionaryOnce = fixtureOptions.get("failDictionary") === "once";
+let failReadingOnce = fixtureOptions.get("failReading") === "once";
 const dictionarySamples: Record<
   string,
   { reading: string; gloss: string; pos: string }
@@ -173,7 +169,7 @@ function previewTokens(text: string): Promise<unknown[]> {
 }
 const sampleFetch: typeof fetch = async (input, init) => {
   if (
-    new URLSearchParams(location.search).has("studyOffline") &&
+    fixtureOptions.has("studyOffline") &&
     /\/v2\/(dict|ai\/translate)/.test(String(input))
   )
     return new Response(JSON.stringify({ error: "Study services offline" }), {
@@ -185,13 +181,11 @@ const sampleFetch: typeof fetch = async (input, init) => {
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
   if (path === "/v2/episodes") {
-    if (new URLSearchParams(location.search).has("libraryOffline"))
-      throw Error("Library offline");
+    if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
     return respond({ episodes: showFixture ? showEpisodes : [] });
   }
   if (showFixture && path.startsWith("/v2/episodes/")) {
-    if (new URLSearchParams(location.search).has("libraryOffline"))
-      throw Error("Library offline");
+    if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
     if (path.split("/").length === 4) return respond(showSidecar);
     if (path.endsWith("/subtitles")) return new Response(showSubtitles);
     if (path.endsWith("/sync-manifest"))
@@ -200,7 +194,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
         files: [{ kind: "audio", md5: "a".repeat(32) }],
       });
   }
-  if (new URLSearchParams(location.search).has("alignmentRecovery")) {
+  if (fixtureOptions.has("alignmentRecovery")) {
     if (path === "/v2/reading/tools")
       return respond({ alignment: true, anki: false });
     if (path === "/v2/reading/align" && method === "POST") {
@@ -256,7 +250,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/reading" && method === "GET")
     return respond({
       books: records.map(readingSummary),
-      capabilities: new URLSearchParams(location.search).has("oldReadingServer")
+      capabilities: fixtureOptions.has("oldReadingServer")
         ? []
         : ["episode-reading-v1"],
     });
@@ -336,7 +330,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       failDictionaryOnce = false;
       return respond({ error: "QA dictionary temporarily unavailable" }, 503);
     }
-    if (new URLSearchParams(location.search).get("emptyDictionary") === "1")
+    if (fixtureOptions.get("emptyDictionary") === "1")
       return respond({ entries: [] });
     if (localDictionary) return localStudy(path);
     const term = decodeURIComponent(path.split("/").pop()!);
