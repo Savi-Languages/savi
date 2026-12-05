@@ -373,60 +373,77 @@ export class OfflineQueue {
     }
     this.draining = true;
     try {
-      const initialOwner = this.currentOwner();
-      const events = await this.store.getAll();
-      let posted = 0;
-      for (const event of events) {
-        // Legacy unowned events are retained but never attributed to a new
-        // user.
-        if (this.currentOwner() !== initialOwner) break;
-        if (
-          this.account &&
-          (!initialOwner || eventOwner(event) !== initialOwner)
-        )
-          continue;
-        if (this.account) {
-          try {
-            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
-          } catch {
-            continue;
-          }
-        }
-        // A mobile/web host cannot deliver a legacy daemon event. Retain it
-        // for desktop without blocking cloud-bound activity behind it.
-        if (
-          (event.kind === "heard" || event.kind === "flag") &&
-          daemonApi.hasBaseUrl === false
-        )
-          continue;
-        if (event.kind === "netflixImport") {
-          try {
-            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
-              continue;
-          } catch {
-            continue;
-          } // Keep another account's batch without blocking this one.
-        }
-        if (event.kind === "targetFeedback") {
-          try {
-            if (accountSubject(cloudApi.token) !== event.payload.account)
-              continue;
-          } catch {
-            continue;
-          }
-        }
-        try {
-          await postEvent(cloudApi, daemonApi, event);
-        } catch {
-          break;
-        }
-        await this.store.delete(event.id);
-        posted += 1;
-      }
-      return { posted, remaining: await this.count() };
+      const owner = this.currentOwner();
+      const post = () => this.postPending(cloudApi, daemonApi, owner);
+      // Other tabs can read the same row before its first post completes.
+      // Re-read the store inside the lock; the browser also releases it if
+      // the tab closes. Memory stores belong to one realm.
+      if (
+        this.store instanceof IndexedDbQueueStore &&
+        globalThis.navigator?.locks
+      )
+        return await navigator.locks.request(`${DB_NAME}:${STORE_NAME}`, post);
+      return await post();
     } finally {
       this.draining = false;
     }
+  }
+
+  private async postPending(
+    cloudApi: EventPoster,
+    daemonApi: EventPoster,
+    initialOwner: string | null,
+  ): Promise<DrainResult> {
+    const events = await this.store.getAll();
+    let posted = 0;
+    for (const event of events) {
+      // Legacy unowned events are retained but never attributed to a new
+      // user.
+      if (this.currentOwner() !== initialOwner) break;
+      if (
+        this.account &&
+        (!initialOwner || eventOwner(event) !== initialOwner)
+      )
+        continue;
+      if (this.account) {
+        try {
+          if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+        } catch {
+          continue;
+        }
+      }
+      // A mobile/web host cannot deliver a legacy daemon event. Retain it
+      // for desktop without blocking cloud-bound activity behind it.
+      if (
+        (event.kind === "heard" || event.kind === "flag") &&
+        daemonApi.hasBaseUrl === false
+      )
+        continue;
+      if (event.kind === "netflixImport") {
+        try {
+          if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+            continue;
+        } catch {
+          continue;
+        } // Keep another account's batch without blocking this one.
+      }
+      if (event.kind === "targetFeedback") {
+        try {
+          if (accountSubject(cloudApi.token) !== event.payload.account)
+            continue;
+        } catch {
+          continue;
+        }
+      }
+      try {
+        await postEvent(cloudApi, daemonApi, event);
+      } catch {
+        break;
+      }
+      await this.store.delete(event.id);
+      posted += 1;
+    }
+    return { posted, remaining: await this.count() };
   }
 }
 
