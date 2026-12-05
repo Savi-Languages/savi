@@ -379,6 +379,23 @@ afterEach(() => {
 });
 
 describe("PlayerView transcript tools", () => {
+  it("retries an unavailable analyzer from Player settings", async () => {
+    await mount({ ...episode, source: "daemon" });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    expect(screen.queryByRole("button", { name: "Colors" })).toBeNull();
+    const retry = screen.getByRole("button", { name: "Retry word tools" });
+    h.state.annotations = {
+      lang: "es",
+      lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
+    };
+    fireEvent.click(retry);
+    await flush();
+    expect(screen.getByRole("button", { name: "Colors" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Retry word tools" }),
+    ).toBeNull();
+  });
+
   it("offers colors for Spanish annotations without readings", async () => {
     h.state.annotations = {
       lang: "es",

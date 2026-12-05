@@ -167,9 +167,9 @@ const NativeElement = forwardRef<
 export const PlaybackElement = forwardRef<
   HTMLAudioElement,
   AudioHTMLAttributes<HTMLAudioElement> & { keepAlive?: boolean }
->(function PlaybackElement(props, ref) {
+>(function PlaybackElement({ keepAlive, ...props }, ref) {
   return factory ? (
-    <NativeElement {...props} ref={ref} />
+    <NativeElement {...props} keepAlive={keepAlive} ref={ref} />
   ) : (
     <audio {...props} ref={ref} />
   );

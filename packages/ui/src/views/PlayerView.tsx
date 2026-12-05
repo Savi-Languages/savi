@@ -1746,37 +1746,13 @@ export default function PlayerView({
                 </p>
               </section>
 
-              {annotated.size > 0 && (
+              {(annotated.size > 0 || studyError) && (
                 <section
                   className="player-settings-section"
                   aria-label="Transcript display"
                 >
                   <h3>Transcript</h3>
-                  <div className="transcript-tools">
-                    {hasReadings && (
-                      <button
-                        type="button"
-                        className={["chip", furigana ? "on" : ""]
-                          .filter(Boolean)
-                          .join(" ")}
-                        aria-pressed={furigana}
-                        onClick={() => setFurigana((v) => !v)}
-                      >
-                        Furigana
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={["chip", wordColor ? "on" : ""]
-                        .filter(Boolean)
-                        .join(" ")}
-                      aria-pressed={wordColor}
-                      onClick={() => setWordColor((v) => !v)}
-                    >
-                      Colors
-                    </button>
-                  </div>
-                  {studyError && (
+                  {studyError ? (
                     <p className="player-settings-note" role="status">
                       {studyError}{" "}
                       <button
@@ -1786,6 +1762,31 @@ export default function PlayerView({
                         Retry word tools
                       </button>
                     </p>
+                  ) : (
+                    <div className="transcript-tools">
+                      {hasReadings && (
+                        <button
+                          type="button"
+                          className={["chip", furigana ? "on" : ""]
+                            .filter(Boolean)
+                            .join(" ")}
+                          aria-pressed={furigana}
+                          onClick={() => setFurigana((v) => !v)}
+                        >
+                          Furigana
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={["chip", wordColor ? "on" : ""]
+                          .filter(Boolean)
+                          .join(" ")}
+                        aria-pressed={wordColor}
+                        onClick={() => setWordColor((v) => !v)}
+                      >
+                        Colors
+                      </button>
+                    </div>
                   )}
                 </section>
               )}
