@@ -345,24 +345,41 @@ export class OfflineQueue {
     this.draining = true;
     try {
       const owner = optionalAccountSubject(cloudApi.token);
-      const events = await this.store.getAll();
-      let posted = 0;
-      for (const event of events) {
-        // The active token can change while the previous post is in flight.
-        if (optionalAccountSubject(cloudApi.token) !== owner) break;
-        if (eventOwner(event) !== owner) continue;
-        try {
-          await postEvent(cloudApi, daemonApi, event);
-        } catch {
-          break;
-        }
-        await this.store.delete(event.id);
-        posted += 1;
-      }
-      return { posted, remaining: await this.store.count() };
+      const post = () => this.postPending(cloudApi, daemonApi, owner);
+      // Other tabs can read the same row before its first post completes.
+      // Re-read the store inside the lock; the browser also releases it if
+      // the tab closes. Memory stores belong to one realm.
+      if (
+        this.store instanceof IndexedDbQueueStore &&
+        globalThis.navigator?.locks
+      )
+        return await navigator.locks.request(`${DB_NAME}:${STORE_NAME}`, post);
+      return await post();
     } finally {
       this.draining = false;
     }
+  }
+
+  private async postPending(
+    cloudApi: EventPoster,
+    daemonApi: EventPoster,
+    owner: string | null,
+  ): Promise<DrainResult> {
+    const events = await this.store.getAll();
+    let posted = 0;
+    for (const event of events) {
+      // The active token can change while the previous post is in flight.
+      if (optionalAccountSubject(cloudApi.token) !== owner) break;
+      if (eventOwner(event) !== owner) continue;
+      try {
+        await postEvent(cloudApi, daemonApi, event);
+      } catch {
+        break;
+      }
+      await this.store.delete(event.id);
+      posted++;
+    }
+    return { posted, remaining: await this.store.count() };
   }
 }
 
