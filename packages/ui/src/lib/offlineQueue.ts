@@ -53,7 +53,7 @@ export type QueuedEvent = {
     id: string;
     ts: number;
     /** Absent on older rows; null means recorded in local mode. */
-    owner?: string | null;
+    account?: string | null;
     kind: K;
     payload: QueuePayloadMap[K];
   };
@@ -62,7 +62,7 @@ export type QueuedEvent = {
 function eventOwner(event: QueuedEvent): string | null | undefined {
   if (event.kind === "netflixImport" || event.kind === "targetFeedback")
     return event.payload.account;
-  return event.owner;
+  return event.account;
 }
 
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
@@ -110,7 +110,7 @@ export class MemoryQueueStore implements QueueStore {
   async claimUnassigned(owner: string | null): Promise<void> {
     for (const [id, event] of this.map) {
       if (eventOwner(event) === undefined)
-        this.map.set(id, { ...event, owner });
+        this.map.set(id, { ...event, account: owner });
     }
   }
 
@@ -197,7 +197,8 @@ export class IndexedDbQueueStore implements QueueStore {
         const cursor = request.result;
         if (!cursor) return;
         const event: QueuedEvent = cursor.value;
-        if (eventOwner(event) === undefined) cursor.update({ ...event, owner });
+        if (eventOwner(event) === undefined)
+          cursor.update({ ...event, account: owner });
         cursor.continue();
       };
       return request;
@@ -260,7 +261,8 @@ export class OfflineQueue {
     const event = {
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
-      owner: options.owner === undefined ? this.currentOwner() : options.owner,
+      account:
+        options.owner === undefined ? this.currentOwner() : options.owner,
       kind,
       payload,
     } as QueuedEvent;
@@ -322,8 +324,10 @@ export class OfflineQueue {
     return { queued, unassigned };
   }
 
-  claimUnassigned(): Promise<void> {
-    return this.store.claimUnassigned(this.currentOwner());
+  async claimUnassigned(expectedOwner: string | null): Promise<void> {
+    if (this.currentOwner() !== expectedOwner)
+      throw Error("Account changed. Reopen Settings to recover older events.");
+    await this.store.claimUnassigned(expectedOwner);
   }
 
   /**

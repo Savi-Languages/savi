@@ -42,6 +42,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
     unassigned: 0,
   });
   const [status, setStatus] = useState<string | null>(null);
+  const [recoveryOwner] = useState(() => queue.currentOwner());
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
@@ -82,7 +83,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const syncNow = async (claimOlder = false) => {
     setStatus("Syncing…");
     try {
-      if (claimOlder) await queue.claimUnassigned();
+      if (claimOlder) await queue.claimUnassigned(recoveryOwner);
       const { posted } = await queue.drain(api, daemonApi);
       const current = await queue.statusForCurrentAccount();
       setQueueStatus(current);
@@ -91,8 +92,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           ? `Synced ${posted} event${posted === 1 ? "" : "s"}.`
           : `Sent ${posted}. ${current.queued} still queued.`,
       );
-    } catch {
-      setStatus("Sync failed — a backend is unreachable.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Sync failed.");
     }
   };
 

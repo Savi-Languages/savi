@@ -324,6 +324,14 @@ describe("engagement sessions route to the cloud", () => {
       ts: 2,
       payload: { account: "first", actions: [] },
     });
+    // The mobile branch already stores an account on ordinary events.
+    await store.put({
+      id: "mobile",
+      kind: "session",
+      ts: 3,
+      payload: session("mobile"),
+      account: "first",
+    });
     owner = "second";
     const second = stubPoster();
     const api = { ...second.poster, token: "dev:second" };
@@ -333,15 +341,16 @@ describe("engagement sessions route to the cloud", () => {
       queued: 0,
       unassigned: 1,
     });
-    expect(await queue.drain(api, api)).toEqual({ posted: 0, remaining: 3 });
-    await queue.claimUnassigned();
+    expect(await queue.drain(api, api)).toEqual({ posted: 0, remaining: 4 });
+    await expect(queue.claimUnassigned("first")).rejects.toThrow(/changed/);
+    await queue.claimUnassigned("second");
     owner = "first";
-    await queue.claimUnassigned();
+    await queue.claimUnassigned("first");
     expect(await queue.statusForCurrentAccount()).toEqual({
-      queued: 2,
+      queued: 3,
       unassigned: 0,
     });
-    expect(await queue.drain(api, api)).toEqual({ posted: 1, remaining: 2 });
+    expect(await queue.drain(api, api)).toEqual({ posted: 1, remaining: 3 });
     expect(second.posted.map((p) => p.payload)).toEqual([
       { sessions: [session("legacy")] },
     ]);
