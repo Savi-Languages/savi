@@ -1,4 +1,5 @@
 import { studyApi } from "./studyApi";
+import { partOfSpeechLabel } from "./partOfSpeech";
 import type { WatchReviewItem } from "./watchReview";
 export interface RichReviewCard {
   html: string;
@@ -105,6 +106,10 @@ export function splitCardSections(
   html: string,
 ): Partial<Record<CardSection, Element[]>> {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const tag of doc.querySelectorAll(".sense > .pos")) {
+    if (!tag.childElementCount)
+      tag.textContent = partOfSpeechLabel(tag.textContent ?? "");
+  }
   const result: Partial<Record<CardSection, Element[]>> = {};
   const selectors: Partial<Record<CardSection, string>> = {
     reading: ".reading",

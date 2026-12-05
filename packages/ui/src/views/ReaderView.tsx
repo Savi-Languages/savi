@@ -57,6 +57,7 @@ import {
 } from "../lib/episodeReadingLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { readCardDisplay } from "../lib/reviewCard";
+import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import ReadingDialog from "./ReadingDialog";
 import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
@@ -1780,17 +1781,7 @@ function ReadingDictionary({
             {entry.senses.slice(0, 10).map((sense, j) => (
               <p key={j}>
                 <small className="reading-dict-pos">
-                  {sense.pos
-                    .map((pos) =>
-                      pos === "CommonNoun"
-                        ? "noun"
-                        : pos === "SuruVerb"
-                          ? "する verb"
-                          : pos
-                              .replace(/([a-z])([A-Z])/g, "$1 $2")
-                              .toLowerCase(),
-                    )
-                    .join(" · ")}{" "}
+                  {sense.pos.map(partOfSpeechLabel).join(" · ")}{" "}
                 </small>
                 {sense.glosses.join("; ")}
               </p>

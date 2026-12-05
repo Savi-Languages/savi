@@ -67,6 +67,7 @@ import type {
 
 import { studyEpisode } from "../lib/episodeStudy";
 import { studyApi } from "../lib/studyApi";
+import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -1895,7 +1896,9 @@ export default function PlayerView({
                   {entry.senses.map((sense, si) => (
                     <li key={si}>
                       {sense.pos.length > 0 && (
-                        <span className="def-pos">{sense.pos.join(", ")}</span>
+                        <span className="def-pos">
+                          {sense.pos.map(partOfSpeechLabel).join(", ")}
+                        </span>
                       )}
                       {sense.glosses.join("; ")}
                     </li>

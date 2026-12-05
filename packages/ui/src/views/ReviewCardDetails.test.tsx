@@ -11,6 +11,20 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+it("renders saved JMdict labels while preserving authored grammar tags", () => {
+  const sections = splitCardSections(
+    '<div class="section"><div class="section-title">Meanings</div>' +
+      '<div class="sense"><span class="pos">CommonNoun</span></div>' +
+      '<div class="sense"><span class="pos">GodanVerb</span></div>' +
+      '<div class="sense"><span class="pos">JLPT N4</span></div></div>',
+  );
+  const tags = sections.meaning?.[0]?.querySelectorAll(".pos");
+  expect(Array.from(tags ?? [], (tag) => tag.textContent)).toEqual([
+    "noun",
+    "godan verb",
+    "JLPT N4",
+  ]);
+});
 it(
   "renders rich Anki markup without scripts, event handlers or external " +
     "media",
