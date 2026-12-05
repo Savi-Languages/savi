@@ -517,7 +517,7 @@ test("the composer says it is transcribing until the words land", async ({
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await fakeMicrophone(page);
-  await page.goto("/qa/?surface=composer");
+  await page.goto("/qa/?surface=composer&holdTranscript");
   // One element held across the press: its accessible name changes from
   // "Hold to speak" to "Release to send" the moment it is pressed.
   const mic = await page
@@ -534,6 +534,9 @@ test("the composer says it is transcribing until the words land", async ({
   ).toBeDisabled();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await checkLayout(page, info, "composer-transcribing");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("qa:transcript-ready")),
+  );
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
