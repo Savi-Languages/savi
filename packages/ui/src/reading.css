@@ -1591,7 +1591,10 @@ button.reading-primary,
   overflow: hidden;
   margin: 16px 0;
 }
-.reading-resume-card span {
+.reading-resume-card .reading-audio-status {
+  margin: 6px 0;
+}
+.reading-resume-link {
   color: var(--accent);
 }
 .reading-from-shows {
