@@ -558,6 +558,27 @@ pub fn is_scene_production(source: &str) -> bool {
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    async fn reading_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::reading::Summary>>;
+    async fn reading_get(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::reading::Record>>;
+    async fn reading_create(
+        &self,
+        user: &str,
+        record: crate::reading::Record,
+    ) -> anyhow::Result<(crate::reading::Record, bool)>;
+    async fn reading_update(
+        &self,
+        user: &str,
+        id: &str,
+        version: i64,
+        progress: crate::reading::Progress,
+    ) -> anyhow::Result<Option<crate::reading::Record>>;
     async fn watch_context_get(
         &self,
         user: &str,
@@ -1101,6 +1122,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    reading: HashMap<(String, String), crate::reading::Record>,
     watch_context: HashMap<(String, String), (String, i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
     watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
@@ -1226,6 +1248,70 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn reading_list(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::reading::Summary>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .reading
+            .iter()
+            .filter(|((u, _), _)| u == user)
+            .map(|(_, r)| r.summary())
+            .collect();
+        rows.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(rows)
+    }
+    async fn reading_get(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::reading::Record>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .reading
+            .get(&(user.into(), id.into()))
+            .cloned())
+    }
+    async fn reading_create(
+        &self,
+        user: &str,
+        record: crate::reading::Record,
+    ) -> anyhow::Result<(crate::reading::Record, bool)> {
+        let mut inner = self.inner.lock().unwrap();
+        let key = (user.into(), record.document.id.clone());
+        if let Some(old) = inner.reading.get(&key) {
+            return Ok((old.clone(), false));
+        }
+        inner.reading.insert(key, record.clone());
+        Ok((record, true))
+    }
+    async fn reading_update(
+        &self,
+        user: &str,
+        id: &str,
+        version: i64,
+        progress: crate::reading::Progress,
+    ) -> anyhow::Result<Option<crate::reading::Record>> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(row) = inner.reading.get_mut(&(user.into(), id.into())) else {
+            return Ok(None);
+        };
+        if row.version != version {
+            return Ok(None);
+        }
+        row.progress = progress;
+        row.version += 1;
+        row.updated_at_ms = savi_core::event::now_ms();
+        Ok(Some(row.clone()))
+    }
+
     async fn watch_context_get(
         &self,
         user: &str,
@@ -2484,6 +2570,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0033_lemma_scene_lapse.sql",
         include_str!("../migrations/0033_lemma_scene_lapse.sql"),
     ),
+    (
+        "0034_reading_documents.sql",
+        include_str!("../migrations/0034_reading_documents.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3083,6 +3173,110 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn reading_list(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::reading::Summary>> {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT summary FROM \
+                 reading_documents WHERE user_id=$1 ORDER BY updated_at_ms \
+                 DESC,id",
+            )
+            .bind(user)
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .iter()
+                .map(|s| serde_json::from_str(s))
+                .collect::<Result<_, _>>()?)
+        }
+        async fn reading_get(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<crate::reading::Record>> {
+            let row = sqlx::query(
+                "SELECT \
+                 document,progress,version,updated_at_ms FROM \
+                 reading_documents WHERE user_id=$1 AND id=$2",
+            )
+            .bind(user)
+            .bind(id)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?;
+            row.map(|r| {
+                Ok(crate::reading::Record {
+                    document: serde_json::from_str(r.get("document"))?,
+                    progress: serde_json::from_str(r.get("progress"))?,
+                    version: r.get("version"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+            })
+            .transpose()
+        }
+        async fn reading_create(
+            &self,
+            user: &str,
+            record: crate::reading::Record,
+        ) -> anyhow::Result<(crate::reading::Record, bool)> {
+            let n = sqlx::query(
+                "INSERT INTO reading_documents(user_id,id,document,summary,\
+                progress,\
+                 version,updated_at_ms) VALUES($1,$2,$3,$4,$5,1,$6) ON \
+                 CONFLICT(user_id,id) DO NOTHING",
+            )
+            .bind(user)
+            .bind(&record.document.id)
+            .bind(serde_json::to_string(&record.document)?)
+            .bind(serde_json::to_string(&record.summary())?)
+            .bind(serde_json::to_string(&record.progress)?)
+            .bind(record.updated_at_ms)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            let saved = self
+                .reading_get(user, &record.document.id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("Reading unavailable"))?;
+            Ok((saved, n == 1))
+        }
+        async fn reading_update(
+            &self,
+            user: &str,
+            id: &str,
+            version: i64,
+            progress: crate::reading::Progress,
+        ) -> anyhow::Result<Option<crate::reading::Record>> {
+            let Some(mut row) = self.reading_get(user, id).await? else {
+                return Ok(None);
+            };
+            if row.version != version {
+                return Ok(None);
+            }
+            row.progress = progress;
+            row.version += 1;
+            row.updated_at_ms = savi_core::event::now_ms();
+            let n = sqlx::query(
+                "UPDATE reading_documents SET \
+                 progress=$1,summary=$2,version=version+1,updated_at_ms=$3 \
+                 WHERE user_id=$4 AND id=$5 AND version=$6",
+            )
+            .bind(serde_json::to_string(&row.progress)?)
+            .bind(serde_json::to_string(&row.summary())?)
+            .bind(row.updated_at_ms)
+            .bind(user)
+            .bind(id)
+            .bind(version)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            Ok(if n == 1 { Some(row) } else { None })
+        }
+
         async fn watch_context_get(
             &self,
             user: &str,
