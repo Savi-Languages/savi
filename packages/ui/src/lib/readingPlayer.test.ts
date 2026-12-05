@@ -22,7 +22,7 @@ const sentences = [
   { text: "B", startMs: 4000, endMs: 7000 },
 ];
 afterEach(() => vi.useRealTimers());
-it("can study and finish a final cue rounded past the last audio sample", async () => {
+it("studies the last cue when audio ends between milliseconds", async () => {
   const audio = new AudioStub();
   audio.duration = 3.71575;
   const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
