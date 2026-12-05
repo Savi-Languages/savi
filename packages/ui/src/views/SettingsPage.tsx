@@ -37,7 +37,10 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 // token was a foot-gun. DriveSyncSection is reused verbatim; it brings its own
 // styles.css classes.
 export default function SettingsPage({ onSignOut, openExternal }: Props) {
-  const [queued, setQueued] = useState(0);
+  const [{ queued, unassigned }, setQueueStatus] = useState({
+    queued: 0,
+    unassigned: 0,
+  });
   const [status, setStatus] = useState<string | null>(null);
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
@@ -49,7 +52,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
 
   useEffect(() => {
-    void queue.count().then(setQueued);
+    void queue.statusForCurrentAccount().then(setQueueStatus);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
     api
       .getSettings()
@@ -76,16 +79,17 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       .catch(() => {});
   };
 
-  const syncNow = async () => {
+  const syncNow = async (claimOlder = false) => {
     setStatus("Syncing…");
     try {
-      const result = await queue.drain(api, daemonApi);
-      setQueued(result.remaining);
+      if (claimOlder) await queue.claimUnassigned();
+      const { posted } = await queue.drain(api, daemonApi);
+      const current = await queue.statusForCurrentAccount();
+      setQueueStatus(current);
       setStatus(
-        result.remaining === 0
-          ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued ` +
-              `(backend unreachable?).`,
+        current.queued === 0
+          ? `Synced ${posted} event${posted === 1 ? "" : "s"}.`
+          : `Sent ${posted}. ${current.queued} still queued.`,
       );
     } catch {
       setStatus("Sync failed — a backend is unreachable.");
@@ -255,7 +259,34 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         >
           Sync now
         </button>
-        {status && <p className="w-full text-sm text-muted">{status}</p>}
+        {unassigned > 0 && (
+          <div
+            className={
+              "flex w-full flex-col items-start gap-2 " +
+              "border-t border-border pt-3"
+            }
+          >
+            <p className="text-sm text-muted">
+              An older version saved {unassigned} offline event
+              {unassigned === 1 ? "" : "s"} without an account. Sync these
+              events to your account only if they are all yours.
+            </p>
+            <button
+              className={
+                "min-h-11 rounded-[10px] border border-border px-4 " +
+                "text-accent hover:bg-surface-2"
+              }
+              onClick={() => void syncNow(true)}
+            >
+              Sync my older events
+            </button>
+          </div>
+        )}
+        {status && (
+          <p role="status" className="w-full text-sm text-muted">
+            {status}
+          </p>
+        )}
       </section>
 
       <TargetSettingsSection />

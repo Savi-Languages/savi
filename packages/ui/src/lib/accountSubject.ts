@@ -2,7 +2,9 @@
  * Namespace only. The server validates the actual JWT; never use this as
  * authorization.
  */
-export function accountSubject(token: string | null | undefined): string {
+export function optionalAccountSubject(
+  token: string | null | undefined,
+): string | null {
   if (token?.startsWith("dev:") && token.length > 4) return token.slice(4);
   try {
     const segment = (token ?? "")
@@ -14,5 +16,11 @@ export function accountSubject(token: string | null | undefined): string {
   } catch {
     /* invalid / signed out */
   }
-  throw new Error("Sign in to save target words.");
+  return null;
+}
+
+export function accountSubject(token: string | null | undefined): string {
+  const subject = optionalAccountSubject(token);
+  if (!subject) throw new Error("Sign in to save target words.");
+  return subject;
 }

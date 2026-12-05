@@ -1,6 +1,7 @@
 import { mediaKey, type MediaIdentity } from "./mediaIdentity";
 import type { EngagementSessionPayload } from "./types";
 import { localDayOf } from "./localDays";
+import { optionalAccountSubject } from "./accountSubject";
 
 export type DateOrder = "mdy" | "dmy" | "ymd";
 export interface NetflixRow {
@@ -28,18 +29,9 @@ export type ImportStatus =
 const DAY = 86_400_000;
 
 export function importAccount(token: string | null): string {
-  if (token?.startsWith("dev:") && token.length > 4) return token.slice(4);
-  try {
-    const segment = (token ?? "")
-      .split(".")[1]
-      .replace(/-/g, "+")
-      .replace(/_/g, "/");
-    const { sub } = JSON.parse(atob(segment));
-    if (typeof sub === "string" && sub) return sub;
-  } catch {
-    /* surfaced below */
-  }
-  throw new Error("Sign in before importing Netflix history.");
+  const subject = optionalAccountSubject(token);
+  if (!subject) throw new Error("Sign in before importing Netflix history.");
+  return subject;
 }
 export function dateParts(raw: string, order: DateOrder): string {
   const parts = raw

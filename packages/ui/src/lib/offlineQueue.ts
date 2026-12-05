@@ -1,4 +1,3 @@
-import { accountSubject } from "./accountSubject";
 // Offline event queue, ported from ondoku's miningQueue pattern:
 // put-keyed-by-id into IndexedDB, drain oldest-first against the API,
 // remove each entry only after a successful post.
@@ -11,7 +10,7 @@ import { accountSubject } from "./accountSubject";
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
 
-import { importAccount } from "./netflixImport";
+import { optionalAccountSubject } from "./accountSubject";
 
 import type {
   FlagPayload,
@@ -53,10 +52,18 @@ export type QueuedEvent = {
   [K in QueuedEventKind]: {
     id: string;
     ts: number;
+    /** Absent on older rows; null means recorded in local mode. */
+    owner?: string | null;
     kind: K;
     payload: QueuePayloadMap[K];
   };
 }[QueuedEventKind];
+
+function eventOwner(event: QueuedEvent): string | null | undefined {
+  if (event.kind === "netflixImport" || event.kind === "targetFeedback")
+    return event.payload.account;
+  return event.owner;
+}
 
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
@@ -74,6 +81,7 @@ export interface EventPoster {
 export interface QueueStore {
   put(event: QueuedEvent): Promise<void>;
   getAll(): Promise<QueuedEvent[]>;
+  claimUnassigned(owner: string | null): Promise<void>;
   delete(id: string): Promise<void>;
   count(): Promise<number>;
 }
@@ -97,6 +105,13 @@ export class MemoryQueueStore implements QueueStore {
 
   async getAll(): Promise<QueuedEvent[]> {
     return sortOldestFirst([...this.map.values()]);
+  }
+
+  async claimUnassigned(owner: string | null): Promise<void> {
+    for (const [id, event] of this.map) {
+      if (eventOwner(event) === undefined)
+        this.map.set(id, { ...event, owner });
+    }
   }
 
   async delete(id: string): Promise<void> {
@@ -174,6 +189,21 @@ export class IndexedDbQueueStore implements QueueStore {
     return sortOldestFirst(rows ?? []);
   }
 
+  async claimUnassigned(owner: string | null): Promise<void> {
+    // Read and claim in one transaction even when two tabs share this store.
+    await this.withStore("readwrite", (store) => {
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const event: QueuedEvent = cursor.value;
+        if (eventOwner(event) === undefined) cursor.update({ ...event, owner });
+        cursor.continue();
+      };
+      return request;
+    });
+  }
+
   async delete(id: string): Promise<void> {
     await this.withStore("readwrite", (s) => s.delete(id));
   }
@@ -217,16 +247,20 @@ export interface DrainResult {
 export class OfflineQueue {
   private draining = false;
 
-  constructor(private readonly store: QueueStore) {}
+  constructor(
+    private readonly store: QueueStore,
+    readonly currentOwner: () => string | null = () => null,
+  ) {}
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
-    options: { id?: string; ts?: number } = {},
+    options: { id?: string; ts?: number; owner?: string | null } = {},
   ): Promise<QueuedEvent> {
     const event = {
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
+      owner: options.owner === undefined ? this.currentOwner() : options.owner,
       kind,
       payload,
     } as QueuedEvent;
@@ -273,6 +307,25 @@ export class OfflineQueue {
     return this.store.count();
   }
 
+  async statusForCurrentAccount(): Promise<{
+    queued: number;
+    unassigned: number;
+  }> {
+    const owner = this.currentOwner();
+    let queued = 0;
+    let unassigned = 0;
+    for (const event of await this.store.getAll()) {
+      const subject = eventOwner(event);
+      if (subject === owner) queued++;
+      else if (subject === undefined) unassigned++;
+    }
+    return { queued, unassigned };
+  }
+
+  claimUnassigned(): Promise<void> {
+    return this.store.claimUnassigned(this.currentOwner());
+  }
+
   /**
    * Post queued events oldest-first. Stops on the first failure (network or
    * server) leaving the failed event and everything after it queued for the
@@ -287,25 +340,13 @@ export class OfflineQueue {
     }
     this.draining = true;
     try {
+      const owner = optionalAccountSubject(cloudApi.token);
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
-        if (event.kind === "netflixImport") {
-          try {
-            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
-              continue;
-          } catch {
-            continue;
-          } // Keep another account's batch without blocking this one.
-        }
-        if (event.kind === "targetFeedback") {
-          try {
-            if (accountSubject(cloudApi.token) !== event.payload.account)
-              continue;
-          } catch {
-            continue;
-          }
-        }
+        // The active token can change while the previous post is in flight.
+        if (optionalAccountSubject(cloudApi.token) !== owner) break;
+        if (eventOwner(event) !== owner) continue;
         try {
           await postEvent(cloudApi, daemonApi, event);
         } catch {
@@ -344,13 +385,9 @@ async function postEvent(
 ): Promise<void> {
   switch (event.kind) {
     case "netflixImport":
-      if (importAccount(cloudApi.token ?? "") !== event.payload.account)
-        throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
     case "targetFeedback":
-      if (accountSubject(cloudApi.token) !== event.payload.account)
-        throw new Error("Target feedback belongs to another account");
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":
