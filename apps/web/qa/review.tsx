@@ -11,7 +11,12 @@ import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
-import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import {
+  api,
+  daemonApi,
+  positions,
+} from "../../../packages/ui/src/lib/instances";
+import { sampleAudio } from "./sampleAudio";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
 import ChatComposer from "../../../packages/ui/src/views/chat/ChatComposer";
@@ -448,6 +453,11 @@ function ImportPreviewSample() {
   );
 }
 const surface = new URLSearchParams(location.search).get("surface");
+if (surface === "player") {
+  positions.setUser("mobile-qa");
+  const audio = URL.createObjectURL(sampleAudio(30));
+  daemonApi.audioUrl = () => audio;
+}
 
 /** The scene from the bug report: ended, words met, nothing produced. */
 const debriefScene = {

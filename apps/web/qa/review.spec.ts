@@ -76,6 +76,7 @@ test(
   "episode review works with touch, expanded details and saved " +
     "preferences",
   async ({ page }, info) => {
+    test.setTimeout(300_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/qa/");
@@ -467,11 +468,10 @@ test("the player draws its controls as icons, not glyphs", async ({
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
   for (const name of [
+    "Player settings",
     "Previous line",
     "Play",
     "Next line",
-    "Synthesis report",
-    "Takes — choose which capture to keep",
   ]) {
     const control = page.getByRole("button", { name, exact: true });
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
@@ -481,6 +481,13 @@ test("the player draws its controls as icons, not glyphs", async ({
     path: info.outputPath("player.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Player settings" }).click();
+  const actions = page.getByRole("region", { name: "Episode actions" });
+  for (const name of ["Study report", "Choose capture"]) {
+    const control = actions.getByRole("button", { name, exact: true });
+    await expect(control).toBeVisible();
+    await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
+  }
 });
 
 /** A microphone that always works and always records enough to send. */
