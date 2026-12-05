@@ -75,9 +75,10 @@ export default function ReadingImport({
     [align, setAlign] = useState(false),
     [alignment, setAlignment] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
+    [discard, setDiscard] = useState<"none" | "confirm" | "saving">("none"),
     [restoring, setRestoring] = useState(true);
   const abort = useRef<AbortController | null>(null),
-    busy = !!phase;
+    busy = !!phase || discard === "saving";
   useEffect(() => {
     let alive = true;
     void repository.cache
@@ -114,14 +115,31 @@ export default function ReadingImport({
     };
   }, [repository, key]);
   function choose(files: FileList | null) {
-    if (busy) return;
+    if (busy || restoring || !files?.length) return;
     setDraft(null);
+    setDiscard("none");
     setError("");
-    for (const f of Array.from(files ?? [])) {
+    for (const f of Array.from(files)) {
       if (/\.(txt|md|srt|vtt|json|pdf)$/i.test(f.name)) setText(f);
       else if (/\.(mp3|m4a|mp4|ogg|wav|flac|aac|webm)$/i.test(f.name))
         setAudio(f);
       else setError("Choose text, PDF, aligned JSON or an audio file.");
+    }
+  }
+  async function discardDraft() {
+    if (busy || !draft) return;
+    const controller = new AbortController();
+    abort.current = controller;
+    setDiscard("saving");
+    setError("");
+    try {
+      await repository.cache.put(key, null);
+      if (!controller.signal.aborted) onClose();
+    } catch {
+      setError("Could not discard this draft. Please try again.");
+    } finally {
+      setDiscard("none");
+      abort.current = null;
     }
   }
   async function add() {
@@ -403,27 +421,60 @@ export default function ReadingImport({
           {error}
         </p>
       )}
-      <p role="status">{restoring ? "Restoring import…" : phase}</p>
-      <div className="reading-dictionary-actions">
-        <button
-          className="reading-primary"
-          disabled={busy || restoring}
-          onClick={() => void add()}
-        >
-          {busy
-            ? "Working…"
-            : !text && draft?.document
-              ? "Save reviewed transcript"
-              : !text && audio
-                ? "Transcribe and preview"
-                : draft
-                  ? "Resume import"
-                  : "Add to my library"}
-        </button>
-        {busy && (
-          <button onClick={() => abort.current?.abort()}>Pause import</button>
-        )}
-      </div>
+      <p role="status">
+        {restoring && "Restoring import…"}
+        {discard === "saving" && "Discarding draft…"}
+        {phase}
+      </p>
+      {discard !== "none" ? (
+        <div role="group" aria-label="Confirm discard">
+          <p>Discard this unfinished import and its transcript edits?</p>
+          <div className="reading-dictionary-actions">
+            <button
+              type="button"
+              autoFocus
+              className="reading-primary"
+              disabled={busy}
+              onClick={() => setDiscard("none")}
+            >
+              Keep draft
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void discardDraft()}
+            >
+              Discard draft and close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="reading-dictionary-actions">
+          <button
+            className="reading-primary"
+            disabled={busy || restoring}
+            onClick={() => void add()}
+          >
+            {busy
+              ? "Working…"
+              : !text && draft?.document
+                ? "Save reviewed transcript"
+                : !text && audio
+                  ? "Transcribe and preview"
+                  : draft
+                    ? "Resume import"
+                    : "Add to my library"}
+          </button>
+          {phase && (
+            <button onClick={() => abort.current?.abort()}>Pause import</button>
+          )}
+          {draft && !busy && (
+            <button type="button" onClick={() => setDiscard("confirm")}>
+              Discard draft
+            </button>
+          )}
+        </div>
+      )}
     </ReadingDialog>
   );
 }
