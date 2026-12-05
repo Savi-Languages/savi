@@ -48,6 +48,7 @@ import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import { segmentReadingText } from "../lib/readingStudy";
 import {
   findActiveLineIndex,
   nextLineStart,
@@ -77,6 +78,7 @@ import SleepTimerControl from "./SleepTimerControl";
 import { accountSubject } from "../lib/accountSubject";
 import { flagEpisodeLine } from "../lib/flagEpisodeLine";
 import LineFlagButton from "./LineFlagButton";
+import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import LegacyPositionRecovery from "./LegacyPositionRecovery";
 
 const SPEED_KEY = "savi.speed";
@@ -176,6 +178,17 @@ export default function PlayerView({
   const [annotated, setAnnotated] = useState<
     ReadonlyMap<number, AnnotatedToken[]>
   >(new Map());
+  const episodeLang = episode.lang ?? sidecar?.lang;
+  const localWords = useMemo(() => {
+    const words = new Map<number, AnnotatedToken[]>();
+    if (episodeLang === "ja" && wordTools.enabled && sidecar) {
+      for (const line of sidecar.lines) {
+        if (!annotated.get(line.index)?.length)
+          words.set(line.index, segmentReadingText(line.text));
+      }
+    }
+    return words;
+  }, [annotated, episodeLang, sidecar, wordTools.enabled]);
   const hasReadings = useMemo(() => {
     for (const tokens of annotated.values()) {
       if (tokens.some((token) => token.reading)) return true;
@@ -906,7 +919,11 @@ export default function PlayerView({
         if (!cancelled) {
           setAnnotated(new Map());
           setStudyError(
-            "Word tools could not load. You can still listen to the recording.",
+            (episode.lang ?? sidecar.lang) === "ja"
+              ? "Word colors and furigana are unavailable. You can still " +
+                "tap Japanese words for definitions."
+              : "Word tools could not load. You can still listen to the " +
+                "recording.",
           );
         }
       });
@@ -1488,7 +1505,11 @@ export default function PlayerView({
             : current,
         );
       }
-      const response = await studyApi().getDict(lang, term);
+      const response = await studyApi().getDict(lang, term).catch((error) => {
+        if (offline) return offline;
+        throw error;
+      });
+      if (offline?.entries.length && !response.entries.length) return;
       setDefinition((current) =>
         current?.term === term
           ? {
@@ -1496,7 +1517,7 @@ export default function PlayerView({
               loading: false,
               entries: response.entries,
               metadata: response.metadata,
-              offline: false,
+              offline: response === offline,
             }
           : current,
       );
@@ -1509,14 +1530,12 @@ export default function PlayerView({
     );
   };
 
-  // Render a line as plain text, or — when the daemon annotated it — as
-  // per-token spans with optional furigana (ruby) and word-status color.
-  // Content words (with a lemma) are tappable for their definition.
   const renderLineText = (line: SidecarLine) => {
-    const tokens = annotated.get(line.index);
+    const local = localWords.get(line.index);
+    const tokens = local ?? annotated.get(line.index);
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
-      const cls = wordColor ? wordClass(t) : undefined;
+      const cls = wordColor && !local ? wordClass(t) : undefined;
       const surface = t.parts?.length
         ? t.parts.map((part, index) => (
             <span
@@ -1634,7 +1653,10 @@ export default function PlayerView({
             onRecover={(ms) => seekToMs(resumePositionMs(ms, durationMs))}
           />
           <p className="transcript-hint">
-            Tap a word for its meaning · tap a time to play from that line.
+            {wordTools.enabled
+              ? "Tap a word for its meaning · tap a time to play from " +
+                "that line."
+              : "Tap a time to play from that line."}
           </p>
           {transcriptGroups.map((group) => (
             <div
@@ -1791,6 +1813,9 @@ export default function PlayerView({
                   )}
                 </section>
               )}
+              {episodeLang === "ja" && wordTools.enabled && (
+                <ReadingOfflineDictionary />
+              )}
 
               <TargetWordsPanel
                 source={`capture:${episode.captureId ?? episode.id}`}
@@ -1871,8 +1896,11 @@ export default function PlayerView({
             {definition.loading && <p className="def-status">Looking up…</p>}
             {definition.error && (
               <p role="alert">
-                Dictionary unavailable. Close this sheet and tap the word to
-                retry.
+                {episodeLang === "ja"
+                  ? "Dictionary unavailable. Download the Japanese " +
+                    "dictionary in Player settings, then tap the word again."
+                  : "Dictionary unavailable. Close this sheet and tap the " +
+                    "word to retry."}
               </p>
             )}
             {!definition.loading &&

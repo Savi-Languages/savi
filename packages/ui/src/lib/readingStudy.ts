@@ -97,7 +97,7 @@ export function readingTokens(
   }
   return segmentReadingText(text);
 }
-function segmentReadingText(text: string): ReadingToken[] {
+export function segmentReadingText(text: string): ReadingToken[] {
   // Word boundaries are only a lookup fallback, never knowledge or alignment
   // evidence.
   const Segmenter = (

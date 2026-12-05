@@ -46,6 +46,7 @@ const h = vi.hoisted(() => {
     /** Cloud reads fail (offline, a 5xx) while writes still go through. */
     getFails: false,
     annotations: null as AnnotatedResponse | null,
+    firstLine: "hola",
     remote: null as unknown,
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
@@ -135,7 +136,7 @@ vi.mock("../lib/audioSource", () => ({
         { length: h.state.annotations?.lines.length ?? 120 },
         (_, i) => ({
           index: i,
-          text: i === 0 ? "hola" : `line ${i}`,
+          text: i === 0 ? h.state.firstLine : `line ${i}`,
           startMs: i * 10_000 + h.state.introMs,
           endMs: i * 10_000 + h.state.introMs + 4_000,
           sourceStartMs: i * 10_000 + h.state.introMs,
@@ -359,6 +360,7 @@ beforeEach(() => {
   h.state.gate = null;
   h.state.getFails = false;
   h.state.annotations = null;
+  h.state.firstLine = "hola";
   positions.setUser(null);
   h.state.clockSamples.length = 0;
   h.state.enqueued.length = 0;
@@ -379,6 +381,44 @@ afterEach(() => {
 });
 
 describe("PlayerView transcript tools", () => {
+  it("defines Japanese words without episode analysis", async () => {
+    const { offlineReadingDictionary } =
+      await import("../lib/offlineReadingDictionary");
+    const lookup = vi.spyOn(offlineReadingDictionary, "lookup");
+    lookup.mockResolvedValue({
+      lang: "ja",
+      term: "少佐",
+      entries: [
+        {
+          kanji: ["少佐"],
+          readings: ["しょうさ"],
+          senses: [{ pos: ["noun"], glosses: ["major"] }],
+        },
+      ],
+    });
+    try {
+      h.state.firstLine = "少佐の許可。";
+      const { container } = await mount({
+        ...episode,
+        source: "daemon",
+        lang: "ja",
+      });
+      const word = screen.getByRole("button", { name: "少佐" });
+      expect(word.classList.contains("w-new")).toBe(false);
+      expect(container.querySelector(".line-text")?.textContent).toContain(
+        h.state.firstLine,
+      );
+      fireEvent.click(word);
+      await flush();
+      expect(lookup).toHaveBeenCalledWith("ja", "少佐");
+      const dialog = screen.getByRole("dialog", { name: "Definition of 少佐" });
+      expect(dialog.textContent).toContain("major");
+      expect(h.state.enqueued).toEqual([]);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it("retries an unavailable analyzer from Player settings", async () => {
     await mount({ ...episode, source: "daemon" });
     fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
