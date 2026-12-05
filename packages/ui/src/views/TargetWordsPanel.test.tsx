@@ -65,7 +65,7 @@ const panel = (playing: boolean, source = "capture:test") => (
   />
 );
 
-it("keeps an accepted word across refresh and playback for the same account", async () => {
+it("keeps accepted words across refresh for the same account", async () => {
   const view = render(panel(false));
   fireEvent.click(
     await screen.findByRole("button", { name: "Listen for this" }),
@@ -93,7 +93,7 @@ it("keeps an accepted word across refresh and playback for the same account", as
   await screen.findByRole("button", { name: "Listen for this" });
 });
 
-it("records playback acceptance once and resets it for another source", async () => {
+it("records playback acceptance once per source", async () => {
   const view = render(panel(false));
   await screen.findByRole("button", { name: "Listen for this" });
   view.rerender(panel(true));
