@@ -5,7 +5,7 @@ import {
   type NetflixPreviewRow as PreviewRow,
 } from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import { LANGS, langName, useAppLang } from "../lib/appLang";
@@ -36,6 +36,7 @@ const DAY = 86_400_000;
 export default function NetflixImportSection() {
   const appLang = useAppLang();
   const [lang, setLang] = useState(appLang);
+  const pickedLanguage = useRef(false);
   const [profile, setProfile] = useState("");
   const [order, setOrder] = useState<DateOrder>("mdy");
   const [zone, setZone] = useState(currentTimeZone);
@@ -54,8 +55,9 @@ export default function NetflixImportSection() {
   const [status, setStatus] = useState("");
   const [matching, setMatching] = useState<number | null>(null);
   const revision = useRef(0);
+  const fileSelection = useRef(0);
   const ai = useRef<ReturnType<typeof createNetflixAi> | null>(null);
-  const reset = () => {
+  const reset = useCallback(() => {
     revision.current++;
     ai.current = null;
     setRows([]);
@@ -64,7 +66,13 @@ export default function NetflixImportSection() {
     setStatus("");
     setErrors([]);
     setFault(null);
-  };
+  }, []);
+  useEffect(() => {
+    if (!pickedLanguage.current && appLang !== lang) {
+      reset();
+      setLang(appLang);
+    }
+  }, [appLang, lang, reset]);
   const input =
     "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border " +
     "bg-surface-2 px-3 text-base text-text";
@@ -475,6 +483,7 @@ export default function NetflixImportSection() {
               className={`savi-select ${input}`}
               value={lang}
               onChange={(e) => {
+                pickedLanguage.current = true;
                 reset();
                 setLang(e.target.value);
               }}
@@ -512,9 +521,9 @@ export default function NetflixImportSection() {
             onChange={(e) => {
               reset();
               setCsv("");
+              const selection = ++fileSelection.current;
               const file = e.target.files?.[0];
               if (file) {
-                const generation = revision.current;
                 if (file.size > 10_000_000) {
                   setErrors(["Choose a CSV smaller than 10 MB."]);
                   return;
@@ -522,9 +531,12 @@ export default function NetflixImportSection() {
                 void file
                   .text()
                   .then((text) => {
-                    if (generation === revision.current) setCsv(text);
+                    if (selection === fileSelection.current) setCsv(text);
                   })
-                  .catch(() => setErrors(["Could not read the file."]));
+                  .catch(() => {
+                    if (selection === fileSelection.current)
+                      setErrors(["Could not read the file."]);
+                  });
               }
             }}
           />
