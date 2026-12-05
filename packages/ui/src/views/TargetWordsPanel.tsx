@@ -3,6 +3,7 @@ import { api, queue, drainSoon } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import { targetPreparationError } from "../lib/targetErrors";
 import {
+  mediaKey,
   readIdentity,
   resolveIdentity,
   saveIdentity,
@@ -13,7 +14,7 @@ import {
   type TargetResponse,
   type TargetWord,
 } from "../lib/targets";
-import { accountSubject } from "../lib/accountSubject";
+import { accountSubject, optionalAccountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
 import MediaIdentityPicker from "./MediaIdentityPicker";
 import type { SaviError } from "../lib/saviError";
@@ -38,7 +39,7 @@ export default function TargetWordsPanel({
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
   const deciding = useRef(false);
   const [decisionBusy, setDecisionBusy] = useState(false);
-  const resultAccount = useRef<string | null>(null);
+  const resultFor = useRef<{ account: string; episode: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
   const [matching, setMatching] = useState(false);
@@ -53,7 +54,7 @@ export default function TargetWordsPanel({
     setIdentity(null);
     setResult(null);
     setAccepted(new Set());
-    resultAccount.current = null;
+    resultFor.current = null;
     setError(null);
     setMatching(false);
     callback.current?.([]);
@@ -61,6 +62,16 @@ export default function TargetWordsPanel({
       revision.current++;
     };
   }, [source, lang]);
+  const selectResult = (account: string, media: MediaIdentity) => {
+    const episode = mediaKey(media);
+    if (
+      resultFor.current?.account !== account ||
+      resultFor.current.episode !== episode
+    ) {
+      resultFor.current = { account, episode };
+      setAccepted(new Set());
+    }
+  };
   const prepare = async (chosen?: MediaIdentity, automatic = false) => {
     if (playingRef.current) return;
     const generation = ++revision.current;
@@ -131,8 +142,7 @@ export default function TargetWordsPanel({
         (target) =>
           !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
       );
-      resultAccount.current = accountSubject(accountToken);
-      setAccepted(new Set());
+      selectResult(accountSubject(accountToken), media);
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
@@ -152,7 +162,7 @@ export default function TargetWordsPanel({
     setBusy(false);
     try {
       const account = accountSubject(api.token);
-      if (account !== resultAccount.current)
+      if (account !== resultFor.current?.account)
         throw new Error("Account changed. Prepare target words again.");
       await queue.enqueue("targetFeedback", {
         account,
@@ -187,10 +197,11 @@ export default function TargetWordsPanel({
   const playbackAccepted = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!playing || !result || !identity) return;
+    const scope = resultFor.current;
     const snapshot = JSON.stringify([
       source,
       lang,
-      resultAccount.current,
+      scope,
       result.profileHash,
       result.deckVersion,
     ]);
@@ -201,7 +212,7 @@ export default function TargetWordsPanel({
     } catch {
       return;
     }
-    if (account !== resultAccount.current) return;
+    if (account !== scope?.account) return;
     playbackAccepted.current.add(snapshot);
     const actions = result.targets
       .filter((target) => !accepted.has(target.lemma))
@@ -212,10 +223,22 @@ export default function TargetWordsPanel({
     void queue
       .enqueue("targetFeedback", { account, actions })
       .then(() => {
+        if (
+          resultFor.current === scope &&
+          optionalAccountSubject(api.token) === account
+        )
+          setAccepted(
+            (prior) => new Set([...prior, ...actions.map((a) => a.lemma)]),
+          );
         drainSoon();
       })
       .catch((e) => {
         playbackAccepted.current.delete(snapshot);
+        if (
+          resultFor.current !== scope ||
+          optionalAccountSubject(api.token) !== account
+        )
+          return;
         setError(
           toSaviError(e, {
             component: "ui.targetWordsPanel",
@@ -288,7 +311,8 @@ export default function TargetWordsPanel({
       {result && (
         <>
           <p className="mt-2 text-xs text-muted">
-            {result.targets.length} words ·{" "}
+            {result.targets.length}{" "}
+            {result.targets.length === 1 ? "word" : "words"} ·{" "}
             {result.source === "ai"
               ? "Context checked"
               : "Ranked by expected comprehension"}
