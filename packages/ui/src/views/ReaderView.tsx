@@ -1883,7 +1883,7 @@ function ReadingDictionary({
               })
             }
           >
-            {translation || phraseTranslation
+            {(token ? phraseTranslation : translation)
               ? "Update translation"
               : token
                 ? "Translate selected word or phrase"

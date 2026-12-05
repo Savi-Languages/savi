@@ -12,6 +12,12 @@ test(
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Close 雨", exact: true }).click();
+    const passage = page.getByRole("button", {
+      name: "Study passage 1",
+      exact: true,
+    });
+    await passage.click();
     await page
       .getByRole("button", { name: "Translate sentence", exact: true })
       .click();
@@ -36,6 +42,17 @@ test(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
     await expect(
+      page.getByRole("button", {
+        name: "Translate selected word or phrase",
+        exact: true,
+      }),
+    ).toBeVisible();
+    const show = page.getByRole("button", {
+      name: "Show translation",
+      exact: true,
+    });
+    await show.click();
+    await expect(
       page.getByRole("region", { name: "Sentence translation" }),
     ).toContainText("The rain stopped.");
     await page
@@ -49,6 +66,9 @@ test(
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Close 雨", exact: true }).click();
+    await passage.click();
+    await show.click();
     await page
       .getByRole("button", { name: "Update translation", exact: true })
       .click();
