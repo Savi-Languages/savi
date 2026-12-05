@@ -168,7 +168,7 @@ class SaviBridge: CAPBridgeViewController {
   public let jsName = "SaviPlayback"
   public let pluginMethods: [CAPPluginMethod] = [
     "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep", "info", "next", "previous",
-    "status",
+    "status", "stopCurrent",
   ]
   .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
   private var player: AVPlayer?
@@ -433,6 +433,12 @@ class SaviBridge: CAPBridgeViewController {
     }
   }
   @objc func stop(_ call: CAPPluginCall) { run(call) { self.clear() } }
+  @objc func stopCurrent(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      self.clear()
+      call.resolve()
+    }
+  }
 }
 
 @objc(SaviMedia) public class SaviMedia: CAPPlugin, CAPBridgedPlugin {

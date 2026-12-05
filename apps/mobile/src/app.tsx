@@ -51,7 +51,7 @@ import {
 } from "../../../packages/ui/src/lib/episodeDisplay";
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
-import { nativeAudio } from "./nativeAudio";
+import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
@@ -93,6 +93,7 @@ function AccountApp({
   useEffect(() => {
     if (captureAvailable) void capture.selectOwner({ owner }).catch(() => {});
     return () => {
+      stopAccountPlayback();
       if (captureAvailable)
         void capture.selectOwner({ owner: "" }).catch(() => {});
     };

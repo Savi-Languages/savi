@@ -26,6 +26,7 @@ interface Player {
   seek(options: { id: string; position: number }): Promise<void>;
   rate(options: { id: string; value: number }): Promise<void>;
   stop(options: { id: string }): Promise<void>;
+  stopCurrent(): Promise<void>;
   boundary(options: { id: string; endMs: number }): Promise<void>;
   sleep(options: { id: string; deadline: number }): Promise<void>;
   status(options: { id: string }): Promise<State>;
@@ -64,6 +65,7 @@ class NativeAudio extends EventTarget {
   private everPlayed = false;
   private listener: Promise<PluginListenerHandle>;
   private generation = 0;
+  private disposed = false;
   private loading = Promise.resolve();
   private readiness = Promise.resolve();
   private resolveReady: (() => void) | null = null;
@@ -159,6 +161,7 @@ class NativeAudio extends EventTarget {
   }
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number) {
+    if (this.disposed) return;
     const gen = ++this.generation;
     this.playIntent++;
     this.rejectReady?.(new Error("Playback source changed"));
@@ -195,17 +198,21 @@ class NativeAudio extends EventTarget {
           return;
         }
         this.materialized = source;
+        const id = this.id;
         await player.load({
-          id: this.id,
+          id,
           url: source.url,
           startMs: resumeMs ?? this.options.startMs ?? 0,
           endMs: this.boundary,
         });
-        if (this.mediaInfo)
-          await player.info({ id: this.id, ...this.mediaInfo });
-        await player.rate({ id: this.id, value: this.speed });
+        if (gen !== this.generation) {
+          await player.stop({ id });
+          return;
+        }
+        if (this.mediaInfo) await player.info({ id, ...this.mediaInfo });
+        await player.rate({ id, value: this.speed });
         if (this.sleepDeadline !== null)
-          await player.sleep({ id: this.id, deadline: this.sleepDeadline });
+          await player.sleep({ id, deadline: this.sleepDeadline });
       })
       .catch((error) => {
         if (gen === this.generation) {
@@ -221,6 +228,7 @@ class NativeAudio extends EventTarget {
     return this.playNative(true);
   }
   private async playNative(allowRecovery: boolean): Promise<void> {
+    if (this.disposed) throw Error("Playback was closed");
     if (this.generation === 0 && this.src) this.load();
     const generation = this.generation,
       intent = this.playIntent;
@@ -255,16 +263,14 @@ class NativeAudio extends EventTarget {
       await this.playNative(false);
     }
   }
-  dispose() {
+  dispose(stopped = player.stop({ id: this.id })) {
+    this.disposed = true;
     this.generation++;
     this.playIntent++;
     this.rejectReady?.(new Error("Playback was closed"));
     const file = this.materialized;
     this.materialized = null;
-    void player
-      .stop({ id: this.id })
-      .then(() => file?.dispose())
-      .catch((error) => {});
+    void stopped.then(() => file?.dispose()).catch((error) => {});
     void this.listener.then((h) => h.remove());
     if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;
   }
@@ -287,6 +293,14 @@ class NativeAudio extends EventTarget {
     /* no webview media attributes needed */
   }
 }
+/** The operating system can keep playing after the WebView that opened the
+ * episode has been recreated. End that session when the account closes. */
+export function stopAccountPlayback() {
+  const stopped = player.stopCurrent();
+  if (retainedEpisodeAudio) retainedEpisodeAudio.dispose(stopped);
+  else void stopped.catch(() => {});
+}
+
 export function nativeAudio(
   src: string,
   options?: AudioOptions,

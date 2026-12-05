@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
   seek: vi.fn().mockResolvedValue(undefined),
   rate: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue(undefined),
+  stopCurrent: vi.fn().mockResolvedValue(undefined),
   boundary: vi.fn().mockResolvedValue(undefined),
   info: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
@@ -22,8 +23,38 @@ vi.mock("@capacitor/core", () => ({
     },
   }),
 }));
-import { nativeAudio } from "./nativeAudio";
+import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+it("ends native playback even when a new WebView has no player", () => {
+  stopAccountPlayback();
+  expect(mock.stopCurrent).toHaveBeenCalledOnce();
+  expect(mock.load).not.toHaveBeenCalled();
+});
+
+it("releases a retained player that loads after sign-out", async () => {
+  let finishLoad!: () => void;
+  mock.load.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (finishLoad = resolve)),
+  );
+  const first = nativeAudio("file:///first.m4a", { keepAlive: true });
+  first.load();
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  const { id } = mock.load.mock.calls[0][0];
+  stopAccountPlayback();
+  expect(mock.stopCurrent).toHaveBeenCalledOnce();
+  const next = nativeAudio("file:///next.m4a", { keepAlive: true });
+  expect(next).not.toBe(first);
+
+  finishLoad();
+  await vi.waitFor(() => expect(mock.stop).toHaveBeenCalledWith({ id }));
+  expect(mock.rate).not.toHaveBeenCalled();
+  expect(mock.remove).toHaveBeenCalledOnce();
+  await expect(first.play()).rejects.toThrow("Playback was closed");
+  first.load();
+  expect(mock.load).toHaveBeenCalledOnce();
+  stopAccountPlayback();
+});
+
 it("mounts an empty player without querying a playback session", async () => {
   const audio = nativeAudio("") as any;
   await audio.refresh();
