@@ -130,8 +130,26 @@ class NativeAudio extends EventTarget {
    * React view.  Events are lossy across a WebView remount, so this makes the
    * central control reflect the audio that is actually audible right now. */
   async refresh() {
-    const state = await player.status({ id: this.id });
-    this.update(state);
+    if (!this.src) return;
+    const id = this.id;
+    const generation = this.generation;
+    try {
+      const state = await player.status({ id });
+      if (generation === this.generation) this.update(state);
+    } catch (error) {
+      if (generation !== this.generation) return;
+      // A status query never starts playback. If Android retired the
+      // service, the next explicit Play can recover at the saved position.
+      if ((error as { code?: string })?.code === "PLAYER_UNAVAILABLE") {
+        if (!this.paused) {
+          this.paused = true;
+          this.dispatchEvent(new Event("pause"));
+        }
+      } else {
+        this.diagnostic =
+          error instanceof Error ? error.message : String(error);
+      }
+    }
   }
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number) {

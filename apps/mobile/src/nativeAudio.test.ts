@@ -24,6 +24,37 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+it("mounts an empty native player without asking for a playback session", async () => {
+  const audio = nativeAudio("") as any;
+  await audio.refresh();
+  expect(mock.status).not.toHaveBeenCalled();
+  expect(audio.paused).toBe(true);
+  audio.dispose();
+});
+
+it("shows a retired service as paused and preserves the resume position", async () => {
+  const audio = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
+  mock.callback!({
+    id: audio.id,
+    position: 47,
+    duration: 300,
+    ready: true,
+    playing: true,
+    ended: false,
+  });
+  const pause = vi.fn();
+  audio.addEventListener("pause", pause);
+  mock.status.mockRejectedValueOnce(
+    Object.assign(new Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }),
+  );
+  await audio.refresh();
+  expect(audio.paused).toBe(true);
+  expect(audio.currentTime).toBe(47);
+  expect(pause).toHaveBeenCalledOnce();
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
+
 it("retains an episode player for a transcript remount", () => {
   const first = nativeAudio("file:///episode.m4a", { keepAlive: true });
   const remounted = nativeAudio("", { keepAlive: true });

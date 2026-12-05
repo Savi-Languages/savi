@@ -168,6 +168,7 @@ class SaviBridge: CAPBridgeViewController {
   public let jsName = "SaviPlayback"
   public let pluginMethods: [CAPPluginMethod] = [
     "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep", "info", "next", "previous",
+    "status",
   ]
   .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
   private var player: AVPlayer?
@@ -248,20 +249,32 @@ class SaviBridge: CAPBridgeViewController {
     ended = true
     publish()
   }
-  private func publish(_ error: String? = nil) {
+  private func snapshot() -> [String: Any] {
     let pos = player?.currentTime().seconds ?? 0
     let duration = player?.currentItem?.duration.seconds ?? 0
-    var data: [String: Any] = [
+    return [
       "id": id, "position": pos.isFinite ? pos : 0, "duration": duration.isFinite ? duration : 0,
       "playing": (player?.rate ?? 0) > 0, "ended": ended, "ready": ready,
     ]
+  }
+  @objc func status(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      guard self.player != nil, self.id == call.getString("id") else {
+        call.reject("Native playback is not available", "PLAYER_UNAVAILABLE")
+        return
+      }
+      call.resolve(self.snapshot())
+    }
+  }
+  private func publish(_ error: String? = nil) {
+    var data = snapshot()
     if let error = error { data["error"] = error }
     notifyListeners("state", data: data)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
       MPMediaItemPropertyTitle: title,
       MPMediaItemPropertyArtist: "Savi",
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: pos.isFinite ? pos : 0,
-      MPMediaItemPropertyPlaybackDuration: duration.isFinite ? duration : 0,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: data["position"] ?? 0,
+      MPMediaItemPropertyPlaybackDuration: data["duration"] ?? 0,
       MPNowPlayingInfoPropertyPlaybackRate: player?.rate ?? 0,
     ]
   }
