@@ -22,7 +22,11 @@ const appVersion: string = JSON.parse(
 // and VITE_SAVI_API_URL stays unset.
 const cloudProxy = process.env.SAVI_CLOUD_PROXY ?? "http://localhost:8080";
 
+const localDictionary = process.env.SAVI_READING_DICTIONARY === "1";
 export default defineConfig({
+  // Starting the dictionary preview must not invalidate a running web app's
+  // dependency cache and reload its current page.
+  cacheDir: localDictionary ? "node_modules/.vite-reading" : undefined,
   resolve: {
     alias: {
       "@ui": fileURLToPath(new URL("../../packages/ui/src", import.meta.url)),
@@ -31,16 +35,14 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    ...(process.env.SAVI_READING_DICTIONARY === "1"
-      ? [readingDictionaryPlugin()]
-      : []),
+    ...(localDictionary ? [readingDictionaryPlugin()] : []),
   ],
   build: { manifest: true },
 
   define: {
     __SAVI_VERSION__: JSON.stringify(appVersion),
     "import.meta.env.VITE_READING_DICTIONARY": JSON.stringify(
-      process.env.SAVI_READING_DICTIONARY === "1" ? "local" : "fixture",
+      localDictionary ? "local" : "fixture",
     ),
   },
   server: {

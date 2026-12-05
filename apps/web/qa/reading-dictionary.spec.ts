@@ -8,6 +8,8 @@ test(
       process.env.SAVI_READING_DICTIONARY !== "1",
       "Run with the local dictionary worker enabled",
     );
+    test.setTimeout(120_000);
+    const dictionaryReady = { timeout: 60_000 };
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: "＋ Add a book" }).click();
     await page
@@ -24,7 +26,7 @@ test(
       .getByRole("button", { name: "旅行: look up", exact: true })
       .click();
     const sheet = page.getByRole("dialog", { name: "旅行", exact: true });
-    await expect(sheet).toContainText("りょこう", { timeout: 20000 });
+    await expect(sheet).toContainText("りょこう", dictionaryReady);
     await expect(sheet).toContainText("travel");
     await expect(sheet).not.toContainText("No dictionary entry");
     await expect(sheet).not.toContainText("CommonNoun");
@@ -34,7 +36,7 @@ test(
       .click();
     await expect(
       page.getByRole("dialog", { name: "思い", exact: true }),
-    ).toContainText("to think");
+    ).toContainText("to think", dictionaryReady);
   },
 );
 
