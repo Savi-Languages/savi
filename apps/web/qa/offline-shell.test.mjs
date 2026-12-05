@@ -4,7 +4,7 @@ import test from "node:test";
 import { chromium } from "@playwright/test";
 import { preview } from "vite";
 
-test("the first online visit makes the app shell available offline", async (t) => {
+test("the first online visit saves the shell for offline use", async (t) => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(async () => {
     const closed = once(server.httpServer, "close");
