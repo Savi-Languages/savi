@@ -22,6 +22,7 @@ const cloudProxy = process.env.SAVI_CLOUD_PROXY ?? "http://localhost:8080";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: { manifest: true },
 
   define: {
     __SAVI_VERSION__: JSON.stringify(appVersion),

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:mobile": "playwright test",
+    "test:offline": "pnpm build && node --test qa/offline-shell.test.mjs",
     "dev": "vite",
     "build": "vite build && vite build --config vite.sw.config.ts",
     "preview": "vite preview",
