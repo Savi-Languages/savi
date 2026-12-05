@@ -1,5 +1,5 @@
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   episodeRangeFetcher,
   primeServiceWorkerToken,
@@ -109,10 +109,16 @@ export default function PlayerView({
   const [flagged, setFlagged] = useState<ReadonlySet<number>>(
     new Set<number>(),
   );
-  // Furigana + word-status coloring (Japanese episodes with an analyzer).
+  // Analyzers can supply word status with or without pronunciation readings.
   const [annotated, setAnnotated] = useState<
     ReadonlyMap<number, AnnotatedToken[]>
   >(new Map());
+  const hasReadings = useMemo(() => {
+    for (const tokens of annotated.values()) {
+      if (tokens.some((token) => token.reading)) return true;
+    }
+    return false;
+  }, [annotated]);
   const [furigana, setFurigana] = useState(() =>
     storedBool(FURIGANA_KEY, true),
   );
@@ -1478,15 +1484,17 @@ export default function PlayerView({
           />
           {annotated.size > 0 && (
             <div className="transcript-tools">
-              <button
-                className={["chip", furigana ? "on" : ""]
-                  .filter(Boolean)
-                  .join(" ")}
-                aria-pressed={furigana}
-                onClick={() => setFurigana((v) => !v)}
-              >
-                Furigana
-              </button>
+              {hasReadings && (
+                <button
+                  className={["chip", furigana ? "on" : ""]
+                    .filter(Boolean)
+                    .join(" ")}
+                  aria-pressed={furigana}
+                  onClick={() => setFurigana((v) => !v)}
+                >
+                  Furigana
+                </button>
+              )}
               <button
                 className={["chip", wordColor ? "on" : ""]
                   .filter(Boolean)
