@@ -30,6 +30,7 @@
 }
 
 :root {
+  color-scheme: dark;
   --bg: #0f1115;
   --surface: #171b22;
   --surface-2: #20262f;
