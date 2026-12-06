@@ -49,6 +49,14 @@ fn cache_key(b: &CardBody) -> String {
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &identity)
     )
 }
+fn saved_card(raw: &str) -> Option<Value> {
+    let card: Value = serde_json::from_str(raw).ok()?;
+    (card["enriched"] == true
+        && card["source"] == "savi"
+        && card["html"].as_str().is_some_and(|s| !s.is_empty())
+        && card["media"].is_object())
+    .then_some(card)
+}
 pub async fn review_card(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -64,8 +72,10 @@ pub async fn review_card(
             "The full prompt is read-only. Edit teaching preferences instead.",
         ));
     }
+    if b.episode_id.trim().is_empty() || b.term.trim().is_empty() {
+        return Err(ApiError::bad_request("Episode ID and term are required"));
+    }
     if b.episode_id.len() > 1000
-        || b.term.trim().is_empty()
         || b.term.len() > 500
         || b.line_text.len() > 12000
         || b.context.len() > 20
@@ -75,23 +85,38 @@ pub async fn review_card(
         return Err(ApiError::bad_request("Review card is too large"));
     }
     let key = cache_key(&b);
-    let lock = s.target_locks.builder_lock(&format!("card:{user}:{key}"));
-    let _guard = lock.lock().await;
-    if b.instructions.is_none() && !b.default_prompt {
-        if let Some(saved) = s.store.watch_context_get(&user, &key).await? {
-            if let Ok(card) = serde_json::from_str(&saved) {
-                return Ok(Json(card));
-            }
+    let generate = b.enrich && !b.prompt_only;
+    // Local generations share a provider call. A read can use the last saved
+    // card immediately, even while an edited explanation is being generated.
+    let _guard = if generate {
+        Some(
+            s.target_locks
+                .builder_lock(&format!("card:{user}:{key}"))
+                .lock_owned()
+                .await,
+        )
+    } else {
+        None
+    };
+    let use_saved = b.instructions.is_none() && !b.default_prompt;
+    let previous = if generate || use_saved {
+        s.store.watch_context_get(&user, &key).await?
+    } else {
+        None
+    };
+    if use_saved {
+        if let Some(card) = previous.as_deref().and_then(saved_card) {
+            return Ok(Json(card));
         }
     }
-    let analyzer = s
-        .analyzers
-        .get("ja")
-        .ok_or_else(|| ApiError::internal("Japanese analyzer unavailable"))?;
     let prepared = b.clone();
+    let state = Arc::clone(&s);
     let (entries, ks, furigana, prompt) =
         tokio::task::spawn_blocking(move || {
             let b = prepared;
+            let analyzer = state.analyzers.get("ja").ok_or_else(|| {
+                ApiError::internal("Japanese analyzer unavailable")
+            })?;
             let entries: Vec<CardEntry> = dict::lookup(&b.term)
                 .into_iter()
                 .map(|e| CardEntry {
@@ -173,17 +198,17 @@ pub async fn review_card(
                     base
                 )
             };
-            (entries, ks, furigana, prompt)
+            Ok::<_, ApiError>((entries, ks, furigana, prompt))
         })
         .await
-        .map_err(|_| ApiError::internal("Card preparation failed"))?;
+        .map_err(|_| ApiError::internal("Card preparation failed"))??;
     let reading = entries
         .first()
         .and_then(|e| e.readings.first())
         .map(String::as_str);
     let instructions = b.instructions.as_deref().unwrap_or("");
     let mut enrichment = None;
-    if b.enrich && !b.prompt_only {
+    if generate {
         if s.ai.is_none() {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -224,16 +249,18 @@ pub async fn review_card(
             .trim_start_matches("```")
             .trim_end_matches("```")
             .trim();
-        let parsed: CardEnrichment =
+        let mut parsed: CardEnrichment =
             serde_json::from_str(text).map_err(|_| {
                 ApiError::bad_gateway(
                     "AI returned invalid details. Retry generation.",
                 )
             })?;
-        if !parsed
+        // Validate what the renderer will actually show. Incomplete examples
+        // otherwise take up one of its first three slots.
+        parsed
             .examples
-            .iter()
-            .any(|e| !e.jp.trim().is_empty() && !e.en.trim().is_empty())
+            .retain(|e| !e.jp.trim().is_empty() && !e.en.trim().is_empty());
+        if parsed.examples.is_empty()
             || parsed
                 .core_meaning
                 .as_deref()
@@ -274,10 +301,29 @@ pub async fn review_card(
         "promptStatus":if enrichment.is_some(){"sent"}else{"prepared"},
         "instructions":instructions
     });
-    if enrichment.is_some() {
-        s.store
-            .watch_context_put(&user, &key, &result.to_string())
-            .await?;
+    if generate
+        && !s
+            .store
+            .watch_context_compare_and_set(
+                &user,
+                &key,
+                previous.as_deref(),
+                &result.to_string(),
+            )
+            .await?
+    {
+        // Another instance saved first. An ordinary first-generation request
+        // can use that card; an editor must see the conflict before retrying.
+        if use_saved {
+            let winner = s.store.watch_context_get(&user, &key).await?;
+            if let Some(card) = winner.as_deref().and_then(saved_card) {
+                return Ok(Json(card));
+            }
+        }
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The saved explanation changed. Reopen the card before retrying.",
+        ));
     }
     Ok(Json(result))
 }

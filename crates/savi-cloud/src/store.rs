@@ -569,6 +569,15 @@ pub trait Store: Send + Sync {
         key: &str,
         payload: &str,
     ) -> anyhow::Result<()>;
+    /// Save only if the row still matches what the generator read.
+    /// None expects an absent row. A concurrent change returns false.
+    async fn watch_context_compare_and_set(
+        &self,
+        user: &str,
+        key: &str,
+        previous: Option<&str>,
+        payload: &str,
+    ) -> anyhow::Result<bool>;
     async fn watch_context_recent(
         &self,
         user: &str,
@@ -1226,6 +1235,24 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn watch_context_compare_and_set(
+        &self,
+        user: &str,
+        key: &str,
+        previous: Option<&str>,
+        payload: &str,
+    ) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let id = (user.to_owned(), key.to_owned());
+        if inner.watch_context.get(&id).map(|v| v.0.as_str()) != previous {
+            return Ok(false);
+        }
+        inner
+            .watch_context
+            .insert(id, (payload.to_owned(), savi_core::event::now_ms()));
+        Ok(true)
+    }
+
     async fn watch_context_get(
         &self,
         user: &str,
@@ -3083,6 +3110,38 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn watch_context_compare_and_set(
+            &self,
+            user: &str,
+            key: &str,
+            previous: Option<&str>,
+            payload: &str,
+        ) -> anyhow::Result<bool> {
+            let now = savi_core::event::now_ms();
+            let query = match previous {
+                Some(old) => sqlx::query(
+                    "UPDATE watch_review_context SET payload=$3, \
+                     updated_at_ms=$4 WHERE user_id=$1 AND key=$2 \
+                     AND payload=$5",
+                )
+                .bind(user)
+                .bind(key)
+                .bind(payload)
+                .bind(now)
+                .bind(old),
+                None => sqlx::query(
+                    "INSERT INTO watch_review_context \
+                     (user_id,key,payload,updated_at_ms) VALUES ($1,$2,$3,$4) \
+                     ON CONFLICT(user_id,key) DO NOTHING",
+                )
+                .bind(user)
+                .bind(key)
+                .bind(payload)
+                .bind(now),
+            };
+            Ok(query.execute(&self.pool).await?.rows_affected() == 1)
+        }
+
         async fn watch_context_get(
             &self,
             user: &str,

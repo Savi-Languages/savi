@@ -85,6 +85,16 @@ jobs:
     name: rust (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -117,6 +127,8 @@ jobs:
       # `generate_context!` needs a built frontend at COMPILE time.
       - name: savi-core
         run: cargo test -p savi-core
+      - name: Shared dictionary and card renderer
+        run: cargo test -p savi-study
 
       # The SV-48 perf regression guard
       # (crates/savi-core/tests/simulate_scale.rs) is #[ignore]d AND its
@@ -139,6 +151,14 @@ jobs:
       # schema changes land. The tests needing a live database skip themselves.
       - name: savi-cloud
         run: cargo test -p savi-cloud --features postgres
+      - name: Concurrent word-card revisions on PostgreSQL
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --test review_card \
+            postgres_card_requests_preserve_the_winning_revision -- --ignored
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
