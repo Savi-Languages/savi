@@ -242,37 +242,15 @@ pub async fn review_card(
         if result.text.len() > 40000 {
             return Err(ApiError::bad_gateway("AI response too large"));
         }
-        let text = result
-            .text
-            .trim()
-            .trim_start_matches("```json")
-            .trim_start_matches("```")
-            .trim_end_matches("```")
-            .trim();
-        let mut parsed: CardEnrichment =
-            serde_json::from_str(text).map_err(|_| {
+        let parsed = savi_study::enrichment::parse_enrichment(&result.text)
+            .ok_or_else(|| {
                 ApiError::bad_gateway(
                     "AI returned invalid details. Retry generation.",
                 )
             })?;
-        // Validate what the renderer will actually show. Incomplete examples
-        // otherwise take up one of its first three slots.
-        parsed
-            .examples
-            .retain(|e| !e.jp.trim().is_empty() && !e.en.trim().is_empty());
         if parsed.examples.is_empty()
-            || parsed
-                .core_meaning
-                .as_deref()
-                .unwrap_or("")
-                .trim()
-                .is_empty()
-            || parsed
-                .word_in_context
-                .as_deref()
-                .unwrap_or("")
-                .trim()
-                .is_empty()
+            || parsed.core_meaning.is_none()
+            || parsed.word_in_context.is_none()
         {
             return Err(ApiError::bad_gateway(
                 "AI returned incomplete details. Retry generation.",

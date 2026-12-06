@@ -72,6 +72,23 @@ async fn only_complete_examples_use_a_visible_slot() {
 }
 
 #[tokio::test]
+async fn cloud_accepts_the_desktop_multiline_provider_format() {
+    let text = reply(serde_json::json!([{"jp":"少佐です。","en":"A major."}]))
+        .replace("The rank identifies", "The rank\nidentifies");
+    let fenced = format!("```JSON\n{text}\n```");
+    let app = app_with(
+        Arc::new(InMemoryStore::default()),
+        Some(with_reply(&fenced)),
+    );
+    let (status, card) = request(app, ROUTE, generation()).await;
+    assert_eq!(status, 200);
+    assert_eq!(card["enriched"], true);
+    let html = card["html"].as_str().unwrap();
+    assert!(html.contains("The rank\nidentifies"));
+    assert!(html.contains("A major."));
+}
+
+#[tokio::test]
 async fn invalid_and_truncated_completions_leave_the_saved_card_intact() {
     let store = Arc::new(InMemoryStore::default());
     let text = reply(serde_json::json!([{"jp":"少佐です。","en":"A major."}]));
