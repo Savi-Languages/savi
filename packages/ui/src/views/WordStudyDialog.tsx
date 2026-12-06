@@ -616,6 +616,7 @@ export default function WordStudyDialog({
                 meaning: true,
                 kanji: true,
                 examples: true,
+                context: true,
               }}
             />
           </>

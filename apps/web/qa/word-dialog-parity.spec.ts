@@ -41,6 +41,19 @@ async function open(page: Page, mode: string, flags = "") {
 }
 
 for (const mode of ["reading", "episode"]) {
+  test(`${mode} opens live word examples on older cloud deployments`, async ({
+    page,
+  }) => {
+    const sheet = await open(page, mode, "&legacyCloud");
+    await expect(sheet.getByText("It is raining heavily.")).toBeVisible();
+    await expect(
+      sheet.getByRole("region", { name: "In-context explanation" }),
+    ).toContainText("雨 is the subject");
+    await expect(
+      sheet.getByRole("region", { name: "Kanji breakdown" }),
+    ).toContainText("あめ");
+  });
+
   test(`${mode} studies and exports the selected word`, async ({ page }) => {
     test.setTimeout(120_000);
     const sheet = await open(page, mode);
@@ -53,7 +66,7 @@ for (const mode of ["reading", "episode"]) {
     ).toBe("。");
     await sheet.getByText("Preceding context", { exact: true }).click();
     await expect(sheet.getByText("猫。", { exact: true })).toBeVisible();
-    await sheet.getByText("Examples and AI explanation").click();
+    await expect(sheet.getByText("Examples and AI explanation")).toBeVisible();
     await expect(sheet.getByText("It is raining.")).toBeVisible();
     await sheet
       .getByRole("button", {

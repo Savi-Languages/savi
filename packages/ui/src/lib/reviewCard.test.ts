@@ -6,7 +6,7 @@ const daemon = vi.hoisted(() => ({
   token: "account-a",
   fetchRaw: vi.fn(),
 }));
-vi.mock("./instances", () => ({ daemonApi: daemon }));
+vi.mock("./instances", () => ({ daemonApi: daemon, api: {} }));
 const item = {
   id: "one",
   episodeId: "episode",

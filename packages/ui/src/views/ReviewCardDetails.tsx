@@ -1,5 +1,6 @@
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
+import { loadWordExamples, type WordExamples } from "../lib/wordExamples";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
 import {
   createElement,
@@ -12,6 +13,7 @@ import {
 import {
   cardSections,
   loadReviewCard,
+  MissingCloudCardRoute,
   splitCardSections,
   type CardDisplay,
   type CardSection,
@@ -189,6 +191,8 @@ export default function ReviewCardDetails({
     };
   }, [item.id, display.screenshot]);
   const [card, setCard] = useState<RichReviewCard | null>(null);
+  const [wordExamples, setWordExamples] = useState<WordExamples | null>(null);
+  const [chatFallback, setChatFallback] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [enriching, setEnriching] = useState(false);
@@ -196,11 +200,14 @@ export default function ReviewCardDetails({
   const [generationError, setGenerationError] = useState("");
   const generation = useRef(0);
   const generating = useRef(false);
+  const contextKey = JSON.stringify(item.context ?? []);
   useEffect(() => {
     let alive = true;
     ++generation.current;
     generating.current = false;
     setCard(null);
+    setWordExamples(null);
+    setChatFallback(false);
     setError("");
     setEnriching(false);
     setGenerationError("");
@@ -210,9 +217,23 @@ export default function ReviewCardDetails({
     }
     loadReviewCard(item)
       .then((r) => {
-        if (alive) setCard(r);
+        if (!alive) return;
+        setCard(r);
+        if (kanjiFirst && r.source === "savi" && !r.enriched)
+          void generateDetails();
       })
-      .catch(() => {
+      .catch(async (failure) => {
+        if (!alive) return;
+        if (kanjiFirst && failure instanceof MissingCloudCardRoute) {
+          setChatFallback(true);
+          try {
+            const result = await loadWordExamples(item);
+            if (alive) setWordExamples(result);
+          } catch {
+            if (alive) setError("Couldn’t load AI examples and explanation.");
+          }
+          return;
+        }
         if (alive)
           setError(
             "Extra card details could not load. You can still rate this item.",
@@ -222,7 +243,16 @@ export default function ReviewCardDetails({
       alive = false;
       ++generation.current;
     };
-  }, [item.id, item.focus, item.lineText, attempt]);
+  }, [
+    item.id,
+    item.focus,
+    item.lineText,
+    item.episodeId,
+    item.lang,
+    contextKey,
+    kanjiFirst,
+    attempt,
+  ]);
   async function generateDetails() {
     if (generating.current) return;
     const requestGeneration = generation.current;
@@ -251,6 +281,46 @@ export default function ReviewCardDetails({
     () => (card ? splitCardSections(card.html) : {}),
     [card?.html],
   );
+  if (chatFallback)
+    return (
+      <div className="space-y-4 border-t border-border pt-4">
+        <details open className="reading-study-disclosure">
+          <summary>Examples and AI explanation</summary>
+          {wordExamples ? (
+            <div className="space-y-3">
+              <section aria-label="In-context explanation">
+                <h3 className="font-medium">In-context explanation</h3>
+                <p>{wordExamples.explanation}</p>
+              </section>
+              <section aria-label="Example sentences" className="space-y-2">
+                <h3 className="font-medium">AI-generated example sentences</h3>
+                {wordExamples.examples.map((example, i) => (
+                  <div className={styles.example} key={i}>
+                    <p lang="ja">{example.japanese}</p>
+                    <p>{example.english}</p>
+                  </div>
+                ))}
+              </section>
+            </div>
+          ) : error ? (
+            <p role="status">
+              {error}{" "}
+              <button
+                className="text-accent"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
+                Retry details
+              </button>
+            </p>
+          ) : (
+            <ReviewLoadingIndicator
+              label={"Loading AI examples and explanation…"}
+            />
+          )}
+        </details>
+        {display.kanji && <OfflineKanjiDetails term={item.focus} />}
+      </div>
+    );
   if (error)
     return (
       <>
@@ -380,7 +450,7 @@ export default function ReviewCardDetails({
     <div className="space-y-4 border-t border-border pt-4">
       {kanjiFirst && display.kanji && renderSection("kanji")}
       {kanjiFirst ? (
-        <details className="reading-study-disclosure">
+        <details open className="reading-study-disclosure">
           <summary>Examples and AI explanation</summary>
           {extraDetails}
         </details>

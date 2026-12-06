@@ -1,4 +1,5 @@
 import { studyApi } from "./studyApi";
+import { api } from "./instances";
 import { partOfSpeechLabel } from "./partOfSpeech";
 import type { WatchReviewItem } from "./watchReview";
 export interface RichReviewCard {
@@ -62,6 +63,8 @@ export function saveCardDisplay(display: CardDisplay): void {
     /* usable for this session even without storage */
   }
 }
+export class MissingCloudCardRoute extends Error {}
+
 async function fetchReviewCard(
   item: WatchReviewItem,
   enrich = false,
@@ -94,6 +97,11 @@ async function fetchReviewCard(
     },
   );
   if (!response.ok) {
+    if (
+      daemonApi === api &&
+      (response.status === 404 || response.status === 405)
+    )
+      throw new MissingCloudCardRoute("The cloud card route is unavailable.");
     const detail = await response.json().catch(() => null);
     throw Error(
       detail?.error ??

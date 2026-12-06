@@ -398,6 +398,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/review/card") {
+    if (fixtureOptions.has("legacyCloud")) return respond({}, 404);
     if (fixtureOptions.has("cardUnavailable")) return respond({}, 404);
     if (localDictionary) return localStudy(path, body);
     const sample = dictionarySamples[body.term ?? ""];
@@ -421,6 +422,18 @@ const sampleFetch: typeof fetch = async (input, init) => {
       media: {},
       prompt: "Synthetic prompt",
       instructions: "",
+    });
+  }
+  if (path === "/v2/ai/chat" && fixtureOptions.has("legacyCloud")) {
+    return respond({
+      text: JSON.stringify({
+        explanation: "雨 is the subject of this sentence.",
+        examples: [
+          { japanese: "大雨です。", english: "It is raining heavily." },
+        ],
+      }),
+      truncated: false,
+      provider: "fixture",
     });
   }
   if (path === "/v2/ai/translate") {
@@ -460,7 +473,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
 api.setBaseUrl(location.origin);
 api.setToken("dev:reading-qa");
 api.setFetchFn(sampleFetch);
-daemonApi.setBaseUrl(location.origin);
+daemonApi.setBaseUrl(fixtureOptions.has("legacyCloud") ? "" : location.origin);
 daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
