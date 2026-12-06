@@ -26,6 +26,7 @@ pub mod objects;
 pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
+pub mod reading;
 mod review_card;
 pub mod routes;
 pub mod scene_coach;
@@ -125,6 +126,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // reached through the same-origin Firebase `/v2/**` proxy (and matches
         // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route(
+            "/v2/reading",
+            get(reading::list)
+                .post(reading::create)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route("/v2/reading/{id}", get(reading::get).put(reading::update))
+        .route("/v2/reading/{id}/evidence", get(reading::evidence))
         .route(
             "/v2/watch-review",
             get(watch_review::list).post(watch_review::save),

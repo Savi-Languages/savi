@@ -12,6 +12,11 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
+| `GET` | `/v2/reading` | List the signed-in account's library. | [get-reading.md](./get-reading.md) |
+| `POST` | `/v2/reading` | Import a Reading document. | [post-reading.md](./post-reading.md) |
+| `GET` | `/v2/reading/{id}` | Load a document and its saved progress. | [get-reading-id.md](./get-reading-id.md) |
+| `PUT` | `/v2/reading/{id}` | Save progress against the last known version. | [put-reading-id.md](./put-reading-id.md) |
+| `GET` | `/v2/reading/{id}/evidence` | Page through vocabulary evidence by sentence. | [get-reading-id-evidence.md](./get-reading-id-evidence.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |

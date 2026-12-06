@@ -167,9 +167,8 @@ jobs:
       # and never compiled for the target at all.
       - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
         run: |
-          # These native test binaries embed the dictionary. Release them
-          # before installing the Windows toolchain on the same runner.
-          cargo clean -p savi-cloud -p savi-study
+          # Reclaim native test binaries before building the Windows target.
+          cargo clean -p savi-cloud -p savi-core -p savi-study
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
