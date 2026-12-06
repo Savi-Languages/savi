@@ -230,7 +230,7 @@ export default function WordStudyDialog({
     setTranslationFailed(false);
     const scope = repository?.scope ?? readingAccountScope();
     const cacheKey = JSON.stringify([
-      "exact-line",
+      "contextual-translation-v2",
       item.episodeId,
       index,
       input,

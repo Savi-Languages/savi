@@ -30,12 +30,8 @@ export function readingContext(
   }
 }
 
-export type ReaderTask = "sentence" | "phrase" | "fragment" | "question";
+export type ReaderTask = "phrase" | "fragment" | "question";
 const directions: Record<ReaderTask, string> = {
-  sentence:
-    "Translate only the selected line into natural English. " +
-    "Use the context to resolve names, omitted subjects and references. " +
-    "Return just the translation. Keep genuine ambiguity.",
   phrase:
     "Translate the exact selected range in its sentence into English. " +
     "If it cuts across words, explicitly say which parts it spans, give " +
@@ -68,7 +64,7 @@ export async function readerAnswer(
   const send = (context: string, retry = false) =>
     api.aiChat({
       profile: "fast",
-      maxTokens: retry ? 1200 : task === "sentence" ? 320 : 650,
+      maxTokens: retry ? 1200 : 650,
       label: "reader-" + task,
       messages: [
         {
@@ -113,23 +109,46 @@ export async function readerAnswer(
       throw error;
   }
   if (api.token !== session) throw Error("Account changed.");
-  const marker = "\n[SELECTED LINE]\n";
-  const at = input.context.indexOf(marker);
-  const context =
-    at < 0
-      ? input.context
-      : input.context.slice(0, at).split("\n").slice(-4).join("\n") +
-        marker +
-        input.context
-          .slice(at + marker.length)
-          .split("\n")
-          .slice(0, 4)
-          .join("\n");
-  response = await send(context, true);
+  response = await send(nearbyContext(input.context), true);
   if (response.truncated || !response.text?.trim()) {
     throw Error("Incomplete response");
   }
   return response.text.trim();
+}
+
+function nearbyContext(context: string) {
+  const marker = "\n[SELECTED LINE]\n";
+  const at = context.indexOf(marker);
+  if (at < 0) return context;
+  return (
+    context.slice(0, at).split("\n").slice(-4).join("\n") +
+    marker +
+    context
+      .slice(at + marker.length)
+      .split("\n")
+      .slice(0, 4)
+      .join("\n")
+  );
+}
+
+async function translateLine(input: ReaderInput): Promise<string> {
+  const session = api.token;
+  const translate = (context: string) =>
+    api.translate(input.sentence, "en", input.lang, context);
+  let result;
+  try {
+    result = await translate(input.context);
+  } catch (error) {
+    if (
+      api.token !== session ||
+      !(error instanceof ApiError) ||
+      ![413, 502, 503, 504].includes(error.status)
+    )
+      throw error;
+    result = await translate(nearbyContext(input.context));
+  }
+  if (!result.text?.trim()) throw Error("Incomplete translation");
+  return result.text.trim();
 }
 
 // Switching words in the same sentence should not retranslate it.
@@ -143,7 +162,7 @@ export function sentenceTranslation(scope: string, input: ReaderInput) {
   ]);
   const old = translations.get(key);
   if (old) return old;
-  const pending = readerAnswer("sentence", input).catch((error) => {
+  const pending = translateLine(input).catch((error) => {
     if (translations.get(key) === pending) translations.delete(key);
     throw error;
   });

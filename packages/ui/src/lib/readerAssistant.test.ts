@@ -1,9 +1,37 @@
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./instances";
 import { ApiError } from "./api";
-import { readerAnswer, readingContext } from "./readerAssistant";
+import {
+  readerAnswer,
+  readingContext,
+  sentenceTranslation,
+} from "./readerAssistant";
 
 describe("context for reading assistance", () => {
+  it("translates the cue separately from neighbouring dialogue", async () => {
+    const translate = vi.spyOn(api, "translate").mockResolvedValue({
+      text: "What do you call it?",
+      provider: "fixture",
+    });
+    try {
+      const context = "こういうのを…\n[SELECTED LINE]\nうっ… うっ…";
+      await expect(
+        sentenceTranslation("reader-test", {
+          lang: "ja",
+          sentence: "何と言うのでしょう？",
+          context,
+        }),
+      ).resolves.toBe("What do you call it?");
+      expect(translate).toHaveBeenCalledWith(
+        "何と言うのでしょう？",
+        "en",
+        "ja",
+        context,
+      );
+    } finally {
+      translate.mockRestore();
+    }
+  });
   it("retries truncated answers once", async () => {
     const chat = vi.spyOn(api, "aiChat");
     const ok = { text: "rain", truncated: false, model: "m", provider: "p" };
