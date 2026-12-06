@@ -50,20 +50,8 @@ test(
   "failed exports are visible after reload and support individual retry, " +
     "remove and undo",
   async ({ page }) => {
-    await page.goto("/qa/reading.html");
+    await page.goto("/qa/reading.html?pendingAnki");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
-    await page.getByText("Export to Anki", { exact: true }).click();
-    await page
-      .getByLabel("Original sentence audio on the back", { exact: true })
-      .uncheck();
-    await page
-      .getByRole("button", { name: "Export card to Anki", exact: true })
-      .click();
-    await expect(page.getByRole("alert")).toContainText("saved here for retry");
-    await page.getByRole("button", { name: "Close 雨", exact: true }).click();
     await page
       .getByRole("button", {
         name: "1 Anki export waiting · View queue",

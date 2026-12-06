@@ -45,6 +45,9 @@ for (const mode of ["reading", "episode"]) {
     page,
   }) => {
     const sheet = await open(page, mode, "&legacyCloud");
+    await sheet
+      .getByRole("button", { name: "Show examples and AI explanation" })
+      .click();
     await expect(sheet.getByText("It is raining heavily.")).toBeVisible();
     await expect(
       sheet.getByRole("region", { name: "In-context explanation" }),
@@ -54,9 +57,13 @@ for (const mode of ["reading", "episode"]) {
     ).toContainText("あめ");
   });
 
-  test(`${mode} studies and exports the selected word`, async ({ page }) => {
+  test(`${mode} translates and studies the selected word`, async ({ page }) => {
     test.setTimeout(120_000);
     const sheet = await open(page, mode);
+    await expect(sheet.getByText("It is raining.")).toHaveCount(0);
+    await sheet
+      .getByRole("button", { name: "Show examples and AI explanation" })
+      .click();
     await expect(sheet.getByLabel("Kanji and mnemonics")).toContainText("雨");
     await expect(sheet.locator(".reading-selected-word")).toHaveText("雨");
     expect(
@@ -64,18 +71,20 @@ for (const mode of ["reading", "episode"]) {
         .locator(".reading-selected-word")
         .evaluate((e) => e.parentElement?.nextSibling?.textContent),
     ).toBe("。");
-    await sheet.getByText("Preceding context", { exact: true }).click();
-    await expect(sheet.getByText("猫。", { exact: true })).toBeVisible();
-    await expect(sheet.getByText("Examples and AI explanation")).toBeVisible();
+    await expect(sheet.getByText("Preceding context")).toHaveCount(0);
     await expect(sheet.getByText("It is raining.")).toBeVisible();
-    await sheet
-      .getByRole("button", {
-        name: "Translate selected word or phrase",
-      })
-      .click();
-    await expect(sheet.getByLabel("Selected text translation")).toHaveText(
-      "rain",
+    await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+      "The rain stopped, then rain again.",
     );
+    await sheet.getByText("Choose a word or phrase").click();
+    await sheet.getByRole("button", { name: "Translate selection" }).click();
+    await expect(sheet.getByText("rain", { exact: true }).last()).toBeVisible();
+    await sheet.getByText("Ask a follow-up").click();
+    await sheet.getByRole("textbox").fill("How do I read it?");
+    await sheet.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(
+      sheet.getByText("Read it as ame.", { exact: false }),
+    ).toBeVisible();
     await sheet.getByRole("button", { name: "Play sentence" }).click();
     await expect
       .poll(() =>
@@ -101,39 +110,9 @@ for (const mode of ["reading", "episode"]) {
     expect(saved.focus).toBe("雨");
     expect(saved.context).toEqual(["Opening credits.", "猫。"]);
     expect(saved.lineStartMs).toBe(mode === "episode" ? 12000 : 2000);
-    await sheet.getByText("Export to Anki", { exact: true }).click();
-    await page.evaluate(() => {
-      window.addEventListener(
-        "savi.qa.anki-file",
-        (e) => {
-          sessionStorage.setItem(
-            "qa.card",
-            JSON.stringify((e as CustomEvent).detail),
-          );
-        },
-        { once: true },
-      );
-    });
-    await sheet.getByLabel("Card front").selectOption("word");
-    const create = sheet.getByRole("button", { name: "Create Anki deck file" });
-    const canDecode = await page.evaluate(
-      () => typeof OfflineAudioContext !== "undefined",
-    );
-    await create.click();
-    if (!canDecode) {
-      await expect(sheet.getByRole("alert")).toContainText("text-only card");
-      await sheet.getByLabel("Original sentence audio on the back").uncheck();
-      await create.click();
-    }
-    await expect
-      .poll(() => page.evaluate(() => !!sessionStorage.getItem("qa.card")))
-      .toBe(true);
-    const card = await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem("qa.card")!),
-    );
-    expect(card.front).toBe("雨");
-    if (canDecode) expect(card.audioBase64.slice(0, 5)).toBe("UklGR");
-    else expect(card.audioBase64).toBeUndefined();
+    await expect(
+      sheet.getByText("Export to Anki", { exact: true }),
+    ).toHaveCount(0);
     await sheet.getByRole("button", { name: "Learn this word" }).click();
     await expect(sheet.getByText("Added to Savi review.")).toBeVisible();
     await sheet.getByRole("button", { name: "Already know this word" }).click();
@@ -174,6 +153,9 @@ for (const mode of ["reading", "episode"]) {
     page,
   }) => {
     const sheet = await open(page, mode, "&cardUnavailable");
+    await sheet
+      .getByRole("button", { name: "Show examples and AI explanation" })
+      .click();
     const kanji = sheet.getByRole("region", { name: "Kanji breakdown" });
     await expect(kanji).toContainText("rain", { timeout: 20_000 });
     await expect(kanji).toContainText("あめ");

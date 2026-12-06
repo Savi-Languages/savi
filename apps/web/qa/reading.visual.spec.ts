@@ -59,19 +59,15 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
-  await page.getByRole("button", { name: /Sleep timer, .* remaining/ }).click();
-  await page
-    .getByRole("button", { name: "Cancel sleep timer", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Sleep timer", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Playback speed", exact: true })
-    .selectOption("1.5");
-  await page
-    .getByRole("button", { name: "Replay options", exact: true })
-    .click();
+  const options = page.getByRole("button", {
+    name: "Playback options",
+    exact: true,
+  });
+  await options.click();
+  await page.getByRole("button", { name: /^Sleep timer/ }).click();
+  await page.getByRole("button", { name: "Cancel sleep timer" }).click();
+  await options.click();
+  await page.getByLabel("Playback speed").selectOption("1.5");
   await page
     .getByRole("button", { name: "Replay sentence at half speed", exact: true })
     .click();
@@ -92,14 +88,14 @@ test("reader settings, replay controls, timer, and display persist", async ({
     )
     .toBe(1.5);
   await page
-    .getByRole("button", { name: "Replay options", exact: true })
+    .getByRole("button", { name: "Playback options", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Replay previous sentence", exact: true })
     .click();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page
-    .getByRole("button", { name: "Replay options", exact: true })
+    .getByRole("button", { name: "Playback options", exact: true })
     .click();
   const audio = page.locator("audio");
   const beforeRewind = await audio.evaluate(
@@ -158,19 +154,15 @@ test(
     await page
       .getByRole("button", { name: "Learn this word", exact: true })
       .click();
-    await expect(page.getByRole("dialog").getByRole("status")).toHaveText(
-      "Added to Savi review.",
-    );
+    await expect(
+      page.getByText("Added to Savi review.", { exact: true }),
+    ).toHaveText("Added to Savi review.");
     await shot(page, info, "study");
-    await page.getByText("Export to Anki", { exact: true }).click();
-    await page
-      .getByRole("combobox", { name: "Card front", exact: true })
-      .selectOption("word");
-    await page.getByLabel("Anki deck", { exact: true }).fill("Savi QA Preview");
-    await page
-      .getByLabel("Original word audio on the back", { exact: true })
-      .uncheck();
-    await shot(page, info, "anki-options");
+    await expect(page.getByText("Export to Anki", { exact: true })).toHaveCount(
+      0,
+    );
+    await page.getByText("Ask a follow-up").click();
+    await shot(page, info, "follow-up");
     await page
       .getByRole("button", { name: "Already know this word", exact: true })
       .click();

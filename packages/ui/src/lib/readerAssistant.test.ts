@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from "vitest";
+import { api } from "./instances";
+import { ApiError } from "./api";
+import { readerAnswer, readingContext } from "./readerAssistant";
+
+describe("context for reading assistance", () => {
+  it("retries truncated answers once", async () => {
+    const chat = vi.spyOn(api, "aiChat");
+    const ok = { text: "rain", truncated: false, model: "m", provider: "p" };
+    chat.mockResolvedValueOnce({ ...ok, text: "rai", truncated: true });
+    chat.mockResolvedValueOnce(ok);
+    try {
+      await expect(
+        readerAnswer("phrase", {
+          lang: "ja",
+          sentence: "雨。",
+          selected: "雨",
+          context: "",
+        }),
+      ).resolves.toBe("rain");
+      expect(chat.mock.calls[1][0].maxTokens).toBeGreaterThan(
+        chat.mock.calls[0][0].maxTokens!,
+      );
+    } finally {
+      chat.mockRestore();
+    }
+  });
+  it("retries with nearby lines and the original range", async () => {
+    const chat = vi
+      .spyOn(api, "aiChat")
+      .mockRejectedValueOnce(new ApiError(502, "provider unavailable"))
+      .mockResolvedValueOnce({
+        text: "major’s",
+        truncated: false,
+        provider: "fixture",
+        model: "test",
+      });
+    try {
+      const context = readingContext(
+        Array.from({ length: 40 }, (_, i) => ({ text: String(i) })),
+        20,
+        true,
+      );
+      const input = {
+        lang: "ja",
+        sentence: "少佐の瞳",
+        selected: "佐の",
+        offset: 1,
+        context,
+      };
+      await expect(readerAnswer("phrase", input)).resolves.toBe("major’s");
+      const retry = JSON.parse(chat.mock.calls[1][0].messages[1].content);
+      expect(retry).toMatchObject({
+        sentence: input.sentence,
+        selected: input.selected,
+        offset: 1,
+      });
+      expect(retry.context.split("\n")).toEqual([
+        "16",
+        "17",
+        "18",
+        "19",
+        "[SELECTED LINE]",
+        "21",
+        "22",
+        "23",
+        "24",
+      ]);
+    } finally {
+      chat.mockRestore();
+    }
+  });
+  it("keeps the target separate and surrounding lines in episode order", () => {
+    const lines = Array.from({ length: 20 }, (_, i) => ({ text: "line " + i }));
+    const near = readingContext(lines, 10, false).trim().split("\n");
+    expect(near).toHaveLength(9);
+    expect(near[0]).toBe("line 6");
+    expect(near[4]).toBe("[SELECTED LINE]");
+    const full = readingContext(lines, 10, true);
+    expect(full).toContain("line 0\nline 1");
+    expect(full).toContain("line 18\nline 19");
+    expect(full).not.toContain("line 10");
+    const large = Array.from({ length: 200 }, () => ({
+      text: "猫".repeat(500),
+    }));
+    expect(
+      new TextEncoder().encode(readingContext(large, 99, true)).length,
+    ).toBeLessThan(24100);
+  });
+  it("sends the selection, source line, question and history", async () => {
+    const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+      text: "The major’s",
+      truncated: false,
+      provider: "fixture",
+      model: "test",
+    });
+    try {
+      await readerAnswer(
+        "question",
+        {
+          lang: "ja",
+          sentence: "少佐の瞳",
+          context: "before\n[SELECTED LINE]\nafter",
+          selected: "佐の",
+          offset: 1,
+        },
+        [{ role: "assistant", content: "It spans two words." }],
+        "How is it read?",
+      );
+      const body = chat.mock.calls[0][0];
+      expect(JSON.parse(body.messages[1].content)).toMatchObject({
+        selected: "佐の",
+        offset: 1,
+        sentence: "少佐の瞳",
+        conversation: [{ role: "assistant", content: "It spans two words." }],
+        question: "How is it read?",
+      });
+    } finally {
+      chat.mockRestore();
+    }
+  });
+});

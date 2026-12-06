@@ -2,11 +2,19 @@ import { useState } from "react";
 import ReadingDialog from "./ReadingDialog";
 
 export default function ReadingPlaybackTools({
+  rate,
+  onRate,
+  intensive,
+  onIntensive,
   remaining,
   onSleep,
   onReplay,
   onBack,
 }: {
+  rate: number;
+  onRate: (rate: number) => void;
+  intensive: boolean;
+  onIntensive: (on: boolean) => void;
   remaining: string | null;
   onSleep: (minutes: number | null) => void;
   onReplay: (slow?: boolean, previous?: boolean) => void;
@@ -20,30 +28,39 @@ export default function ReadingPlaybackTools({
   return (
     <>
       <button
-        aria-label="Replay options"
+        onClick={() => setPanel("replay")}
         aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setPanel("replay");
-        }}
+        aria-label="Playback options"
       >
-        Replay options
-      </button>
-      <button
-        className={remaining ? "reading-timer-active" : ""}
-        aria-label={
-          remaining ? `Sleep timer, ${remaining} remaining` : "Sleep timer"
-        }
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setPanel("sleep");
-        }}
-      >
-        {remaining ? `◷ ${remaining}` : "◷ Sleep"}
+        Playback options{remaining ? " · " + remaining : ""}
       </button>
       {panel === "replay" && (
-        <ReadingDialog title="Replay options" onClose={() => setPanel(null)}>
+        <ReadingDialog title="Playback options" onClose={() => setPanel(null)}>
+          <label>
+            Playback speed
+            <select
+              value={rate}
+              onChange={(e) => onRate(Number(e.target.value))}
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => (
+                <option key={n} value={n}>
+                  {n}×
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="reading-intensive-toggle">
+            <input
+              type="checkbox"
+              aria-label="Sentence mode"
+              checked={intensive}
+              onChange={(e) => onIntensive(e.target.checked)}
+            />
+            Pause after each passage
+          </label>
+          <button onClick={() => setPanel("sleep")}>
+            Sleep timer{remaining ? " · " + remaining : ""}
+          </button>
           <div className="reading-playback-options">
             <button onClick={() => choose(() => onReplay())}>
               Replay sentence
@@ -56,10 +73,6 @@ export default function ReadingPlaybackTools({
               Replay sentence at half speed
             </button>
           </div>
-          <p className="reading-small">
-            Replay starts the original audio. Half-speed replay returns to your
-            chosen speed when the sentence ends.
-          </p>
         </ReadingDialog>
       )}
       {panel === "sleep" && (

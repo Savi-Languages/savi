@@ -26,7 +26,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.getByLabel("Go to passage", { exact: true }).fill("25");
   await page.getByRole("button", { name: "Go", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Play passage 25", exact: true }),
+    page.getByRole("button", { name: "Open passage 25", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Back to reading library" }).click();
   // Back returns to the episode list when opened through a show.
@@ -37,7 +37,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.goto("/qa/reading.html?shows");
   await resume.getByRole("button", { name: /S01E01/ }).click();
   await expect(
-    page.getByRole("button", { name: "Play passage 25", exact: true }),
+    page.getByRole("button", { name: "Open passage 25", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("60");

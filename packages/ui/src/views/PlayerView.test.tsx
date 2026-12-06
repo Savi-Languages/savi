@@ -439,7 +439,10 @@ describe("PlayerView transcript tools", () => {
       );
       expect(lookup).toHaveBeenCalledWith("ja", "少佐");
       const dialog = screen.getByRole("dialog", { name: "少佐" });
-      expect(dialog.textContent).toContain("Export to Anki");
+      expect(dialog.textContent).not.toContain("Export to Anki");
+      expect(dialog.textContent).toContain("Choose a word or phrase");
+      expect(dialog.textContent).toContain("Ask a follow-up");
+      expect(dialog.textContent).toContain("Show examples and AI explanation");
       expect(dialog.textContent).toContain("Learn this word");
       expect(h.state.enqueued).toEqual([]);
     } finally {

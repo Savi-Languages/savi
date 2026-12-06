@@ -320,17 +320,50 @@ export function parseReadingImport(
   } else if (/\.(txt|md)$/i.test(filename)) {
     if (text.length > MAX_READING_CHARACTERS)
       throw Error("Reading exceeds two million characters.");
-    sentences = text.split(/\n+/).flatMap((p) => {
-      if (!p.trim()) return [];
-      // Bounded paragraphs: split at Japanese/Latin sentence boundaries, then
-      // hard-wrap only pathological long input.
-      return (p.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu) ?? [p])
-        .flatMap((s) =>
-          Array.from(s).length <= 3000
-            ? [s]
-            : (s.match(/[\s\S]{1,3000}/gu) ?? []),
-        )
-        .map((text) => ({ text }));
+    const segmenter =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(lang, { granularity: "sentence" })
+        : undefined;
+    // Preserve paragraph, heading and list boundaries. A single newline in
+    // wrapped prose does not necessarily close a sentence.
+    const blocks = text
+      .replace(/^([ \t]*#{1,6} .+)$/gmu, "$1\n")
+      .split(/\n\s*\n|\n(?=[ \t]*(?:#{1,6} |[-*+] |\d+[.)] ))/u);
+    sentences = blocks.flatMap((block) => {
+      const prose = block
+        .trim()
+        .replace(
+          /[^\S\n]*\n[^\S\n]*/gu,
+          (breakText, offset: number, source: string) => {
+            const after = offset + breakText.length;
+            const next = source.slice(after, after + 2);
+            const prev = source.slice(Math.max(0, offset - 2), offset);
+            const cjk =
+              /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。、「」！？]/u;
+            return /^(ja|zh)(-|$)/i.test(lang) &&
+              (cjk.test([...next.slice(0, 2)][0] ?? "") ||
+                cjk.test(prev.slice(-1)))
+              ? ""
+              : " ";
+          },
+        );
+      const pieces = segmenter
+        ? Array.from(segmenter.segment(prose), (part) => part.segment)
+        : prose.split(/(?<=[。！？])|(?<=[.!?])\s+/u);
+      return pieces.flatMap((piece) => {
+        let rest = piece.trim();
+        const result: ReadingSentence[] = [];
+        // Long unpunctuated text still needs to fit a valid stored passage.
+        while (rest.length > 3000) {
+          let cut = rest.lastIndexOf(" ", 3000);
+          if (cut < 1500)
+            cut = /[\uD800-\uDBFF]/u.test(rest[2999]) ? 2999 : 3000;
+          result.push({ text: rest.slice(0, cut) });
+          rest = rest.slice(cut).trimStart();
+        }
+        if (rest) result.push({ text: rest });
+        return result;
+      });
     });
   } else throw Error("Choose TXT, Markdown, SRT, VTT or aligned JSON.");
   return validateReadingDocument({

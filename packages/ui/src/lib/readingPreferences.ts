@@ -9,6 +9,8 @@ export interface ReadingPreferences {
   listenSize: number;
   rate: number;
   intensive: boolean;
+  automaticExamples?: boolean;
+  fullStudyContext?: boolean;
   ankiDeck: string;
   cardType: "word" | "sentence";
 }
@@ -20,6 +22,8 @@ const defaults: ReadingPreferences = {
   listenSize: 18,
   rate: 1,
   intensive: false,
+  automaticExamples: false,
+  fullStudyContext: false,
   ankiDeck: "savi",
   cardType: "sentence",
 };
@@ -34,6 +38,8 @@ function normalize(value: unknown): ReadingPreferences {
     listenSize: [16, 18, 20, 24].includes(v.listenSize!) ? v.listenSize! : 18,
     rate: [0.5, 0.75, 1, 1.25, 1.5, 2].includes(v.rate!) ? v.rate! : 1,
     intensive: v.intensive === true,
+    automaticExamples: v.automaticExamples === true,
+    fullStudyContext: v.fullStudyContext === true,
     ankiDeck:
       typeof v.ankiDeck === "string" && v.ankiDeck.trim()
         ? v.ankiDeck.slice(0, 200)

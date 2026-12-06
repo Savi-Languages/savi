@@ -6,6 +6,28 @@ import {
 } from "./reading";
 
 describe("reading imports", () => {
+  it("preserves wrapped prose, decimals, quotes and headings", () => {
+    const english = parseReadingImport(
+      "book.md",
+      "Intro\n# Morning\nIt costs\n3.50 today. Is that right?",
+      "en",
+    );
+    expect(english.sentences.map((s) => s.text)).toEqual([
+      "Intro",
+      "# Morning",
+      "It costs 3.50 today.",
+      "Is that right?",
+    ]);
+    const japanese = parseReadingImport(
+      "book.txt",
+      "「晴れ\nた。」\n次は雨。",
+      "ja",
+    );
+    expect(japanese.sentences.map((s) => s.text)).toEqual([
+      "「晴れた。」",
+      "次は雨。",
+    ]);
+  });
   it("preserves exact Japanese text, supplied word times and ruby", () => {
     const doc = parseReadingImport(
       "book.json",

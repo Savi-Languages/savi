@@ -81,9 +81,9 @@ test(
     ).toBeGreaterThan(0.001);
     expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
-    await page
-      .getByRole("checkbox", { name: "Sentence mode", exact: true })
-      .check();
+    await page.getByRole("button", { name: "Playback options" }).click();
+    await page.getByLabel("Sentence mode", { exact: true }).check();
+    await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(

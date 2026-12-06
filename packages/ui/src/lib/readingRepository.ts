@@ -261,7 +261,10 @@ export class ReadingRepository {
       };
     }
   }
-  async open(id: string): Promise<Cached> {
+  async open(
+    id: string,
+    acceptRemote?: (record: ReadingRecord) => boolean,
+  ): Promise<Cached> {
     return this.serial(id, async () => {
       const cached = await this.cache.get<Cached>(this.key(id));
       if (cached?.pending) return cached;
@@ -275,6 +278,7 @@ export class ReadingRepository {
         return withReadingLock(this.key(id) + ":local", async () => {
           const latest = await this.cache.get<Cached>(this.key(id));
           if (latest?.pending) return latest;
+          if (latest && acceptRemote && !acceptRemote(record)) return latest;
           await this.cache.put(this.key(id), { record, pending: false });
           return { record, pending: false };
         });
@@ -321,6 +325,8 @@ export class ReadingRepository {
     const write = async () => {
       const old = await this.cache.get<Cached>(this.key(id));
       if (!old) throw Error("Reading is not cached. Reopen it before saving.");
+      if (localOnly && canonical(old.record.progress) === canonical(progress))
+        return old;
       const next = {
         record: { ...old.record, progress, updatedAtMs: Date.now() },
         pending: true,

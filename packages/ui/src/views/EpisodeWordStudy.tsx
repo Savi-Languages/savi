@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SubtitleCue } from "../lib/episodeReading";
-import { resolvedAudioBlob, resolveAudioUrl } from "../lib/audioSource";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { displayTitle, showOf } from "../lib/episodeDisplay";
-import { useReadingPreferences } from "../lib/readingPreferences";
+import type { ReadingPreferences } from "../lib/readingPreferences";
 import { ReadingRepository } from "../lib/readingRepository";
 import { passageReviewItem, type ReadingToken } from "../lib/readingStudy";
 import type { Sidecar, SidecarLine } from "../lib/types";
@@ -12,28 +11,26 @@ import ReadingDialog from "./ReadingDialog";
 
 export default function EpisodeWordStudy({
   episode,
-  audioUrl,
   sidecar,
   line,
   token,
   tokens,
   scope,
   loadTrack,
-  showEnglishSubtitle,
+  preferences,
   playClip,
   onSelect,
   onClose,
   onSaved,
 }: {
   episode: LibraryEpisode;
-  audioUrl?: string;
   sidecar: Sidecar;
   line: SidecarLine;
   token: ReadingToken;
   tokens: ReadingToken[];
   scope: string;
   loadTrack: () => Promise<SubtitleCue[]>;
-  showEnglishSubtitle: boolean;
+  preferences: ReadingPreferences;
   playClip: (start: number, end: number) => Promise<void>;
   onSelect: (token: ReadingToken) => void;
   onClose: () => void;
@@ -43,13 +40,16 @@ export default function EpisodeWordStudy({
     () => (scope ? new ReadingRepository(scope) : undefined),
     [scope],
   );
-  const { preferences, update } = useReadingPreferences(scope);
   const [track, setTrack] = useState<SubtitleCue[]>();
   useEffect(() => {
     let alive = true;
-    void loadTrack().then((value) => {
-      if (alive) setTrack(value);
-    });
+    void loadTrack()
+      .then((value) => {
+        if (alive) setTrack(value);
+      })
+      .catch(() => {
+        if (alive) setTrack([]);
+      });
     return () => {
       alive = false;
     };
@@ -65,7 +65,7 @@ export default function EpisodeWordStudy({
   const lines = original >= 0 ? track! : sidecar.lines;
   const index = original >= 0 ? original : sidecar.lines.indexOf(line);
   // Review reopens a cue by its original timestamp. The active audio file
-  // uses condensed timestamps for replay and Anki export.
+  // uses condensed timestamps for replay.
   const item = useMemo(
     () =>
       passageReviewItem(
@@ -103,16 +103,13 @@ export default function EpisodeWordStudy({
       key={`${line.index}:${token.text}:${token.textOffset}`}
       item={item}
       sentence={line}
+      passages={lines}
       selection={{ index, token }}
       tokens={tokens}
       onSelect={onSelect}
       playClip={playClip}
-      loadAudio={async () => resolvedAudioBlob(await resolveAudioUrl(episode))}
-      audioUrl={audioUrl}
       repository={repository}
       preferences={preferences}
-      showEnglishSubtitle={showEnglishSubtitle}
-      onPreferences={update}
       onClose={onClose}
       onSaved={onSaved}
     />

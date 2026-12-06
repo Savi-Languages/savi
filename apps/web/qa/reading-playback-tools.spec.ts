@@ -5,33 +5,24 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "Sleep timer", exact: true })
-      .click();
+    const options = page.getByRole("button", {
+      name: "Playback options",
+      exact: true,
+    });
+    const timer = async () => {
+      await options.click();
+      await page.getByRole("button", { name: /^Sleep timer/ }).click();
+    };
+    await timer();
     await page.getByRole("button", { name: "5 minutes", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: /Sleep timer, .* remaining/ }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: /Sleep timer, .* remaining/ })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Close Sleep timer", exact: true }),
-    ).toBeFocused();
+    await expect(options).toContainText(/4:|5:/);
+    await timer();
     await page.getByRole("button", { name: "1 hour", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: /Sleep timer, (59:|60:)/ }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: /Sleep timer, .* remaining/ })
-      .click();
-    await page
-      .getByRole("button", { name: "Cancel sleep timer", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Sleep timer", exact: true }),
-    ).toBeFocused();
+    await expect(options).toContainText(/59:|60:/);
+    await timer();
+    await page.getByRole("button", { name: "Cancel sleep timer" }).click();
+    await expect(options).toHaveText("Playback options");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -64,7 +55,7 @@ test(
         el.dispatchEvent(new Event("change", { bubbles: true }));
       });
     await page
-      .getByRole("button", { name: "Replay options", exact: true })
+      .getByRole("button", { name: "Playback options", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Back 10 seconds", exact: true })
@@ -80,12 +71,8 @@ test(
       .toBeGreaterThanOrEqual(2);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByLabel("Audio position", { exact: true }).press("Home");
-    await page
-      .getByLabel("Playback speed", { exact: true })
-      .selectOption("1.5");
-    await page
-      .getByRole("button", { name: "Replay options", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Playback options" }).click();
+    await page.getByLabel("Playback speed").selectOption("1.5");
     await page
       .getByRole("button", {
         name: "Replay sentence at half speed",

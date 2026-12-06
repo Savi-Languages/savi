@@ -1684,3 +1684,20 @@ button.reading-primary,
     flex-wrap: wrap;
   }
 }
+
+.reader-answer { white-space: pre-line; overflow-wrap: anywhere; }
+.reader-translation { color: var(--muted); line-height: 1.5; }
+.reader-translation button { text-decoration: underline; }
+.reader-disclosure { border-top: 1px solid var(--border); padding-top: .75rem; }
+.reader-disclosure summary { cursor: pointer; min-height: 44px; }
+.reader-disclosure textarea { width: 100%; font-size: 16px; }
+.reader-disclosure form { display: grid; gap: .6rem; }
+.reader-details-button { align-self: flex-start; min-height: 44px; }
+.reading-line-tools button:first-child {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: .78rem;
+  opacity: .8;
+}
+.reading-line-tools button:focus-visible { opacity: 1; }
+.reading-text-selection summary { min-height: 44px; cursor: pointer; }

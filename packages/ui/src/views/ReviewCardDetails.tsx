@@ -165,10 +165,12 @@ export default function ReviewCardDetails({
   item,
   display,
   kanjiFirst = false,
+  onStudyNotes,
 }: {
   item: WatchReviewItem;
   display: CardDisplay;
   kanjiFirst?: boolean;
+  onStudyNotes?: (text: string) => void;
 }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
@@ -277,10 +279,21 @@ export default function ReviewCardDetails({
       }
     }
   }
-  const sections = useMemo(
-    () => (card ? splitCardSections(card.html) : {}),
-    [card?.html],
-  );
+  const sections = useMemo(() => {
+    const parsed = card ? splitCardSections(card.html) : {};
+    // The word dialog already translates the source line with its transcript.
+    if (onStudyNotes)
+      for (const el of parsed.context ?? [])
+        el.querySelector(".ctx-translation")?.remove();
+    return parsed;
+  }, [card?.html, onStudyNotes]);
+  useEffect(() => {
+    if (!onStudyNotes) return;
+    const notes = [...(sections.context ?? []), ...(sections.examples ?? [])];
+    onStudyNotes(
+      wordExamples?.explanation ?? notes.map((el) => el.textContent).join(" "),
+    );
+  }, [sections, wordExamples, onStudyNotes]);
   if (chatFallback)
     return (
       <div className="space-y-4 border-t border-border pt-4">
@@ -383,7 +396,7 @@ export default function ReviewCardDetails({
       ) : null;
     return (
       <section key={key} aria-label={cardSections[key]} className="space-y-2">
-        {key === "context" && (
+        {key === "context" && !onStudyNotes && (
           <ReviewPromptEditor
             key={item.id}
             item={item}

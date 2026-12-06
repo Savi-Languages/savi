@@ -1,17 +1,14 @@
 import { test, expect } from "@playwright/test";
 
-test("Anki audio option stays beside its label and toggles as one row", async ({
+test("the examples checkbox and label share a touch target", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
-  await page.getByText("Export to Anki", { exact: true }).click();
+  await page.getByRole("button", { name: "Reader settings" }).click();
   const label = page
     .locator("label")
-    .filter({ hasText: "Original sentence audio on the back" });
+    .filter({ hasText: "Automatically show examples and AI explanations" });
   const checkbox = label.getByRole("checkbox");
   const layout = await label.evaluate((el) => {
     const input = el.querySelector("input")!.getBoundingClientRect();
@@ -19,7 +16,7 @@ test("Anki audio option stays beside its label and toggles as one row", async ({
     const text = [...el.childNodes].find(
       (n) =>
         n.nodeType === Node.TEXT_NODE &&
-        n.textContent?.includes("Original sentence"),
+        n.textContent?.includes("Automatically show examples"),
     );
     if (text) range.selectNode(text);
     else range.selectNodeContents(el.querySelector("span")!);
@@ -35,7 +32,7 @@ test("Anki audio option stays beside its label and toggles as one row", async ({
   expect(layout.inputRight).toBeLessThanOrEqual(layout.captionLeft - 6);
   expect(layout.inputY).toBeGreaterThanOrEqual(layout.captionTop);
   expect(layout.inputY).toBeLessThanOrEqual(layout.captionBottom);
-  await expect(checkbox).toBeChecked();
-  await label.click();
   await expect(checkbox).not.toBeChecked();
+  await label.click();
+  await expect(checkbox).toBeChecked();
 });

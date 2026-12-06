@@ -6,6 +6,8 @@ import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
+import { readingReviewItem } from "@ui/lib/readingStudy";
+import { ReadingAnkiQueue } from "@ui/lib/readingLocalTools";
 import { ReadingRepository } from "@ui/lib/readingRepository";
 import {
   emptyReadingProgress,
@@ -180,7 +182,7 @@ function previewTokens(text: string): Promise<unknown[]> {
 const sampleFetch: typeof fetch = async (input, init) => {
   if (
     fixtureOptions.has("studyOffline") &&
-    /\/v2\/(dict|ai\/translate)/.test(String(input))
+    /\/v2\/(dict|ai\/translate|ai\/chat|review\/card)/.test(String(input))
   )
     return new Response(JSON.stringify({ error: "Study services offline" }), {
       status: 503,
@@ -424,6 +426,27 @@ const sampleFetch: typeof fetch = async (input, init) => {
       instructions: "",
     });
   }
+  if (path === "/v2/ai/chat" && body.label?.startsWith("reader-")) {
+    const input = JSON.parse(body.messages.at(-1).content);
+    const text =
+      body.label === "reader-question"
+        ? "Read it as ame."
+        : body.label === "reader-phrase"
+          ? input.selected === "雨"
+            ? "rain"
+            : input.selected
+          : body.label === "reader-fragment"
+            ? "This span crosses a word boundary."
+            : input.sentence === "雨が止んだ。"
+              ? "The rain stopped."
+              : "The rain stopped, then rain again.";
+    return respond({
+      text,
+      truncated: false,
+      provider: "fixture",
+      model: "qa",
+    });
+  }
   if (path === "/v2/ai/chat" && fixtureOptions.has("legacyCloud")) {
     return respond({
       text: JSON.stringify({
@@ -505,4 +528,20 @@ if (showFixture || wordDialog) {
 const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(12))
+  .then(async () => {
+    // Older installs can already have an export queued when the app updates.
+    if (fixtureOptions.has("pendingAnki")) {
+      const item = readingReviewItem(records[0].document, 0, {
+        text: "雨",
+        lemma: "雨",
+      });
+      await new ReadingAnkiQueue(repository).prepare(
+        item,
+        "savi",
+        "word",
+        undefined,
+        "あめ",
+      );
+    }
+  })
   .then(() => createRoot(document.getElementById("root")!).render(<App />));

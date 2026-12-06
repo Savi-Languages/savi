@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { hasAnkiFileExport } from "../lib/ankiFileExport";
-import { api, daemonApi } from "../lib/instances";
+import { ApiError } from "../lib/api";
+import {
+  rangeWords,
+  readerDictionary,
+  type RangeWord,
+} from "../lib/readerDictionary";
+import {
+  readerAnswer,
+  readingContext,
+  sentenceTranslation,
+} from "../lib/readerAssistant";
+import ReaderQuestions from "./ReaderQuestions";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import type { ReadingSentence } from "../lib/reading";
-import { exportReadingAnki } from "../lib/readingAnkiExport";
-import { readingCardAudio } from "../lib/readingCardAudio";
 import { readingExpression } from "../lib/readingExpression";
-import { readingAnkiAudio } from "../lib/readingLocalTools";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import {
   readingAccountScope,
@@ -15,7 +22,6 @@ import {
 } from "../lib/readingRepository";
 import {
   markReadingKnown,
-  readingStudyApi,
   saveReadingTarget,
   type ReadingToken,
 } from "../lib/readingStudy";
@@ -33,8 +39,7 @@ export default function WordStudyDialog({
   item,
   cardEpisodeId,
   sentence,
-  loadAudio,
-  audioUrl,
+  passages,
   selection,
   onSelect,
   tokens,
@@ -43,20 +48,15 @@ export default function WordStudyDialog({
   playClip,
   repository,
   preferences,
-  showEnglishSubtitle,
-  onPreferences,
   onClose,
   onSaved,
 }: {
   repository?: ReadingRepository;
   preferences: ReadingPreferences;
-  showEnglishSubtitle: boolean;
-  onPreferences: (patch: Partial<ReadingPreferences>) => void;
   item: WatchReviewItem;
   cardEpisodeId?: string;
   sentence: ReadingSentence;
-  loadAudio: () => Promise<Blob | undefined>;
-  audioUrl?: string;
+  passages?: readonly { text: string }[];
   selection: { index: number; token?: ReadingToken };
   onSelect: (token: ReadingToken) => void;
   tokens: ReadingToken[];
@@ -68,7 +68,7 @@ export default function WordStudyDialog({
 }) {
   const { index, token } = selection;
   const cardItem = cardEpisodeId ? { ...item, episodeId: cardEpisodeId } : item;
-  const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
+
   const tokenOffsets = useMemo(() => {
     let offset = 0;
     return tokens.map((word) => {
@@ -97,23 +97,46 @@ export default function WordStudyDialog({
       </>
     );
   };
-  const [includeAudio, setIncludeAudio] = useState(true);
-  const canIncludeAudio = !!playClip && !!cardAudio;
   const studyCache = useMemo(
     () => repository && new ReadingStudyCache(repository),
     [repository],
   );
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
-  const [translationSaved, setTranslationSaved] = useState(false);
-  const [showTranslation, setShowTranslation] = useState(true);
+  const [showExamples, setShowExamples] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [retryTranslation, setRetryTranslation] = useState(0);
+  const [translationFailed, setTranslationFailed] = useState(false);
+  const [fragment, setFragment] = useState("");
+  const [pieces, setPieces] = useState<RangeWord[]>([]);
+  const [fragmentFailed, setFragmentFailed] = useState(false);
+  const [retryFragment, setRetryFragment] = useState(0);
+  const context = useMemo(
+    () =>
+      passages
+        ? readingContext(passages, index, preferences.fullStudyContext === true)
+        : (item.context ?? []).join("\n"),
+    [passages, index, preferences.fullStudyContext, item.context],
+  );
+  const input = useMemo(
+    () => ({
+      lang: item.lang,
+      sentence: sentence.text,
+      context,
+    }),
+    [item.lang, sentence.text, context],
+  );
+  const selectedInput = {
+    ...input,
+    selected: token?.text,
+    offset: selectionStart,
+  };
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
     [dictionaryError, setDictionaryError] = useState(""),
     [lookupRevision, setLookupRevision] = useState(0),
     [busy, setBusy] = useState(false),
     [translation, setTranslation] = useState(""),
-    [phraseTranslation, setPhraseTranslation] = useState(""),
     [dictionary, setDictionary] = useState<DictResponse | null>(null);
   useEffect(() => {
     let alive = true;
@@ -124,6 +147,12 @@ export default function WordStudyDialog({
     if (token) {
       const word = token.lemma ?? token.text;
       void (async () => {
+        const cached = await studyCache?.dictionary(item.lang, word);
+        if (!alive) return;
+        if (cached) {
+          setDictionary(cached);
+          setDictionarySaved(true);
+        }
         if (
           item.lang === "ja" &&
           token.textOffset !== undefined &&
@@ -150,13 +179,7 @@ export default function WordStudyDialog({
             return;
           }
         }
-        const cached = await studyCache?.dictionary(item.lang, word);
-        if (!alive) return;
-        if (cached) {
-          setDictionary(cached);
-          setDictionarySaved(true);
-          if (!lookupRevision) return;
-        }
+        if (cached && !lookupRevision) return;
         const offline = await offlineReadingDictionary
           .lookup(item.lang, word)
           .catch(() => null);
@@ -164,9 +187,18 @@ export default function WordStudyDialog({
         if (offline?.entries.length) {
           setDictionary(offline);
           setDictionaryOffline(true);
+          void studyCache
+            ?.saveDictionary(item.lang, word, offline)
+            .catch(() => {});
           if (!lookupRevision) return;
         }
-        const result = await readingStudyApi().getDict(item.lang, word);
+        let result: DictResponse;
+        try {
+          result = await readerDictionary(cardItem, word);
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 404) throw e;
+          result = { lang: item.lang, term: word, entries: [] };
+        }
         if (
           !alive ||
           (repository && readingAccountScope() !== repository.scope)
@@ -194,37 +226,79 @@ export default function WordStudyDialog({
   useEffect(() => {
     let alive = true;
     setTranslation("");
-    setPhraseTranslation("");
-    setTranslationSaved(false);
-    setShowTranslation(showEnglishSubtitle);
-    void Promise.resolve(
-      studyCache?.translation(item.lang, "en", sentence.text),
-    )
-      .then(async (saved) => {
-        if (alive && saved) {
-          setTranslation(saved);
-          setTranslationSaved(true);
-          return;
-        }
-        if (!alive || !showEnglishSubtitle) return;
-        const result = await api.translate(sentence.text, "en", item.lang);
-        if (!alive || !result.text.trim()) return;
-        const persisted = await studyCache?.saveTranslation(
-          item.lang,
-          "en",
-          sentence.text,
-          result.text,
-        );
-        if (alive) {
-          setTranslation(result.text);
-          setTranslationSaved(!!persisted);
-        }
-      })
-      .catch(() => {});
+    setTranslationFailed(false);
+    const scope = repository?.scope ?? readingAccountScope();
+    const cacheKey = JSON.stringify([
+      "exact-line",
+      item.episodeId,
+      index,
+      input,
+    ]);
+    void (async () => {
+      const cached = await studyCache?.translation(item.lang, "en", cacheKey);
+      if (!alive) return;
+      const text = cached ?? (await sentenceTranslation(scope, input));
+      if (!alive || (repository && readingAccountScope() !== scope)) return;
+      setTranslation(text);
+      if (!cached)
+        await studyCache?.saveTranslation(item.lang, "en", cacheKey, text);
+    })().catch(() => {
+      if (alive) setTranslationFailed(true);
+    });
     return () => {
       alive = false;
     };
-  }, [studyCache, item.lang, sentence.text, showEnglishSubtitle]);
+  }, [studyCache, input, item.episodeId, index, retryTranslation, repository]);
+  const missing = dictionary?.entries.length === 0;
+  async function lookupPieces(choice: ReadingToken) {
+    if (item.lang !== "ja") return [];
+    const words = await rangeWords(tokens, choice, async (term) => {
+      const cached = await studyCache?.dictionary(item.lang, term);
+      if (cached?.entries.length) return cached;
+      const local = await offlineReadingDictionary
+        .lookup(item.lang, term)
+        .catch(() => undefined);
+      if (local?.entries.length) return local;
+      if (repository && readingAccountScope() !== repository.scope) return;
+      return readerDictionary(cardItem, term);
+    });
+    if (repository && readingAccountScope() !== repository.scope)
+      throw Error("Account changed. Reopen this book.");
+    return words;
+  }
+  useEffect(() => {
+    let alive = true;
+    setFragment("");
+    setPieces([]);
+    setFragmentFailed(false);
+    if (missing && token) {
+      void lookupPieces({ ...token, textOffset: selectionStart })
+        .then((words) => {
+          if (!alive) return "";
+          setPieces(words);
+          return readerAnswer(
+            "fragment",
+            {
+              ...input,
+              selected: token.text,
+              offset: selectionStart,
+            },
+            [],
+            "",
+            JSON.stringify(words),
+          );
+        })
+        .then((text) => {
+          if (alive) setFragment(text);
+        })
+        .catch(() => {
+          if (alive) setFragmentFailed(true);
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [missing, input, token?.text, selectionStart, retryFragment]);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -328,6 +402,19 @@ export default function WordStudyDialog({
             </button>
           )}
         </div>
+        <section
+          className="reader-translation"
+          aria-label="Sentence translation"
+        >
+          {translation ||
+            (translationFailed ? (
+              <button onClick={() => setRetryTranslation((n) => n + 1)}>
+                Retry sentence translation
+              </button>
+            ) : (
+              <span role="status">Translating sentence…</span>
+            ))}
+        </section>
         {token?.expressionBase && (
           <p className="reading-small">
             Matched a longer expression.{" "}
@@ -346,44 +433,25 @@ export default function WordStudyDialog({
           tokens={tokens}
           token={token}
           onSelect={onSelect}
+          onTranslate={async (choice) =>
+            readerAnswer(
+              "phrase",
+              {
+                ...input,
+                selected: choice.text,
+                offset: choice.textOffset,
+              },
+              [],
+              "",
+              JSON.stringify(await lookupPieces(choice)),
+            )
+          }
         />
-        {!!item.context?.length && (
-          <details className="reading-dialog-bottom">
-            <summary>Preceding context</summary>
-            {(item.context ?? []).map((s, i) => (
-              <p key={i} lang={item.lang}>
-                {s}
-              </p>
-            ))}
-          </details>
-        )}
-        {translation && showTranslation && (
-          <section
-            className="reading-translation"
-            aria-label="Sentence translation"
-          >
-            <p lang="en">{translation}</p>
-            <p className="reading-small">
-              {translationSaved
-                ? "Translation saved on this device"
-                : "Translation available for this session"}
-            </p>
-          </section>
-        )}
-        {phraseTranslation && (
-          <section
-            className="reading-translation"
-            aria-label="Selected text translation"
-          >
-            <p lang="en">{phraseTranslation}</p>
-          </section>
-        )}
         {dictionaryError && (
           <p role="alert" className="reading-error">
             {dictionarySaved || dictionaryOffline
               ? "Could not refresh. Your saved definition is still available."
-              : "Dictionary unavailable."}{" "}
-            {dictionaryError}{" "}
+              : "Couldn’t load the dictionary."}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
             </button>
@@ -392,10 +460,35 @@ export default function WordStudyDialog({
         {token && !dictionary && !dictionaryError && (
           <p role="status">Looking up word…</p>
         )}
-        {dictionary?.entries.length === 0 && (
-          <p className="reading-small">
-            No dictionary entry found for this word.
-          </p>
+        {missing && (
+          <section aria-label="Phrase in context">
+            <h3>Phrase in context</h3>
+            {pieces.length > 0 && (
+              <ul aria-label="Words in your selection">
+                {pieces.map((part, i) => (
+                  <li key={i}>
+                    <strong lang={item.lang}>{part.word}</strong>
+                    {part.reading &&
+                      part.reading !== part.word &&
+                      " · " + part.reading}
+                    {part.meaning && " · " + part.meaning}
+                    {part.word !== part.selected &&
+                      " (selected " + part.selected + ")"}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(fragment && <p className="reader-answer">{fragment}</p>) ||
+              (fragmentFailed ? (
+                <button onClick={() => setRetryFragment((n) => n + 1)}>
+                  Retry phrase explanation
+                </button>
+              ) : (
+                <p role="status">
+                  Checking how this selection fits the sentence…
+                </p>
+              ))}
+          </section>
         )}
         {dictionary?.entries.map((entry, i) => (
           <section key={i}>
@@ -410,42 +503,8 @@ export default function WordStudyDialog({
             ))}
           </section>
         ))}
-        {dictionarySaved && (
-          <div className="reading-cache-status reading-small">
-            <span>Definition saved for offline use</span>
-            <button
-              disabled={busy}
-              onClick={() => setLookupRevision((n) => n + 1)}
-            >
-              Refresh definition
-            </button>
-          </div>
-        )}
-        {dictionaryOffline && (
-          <p className="reading-small" role="status">
-            From your offline Japanese dictionary · JMdict / EDRDG
-          </p>
-        )}
-        {dictionary?.metadata && (
-          <div className="reading-dictionary-metadata reading-small">
-            {dictionary.metadata.common && <p>Common word · JMdict</p>}
-            {dictionary.metadata.frequencyBand && (
-              <p>
-                Newspaper frequency band:{" "}
-                {dictionary.metadata.frequencyBand.min.toLocaleString()}–
-                {dictionary.metadata.frequencyBand.max.toLocaleString()} ·
-                JMdict
-              </p>
-            )}
-            {dictionary.metadata.kanjiLevels.length > 0 && (
-              <p>
-                Unofficial kanji JLPT:{" "}
-                {dictionary.metadata.kanjiLevels
-                  .map((k) => `${k.kanji} N${k.level}`)
-                  .join(" · ")}
-              </p>
-            )}
-          </div>
+        {item.lang === "ja" && !!dictionary?.entries.length && (
+          <small>JMdict / EDRDG</small>
         )}
         <div className="reading-dictionary-actions">
           {!token && onBookmark && (
@@ -469,149 +528,27 @@ export default function WordStudyDialog({
               Play word
             </button>
           )}
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const result = await api.translate(
-                  token?.text ?? sentence.text,
-                  "en",
-                  item.lang,
-                  sentence.text,
-                );
-                if (!result.text.trim())
-                  throw Error("No translation returned. Try again.");
-                if (token) setPhraseTranslation(result.text);
-                else {
-                  const saved = await studyCache?.saveTranslation(
-                    item.lang,
-                    "en",
-                    sentence.text,
-                    result.text,
-                  );
-                  setTranslation(result.text);
-                  setTranslationSaved(!!saved);
-                  setShowTranslation(true);
-                }
-              })
-            }
-          >
-            {(token ? phraseTranslation : translation)
-              ? "Update translation"
-              : token
-                ? "Translate selected word or phrase"
-                : "Translate sentence"}
-          </button>
-          {translation && (
-            <button onClick={() => setShowTranslation((show) => !show)}>
-              {showTranslation ? "Hide translation" : "Show translation"}
+        </div>
+        {token &&
+          !missing &&
+          (dictionary || dictionaryError) &&
+          !preferences.automaticExamples &&
+          !showExamples && (
+            <button
+              className="reader-details-button"
+              onClick={() => setShowExamples(true)}
+            >
+              Show examples and AI explanation
             </button>
           )}
-        </div>
-        {token && (
-          <>
-            <details
-              className={
-                "reading-study-disclosure reading-dialog-bottom " +
-                "reading-export-bottom"
-              }
-            >
-              <summary>Export to Anki</summary>
-              <div className="reading-anki-fields">
-                <label>
-                  Card front
-                  <select
-                    aria-label="Card front"
-                    value={preferences.cardType}
-                    onChange={(e) =>
-                      onPreferences({
-                        cardType: e.target.value as "word" | "sentence",
-                      })
-                    }
-                  >
-                    <option value="sentence">Sentence</option>
-                    <option value="word">Word</option>
-                  </select>
-                </label>
-                <label>
-                  Anki deck
-                  <input
-                    value={preferences.ankiDeck}
-                    onChange={(e) =>
-                      onPreferences({ ankiDeck: e.target.value })
-                    }
-                    maxLength={200}
-                  />
-                </label>
-              </div>
-              <label className="reading-inline-label">
-                <input
-                  type="checkbox"
-                  checked={includeAudio && canIncludeAudio}
-                  disabled={!canIncludeAudio}
-                  onChange={(e) => setIncludeAudio(e.target.checked)}
-                />
-                <span>
-                  Original {cardAudio?.kind ?? "sentence"} audio on the back
-                </span>
-              </label>
-              {preferences.cardType === "word" &&
-                cardAudio?.kind === "sentence" && (
-                  <p className="reading-small">
-                    Word timing is unavailable. The audio option uses the
-                    original sentence.
-                  </p>
-                )}
-              <button
-                disabled={
-                  busy ||
-                  !repository ||
-                  (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
-                }
-                onClick={() =>
-                  void run(async () => {
-                    if (!repository) return;
-                    let clip: string | undefined;
-                    if (includeAudio && canIncludeAudio) {
-                      clip = await readingAnkiAudio(
-                        audioUrl,
-                        loadAudio,
-                        cardAudio.startMs,
-                        cardAudio.endMs,
-                      );
-                    }
-                    const message = await exportReadingAnki({
-                      repository,
-                      item,
-                      deck: preferences.ankiDeck,
-                      cardType: preferences.cardType,
-                      audioBase64: clip,
-                      reading: token.reading,
-                      dictionary,
-                      sourceTitle: item.episodeTitle,
-                    });
-                    setSuccess(message);
-                    onSaved(message);
-                  })
-                }
-              >
-                {hasAnkiFileExport()
-                  ? "Create Anki deck file"
-                  : "Export card to Anki"}
-              </button>
-              {hasAnkiFileExport() && (
-                <p>
-                  Save or open the deck file in Anki. Importing it adds a new
-                  card without a review history.
-                </p>
-              )}
-              {!daemonApi.hasBaseUrl && !hasAnkiFileExport() && (
-                <p>Open Savi on your computer to export to AnkiConnect.</p>
-              )}
-            </details>
+        {token &&
+          !missing &&
+          (dictionary || dictionaryError) &&
+          (preferences.automaticExamples || showExamples) && (
             <ReviewCardDetails
               item={cardItem}
               kanjiFirst
+              onStudyNotes={setNotes}
               display={{
                 ...readCardDisplay(),
                 screenshot: false,
@@ -622,8 +559,13 @@ export default function WordStudyDialog({
                 context: true,
               }}
             />
-          </>
-        )}
+          )}
+        <ReaderQuestions
+          input={selectedInput}
+          notes={[JSON.stringify(pieces), translation, fragment, notes].join(
+            "\n",
+          )}
+        />
         {!token && (
           <button
             disabled={busy}

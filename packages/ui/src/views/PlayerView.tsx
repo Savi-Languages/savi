@@ -47,11 +47,11 @@ import {
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
-import { readingEpisodeKey } from "../lib/episodeReading";
+import ReaderStudySettings from "./ReaderStudySettings";
 import { episodeStudySubtitles } from "../lib/episodeReadingLibrary";
 import type { SubtitleCue } from "../lib/episodeReading";
 import { readingAccountScope } from "../lib/readingRepository";
-import { useEnglishSubtitle } from "../lib/readingPreferences";
+import { useReadingPreferences } from "../lib/readingPreferences";
 import EpisodeWordStudy from "./EpisodeWordStudy";
 import {
   readingTokens,
@@ -226,10 +226,7 @@ export default function PlayerView({
       return track;
     };
   }, [episode, sidecar, scope]);
-  const [showEnglish, setShowEnglish] = useEnglishSubtitle(
-    scope,
-    readingEpisodeKey(episode),
-  );
+  const studySettings = useReadingPreferences(scope);
   const clipEnd = useRef<number | null>(null);
   const studyingClip = useRef(false);
   const audioRef = useRef<
@@ -1840,14 +1837,10 @@ export default function PlayerView({
                 <ReadingOfflineDictionary />
               )}
 
-              <label className="reading-inline-label">
-                <input
-                  type="checkbox"
-                  checked={showEnglish}
-                  onChange={(e) => setShowEnglish(e.target.checked)}
-                />
-                Show an English subtitle in the word dialog for this episode
-              </label>
+              <ReaderStudySettings
+                prefs={studySettings.preferences}
+                update={studySettings.update}
+              />
               <TargetWordsPanel
                 source={`capture:${episode.captureId ?? episode.id}`}
                 title={
@@ -1890,7 +1883,6 @@ export default function PlayerView({
 
       {definition && sidecar && (
         <EpisodeWordStudy
-          audioUrl={audioSrc ?? undefined}
           episode={episode}
           sidecar={sidecar}
           line={definition.line}
@@ -1898,7 +1890,7 @@ export default function PlayerView({
           tokens={definition.tokens}
           scope={scope}
           loadTrack={loadStudyTrack}
-          showEnglishSubtitle={showEnglish}
+          preferences={studySettings.preferences}
           playClip={playStudyClip}
           onSelect={(token) => setDefinition({ ...definition, token })}
           onClose={() => setDefinition(null)}

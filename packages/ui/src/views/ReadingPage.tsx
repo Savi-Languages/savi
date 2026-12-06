@@ -57,8 +57,15 @@ export default function ReadingPage() {
   useEffect(() => {
     void load();
     const online = () => void load(true);
+    const resume = () => {
+      if (document.visibilityState === "visible") void load();
+    };
     window.addEventListener("online", online);
-    return () => window.removeEventListener("online", online);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [repository]);
   async function restore(book: ReadingSummary) {
     try {

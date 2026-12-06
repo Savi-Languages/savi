@@ -82,6 +82,20 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("an idle phone preserves newer web edits", async () => {
+    const s = server();
+    const phone = new ReadingRepository("same-account", new Cache(), s.request);
+    const web = new ReadingRepository("same-account", new Cache(), s.request);
+    const first = await phone.add(doc);
+    const opened = await web.open(doc.id);
+    const edited = { ...opened.record.progress, bookmarks: [1], sentence: 1 };
+    await web.save(doc.id, edited);
+    const count = s.calls.length;
+    await phone.save(doc.id, first.record.progress, true);
+    await phone.sync(doc.id);
+    expect(s.calls).toHaveLength(count);
+    expect((await phone.open(doc.id)).record.progress).toEqual(edited);
+  });
   it(
     "recovers an offline import, audio and latest progress after reload, " +
       "within one account",

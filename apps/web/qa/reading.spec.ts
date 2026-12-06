@@ -29,17 +29,11 @@ test(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
     await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
-    await page
-      .getByRole("button", {
-        name: "Translate selected word or phrase",
-        exact: true,
-      })
-      .click();
+    await page.getByText("Choose a word or phrase").click();
+    await page.getByRole("button", { name: "Translate selection" }).click();
     await expect(
-      page
-        .getByRole("region", { name: "Selected text translation" })
-        .getByText("rain", { exact: true }),
-    ).toBeVisible();
+      page.locator(".reading-text-selection p[role=status]").last(),
+    ).toHaveText("rain");
     await page.getByRole("button", { name: "Close 雨", exact: true }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
@@ -79,7 +73,7 @@ test(
       .toBeGreaterThan(4);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page
-      .getByRole("button", { name: "Study passage 2", exact: true })
+      .getByRole("button", { name: "Open passage 2", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add bookmark for passage 2", exact: true })
@@ -92,7 +86,7 @@ test(
     await page.getByLabel("Go to passage", { exact: true }).fill("25");
     await page.getByRole("button", { name: "Go", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Play passage 25" }),
+      page.getByRole("button", { name: "Open passage 25" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to reading library" }).click();
     await expect(
@@ -108,7 +102,7 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
-      page.getByRole("button", { name: "Play passage 25" }),
+      page.getByRole("button", { name: "Open passage 25" }),
     ).toBeVisible();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
     await page.getByRole("button", { name: "Book contents" }).click();

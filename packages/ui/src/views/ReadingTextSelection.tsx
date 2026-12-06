@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
 
@@ -8,12 +8,14 @@ export default function ReadingTextSelection({
   tokens,
   token,
   onSelect,
+  onTranslate,
 }: {
   text: string;
   lang: string;
   tokens: ReadingToken[];
   token?: ReadingToken;
   onSelect: (token: ReadingToken) => void;
+  onTranslate?: (token: ReadingToken) => Promise<string>;
 }) {
   const chars = useMemo(() => [...text], [text]);
   const initial = [...text.slice(0, token?.textOffset ?? 0)].length;
@@ -24,7 +26,13 @@ export default function ReadingTextSelection({
   const [anchor, setAnchor] = useState<number | null>(null);
   const [page, setPage] = useState(Math.floor(initial / 80));
   const selected = readingSelectedText(text, range[0], range[1], tokens);
+  const active = useRef(0);
+  const [translation, setTranslation] = useState("");
+  const [loading, setLoading] = useState(false);
   function choose(index: number) {
+    ++active.current;
+    setTranslation("");
+    setLoading(false);
     if (anchor === null) {
       setAnchor(index);
       setRange([index, index + 1]);
@@ -34,11 +42,7 @@ export default function ReadingTextSelection({
     }
   }
   return (
-    <details
-      className={
-        "reading-study-disclosure reading-text-selection reading-dialog-bottom"
-      }
-    >
+    <details className={"reading-study-disclosure reading-text-selection"}>
       <summary>Choose a word or phrase</summary>
       <p className="reading-small" role="status">
         {anchor === null
@@ -96,6 +100,32 @@ export default function ReadingTextSelection({
       >
         Study selected text
       </button>
+      {onTranslate && (
+        <button
+          disabled={!selected || loading}
+          onClick={async () => {
+            if (!selected) return;
+            const generation = ++active.current;
+            setLoading(true);
+            try {
+              const result = await onTranslate(selected);
+              if (generation === active.current) setTranslation(result);
+            } catch {
+              if (generation === active.current)
+                setTranslation("Couldn’t translate this range. Try again.");
+            } finally {
+              if (generation === active.current) setLoading(false);
+            }
+          }}
+        >
+          {loading ? "Translating…" : "Translate selection"}
+        </button>
+      )}
+      {translation && (
+        <p className="reader-answer" role="status">
+          {translation}
+        </p>
+      )}
     </details>
   );
 }
