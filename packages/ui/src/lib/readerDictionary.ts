@@ -1,6 +1,6 @@
 import { api } from "./instances";
 import { reviewCardPrompt } from "./reviewCard";
-import { readingStudyApi } from "./readingStudy";
+import { readingStudyApi, segmentReadingText } from "./readingStudy";
 import type { WatchReviewItem } from "./watchReview";
 import type { DictResponse } from "./types";
 import type { ReadingToken } from "./readingStudy";
@@ -21,9 +21,36 @@ export async function rangeWords(
   const start = selected.textOffset;
   if (start === undefined || start < 0) return [];
   const end = start + selected.text.length;
+  // Audio-alignment chunks can begin in the middle of a dictionary word.
+  // Segment the original sentence, reusing annotations only at exact spans.
+  const text = tokens.map((token) => token.text).join("");
+  let at = 0;
+  const annotated = new Map(
+    tokens.map((token) => {
+      const start = at;
+      at += token.text.length;
+      return [start, token] as const;
+    }),
+  );
+  const copula = /^の(でしょう|でした|です)$/u;
+  const lexical = text
+    .split(/(の(?:でしょう|でした|です))/u)
+    .flatMap((chunk) => {
+      const ending = copula.exec(chunk)?.[1];
+      // The explanatory の precedes the polite copula. Some Japanese ICU
+      // versions tokenize のでしょう as ので + しょう.
+      return ending
+        ? [
+            { text: "の", lemma: "の" },
+            { text: ending, lemma: ending },
+          ]
+        : segmentReadingText(chunk);
+    });
   let offset = 0;
-  const covered = tokens.flatMap((token) => {
+  const covered = lexical.flatMap((lexeme) => {
     const at = offset;
+    const timed = annotated.get(at);
+    const token = timed?.text === lexeme.text ? timed : lexeme;
     offset += token.text.length;
     const piece = token.text.slice(Math.max(0, start - at), end - at);
     return at < end && offset > start && piece.trim() && token.lemma

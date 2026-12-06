@@ -2,6 +2,25 @@ import { describe, expect, it, vi } from "vitest";
 import { rangeWords } from "./readerDictionary";
 
 describe("dictionary facts for a partial selection", () => {
+  it("finds lexical boundaries across misaligned audio chunks", async () => {
+    const lookup = vi.fn().mockResolvedValue({
+      entries: [{ readings: ["いう"], senses: [{ glosses: ["to say"] }] }],
+    });
+    const result = await rangeWords(
+      ["何と", "言", "うのでしょう", "？"].map((text) => ({
+        text,
+        lemma: text,
+      })),
+      { text: "うので", textOffset: 3 },
+      lookup,
+    );
+    expect(result.map(({ word, selected }) => [word, selected])).toEqual([
+      ["言う", "う"],
+      ["の", "の"],
+      ["でしょう", "で"],
+    ]);
+    expect(result[0].reading).toBe("いう");
+  });
   it("identifies the second occurrence and its particle", async () => {
     const major = { text: "少佐", lemma: "少佐" };
     const lookup = vi.fn().mockResolvedValue({
