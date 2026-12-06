@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
+import ReaderAnswerText from "./ReaderAnswerText";
 
 export default function ReadingTextSelection({
   text,
@@ -123,7 +124,7 @@ export default function ReadingTextSelection({
       )}
       {translation && (
         <p className="reader-answer" role="status">
-          {translation}
+          <ReaderAnswerText text={translation} />
         </p>
       )}
     </details>

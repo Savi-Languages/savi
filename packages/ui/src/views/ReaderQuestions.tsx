@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
 
@@ -21,7 +22,11 @@ export default function ReaderQuestions({
           <p className="reader-answer" key={i}>
             <strong>{turn.role === "user" ? "You" : "SAVI"}</strong>
             {" · "}
-            {turn.content}
+            {turn.role === "assistant" ? (
+              <ReaderAnswerText text={turn.content} />
+            ) : (
+              turn.content
+            )}
           </p>
         ))}
       </div>

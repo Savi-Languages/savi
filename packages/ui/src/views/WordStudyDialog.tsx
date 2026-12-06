@@ -11,6 +11,7 @@ import {
   sentenceTranslation,
 } from "../lib/readerAssistant";
 import ReaderQuestions from "./ReaderQuestions";
+import ReaderAnswerText from "./ReaderAnswerText";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import type { ReadingSentence } from "../lib/reading";
@@ -478,7 +479,11 @@ export default function WordStudyDialog({
                 ))}
               </ul>
             )}
-            {(fragment && <p className="reader-answer">{fragment}</p>) ||
+            {(fragment && (
+              <p className="reader-answer">
+                <ReaderAnswerText text={fragment} />
+              </p>
+            )) ||
               (fragmentFailed ? (
                 <button onClick={() => setRetryFragment((n) => n + 1)}>
                   Retry phrase explanation
