@@ -85,6 +85,16 @@ jobs:
     name: rust (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -137,8 +147,17 @@ jobs:
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
       # schema changes land. The tests needing a live database skip themselves.
-      - name: savi-cloud
-        run: cargo test -p savi-cloud --features postgres
+      - name: savi-cloud and shared study
+        run: |
+          cargo test -p savi-cloud -p savi-study --features savi-cloud/postgres
+      - name: Concurrent word-card revisions on PostgreSQL
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --test review_card \
+            postgres_card_requests_preserve_the_winning_revision -- --ignored
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
@@ -149,7 +168,7 @@ jobs:
       - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
         run: |
           # Reclaim native test binaries before building the Windows target.
-          cargo clean -p savi-cloud -p savi-core
+          cargo clean -p savi-cloud -p savi-core -p savi-study
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64

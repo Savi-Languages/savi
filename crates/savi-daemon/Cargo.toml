@@ -16,10 +16,7 @@ jsonwebtoken = "9"
 # Absorbed from savi-core in the strip: the local SQLite store + embedded
 # JMdict.
 rusqlite = { version = "0.40.1", features = ["bundled"] }
-jmdict = { version = "2", default-features = false, features = [
-    "translations-eng",
-    "scope-uncommon",
-] }
+savi-study = { path = "../savi-study" }
 # Sync-manifest checksums: Drive reports md5Checksum, so the upload loop
 # verifies uploads byte-for-byte against the daemon's own hash before the
 # delete-local ack.

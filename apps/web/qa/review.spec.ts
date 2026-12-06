@@ -520,6 +520,8 @@ test("the composer says it is transcribing until the words land", async ({
   await checkLayout(page, info, "composer-transcribing");
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
+  await expect(box).toBeEditable();
+  await checkLayout(page, info, "composer-editable");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   expect(errors).toEqual([]);
 });

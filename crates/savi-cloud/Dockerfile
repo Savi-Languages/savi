@@ -13,7 +13,7 @@ COPY . .
 # arrives as a build arg (cloudbuild.yaml passes _GIT_SHA) → /v2/info.
 ARG GIT_SHA=""
 ENV SAVI_GIT_SHA=$GIT_SHA
-# Only savi-cloud (+ savi-core); the Tauri desktop crate is never built here.
+# Build savi-cloud with its shared savi-core and savi-study dependencies.
 # `--bin savi-cloud` explicitly: the crate also ships the offline `train-weights`
 # tool (SV-23), which has no business being compiled into the deploy image.
 # `default-run` would pick the right one anyway, but naming it keeps the image

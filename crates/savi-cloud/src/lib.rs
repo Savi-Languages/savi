@@ -27,6 +27,7 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+mod review_card;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -141,6 +142,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/v2/watch-review/discover",
             get(watch_discovery::status).post(watch_discovery::discover),
         )
+        .route("/v2/review/card", post(review_card::review_card))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
             "/v2/watch-review/knowledge",
