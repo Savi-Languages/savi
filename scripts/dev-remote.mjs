@@ -54,12 +54,13 @@ export const DEV_CLOUD = Object.freeze({
 
 /**
  * Everything that can change the cloud binary. The Dockerfile copies the whole
- * repo, but compiles only savi-cloud + savi-core against the workspace
- * manifests, so nothing else changes what runs.
+ * repo and builds savi-cloud with savi-core and savi-study using the
+ * workspace manifests.
  */
 export const CLOUD_PATHS = Object.freeze([
   "crates/savi-cloud",
   "crates/savi-core",
+  "crates/savi-study",
   "Cargo.toml",
   "Cargo.lock",
   "cloudbuild.yaml",

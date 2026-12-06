@@ -47,6 +47,7 @@ function scratchRepo(t) {
   for (const file of [
     "crates/savi-cloud/src/lib.rs",
     "crates/savi-core/src/lib.rs",
+    "crates/savi-study/src/prompt.rs",
     "packages/ui/App.tsx",
     "Cargo.toml",
   ]) {
@@ -155,6 +156,7 @@ test("uncommitted UI edits deploy nothing either", async (t) => {
 for (const file of [
   "crates/savi-cloud/src/lib.rs",
   "crates/savi-core/src/lib.rs",
+  "crates/savi-study/src/prompt.rs",
   "Cargo.toml",
 ]) {
   test(`a commit changing ${file} builds, then deploys`, async (t) => {
@@ -185,11 +187,12 @@ test("a deployed commit this repo has never seen gets replaced", async (t) => {
   assert.equal(state.calls.length, 2);
 });
 
-test("uncommitted cloud edits deploy once, stamped", async (t) => {
+test("uncommitted study prompt edits deploy once, stamped", async (t) => {
+  const file = "crates/savi-study/src/prompt.rs";
   const cwd = scratchRepo(t);
   const head = sh(cwd, "rev-parse", "HEAD");
   const { state, deps } = harness(cwd, head);
-  writeFileSync(join(cwd, "crates/savi-cloud/src/lib.rs"), "two\n");
+  writeFileSync(join(cwd, file), "two\n");
   await ensureDevCloud(deps);
   assert.match(state.stamp, new RegExp(`^${head}-dirty-[0-9a-f]{12}$`));
   assert.equal(state.calls.length, 2);
@@ -199,12 +202,12 @@ test("uncommitted cloud edits deploy once, stamped", async (t) => {
   assert.equal(state.calls.length, 2);
 
   // A further edit is a different build.
-  writeFileSync(join(cwd, "crates/savi-cloud/src/lib.rs"), "three\n");
+  writeFileSync(join(cwd, file), "three\n");
   await ensureDevCloud(deps);
   assert.equal(state.calls.length, 4);
 
   // Back to the committed code: the dirty build must not linger.
-  sh(cwd, "checkout", "--", "crates/savi-cloud/src/lib.rs");
+  sh(cwd, "checkout", "--", file);
   await ensureDevCloud(deps);
   assert.equal(state.calls.length, 6);
   assert.equal(state.stamp, head);
