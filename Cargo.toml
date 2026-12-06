@@ -4,6 +4,7 @@ members = [
   "crates/savi-core",
   "crates/savi-daemon",
   "crates/savi-cloud",
+  "crates/savi-study",
   "apps/desktop/src-tauri",
 ]
 

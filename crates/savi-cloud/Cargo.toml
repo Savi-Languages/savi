@@ -23,7 +23,8 @@ axum = { workspace = true }
 tokio = { workspace = true, features = ["net", "time", "sync"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v5"] }
+savi-study = { path = "../savi-study" }
 thiserror = { workspace = true }
 savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 async-trait = "0.1"

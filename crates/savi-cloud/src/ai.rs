@@ -167,6 +167,18 @@ pub struct ChatRequest {
     model: HashMap<String, String>,
 }
 
+impl ChatRequest {
+    pub(crate) fn word_card(messages: Vec<ChatMessage>) -> Self {
+        Self {
+            messages,
+            max_tokens: Some(4096),
+            profile: Profile::Quality,
+            label: Some("word-card".into()),
+            model: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatResponse {
@@ -178,7 +190,7 @@ pub struct ChatResponse {
     /// mid-thought rather than finished. Callers that PERSIST a completion must
     /// not cache a truncated one — see the daemon's `explain_word`, where a
     /// cached fragment would otherwise be served for that word forever.
-    truncated: bool,
+    pub(crate) truncated: bool,
     /// Token accounting from the serving provider, when it reported any.
     #[serde(skip_serializing_if = "Option::is_none")]
     usage: Option<Usage>,
