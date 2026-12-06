@@ -1079,6 +1079,7 @@ export function ReaderSession({
             `${selection.token?.textOffset}`
           }
           item={readingReviewItem(doc, selection.index, selection.token)}
+          cardEpisodeId={doc.source?.episodeId}
           sentence={doc.sentences[selection.index]}
           loadAudio={() => loadReadingAudio(repository, record)}
           audioUrl={audioUrl}

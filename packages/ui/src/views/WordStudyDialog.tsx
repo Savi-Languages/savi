@@ -31,6 +31,7 @@ import "../reading.css";
 
 export default function WordStudyDialog({
   item,
+  cardEpisodeId,
   sentence,
   loadAudio,
   audioUrl,
@@ -52,6 +53,7 @@ export default function WordStudyDialog({
   showEnglishSubtitle: boolean;
   onPreferences: (patch: Partial<ReadingPreferences>) => void;
   item: WatchReviewItem;
+  cardEpisodeId?: string;
   sentence: ReadingSentence;
   loadAudio: () => Promise<Blob | undefined>;
   audioUrl?: string;
@@ -65,6 +67,7 @@ export default function WordStudyDialog({
   onSaved: (message: string) => void;
 }) {
   const { index, token } = selection;
+  const cardItem = cardEpisodeId ? { ...item, episodeId: cardEpisodeId } : item;
   const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
   const tokenOffsets = useMemo(() => {
     let offset = 0;
@@ -607,7 +610,7 @@ export default function WordStudyDialog({
               )}
             </details>
             <ReviewCardDetails
-              item={item}
+              item={cardItem}
               kanjiFirst
               display={{
                 ...readCardDisplay(),
