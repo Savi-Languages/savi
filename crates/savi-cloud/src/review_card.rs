@@ -35,13 +35,18 @@ pub struct CardBody {
     context: Vec<String>,
 }
 fn cache_key(b: &CardBody) -> String {
+    // The same subtitle can recur in an episode with a different meaning.
+    // Preserve the original key for cards prepared without surrounding lines.
+    let source = (&b.episode_id, &b.line_text, &b.term);
+    let identity = if b.context.is_empty() {
+        serde_json::to_vec(&source)
+    } else {
+        serde_json::to_vec(&(source, &b.context))
+    }
+    .expect("strings are JSON serializable");
     format!(
         "reviewCard.{}",
-        uuid::Uuid::new_v5(
-            &uuid::Uuid::NAMESPACE_OID,
-            &serde_json::to_vec(&(&b.episode_id, &b.line_text, &b.term))
-                .unwrap()
-        )
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &identity)
     )
 }
 pub async fn review_card(

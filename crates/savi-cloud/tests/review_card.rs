@@ -156,6 +156,12 @@ async fn explicit_generation_cached_per_account_failed_revision_keeps_it() {
         .contains("Preserving order here."));
     body.as_object_mut().unwrap().remove("instructions");
     body["enrich"] = false.into();
+    let mut other_scene = body.clone();
+    other_scene["context"] = serde_json::json!(["別の場面"]);
+    let (status, other) =
+        request(router.clone(), "/v2/review/card", other_scene).await;
+    assert_eq!(status, 200);
+    assert_eq!(other["enriched"], false);
     assert_eq!(
         request(router.clone(), "/v2/review/card", body.clone())
             .await
