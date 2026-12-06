@@ -114,7 +114,8 @@ async fn explicit_generation_cached_per_account_failed_revision_keeps_it() {
         "groq",
         Ok(concat!(
             r#"{"core_meaning":"An orderly "#,
-            r#"arrangement.","word_in_context":"Preserving order here.","examples":[{"jp":"秩序を守る。","en":"Keep order."}]}"#,
+            r#"arrangement.","word_in_context":"Preserving order here.","#,
+            r#""examples":[{"jp":"秩序を守る。","en":"Keep order."}]}"#,
         )),
     ));
     let router = build_router(Arc::new(AppState {
