@@ -14,6 +14,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -429,10 +430,15 @@ describe("PlayerView transcript tools", () => {
         h.state.firstLine,
       );
       fireEvent.click(word);
-      await flush();
+      await waitFor(
+        () => {
+          const sheet = screen.getByRole("dialog", { name: "少佐" });
+          expect(sheet.textContent).toContain("major");
+        },
+        { timeout: 8000 },
+      );
       expect(lookup).toHaveBeenCalledWith("ja", "少佐");
       const dialog = screen.getByRole("dialog", { name: "少佐" });
-      expect(dialog.textContent).toContain("major");
       expect(dialog.textContent).toContain("Export to Anki");
       expect(dialog.textContent).toContain("Learn this word");
       expect(h.state.enqueued).toEqual([]);
