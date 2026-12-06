@@ -360,7 +360,7 @@ export default function ReviewCardDetails({
       />
     );
   const visibleSections = (Object.keys(cardSections) as CardSection[]).filter(
-    (k) => display[k] || (k === "meaning" && !item.meaning),
+    (k) => display[k] || (k === "meaning" && !item.meaning && !onStudyNotes),
   );
   const renderSection = (key: CardSection) => {
     const elements = sections[key] ?? [];

@@ -7,11 +7,9 @@ test("empty dictionary results explain the missing entry", async ({ page }) => {
     .getByRole("button", { name: "木の葉: look up", exact: true })
     .first()
     .click();
-  await expect(
-    page
-      .getByRole("dialog")
-      .getByText("No dictionary entry found for this word.", { exact: true }),
-  ).toBeVisible();
+  const phrase = page.getByRole("region", { name: "Phrase in context" });
+  await expect(phrase).toContainText("This span crosses a word boundary.");
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
 });
 
 test("a failed dictionary lookup can retry without reopening the word", async ({
@@ -22,11 +20,13 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
   await page
     .getByRole("button", { name: "雨 (あめ): look up", exact: true })
     .click();
-  await expect(page.getByText(/Dictionary unavailable/)).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("load the dictionary");
   await page
     .getByRole("button", { name: "Retry dictionary", exact: true })
     .click();
-  await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /^rain$/ }),
+  ).toBeVisible();
 });
 
 test(

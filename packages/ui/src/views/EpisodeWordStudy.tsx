@@ -7,7 +7,6 @@ import { ReadingRepository } from "../lib/readingRepository";
 import { passageReviewItem, type ReadingToken } from "../lib/readingStudy";
 import type { Sidecar, SidecarLine } from "../lib/types";
 import WordStudyDialog from "./WordStudyDialog";
-import ReadingDialog from "./ReadingDialog";
 
 export default function EpisodeWordStudy({
   episode,
@@ -92,15 +91,10 @@ export default function EpisodeWordStudy({
       ),
     [episode, sidecar, line, lines, index, token],
   );
-  if (!track)
-    return (
-      <ReadingDialog title={token.text} onClose={onClose} sheet>
-        <p role="status">Looking up word…</p>
-      </ReadingDialog>
-    );
   return (
     <WordStudyDialog
-      key={`${line.index}:${token.text}:${token.textOffset}`}
+      key={line.index}
+      contextReady={track !== undefined}
       item={item}
       sentence={line}
       passages={lines}

@@ -115,9 +115,41 @@ describe("context for reading assistance", () => {
       new TextEncoder().encode(readingContext(large, 99, true)).length,
     ).toBeLessThan(24100);
   });
+  it.each([
+    "Here are menu recommendations.",
+    '{"scope":"outside","answer":"unrelated answer"}',
+    '{"scope":"passage","quote":"invented","answer":"unrelated answer"}',
+    "null",
+  ])("keeps unsupported answers out of the passage chat", async (text) => {
+    const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+      text,
+      truncated: false,
+      provider: "fixture",
+      model: "test",
+    });
+    try {
+      const result = await readerAnswer(
+        "question",
+        {
+          lang: "ja",
+          sentence: "雨です。",
+          context: "",
+        },
+        [],
+        "What can I get from McDonald's?",
+      );
+      expect(result).toContain("I can help with this passage");
+    } finally {
+      chat.mockRestore();
+    }
+  });
   it("sends the selection, source line, question and history", async () => {
     const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
-      text: "The major’s",
+      text: JSON.stringify({
+        scope: "passage",
+        quote: "少佐",
+        answer: "The major’s",
+      }),
       truncated: false,
       provider: "fixture",
       model: "test",

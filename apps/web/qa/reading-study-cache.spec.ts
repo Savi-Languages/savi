@@ -13,7 +13,9 @@ test("a saved word definition and contextual translation open offline", async ({
   };
   for (const query of ["", "?studyOffline=1"]) {
     const sheet = await open(query);
-    await expect(sheet.getByText("noun rain", { exact: true })).toBeVisible();
+    await expect(
+      sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),
+    ).toBeVisible();
     await expect(sheet.getByLabel("Sentence translation")).toHaveText(
       "The rain stopped.",
     );
@@ -22,9 +24,7 @@ test("a saved word definition and contextual translation open offline", async ({
   }
 });
 
-test("the word sheet plays both word and sentence audio", async ({
-  page,
-}) => {
+test("the word sheet plays both word and sentence audio", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page

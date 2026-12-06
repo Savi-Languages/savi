@@ -28,7 +28,9 @@ test(
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("listitem").filter({ hasText: /^rain$/ }),
+    ).toBeVisible();
     await page.getByText("Choose a word or phrase").click();
     await page.getByRole("button", { name: "Translate selection" }).click();
     await expect(

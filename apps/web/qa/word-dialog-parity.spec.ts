@@ -53,7 +53,7 @@ for (const mode of ["reading", "episode"]) {
       sheet.getByRole("region", { name: "In-context explanation" }),
     ).toContainText("雨 is the subject");
     await expect(
-      sheet.getByRole("region", { name: "Kanji breakdown" }),
+      sheet.getByRole("region", { name: "Kanji and mnemonics" }),
     ).toContainText("あめ");
   });
 
@@ -123,7 +123,11 @@ for (const mode of ["reading", "episode"]) {
     page,
   }) => {
     const sheet = await open(page, mode);
+    const native = await sheet.elementHandle();
+    const quote = await sheet.locator(".reading-quote").elementHandle();
     await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    expect(await native!.evaluate((el) => el.isConnected)).toBe(true);
+    expect(await quote!.evaluate((el) => el.isConnected)).toBe(true);
     await expect(sheet.locator(".reading-selected-word")).toHaveText("雨");
     await expect
       .poll(() =>
@@ -133,8 +137,11 @@ for (const mode of ["reading", "episode"]) {
       )
       .toBe("");
     await sheet.getByText("Choose a word or phrase").click();
-    await sheet.getByRole("button", { name: "Character 1: 雨" }).click();
     await sheet.getByRole("button", { name: "Character 2: が" }).click();
+    await sheet.getByRole("button", { name: "Character 2: が" }).click();
+    await expect(sheet.getByText("Study selected text")).toBeDisabled();
+    await sheet.getByRole("button", { name: "Character 2: が" }).click();
+    await sheet.getByRole("button", { name: "Character 1: 雨" }).click();
     await sheet.getByRole("button", { name: "Study selected text" }).click();
     const phrase = page.getByRole("dialog", { name: "雨が", exact: true });
     await expect(phrase).toBeVisible();
@@ -149,6 +156,30 @@ for (const mode of ["reading", "episode"]) {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
+  test(`${mode} drops a pending answer after changing words`, async ({
+    page,
+  }) => {
+    const sheet = await open(page, mode, "&pendingQuestion");
+    await sheet.getByText("Ask a follow-up").click();
+    await sheet.getByRole("textbox").fill("How is it read?");
+    await sheet.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-pending-question",
+      "yes",
+    );
+    await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa:finish-answer")),
+    );
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-pending-question",
+      "done",
+    );
+    await sheet.getByText("Ask a follow-up").click();
+    await expect(sheet.getByRole("textbox")).toBeEmpty();
+    await expect(sheet.locator(".reader-message")).toHaveCount(0);
+  });
+
   test(`${mode} word sheet shows bundled kanji when cloud cards fail`, async ({
     page,
   }) => {
@@ -156,7 +187,7 @@ for (const mode of ["reading", "episode"]) {
     await sheet
       .getByRole("button", { name: "Show examples and AI explanation" })
       .click();
-    const kanji = sheet.getByRole("region", { name: "Kanji breakdown" });
+    const kanji = sheet.getByRole("region", { name: "Kanji and mnemonics" });
     await expect(kanji).toContainText("rain", { timeout: 20_000 });
     await expect(kanji).toContainText("あめ");
     await sheet.getByRole("button", { name: "Retry details" }).click();

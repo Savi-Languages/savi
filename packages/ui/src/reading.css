@@ -1351,11 +1351,13 @@ button.reading-primary,
 .reading-dialog-sheet {
   padding: 0;
   overflow: hidden;
+  height: 70dvh;
   max-height: 70dvh;
 }
 .reading-dialog-sheet > div {
   display: flex;
   flex-direction: column;
+  height: 100%;
   max-height: inherit;
 }
 .reading-dialog-sheet header {
@@ -1369,6 +1371,7 @@ button.reading-primary,
 }
 .reading-dialog-sheet .reading-dialog-body {
   display: block;
+  flex: 1;
   padding: 20px;
   overflow-y: auto;
   min-height: 0;
@@ -1701,3 +1704,50 @@ button.reading-primary,
 }
 .reading-line-tools button:focus-visible { opacity: 1; }
 .reading-text-selection summary { min-height: 44px; cursor: pointer; }
+
+.reader-definitions { display: grid; gap: .75rem; }
+.reader-definitions > small { color: var(--muted); font-size: .72rem; }
+.reader-meanings {
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 1rem;
+}
+.reader-meanings h3, .reader-message > strong {
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.reader-meanings h3 { margin: .65rem 0 .25rem; }
+.reader-meanings ol { list-style: decimal; padding-inline-start: 1.65rem; }
+.reader-meanings li { padding: .18rem 0 .18rem .3rem; line-height: 1.5; }
+.reader-meanings li::marker { color: var(--muted); font-size: .82rem; }
+.reader-meanings button { color: var(--accent); }
+.reader-mnemonic { margin-top: .6rem; line-height: 1.55; }
+.reader-disclosure .reader-thread { display: grid; gap: .75rem; }
+.reader-message {
+  max-width: 94%; padding: .65rem .9rem;
+  border-radius: .75rem; overflow-wrap: anywhere;
+  background: var(--surface-2);
+}
+.reader-message-user { justify-self: end; border: 1px solid var(--border); }
+.reader-message-assistant { justify-self: start; }
+.reader-message p { line-height: 1.55; margin: .25rem 0; }
+.reader-disclosure form {
+  margin-block-start: .75rem; padding: .8rem;
+  border: 1px solid var(--border); border-radius: .85rem;
+}
+.reader-disclosure label { font-weight: 600; overflow-wrap: anywhere; }
+.reader-disclosure textarea {
+  background: var(--surface); color: inherit; padding: .65rem;
+  border-radius: .5rem; border: 1px solid var(--border); resize: vertical;
+}
+.reader-disclosure form button { justify-self: end; min-width: 5rem; }
+.reader-disclosure .reader-message p {
+  color: var(--text, #edf2f7);
+  font-size: .94rem;
+}
+.reader-mnemonic strong {
+  display: block;
+  margin-bottom: .25rem;
+  color: var(--muted);
+  font-size: .76rem;
+}

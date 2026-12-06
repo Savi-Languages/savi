@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
@@ -10,6 +10,7 @@ export default function ReaderQuestions({
   input: ReaderInput;
   notes: string;
 }) {
+  const field = useId();
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,18 +18,25 @@ export default function ReaderQuestions({
   return (
     <details className="reader-disclosure">
       <summary>Ask a follow-up</summary>
-      <div aria-live="polite">
+      <div className="reader-thread" role="log" aria-label="Passage discussion">
         {turns.map((turn, i) => (
-          <p className="reader-answer" key={i}>
+          <div className={"reader-message reader-message-" + turn.role} key={i}>
             <strong>{turn.role === "user" ? "You" : "SAVI"}</strong>
-            {" · "}
-            {turn.role === "assistant" ? (
-              <ReaderAnswerText text={turn.content} />
-            ) : (
-              turn.content
-            )}
-          </p>
+            <p className="reader-answer">
+              {turn.role === "assistant" ? (
+                <ReaderAnswerText text={turn.content} />
+              ) : (
+                turn.content
+              )}
+            </p>
+          </div>
         ))}
+        {busy && (
+          <div className="reader-message reader-message-user">
+            <strong>You</strong>
+            <p>{question.trim()}</p>
+          </div>
+        )}
       </div>
       <form
         onSubmit={async (e) => {
@@ -58,19 +66,24 @@ export default function ReaderQuestions({
           }
         }}
       >
-        <label>
-          Question about this sentence
-          <textarea
-            maxLength={600}
-            rows={2}
-            value={question}
-            disabled={busy}
-            onChange={(e) => setQuestion(e.target.value)}
-          />
+        <label htmlFor={field}>
+          {input.selected
+            ? `Ask about ${input.selected}`
+            : "Ask about this line"}
         </label>
+        <textarea
+          id={field}
+          placeholder="What does it mean here?"
+          maxLength={600}
+          rows={2}
+          value={question}
+          disabled={busy}
+          onChange={(e) => setQuestion(e.target.value)}
+        />
         <button className="reading-primary" disabled={!question.trim() || busy}>
           {busy ? "Asking…" : "Ask"}
         </button>
+        {busy && <span role="status">Reading your question…</span>}
         {error && <p role="alert">{error}</p>}
       </form>
     </details>

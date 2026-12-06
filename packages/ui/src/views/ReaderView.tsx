@@ -1086,10 +1086,7 @@ export function ReaderSession({
       )}
       {selection && (
         <WordStudyDialog
-          key={
-            `${selection.index}:${selection.token?.text}:` +
-            `${selection.token?.textOffset}`
-          }
+          key={selection.index}
           item={readingReviewItem(doc, selection.index, selection.token)}
           cardEpisodeId={doc.source?.episodeId}
           passages={doc.sentences}

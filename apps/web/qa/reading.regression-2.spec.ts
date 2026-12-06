@@ -11,6 +11,10 @@ test("preview dictionary does not substitute rain for other words", async ({
   await expect(
     page.getByRole("dialog", { name: "猫", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("noun cat", { exact: true })).toBeVisible();
-  await expect(page.getByText("noun rain", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /^cat$/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /^rain$/ }),
+  ).toHaveCount(0);
 });

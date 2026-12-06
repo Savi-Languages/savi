@@ -427,10 +427,23 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/ai/chat" && body.label?.startsWith("reader-")) {
+    if (
+      body.label === "reader-question" && fixtureOptions.has("pendingQuestion")
+    ) {
+      await new Promise<void>((done) => {
+        window.addEventListener("qa:finish-answer", () => done(), {
+          once: true,
+        });
+        document.body.dataset.pendingQuestion = "yes";
+      });
+      document.body.dataset.pendingQuestion = "done";
+    }
     const input = JSON.parse(body.messages.at(-1).content);
     const text =
       body.label === "reader-question"
-        ? "Read it as ame."
+        ? JSON.stringify({
+            scope: "passage", quote: "雨", answer: "Read it as ame.",
+          })
         : body.label === "reader-phrase"
           ? input.selected === "雨"
             ? "rain"

@@ -51,7 +51,9 @@ test(
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+    const meanings = page.getByRole("region", { name: "Dictionary meanings" });
+    await expect(meanings.getByRole("heading", { name: "noun" })).toBeVisible();
+    await expect(meanings.getByRole("listitem")).toHaveText("rain");
   },
 );
 
@@ -103,12 +105,13 @@ test("dictionary opens first with details on demand", async ({
   await expect(
     page.getByRole("region", { name: "Example sentences" }),
   ).toHaveCount(0);
+  await expect(page.getByLabel("Kanji and mnemonics")).toContainText("あめ");
   await page
     .getByRole("button", { name: "Show examples and AI explanation" })
     .click();
   await expect(
     page.getByRole("region", { name: "Kanji and mnemonics" }),
-  ).toContainText("雨 · あめ / ウ · rain");
+  ).toContainText("rain");
   await expect(
     page
       .locator("details")

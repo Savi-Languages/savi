@@ -37,6 +37,9 @@ export default function ReadingTextSelection({
     if (anchor === null) {
       setAnchor(index);
       setRange([index, index + 1]);
+    } else if (anchor === index) {
+      setRange([index, index]);
+      setAnchor(null);
     } else {
       setRange([Math.min(anchor, index), Math.max(anchor, index) + 1]);
       setAnchor(null);
@@ -49,7 +52,7 @@ export default function ReadingTextSelection({
         {anchor === null
           ? "Tap the first character, then the last. For one character, tap " +
             "it once."
-          : "Now tap the last character, or study this character on its own."}
+          : "Tap the other end of the range, or tap again to clear."}
       </p>
       <div
         className="reading-character-grid"
@@ -89,7 +92,8 @@ export default function ReadingTextSelection({
         </div>
       )}
       <p className="reading-selection-preview">
-        Selected: <strong>{chars.slice(range[0], range[1]).join("")}</strong>
+        Selected:{" "}
+        <strong>{chars.slice(range[0], range[1]).join("") || "None"}</strong>
       </p>
       {!selected && (
         <p className="reading-small">Choose 1–80 characters containing text.</p>
