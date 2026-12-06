@@ -46,6 +46,29 @@ export async function rangeWords(
           ]
         : segmentReadingText(chunk);
     });
+  const entries = new Map<string, DictResponse | undefined>();
+  async function dictionary(term: string) {
+    if (!entries.has(term))
+      entries.set(term, await lookup(term).catch(() => undefined));
+    return entries.get(term)?.entries[0];
+  }
+  // Older Android ICU can split the kana ending off a verb, e.g. 言 + う.
+  // Join only a form that the dictionary actually recognizes at this range.
+  let pos = 0;
+  for (let i = 0; i < lexical.length - 1 && pos < end; i++) {
+    const word = lexical[i].text;
+    const suffix = lexical[i + 1].text;
+    const combined = word + suffix;
+    if (
+      pos + combined.length > start &&
+      /\p{Script=Han}$/u.test(word) &&
+      /^[ぁ-ん]*[うくぐすつぬぶむるい]$/u.test(suffix) &&
+      (await dictionary(combined))
+    ) {
+      lexical.splice(i, 2, { text: combined, lemma: combined });
+    }
+    pos += lexical[i].text.length;
+  }
   let offset = 0;
   const covered = lexical.flatMap((lexeme) => {
     const at = offset;
@@ -63,8 +86,7 @@ export async function rangeWords(
         token.text,
       );
       const entry = !kana
-        ? (await lookup(token.lemma ?? token.text).catch(() => undefined))
-            ?.entries[0]
+        ? await dictionary(token.lemma ?? token.text)
         : undefined;
       const reading =
         token.reading ?? entry?.readings[0] ?? (kana ? token.text : "");
