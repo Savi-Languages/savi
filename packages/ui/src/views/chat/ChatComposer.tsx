@@ -357,7 +357,7 @@ export default function ChatComposer({
             className={
               "min-h-11 flex-1 resize-none rounded-md border " +
               "bg-surface px-3 py-2 text-[15px] text-text " +
-              "disabled:opacity-50 " +
+              "pointer-coarse:text-[16px] disabled:opacity-50 " +
               // An action reads in italics in the transcript; it should look
               // the same while it is being written.
               (mode === "action" ? "italic" : "") +
@@ -387,7 +387,7 @@ export default function ChatComposer({
               className={
                 "min-h-11 flex-1 rounded-md border bg-surface " +
                 "px-3 py-2 text-[15px] text-text " +
-                "disabled:opacity-50 " +
+                "pointer-coarse:text-[16px] disabled:opacity-50 " +
                 (other === "action" ? "italic text-sm" : "") +
                 fieldTone("extra")
               }
