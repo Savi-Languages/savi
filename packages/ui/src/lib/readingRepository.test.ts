@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   loadTranscriptSync,
   resetTranscriptSync,
+  updateTranscriptSync,
 } from "./transcriptSyncSettings";
 afterEach(resetTranscriptSync);
 type Request = NonNullable<ConstructorParameters<typeof ReadingRepository>[2]>;
@@ -557,4 +558,31 @@ it("rechecks consent after a delayed capability response", async () => {
   ).add({ ...doc, origin: "device-capture" });
   expect(saved.pending).toBe(true);
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a capture local when its opt-out cannot sync", async () => {
+  const api = {
+    baseUrl: "https://capture.test", token: "dev:privacy-choice",
+    getSettings: async () => ({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+    putSetting: vi.fn().mockRejectedValue(Error("offline")),
+  };
+  await loadTranscriptSync(api as never);
+  const methods: string[] = [];
+  const request = vi.fn(async <T>(_path: string, method: string) => {
+    methods.push(method);
+    if (method !== "GET") throw Error("Unexpected upload");
+    await expect(updateTranscriptSync(api as never, false)).rejects
+      .toThrow("offline");
+    return { capabilities: ["device-capture-reading-v1"] } as T;
+  });
+  const repo = new ReadingRepository(
+    "capture", new Cache(), request as Request,
+  );
+  const saved = await repo.add({ ...doc, origin: "device-capture" });
+  await repo.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });
+  await repo.syncAll();
+  expect(saved.pending).toBe(true);
+  expect(methods).toEqual(["GET"]);
 });
