@@ -16,8 +16,8 @@ export default function ReadingOfflineDictionary() {
     >
       <p className="reading-small">
         {readingDictionaryInfo.entries.toLocaleString()} entries ·{" "}
-        {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB · English
-        definitions
+        {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB download ·
+        English definitions
       </p>
       {status.state === "ready" ? (
         <>
@@ -33,9 +33,11 @@ export default function ReadingOfflineDictionary() {
       ) : status.state === "downloading" ? (
         <>
           <p role="status">
-            {status.progress >= 90
-              ? "Verifying and saving dictionary…"
-              : `Downloading dictionary… ${status.progress}%`}
+            {status.progress > 90
+              ? "Preparing offline lookups…"
+              : status.progress === 90
+                ? "Verifying and saving dictionary…"
+                : `Downloading dictionary… ${status.progress}%`}
           </p>
           <progress
             aria-label="Dictionary download"
@@ -46,20 +48,16 @@ export default function ReadingOfflineDictionary() {
             Cancel dictionary download
           </button>
         </>
+      ) : status.state === "idle" || status.state === "checking" ? (
+        <p role="status">Checking offline dictionary…</p>
       ) : (
         <>
-          {status.state === "checking" && (
-            <p role="status">Checking offline dictionary…</p>
-          )}
           {status.error && (
             <p role="alert" className="reading-error">
               {status.error}
             </p>
           )}
-          <button
-            disabled={status.state === "checking"}
-            onClick={() => void dictionary.install()}
-          >
+          <button onClick={() => void dictionary.install()}>
             {status.state === "error"
               ? "Retry dictionary download"
               : "Download Japanese dictionary"}

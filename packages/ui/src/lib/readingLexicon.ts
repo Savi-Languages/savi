@@ -11,7 +11,7 @@ interface Pack {
  * this index.
  */
 export class ReadingLexicon {
-  private pack: Pack;
+  readonly pack: Pack;
   constructor(value: unknown) {
     const pack = value as Pack;
     if (

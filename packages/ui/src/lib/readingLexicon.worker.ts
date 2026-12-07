@@ -1,12 +1,19 @@
 import { ReadingLexicon } from "./readingLexicon";
+import {
+  buildReadingLexiconPages,
+  PagedReadingLexicon,
+  type ReadingLexiconPages,
+} from "./readingLexiconPages";
 import manifest from "../assets/reading-dictionary/manifest.json";
 
-let lexicon: ReadingLexicon | null = null;
+let lexicon: ReadingLexicon | PagedReadingLexicon | null = null;
 let checked = false;
 const key = manifest.sha256;
-async function storage(
-  value?: ArrayBuffer | null,
-): Promise<ArrayBuffer | undefined> {
+const pagesKey = key + ":pages:1";
+async function storage<T = void>(
+  mode: IDBTransactionMode,
+  action: (store: IDBObjectStore) => IDBRequest<T> | void,
+): Promise<T | undefined> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("savi-public-reading-dictionary", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("packs");
@@ -14,21 +21,19 @@ async function storage(
     request.onerror = () => reject(request.error);
   });
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(
-      "packs",
-      value === undefined ? "readonly" : "readwrite",
-    );
-    const store = tx.objectStore("packs");
-    if (value) store.clear();
-    const request =
-      value === undefined
-        ? store.get(key)
-        : value === null
-          ? store.clear()
-          : store.put(value, key);
+    const tx = db.transaction("packs", mode);
+    let request: IDBRequest<T> | void;
+    try {
+      request = action(tx.objectStore("packs"));
+    } catch (error) {
+      tx.abort();
+      db.close();
+      reject(error);
+      return;
+    }
     tx.oncomplete = () => {
       db.close();
-      resolve(value === undefined ? request.result : undefined);
+      resolve(request?.result);
     };
     tx.onerror = tx.onabort = () => {
       db.close();
@@ -36,6 +41,13 @@ async function storage(
         Error("Device storage is unavailable. Free some space and retry."),
       );
     };
+  });
+}
+function replace(bytes: ArrayBuffer | null, pages?: ReadingLexiconPages) {
+  return storage("readwrite", (store) => {
+    store.clear();
+    if (bytes) store.put(bytes, key);
+    if (pages) store.put(pages, pagesKey);
   });
 }
 async function parse(bytes: ArrayBuffer) {
@@ -56,13 +68,45 @@ async function parse(bytes: ArrayBuffer) {
     throw Error("Dictionary size did not match.");
   return new ReadingLexicon(JSON.parse(new TextDecoder().decode(raw)));
 }
+async function loadOriginal() {
+  const bytes = await storage<ArrayBuffer>("readonly", (s) => s.get(key));
+  lexicon = bytes ? await parse(bytes) : null;
+  if (!(lexicon instanceof ReadingLexicon)) return;
+  // Existing installations can study immediately after decoding. Prepare
+  // future cold starts entirely on the device, without another download.
+  const original = lexicon;
+  setTimeout(() => {
+    if (lexicon !== original) return;
+    void buildReadingLexiconPages(original)
+      .then(async (pages) => {
+        await storage("readwrite", (store) => {
+          const installed = store.getKey(key);
+          installed.onsuccess = () => {
+            if (installed.result !== undefined) store.put(pages, pagesKey);
+          };
+        });
+        if (lexicon === original) lexicon = new PagedReadingLexicon(pages);
+      })
+      .catch(() => {
+        // The original pack still works when additional storage is unavailable.
+      });
+  }, 0);
+}
 async function ensure() {
   if (checked) return;
-  // A bad or unavailable stored pack must not repeat expensive parsing on every
-  // tap.
   checked = true;
-  const bytes = await storage();
-  if (bytes) lexicon = await parse(bytes);
+  const pages = await storage<ReadingLexiconPages>("readonly", (store) =>
+    store.get(pagesKey),
+  );
+  if (pages) {
+    try {
+      lexicon = new PagedReadingLexicon(pages);
+      return;
+    } catch {
+      // Interrupted or older derived indexes can be rebuilt from the original.
+    }
+  }
+  await loadOriginal();
 }
 async function handle(type: string, value: string, id: number) {
   if (type === "install") {
@@ -91,13 +135,24 @@ async function handle(type: string, value: string, id: number) {
     if (received !== bytes.length)
       throw Error("Dictionary download was incomplete. Try again.");
     const parsed = await parse(bytes.buffer);
-    await storage(bytes.buffer);
-    lexicon = parsed;
+    let lastProgress = 90;
+    const pages = await buildReadingLexiconPages(parsed, (fraction) => {
+      const progress = 91 + Math.floor(fraction * 8);
+      if (progress !== lastProgress) self.postMessage({ id, progress });
+      lastProgress = progress;
+    }).catch(() => undefined);
+    try {
+      await replace(bytes.buffer, pages);
+    } catch (error) {
+      if (!pages) throw error;
+      await replace(bytes.buffer);
+    }
+    lexicon = pages ? new PagedReadingLexicon(pages) : parsed;
     checked = true;
     return true;
   }
   if (type === "remove") {
-    await storage(null);
+    await replace(null);
     lexicon = null;
     checked = true;
     return false;
@@ -105,7 +160,15 @@ async function handle(type: string, value: string, id: number) {
   await ensure();
   if (type === "status") return !!lexicon;
   if (!lexicon) return null;
-  return type === "longest" ? lexicon.longest(value) : lexicon.lookup(value);
+  const query = (dictionary: ReadingLexicon | PagedReadingLexicon) =>
+    type === "longest" ? dictionary.longest(value) : dictionary.lookup(value);
+  try {
+    return await query(lexicon);
+  } catch (error) {
+    if (!(lexicon instanceof PagedReadingLexicon)) throw error;
+    await loadOriginal();
+    return lexicon ? query(lexicon) : null;
+  }
 }
 // Serialize install/remove/lookups so a cancelled or replaced pack cannot race
 // a query.

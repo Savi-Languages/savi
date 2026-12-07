@@ -75,8 +75,8 @@ async function request<T>(
         if (type === "install" || status.state !== "downloading")
           stop("Offline dictionary stopped responding. Try again.");
       },
-      // The first request reads, verifies and expands the 40 MB JMdict
-      // index. On a cold phone this takes longer than an in-memory lookup.
+      // Older installations may need to decode the original dictionary once
+      // before its smaller lookup pages are ready.
       type === "install" ? 600_000 : workerReady ? 10_000 : 90_000,
     );
     pending.set(id, {
