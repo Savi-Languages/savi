@@ -83,7 +83,7 @@ for (const mode of ["reading", "episode"]) {
     await sheet.getByRole("textbox").fill("How do I read it?");
     await sheet.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(
-      sheet.getByText("Read it as ame.", { exact: false }),
+      sheet.getByText("雨 is read あめ.", { exact: true }),
     ).toBeVisible();
     await sheet.getByRole("button", { name: "Play sentence" }).click();
     await expect
@@ -161,7 +161,7 @@ for (const mode of ["reading", "episode"]) {
   }) => {
     const sheet = await open(page, mode, "&pendingQuestion");
     await sheet.getByText("Ask a follow-up").click();
-    await sheet.getByRole("textbox").fill("How is it read?");
+    await sheet.getByRole("textbox").fill("How is it used here?");
     await sheet.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(page.locator("body")).toHaveAttribute(
       "data-pending-question",

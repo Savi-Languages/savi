@@ -2,13 +2,16 @@ import { useId, useState } from "react";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
+import { pronunciationAnswer } from "../lib/readerPronunciation";
 
 export default function ReaderQuestions({
   input,
   notes,
+  reading,
 }: {
   input: ReaderInput;
   notes: string;
+  reading?: string;
 }) {
   const field = useId();
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
@@ -46,13 +49,14 @@ export default function ReaderQuestions({
           setBusy(true);
           setError("");
           try {
-            const answer = await readerAnswer(
-              "question",
-              input,
-              turns,
+            const local = pronunciationAnswer(
               q,
-              notes,
+              input.selected ?? "",
+              reading ?? "",
+              turns.length > 0,
             );
+            const answer =
+              local ?? (await readerAnswer("question", input, turns, q, notes));
             setTurns([
               ...turns,
               { role: "user", content: q },

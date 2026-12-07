@@ -14,6 +14,7 @@ import ReaderQuestions from "./ReaderQuestions";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import DictionaryMeanings from "./DictionaryMeanings";
+import { verifiedReading } from "../lib/readerPronunciation";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import type { ReadingSentence } from "../lib/reading";
 import { readingExpression } from "../lib/readingExpression";
@@ -657,9 +658,26 @@ function WordDetails({
         )}
       <ReaderQuestions
         input={selectedInput}
-        notes={[JSON.stringify(pieces), translation, fragment, notes].join(
-          "\n",
-        )}
+        reading={
+          item.lang === "ja"
+            ? verifiedReading(token, dictionary ?? undefined)
+            : undefined
+        }
+        notes={[
+          JSON.stringify({
+            surface: token?.text,
+            surfaceReading: token?.reading,
+            headword: dictionary?.term,
+            entries: dictionary?.entries.slice(0, 3).map((entry) => ({
+              readings: entry.readings,
+              glosses: entry.senses.slice(0, 3).map((s) => s.glosses[0]),
+            })),
+          }),
+          JSON.stringify(pieces),
+          translation,
+          fragment,
+          notes,
+        ].join("\n")}
       />
     </>
   );
