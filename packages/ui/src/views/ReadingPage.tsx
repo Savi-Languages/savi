@@ -110,14 +110,22 @@ export default function ReadingPage({
         librarySearchKey(`${b.title} ${b.author}`).includes(needle),
       )
     : books;
-  const visible = matching.filter(
+  const shelf = matching.filter((b) => b.lang === lang || inProgress(b));
+  const visible = shelf.filter(
     (b) =>
-      (b.lang === lang || inProgress(b)) &&
       b.progress.archived === (filter === "archived") &&
       (filter !== "reading" || !b.progress.finished) &&
       (filter !== "finished" || b.progress.finished),
   );
   const continuing = visible.filter(inProgress).slice(0, 3);
+  const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
+  const emptyShelf = onlyArchived
+    ? "Your books are archived"
+    : books.length
+      ? "No books in this language"
+      : serviceMissing
+        ? "No books saved on this device"
+        : "Your library is empty";
   const offerSample =
     lang === "ja" && filter === "all" && !needle &&
     (books.length > 0 || !loading) &&
@@ -269,22 +277,27 @@ export default function ReadingPage({
             {needle
               ? "No matching books"
               : filter === "all"
-                ? serviceMissing
-                  ? "No books saved on this device"
-                  : "Your library is empty"
+                ? emptyShelf
                 : filter === "reading"
                   ? "No books to read"
                   : `No ${filter} books`}
           </h2>
-          {!needle && filter === "all" && (
+          {!needle && filter === "all" && !books.length && (
             <p>Add a text, an audiobook, or an aligned transcript.</p>
           )}
           {needle ? (
             <button className="reading-primary" onClick={() => setQuery("")}>
               Clear search
             </button>
+          ) : onlyArchived ? (
+            <button
+              className="reading-primary"
+              onClick={() => setFilter("archived")}
+            >
+              View archived books
+            </button>
           ) : (
-            filter === "all" && (
+            filter === "all" && !books.length && (
               <button
                 className="reading-primary"
                 onClick={() => setAdding(true)}

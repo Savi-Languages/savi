@@ -1,5 +1,43 @@
 import { expect, test } from "@playwright/test";
 
+test("the empty shelf explains a different learning language", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("savi.lang", "es"));
+  await page.goto("/qa/reading.html");
+  await expect(
+    page.getByRole("heading", {
+      name: "No books in this language",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Add your first book",
+    }),
+  ).toHaveCount(0);
+});
+
+test("an archived-only shelf opens the existing books", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("savi.qa.reading.remote", JSON.stringify([{
+      document: {
+        id: "12345678-1234-4123-8123-123456789012",
+        title: "Shelved", lang: "ja", sentences: [{ text: "雨。" }],
+      },
+      progress: {
+        sentence: 0, audioMs: 0, bookmarks: [],
+        archived: true, finished: false, audioFileId: null,
+      },
+      version: 1, updatedAtMs: 1,
+    }]));
+  });
+  await page.goto("/qa/reading.html");
+  await page.getByRole("button", { name: "View archived books" }).click();
+  await expect(page.getByRole("button", { name: /Shelved/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Archived", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
 test("an online-only title explains its first offline open", async ({
   page,
 }) => {
@@ -37,7 +75,9 @@ test("an interrupted library scan offers a working retry", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await expect(page.getByRole("alert")).toContainText("reading library");
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /雨上がりの散歩/ }),
+  ).toBeVisible();
 });
 
 test("an interrupted book read can reopen the same book", async ({ page }) => {
