@@ -506,9 +506,9 @@ test("grouped captions keep flags outside the sentence", async ({ page }) => {
   });
   await expect(choices).toBeVisible();
   await expect(page.locator(".line-text .line-flag-button")).toHaveCount(0);
-  await expect(page.locator(".line-text").first()).toContainText(
-    "本当ですか？",
-  );
+  const caption = page.locator(".line-text").first();
+  await expect(caption).toHaveAttribute("lang", "ja");
+  await expect(caption).toContainText("本当ですか？");
   await choices.focus();
   await page.keyboard.press("Space");
   await expect(choices).toHaveAttribute("aria-expanded", "true");

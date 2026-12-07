@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupTranscriptLines,
   transcriptGroupText,
+  transcriptJoiner,
 } from "./transcriptGrouping";
 import type { SidecarLine } from "./types";
 
@@ -19,6 +20,28 @@ const line = (
 });
 
 describe("groupTranscriptLines", () => {
+  it("keeps consecutive speakers in separate rows", () => {
+    const first = line(1, "- Espera", 0);
+    const second = line(2, "- Un momento", 800);
+    expect(groupTranscriptLines([first, second]).map((g) => g.lines))
+      .toEqual([[first], [second]]);
+  });
+
+  it.each([
+    ["If you can,", "come early", " "],
+    ["Dime,", "¿cuándo?", " "],
+    ["cafe\u0301", "froid", " "],
+    ["내일", "만나요", " "],
+    ["l’", "été", ""],
+    ["well-", "known", ""],
+    ["with ", "space", ""],
+    ["10", "分", ""],
+    ["まだ、", "帰らない", ""],
+    ["你好，", "朋友", ""],
+  ])("joins %s and %s with the expected spacing", (left, right, space) => {
+    expect(transcriptJoiner(left, right)).toBe(space);
+  });
+
   it("keeps distinct speakers and completed Japanese captions apart", () => {
     const captions = [
       "少佐の瞳があります",

@@ -1674,7 +1674,7 @@ export default function PlayerView({
                 <Icon name="play" size={12} />
                 <span>{formatDuration(group.startMs)}</span>
               </button>
-              <span className="line-text">
+              <span className="line-text" lang={episodeLang ?? "und"}>
                 {group.lines.map((line, index) => {
                   const local = localWords.get(line.index);
                   const tokens = local ?? annotated.get(line.index);

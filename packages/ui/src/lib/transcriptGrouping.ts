@@ -16,7 +16,8 @@ export interface TranscriptGroup {
 }
 
 const TERMINAL = /[.?!。！？…][\p{Pe}\p{Pf}"']*$/u;
-const SPEAKER_CUE = /^[-－―]?\s*[（(][^（）()\n]{1,35}[）)]/u;
+const SPEAKER_CUE =
+  /^(?:[-–—－―]\s+|[-－―]?\s*[（(][^（）()\n]{1,35}[）)])/u;
 const POLITE_ENDING = /(?:ます|ました|ません|です|でした)$/u;
 const JAPANESE_NOUN_START = /^[\p{Script=Han}\p{Script=Katakana}]/u;
 const MAX_GAP_MS = 2_500;
@@ -71,13 +72,13 @@ export function groupTranscriptLines(
   return groups;
 }
 
-/** Separator for two visible captions; Japanese text stays contiguous. */
+// A cue can end in a comma or a decomposed accent. Keep French elisions
+// and split hyphenated words attached, as well as Japanese and Chinese text.
+const SPACED_END =
+  /[\p{Script=Latin}\p{Script=Hangul}\p{N}]\p{M}*[,;:)\]”"]*$/u;
+const SPACED_START = /^[("“¿¡\[]*[\p{Script=Latin}\p{Script=Hangul}\p{N}]/u;
 export function transcriptJoiner(previous: string, next: string): string {
-  if (/\s$/u.test(previous) || /^\s/u.test(next)) return "";
-  return /[\p{Script=Latin}\p{Number}]$/u.test(previous) &&
-    /^[\p{Script=Latin}\p{Number}]/u.test(next)
-    ? " "
-    : "";
+  return SPACED_END.test(previous) && SPACED_START.test(next) ? " " : "";
 }
 
 /** Join the visible captions without introducing spaces into Japanese text. */
