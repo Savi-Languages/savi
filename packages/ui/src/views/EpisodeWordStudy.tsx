@@ -12,29 +12,28 @@ export default function EpisodeWordStudy({
   episode,
   sidecar,
   line,
-  token,
+  initialToken,
   tokens,
   scope,
   loadTrack,
   preferences,
   playClip,
-  onSelect,
   onClose,
   onSaved,
 }: {
   episode: LibraryEpisode;
   sidecar: Sidecar;
   line: SidecarLine;
-  token: ReadingToken;
+  initialToken: ReadingToken;
   tokens: ReadingToken[];
   scope: string;
   loadTrack: () => Promise<SubtitleCue[]>;
   preferences: ReadingPreferences;
   playClip: (start: number, end: number) => Promise<void>;
-  onSelect: (token: ReadingToken) => void;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const [token, setToken] = useState(initialToken);
   const repository = useMemo(
     () => (scope ? new ReadingRepository(scope) : undefined),
     [scope],
@@ -93,14 +92,13 @@ export default function EpisodeWordStudy({
   );
   return (
     <WordStudyDialog
-      key={line.index}
       contextReady={track !== undefined}
       item={item}
       sentence={line}
       passages={lines}
       selection={{ index, token }}
       tokens={tokens}
-      onSelect={onSelect}
+      onSelect={setToken}
       playClip={playClip}
       repository={repository}
       preferences={preferences}

@@ -117,12 +117,13 @@ export default function WordStudyDialog(props: StudyProps) {
   );
   const [retryTranslation, setRetryTranslation] = useState(0);
   const [translationFailed, setTranslationFailed] = useState(false);
+  const nearby = passages ? "" : (item.context ?? []).join("\n");
   const context = useMemo(
     () =>
       passages
         ? readingContext(passages, index, preferences.fullStudyContext === true)
-        : (item.context ?? []).join("\n"),
-    [passages, index, preferences.fullStudyContext, item.context],
+        : nearby,
+    [passages, index, preferences.fullStudyContext, nearby],
   );
   const input = useMemo(
     () => ({

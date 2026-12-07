@@ -1883,16 +1883,16 @@ export default function PlayerView({
 
       {definition && sidecar && (
         <EpisodeWordStudy
+          key={`${episode.id}:${definition.line.index}`}
           episode={episode}
           sidecar={sidecar}
           line={definition.line}
-          token={definition.token}
+          initialToken={definition.token}
           tokens={definition.tokens}
           scope={scope}
           loadTrack={loadStudyTrack}
           preferences={studySettings.preferences}
           playClip={playStudyClip}
-          onSelect={(token) => setDefinition({ ...definition, token })}
           onClose={() => setDefinition(null)}
           onSaved={setStudyNotice}
         />

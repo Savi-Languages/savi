@@ -179,4 +179,28 @@ describe("context for reading assistance", () => {
       chat.mockRestore();
     }
   });
+
+  it("accepts a grounded usage example after an unrelated turn", async () => {
+    const sentence = "何と言うのでしょう？";
+    const answer = "For example, この料理は何と言いますか。";
+    const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+      text: JSON.stringify({ scope: "passage", quote: sentence, answer }),
+      truncated: false,
+      provider: "fixture",
+      model: "test",
+    });
+    try {
+      await expect(
+        readerAnswer(
+          "question",
+          { lang: "ja", sentence, context: "" },
+          [{ role: "user", content: "What can I get at a restaurant?" }],
+          "Could I use this pattern to ask what a dish is called?",
+        ),
+      ).resolves.toBe(answer);
+      expect(chat).toHaveBeenCalledTimes(1);
+    } finally {
+      chat.mockRestore();
+    }
+  });
 });

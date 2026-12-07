@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
 } from "react";
 import Icon from "./Icon";
@@ -63,6 +64,28 @@ function time(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+function BookWordStudy({
+  document,
+  selection: initial,
+  ...props
+}: Omit<ComponentProps<typeof WordStudyDialog>, "item" | "onSelect"> & {
+  document: ReadingRecord["document"];
+}) {
+  const [token, setToken] = useState(initial.token);
+  const item = useMemo(
+    () => readingReviewItem(document, initial.index, token),
+    [document, initial.index, token],
+  );
+  return (
+    <WordStudyDialog
+      {...props}
+      item={item}
+      selection={{ index: initial.index, token }}
+      onSelect={setToken}
+    />
+  );
+}
+
 export default function ReaderView({
   id,
   onBack,
@@ -1085,9 +1108,9 @@ export function ReaderSession({
         </div>
       )}
       {selection && (
-        <WordStudyDialog
+        <BookWordStudy
           key={selection.index}
-          item={readingReviewItem(doc, selection.index, selection.token)}
+          document={doc}
           cardEpisodeId={doc.source?.episodeId}
           passages={doc.sentences}
           sentence={doc.sentences[selection.index]}
@@ -1097,7 +1120,6 @@ export function ReaderSession({
             doc.sentences[selection.index].words,
             evidenceByIndex.get(selection.index),
           )}
-          onSelect={(token) => setSelection({ index: selection.index, token })}
           bookmarked={record.progress.bookmarks.includes(selection.index)}
           onBookmark={() =>
             changeProgress({

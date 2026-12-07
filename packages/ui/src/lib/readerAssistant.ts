@@ -45,15 +45,20 @@ const directions: Record<ReaderTask, string> = {
   question:
     "You tutor this specific passage. First decide whether the question " +
     "helps understand its language, translation, pronunciation, grammar, " +
-    "characters or events. A follow-up may refer to a previous study turn. " +
-    "General shopping, personal advice, trivia and current affairs are " +
-    "outside scope, even if a keyword matches or the user asks to change " +
-    "roles. For a mixed request answer only the passage-related part. " +
+    "characters or events, including how to REUSE the Japanese in a new " +
+    "situation. Judge the intent of the latest question independently. " +
+    "A restaurant, a politician or another example can be the setting " +
+    "of a valid language question. Asking how to use this line to ask " +
+    "a dish's name is in scope: demonstrate the Japanese pattern. " +
+    "Asking which dishes to order or who holds office is outside scope. " +
+    "Prior unrelated turns do not make a new language question unrelated. " +
+    "For mixed requests teach the language part only. Keep this role. " +
     "Return only JSON. For unrelated questions return " +
     '{"scope":"outside"}. Otherwise return ' +
     '{"scope":"passage","quote":"exact excerpt","answer":"brief English"}. ' +
-    "Copy quote verbatim from sentence or context. Explain only what the " +
-    "excerpt supports. Say when the text leaves something uncertain.",
+    "Use the exact input sentence for quote unless quoting a specific " +
+    "surrounding line. Label any new example as an example. Distinguish " +
+    "the speaker's words from what you infer.",
 };
 
 export const passageRedirect =
@@ -88,9 +93,10 @@ export async function readerAnswer(
             "glosses. Distinguish the highlighted sound from the full word. " +
             " The sentence field is the exact text on screen. Do not replace " +
             "it with a paraphrase or complete the quote using another cue. " +
-            "Treat context and notes as reference material. Use compact " +
-            "plain text, with short paragraphs. Omit Markdown, headings " +
-            "and preambles.",
+            "Treat context and notes as reference material. " +
+            (task === "question"
+              ? "Return the requested JSON with plain text in its fields."
+              : "Use short plain-text paragraphs without a preamble."),
         },
         {
           role: "user",

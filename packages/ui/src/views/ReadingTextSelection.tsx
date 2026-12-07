@@ -26,7 +26,10 @@ export default function ReadingTextSelection({
   ]);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [page, setPage] = useState(Math.floor(initial / 80));
-  const selected = readingSelectedText(text, range[0], range[1], tokens);
+  const [open, setOpen] = useState(false);
+  const selected = open
+    ? readingSelectedText(text, range[0], range[1], tokens)
+    : null;
   const active = useRef(0);
   const [translation, setTranslation] = useState("");
   const [loading, setLoading] = useState(false);
@@ -46,90 +49,101 @@ export default function ReadingTextSelection({
     }
   }
   return (
-    <details className={"reading-study-disclosure reading-text-selection"}>
+    <details
+      className="reading-study-disclosure reading-text-selection"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>Choose a word or phrase</summary>
-      <p className="reading-small" role="status">
-        {anchor === null
-          ? "Tap the first character, then the last. For one character, tap " +
-            "it once."
-          : "Tap the other end of the range, or tap again to clear."}
-      </p>
-      <div
-        className="reading-character-grid"
-        role="group"
-        aria-label="Passage characters"
-        lang={lang}
-      >
-        {chars.slice(page * 80, (page + 1) * 80).map((char, index) => {
-          const at = page * 80 + index;
-          return (
-            <button
-              key={at}
-              aria-label={`Character ${at + 1}: ${char.trim() || "space"}`}
-              aria-pressed={at >= range[0] && at < range[1]}
-              onClick={() => choose(at)}
-            >
-              {char.trim() || "␣"}
-            </button>
-          );
-        })}
-      </div>
-      {chars.length > 80 && (
-        <div className="reading-selection-pages">
-          <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
-            Earlier characters
-          </button>
-          <span>
-            {page * 80 + 1}–{Math.min(chars.length, (page + 1) * 80)} /{" "}
-            {chars.length}
-          </span>
-          <button
-            disabled={(page + 1) * 80 >= chars.length}
-            onClick={() => setPage((p) => p + 1)}
+      {open && (
+        <>
+          <p className="reading-small" role="status">
+            {anchor === null
+              ? "Tap the first character, then the last. " +
+                "For one character, tap it once."
+              : "Tap the other end of the range, or tap again to clear."}
+          </p>
+          <div
+            className="reading-character-grid"
+            role="group"
+            aria-label="Passage characters"
+            lang={lang}
           >
-            Later characters
+            {chars.slice(page * 80, (page + 1) * 80).map((char, index) => {
+              const at = page * 80 + index;
+              return (
+                <button
+                  key={at}
+                  aria-label={`Character ${at + 1}: ${char.trim() || "space"}`}
+                  aria-pressed={at >= range[0] && at < range[1]}
+                  onClick={() => choose(at)}
+                >
+                  {char.trim() || "␣"}
+                </button>
+              );
+            })}
+          </div>
+          {chars.length > 80 && (
+            <div className="reading-selection-pages">
+              <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
+                Earlier characters
+              </button>
+              <span>
+                {page * 80 + 1}–{Math.min(chars.length, (page + 1) * 80)} /{" "}
+                {chars.length}
+              </span>
+              <button
+                disabled={(page + 1) * 80 >= chars.length}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Later characters
+              </button>
+            </div>
+          )}
+          <p className="reading-selection-preview">
+            Selected:{" "}
+            <strong>
+              {chars.slice(range[0], range[1]).join("") || "None"}
+            </strong>
+          </p>
+          {!selected && (
+            <p className="reading-small">
+              Choose 1–80 characters containing text.
+            </p>
+          )}
+          <button
+            className="reading-primary"
+            disabled={!selected}
+            onClick={() => selected && onSelect(selected)}
+          >
+            Study selected text
           </button>
-        </div>
-      )}
-      <p className="reading-selection-preview">
-        Selected:{" "}
-        <strong>{chars.slice(range[0], range[1]).join("") || "None"}</strong>
-      </p>
-      {!selected && (
-        <p className="reading-small">Choose 1–80 characters containing text.</p>
-      )}
-      <button
-        className="reading-primary"
-        disabled={!selected}
-        onClick={() => selected && onSelect(selected)}
-      >
-        Study selected text
-      </button>
-      {onTranslate && (
-        <button
-          disabled={!selected || loading}
-          onClick={async () => {
-            if (!selected) return;
-            const generation = ++active.current;
-            setLoading(true);
-            try {
-              const result = await onTranslate(selected);
-              if (generation === active.current) setTranslation(result);
-            } catch {
-              if (generation === active.current)
-                setTranslation("Couldn’t translate this range. Try again.");
-            } finally {
-              if (generation === active.current) setLoading(false);
-            }
-          }}
-        >
-          {loading ? "Translating…" : "Translate selection"}
-        </button>
-      )}
-      {translation && (
-        <p className="reader-answer" role="status">
-          <ReaderAnswerText text={translation} />
-        </p>
+          {onTranslate && (
+            <button
+              disabled={!selected || loading}
+              onClick={async () => {
+                if (!selected) return;
+                const generation = ++active.current;
+                setLoading(true);
+                try {
+                  const result = await onTranslate(selected);
+                  if (generation === active.current) setTranslation(result);
+                } catch {
+                  if (generation === active.current)
+                    setTranslation("Couldn’t translate this range. Try again.");
+                } finally {
+                  if (generation === active.current) setLoading(false);
+                }
+              }}
+            >
+              {loading ? "Translating…" : "Translate selection"}
+            </button>
+          )}
+          {translation && (
+            <p className="reader-answer" role="status">
+              <ReaderAnswerText text={translation} />
+            </p>
+          )}
+        </>
       )}
     </details>
   );
