@@ -146,9 +146,9 @@ export default function PlayerView({
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map((word) => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
-  const [error, setError] = useState<SaviError | null>(null);
-  // Kept apart from `error` (transcript/source resolution) so recovering the
-  // <audio> element can clear ITS failure without hiding a sidecar failure.
+  const [transcriptError, setTranscriptError] = useState<SaviError | null>(
+    null,
+  );
   const [audioError, setAudioError] = useState<SaviError | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -533,7 +533,7 @@ export default function PlayerView({
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
-    setError(null);
+    setTranscriptError(null);
     resolveSidecar(episode)
       .then((s) => {
         if (cancelled) return;
@@ -569,7 +569,7 @@ export default function PlayerView({
       })
       .catch((e: unknown) => {
         if (!cancelled)
-          setError(
+          setTranscriptError(
             toSaviError(e, {
               component: "ui.playerView",
               code: "episodes_unloadable",
@@ -1301,6 +1301,21 @@ export default function PlayerView({
     if (t !== null) seekToMs(t);
   }, [seekToMs]);
 
+  const playAudio = useCallback((audio: HTMLAudioElement) => {
+    return audio.play().catch((cause: unknown) => {
+      // The element reports a failed load through onError. A superseding
+      // load or pause can also cancel a pending play without a media fault.
+      if (audio !== audioRef.current || audio.error) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setAudioError(
+        toSaviError(cause, {
+          component: "ui.playerView",
+          code: "playback_failed",
+        }),
+      );
+    });
+  }, []);
+
   // Reload a failed <audio> element in place: re-hand the service worker its
   // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
   // again, and resume where it was. Without this an errored element stays
@@ -1314,12 +1329,6 @@ export default function PlayerView({
     recoveringRef.current = true;
     let reloaded = false;
     try {
-      // Where the listener was. The element reads 0 after an early failure;
-      // fall back to the last position known to be theirs, then the UI's.
-      const at = recoveryPositionMs(
-        audio.currentTime * 1000,
-        lastGoodRef.current?.posMs ?? currentMsRef.current,
-      );
       setAudioError(null);
       try {
         await primeServiceWorkerToken();
@@ -1331,9 +1340,18 @@ export default function PlayerView({
       if (
         !mountedRef.current ||
         audioRef.current !== audio ||
-        !audio.isConnected
+        audio.isConnected === false
       )
         return;
+      // A second line tap can land while the token is being refreshed.
+      // Read the latest seek immediately before resetting the element.
+      const at =
+        pendingSeekRef.current ??
+        seekShowRef.current?.ms ??
+        recoveryPositionMs(
+          audio.currentTime * 1000,
+          lastGoodRef.current?.posMs ?? currentMsRef.current,
+        );
       if (at !== null) {
         pendingSeekRef.current = at;
         heldRestoreRef.current = false;
@@ -1350,20 +1368,8 @@ export default function PlayerView({
       // Retry and Play for the rest of the mount.
       recoveringRef.current = false;
     }
-    if (reloaded && andPlay) {
-      await audio.play().catch((e: unknown) => {
-        if (audio.error) return; // onError reports it
-        // A newer load() superseding this one is not a failure to show.
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "playback_failed",
-          }),
-        );
-      });
-    }
-  }, []);
+    if (reloaded && andPlay) await playAudio(audio);
+  }, [playAudio]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -1377,40 +1383,20 @@ export default function PlayerView({
     }
     if (audio.paused) {
       wantPlayRef.current = true;
-      void audio.play().catch((e: unknown) => {
-        // A load failure surfaces through onError (which may recover it);
-        // don't overwrite that with play()'s generic echo of it.
-        if (audio.error) return;
-        // Surface the REAL failure — a DOMException name like
-        // NotAllowedError (autoplay policy) points straight at the cause.
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "playback_failed",
-          }),
-        );
-      });
+      void playAudio(audio);
     } else audio.pause();
-  }, [recoverAudio]);
+  }, [recoverAudio, playAudio]);
 
   const playFromLine = useCallback(
     (line: SidecarLine) => {
       seekToMs(line.startMs);
       const audio = audioRef.current;
       if (!audio) return;
-      void audio.play().catch((e: unknown) => {
-        const detail =
-          e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-        setError(
-          fault({
-            component: "ui.playerView",
-            code: "playback_failed",
-            detail,
-          }),
-        );
-      });
+      wantPlayRef.current = true;
+      if (audio.error) void recoverAudio(true);
+      else void playAudio(audio);
     },
-    [seekToMs],
+    [seekToMs, recoverAudio, playAudio],
   );
 
   const cycleSpeed = () =>
@@ -1616,7 +1602,6 @@ export default function PlayerView({
     });
   };
 
-  const shownError = error ?? audioError;
   const flagButton = (line: SidecarLine, transcript: Sidecar) => (
     <LineFlagButton
       key={line.index}
@@ -1658,37 +1643,43 @@ export default function PlayerView({
         </button>
       </header>
 
-      {shownError !== null && (
+      {audioError !== null && (
+        <div className="player-audio-fault">
+          <FaultNotice fault={audioError} />
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => {
+              if (audioSrc === null && !streamRef.current) {
+                setAudioError(null);
+                setAudioUrlNonce((n) => n + 1);
+              } else void recoverAudio(false);
+            }}
+          >
+            Retry audio
+          </button>
+        </div>
+      )}
+
+      {transcriptError !== null && (
         <div className="center-state">
           <div>
-            <p>Couldn't load the episode.</p>
-            <FaultNotice fault={shownError} />
+            <FaultNotice fault={transcriptError} />
             <button
               className="primary-btn"
-              onClick={() => {
-                if (error !== null) setReloadNonce((n) => n + 1);
-                // The transcript retry alone left a failed <audio> failed. If
-                // the URL itself never resolved there is nothing to reload —
-                // resolve it again.
-                if (audioError !== null) {
-                  if (audioSrc === null && !streamRef.current) {
-                    setAudioError(null);
-                    setAudioUrlNonce((n) => n + 1);
-                  } else void recoverAudio(false);
-                }
-              }}
+              onClick={() => setReloadNonce((n) => n + 1)}
             >
-              Retry
+              Retry transcript
             </button>
           </div>
         </div>
       )}
 
-      {shownError === null && sidecar === null && (
+      {transcriptError === null && sidecar === null && (
         <div className="center-state">Loading transcript…</div>
       )}
 
-      {shownError === null && sidecar !== null && (
+      {sidecar !== null && (
         <main
           className="transcript"
           onTouchMove={markUserScroll}
@@ -2079,6 +2070,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           handleTimeUpdate();
         }}
         onPlay={() => {
+          setAudioError(null);
           if (clipEnd.current === null) studyingClip.current = false;
           wantPlayRef.current = true;
           // No `dirtyRef` here: pressing Play doesn't move the position.
@@ -2182,17 +2174,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
             userSeekedRef.current = true;
             restoreAnchorRef.current = 0;
             audio.currentTime = 0;
-            void audio.play().catch((e: unknown) => {
-              const detail =
-                e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-              setError(
-                fault({
-                  component: "ui.playerView",
-                  code: "playback_failed",
-                  detail,
-                }),
-              );
-            });
+            void playAudio(audio);
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per
             // mount): the newer of local and cloud if the cloud has already

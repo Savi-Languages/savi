@@ -1,25 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import path from "node:path";
-
-test.beforeEach(async ({ browserName, page }) => {
-  if (browserName !== "webkit" || process.platform !== "win32") return;
-  // Windows WebKit plays HTTP media, but rejects Blob URLs for the same bytes.
-  const asset = path.resolve("../mobile/public/qa-speech-ja.m4a");
-  await page.addInitScript(
-    (url) => {
-      const original = URL.createObjectURL.bind(URL);
-      URL.createObjectURL = (blob) =>
-        blob instanceof Blob && blob.type.startsWith("audio/")
-          ? location.origin + url
-          : original(blob);
-    },
-    "/@fs/" + asset.replaceAll("\\", "/"),
-  );
-});
 
 async function open(page: Page, mode: string, flags = "") {
+  // WebKit on Windows needs HTTP audio, including in word-clip playback.
+  const httpAudio =
+    process.platform === "win32" &&
+    test.info().project.use.browserName === "webkit";
   await page.goto(
-    `/qa/reading.html?wordDialog=${mode}&ankiFilePreview${flags}`,
+    `/qa/reading.html?wordDialog=${mode}&ankiFilePreview${flags}` +
+      (httpAudio ? "&httpAudio" : ""),
   );
   if (mode === "reading") {
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
@@ -39,6 +27,30 @@ async function open(page: Page, mode: string, flags = "") {
   }
   return page.getByRole("dialog", { name: "雨", exact: true });
 }
+
+test("a failed audio source preserves study and the transcript", async ({
+  page,
+}) => {
+  const sheet = await open(page, "episode");
+  await sheet.getByText("Ask a follow-up").click();
+  const draft = sheet.getByRole("textbox");
+  await draft.fill("Why is this reading used here?");
+  // Invalid audio exercises the browser's real media error and auto-retry.
+  const audio = page.locator("audio").first();
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.src = "data:audio/wav;base64,AA==";
+    el.load();
+  });
+  await expect(page.locator(".player-audio-fault")).toBeAttached({
+    timeout: 15000,
+  });
+  await expect(draft).toHaveValue("Why is this reading used here?");
+  await sheet.getByRole("button", { name: "Close 雨", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry audio" })).toBeVisible();
+  const word = page.locator(".line-text").getByRole("button", { name: "雨" });
+  await word.first().click();
+  await expect(page.getByRole("dialog", { name: "雨" })).toBeVisible();
+});
 
 for (const mode of ["reading", "episode"]) {
   test(`${mode} opens live word examples on older cloud deployments`, async ({

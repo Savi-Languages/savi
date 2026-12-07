@@ -328,6 +328,32 @@ button {
   padding: 4px 12px 16px;
 }
 
+.player-audio-fault {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-height: 30dvh;
+  overflow: auto;
+  margin: 0 12px 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.player-audio-fault > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.player-audio-fault .secondary-btn {
+  min-height: 48px;
+  margin: 0;
+  padding-inline: 12px;
+}
+
 .transcript-hint {
   color: var(--muted);
   font-size: 12px;

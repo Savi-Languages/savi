@@ -141,7 +141,14 @@ const NativeElement = forwardRef<
             ? audio.pause()
             : void audio
                 .play()
-                .catch(() => setState((s) => ({ ...s, error: true })))
+                .catch((cause: unknown) => {
+                  if (
+                    cause instanceof DOMException &&
+                    cause.name === "AbortError"
+                  )
+                    return;
+                  setState((s) => ({ ...s, error: true }));
+                })
         }
       >
         {state.playing ? "Pause" : "Play"}

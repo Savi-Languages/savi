@@ -23,6 +23,18 @@ import PlayerView from "@ui/views/PlayerView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 // SPA navigation changes the address while the fixture is still running.
 const fixtureOptions = new URLSearchParams(location.search);
+if (fixtureOptions.has("httpAudio")) {
+  // Let Vite resolve the same clip in development and release QA builds.
+  const audioUrl = new URL(
+    "../../mobile/public/qa-speech-ja.m4a",
+    import.meta.url,
+  ).href;
+  const original = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = (blob) =>
+    blob instanceof Blob && blob.type.startsWith("audio/")
+      ? audioUrl
+      : original(blob);
+}
 const wordDialog = fixtureOptions.get("wordDialog");
 if (fixtureOptions.has("transcriptionPreview")) {
   configureReadingTranscription({

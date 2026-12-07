@@ -261,24 +261,32 @@ function Summary({
               role="group"
               aria-label="Gain period"
             >
-              {windows.map((w) => (
-                <button
-                  key={w.days}
-                  type="button"
-                  onClick={() => onSelectDays(w.days)}
-                  aria-pressed={windowDays === w.days}
+              {[windows.slice(0, 2), windows.slice(2)].map((pair) => (
+                <div
+                  key={pair[0].days}
                   className={
-                    "min-h-12 min-w-fit flex-1 rounded-[10px] border " +
-                    "px-2 text-sm " +
-                    "transition-colors " +
-                    (windowDays === w.days
-                      ? "border-accent bg-accent-dim text-accent"
-                      : "border-border text-muted hover:bg-surface-2 " +
-                        "hover:text-text")
+                    "flex max-w-full flex-[1_1_max-content] flex-wrap gap-1"
                   }
                 >
-                  {w.label}
-                </button>
+                  {pair.map((w) => (
+                    <button
+                      key={w.days}
+                      type="button"
+                      onClick={() => onSelectDays(w.days)}
+                      aria-pressed={windowDays === w.days}
+                      className={
+                        "min-h-12 min-w-fit flex-1 rounded-[10px] border " +
+                        "px-2 text-sm transition-colors " +
+                        (windowDays === w.days
+                          ? "border-accent bg-accent-dim text-accent"
+                          : "border-border text-muted hover:bg-surface-2 " +
+                            "hover:text-text")
+                      }
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           </header>

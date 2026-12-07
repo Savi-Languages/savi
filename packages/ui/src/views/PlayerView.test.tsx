@@ -950,7 +950,7 @@ describe("PlayerView resume points", () => {
       // A user Retry must still be able to reload.
       media.fail(4); // inside the auto-retry window → shown, not auto-recovered
       await flush();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
       await flush();
       expect((el.load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
         loads + 1,
@@ -1130,10 +1130,54 @@ describe("PlayerView resume points", () => {
       <PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />,
     );
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("main").textContent).toContain(h.state.firstLine);
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
     await flush();
     expect(resolve).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
+  });
+
+  it("keeps the transcript when playing a line is denied", async () => {
+    const { media } = await mount();
+    media.metadata();
+    const audio = h.state.audio!;
+    vi.mocked(audio.play).mockRejectedValueOnce(
+      new DOMException("User gesture required", "NotAllowedError"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play from 0:11" }));
+    await flush();
+    expect(screen.getByRole("main").textContent).toContain(h.state.firstLine);
+    expect(screen.getByRole("button", { name: "Retry audio" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Play from 0:21" }));
+    await flush();
+    expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
+    expect(media.m.currentTime).toBe(21);
+  });
+
+  it("uses the last tapped line when failed audio reloads", async () => {
+    const { media } = await mount();
+    media.metadata();
+    media.at(300);
+    media.fail(1);
+    fireEvent.click(screen.getByRole("button", { name: "Play from 0:11" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play from 0:21" }));
+    await flush();
+    media.metadata();
+    expect(media.m.currentTime).toBe(21);
+    expect(screen.getByRole("main").textContent).toContain(h.state.firstLine);
+  });
+
+  it("retries the Android player without a DOM element", async () => {
+    const { media } = await mount();
+    const audio = h.state.audio!;
+    media.fail(1);
+    await flush();
+    // Android's PlaybackElement exposes media events through an EventTarget.
+    // It has no corresponding HTML element in the document.
+    Object.defineProperty(audio, "isConnected", { value: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
+    await flush();
+    expect(audio.load).toHaveBeenCalled();
   });
 });
 
@@ -1309,7 +1353,7 @@ describe("PlayerView over the streaming player", () => {
     await flush();
     media.fail(4); // inside the auto-retry window: shown, with Retry
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
     await flush();
     expect(stream.restarts).toBe(2);
   });

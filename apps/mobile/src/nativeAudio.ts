@@ -40,6 +40,10 @@ const player = registerPlugin<Player>("SaviPlayback");
 // service keeps speaking. Hold its bridge object here so a later visit to the
 // same (or another) player can adopt it instead of tearing the service down.
 let retainedEpisodeAudio: NativeAudio | null = null;
+function playbackAbort(message = "Playback was cancelled") {
+  return new DOMException(message, "AbortError");
+}
+
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
 class NativeAudio extends EventTarget {
@@ -166,7 +170,7 @@ class NativeAudio extends EventTarget {
     if (this.disposed) return;
     const gen = ++this.generation;
     this.playIntent++;
-    this.rejectReady?.(new Error("Playback source changed"));
+    this.rejectReady?.(playbackAbort("Playback source changed"));
     this.readiness = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
@@ -230,13 +234,13 @@ class NativeAudio extends EventTarget {
     return this.playNative(true);
   }
   async prepareClipSeek(seek: () => void) {
-    if (this.disposed) throw Error("Playback was closed");
+    if (this.disposed) throw playbackAbort("Playback was closed");
     if (!this.generation) this.load();
     const id = this.id;
     const intent = this.playIntent;
     const check = () => {
       if (this.id !== id || this.disposed || this.playIntent !== intent)
-        throw Error("Playback was cancelled");
+        throw playbackAbort();
     };
     await this.loading;
     await this.readiness;
@@ -250,22 +254,25 @@ class NativeAudio extends EventTarget {
     this.update(state);
   }
   private async playNative(allowRecovery: boolean): Promise<void> {
-    if (this.disposed) throw Error("Playback was closed");
+    if (this.disposed) throw playbackAbort("Playback was closed");
     if (this.generation === 0 && this.src) this.load();
     const generation = this.generation,
       intent = this.playIntent;
+    const ready = this.readiness;
     await this.loading;
-    if (this.error) throw Error(this.error.message);
-    await this.readiness;
     if (generation !== this.generation || intent !== this.playIntent)
-      throw Error("Playback was cancelled");
+      throw playbackAbort();
+    if (this.error) throw Error(this.error.message);
+    await ready;
+    if (generation !== this.generation || intent !== this.playIntent)
+      throw playbackAbort();
     if (this.ended) {
       await player.seek({
         id: this.id,
         position: (this.options.startMs ?? 0) / 1000,
       });
       if (generation !== this.generation || intent !== this.playIntent)
-        throw Error("Playback was cancelled");
+        throw playbackAbort();
       this.ended = false;
     }
     try {
@@ -280,7 +287,7 @@ class NativeAudio extends EventTarget {
       )
         throw error;
       if (generation !== this.generation || intent !== this.playIntent)
-        throw Error("Playback was cancelled");
+        throw playbackAbort();
       this.load(this.currentTime * 1000);
       await this.playNative(false);
     }
@@ -289,7 +296,7 @@ class NativeAudio extends EventTarget {
     this.disposed = true;
     this.generation++;
     this.playIntent++;
-    this.rejectReady?.(new Error("Playback was closed"));
+    this.rejectReady?.(playbackAbort("Playback was closed"));
     const file = this.materialized;
     this.materialized = null;
     void stopped.then(() => file?.dispose()).catch((error) => {});

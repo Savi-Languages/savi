@@ -71,7 +71,12 @@ test(
     await page
       .locator("input[type=file]")
       .nth(1)
-      .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
+      .setInputFiles(
+        path.resolve(
+          info.config.rootDir,
+          "../../../.test-runtime/reading/speech.wav",
+        ),
+      );
     await page
       .getByLabel("On-device model")
       .selectOption("Xenova/whisper-tiny");
