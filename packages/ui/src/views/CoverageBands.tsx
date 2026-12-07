@@ -7,7 +7,8 @@
 // rather than a nominal 1000.
 
 import { useEffect, useMemo, useState } from "react";
-import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
+import { startOfLocalDay } from "../lib/localDays";
+import { useLocalDay } from "../lib/useLocalDay";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
@@ -23,13 +24,12 @@ import FaultNotice from "./FaultNotice";
 
 /** Gain periods, newest-first. `days: 1` means "since local midnight", not
  *  "the last 24 hours" — see `windows` below. */
-const NUM = "tabular-nums text-text";
-
 const GAIN_PERIODS = [1, 7, 30, 90] as const;
 
 export default function CoverageBands() {
   const lang = useAppLang();
-  const timeZone = useMemo(() => currentTimeZone(), []);
+  const { timeZone, start: todayStart } = useLocalDay();
+  const [selectedDays, setSelectedDays] = useState<number>();
 
   // The cutoffs, as LOCAL midnights.
   //
@@ -43,16 +43,12 @@ export default function CoverageBands() {
   // `days` counts calendar days INCLUSIVE of today, matching the Learning Time
   // range selector: "7d" is today plus the six before it, not 168 hours.
   const windows = useMemo(() => {
-    const todayStart = startOfLocalDay(Date.now(), timeZone);
     return GAIN_PERIODS.map((days) => ({
       days,
-      label: days === 1 ? "Today" : `${days}d`,
-      fromMs: startOfLocalDay(
-        todayStart - (days - 1) * 24 * 3_600_000,
-        timeZone,
-      ),
+      label: days === 1 ? "Today" : `${days} days`,
+      fromMs: startOfLocalDay(todayStart, timeZone, 1 - days),
     }));
-  }, [timeZone]);
+  }, [timeZone, todayStart]);
   const [data, setData] = useState<DistributionResponse | null>(null);
   const [state, setState] = useState<
     "loading" | "ready" | "unavailable" | "error"
@@ -130,64 +126,49 @@ export default function CoverageBands() {
 
   return (
     <section className="flex flex-col gap-4">
-      {data.summary && <Summary summary={data.summary} windows={windows} />}
+      {data.summary && (
+        <Summary
+          summary={data.summary}
+          windows={windows}
+          selectedDays={selectedDays}
+          onSelectDays={setSelectedDays}
+        />
+      )}
 
-      <header className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">
+      <header className="flex flex-col items-start gap-1">
+        <h2 className="text-base font-semibold text-text">
           Coverage by frequency band
         </h2>
-        <span
-          className={
-            "cursor-help text-xs text-muted decoration-dotted " +
-            "underline-offset-2 hover:underline"
-          }
-          title={
-            "Each bin covers 1000 ranks of a frequency list, but holds fewer " +
-            "than 1000 bars' worth of words — two reasons. " +
-            "Inflected surface forms collapse onto one dictionary lemma, " +
-            "counted once at its best rank. " +
-            "And function words such as particles, auxiliaries, articles and " +
-            "pronouns are dropped everywhere in Savi, so they never enter " +
-            "a bin. " +
-            "What's left is the distinct content words you could actually " +
-            "learn, which is the only honest denominator for a coverage " +
-            "claim."
-          }
-        >
-          how much of the commonest vocabulary you've met
-        </span>
         {/* Scoped explicitly: this counts only the lemmas in the bands shown,
             so it is legitimately smaller than the Known figure in the summary
             above, which counts the whole vocabulary including off-list words.
             Without the qualifier the two read as a contradiction. */}
         {totals.total > 0 && (
-          <span
-            className={
-              "ml-auto cursor-help text-sm text-muted decoration-dotted " +
-              "underline-offset-2 hover:underline"
-            }
-            title={
-              "Counts only words inside the frequency bands charted below. " +
-              "The Known figure above also includes words too rare for the " +
-              "list — proper nouns, jargon, and anything past the top few " +
-              "thousand."
-            }
-          >
-            <span className={NUM}>{totals.known}</span> of{" "}
-            <span className={NUM}>{totals.total}</span> known in these bands
-          </span>
+          <p className="text-sm text-muted">
+            You know {totals.known.toLocaleString()} of{" "}
+            {totals.total.toLocaleString()} words in these bands.
+          </p>
         )}
       </header>
 
       <Legend />
 
       <BandHistogram bands={visible} />
+      <details className="text-sm text-muted">
+        <summary className="min-h-12 cursor-pointer py-3">
+          How ranks are counted
+        </summary>
+        <p>
+          Each band covers 1,000 frequency ranks. Inflected forms count as one
+          word, and the totals exclude function words such as particles.
+        </p>
+      </details>
 
       {data.supersenses.length > 0 && <Domains domains={data.supersenses} />}
 
       {offListTotal > 0 && (
         <p className="text-xs text-muted">
-          Plus {offListTotal} tracked word
+          {offListTotal.toLocaleString()} tracked word
           {offListTotal === 1 ? "" : "s"} outside this ranked list.
         </p>
       )}
@@ -211,9 +192,13 @@ interface GainWindow {
 function Summary({
   summary,
   windows,
+  selectedDays,
+  onSelectDays,
 }: {
   summary: WordsSummary;
   windows: GainWindow[];
+  selectedDays?: number;
+  onSelectDays(days: number): void;
 }) {
   const { known, wordBox, new: seenOnce } = summary;
   // Defensive despite the type saying otherwise: `WordsSummary` describes the
@@ -233,15 +218,14 @@ function Summary({
     const g = gainFor(w);
     return g !== null && g.known + g.wordBox + g.new > 0;
   });
-  const [windowDays, setWindowDays] = useState<number>(
-    firstNonEmpty?.days ?? windows[windows.length - 1]?.days ?? 7,
-  );
+  const windowDays =
+    selectedDays ?? firstNonEmpty?.days ?? windows.at(-1)?.days;
   const active = windows.find((w) => w.days === windowDays) ?? null;
   const gain = active === null ? null : gainFor(active);
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-3 gap-3">
+      <div className="flex flex-wrap gap-3">
         <Stat
           label="Known"
           value={known}
@@ -273,7 +257,7 @@ function Summary({
           <header className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-medium text-muted">Words gained</h2>
             <div
-              className="grid w-full grid-cols-4 gap-1 sm:ml-auto sm:w-auto"
+              className="flex w-full flex-wrap gap-1 sm:ml-auto sm:w-auto"
               role="group"
               aria-label="Gain period"
             >
@@ -281,10 +265,11 @@ function Summary({
                 <button
                   key={w.days}
                   type="button"
-                  onClick={() => setWindowDays(w.days)}
+                  onClick={() => onSelectDays(w.days)}
                   aria-pressed={windowDays === w.days}
                   className={
-                    "min-h-12 rounded-[10px] border px-2 text-sm " +
+                    "min-h-12 min-w-fit flex-1 rounded-[10px] border " +
+                    "px-2 text-sm " +
                     "transition-colors " +
                     (windowDays === w.days
                       ? "border-accent bg-accent-dim text-accent"
@@ -300,13 +285,14 @@ function Summary({
 
           {gain === null || gain.known + gain.wordBox + gain.new === 0 ? (
             <p className="mt-3 text-sm text-muted">
-              {windowDays === 1
-                ? "Nothing new yet today — watch something and it'll show up " +
-                  "here."
-                : `No new words in the last ${windowDays} days.`}
+              {gain === null
+                ? "No data for this period."
+                : windowDays === 1
+                  ? "No new words today."
+                  : `No new words in the last ${windowDays} days.`}
             </p>
           ) : (
-            <div className="mt-3 grid grid-cols-3 gap-3">
+            <div className="mt-3 flex flex-wrap gap-3">
               <Gain
                 label="known"
                 value={gain.known}
@@ -330,8 +316,6 @@ function Summary({
   );
 }
 
-/** A gain figure. Zero renders as a muted dash, not "+0" — a decorated zero
- *  claims an event that didn't happen. */
 function Gain({
   label,
   value,
@@ -342,22 +326,14 @@ function Gain({
   color: string;
 }) {
   return (
-    <div className="flex items-baseline gap-2">
-      <span
-        className={
-          "inline-block h-2.5 w-2.5 shrink-0 rounded-full border " +
-          "border-border"
-        }
-        style={{ background: color }}
-        aria-hidden
-      />
+    <div className="flex min-w-fit flex-1 flex-col gap-0.5">
+      <span className="text-sm text-muted">{label}</span>
       <span
         className="text-lg font-semibold tabular-nums"
         style={value > 0 ? { color } : undefined}
       >
-        {value > 0 ? `+${value}` : "—"}
+        {value > 0 ? `+${value.toLocaleString()}` : "0"}
       </span>
-      <span className="truncate text-xs text-muted">{label}</span>
     </div>
   );
 }
@@ -373,7 +349,10 @@ function Stat({
 }) {
   return (
     <div
-      className="cursor-help rounded-card border border-border bg-surface p-3"
+      className={
+        "min-w-fit flex-1 cursor-help rounded-card border border-border " +
+        "bg-surface p-3"
+      }
       title={title}
     >
       <div className="text-xs text-muted">{label}</div>
@@ -426,7 +405,7 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
     <RankHistogram
       bins={bins}
       series={BAND_SERIES}
-      yLabel="content words in this bin"
+      yLabel="Distinct content words"
       renderTooltipFooter={(bin) => {
         const row = bin as (typeof bins)[number];
         const pct = Math.round(
@@ -439,9 +418,6 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
             <span className="tabular-nums">{pct}%</span> known ·{" "}
             <span className="tabular-nums">{row.total}</span> distinct content
             words
-            <div className="text-[10px] font-normal text-muted">
-              of 1000 ranks — inflections collapse, function words dropped
-            </div>
           </div>
         );
       }}

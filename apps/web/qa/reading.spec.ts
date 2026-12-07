@@ -95,20 +95,26 @@ test(
     await expect(
       page.getByRole("heading", { name: "Reading", exact: true }),
     ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () =>
-          JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0]
-            .progress.sentence,
-      ),
-    ).toBeGreaterThanOrEqual(24);
+    // Back commits locally before the background sync reaches the server.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0]
+              .progress.sentence,
+        ),
+      )
+      .toBe(24);
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
       page.getByRole("button", { name: "Open passage 25" }),
-    ).toBeVisible();
+    ).toBeInViewport();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
     await page.getByRole("button", { name: "Book contents" }).click();
+    await expect(page.getByLabel("Go to passage", { exact: true })).toHaveValue(
+      "25",
+    );
     await expect(page.getByRole("button", { name: /2 · 猫/ })).toBeVisible();
   },
 );

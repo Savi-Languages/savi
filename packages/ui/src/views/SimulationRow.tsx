@@ -437,7 +437,7 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
         <RankHistogram
           bins={bins}
           series={GAIN_SERIES}
-          yLabel="words gained in this bin"
+          yLabel="Words gained"
           heightClass="h-44"
         />
       )}
