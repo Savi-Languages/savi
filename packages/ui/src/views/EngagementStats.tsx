@@ -70,6 +70,7 @@ export default function EngagementStats() {
   const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
+  const [showTable, setShowTable] = useState(false);
 
   const { timeZone, start: todayStart } = useLocalDay();
   // The same account/language library used by Re-listen includes local,
@@ -317,24 +318,43 @@ export default function EngagementStats() {
               streaks, and measured engagement.
             </p>
           )}
-          <Card
-            title={
-              isToday
-                ? "Engaged time by hour"
-                : "Measured and imported time per day"
-            }
-          >
-            {isToday ? (
-              <HourlyChart hours={hours} />
-            ) : (
-              <DailyChart days={days} importedByDay={importedByDay} />
-            )}
-            {!isToday && importedTotal > 0 && (
-              <p className="text-xs text-muted">
-                Gray bars: imported runtime estimates
-              </p>
-            )}
-          </Card>
+          {(!isToday || windowTotal > 0) && (
+            <Card
+              title={
+                isToday
+                  ? "Engaged time by hour"
+                  : "Measured and imported time per day"
+              }
+              action={
+                <button
+                  type="button"
+                  className={
+                    "min-h-12 shrink-0 rounded-lg px-2 text-sm text-accent"
+                  }
+                  onClick={() => setShowTable((open) => !open)}
+                >
+                  {showTable ? "Show chart" : "Show table"}
+                </button>
+              }
+            >
+              {showTable ? (
+                <ActivityTable
+                  hours={isToday ? hours : undefined}
+                  days={days}
+                  importedByDay={importedByDay}
+                />
+              ) : isToday ? (
+                <HourlyChart hours={hours} />
+              ) : (
+                <DailyChart days={days} importedByDay={importedByDay} />
+              )}
+              {!showTable && !isToday && importedTotal > 0 && (
+                <p className="text-xs text-muted">
+                  Gray bars: imported runtime estimates
+                </p>
+              )}
+            </Card>
+          )}
           {windowTotal > 0 && (
             <Card title="How that time was spent">
               <DepthMix days={days} />
@@ -366,16 +386,80 @@ function Panel({ children }: { children: React.ReactNode }) {
 
 function Card({
   title,
+  action,
   children,
 }: {
   title: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-card border border-border bg-surface p-4">
-      <h2 className="text-sm font-medium text-muted">{title}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2 className="text-sm font-medium text-muted">{title}</h2>
+        {action}
+      </div>
       <div className="mt-3">{children}</div>
     </section>
+  );
+}
+
+function ActivityTable({
+  hours,
+  days,
+  importedByDay,
+}: {
+  hours?: LocalHour[];
+  days: LocalDay[];
+  importedByDay: ReadonlyMap<string, number>;
+}) {
+  const periods = hours
+    ? hours.map((h) => ({
+        label: String(h.hour).padStart(2, "0") + ":00",
+        byKind: h.byKind,
+        imported: 0,
+      }))
+    : days.map((d) => ({
+        label: d.day,
+        byKind: d.byKind,
+        imported: importedByDay.get(d.day) ?? 0,
+      }));
+  return (
+    <table className="w-full text-left text-sm">
+      <caption className="sr-only">Recorded learning activity</caption>
+      <thead className="text-muted">
+        <tr>
+          <th scope="col">{hours ? "Local hour" : "Local date"}</th>
+          <th scope="col">Activity</th>
+          <th scope="col" className="text-right">
+            Time
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {periods.flatMap(({ label, byKind, imported }) => {
+          const activity = KIND_ORDER.map((k) => ({
+            name: KIND_META[k].label,
+            ms: byKind[KIND_FIELD[k]] ?? 0,
+          }));
+          if (imported)
+            activity.push({ name: "Imported estimate", ms: imported });
+          return activity
+            .filter(({ ms }) => ms > 0)
+            .map(({ name, ms }) => (
+              <tr key={label + name} className="border-t border-border">
+                <th scope="row" className="py-2 pr-2 font-medium tabular-nums">
+                  {label}
+                </th>
+                <td className="py-2 pr-2 text-muted">{name}</td>
+                <td className="py-2 text-right tabular-nums">
+                  {formatDuration(ms)}
+                </td>
+              </tr>
+            ));
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -419,32 +503,24 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
         <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
           <XAxis
             dataKey="label"
-            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
             axisLine={{ stroke: "var(--color-border)" }}
             tickLine={false}
             interval={2}
             height={40}
             label={{
-              value: "hour of your day",
+              value: "Local hour",
               position: "insideBottom",
               offset: 0,
               fill: "var(--color-muted)",
-              fontSize: 11,
+              fontSize: 13,
             }}
           />
           <YAxis
-            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
             axisLine={false}
             tickLine={false}
-            width={58}
-            label={{
-              value: "engaged time",
-              angle: -90,
-              position: "insideLeft",
-              fill: "var(--color-muted)",
-              fontSize: 11,
-              style: { textAnchor: "middle" },
-            }}
+            width={44}
             tickFormatter={engagementTick}
           />
           <Tooltip
@@ -527,33 +603,25 @@ function DailyChart({
         <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
           <XAxis
             dataKey="label"
-            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
             axisLine={{ stroke: "var(--color-border)" }}
             tickLine={false}
             interval="preserveStartEnd"
             minTickGap={16}
             height={40}
             label={{
-              value: "day (your local time)",
+              value: "Local date",
               position: "insideBottom",
               offset: 0,
               fill: "var(--color-muted)",
-              fontSize: 11,
+              fontSize: 13,
             }}
           />
           <YAxis
-            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
             axisLine={false}
             tickLine={false}
-            width={58}
-            label={{
-              value: "time",
-              angle: -90,
-              position: "insideLeft",
-              fill: "var(--color-muted)",
-              fontSize: 11,
-              style: { textAnchor: "middle" },
-            }}
+            width={44}
             tickFormatter={engagementTick}
           />
           <Tooltip

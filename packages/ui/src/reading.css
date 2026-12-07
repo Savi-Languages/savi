@@ -95,6 +95,17 @@ button.reading-primary,
 .reading-toolbar .reading-tabs button {
   min-height: 48px;
 }
+.reading-toolbar .reading-tabs {
+  flex-wrap: wrap;
+}
+.reading-filter-pair {
+  display: flex;
+  gap: 2px;
+  flex: 1 0 auto;
+}
+.reading-filter-pair button {
+  flex: 1 0 auto;
+}
 .reading-library input,
 .reading-dialog input:not([type="checkbox"]):not([type="file"]),
 .reading-dialog select {
@@ -1806,13 +1817,11 @@ button.reading-primary,
   width: 17px;
   height: 17px;
 }
-.reader-word-run {
-  display: inline-block;
-  vertical-align: baseline;
+.reading-passage .reading-word {
   max-width: 100%;
 }
-.reader-word-run > .reading-word {
-  max-width: 100%;
+.reading-passage p:lang(ja) {
+  line-break: strict;
 }
 .reading-passage[data-bookmarked] .reading-line-tools button {
   color: var(--accent);

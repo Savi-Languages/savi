@@ -131,14 +131,21 @@ export default function ReadingPage({
       <h2>Your library</h2>
       <div className="reading-toolbar">
         <div className="reading-tabs" role="group" aria-label="Reading status">
-          {["all", "reading", "finished", "archived"].map((f) => (
-            <button
-              key={f}
-              aria-pressed={filter === f}
-              onClick={() => setFilter(f)}
-            >
-              {f[0].toUpperCase() + f.slice(1)}
-            </button>
+          {[
+            ["all", "reading"],
+            ["finished", "archived"],
+          ].map((pair) => (
+            <div className="reading-filter-pair" key={pair[0]}>
+              {pair.map((f) => (
+                <button
+                  key={f}
+                  aria-pressed={filter === f}
+                  onClick={() => setFilter(f)}
+                >
+                  {f[0].toUpperCase() + f.slice(1)}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
         <input

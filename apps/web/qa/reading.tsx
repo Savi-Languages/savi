@@ -553,7 +553,9 @@ function App() {
   );
 }
 if (showFixture || wordDialog) {
-  const audio = URL.createObjectURL(sampleAudio(12));
+  const audio = fixtureOptions.has("slowAudio")
+    ? new URL("../../mobile/public/qa-audio.m4a", import.meta.url).href
+    : URL.createObjectURL(sampleAudio(12));
   daemonApi.audioUrl = () => audio;
 }
 const repository = new ReadingRepository();

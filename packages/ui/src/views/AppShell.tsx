@@ -5,7 +5,7 @@
 // this — they own the whole viewport and their own back affordance. Keeping
 // them out is what lets the five pre-SV-22 views carry on unchanged.
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import ErrorBoundary from "./ErrorBoundary";
 import Icon, { type IconName } from "./Icon";
 import {
@@ -49,6 +49,41 @@ function Badge({ count }: { count: number }): ReactNode {
 
 export default function AppShell({ route, badges, children }: Props) {
   const active = route.page;
+  const bottomNav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = bottomNav.current;
+    if (!nav) return;
+    const labels = Array.from(nav.querySelectorAll("button > span"));
+    const layout = () => {
+      if (!nav.clientWidth || !labels.length) return;
+      const style = getComputedStyle(nav);
+      const available =
+        nav.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight);
+      const gap = parseFloat(style.columnGap) || 0;
+      const button = getComputedStyle(labels[0].parentElement!);
+      const widest =
+        Math.max(
+          ...labels.map((label) => label.getBoundingClientRect().width),
+        ) +
+        parseFloat(button.paddingLeft) +
+        parseFloat(button.paddingRight);
+      // The Android text size can double without changing viewport width.
+      // Keep every destination visible, in balanced rows with whole labels.
+      const columns =
+        [PAGES.length, 3, 2, 1].find(
+          (n) => n * widest + (n - 1) * gap <= available,
+        ) ?? 1;
+      nav.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    };
+    layout();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(layout);
+    observer.observe(nav);
+    for (const label of labels) observer.observe(label);
+    return () => observer.disconnect();
+  }, []);
 
   const item = (page: PageId, layout: "side" | "bottom"): ReactNode => {
     const isActive = page === active;
@@ -68,12 +103,16 @@ export default function AppShell({ route, badges, children }: Props) {
         className={
           layout === "side"
             ? `${shared} w-full shrink-0 px-3 py-2.5 text-left text-[15px]`
-            : `${shared} min-h-[52px] flex-1 flex-col justify-center ` +
+            : `${shared} min-h-[52px] min-w-0 flex-col justify-center ` +
               `gap-0.5 px-1 text-[11px]`
         }
       >
         <Icon name={PAGE_ICONS[page]} />
-        <span className={layout === "bottom" ? "leading-none" : undefined}>
+        <span
+          className={
+            layout === "bottom" ? "whitespace-nowrap leading-none" : undefined
+          }
+        >
           {PAGE_LABELS[page]}
         </span>
         {layout === "side" && <Badge count={badges?.[page] ?? 0} />}
@@ -107,9 +146,10 @@ export default function AppShell({ route, badges, children }: Props) {
           where the home indicator would otherwise sit on top of the labels. */}
       <nav
         aria-label="Main"
+        ref={bottomNav}
         className={
-          "flex shrink-0 items-stretch gap-1 border-t border-border " +
-          "bg-surface px-2 pt-1 " +
+          "grid shrink-0 grid-cols-6 items-stretch gap-1 " +
+          "border-t border-border bg-surface px-2 pt-1 " +
           "pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
         }
       >

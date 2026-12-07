@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import EngagementStats from "./EngagementStats";
 import type { EpisodeSummary } from "../lib/types";
@@ -76,6 +77,44 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+it("shows short sessions in seconds in the activity table", async () => {
+  render(createElement(EngagementStats));
+  const toggle = await screen.findByRole("button", { name: "Show table" });
+  expect(screen.getAllByText("30s").length).toBeGreaterThan(0);
+  fireEvent.click(toggle);
+  const table = screen.getByRole("table", {
+    name: "Recorded learning activity",
+  });
+  expect(
+    within(table).getByRole("columnheader", { name: "Local hour" }),
+  ).toBeTruthy();
+  expect(within(table).getByRole("row", { name: /Watching 1m/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show chart" }));
+  expect(screen.queryByRole("table")).toBeNull();
+});
+it("keeps date-only imports out of hourly reports", async () => {
+  const now = new Date();
+  const date = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  mocks.engagement.mockResolvedValue({
+    bucketMs: 900000,
+    buckets: [],
+    importedDays: [{ date, estimatedMs: 36000 }],
+    topSources: [],
+    totals: {},
+  });
+  render(createElement(EngagementStats));
+  expect(await screen.findByText(/36s imported runtime estimate/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show table" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show table" }));
+  expect(
+    screen.getByRole("row", { name: date + " Imported estimate 36s" }),
+  ).toBeTruthy();
+});
 it(
   "names cloud activity from a synced " + "library without a desktop daemon",
   async () => {

@@ -1,0 +1,58 @@
+.simulation-setup {
+  display: grid;
+  gap: 16px;
+  padding-top: 12px;
+}
+
+.simulation-metadata {
+  display: grid;
+  gap: 8px;
+}
+
+.reading-dialog .simulation-setup label {
+  margin: 0;
+  min-width: 0;
+}
+
+.reading-dialog .simulation-season,
+.reading-dialog .simulation-gloss {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.reading-dialog .simulation-season {
+  justify-content: space-between;
+}
+
+.simulation-rates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.simulation-rates label,
+.simulation-runtime {
+  color: var(--muted);
+}
+
+.reading-dialog .simulation-setup input[type="number"] {
+  width: 100%;
+  min-height: 48px;
+}
+
+.simulation-gloss input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+@media (max-width: 350px) {
+  .simulation-rates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

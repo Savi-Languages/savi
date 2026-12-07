@@ -167,6 +167,7 @@ export function ReaderSession({
   backLabel?: string;
 }) {
   const { document: doc } = initial;
+  const isJapanese = /^ja(?:-|$)/i.test(doc.lang);
   const [record, setRecord] = useState(initial),
     [, setPending] = useState(initialPending),
     [error, setError] = useState(""),
@@ -235,15 +236,23 @@ export function ReaderSession({
     prependAnchor = useRef<{ index: number; top: number } | null>(null),
     loadMore = useRef<HTMLButtonElement>(null),
     jumpTo = useRef<number | null>(initial.progress.sentence),
-    lastAudioSave = useRef(initial.progress.audioMs),
-    audioResumed = useRef(false);
+    lastAudioSave = useRef(initial.progress.audioMs);
+  const hasReadings = useMemo(
+    () =>
+      isJapanese ||
+      doc.sentences.some(
+        (s) => s.furigana?.length || s.words?.some((word) => word.reading),
+      ) ||
+      evidence?.sentences.some((s) => s.tokens.some((t) => t.reading)),
+    [doc, evidence, isJapanese],
+  );
   const audioSync = useAudioSync();
   const scrollCheckpoint = useRef<(() => void) | null>(null);
   const restoringPosition = useRef(false);
   async function flush() {
     scrollCheckpoint.current?.();
-    const position = audioResumed.current
-      ? controller.current?.snapshot().timeMs
+    const position = controller.current?.positionRestored
+      ? controller.current.snapshot().timeMs
       : undefined;
     if (position !== undefined && position !== progress.current.audioMs) {
       progress.current = { ...progress.current, audioMs: position };
@@ -331,10 +340,8 @@ export function ReaderSession({
               setPending(false);
               // Applying cloud progress must not schedule another write.
               jump(remote.progress.sentence, false, false);
-              if (controller.current && audioResumed.current) {
-                lastAudioSave.current = remote.progress.audioMs;
-                controller.current.seek(remote.progress.audioMs);
-              }
+              lastAudioSave.current = remote.progress.audioMs;
+              controller.current?.restorePosition(remote.progress.audioMs);
               return true;
             })
             .catch((e) => {
@@ -417,19 +424,12 @@ export function ReaderSession({
     controller.current = player;
     player.setRate(prefs.rate);
     player.setIntensive(prefs.intensive);
-    audioResumed.current = false;
-    const savedAudioMs = progress.current.audioMs;
-    const resume = () => {
-      player.seek(savedAudioMs);
-      audioResumed.current = true;
-    };
-    element.addEventListener("loadedmetadata", resume, { once: true });
-    if (element.readyState >= 1) resume();
+    player.restorePosition(progress.current.audioMs);
     const unsub = player.subscribe(() => {
       const state = player.snapshot();
       setPlayback(state);
       if (
-        audioResumed.current &&
+        player.positionRestored &&
         (Math.abs(state.timeMs - lastAudioSave.current) >= 3000 ||
           (!state.playing && state.timeMs !== lastAudioSave.current))
       ) {
@@ -469,16 +469,14 @@ export function ReaderSession({
       });
     }
     return () => {
-      if (audioResumed.current)
+      if (player.positionRestored)
         progress.current = {
           ...progress.current,
           audioMs: player.snapshot().timeMs,
         };
-      audioResumed.current = false;
       unsub();
       player.dispose();
       controller.current = null;
-      element.removeEventListener("loadedmetadata", resume);
       if ("mediaSession" in navigator) {
         navigator.mediaSession.metadata = null;
         for (const action of [
@@ -1158,14 +1156,16 @@ export function ReaderSession({
               </p>
             )}
             <h3 className="reading-settings-heading">Appearance</h3>
-            <label>
-              <input
-                type="checkbox"
-                checked={prefs.furigana}
-                onChange={(e) => preferences({ furigana: e.target.checked })}
-              />
-              Furigana
-            </label>
+            {hasReadings && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={prefs.furigana}
+                  onChange={(e) => preferences({ furigana: e.target.checked })}
+                />
+                {isJapanese ? "Furigana" : "Pronunciation guides"}
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -1245,9 +1245,14 @@ export function ReaderSession({
                 </label>
               </div>
             </SettingsGroup>
-            <SettingsGroup title="Offline Japanese dictionary" icon="download">
-              <ReadingOfflineDictionary />
-            </SettingsGroup>
+            {doc.lang === "ja" && (
+              <SettingsGroup
+                title="Offline Japanese dictionary"
+                icon="download"
+              >
+                <ReadingOfflineDictionary />
+              </SettingsGroup>
+            )}
             {!hasAnkiFileExport() && (
               <SettingsGroup title="Anki exports" icon="cards">
                 <ReadingExportQueue repository={repository} />
@@ -1429,27 +1434,41 @@ export function ReaderSession({
     </div>
   );
 }
-// Native word buttons break as atomic boxes. Keep closing punctuation with
-// its word and opening brackets with the text they introduce.
-function passageRuns(tokens: ReadingToken[]) {
-  const runs: { token: ReadingToken; index: number; offset: number }[][] = [];
+// The browser can wrap text inside a word button. Placing its punctuation
+// inside the same button keeps Japanese brackets with the name at large sizes.
+function passageWords(tokens: ReadingToken[]) {
+  const words: {
+    token: ReadingToken;
+    index: number;
+    offset: number;
+    prefix: string;
+    suffix: string;
+  }[] = [];
   let offset = 0;
   for (const [index, token] of tokens.entries()) {
-    const last = runs[runs.length - 1];
-    const word = { token, index, offset };
-    const previous = tokens[index - 1]?.text ?? "";
+    const last = words.at(-1);
     if (
-      last &&
-      (/^[\p{Pe}\p{Pf}、。，．！？：；…!?,.:;]+$/u.test(token.text) ||
-        /[\p{Ps}\p{Pi}]$/u.test(previous))
+      !token.lemma &&
+      last?.token.lemma &&
+      /^[\p{Pe}\p{Pf}、。，．！？：；…!?,.:;]+$/u.test(token.text)
     ) {
-      last.push(word);
+      last.suffix += token.text;
     } else {
-      runs.push([word]);
+      let prefix = "";
+      if (token.lemma) {
+        while (words.length) {
+          const previous = words[words.length - 1].token;
+          if (previous.lemma || !/^[\p{Ps}\p{Pi}]+$/u.test(previous.text))
+            break;
+          prefix = previous.text + prefix;
+          words.pop();
+        }
+      }
+      words.push({ token, index, offset, prefix, suffix: "" });
     }
     offset += token.text.length;
   }
-  return runs;
+  return words;
 }
 // Only the active passage receives clock updates; a long book must not rebuild
 // thousands of word buttons on every audio tick.
@@ -1485,7 +1504,7 @@ const ReadingPassage = memo(function ReadingPassage({
     [sentence, evidence],
   );
   const wordIndex = timeMs >= 0 ? activeReadingIndex(tokens, timeMs) : -1;
-  const runs = useMemo(() => passageRuns(tokens), [tokens]);
+  const words = useMemo(() => passageWords(tokens), [tokens]);
   const start = sentence.startMs;
   const play = listen && onSeek && start !== undefined;
   return (
@@ -1506,62 +1525,54 @@ const ReadingPassage = memo(function ReadingPassage({
           </button>
         </div>
         <p lang={lang}>
-          {runs.map((words) => (
-            <span
-              key={words[0].index}
-              className={words.length > 1 ? "reader-word-run" : undefined}
-            >
-              {words.map(({ token, index: i, offset }) => {
-                const rawReading =
-                  token.reading ??
-                  sentence.furigana?.find((r) => r.word === token.text)
-                    ?.reading;
-                const reading =
-                  rawReading && lang === "ja"
-                    ? hiraganaReading(rawReading)
-                    : rawReading;
-                const text =
-                  furigana && reading && reading !== token.text ? (
-                    <ruby>
-                      {token.text}
-                      <rt>{reading}</rt>
-                    </ruby>
-                  ) : (
-                    token.text
-                  );
-                return token.lemma ? (
-                  <ReadingWordButton
-                    key={i}
-                    onHold={
-                      onSeek &&
-                      (token.startMs ?? sentence.startMs) !== undefined
-                        ? () => onSeek(token.startMs ?? sentence.startMs!)
-                        : undefined
-                    }
-                    className={
-                      `reading-word ` +
-                      `${token.status ? `word-${token.status}` : ""} ` +
-                      `${wordIndex === i ? "word-speaking" : ""}`
-                    }
-                    onClick={() =>
-                      onOpen(index, {
-                        ...token,
-                        textOffset: offset,
-                      })
-                    }
-                    aria-label={
-                      `${token.text}${reading ? ` (${reading})` : ""}` +
-                      ": look up"
-                    }
-                  >
-                    {text}
-                  </ReadingWordButton>
-                ) : (
-                  <span key={i}>{text}</span>
-                );
-              })}
-            </span>
-          ))}
+          {words.map(({ token, index: i, offset, prefix, suffix }) => {
+            const rawReading =
+              token.reading ??
+              sentence.furigana?.find((r) => r.word === token.text)?.reading;
+            const reading =
+              rawReading && lang === "ja"
+                ? hiraganaReading(rawReading)
+                : rawReading;
+            const text =
+              furigana && reading && reading !== token.text ? (
+                <ruby>
+                  {token.text}
+                  <rt>{reading}</rt>
+                </ruby>
+              ) : (
+                token.text
+              );
+            return token.lemma ? (
+              <ReadingWordButton
+                key={i}
+                onHold={
+                  onSeek && (token.startMs ?? sentence.startMs) !== undefined
+                    ? () => onSeek(token.startMs ?? sentence.startMs!)
+                    : undefined
+                }
+                className={
+                  `reading-word ` +
+                  `${token.status ? `word-${token.status}` : ""} ` +
+                  `${wordIndex === i ? "word-speaking" : ""}`
+                }
+                onClick={() =>
+                  onOpen(index, {
+                    ...token,
+                    textOffset: offset,
+                  })
+                }
+                aria-label={
+                  `${token.text}${reading ? ` (${reading})` : ""}` + ": look up"
+                }
+              >
+                {prefix}
+                {text}
+                {suffix}
+              </ReadingWordButton>
+            ) : (
+              <span key={i}>{text}</span>
+            );
+          })}
         </p>
       </section>
     </Fragment>

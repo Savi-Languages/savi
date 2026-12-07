@@ -65,8 +65,10 @@ export function kindColors(): Record<ActivityKind, string> {
  *  so an empty day doesn't shout "0m" in a table. */
 export function formatDuration(ms: number): string {
   if (ms <= 0) return "—";
+  if (ms < 1000) return "<1s";
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
   const totalMinutes = Math.round(ms / 60_000);
-  if (totalMinutes < 1) return `${Math.round(ms / 1000)}s`;
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours === 0) return `${minutes}m`;

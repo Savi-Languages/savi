@@ -9,7 +9,7 @@ import {
 test.beforeEach(async ({ page }) => {
   // Fail closed: fixtures cannot contact a real account/provider if an API path
   // accidentally escapes the in-memory client.
-  await page.route("**/*", (route) =>
+  await page.route(/^https?:\/\//, (route) =>
     new URL(route.request().url()).hostname === "127.0.0.1"
       ? route.continue()
       : route.abort(),
@@ -50,8 +50,7 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
         elements
           .filter(
             (el) =>
-              el.getClientRects().length &&
-              el.getBoundingClientRect().height < 44,
+              el.checkVisibility() && el.getBoundingClientRect().height < 44,
           )
           .map((el) => el.textContent?.slice(0, 60)),
       );

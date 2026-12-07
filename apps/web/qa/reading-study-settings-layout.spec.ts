@@ -1,5 +1,42 @@
 import { test, expect } from "@playwright/test";
 
+for (const annotated of [false, true]) {
+  test(`Spanish pronunciation settings follow the data (${annotated})`, async ({
+    page,
+  }) => {
+    await page.goto("/qa/reading.html");
+    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await page.getByLabel("Text or aligned transcript").setInputFiles({
+      name: "Saludo.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          title: "Saludo",
+          lang: "es",
+          sentences: [
+            {
+              text: "Hola",
+              words: annotated
+                ? [{ text: "Hola", reading: "O-la" }]
+                : undefined,
+            },
+          ],
+        }),
+      ),
+    });
+    await page.getByRole("button", { name: "Add to my library" }).click();
+    await page.getByRole("button", { name: "Reader settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "Reader settings" });
+    await expect(dialog.getByText("Offline Japanese dictionary")).toHaveCount(
+      0,
+    );
+    await expect(dialog.getByLabel("Furigana")).toHaveCount(0);
+    await expect(dialog.getByLabel("Pronunciation guides")).toHaveCount(
+      annotated ? 1 : 0,
+    );
+  });
+}
+
 test("the examples checkbox and label share a touch target", async ({
   page,
 }) => {

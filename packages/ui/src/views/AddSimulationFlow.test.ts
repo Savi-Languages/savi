@@ -16,6 +16,7 @@
 
 import { createElement } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -125,6 +126,24 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
 }
 
 describe("AddSimulationFlow — SV-48 movie path", () => {
+  it("keeps late matches out of a newer search", async () => {
+    const hit = { tmdbId: 1, title: "New series", year: 2026, posterUrl: null };
+    let resolve!: (response: ShowSearchResponse) => void;
+    vi.spyOn(api, "mediaSearch")
+      .mockImplementationOnce(() => new Promise((ok) => (resolve = ok)))
+      .mockResolvedValue({ results: [hit] });
+    const flow = renderFlow({ mediaType: "tv" });
+    await flow.search("old");
+    await flow.search("new");
+    await screen.findByText("New series");
+    await act(async () => {
+      resolve({ results: [{ ...hit, title: "Old series" }] });
+    });
+    expect(screen.queryByText("Old series")).toBeNull();
+    expect(screen.getByText("New series")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(screen.queryByText("New series")).toBeNull();
+  });
   it(
     "a film goes straight from search to setup, " + "with no season step",
     async () => {
@@ -148,7 +167,9 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
         genres: ["Fantasy", "Drama"],
         runtimeMinutes: 118,
       };
-      vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
+      vi.spyOn(api, "movieDetail")
+        .mockRejectedValueOnce(new Error("Connection interrupted"))
+        .mockResolvedValue(movieDetail);
 
       const flow = renderFlow({ mediaType: "movie" });
       // The search screen itself must read as a film picker, not a show
@@ -159,6 +180,20 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
 
       await flow.search("pan's labyrinth");
       await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      const minutes = await screen.findByRole<HTMLInputElement>("spinbutton", {
+        name: "Watch minutes/day",
+      });
+      fireEvent.change(minutes, { target: { value: "" } });
+      expect(minutes.value).toBe("");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Fetch subtitles & simulate",
+        }),
+      );
+      expect(flow.phase()).toBe("setup");
+      fireEvent.change(minutes, { target: { value: "15" } });
+      expect(minutes.value).toBe("15");
 
       expect(flow.phase()).toBe("setup");
       expect(flow.queryByTestId("season-picker")).toBeNull();

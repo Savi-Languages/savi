@@ -44,6 +44,110 @@ it("studies the last cue when audio ends between milliseconds", async () => {
   }
 });
 describe("reading audio", () => {
+  it("publishes the restored time at a passage boundary", async () => {
+    const audio = Object.assign(new AudioStub(), { readyState: 4 });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.setIntensive(true);
+      await player.play();
+      audio.currentTime = 3;
+      player.tick();
+      expect(player.snapshot().waiting).toBe(true);
+      const resumed: number[] = [];
+      player.subscribe(() => {
+        const state = player.snapshot();
+        if (player.positionRestored && !state.waiting)
+          resumed.push(state.timeMs);
+      });
+      player.restorePosition(5500);
+      expect(new Set(resumed)).toEqual(new Set([5500]));
+    } finally {
+      player.dispose();
+    }
+  });
+  it("keeps the saved time until that range becomes seekable", () => {
+    let end = 1;
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 1,
+      seekable: { length: 1, start: () => 0, end: () => end },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      expect(player.positionRestored).toBe(false);
+      expect(audio.currentTime).toBe(0);
+      end = 8;
+      audio.dispatchEvent(new Event("progress"));
+      expect(player.positionRestored).toBe(true);
+      expect(player.snapshot().timeMs).toBe(5000);
+      player.restorePosition(15_000);
+      expect(player.positionRestored).toBe(false);
+      player.seek(2000);
+      end = 18;
+      audio.dispatchEvent(new Event("canplay"));
+      expect(player.snapshot().timeMs).toBe(2000);
+    } finally {
+      player.dispose();
+    }
+  });
+  it("clamps an old bookmark once a shorter replacement has loaded", () => {
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      duration: 0,
+      seekable: { length: 1, start: () => 0, end: () => 3 },
+      buffered: { length: 1, start: () => 0, end: () => 3 },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      expect(player.positionRestored).toBe(false);
+      audio.duration = 3;
+      audio.dispatchEvent(new Event("durationchange"));
+      expect(player.snapshot().timeMs).toBe(3000);
+      expect(player.positionRestored).toBe(true);
+    } finally {
+      player.dispose();
+    }
+  });
+  it("runs a clock only during playback or a sleep timer", async () => {
+    vi.useFakeTimers();
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      expect(vi.getTimerCount()).toBe(0);
+      await player.play();
+      audio.dispatchEvent(new Event("playing"));
+      expect(vi.getTimerCount()).toBe(1);
+      player.pause();
+      expect(vi.getTimerCount()).toBe(0);
+      player.setSleep(1);
+      player.setSleep(2);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.setSystemTime(Date.now() - 60_000);
+      vi.advanceTimersByTime(120_000);
+      expect(player.snapshot().sleepUntil).not.toBeNull();
+      vi.advanceTimersByTime(60_000);
+      expect(player.snapshot().sleepUntil).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      await player.play();
+      audio.dispatchEvent(new Event("error"));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      player.dispose();
+    }
+  });
   it(
     "replays the current sentence, restores slow replay speed, and honors " +
       "silence",

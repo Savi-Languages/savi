@@ -1,3 +1,4 @@
+import "./simulationSetup.css";
 // The add-simulation flow (SV-30), rendered inline atop the watchlist (no
 // modals): search a show → pick the season → set the rates → run. The run is
 // the client-driven staging pipeline — one episode-subtitles request per
@@ -92,6 +93,7 @@ export default function AddSimulationFlow({
 
   // ── search ──
   const [query, setQuery] = useState("");
+  const searchRequest = useRef(0);
   const [results, setResults] = useState<ShowSearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<
     "idle" | "busy" | "unavailable" | "error"
@@ -108,14 +110,18 @@ export default function AddSimulationFlow({
   const [seasonNumber, setSeasonNumber] = useState(prefill?.seasonNumber ?? 1);
   const [setup, setSetup] = useState<MediaSetup | null>(null);
   const [setupError, setSetupError] = useState<SaviError | null>(null);
-  const [defaultRuntime, setDefaultRuntime] = useState(FALLBACK_RUNTIME_MIN);
+  const [setupAttempt, setSetupAttempt] = useState(0);
+  const [defaultRuntime, setDefaultRuntime] = useState(
+    String(FALLBACK_RUNTIME_MIN),
+  );
   const [reviewsPerDay, setReviewsPerDay] = useState(
-    prefill?.reviewsPerDay ?? 20,
+    String(prefill?.reviewsPerDay ?? 20),
   );
   const [reviewsEstimated, setReviewsEstimated] = useState(true);
   const [viewMinutesPerDay, setViewMinutesPerDay] = useState(
-    prefill?.viewMinutesPerDay ?? 60,
+    String(prefill?.viewMinutesPerDay ?? 60),
   );
+  const editedRates = useRef({ reviews: false, minutes: false });
   const [watchGlossed, setWatchGlossed] = useState(
     prefill?.watchGlossed ?? true,
   );
@@ -183,14 +189,14 @@ export default function AddSimulationFlow({
           setSetupError(
             toSaviError(e, {
               component: "ui.addSimulationFlow",
-              code: "save_failed",
+              code: "load_failed",
             }),
           ),
       );
     return () => {
       alive = false;
     };
-  }, [picked, seasonNumber, mediaType]);
+  }, [picked, seasonNumber, mediaType, setupAttempt]);
 
   // Rate prefills, once per open. The overview's throughput is the user's own
   // measured pace — unless it is the cold-start default, which must be
@@ -204,8 +210,9 @@ export default function AddSimulationFlow({
     api
       .getReviewOverview(lang)
       .then((overview) => {
-        if (!alive) return;
-        setReviewsPerDay(Math.max(1, Math.round(overview.throughputPerDay)));
+        if (!alive || editedRates.current.reviews) return;
+        const rate = Math.round(overview.throughputPerDay);
+        setReviewsPerDay(String(Math.max(1, Math.min(500, rate))));
         setReviewsEstimated(overview.throughputIsDefault ?? true);
       })
       .catch(() => {});
@@ -213,10 +220,10 @@ export default function AddSimulationFlow({
     api
       .engagementStats({ lang, fromMs: now - 30 * 86_400_000, toMs: now })
       .then((report) => {
-        if (!alive) return;
+        if (!alive || editedRates.current.minutes) return;
         const watchMs = report.totals.watchMs + report.totals.relistenMs;
         const perDay = Math.round(watchMs / 30 / 60_000);
-        if (perDay >= 15) setViewMinutesPerDay(perDay);
+        if (perDay >= 15) setViewMinutesPerDay(String(perDay));
       })
       .catch(() => {});
     return () => {
@@ -329,7 +336,7 @@ export default function AddSimulationFlow({
     setSimulating(true);
     const runtimeOf = (episodeNumber: number): number =>
       setup.episodes.find((e) => e.episodeNumber === episodeNumber)
-        ?.runtimeMinutes ?? defaultRuntime;
+        ?.runtimeMinutes ?? Number(defaultRuntime);
     api
       .simulateMedia({
         lang,
@@ -340,8 +347,8 @@ export default function AddSimulationFlow({
         posterUrl: setup.posterUrl,
         rating: setup.rating,
         genres: setup.genres,
-        reviewsPerDay,
-        viewMinutesPerDay,
+        reviewsPerDay: Number(reviewsPerDay),
+        viewMinutesPerDay: Number(viewMinutesPerDay),
         watchGlossed,
         episodes: eps.map((p) => ({
           episodeNumber: p.episodeNumber,
@@ -395,29 +402,39 @@ export default function AddSimulationFlow({
           <SearchStep
             mediaType={mediaType}
             query={query}
-            setQuery={setQuery}
+            setQuery={(text) => {
+              searchRequest.current++;
+              setQuery(text);
+              setResults(null);
+              setSearchError(null);
+              setSearchState("idle");
+            }}
             results={results}
             state={searchState}
             error={searchError}
             onSearch={() => {
               const q = query.trim();
-              if (q === "") return;
+              if (!q || searchState === "busy") return;
+              const request = ++searchRequest.current;
+              setResults(null);
               setSearchState("busy");
               trackAnalyticsEvent({ event: "simulation_search_submitted" });
               api
                 .mediaSearch(q, mediaType)
                 .then((res) => {
+                  if (request !== searchRequest.current) return;
                   setResults(res.results);
                   setSearchState("idle");
                 })
                 .catch((e) => {
+                  if (request !== searchRequest.current) return;
                   if (e instanceof ApiError && e.status === 501) {
                     setSearchState("unavailable");
                   } else {
                     setSearchError(
                       toSaviError(e, {
                         component: "ui.addSimulationFlow",
-                        code: "save_failed",
+                        code: "load_failed",
                       }),
                     );
                     setSearchState("error");
@@ -437,15 +454,23 @@ export default function AddSimulationFlow({
             mediaType={mediaType}
             setup={setup}
             setupError={setupError}
+            onRetry={() => setSetupAttempt((n) => n + 1)}
             seasonNumber={seasonNumber}
             setSeasonNumber={setSeasonNumber}
             defaultRuntime={defaultRuntime}
             setDefaultRuntime={setDefaultRuntime}
             reviewsPerDay={reviewsPerDay}
-            setReviewsPerDay={setReviewsPerDay}
+            setReviewsPerDay={(value) => {
+              editedRates.current.reviews = true;
+              setReviewsPerDay(value);
+              setReviewsEstimated(false);
+            }}
             reviewsEstimated={reviewsEstimated}
             viewMinutesPerDay={viewMinutesPerDay}
-            setViewMinutesPerDay={setViewMinutesPerDay}
+            setViewMinutesPerDay={(value) => {
+              editedRates.current.minutes = true;
+              setViewMinutesPerDay(value);
+            }}
             watchGlossed={watchGlossed}
             setWatchGlossed={setWatchGlossed}
             hasKeys={hasKeys}
@@ -531,7 +556,7 @@ function SearchStep({
 }) {
   const isTv = mediaType === "tv";
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 pt-3">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -552,7 +577,7 @@ function SearchStep({
         />
         <button
           type="submit"
-          disabled={state === "busy"}
+          disabled={state === "busy" || !query.trim()}
           className={
             "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
             "text-accent-ink disabled:opacity-50"
@@ -573,7 +598,7 @@ function SearchStep({
       )}
 
       {results !== null && results.length > 0 && (
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <ul className="grid gap-2 sm:grid-cols-2">
           {results.map((hit) => (
             <li key={hit.tmdbId}>
               <button
@@ -593,7 +618,9 @@ function SearchStep({
                   />
                 )}
                 <span className="min-w-0">
-                  <span className="block truncate text-text">{hit.title}</span>
+                  <span className="block break-words text-text">
+                    {hit.title}
+                  </span>
                   {hit.year !== null && (
                     <span className="text-xs text-muted">{hit.year}</span>
                   )}
@@ -611,15 +638,16 @@ function SetupStep(props: {
   mediaType: "tv" | "movie";
   setup: MediaSetup | null;
   setupError: SaviError | null;
+  onRetry(): void;
   seasonNumber: number;
   setSeasonNumber(n: number): void;
-  defaultRuntime: number;
-  setDefaultRuntime(n: number): void;
-  reviewsPerDay: number;
-  setReviewsPerDay(n: number): void;
+  defaultRuntime: string;
+  setDefaultRuntime(n: string): void;
+  reviewsPerDay: string;
+  setReviewsPerDay(n: string): void;
   reviewsEstimated: boolean;
-  viewMinutesPerDay: number;
-  setViewMinutesPerDay(n: number): void;
+  viewMinutesPerDay: string;
+  setViewMinutesPerDay(n: string): void;
   watchGlossed: boolean;
   setWatchGlossed(b: boolean): void;
   hasKeys: boolean | null;
@@ -644,8 +672,10 @@ function SetupStep(props: {
       // decision to simulate it gets made, not just on the finished
       // watchlist row. Falls back to the same editable default the missing-
       // runtime notice below offers, so the two never disagree.
-      const runtime = setup.episodes[0]?.runtimeMinutes ?? props.defaultRuntime;
-      metaParts.push(`${Math.round(runtime)} min`);
+      const runtime =
+        setup.episodes[0]?.runtimeMinutes ?? Number(props.defaultRuntime);
+      if (runtime >= 5 || setup.episodes[0]?.runtimeMinutes)
+        metaParts.push(`${Math.round(runtime)} min`);
     }
     if (setup.rating !== null) {
       metaParts.push(
@@ -658,11 +688,21 @@ function SetupStep(props: {
     if (setup.genres.length > 0) metaParts.push(setup.genres.join(", "));
   }
   return (
-    <div className="flex flex-col gap-4">
+    <form className="simulation-setup" onSubmit={(e) => e.preventDefault()}>
       {props.setupError !== null && (
-        <p className="text-sm text-danger">
+        <>
           <FaultNotice fault={props.setupError} />
-        </p>
+          <div className="flex flex-wrap gap-2">
+            {props.onBack && (
+              <button type="button" onClick={props.onBack}>
+                Back
+              </button>
+            )}
+            <button type="button" onClick={props.onRetry}>
+              Retry
+            </button>
+          </div>
+        </>
       )}
       {setup === null && props.setupError === null && (
         <p className="text-sm text-muted">
@@ -672,12 +712,9 @@ function SetupStep(props: {
 
       {setup !== null && (
         <>
-          <div className="flex flex-wrap items-center gap-4 text-sm">
+          <div className="simulation-metadata text-sm">
             {isTv && (
-              <label
-                className="flex items-center gap-1.5 text-muted"
-                data-testid="season-picker"
-              >
+              <label className="simulation-season" data-testid="season-picker">
                 Season
                 <select
                   value={props.seasonNumber}
@@ -713,7 +750,7 @@ function SetupStep(props: {
           </div>
 
           {missingRuntimes > 0 && (
-            <label className="flex items-center gap-1.5 text-sm text-muted">
+            <label className="simulation-runtime text-sm text-muted">
               {isTv ? (
                 <>
                   {missingRuntimes} episode{one ? "" : "s"}{" "}
@@ -726,11 +763,9 @@ function SetupStep(props: {
                 type="number"
                 min={5}
                 value={props.defaultRuntime}
-                onChange={(e) =>
-                  props.setDefaultRuntime(
-                    Math.max(5, Number(e.target.value) || 5),
-                  )
-                }
+                required
+                step="any"
+                onChange={(e) => props.setDefaultRuntime(e.target.value)}
                 className={
                   "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
                   "text-text"
@@ -740,19 +775,17 @@ function SetupStep(props: {
             </label>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-            <label className="flex items-center gap-1.5 text-muted">
-              Reviews/day
+          <div className="simulation-rates text-sm">
+            <label>
+              <span>Reviews/day</span>
               <input
                 type="number"
                 min={0}
                 max={500}
                 value={props.reviewsPerDay}
-                onChange={(e) =>
-                  props.setReviewsPerDay(
-                    Math.max(0, Number(e.target.value) || 0),
-                  )
-                }
+                required
+                step="any"
+                onChange={(e) => props.setReviewsPerDay(e.target.value)}
                 className={
                   "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
                   "text-text"
@@ -762,39 +795,37 @@ function SetupStep(props: {
                 <span className="text-xs">(estimated)</span>
               )}
             </label>
-            <label className="flex items-center gap-1.5 text-muted">
-              Watch minutes/day
+            <label>
+              <span>Watch minutes/day</span>
               <input
                 type="number"
                 min={5}
                 value={props.viewMinutesPerDay}
-                onChange={(e) =>
-                  props.setViewMinutesPerDay(
-                    Math.max(5, Number(e.target.value) || 5),
-                  )
-                }
+                required
+                step="any"
+                onChange={(e) => props.setViewMinutesPerDay(e.target.value)}
                 className={
                   "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
                   "text-text"
                 }
               />
             </label>
-            <label
-              className="flex items-center gap-1.5 text-muted"
-              title={
-                "Glossed watching restudies unknown words inline; unglossed " +
-                "is harder but unaided. The choice changes how the known-% " +
-                "reads and is shown on the watchlist row."
-              }
-            >
-              <input
-                type="checkbox"
-                checked={props.watchGlossed}
-                onChange={(e) => props.setWatchGlossed(e.target.checked)}
-              />
-              Watch with glossing
-            </label>
           </div>
+          <label
+            className="simulation-gloss"
+            title={
+              "Glossed watching restudies unknown words inline; unglossed " +
+              "is harder but unaided. The choice changes how the known-% " +
+              "reads and is shown on the watchlist row."
+            }
+          >
+            <input
+              type="checkbox"
+              checked={props.watchGlossed}
+              onChange={(e) => props.setWatchGlossed(e.target.checked)}
+            />
+            <span>Watch with glossing</span>
+          </label>
 
           {props.hasKeys === false && (
             <div
@@ -817,7 +848,7 @@ function SetupStep(props: {
             </div>
           )}
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {props.onBack !== null && (
               <button
                 type="button"
@@ -832,7 +863,9 @@ function SetupStep(props: {
             )}
             <button
               type="button"
-              onClick={props.onRun}
+              onClick={(e) => {
+                if (e.currentTarget.form?.reportValidity()) props.onRun();
+              }}
               className={
                 "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
                 "text-accent-ink"
@@ -843,7 +876,7 @@ function SetupStep(props: {
           </div>
         </>
       )}
-    </div>
+    </form>
   );
 }
 

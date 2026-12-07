@@ -7,13 +7,13 @@
 .watching-review {
   overflow-wrap: anywhere;
 }
+.watching-review button:not(.review-word),
+.watching-review summary,
+.watching-review label:has(input[type="checkbox"]) {
+  min-height: 48px;
+  align-content: center;
+}
 @media (pointer: coarse), (max-width: 639px) {
-  .watching-review button:not(.review-word),
-  .watching-review summary,
-  .watching-review label:has(input[type="checkbox"]) {
-    min-height: 44px;
-    align-content: center;
-  }
   .watching-review button {
     max-width: 100%;
   }

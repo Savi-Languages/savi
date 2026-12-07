@@ -35,7 +35,9 @@ export class ReadingPlayer {
     sleepUntil: null,
     error: "",
   };
-  private timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
+  private sleepTimer?: ReturnType<typeof setTimeout>;
+  private resumeMs: number | null = null;
   private stopAt: number | null = null;
   private stoppedAtBoundary = false;
   private waitingAfter = -1;
@@ -54,16 +56,19 @@ export class ReadingPlayer {
       this.handlers.push([name, fn]);
     };
     listen("playing", () => {
+      this.timer ??= setInterval(this.tick, 50);
       this.release ??= this.hold();
       this.update({ error: "" });
       this.tick();
     });
     listen("pause", () => {
+      this.stopPolling();
       this.release?.();
       this.release = undefined;
       this.tick();
     });
     listen("ended", () => {
+      this.stopPolling();
       // Native sentence boundaries can surface as `ended`; those still have a
       // stop boundary armed and must never advance the episode.
       const stoppedAtBoundary = this.stopAt !== null || this.stoppedAtBoundary;
@@ -73,9 +78,17 @@ export class ReadingPlayer {
       this.tick();
       if (!stoppedAtBoundary && this.audio.ended) this.onEpisodeEnded?.();
     });
-    listen("timeupdate", () => this.tick());
-    listen("loadedmetadata", () => this.tick());
+    for (const event of [
+      "timeupdate",
+      "loadedmetadata",
+      "durationchange",
+      "progress",
+      "canplay",
+      "seeked",
+    ])
+      listen(event, this.tick);
     listen("error", () => {
+      this.stopPolling();
       this.release?.();
       this.release = undefined;
       this.restore();
@@ -87,7 +100,11 @@ export class ReadingPlayer {
             : "Audio could not load. Try playing it again.",
       });
     });
-    this.timer = setInterval(() => this.tick(), 50);
+    if (!audio.paused && !audio.ended) this.timer = setInterval(this.tick, 50);
+  }
+  private stopPolling() {
+    clearInterval(this.timer);
+    this.timer = undefined;
   }
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
@@ -131,9 +148,59 @@ export class ReadingPlayer {
     } else this.stopAt = null;
     this.audio.setPlaybackBoundary?.(this.stopAt);
   }
+  get positionRestored() {
+    return this.resumeMs === null;
+  }
+  restorePosition(ms: number) {
+    this.resumeMs = Math.max(0, ms);
+    this.tick();
+  }
+  private resumeIfReady() {
+    if (this.resumeMs === null || !this.audio.readyState) return;
+    const { duration, seekable } = this.audio;
+    let target = this.resumeMs / 1000;
+    if (target > 0) {
+      if (!(duration > 0)) return;
+      if (target > duration) {
+        // A partial download can temporarily advertise a shorter duration.
+        // Only clamp an old bookmark once the whole shorter file is present.
+        const { buffered } = this.audio;
+        if (
+          seekable &&
+          (buffered.length !== 1 ||
+            buffered.start(0) > 0.001 ||
+            buffered.end(0) < duration - 0.001)
+        )
+          return;
+        target = duration;
+      }
+      if (seekable) {
+        let available = false;
+        for (let i = 0; i < seekable.length; i++) {
+          if (seekable.start(i) <= target && target <= seekable.end(i)) {
+            available = true;
+            break;
+          }
+        }
+        if (!available) return;
+      }
+    }
+    if (Math.abs(this.audio.currentTime - target) > 0.001) {
+      if (this.audio.seeking) return;
+      this.audio.currentTime = target;
+      if (Math.abs(this.audio.currentTime - target) > 0.001) return;
+    }
+    this.resumeMs = null;
+    this.stoppedAtBoundary = false;
+    this.stopAt = null;
+    this.audio.setPlaybackBoundary?.(null);
+    this.update({ waiting: false, timeMs: Math.round(target * 1000) });
+    this.armIntensive();
+  }
   tick = () => {
+    this.resumeIfReady();
     if (this.state.sleepUntil !== null && Date.now() >= this.state.sleepUntil) {
-      this.update({ sleepUntil: null });
+      this.setSleep(null);
       this.audio.pause();
       this.restore();
     }
@@ -208,13 +275,16 @@ export class ReadingPlayer {
     this.tick();
   }
   seek(ms: number) {
+    this.resumeMs = null;
     this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
     this.audio.setPlaybackBoundary?.(null);
     this.update({ waiting: false });
-    this.audio.currentTime =
-      Math.max(0, Math.min(ms, this.state.durationMs || Infinity)) / 1000;
+    this.audio.currentTime = Math.max(
+      0,
+      Math.min(ms / 1000, this.audio.duration || Infinity),
+    );
     this.armIntensive();
     this.tick();
   }
@@ -289,8 +359,17 @@ export class ReadingPlayer {
     await this.clip(s.startMs!, s.endMs!, slow);
   }
   setSleep(minutes: number | null) {
+    clearTimeout(this.sleepTimer);
     const deadline =
       minutes && minutes > 0 ? Date.now() + minutes * 60000 : null;
+    if (deadline !== null) {
+      const expire = () => {
+        const remaining = deadline - Date.now();
+        if (remaining > 0) this.sleepTimer = setTimeout(expire, remaining);
+        else this.tick();
+      };
+      this.sleepTimer = setTimeout(expire, deadline - Date.now());
+    }
     this.audio.setSleepDeadline?.(deadline);
     this.update({ sleepUntil: deadline });
   }
@@ -298,7 +377,8 @@ export class ReadingPlayer {
     this.audio.setPlaybackBoundary?.(null);
     this.audio.setSleepDeadline?.(null);
     this.pause();
-    clearInterval(this.timer);
+    this.stopPolling();
+    clearTimeout(this.sleepTimer);
     for (const [name, fn] of this.handlers)
       this.audio.removeEventListener(name, fn);
     this.release?.();
