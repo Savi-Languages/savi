@@ -1,6 +1,10 @@
 import { accountSubject } from "./accountSubject";
 import { api, queue } from "./instances";
-import { flaggedActions, studyEpisode } from "./episodeStudy";
+import {
+  episodeStudyFault,
+  flaggedActions,
+  studyEpisode,
+} from "./episodeStudy";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
@@ -20,7 +24,11 @@ export async function flagEpisodeLine(
   }
   if (analyzed && analyzed.owner !== owner)
     throw Error("Account changed. Reopen the episode.");
-  const result = analyzed ? undefined : await studyEpisode(episode, sidecar);
+  const result = analyzed
+    ? undefined
+    : await studyEpisode(episode, sidecar).catch((error: unknown) => {
+        throw episodeStudyFault(error, "ui.lineFlag");
+      });
   if (accountSubject(api.token) !== owner)
     throw Error("Account changed. Reopen the episode.");
   const lemmas =

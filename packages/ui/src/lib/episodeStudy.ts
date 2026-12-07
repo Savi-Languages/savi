@@ -1,4 +1,6 @@
 import { api, daemonApi } from "./instances";
+import { ApiError } from "./api";
+import { toSaviError } from "./saviError";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { AnnotatedResponse, Sidecar, SynthesisReport } from "./types";
@@ -6,6 +8,18 @@ import type { AnnotatedResponse, Sidecar, SynthesisReport } from "./types";
 export interface EpisodeStudy {
   annotated: AnnotatedResponse;
   synthesis: SynthesisReport;
+}
+
+export function episodeStudyFault(error: unknown, component: string) {
+  const missing =
+    error instanceof ApiError &&
+    error.status === 404 &&
+    error.url?.endsWith("/v2/study/episode") &&
+    !error.code;
+  return toSaviError(error, {
+    component,
+    code: missing ? "episode_study_unavailable" : "synthesis_unloadable",
+  });
 }
 // Only share in-flight work; knowledge can change between visits.
 const pending = new Map<string, Promise<EpisodeStudy>>();

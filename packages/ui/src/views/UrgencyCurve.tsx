@@ -74,7 +74,7 @@ function CurveSkeleton() {
         }
       >
         <span>remembered</span>
-        <span className="hidden text-center text-muted/70 sm:block">
+        <span className="hidden text-center text-muted sm:block">
           how faded your words are
         </span>
         <span className="text-right">forgotten</span>
@@ -273,7 +273,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         <span>remembered</span>
         <span
           className={
-            "hidden cursor-help truncate text-center text-muted/70 " +
+            "hidden cursor-help truncate text-center text-muted " +
             "decoration-dotted underline-offset-2 hover:underline sm:block"
           }
           title={

@@ -37,14 +37,22 @@ function Meanings({ entry }: { entry: DictEntry }) {
   );
 }
 
-export default function DictionaryMeanings({ data }: { data: DictResponse }) {
+export default function DictionaryMeanings({
+  data,
+  offline = false,
+}: {
+  data: DictResponse;
+  offline?: boolean;
+}) {
   if (!data.entries.length) return null;
   return (
     <div className="reader-definitions">
       {data.entries.map((entry, i) => (
         <Meanings entry={entry} key={i} />
       ))}
-      {data.lang === "ja" && <small>JMdict / EDRDG</small>}
+      {data.lang === "ja" && (
+        <small>{offline && "Offline dictionary · "}JMdict / EDRDG</small>
+      )}
     </div>
   );
 }

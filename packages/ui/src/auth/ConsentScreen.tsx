@@ -48,73 +48,55 @@ export default function ConsentScreen({ onDecline }: Props) {
       // Keep blocking. Letting the app open with no record on file is the one
       // outcome this screen must never produce.
       setError(
-        toSaviError(e, { component: "ui.consentScreen", code: "save_failed" }),
+        toSaviError(e, {
+          component: "ui.consentScreen",
+          code: "consent_unsaved",
+        }),
       );
       setBusy(false);
     }
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center p-6">
+    <main className="auth">
       <div
         className={
           "flex w-full max-w-lg flex-col gap-5 rounded-card border " +
-          "border-border bg-surface p-6 md:p-8"
+          "border-border bg-surface p-5 md:p-8"
         }
       >
-        <header className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-tight text-text">
-            Savi learns from what you listen to
-          </h1>
-          <p className="text-sm text-muted">
-            Before it starts, here is exactly what that means.
-          </p>
-        </header>
-
-        <ul className="flex flex-col gap-3 text-sm text-muted">
-          <li>
-            <span className="text-text">
-              It listens to your computer's audio
-            </span>{" "}
-            while it runs — whatever is playing, not just Savi. That is the
-            point: the words you already meet become the words it helps you
-            learn.
-          </li>
-          <li>
-            <span className="text-text">
-              Speech is transcribed on this device.
-            </span>{" "}
-            The audio never leaves it and is never written to disk. It exists in
-            memory for a few seconds, long enough to read the words, and is
-            gone.
-          </li>
-          <li>
-            <span className="text-text">
-              What syncs is which words you met, and when
-            </span>{" "}
-            — not recordings, and not a transcript of your day. Sentence
-            snippets are a separate switch in Settings, off unless you turn them
-            on.
-          </li>
-          <li>
-            <span className="text-text">
-              Episodes you capture yourself are the exception
-            </span>
-            , and the only one: those you asked Savi to keep, so you can
-            re-listen to them. They stay on this device unless you switch on
-            cloud sync.
-          </li>
-          <li>
-            <span className="text-text">You can stop it at any time</span> from
-            Settings, and delete your account and its data.
-          </li>
-        </ul>
-
-        <p className="text-sm text-muted">
-          Learning this way still takes real attention and real hours. What Savi
-          removes is the friction around them — noticing the word, writing it
-          down, remembering to come back to it.
-        </p>
+        <h1 className="auth-title">How Savi uses audio</h1>
+        <dl className="consent-facts">
+          <div>
+            <dt>Background listening on your computer</dt>
+            <dd>
+              While Savi runs, it listens to audio from all apps. It transcribes
+              speech on your computer and discards the audio from memory after a
+              few seconds. Background audio is never saved or uploaded.
+            </dd>
+          </div>
+          <div>
+            <dt>Your learning history</dt>
+            <dd>
+              Savi syncs the words you encountered and when you heard them.
+              Sentence snippets sync only if you turn them on in Settings.
+            </dd>
+          </div>
+          <div>
+            <dt>Recordings you keep</dt>
+            <dd>
+              Episodes you choose to capture stay on your device for replay.
+              They sync only if you enable cloud audio sync.
+            </dd>
+          </div>
+          <div>
+            <dt>Your controls</dt>
+            <dd>
+              You can stop background listening in Settings at any time. You can
+              also delete your account and its data.
+            </dd>
+          </div>
+        </dl>
 
         {error !== null && (
           <div>
@@ -131,27 +113,27 @@ export default function ConsentScreen({ onDecline }: Props) {
             onClick={() => void accept()}
             disabled={busy}
             className={
-              "min-h-11 rounded-[10px] bg-accent px-4 py-2 text-sm " +
+              "min-h-12 rounded-[10px] bg-accent px-4 py-2 text-sm " +
               "font-medium text-accent-ink transition-opacity " +
               "hover:opacity-90 disabled:opacity-60 sm:flex-1"
             }
           >
-            {busy ? "Saving…" : "I understand — start listening"}
+            {busy ? "Saving…" : "Allow background listening"}
           </button>
           <button
             type="button"
             onClick={onDecline}
             disabled={busy}
             className={
-              "min-h-11 rounded-[10px] border border-border px-4 py-2 " +
+              "min-h-12 rounded-[10px] border border-border px-4 py-2 " +
               "text-sm text-muted transition-colors hover:border-accent " +
               "hover:text-accent disabled:opacity-60"
             }
           >
-            Not now — sign out
+            Decline and sign out
           </button>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

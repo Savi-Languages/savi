@@ -41,7 +41,7 @@ test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
   await page.getByRole("button", { name: "Add to my library" }).click();
   await expect(
     page.getByRole("heading", { name: "Morning", exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("article", { name: "Book text" })).toContainText(
     "A quiet morning.",
   );

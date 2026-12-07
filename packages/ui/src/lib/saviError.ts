@@ -111,7 +111,9 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   engagement_unloadable: "Your learning time could not be loaded",
   episodes_unloadable: "Those episodes could not be loaded",
   watchlist_unloadable: "Your watchlist could not be loaded",
-  synthesis_unloadable: "That synthesis could not be loaded",
+  synthesis_unloadable: "Vocabulary analysis could not be loaded",
+  episode_study_unavailable:
+    "Vocabulary analysis is unavailable on this server",
   audio_unloadable: "That audio could not be loaded",
   consent_unsaved: "Your choice could not be recorded",
   settings_unsaved: "The setting could not be saved",

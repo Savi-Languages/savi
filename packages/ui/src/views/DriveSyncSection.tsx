@@ -385,8 +385,8 @@ export default function DriveSyncSection({ openExternal }: Props) {
 
   return (
     <div className="field drive-sync">
-      <div className="row-between">
-        <label htmlFor="drive-sync-toggle">Sync audio to Google Drive</label>
+      <label className="settings-toggle" htmlFor="drive-sync-toggle">
+        <span>Sync audio to Google Drive</span>
         <input
           id="drive-sync-toggle"
           type="checkbox"
@@ -394,7 +394,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
           disabled={busy !== null || !settingsLoaded}
           onChange={(e) => onToggle(e.target.checked)}
         />
-      </div>
+      </label>
       <p className="hint">
         Your recordings upload to your own Google Drive; the local copy is
         deleted after upload, and you can play them back from any device.

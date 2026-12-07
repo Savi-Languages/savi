@@ -19,6 +19,28 @@ const line = (
 });
 
 describe("groupTranscriptLines", () => {
+  it("keeps distinct speakers and completed Japanese captions apart", () => {
+    const captions = [
+      "少佐の瞳があります",
+      "少佐の瞳と同じ色です",
+      "（少佐）どうした？",
+      "「本当？」",
+      "そうです",
+    ];
+    const groups = groupTranscriptLines(
+      captions.map((text, i) => line(i, text, i * 800)),
+    );
+    expect(groups.map((group) => transcriptGroupText(group.lines))).toEqual(
+      captions,
+    );
+    expect(
+      groupTranscriptLines([
+        line(1, "分かります", 0),
+        line(2, "が、難しいです", 800),
+      ]),
+    ).toHaveLength(1);
+  });
+
   it(
     "renders adjacent unfinished captions as one thought while retaining " +
       "every source line",

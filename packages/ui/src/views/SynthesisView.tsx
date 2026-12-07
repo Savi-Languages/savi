@@ -1,5 +1,5 @@
 import type { LibraryEpisode } from "../lib/driveLibrary";
-import { studyEpisode } from "../lib/episodeStudy";
+import { episodeStudyFault, studyEpisode } from "../lib/episodeStudy";
 import {
   existingRecap,
   canBuildLocalRecap,
@@ -8,11 +8,11 @@ import {
 import { api as cloudApi } from "../lib/instances";
 import { resolveSidecar } from "../lib/audioSource";
 import { recapPlan } from "../lib/recapPlan";
+import { formatDuration } from "../lib/format";
 import { PlaybackElement } from "../lib/playbackElement";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
-import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
 import { useFakeProgress } from "../lib/fakeProgress";
@@ -54,12 +54,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
       })
       .catch((e: unknown) => {
         if (generation === loadGeneration.current)
-          setError(
-            toSaviError(e, {
-              component: "ui.synthesisView",
-              code: "save_failed",
-            }),
-          );
+          setError(episodeStudyFault(e, "ui.synthesisView"));
       });
   }, [episode]);
 
@@ -145,6 +140,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
 
   const visible = (entries: SynthesisEntry[]) =>
     entries.filter((e) => !removed.has(e.lemma));
+  const lines = episode.lineCount === 1 ? "subtitle line" : "subtitle lines";
 
   const coverage =
     report && report.reportableTokens > 0
@@ -159,36 +155,39 @@ export default function SynthesisView({ episode, onBack }: Props) {
           aria-label="Back to player"
           onClick={onBack}
         >
-          ‹
+          <Icon name="back" size={22} />
         </button>
-        <h1 className="topbar-title">Synthesis — {episode.title}</h1>
+        <h1 className="topbar-title">Study report</h1>
       </header>
 
-      {error !== null && (
-        <div className="center-state">
-          <div>
-            <p>Couldn't load the report.</p>
-            <FaultNotice fault={error} />
-            <button className="primary-btn" onClick={load}>
-              Retry
-            </button>
-          </div>
+      <main className="overlay-body">
+        <div className="study-episode-summary">
+          <h2>{episode.title}</h2>
+          <p>
+            {formatDuration(episode.durationMs)} · {episode.lineCount} {lines}
+          </p>
         </div>
-      )}
+        {error && (
+          <section className="study-report-state" aria-label="Vocabulary">
+            <FaultNotice fault={error} tone="muted" />
+            <button className="linklike" onClick={load}>
+              Retry vocabulary analysis
+            </button>
+          </section>
+        )}
+        {!error && !report && (
+          <p className="study-report-state" role="status">
+            Analyzing vocabulary…
+          </p>
+        )}
+        {report && coverage !== null && (
+          <p className="coverage">
+            You knew <strong>{coverage}%</strong> of this episode (
+            {report.knownTokens} of {report.reportableTokens} tokens).
+          </p>
+        )}
 
-      {error === null && report === null && (
-        <div className="center-state">Crunching the episode…</div>
-      )}
-
-      {error === null && report !== null && (
-        <main className="overlay-body">
-          {coverage !== null && (
-            <p className="coverage">
-              You knew <strong>{coverage}%</strong> of this episode (
-              {report.knownTokens} of {report.reportableTokens} tokens).
-            </p>
-          )}
-
+        {(report || recap) && (
           <section>
             <h2 className="syn-h">
               Recap reel{" "}
@@ -212,52 +211,57 @@ export default function SynthesisView({ episode, onBack }: Props) {
                 <p className="recap-notice">{recapNotice}</p>
               )}
               {recapBusy && <FakeProgressBar value={recapProgress} />}
-              {recap === null ? (
-                <button
-                  className="primary-btn recap-build"
-                  onClick={buildRecap}
-                  disabled={recapBusy}
-                  aria-busy={recapBusy}
-                >
-                  {recapBusy ? "Building…" : "Build recap"}
-                </button>
-              ) : (
-                <button
-                  className="linklike recap-rebuild"
-                  onClick={buildRecap}
-                  disabled={recapBusy}
-                  aria-busy={recapBusy}
-                >
-                  {recapBusy ? "Rebuilding…" : "Rebuild"}
-                </button>
-              )}
+              {report &&
+                (recap === null ? (
+                  <button
+                    className="primary-btn recap-build"
+                    onClick={buildRecap}
+                    disabled={recapBusy}
+                    aria-busy={recapBusy}
+                  >
+                    {recapBusy ? "Building…" : "Build recap"}
+                  </button>
+                ) : (
+                  <button
+                    className="linklike recap-rebuild"
+                    onClick={buildRecap}
+                    disabled={recapBusy}
+                    aria-busy={recapBusy}
+                  >
+                    {recapBusy ? "Rebuilding…" : "Rebuild"}
+                  </button>
+                ))}
             </div>
           </section>
+        )}
 
-          <WordSection
-            title="New words"
-            hint="first encounter"
-            entries={visible(report.new)}
-            onKnown={markKnown}
-          />
-          <WordSection
-            title="Word box"
-            hint="seen before, not known yet"
-            entries={visible(report.wordBox)}
-            onKnown={markKnown}
-          />
+        {report && (
+          <>
+            <WordSection
+              title="New words"
+              hint="first encounter"
+              entries={visible(report.new)}
+              onKnown={markKnown}
+            />
+            <WordSection
+              title="Word box"
+              hint="seen before, not known yet"
+              entries={visible(report.wordBox)}
+              onKnown={markKnown}
+            />
 
-          {visible(report.new).length === 0 &&
-            visible(report.wordBox).length === 0 && (
-              <div className="center-state">
-                <span className="inline-flex items-center gap-2">
-                  <Icon name="sparkles" size={18} className="text-accent" />
-                  Nothing unknown left in this episode.
-                </span>
-              </div>
-            )}
-        </main>
-      )}
+            {visible(report.new).length === 0 &&
+              visible(report.wordBox).length === 0 && (
+                <div className="center-state">
+                  <span className="inline-flex items-center gap-2">
+                    <Icon name="sparkles" size={18} className="text-accent" />
+                    Nothing unknown left in this episode.
+                  </span>
+                </div>
+              )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

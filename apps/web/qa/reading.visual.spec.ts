@@ -165,7 +165,7 @@ test(
     await page.getByText("Ask a follow-up").click();
     await shot(page, info, "follow-up");
     await page
-      .getByRole("button", { name: "Already know this word", exact: true })
+      .getByRole("button", { name: "Mark known", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "Read", exact: true }).click();

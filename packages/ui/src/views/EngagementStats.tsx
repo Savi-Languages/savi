@@ -147,7 +147,7 @@ export default function EngagementStats() {
           setError(
             toSaviError(e, {
               component: "ui.engagementStats",
-              code: "save_failed",
+              code: "engagement_unloadable",
             }),
           );
       })
@@ -335,10 +335,7 @@ export default function EngagementStats() {
             )}
           </Card>
           {windowTotal > 0 && (
-            <Card
-              title="How that time was spent"
-              hint="ordered deepest to shallowest"
-            >
+            <Card title="How that time was spent">
               <DepthMix days={days} />
             </Card>
           )}
@@ -368,19 +365,14 @@ function Panel({ children }: { children: React.ReactNode }) {
 
 function Card({
   title,
-  hint,
   children,
 }: {
   title: string;
-  hint?: string;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-card border border-border bg-surface p-4">
-      <h2 className="text-sm font-medium text-muted">
-        {title}
-        {hint && <span className="ml-2 font-normal text-muted/70">{hint}</span>}
-      </h2>
+      <h2 className="text-sm font-medium text-muted">{title}</h2>
       <div className="mt-3">{children}</div>
     </section>
   );

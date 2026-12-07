@@ -38,6 +38,7 @@ test(
       .getByRole("button", { name: "木の葉: look up", exact: true })
       .first()
       .click();
+    await page.getByText("Dictionary details", { exact: true }).click();
     await expect(page.getByRole("alert")).toContainText(
       "limited sample dictionary",
     );

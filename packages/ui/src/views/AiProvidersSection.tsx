@@ -126,39 +126,45 @@ export default function AiProvidersSection() {
       )}
 
       <form
-        className="flex flex-wrap items-center gap-2"
+        className="settings-key-form"
         onSubmit={(e) => {
           e.preventDefault();
           add();
         }}
       >
-        <select
-          value={provider}
-          onChange={(e) => setProvider(e.target.value)}
-          className={
-            "rounded-md border border-border bg-bg px-2 py-1.5 text-sm " +
-            "text-text"
-          }
-        >
-          {AI_PROVIDERS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <input
-          value={newKey}
-          onChange={(e) => setNewKey(e.target.value)}
-          placeholder="API key"
-          // type=password so a key isn't left on screen; it is write-only
-          // anyway, so there is nothing to reveal later.
-          type="password"
-          autoComplete="off"
-          className={
-            "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
-            "py-1.5 text-sm text-text"
-          }
-        />
+        <label>
+          Provider
+          <select
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+            className={
+              "rounded-md border border-border bg-bg px-2 py-1.5 text-sm " +
+              "text-text"
+            }
+          >
+            {AI_PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          API key
+          <input
+            value={newKey}
+            onChange={(e) => setNewKey(e.target.value)}
+            // type=password so a key isn't left on screen; it is write-only
+            // anyway, so there is nothing to reveal later.
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            className={
+              "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
+              "py-1.5 text-sm text-text"
+            }
+          />
+        </label>
 
         <button
           type="submit"
@@ -169,7 +175,7 @@ export default function AiProvidersSection() {
             "hover:text-accent disabled:opacity-50"
           }
         >
-          {adding ? "Adding…" : "Add"}
+          {adding ? "Adding…" : "Add key"}
         </button>
       </form>
 

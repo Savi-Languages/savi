@@ -44,7 +44,7 @@
   /* Status. styles.css referenced these with fallbacks but never defined
    * them, so they silently resolved to the fallback everywhere; defining them
    * here makes them real and tunable. */
-  --color-danger: #d9534f;
+  --color-danger: #ef827b;
   --color-success: #2e9e5b;
   --color-warning: #c9821a;
 

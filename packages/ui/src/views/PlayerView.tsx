@@ -71,7 +71,7 @@ import {
 } from "../lib/transcriptGrouping";
 import type { AnnotatedToken, Sidecar, SidecarLine } from "../lib/types";
 
-import { studyEpisode } from "../lib/episodeStudy";
+import { episodeStudyFault, studyEpisode } from "../lib/episodeStudy";
 import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
@@ -91,10 +91,11 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
-export function blocksPlayerShortcut(target: EventTarget | null) {
+export function blocksPlayerShortcut(target: EventTarget | null, key?: string) {
   return (
     target instanceof Element &&
     Boolean(
+      (key === " " && target.closest("button, summary, a[href]")) ||
       target.closest(
         "dialog, .sleep-timer, input, select, textarea, " +
           '[contenteditable]:not([contenteditable="false"])',
@@ -123,6 +124,7 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  covered?: boolean;
   /** Start immediately when this screen was reached by episode completion. */
   autoPlay?: boolean;
   onBack(): void;
@@ -133,6 +135,7 @@ interface Props {
 
 export default function PlayerView({
   episode,
+  covered = false,
   autoPlay = false,
   onBack,
   onSynthesis,
@@ -150,6 +153,7 @@ export default function PlayerView({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
   const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
+  const [flagGroup, setFlagGroup] = useState<number | null>(null);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const currentMsRef = useRef(0);
@@ -173,7 +177,8 @@ export default function PlayerView({
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   // Analyzers can supply word status with or without pronunciation readings.
   const wordTools = useWordToolsPreference();
-  const [studyError, setStudyError] = useState<string | null>(null);
+  const [studyError, setStudyError] = useState<SaviError | null>(null);
+  const [studyPending, setStudyPending] = useState(false);
   const [studyRevision, setStudyRevision] = useState(0);
   const [flagLemmas, setFlagLemmas] = useState(
     new Map<number, { owner: string; lemmas: readonly string[] }>(),
@@ -564,7 +569,10 @@ export default function PlayerView({
       .catch((e: unknown) => {
         if (!cancelled)
           setError(
-            toSaviError(e, { component: "ui.playerView", code: "save_failed" }),
+            toSaviError(e, {
+              component: "ui.playerView",
+              code: "episodes_unloadable",
+            }),
           );
       });
     return () => {
@@ -931,6 +939,7 @@ export default function PlayerView({
     if (!sidecar || !wordTools.enabled) {
       setAnnotated(new Map());
       setStudyError(null);
+      setStudyPending(false);
       return;
     }
     let cancelled = false;
@@ -940,10 +949,12 @@ export default function PlayerView({
     } catch {
       owner = null;
     }
-    setStudyError(null);
+    setStudyPending(true);
     studyEpisode(episode, sidecar)
       .then(({ annotated: r }) => {
         if (!cancelled) {
+          setStudyError(null);
+          setStudyPending(false);
           setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
           const flagLemmas = new Map<
             number,
@@ -956,16 +967,11 @@ export default function PlayerView({
           setFlagLemmas(flagLemmas);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled) {
           setAnnotated(new Map());
-          setStudyError(
-            (episode.lang ?? sidecar.lang) === "ja"
-              ? "Word colors and furigana are unavailable. You can still " +
-                  "tap Japanese words for definitions."
-              : "Word tools could not load. You can still listen to the " +
-                  "recording.",
-          );
+          setStudyPending(false);
+          setStudyError(episodeStudyFault(error, "ui.playerView"));
         }
       });
     return () => {
@@ -1417,8 +1423,16 @@ export default function PlayerView({
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
+    if (covered) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
+      if (
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        blocksPlayerShortcut(e.target, e.key)
+      )
+        return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -1432,7 +1446,7 @@ export default function PlayerView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPrev, goNext, togglePlay]);
+  }, [covered, goPrev, goNext, togglePlay]);
 
   useEffect(() => {
     setPlaybackMediaInfo(audioRef.current, {
@@ -1608,6 +1622,23 @@ export default function PlayerView({
   };
 
   const shownError = error ?? audioError;
+  const flagButton = (line: SidecarLine, transcript: Sidecar) => (
+    <LineFlagButton
+      key={line.index}
+      episodeId={episode.id}
+      lineId={line.index}
+      onFlag={() => {
+        if (!daemonBacked && studyError?.code === "episode_study_unavailable")
+          return Promise.reject(studyError);
+        return flagEpisodeLine(
+          episode,
+          transcript,
+          line.index,
+          flagLemmas.get(line.index),
+        );
+      }}
+    />
+  );
   const transcriptGroups = useMemo(
     () => groupTranscriptLines(sidecar?.lines ?? []),
     [sidecar],
@@ -1615,10 +1646,10 @@ export default function PlayerView({
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="screen">
+    <div className="screen" inert={covered} hidden={covered}>
       <header className="topbar">
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
-          ‹
+          <Icon name="back" size={22} />
         </button>
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
         <button
@@ -1674,12 +1705,6 @@ export default function PlayerView({
             legacyId={episode.id}
             onRecover={(ms) => seekToMs(resumePositionMs(ms, durationMs))}
           />
-          <p className="transcript-hint">
-            {wordTools.enabled
-              ? "Tap a word for its meaning · tap a time to play from " +
-                "that line."
-              : "Tap a time to play from that line."}
-          </p>
           {transcriptGroups.map((group) => (
             <div
               key={group.positions[0]}
@@ -1701,7 +1726,8 @@ export default function PlayerView({
                 onClick={() => playFromLine(group.lines[0])}
                 aria-label={`Play from ${formatDuration(group.startMs)}`}
               >
-                {formatDuration(group.startMs)}
+                <Icon name="play" size={12} />
+                <span>{formatDuration(group.startMs)}</span>
               </button>
               <span className="line-text">
                 {group.lines.map((line, index) => (
@@ -1710,22 +1736,47 @@ export default function PlayerView({
                       ? transcriptJoiner(group.lines[index - 1].text, line.text)
                       : null}
                     {renderLineText(line)}
-                    <LineFlagButton
-                      key={`${episode.id}:${line.index}`}
-                      episodeId={episode.id}
-                      lineId={line.index}
-                      onFlag={() =>
-                        flagEpisodeLine(
-                          episode,
-                          sidecar,
-                          line.index,
-                          flagLemmas.get(line.index),
-                        )
-                      }
-                    />
                   </Fragment>
                 ))}
               </span>
+              {group.lines.length === 1 ? (
+                <div className="line-flag-action">
+                  {flagButton(group.lines[0], sidecar)}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="line-flag-button"
+                    aria-label={
+                      "Flag a line at " + formatDuration(group.startMs)
+                    }
+                    aria-controls={`flag-lines-${group.positions[0]}`}
+                    aria-expanded={flagGroup === group.positions[0]}
+                    onClick={() =>
+                      setFlagGroup(
+                        flagGroup === group.positions[0]
+                          ? null
+                          : group.positions[0],
+                      )
+                    }
+                  >
+                    <Icon name="flag" size={16} />
+                  </button>
+                  <div
+                    className="line-flag-choices"
+                    id={`flag-lines-${group.positions[0]}`}
+                    hidden={flagGroup !== group.positions[0]}
+                  >
+                    {group.lines.map((line) => (
+                      <div key={line.index}>
+                        <span>{line.text}</span>
+                        {flagButton(line, sidecar)}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           ))}
         </main>
@@ -1749,7 +1800,7 @@ export default function PlayerView({
               >
                 <button
                   type="button"
-                  className={!condensed.enabled ? "on" : ""}
+                  className={!condensed.enabled ? "reading-primary" : ""}
                   aria-pressed={!condensed.enabled}
                   onClick={() => setCondensedPlayback(api, false)}
                 >
@@ -1757,7 +1808,7 @@ export default function PlayerView({
                 </button>
                 <button
                   type="button"
-                  className={condensed.enabled ? "on" : ""}
+                  className={condensed.enabled ? "reading-primary" : ""}
                   aria-pressed={condensed.enabled}
                   onClick={() => setCondensedPlayback(api, true)}
                 >
@@ -1773,21 +1824,18 @@ export default function PlayerView({
             </section>
 
             {(annotated.size > 0 || studyError) && (
-              <section
-                className="player-settings-section"
-                aria-label="Transcript display"
-              >
-                <h3>Transcript</h3>
+              <SettingsGroup title="Transcript display" icon="captions">
                 {studyError ? (
-                  <p className="player-settings-note" role="status">
-                    {studyError}{" "}
+                  <div className="player-settings-note">
+                    <FaultNotice fault={studyError} tone="muted" />
                     <button
                       className="linklike"
+                      disabled={studyPending}
                       onClick={() => setStudyRevision((n) => n + 1)}
                     >
-                      Retry word tools
+                      {studyPending ? "Retrying…" : "Retry word tools"}
                     </button>
-                  </p>
+                  </div>
                 ) : (
                   <div className="transcript-tools">
                     {hasReadings && (
@@ -1814,7 +1862,7 @@ export default function PlayerView({
                     </button>
                   </div>
                 )}
-              </section>
+              </SettingsGroup>
             )}
             {episodeLang === "ja" && wordTools.enabled && (
               <SettingsGroup
@@ -1834,6 +1882,7 @@ export default function PlayerView({
               </div>
             </SettingsGroup>
             <TargetWordsPanel
+              initiallyCollapsed
               source={`capture:${episode.captureId ?? episode.id}`}
               title={
                 episode.show ? `${episode.show}/${episode.title}` : episode.id
@@ -1929,8 +1978,8 @@ export default function PlayerView({
           <button
             className="speed-btn"
             onClick={cycleSpeed}
-            aria-label="Playback speed"
           >
+            <span className="sr-only">Playback speed </span>
             {speed.toFixed(2).replace(/0$/, "")}×
           </button>
           <button

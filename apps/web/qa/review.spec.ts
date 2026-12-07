@@ -461,6 +461,42 @@ test("the review menu renders every option in one card style", async ({
   expect(errors).toEqual([]);
 });
 
+test("first-run audio terms and both decisions fit the screen", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=consent");
+  await expect(
+    page.getByRole("heading", { name: "How Savi uses audio" }),
+  ).toBeVisible();
+  const decline = page.getByRole("button", { name: "Decline and sign out" });
+  await decline.scrollIntoViewIfNeeded();
+  await expect(decline).toBeInViewport();
+  await checkLayout(page, info, "capture-consent");
+});
+
+test("grouped captions keep flags outside the sentence", async ({ page }) => {
+  await page.goto("/qa/?surface=player&grouped=1");
+  const choices = page.getByRole("button", {
+    name: "Flag a line at 0:00",
+  });
+  await expect(choices).toBeVisible();
+  await expect(page.locator(".line-text .line-flag-button")).toHaveCount(0);
+  await expect(page.locator(".line-text").first()).toContainText(
+    "本当ですか？",
+  );
+  await choices.focus();
+  await page.keyboard.press("Space");
+  await expect(choices).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByRole("button", { name: "Flag line 1 for review" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Flag line 2 for review" }),
+  ).toBeVisible();
+  await choices.click();
+  await expect(choices).toHaveAttribute("aria-expanded", "false");
+});
+
 test("the player draws its controls as icons, not glyphs", async ({
   page,
 }, info) => {

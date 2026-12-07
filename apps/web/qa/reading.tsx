@@ -3,6 +3,7 @@ import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
 import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
 import { sampleAudio } from "./sampleAudio";
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
@@ -514,6 +515,7 @@ daemonApi.setBaseUrl(fixtureOptions.has("legacyCloud") ? "" : location.origin);
 daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
+  const showSearch = useState("");
   if (wordDialog === "episode")
     return (
       <PlayerView
@@ -528,7 +530,7 @@ function App() {
   ) : (
     <AppShell route={{ page: "reading" }}>
       {route.page === "reading" && route.shows ? (
-        <ReadingShowsPage showKey={route.showKey} />
+        <ReadingShowsPage showKey={route.showKey} search={showSearch} />
       ) : (
         <ReadingPage />
       )}

@@ -8,6 +8,7 @@ test(
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Anki exports", { exact: true }).click();
     await page
       .getByRole("button", { name: "Retry pending exports", exact: true })
       .click();

@@ -29,6 +29,7 @@ interface Props {
   title: string;
   lang: string;
   playing?: boolean;
+  initiallyCollapsed?: boolean;
   onTargets?(targets: TargetWord[]): void;
 }
 export default function TargetWordsPanel({
@@ -36,6 +37,7 @@ export default function TargetWordsPanel({
   title,
   lang,
   playing = false,
+  initiallyCollapsed = false,
   onTargets,
 }: Props) {
   const [identity, setIdentity] = useState<MediaIdentity | null>(null);
@@ -48,7 +50,7 @@ export default function TargetWordsPanel({
   const [error, setError] = useState<SaviError | null>(null);
   const [notice, setNotice] = useState("");
   const [matching, setMatching] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed);
   const revision = useRef(0);
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -300,17 +302,10 @@ export default function TargetWordsPanel({
           {collapsed ? "⌄" : "⌃"}
         </span>
       </button>
-      {collapsed ? (
-        <p className="text-sm text-muted">
-          A short personalized list from this episode’s subtitles and your
-          learning history.
-        </p>
-      ) : (
+      {!collapsed && (
         <div id="target-words-details">
           <p className="text-sm text-muted">
-            Savi compares this episode’s subtitle vocabulary with words you
-            already know, are learning, or have dismissed, then suggests a short
-            list worth noticing. It never changes playback.
+            Suggested from this episode’s subtitles and your study history.
           </p>
           <div className="mt-2">
             <button

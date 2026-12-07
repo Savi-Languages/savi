@@ -600,10 +600,63 @@ button.reading-primary,
   padding: 8px 0;
 }
 .reading-drop {
-  border: 1px dashed var(--border, #2a313c);
+  border: 1px solid var(--border, #2a313c);
   border-radius: 12px;
-  padding: 12px 16px;
-  margin: 20px 0;
+  background: var(--surface-2, #20262f);
+  margin: 16px 0;
+}
+.reading-drop .reading-import-file {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  min-height: 64px;
+  cursor: pointer;
+}
+.reading-import-file + .reading-import-file {
+  border-top: 1px solid var(--border, #2a313c);
+}
+.reading-import-file:focus-within {
+  outline: 2px solid var(--accent, #4cc2ff);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+.reading-import-file strong,
+.reading-import-file small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.reading-import-file strong { font-size: 15px; }
+.reading-import-file small { margin-top: 3px; line-height: 1.4; }
+.reading-import-file > :is(svg, span:last-of-type) {
+  color: var(--accent, #4cc2ff);
+}
+.reading-import-file > span:last-of-type { font-weight: 600; }
+.reading-import-file input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.reading-import-file:has(input:disabled) {
+  opacity: .6;
+  cursor: default;
+}
+.reading-import-storage summary {
+  display: list-item;
+  align-content: center;
+  min-height: 48px;
+  cursor: pointer;
+  color: var(--muted, #98a0ab);
+}
+.reading-import-storage p {
+  margin: 0 0 12px;
+  color: var(--muted, #98a0ab);
 }
 .reading-overlay {
   position: fixed;
@@ -1772,6 +1825,7 @@ button.reading-primary,
 .reader-timeline {
   display: grid;
   grid-template-columns: 1fr auto;
+  grid-template-rows: minmax(32px, 1fr) auto;
   flex: 1;
   min-width: 0;
   color: var(--muted);
@@ -1780,10 +1834,23 @@ button.reading-primary,
 }
 .reader-timeline input {
   grid-column: 1 / -1;
+  grid-row: 1 / 3;
   width: 100%;
-  height: 28px;
+  height: 48px;
+  padding-bottom: 12px;
   margin: 0;
   accent-color: var(--accent);
+}
+.reader-timeline span {
+  grid-row: 2;
+  pointer-events: none;
+}
+.reader-timeline span:last-child {
+  grid-column: 2;
+  text-align: end;
+}
+.reader-timeline span:first-of-type {
+  grid-column: 1;
 }
 .reader-playback-menu small {
   font-size: .72rem;

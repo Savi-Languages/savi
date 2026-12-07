@@ -106,9 +106,8 @@ export default function ApiKeysSection() {
           OpenSubtitles API keys
         </h2>
         <p className="text-sm text-muted">
-          Used by the show selector to fetch subtitles for simulations. Free
-          keys allow ~20 downloads a day; add several to rotate past the quota.
-          Get one free at opensubtitles.com → API consumers.
+          Used to fetch subtitles for show and film simulations. Get a key from
+          OpenSubtitles’ API consumers page.
         </p>
       </div>
 
@@ -145,35 +144,38 @@ export default function ApiKeysSection() {
           ))}
         </ul>
       )}
-      {keys !== null && keys.length === 0 && (
-        <p className="text-sm text-muted">No keys yet.</p>
-      )}
-
       <form
-        className="flex flex-wrap items-center gap-2"
+        className="settings-key-form"
         onSubmit={(e) => {
           e.preventDefault();
           add();
         }}
       >
-        <input
-          value={newKey}
-          onChange={(e) => setNewKey(e.target.value)}
-          placeholder="API key"
-          className={
-            "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
-            "py-1.5 text-sm text-text"
-          }
-        />
-        <input
-          value={newLabel}
-          onChange={(e) => setNewLabel(e.target.value)}
-          placeholder="label (optional)"
-          className={
-            "w-36 rounded-md border border-border bg-bg px-3 py-1.5 text-sm " +
-            "text-text"
-          }
-        />
+        <label>
+          OpenSubtitles API key
+          <input
+            value={newKey}
+            onChange={(e) => setNewKey(e.target.value)}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            className={
+              "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 " +
+              "py-1.5 text-sm text-text"
+            }
+          />
+        </label>
+        <label>
+          Label (optional)
+          <input
+            value={newLabel}
+            onChange={(e) => setNewLabel(e.target.value)}
+            className={
+              "rounded-md border border-border bg-bg px-3 py-1.5 text-sm " +
+              "text-text"
+            }
+          />
+        </label>
         <button
           type="submit"
           disabled={adding || newKey.trim() === ""}
@@ -183,7 +185,7 @@ export default function ApiKeysSection() {
             "hover:text-accent disabled:opacity-50"
           }
         >
-          {adding ? "Adding…" : "Add"}
+          {adding ? "Adding…" : "Add key"}
         </button>
       </form>
     </section>

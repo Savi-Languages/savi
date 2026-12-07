@@ -172,7 +172,8 @@ it("Explore lets the learner hide dialogue after revealing it", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   render(createElement(ImmersionStudio, { onBack: () => {} }));
   await screen.findByRole("button", { name: "Reveal dialogue" });
-  fireEvent.click(screen.getByRole("button", { name: "Explore" }));
+  fireEvent.click(screen.getByText(/Viewing mode ·/));
+  fireEvent.click(await screen.findByRole("button", { name: "Explore" }));
   await screen.findByRole("button", { name: "Hide dialogue" });
   fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
   expect(screen.queryByText("準備に手間取った")).toBeNull();

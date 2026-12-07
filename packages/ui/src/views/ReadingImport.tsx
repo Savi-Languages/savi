@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
   parseReadingImport,
@@ -19,6 +19,45 @@ import {
   resumeReadingAlignment,
 } from "../lib/readingLocalTools";
 import ReadingDialog from "./ReadingDialog";
+import Icon, { type IconName } from "./Icon";
+
+function ImportFile({
+  label,
+  icon,
+  file,
+  formats,
+  accept,
+  disabled,
+  onChoose,
+}: {
+  label: string;
+  icon: IconName;
+  file: File | null;
+  formats: string;
+  accept: string;
+  disabled: boolean;
+  onChoose(files: FileList | null): void;
+}) {
+  const description = useId();
+  return (
+    <label className="reading-import-file">
+      <Icon name={icon} size={21} />
+      <span>
+        <strong>{label}</strong>
+        <small id={description}>{file?.name ?? formats}</small>
+      </span>
+      <span aria-hidden="true">{file ? "Change" : "Choose"}</span>
+      <input
+        type="file"
+        aria-label={label}
+        aria-describedby={description}
+        accept={accept}
+        disabled={disabled}
+        onChange={(event) => onChoose(event.target.files)}
+      />
+    </label>
+  );
+}
 interface SavedFile {
   name: string;
   type: string;
@@ -269,14 +308,14 @@ export default function ReadingImport({
         onClose();
       }}
     >
-      <p>
-        {origin === "device-capture"
-          ? "This transcript is saved locally unless transcript sync is " +
-            "enabled in Settings. Translations you enable and explicit " +
-            "study actions may send selected passages."
-          : "Your text syncs to your Savi account."}{" "}
-        Audio stays on this device until you choose Drive sync.
-      </p>
+      {origin === "device-capture" && (
+        <p>
+          This transcript is saved locally unless transcript sync is enabled in
+          Settings. Translations you enable and explicit study actions may send
+          selected passages. Audio stays on this device until you choose Drive
+          sync.
+        </p>
+      )}
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
@@ -293,28 +332,24 @@ export default function ReadingImport({
           choose(e.dataTransfer.files);
         }}
       >
-        <label>
-          Text or aligned transcript
-          <input
-            type="file"
-            disabled={busy || restoring}
-            accept=".txt,.md,.srt,.vtt,.json,.pdf"
-            onChange={(e) => choose(e.target.files)}
-          />
-        </label>
-        <small>
-          {text?.name ?? "TXT, Markdown, PDF, SRT, VTT or aligned JSON"}
-        </small>
-        <label>
-          Audiobook
-          <input
-            type="file"
-            disabled={busy || restoring}
-            accept="audio/*,.m4a,.flac"
-            onChange={(e) => choose(e.target.files)}
-          />
-        </label>
-        <small>{audio?.name ?? "MP3, M4A, OGG, WAV or FLAC"}</small>
+        <ImportFile
+          label="Text or aligned transcript"
+          icon="book"
+          file={text}
+          formats="TXT, Markdown, PDF, SRT, VTT or aligned JSON"
+          accept=".txt,.md,.srt,.vtt,.json,.pdf"
+          disabled={busy || restoring}
+          onChoose={choose}
+        />
+        <ImportFile
+          label="Audiobook"
+          icon="waveform"
+          file={audio}
+          formats="MP3, M4A, OGG, WAV or FLAC"
+          accept="audio/*,.m4a,.flac"
+          disabled={busy || restoring}
+          onChoose={choose}
+        />
       </div>
       <label>
         Title
@@ -336,6 +371,15 @@ export default function ReadingImport({
           maxLength={160}
         />
       </label>
+      {origin !== "device-capture" && (
+        <details className="reading-import-storage">
+          <summary>Storage and sync</summary>
+          <p>
+            Your text syncs to your Savi account. Audio stays on this device
+            until you choose Drive sync.
+          </p>
+        </details>
+      )}
       {audio && (!text || align) && (
         <>
           <label>

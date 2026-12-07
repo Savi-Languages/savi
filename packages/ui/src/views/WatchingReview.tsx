@@ -646,10 +646,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     {show.episodes.map((episode) => (
                       <button
                         key={episode.id}
-                        aria-label={
-                          `Review ${show.show}, ${episode.title}, ` +
-                          `${episode.ready.length} items ready`
-                        }
                         className={
                           "flex min-h-20 w-full items-center justify-between " +
                           "gap-4 px-5 py-4 text-left transition-colors " +
@@ -666,6 +662,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         }
                       >
                         <span className="min-w-0">
+                          <span className="sr-only">Review {show.show}, </span>
                           <span className="block font-medium">
                             {episode.title}
                           </span>

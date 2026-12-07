@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
@@ -14,10 +14,38 @@ export default function ReaderQuestions({
   reading?: string;
 }) {
   const field = useId();
+  const composer = useRef<HTMLFormElement>(null);
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    const form = composer.current;
+    const body = form?.closest<HTMLElement>(".reading-dialog-body");
+    if (!form || !body || typeof ResizeObserver === "undefined") return;
+    // Android resizes the sheet after focusing the input. The browser may
+    // scroll the field into its old position before the keyboard has opened.
+    const revealComposer = () => {
+      const input = form.querySelector("textarea");
+      if (!input || document.activeElement !== input) return;
+      const viewport = body.getBoundingClientRect();
+      const hidden = form.getBoundingClientRect().bottom - viewport.bottom + 8;
+      const above = input.getBoundingClientRect().top - viewport.top - 8;
+      if (above < 0) body.scrollTop += above;
+      else if (hidden > 0) body.scrollTop += Math.min(hidden, above);
+    };
+    const observer = new ResizeObserver(revealComposer);
+    observer.observe(body);
+    // A definition or translation can arrive while the keyboard is already up.
+    if (body.firstElementChild) observer.observe(body.firstElementChild);
+    window.visualViewport?.addEventListener("resize", revealComposer);
+    form.addEventListener("focusin", revealComposer);
+    return () => {
+      observer.disconnect();
+      window.visualViewport?.removeEventListener("resize", revealComposer);
+      form.removeEventListener("focusin", revealComposer);
+    };
+  }, []);
   return (
     <details className="reader-disclosure">
       <summary>Ask a follow-up</summary>
@@ -42,6 +70,7 @@ export default function ReaderQuestions({
         )}
       </div>
       <form
+        ref={composer}
         onSubmit={async (e) => {
           e.preventDefault();
           const q = question.trim();

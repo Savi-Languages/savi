@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import path from "node:path";
+import { sampleAudio } from "./sampleAudio";
 
 test("exports the original text and alignment as valid JSON", async ({
   page,
@@ -27,10 +27,6 @@ test("exports the original text and alignment as valid JSON", async ({
 });
 
 test("replacement audio persists on the current device", async ({ page }) => {
-  test.skip(
-    !process.env.RUN_READING_MODEL_QA,
-    "Requires the local original speech QA fixture",
-  );
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
@@ -39,7 +35,11 @@ test("replacement audio persists on the current device", async ({ page }) => {
   await page.getByText("Audiobook", { exact: true }).click();
   await page
     .getByLabel("Replace audio on this device", { exact: true })
-    .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
+    .setInputFiles({
+      name: "replacement.wav",
+      mimeType: "audio/wav",
+      buffer: Buffer.from(await sampleAudio(3).arrayBuffer()),
+    });
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
@@ -47,18 +47,14 @@ test("replacement audio persists on the current device", async ({ page }) => {
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.duration),
     )
-    .toBeGreaterThan(1);
-  const duration = await page
-    .locator("audio")
-    .evaluate((a: HTMLAudioElement) => a.duration);
-  expect(duration).not.toBe(12);
+    .toBeCloseTo(3, 2);
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.duration),
     )
-    .toBeCloseTo(duration, 2);
+    .toBeCloseTo(3, 2);
 });
 
 test("a host file-export failure is visible and the reader can retry", async ({

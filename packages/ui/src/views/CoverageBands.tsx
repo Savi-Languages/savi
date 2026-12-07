@@ -84,7 +84,7 @@ export default function CoverageBands() {
         setError(
           toSaviError(e, {
             component: "ui.coverageBands",
-            code: "save_failed",
+            code: "coverage_unloadable",
           }),
         );
         setState("error");
@@ -138,7 +138,7 @@ export default function CoverageBands() {
         </h2>
         <span
           className={
-            "cursor-help text-xs text-muted/70 decoration-dotted " +
+            "cursor-help text-xs text-muted decoration-dotted " +
             "underline-offset-2 hover:underline"
           }
           title={
@@ -272,22 +272,8 @@ function Summary({
         <section className="rounded-card border border-border bg-surface p-4">
           <header className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-medium text-muted">Words gained</h2>
-            <span
-              className={
-                "cursor-help text-xs text-muted/70 decoration-dotted " +
-                "underline-offset-2 hover:underline"
-              }
-              title={
-                "Words that MOVED INTO each state during the period, not " +
-                "words sitting in it. A word that was seen-once last week " +
-                "and is learning today counts as learning gained — once, " +
-                "under its new state, not twice."
-              }
-            >
-              what moved, not what's there
-            </span>
             <div
-              className="ml-auto flex gap-1"
+              className="grid w-full grid-cols-4 gap-1 sm:ml-auto sm:w-auto"
               role="group"
               aria-label="Gain period"
             >
@@ -298,7 +284,7 @@ function Summary({
                   onClick={() => setWindowDays(w.days)}
                   aria-pressed={windowDays === w.days}
                   className={
-                    "min-h-9 rounded-[10px] border px-3 text-sm " +
+                    "min-h-12 rounded-[10px] border px-2 text-sm " +
                     "transition-colors " +
                     (windowDays === w.days
                       ? "border-accent bg-accent-dim text-accent"
@@ -485,7 +471,7 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
         <h2 className="text-sm font-medium text-muted">
           Where your words come from
         </h2>
-        <span className="text-xs text-muted/70">
+        <span className="text-xs text-muted">
           semantic domains, commonest first
         </span>
       </div>

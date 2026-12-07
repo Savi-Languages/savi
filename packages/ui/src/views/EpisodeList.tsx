@@ -290,7 +290,7 @@ export default function EpisodeList({
           setError(
             toSaviError(e, {
               component: "ui.episodeList",
-              code: "save_failed",
+              code: "episodes_unloadable",
             }),
           );
         }
@@ -659,7 +659,7 @@ function DeleteEpisodeButton({
             setError(
               toSaviError(e, {
                 component: "ui.episodeList",
-                code: "save_failed",
+                code: "delete_failed",
               }),
             );
           }

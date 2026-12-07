@@ -226,7 +226,6 @@ export default function WordStudyDialog(props: StudyProps) {
               Learn this word
             </button>
             <button
-              aria-label="Already know this word"
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -546,14 +545,18 @@ function WordDetails({
         }
       />
       {dictionaryError && (
-        <p role="alert" className="reading-error">
+        <div role="alert" className="reading-error">
           {dictionarySaved || dictionaryOffline
             ? "Could not refresh. Your saved definition is still available."
             : "Couldn’t load the dictionary."}{" "}
           <button onClick={() => setLookupRevision((n) => n + 1)}>
             Retry dictionary
           </button>
-        </p>
+          <details>
+            <summary>Dictionary details</summary>
+            <p>{dictionaryError}</p>
+          </details>
+        </div>
       )}
       {token && !dictionary && !dictionaryError && (
         <p role="status">Looking up word…</p>
@@ -592,7 +595,9 @@ function WordDetails({
             ))}
         </section>
       )}
-      {dictionary && <DictionaryMeanings data={dictionary} />}
+      {dictionary && (
+        <DictionaryMeanings data={dictionary} offline={dictionaryOffline} />
+      )}
       {token && item.lang === "ja" && (
         <OfflineKanjiDetails
           term={/\p{Script=Han}/u.test(token.text) ? token.text : word}

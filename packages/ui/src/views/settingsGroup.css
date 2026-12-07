@@ -83,6 +83,48 @@
   border-radius: var(--radius-card);
   background: var(--color-surface);
 }
+.settings-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.settings-page :is(select, input[type="range"]),
+.settings-key-form :is(input, select, button) {
+  min-height: 48px;
+}
+.settings-key-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.settings-key-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.settings-key-form label:first-child {
+  grid-column: 1 / -1;
+}
+.settings-key-form :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+@media (min-width: 640px) {
+  .settings-key-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .settings-key-form label:first-child {
+    grid-column: auto;
+  }
+}
 .media-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));

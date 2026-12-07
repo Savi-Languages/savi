@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { drainSoon, queue } from "../lib/instances";
 import Icon from "./Icon";
+import { SaviError } from "../lib/saviError";
 
 /**
  * Keep flagging separate from timestamp playback and confirm durable storage.
@@ -41,9 +42,11 @@ export default function LineFlagButton({
             })
             .catch((error) =>
               setError(
-                error instanceof Error
-                  ? error.message
-                  : "Could not save the flag. Try again.",
+                error instanceof SaviError
+                  ? error.summary
+                  : error instanceof Error
+                    ? error.message
+                    : "Could not save the flag. Try again.",
               ),
             )
             .finally(() => setSaving(false));

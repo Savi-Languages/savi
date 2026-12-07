@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 
 type Mode = "signin" | "signup";
@@ -26,6 +26,8 @@ export default function LoginForm({
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const passwordId = useId();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,81 +36,102 @@ export default function LoginForm({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
 
-    if (signup) {
-      const { data, error } = await client.auth.signUp({ email, password });
+    try {
+      const { data, error } = signup
+        ? await client.auth.signUp({ email, password })
+        : await client.auth.signInWithPassword({ email, password });
       if (error) {
         setError(error.message);
         setBusy(false);
         return;
       }
       if (data.session) {
-        // Email confirmation is off → signed in immediately.
         onSignedIn?.(data.session);
         return; // stay busy; the host swaps the view on the auth-state change
       }
-      // Confirmation on → no session yet. (Supabase returns this shape for an
-      // already-registered email too, by design, to avoid email enumeration.)
-      setNotice("Account created. Check your email to confirm, then sign in.");
-      setMode("signin");
-      setBusy(false);
-      return;
+      if (signup) {
+        setNotice("Check your email to confirm your account, then sign in.");
+        setMode("signin");
+        setVisible(false);
+      } else {
+        setError("Sign-in did not finish. Please try again.");
+      }
+    } catch {
+      setError("Could not reach the sign-in service. Check your connection.");
     }
-
-    const { data, error } = await client.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) {
-      setError(error.message);
-      setBusy(false);
-      return;
-    }
-    if (data.session) onSignedIn?.(data.session);
-    // Stay busy: the host swaps the view on the resulting auth-state change.
+    setBusy(false);
   }
 
   function switchMode() {
+    setVisible(false);
     setMode(signup ? "signin" : "signup");
     setError(null);
     setNotice(null);
   }
 
   return (
-    <div className="auth">
-      <form className="auth-card" onSubmit={onSubmit}>
-        <h1 className="auth-title">{title}</h1>
-        <p className="auth-sub">
-          {signup ? "Create your account" : "Sign in to your account"}
-        </p>
+    <main className="auth">
+      <form className="auth-card" onSubmit={onSubmit} aria-busy={busy}>
+        <h1 className="auth-title">
+          {signup ? `Create a ${title} account` : `Sign in to ${title}`}
+        </h1>
         <label className="auth-label">
           Email
           <input
             className="auth-input"
             type="email"
+            name="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="next"
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
           />
         </label>
-        <label className="auth-label">
-          Password
-          <input
-            className="auth-input"
-            type="password"
-            autoComplete={signup ? "new-password" : "current-password"}
-            minLength={signup ? 6 : undefined}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </label>
-        {error && <p className="auth-error">{error}</p>}
-        {notice && <p className="auth-notice">{notice}</p>}
+        <div className="auth-label">
+          <label htmlFor={passwordId}>Password</label>
+          <div className="auth-password">
+            <input
+              id={passwordId}
+              name="password"
+              className="auth-input"
+              type={visible ? "text" : "password"}
+              enterKeyHint="go"
+              autoCapitalize="none"
+              spellCheck={false}
+              autoComplete={signup ? "new-password" : "current-password"}
+              minLength={signup ? 6 : undefined}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            <button
+              type="button"
+              aria-label={visible ? "Hide password" : "Show password"}
+              aria-controls={passwordId}
+              onClick={() => setVisible(!visible)}
+            >
+              {visible ? "Hide" : "Show"}
+            </button>
+          </div>
+        </div>
+        {error && (
+          <p className="auth-error" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="auth-notice" role="status">
+            {notice}
+          </p>
+        )}
         <button className="auth-button" type="submit" disabled={busy}>
           {busy
             ? signup
@@ -118,12 +141,17 @@ export default function LoginForm({
               ? "Create account"
               : "Sign in"}
         </button>
-        <button type="button" className="auth-switch" onClick={switchMode}>
+        <button
+          type="button"
+          className="auth-switch"
+          onClick={switchMode}
+          disabled={busy}
+        >
           {signup
             ? "Already have an account? Sign in"
             : "Need an account? Sign up"}
         </button>
       </form>
-    </div>
+    </main>
   );
 }

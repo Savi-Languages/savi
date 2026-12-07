@@ -1,4 +1,3 @@
-import { useState } from "react";
 import "./showShelf.css";
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
@@ -10,14 +9,16 @@ import {
 import { useAudioSync } from "../lib/audioSyncSettings";
 import PageHeader from "./PageHeader";
 
+export type ShowSearch = [query: string, setQuery: (value: string) => void];
 interface Props {
   onOpenShow(showKey: string): void;
+  search: ShowSearch;
 }
 
 /** Re-listen (SV-22): shows first, episodes one level in. The old list put
  *  every episode of every show in one flat column, which stopped being
  *  navigable at about two shows. */
-export default function RelistenPage({ onOpenShow }: Props) {
+export default function RelistenPage({ onOpenShow, search }: Props) {
   const { shows, loading, unwired, error } = useShowLibrary();
   const audioSync = useAudioSync();
 
@@ -54,7 +55,7 @@ export default function RelistenPage({ onOpenShow }: Props) {
               "extension and it will appear here."}
         </Empty>
       ) : (
-        <ShowShelf shows={shows} onOpen={onOpenShow} />
+        <ShowShelf shows={shows} search={search} onOpen={onOpenShow} />
       )}
     </div>
   );
@@ -75,21 +76,22 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 export function ShowShelf({
   shows,
+  search: [query, setQuery],
   onOpen,
 }: {
   shows: ShowEntry[];
+  search: ShowSearch;
   onOpen(key: string): void;
 }) {
-  const [query, setQuery] = useState("");
   const normalize = (label: string) =>
     label
       .normalize("NFKC")
       .toLocaleLowerCase()
       .replace(/[\s._-]+/g, " ")
       .trim();
-  const search = normalize(query);
+  const needle = normalize(query);
   const visible = shows.filter((show) =>
-    normalize(show.label).includes(search),
+    normalize(show.label).includes(needle),
   );
   return (
     <div className="show-shelf">
@@ -109,7 +111,7 @@ export function ShowShelf({
           </li>
         ))}
       </ul>
-      {!!search && !visible.length && (
+      {!!needle && !visible.length && (
         <div role="status">
           No matching shows.{" "}
           <button onClick={() => setQuery("")}>Clear search</button>
@@ -127,10 +129,7 @@ export function ShowTile({
   onOpen(): void;
 }) {
   const tile = generatedTile(show.key, show.label);
-  // YouTube thumbnails are free and keyless, unlike anything TMDB could
-  // resolve for a video id. They're 16:9 in a 2:3 frame, so the artwork is
-  // letterboxed over a blurred copy of itself rather than cropped — cropping a
-  // thumbnail to portrait usually cuts the subject out of it.
+  // A YouTube capture already supplies artwork without a poster lookup.
   const thumb = youtubeThumbnail(show.cover.captureId);
   // Only ask the cloud when nothing cheaper already answered. A 501 (no TMDB
   // token on this deployment) resolves to null like any other failure, so the

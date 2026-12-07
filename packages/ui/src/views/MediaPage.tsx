@@ -4,7 +4,7 @@
 // an add-simulation flow. Everything reads from the cloud; the daemon plays
 // no part here.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
@@ -90,21 +90,32 @@ export default function MediaPage({ tab }: Props) {
     if (flow.open) setFlow({ open: false, prefill: null });
   }
 
+  const latestLoad = useRef(0);
   const load = useCallback(() => {
+    const request = ++latestLoad.current;
     setError(null);
     api
       .listSimulations(lang)
-      .then((res) => setSims(res.simulations))
-      .catch((e) =>
-        setError(
-          toSaviError(e, { component: "ui.mediaPage", code: "save_failed" }),
-        ),
-      );
+      .then((res) => {
+        if (request === latestLoad.current) setSims(res.simulations);
+      })
+      .catch((e) => {
+        if (request === latestLoad.current)
+          setError(
+            toSaviError(e, {
+              component: "ui.mediaPage",
+              code: "watchlist_unloadable",
+            }),
+          );
+      });
   }, [lang]);
 
   useEffect(() => {
     setSims(null);
     load();
+    return () => {
+      latestLoad.current++;
+    };
   }, [load]);
 
   // The dynamic speech-speed threshold (spec: 120% of the speed the user

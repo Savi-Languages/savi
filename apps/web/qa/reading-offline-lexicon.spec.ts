@@ -44,7 +44,7 @@ test(
       page.getByRole("dialog", { name: "屋根裏", exact: true }),
     ).toBeVisible({ timeout: 30000 });
     await expect(
-      page.getByText(/From your offline Japanese dictionary/),
+      page.getByText("Offline dictionary · JMdict / EDRDG", { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("dialog").getByText(/attic/)).toBeVisible();
     await expect(

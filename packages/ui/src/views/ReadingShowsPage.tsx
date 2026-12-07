@@ -11,13 +11,19 @@ import {
 } from "../lib/episodeReading";
 import { episodeLabel, showGroups } from "../lib/episodeDisplay";
 import { useAppLang } from "../lib/appLang";
-import { navigate } from "../lib/navigation";
+import { goBack, navigate } from "../lib/navigation";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ReadingSummary } from "../lib/reading";
-import { ShowShelf } from "./RelistenPage";
+import { ShowShelf, type ShowSearch } from "./RelistenPage";
 import { buildShowLibrary } from "../lib/showLibrary";
 import "../reading.css";
-export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
+export default function ReadingShowsPage({
+  showKey,
+  search,
+}: {
+  showKey?: string;
+  search: ShowSearch;
+}) {
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -85,11 +91,7 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
     <section className="reading-library">
       <button
         className="reading-show-back"
-        onClick={() =>
-          navigate(
-            showKey ? { page: "reading", shows: true } : { page: "reading" },
-          )
-        }
+        onClick={goBack}
       >
         ← {showKey ? "Your shows" : "Reading"}
       </button>
@@ -126,6 +128,7 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
       {!showKey ? (
         <ShowShelf
           shows={shows}
+          search={search}
           onOpen={(key) =>
             navigate({ page: "reading", shows: true, showKey: key })
           }

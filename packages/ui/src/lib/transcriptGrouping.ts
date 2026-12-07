@@ -15,7 +15,10 @@ export interface TranscriptGroup {
   endMs: number;
 }
 
-const TERMINAL = /[.?!。！？…]$/u;
+const TERMINAL = /[.?!。！？…][\p{Pe}\p{Pf}"']*$/u;
+const SPEAKER_CUE = /^[-－―]?\s*[（(][^（）()\n]{1,35}[）)]/u;
+const POLITE_ENDING = /(?:ます|ました|ません|です|でした)$/u;
+const JAPANESE_NOUN_START = /^[\p{Script=Han}\p{Script=Katakana}]/u;
 const MAX_GAP_MS = 2_500;
 const MAX_LINES = 3;
 const MAX_CHARS = 96;
@@ -26,7 +29,12 @@ function canContinue(
   next: SidecarLine,
   group: TranscriptGroup,
 ): boolean {
-  if (TERMINAL.test(previous.text.trim())) return false;
+  const end = previous.text.trimEnd();
+  const start = next.text.trimStart();
+  if (TERMINAL.test(end) || SPEAKER_CUE.test(start)) return false;
+  // Japanese subtitles often omit the full stop. Preserve two distinct cues
+  // after a polite ending, while still joining continuations such as ますが.
+  if (POLITE_ENDING.test(end) && JAPANESE_NOUN_START.test(start)) return false;
   if (next.startMs - previous.endMs > MAX_GAP_MS) return false;
   if (group.lines.length >= MAX_LINES) return false;
   if (next.endMs - group.startMs > MAX_SPAN_MS) return false;

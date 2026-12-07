@@ -155,10 +155,8 @@ export default function SettingsPage({
       </section>
       <SettingsGroup title="Playback and subtitles" icon="headphones">
         <section className="settings-item">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label htmlFor="savi-word-tools" className="text-sm font-medium">
-              Word help while listening
-            </label>
+          <label className="settings-toggle">
+            <span>Word help while listening</span>
             <input
               id="savi-word-tools"
               type="checkbox"
@@ -166,20 +164,15 @@ export default function SettingsPage({
               onChange={(e) => setWordToolsPreference(api, e.target.checked)}
               className="h-5 w-5 accent-[var(--color-accent)]"
             />
-          </div>
+          </label>
           <p className="text-sm text-muted">
             Show furigana, vocabulary colors, and word lookups in episode
             transcripts.
           </p>
         </section>
         <section className="settings-item">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label
-              htmlFor="savi-condensed-playback"
-              className="text-sm font-medium"
-            >
-              Default to dialogue only
-            </label>
+          <label className="settings-toggle">
+            <span>Default to dialogue only</span>
             <input
               id="savi-condensed-playback"
               type="checkbox"
@@ -187,7 +180,7 @@ export default function SettingsPage({
               onChange={(e) => setCondensedPlayback(api, e.target.checked)}
               className="h-5 w-5 accent-[var(--color-accent)]"
             />
-          </div>
+          </label>
           <p className="text-sm text-muted">
             Skip gaps between lines. You can change this in the player.
           </p>

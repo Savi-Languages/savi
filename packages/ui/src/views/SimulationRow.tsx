@@ -429,7 +429,7 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
         <h3 className="text-sm font-medium text-text">
           Gained words by frequency band
         </h3>
-        <span className="text-xs text-muted/70">
+        <span className="text-xs text-muted">
           where on the frequency curve they sit
         </span>
       </div>

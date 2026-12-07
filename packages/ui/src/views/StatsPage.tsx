@@ -20,7 +20,11 @@ export default function StatsPage({ tab, browse }: Props) {
   const showList = tab === "words" && browse === true;
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader title={showList ? "Words" : "Stats"} />
+      <PageHeader
+        title={showList ? "Words" : "Stats"}
+        onBack={showList ? goBack : undefined}
+        backLabel="Back to word stats"
+      />
       {!showList && (
         <nav
           className="flex gap-1 border-b border-border"
@@ -66,7 +70,7 @@ export default function StatsPage({ tab, browse }: Props) {
           </button>
         </>
       )}
-      {showList && <WordList onBack={goBack} />}
+      {showList && <WordList />}
     </div>
   );
 }

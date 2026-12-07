@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   resetAnkiKnowledgeStatus,
   startAnkiKnowledgeSync,
@@ -48,6 +48,8 @@ export default function App({
 }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
+  const relistenSearch = useState("");
+  const readingShowSearch = useState("");
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -111,6 +113,7 @@ export default function App({
           <PlayerView
             key={episode.id}
             episode={episode}
+            covered={view === "synthesis"}
             autoPlay={autoPlay}
             onBack={goBack}
             onSynthesis={() =>
@@ -187,13 +190,17 @@ export default function App({
           />
         ) : (
           <RelistenPage
+            search={relistenSearch}
             onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
           />
         ))}
 
       {route.page === "reading" &&
         (route.shows ? (
-          <ReadingShowsPage showKey={route.showKey} />
+          <ReadingShowsPage
+            showKey={route.showKey}
+            search={readingShowSearch}
+          />
         ) : (
           <ReadingPage />
         ))}

@@ -115,7 +115,7 @@ for (const mode of ["reading", "episode"]) {
     ).toHaveCount(0);
     await sheet.getByRole("button", { name: "Learn this word" }).click();
     await expect(sheet.getByText("Added to Savi review.")).toBeVisible();
-    await sheet.getByRole("button", { name: "Already know this word" }).click();
+    await sheet.getByRole("button", { name: "Mark known", exact: true }).click();
     await expect(sheet).toHaveCount(0);
   });
 
@@ -154,6 +154,30 @@ for (const mode of ["reading", "episode"]) {
       window.dispatchEvent(new Event("savi:native-back", { cancelable: true })),
     );
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`${mode} keeps the focused composer in the resized sheet`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 410, height: 890 });
+    const sheet = await open(page, mode);
+    await sheet.getByText("Ask a follow-up").click();
+    const input = sheet.getByRole("textbox");
+    await input.fill("How is it pronounced?");
+    await page.setViewportSize({ width: 410, height: 540 });
+    const body = sheet.locator(".reading-dialog-body");
+    await expect
+      .poll(() =>
+        body.evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          const field = el.querySelector("textarea")!.getBoundingClientRect();
+          const send = el.querySelector("form button")!.getBoundingClientRect();
+          return field.top >= bounds.top && send.bottom <= bounds.bottom + 1;
+        }),
+      )
+      .toBe(true);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("How is it pronounced?");
   });
 
   test(`${mode} drops a pending answer after changing words`, async ({

@@ -10,6 +10,7 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import ConsentScreen from "../../../packages/ui/src/auth/ConsentScreen";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import {
   api,
@@ -244,6 +245,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
           sourceStartMs: 852000,
           text: line,
         },
+        ...(new URLSearchParams(location.search).has("grouped")
+          ? [
+              {
+                index: 1,
+                startMs: 5100,
+                endMs: 7000,
+                sourceStartMs: 857100,
+                text: "本当ですか？",
+              },
+            ]
+          : []),
       ],
     });
   if (path === "/v2/episodes/sample-ep2/subtitles")
@@ -493,7 +505,9 @@ const playerEpisode: LibraryEpisode = {
   source: "daemon",
 };
 createRoot(document.getElementById("root")!).render(
-  surface === "player" ? (
+  surface === "consent" ? (
+    <ConsentScreen onDecline={() => location.reload()} />
+  ) : surface === "player" ? (
     <PlayerView
       episode={playerEpisode}
       onBack={() => location.reload()}

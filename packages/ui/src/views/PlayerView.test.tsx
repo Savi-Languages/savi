@@ -454,8 +454,11 @@ describe("PlayerView transcript tools", () => {
   it("retries an unavailable analyzer from Player settings", async () => {
     await mount({ ...episode, source: "daemon" });
     fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    fireEvent.click(screen.getByText("Transcript display"));
     expect(screen.queryByRole("button", { name: "Colors" })).toBeNull();
-    const retry = screen.getByRole("button", { name: "Retry word tools" });
+    const retry = await screen.findByRole("button", {
+      name: "Retry word tools",
+    });
     h.state.annotations = {
       lang: "es",
       lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
@@ -475,7 +478,8 @@ describe("PlayerView transcript tools", () => {
     };
     await mount({ ...episode, source: "daemon" });
     fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
-    expect(screen.getByRole("button", { name: "Colors" })).toBeTruthy();
+    fireEvent.click(screen.getByText("Transcript display"));
+    expect(await screen.findByRole("button", { name: "Colors" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Furigana" })).toBeNull();
   });
 
@@ -493,7 +497,8 @@ describe("PlayerView transcript tools", () => {
       lang: "ja",
     });
     fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
-    const toggle = screen.getByRole("button", { name: "Furigana" });
+    fireEvent.click(screen.getByText("Transcript display"));
+    const toggle = await screen.findByRole("button", { name: "Furigana" });
     expect(container.querySelector("rt")?.textContent).toBe("ねこ");
     fireEvent.click(toggle);
     expect(container.querySelector("rt")).toBeNull();

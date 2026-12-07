@@ -1031,18 +1031,25 @@ export function ReaderSession({
               <div className="reader-timeline">
                 <input
                   aria-label="Audio position"
-                  aria-valuetext={time(playback.timeMs)}
+                  aria-valuetext={
+                    playback.durationMs > 0
+                      ? time(playback.timeMs)
+                      : "Waiting for audio duration"
+                  }
                   type="range"
                   min="0"
                   max={playback.durationMs || 1}
                   step="100"
+                  disabled={playback.durationMs <= 0}
                   value={Math.min(playback.timeMs, playback.durationMs || 1)}
                   onChange={(e) =>
                     controller.current?.seek(Number(e.target.value))
                   }
                 />
                 <span>{time(playback.timeMs)}</span>
-                <span>{time(playback.durationMs)}</span>
+                <span>
+                  {playback.durationMs > 0 ? time(playback.durationMs) : "–:––"}
+                </span>
               </div>
               <ReadingPlaybackTools
                 rate={prefs.rate}

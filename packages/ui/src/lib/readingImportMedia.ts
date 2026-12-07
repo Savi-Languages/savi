@@ -47,14 +47,15 @@ export async function extractReadingPdf(
 ): Promise<ReadingDocument> {
   if (file.size > 10 * 1024 * 1024)
     throw Error("PDF must be smaller than 10 MB.");
+  signal.throwIfAborted();
+  onProgress("Opening PDF…");
   const pdfjs = await import("pdfjs-dist");
   const { default: workerUrl } =
     await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-  const loading = pdfjs.getDocument({
-    data: await file.arrayBuffer(),
-    isEvalSupported: false,
-  });
+  const data = await file.arrayBuffer();
+  signal.throwIfAborted();
+  const loading = pdfjs.getDocument({ data, isEvalSupported: false });
   const abort = () => void loading.destroy();
   signal.addEventListener("abort", abort, { once: true });
   try {
