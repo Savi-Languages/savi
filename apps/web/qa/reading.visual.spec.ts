@@ -44,6 +44,7 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Listening", { exact: true }).click();
   await page.getByLabel("Furigana", { exact: true }).uncheck();
   await page.getByLabel("Warm night colors", { exact: true }).check();
   await page
@@ -192,6 +193,7 @@ test(
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Manage book", { exact: true }).click();
     await page
       .getByRole("button", { name: "Archive book", exact: true })
       .click();

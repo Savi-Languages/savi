@@ -414,6 +414,7 @@ test(
   "extra discoveries show opt-in, " + "pending and ranked source evidence",
   async ({ page }, info) => {
     await page.goto("/qa/?discover=1");
+    await activate(page.getByText("Review preferences", { exact: true }), info);
     await page
       .getByRole("checkbox", { name: /Find extra words when I open/ })
       .check();
@@ -441,7 +442,7 @@ test("the review menu renders every option in one card style", async ({
   await expect(options).toHaveText([
     /Review by episode/,
     /Flashcards/,
-    /Keep the language close/,
+    /Immersion practice/,
     /Situation practice/,
   ]);
   // One class list across the three cards, an inline SVG icon in each, and no

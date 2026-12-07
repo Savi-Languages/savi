@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { goBack, navigate, useRoute } from "../lib/navigation";
+import type { ReviewSection } from "../lib/navigation";
 import { useAppLang } from "../lib/appLang";
 import PageHeader from "./PageHeader";
 import ImmersionStudio from "./ImmersionStudio";
@@ -8,11 +9,9 @@ import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 import Icon, { type IconName } from "./Icon";
 
-type ReviewOptionId = "watching" | "words" | "immersion" | "chat";
-
-const OPTION_ICONS: Record<ReviewOptionId, IconName> = {
-  watching: "captions",
-  words: "cards",
+const OPTION_ICONS: Record<ReviewSection, IconName> = {
+  episodes: "captions",
+  flashcards: "cards",
   immersion: "waveform",
   chat: "speech",
 };
@@ -23,22 +22,19 @@ function ReviewOption({
   option,
   title,
   description,
-  onClick,
 }: {
-  option: ReviewOptionId;
+  option: ReviewSection;
   title: string;
   description: string;
-  onClick: () => void;
 }) {
   return (
     <li>
       <button
         type="button"
-        onClick={onClick}
+        onClick={() => navigate({ page: "review", section: option })}
         className={
-          "flex w-full items-center gap-4 rounded-card border border-border " +
-          "bg-surface p-4 text-left transition-colors hover:border-accent " +
-          "hover:bg-surface-2"
+          "flex w-full items-center gap-3 px-4 py-3 text-left " +
+          "transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
         }
       >
         <span
@@ -69,65 +65,51 @@ function ReviewOption({
  */
 export default function ReviewPage() {
   const lang = useAppLang();
-  const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");
+  const route = useRoute();
+  const open = route.page === "review" ? route.section : undefined;
 
-  if (open === "immersion")
-    return <ImmersionStudio onBack={() => setOpen("menu")} />;
+  if (open === "immersion") return <ImmersionStudio onBack={goBack} />;
 
-  if (open === "watching")
-    return <WatchingReview onBack={() => setOpen("menu")} />;
+  if (open === "episodes") return <WatchingReview onBack={goBack} />;
 
-  if (open === "words") {
-    return <ReviewView embedded onBack={() => setOpen("menu")} />;
+  if (open === "flashcards") {
+    return <ReviewView embedded onBack={goBack} />;
   }
   if (open === "chat") {
-    return <ChatPage lang={lang} onBack={() => setOpen("menu")} />;
+    return <ChatPage lang={lang} onBack={goBack} />;
   }
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader title="Review" subtitle="Deliberate practice" />
-
-      <UrgencyCurve lang={lang} mode="comprehension" />
-
-      <ul className="flex flex-col gap-3">
+      <PageHeader title="Review" />
+      <ul
+        className={
+          "divide-y divide-border overflow-hidden rounded-card " +
+          "border border-border bg-surface"
+        }
+      >
         <ReviewOption
-          option="watching"
+          option="episodes"
           title="Review by episode"
-          description={
-            "Choose an episode and practice its saved words, expressions, " +
-            "and subtitle moments."
-          }
-          onClick={() => setOpen("watching")}
+          description="Practice words and lines from a saved episode."
         />
         <ReviewOption
-          option="words"
+          option="flashcards"
           title="Flashcards"
-          description={
-            "Anki-style flashcards over the words you've met, scheduled by " +
-            "urgency."
-          }
-          onClick={() => setOpen("words")}
+          description="Review words due today."
         />
         <ReviewOption
           option="immersion"
-          title="Keep the language close"
-          description={
-            "Familiar audio, scene search, connected watching, and optional " +
-            "speaking practice."
-          }
-          onClick={() => setOpen("immersion")}
+          title="Immersion practice"
+          description="Find a scene to listen to or speak along with."
         />
         <ReviewOption
           option="chat"
           title="Situation practice"
-          description={
-            "Talk your way through a scene built from the words you owe " +
-            "review on."
-          }
-          onClick={() => setOpen("chat")}
+          description="Use your review words in a conversation."
         />
       </ul>
+      <UrgencyCurve lang={lang} mode="comprehension" />
     </div>
   );
 }

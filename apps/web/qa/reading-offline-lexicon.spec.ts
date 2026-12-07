@@ -21,6 +21,9 @@ test(
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
     await page
+      .getByText("Offline Japanese dictionary", { exact: true })
+      .click();
+    await page
       .getByRole("button", {
         name: "Download Japanese dictionary",
         exact: true,
@@ -64,6 +67,9 @@ test(
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
     await page
+      .getByText("Offline Japanese dictionary", { exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "Remove offline dictionary", exact: true })
       .click();
     await expect(
@@ -86,6 +92,7 @@ test("a broken dictionary download gives a recoverable error", async ({
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Offline Japanese dictionary", { exact: true }).click();
   await page
     .getByRole("button", { name: "Download Japanese dictionary", exact: true })
     .click();
@@ -119,6 +126,9 @@ test(
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
     await page
+      .getByText("Offline Japanese dictionary", { exact: true })
+      .click();
+    await page
       .getByRole("button", {
         name: "Download Japanese dictionary",
         exact: true,
@@ -144,6 +154,9 @@ test(
       await page.getByRole("button", { name: "Close 雨", exact: true }).click();
       await page
         .getByRole("button", { name: "Reader settings", exact: true })
+        .click();
+      await page
+        .getByText("Offline Japanese dictionary", { exact: true })
         .click();
       await page
         .getByRole("button", {
@@ -178,6 +191,7 @@ test("a same-size corrupted pack is rejected before installation", async ({
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Offline Japanese dictionary", { exact: true }).click();
   await page
     .getByRole("button", { name: "Download Japanese dictionary", exact: true })
     .click();

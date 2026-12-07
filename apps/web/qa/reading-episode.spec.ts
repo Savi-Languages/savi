@@ -82,7 +82,7 @@ test(
     expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
     await page.getByRole("button", { name: "Playback options" }).click();
-    await page.getByLabel("Sentence mode", { exact: true }).check();
+    await page.getByLabel("Pause after each passage", { exact: true }).check();
     await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect

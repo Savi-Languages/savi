@@ -363,14 +363,11 @@ export default function ReadingImport({
             disabled={busy || !alignment}
             onChange={(e) => setAlign(e.target.checked)}
           />
-          Align audio to this text on my computer
-          {!alignment && (
-            <small>
-              Requires Savi desktop with the optional local alignment runtime.
-              You can still import and listen without timed highlighting.
-            </small>
-          )}
+          <span>Align audio to this text on my computer</span>
         </label>
+      )}
+      {text && audio && !alignment && (
+        <small>Alignment requires the optional desktop runtime.</small>
       )}
       {!text && draft?.document && (
         <section aria-label="Transcript preview">

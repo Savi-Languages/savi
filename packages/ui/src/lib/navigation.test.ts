@@ -34,6 +34,15 @@ const episode = {
 beforeEach(() => resetRoute());
 
 describe("backTarget", () => {
+  it("restores each review section and returns to the review menu", () => {
+    for (const section of ["episodes", "flashcards", "immersion", "chat"]) {
+      const path = "/review/" + section;
+      const route = parsePath(path);
+      expect(routeToPath(route)).toBe(path);
+      expect(backTarget(route)).toEqual({ page: "review" });
+    }
+    expect(parsePath("/review/unknown")).toEqual({ page: "review" });
+  });
   it("has no target at the shows grid", () => {
     expect(backTarget({ page: "relisten" })).toBeNull();
   });

@@ -26,8 +26,8 @@ import { useShowLibrary } from "../lib/showLibrary";
 import type { ShowSimulationSummary } from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
 import PageHeader from "./PageHeader";
+import SettingsGroup from "./SettingsGroup";
 import SimulationRow from "./SimulationRow";
-import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
 
 const SORT_LABELS: Record<SimSortKey, string> = {
@@ -86,6 +86,7 @@ export default function MediaPage({ tab }: Props) {
   const [flowTab, setFlowTab] = useState(tab);
   if (flowTab !== tab) {
     setFlowTab(tab);
+    setFilters(NO_FILTERS);
     if (flow.open) setFlow({ open: false, prefill: null });
   }
 
@@ -174,11 +175,6 @@ export default function MediaPage({ tab }: Props) {
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
       <PageHeader
         title="Media"
-        subtitle={
-          tabMediaType === "movie"
-            ? "Simulate a film's gain before you commit to it"
-            : "Simulate a TV show's gain before you commit to it"
-        }
         actions={
           <>
             <button
@@ -315,16 +311,25 @@ export default function MediaPage({ tab }: Props) {
 
       {tabSims !== null && tabSims.length > 0 && (
         <>
-          <SortFilterBar
-            sort={sort}
-            onSort={setSort}
-            filters={filters}
-            onFilters={setFilters}
-            genres={genres}
-          />
+          <SettingsGroup title="Sort and filter" icon="sliders">
+            <SortFilterBar
+              sort={sort}
+              onSort={setSort}
+              filters={filters}
+              onFilters={setFilters}
+              genres={genres}
+            />
+          </SettingsGroup>
           {filtering && (
             <p className="-mt-4 text-xs text-muted">
-              Showing {visible.length} of {tabSims.length}.
+              {visible.length} of {tabSims.length} shown.{" "}
+              <button
+                type="button"
+                className="min-h-11 px-2 text-accent"
+                onClick={() => setFilters(NO_FILTERS)}
+              >
+                Clear filters
+              </button>
             </p>
           )}
           <ul className="flex flex-col gap-3">
@@ -452,10 +457,11 @@ function SortFilterBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      <label className="flex items-center gap-1.5 text-muted">
-        Sort
+    <div className="media-filters">
+      <div className="media-sort">
+        <label htmlFor="media-sort-key">Sort by</label>
         <select
+          id="media-sort-key"
           value={sort.key}
           onChange={(e) =>
             onSort({ ...sort, key: e.target.value as SimSortKey })
@@ -476,11 +482,14 @@ function SortFilterBar({
             onSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })
           }
           title={sort.dir === "desc" ? "Highest first" : "Lowest first"}
+          aria-label={
+            sort.dir === "desc" ? "Sort lowest first" : "Sort highest first"
+          }
           className="rounded-md border border-border px-2 py-1 text-text"
         >
           {sort.dir === "desc" ? "↓" : "↑"}
         </button>
-      </label>
+      </div>
 
       {genres.length > 0 && (
         <label className="flex items-center gap-1.5 text-muted">
@@ -508,7 +517,7 @@ function SortFilterBar({
       )}
 
       <label className="flex items-center gap-1.5 text-muted">
-        Min known %
+        Minimum known (%)
         <input
           type="number"
           min={0}
@@ -534,7 +543,7 @@ function SortFilterBar({
       </label>
 
       <label className="flex items-center gap-1.5 text-muted">
-        Max wpm
+        Maximum words/min
         <input
           type="number"
           min={0}
@@ -551,7 +560,7 @@ function SortFilterBar({
       </label>
 
       <label className="flex items-center gap-1.5 text-muted">
-        Min <Icon name="star" size={14} />
+        Minimum rating
         <input
           type="number"
           min={0}

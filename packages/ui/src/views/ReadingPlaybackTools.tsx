@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ReadingDialog from "./ReadingDialog";
+import Icon from "./Icon";
 
 export default function ReadingPlaybackTools({
   rate,
@@ -31,12 +32,15 @@ export default function ReadingPlaybackTools({
         onClick={() => setPanel("replay")}
         aria-haspopup="dialog"
         aria-label="Playback options"
+        title="Playback options"
+        className="reader-playback-menu"
       >
-        Playback options{remaining ? " · " + remaining : ""}
+        <Icon name={remaining ? "moon" : "sliders"} />
+        {remaining && <small>{remaining}</small>}
       </button>
       {panel === "replay" && (
         <ReadingDialog title="Playback options" onClose={() => setPanel(null)}>
-          <label>
+          <label className="reader-preference-row">
             Playback speed
             <select
               value={rate}
@@ -49,14 +53,13 @@ export default function ReadingPlaybackTools({
               ))}
             </select>
           </label>
-          <label className="reading-intensive-toggle">
+          <label className="reading-inline-label">
             <input
               type="checkbox"
-              aria-label="Sentence mode"
               checked={intensive}
               onChange={(e) => onIntensive(e.target.checked)}
             />
-            Pause after each passage
+            <span>Pause after each passage</span>
           </label>
           <button onClick={() => setPanel("sleep")}>
             Sleep timer{remaining ? " · " + remaining : ""}

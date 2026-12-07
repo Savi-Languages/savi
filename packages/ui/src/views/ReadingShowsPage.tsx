@@ -14,7 +14,7 @@ import { useAppLang } from "../lib/appLang";
 import { navigate } from "../lib/navigation";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ReadingSummary } from "../lib/reading";
-import { ShowTile } from "./RelistenPage";
+import { ShowShelf } from "./RelistenPage";
 import { buildShowLibrary } from "../lib/showLibrary";
 import "../reading.css";
 export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
@@ -98,7 +98,6 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
           <h1>
             {selected?.label ?? (showKey ? "Episodes" : "Read from your shows")}
           </h1>
-          <p>Read the dialogue. Keep your place. Hear the original voices.</p>
         </div>
         <label className="reading-show-scope">
           Language
@@ -125,17 +124,12 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
       ))}
       {!catalog && !error && <p role="status">Loading your shows…</p>}
       {!showKey ? (
-        <div className="reading-shows-grid">
-          {shows.map((s) => (
-            <ShowTile
-              key={s.key}
-              show={s}
-              onOpen={() =>
-                navigate({ page: "reading", shows: true, showKey: s.key })
-              }
-            />
-          ))}
-        </div>
+        <ShowShelf
+          shows={shows}
+          onOpen={(key) =>
+            navigate({ page: "reading", shows: true, showKey: key })
+          }
+        />
       ) : (
         <div className="reading-show-episodes">
           {rows.map((ep) => {

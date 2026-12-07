@@ -9,6 +9,7 @@ test("exports the original text and alignment as valid JSON", async ({
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Manage book", { exact: true }).click();
   const downloadEvent = page.waitForEvent("download");
   await page
     .getByRole("button", { name: "Export text and alignment", exact: true })
@@ -35,6 +36,7 @@ test("replacement audio persists on the current device", async ({ page }) => {
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Audiobook", { exact: true }).click();
   await page
     .getByLabel("Replace audio on this device", { exact: true })
     .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
@@ -67,6 +69,7 @@ test("a host file-export failure is visible and the reader can retry", async ({
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Manage book", { exact: true }).click();
   await page
     .getByRole("button", { name: "Export text and alignment", exact: true })
     .click();

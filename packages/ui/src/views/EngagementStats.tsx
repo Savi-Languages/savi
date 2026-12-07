@@ -69,6 +69,7 @@ export default function EngagementStats() {
   const [report, setReport] = useState<EngagementReport | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
 
   const timeZone = useMemo(() => currentTimeZone(), []);
   // The same account/language library used by Re-listen includes local,
@@ -156,7 +157,7 @@ export default function EngagementStats() {
     return () => {
       cancelled = true;
     };
-  }, [lang, fromMs, toMs]);
+  }, [lang, fromMs, toMs, retry]);
 
   const days = useMemo<LocalDay[]>(
     () =>
@@ -192,11 +193,13 @@ export default function EngagementStats() {
   if (error) {
     return (
       <Panel>
-        {error ? (
-          <FaultNotice fault={error} />
-        ) : (
-          "Couldn't load your learning time."
-        )}
+        <FaultNotice fault={error} />
+        <button
+          className="mt-2 min-h-12 px-4 text-accent"
+          onClick={() => setRetry((n) => n + 1)}
+        >
+          Retry
+        </button>
       </Panel>
     );
   }
@@ -220,7 +223,11 @@ export default function EngagementStats() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1" role="group" aria-label="Time range">
+        <div
+          className="grid w-full grid-cols-4 gap-1 rounded-card bg-surface p-1"
+          role="group"
+          aria-label="Time range"
+        >
           {RANGES.map((r) => (
             <button
               key={r.days}
@@ -228,12 +235,11 @@ export default function EngagementStats() {
               onClick={() => setRangeDays(r.days)}
               aria-pressed={rangeDays === r.days}
               className={
-                "min-h-9 rounded-[10px] border px-3 text-sm " +
+                "min-h-12 rounded-[10px] px-1 text-sm " +
                 "transition-colors " +
                 (rangeDays === r.days
-                  ? "border-accent bg-accent-dim text-accent"
-                  : "border-border text-muted hover:bg-surface-2 " +
-                    "hover:text-text")
+                  ? "bg-accent-dim text-accent"
+                  : "text-muted hover:bg-surface-2 " + "hover:text-text")
               }
             >
               {r.label}
@@ -245,50 +251,53 @@ export default function EngagementStats() {
       {/* Today collapses the two multi-day figures — a one-day average is the
           total restated, and "1 / 1 days active" says nothing. Hours active is
           the analogous shape at this resolution. */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat
-          label={isToday ? "Today" : "Total"}
-          value={formatDuration(windowTotal)}
-        />
-        {isToday ? (
+      {(windowTotal > 0 || streak > 0) && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat
-            label="Hours active"
-            value={activeHours === 0 ? "—" : `${activeHours} / 24`}
+            label={isToday ? "Today" : "Total"}
+            value={formatDuration(windowTotal)}
           />
-        ) : (
+          {isToday ? (
+            <Stat
+              label="Hours active"
+              value={activeHours === 0 ? "—" : `${activeHours} / 24`}
+            />
+          ) : (
+            <Stat
+              label="Daily average"
+              value={formatDuration(
+                days.length > 0 ? windowTotal / days.length : 0,
+              )}
+            />
+          )}
+          {isToday ? (
+            <Stat
+              label="Busiest hour"
+              value={
+                peakHour === null
+                  ? "—"
+                  : `${String(peakHour.hour).padStart(2, "0")}:00`
+              }
+            />
+          ) : (
+            <Stat
+              label="Days active"
+              value={`${activeDays} / ${days.length}`}
+            />
+          )}
           <Stat
-            label="Daily average"
-            value={formatDuration(
-              days.length > 0 ? windowTotal / days.length : 0,
-            )}
-          />
-        )}
-        {isToday ? (
-          <Stat
-            label="Busiest hour"
+            label="Streak"
             value={
-              peakHour === null
-                ? "—"
-                : `${String(peakHour.hour).padStart(2, "0")}:00`
+              streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`
             }
           />
-        ) : (
-          <Stat label="Days active" value={`${activeDays} / ${days.length}`} />
-        )}
-        <Stat
-          label="Streak"
-          value={streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`}
-        />
-      </div>
-
+        </div>
+      )}
       {windowTotal + importedTotal === 0 ? (
         <Panel>
           {isToday
-            ? "Nothing recorded today yet. Watching with the extension, or " +
-              "re-listening to an episode, starts filling this in."
-            : "No learning time recorded in this window yet. Watching with " +
-              "the extension, or re-listening to an episode, starts filling " +
-              "this in."}
+            ? "No learning time recorded today."
+            : "No learning time recorded in this period."}
         </Panel>
       ) : (
         <>

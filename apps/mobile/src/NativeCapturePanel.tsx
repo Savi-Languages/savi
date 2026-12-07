@@ -1,3 +1,4 @@
+import Icon from "../../../packages/ui/src/views/Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReadingDialog from "../../../packages/ui/src/views/ReadingDialog";
 import ReadingImport from "../../../packages/ui/src/views/ReadingImport";
@@ -73,36 +74,41 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
     });
   }
   return (
-    <section className="native-capture-section">
-      <h2>Device audio</h2>
-      <p>
-        Record permitted playback on this device, then review a local
-        transcript.
-      </p>
-      <button onClick={() => setOpen(true)}>
-        {state?.recording
-          ? `Recording · ${time(state.durationMs)} · Open controls`
-          : "Record device audio"}
+    <section>
+      <button
+        className="settings-entry"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="waveform" size={20} />
+        <span>
+          {state?.recording
+            ? `Recording · ${time(state.durationMs)} · Open controls`
+            : "Record device audio"}
+        </span>
       </button>
       {open && !review && (
         <ReadingDialog title="Device audio" onClose={() => setOpen(false)}>
           <p>
             Start here, approve{" "}
             {ios ? "iOS’s broadcast prompt" : "Android’s prompt"}, then switch
-            to the app you want to listen to. Only audio is saved; no screen
-            video or microphone audio is recorded.
+            to the app you want to listen to. Savi saves playback audio on this
+            device. Screen video and microphone audio are excluded.
           </p>
-          <p className="reading-small">
-            Recordings stay on this device. Record for up to four hours, saved
-            as ten-minute parts that you can review separately. Some apps block
-            audio capture; Savi’s own playback is excluded.{" "}
-            {ios
-              ? "Starting Savi playback stops recording. Stop from iOS’s " +
-                "broadcast indicator or return here to stop. iOS asks for " +
-                "broadcast permission; screen video is discarded."
-              : "Allow notifications for a Stop control in the notification " +
-                "tray, or return here to stop."}
-          </p>
+          <details className="reader-disclosure">
+            <summary>Recording limits and controls</summary>
+            <p className="reading-small">
+              Recordings stay on this device. Record for up to four hours, saved
+              as ten-minute parts that you can review separately. Some apps
+              block audio capture; Savi’s own playback is excluded.{" "}
+              {ios
+                ? "Starting Savi playback stops recording. Stop from iOS’s " +
+                  "broadcast indicator or return here to stop. iOS asks for " +
+                  "broadcast permission; screen video is discarded."
+                : "Stop in the notification tray if notifications are on, " +
+                  "or return here to stop."}
+            </p>
+          </details>
           {state && !state.supported ? (
             <p>
               {ios

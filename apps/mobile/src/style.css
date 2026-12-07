@@ -112,21 +112,6 @@ html .reading-dialog-sheet .reading-dialog-body {
   flex: 1;
 }
 
-.native-capture-section {
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 16px;
-  display: grid;
-  gap: 10px;
-}
-.native-capture-section h2 {
-  font-weight: 600;
-}
-.native-capture-section button {
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 8px 12px;
-}
 .native-capture-entry {
   padding: 12px 0;
   border-top: 1px solid var(--color-border);

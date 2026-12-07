@@ -1,4 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import Icon from "./Icon";
+
+const openDialogs = new Set<HTMLDialogElement>();
 export default function ReadingDialog({
   title,
   onClose,
@@ -18,19 +21,23 @@ export default function ReadingDialog({
   useEffect(() => {
     const back = (event: Event) => {
       if (event.defaultPrevented || !ref.current?.open) return;
+      if (Array.from(openDialogs).at(-1) !== ref.current) return;
       event.preventDefault();
       close.current();
     };
-    window.addEventListener("savi:native-back", back);
-    return () => window.removeEventListener("savi:native-back", back);
+    window.addEventListener("savi:native-back", back, true);
+    return () => window.removeEventListener("savi:native-back", back, true);
   }, []);
   useEffect(() => {
     const el = ref.current;
     const previous = document.activeElement as HTMLElement | null;
-    if (el && !el.open) el.showModal();
+    if (!el) return;
+    if (!el.open) el.showModal();
+    openDialogs.add(el);
     return () => {
-      el?.close();
-      previous?.focus();
+      openDialogs.delete(el);
+      el.close();
+      previous?.focus({ preventScroll: true });
     };
   }, []);
   return (
@@ -53,7 +60,7 @@ export default function ReadingDialog({
         <header>
           <h2>{title}</h2>
           <button type="button" aria-label={`Close ${title}`} onClick={onClose}>
-            ×
+            <Icon name="x" size={20} />
           </button>
         </header>
         <div className="reading-dialog-body">{children}</div>

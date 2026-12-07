@@ -160,7 +160,12 @@ export default function ChatPage({
     return <div className="p-6 text-sm text-muted">Loading…</div>;
   }
   if (consent.status === "needed") {
-    return <ChatDisclosure onAccepted={() => void loadChatConsent(api)} />;
+    return (
+      <ChatDisclosure
+        onAccepted={() => void loadChatConsent(api)}
+        onBack={onBack}
+      />
+    );
   }
 
   const askHow = (intent: string) => {

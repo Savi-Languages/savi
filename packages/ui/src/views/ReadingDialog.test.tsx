@@ -17,6 +17,25 @@ Object.defineProperties(HTMLDialogElement.prototype, {
   },
 });
 afterEach(cleanup);
+it("Android Back dismisses only the most recently opened dialog", () => {
+  const outer = vi.fn();
+  const inner = vi.fn();
+  render(
+    <>
+      <ReadingDialog title="Settings" onClose={outer}>
+        Settings
+      </ReadingDialog>
+      <ReadingDialog title="Import" onClose={inner}>
+        Import
+      </ReadingDialog>
+    </>,
+  );
+  const back = new Event("savi:native-back", { cancelable: true });
+  window.dispatchEvent(back);
+  expect(back.defaultPrevented).toBe(true);
+  expect(inner).toHaveBeenCalledOnce();
+  expect(outer).not.toHaveBeenCalled();
+});
 it(
   "keeps the dialog open when its file chooser emits a bubbling cancel " +
     "event",

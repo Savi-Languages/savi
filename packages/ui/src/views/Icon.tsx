@@ -10,6 +10,14 @@ import type { ReactNode } from "react";
  *  Paths are Lucide-style. `filled` icons (play, pause, skips, the flagged
  *  marker) are solid shapes: a stroked triangle is not a play button. */
 const ICONS = {
+  back: <path d="m11 5-7 7 7 7M4 12h16" />,
+  sliders: (
+    <>
+      <path d="M4 7h5m4 0h7M4 17h9m4 0h3" />
+      <circle cx="11" cy="7" r="2" />
+      <circle cx="15" cy="17" r="2" />
+    </>
+  ),
   // ── App navigation (AppShell) ─────────────────────────────────────
   headphones: (
     <>

@@ -24,8 +24,15 @@ import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import FaultNotice from "../FaultNotice";
+import PageHeader from "../PageHeader";
 
-export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
+export default function ChatDisclosure({
+  onAccepted,
+  onBack,
+}: {
+  onAccepted(): void;
+  onBack(): void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
 
@@ -47,19 +54,12 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-5 p-4 md:p-6">
-      <div>
-        <h1 className="text-xl font-medium text-text">
-          Before your first scene
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          Scene practice works differently from the rest of Savi.
-        </p>
-      </div>
+      <PageHeader title="Before your first scene" onBack={onBack} />
 
       <section
         className={
-          "flex flex-col gap-4 rounded-card border border-border bg-surface " +
-          "p-4 text-sm"
+          "grid divide-y divide-border rounded-card border border-border " +
+          "bg-surface px-4 text-sm leading-relaxed [&>div]:py-4"
         }
       >
         <div>

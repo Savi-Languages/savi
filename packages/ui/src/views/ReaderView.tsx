@@ -44,6 +44,7 @@ import {
 import { useAudioSync } from "../lib/audioSyncSettings";
 import ReadingDialog from "./ReadingDialog";
 import ReaderStudySettings from "./ReaderStudySettings";
+import SettingsGroup from "./SettingsGroup";
 import WordStudyDialog from "./WordStudyDialog";
 import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
@@ -214,7 +215,7 @@ export function ReaderSession({
     [evidenceError, setEvidenceError] = useState(""),
     [evidenceRevision, setEvidenceRevision] = useState(0);
   const [audioUrl, setAudioUrl] = useState(""),
-    [audioStatus, setAudioStatus] = useState("Looking for audio…"),
+    [audioStatus, setAudioStatus] = useState<string | null>(null),
     [audioRevision, setAudioRevision] = useState(0),
     [playback, setPlayback] = useState(blankPlayback);
   const [episodeEnded, setEpisodeEnded] = useState(false);
@@ -348,7 +349,7 @@ export function ReaderSession({
   useEffect(() => {
     let alive = true;
     let revoke: (() => void) | undefined;
-    setAudioStatus("Looking for audio…");
+    setAudioStatus(null);
     const resolve = async () => {
       if (doc.source) return resolveEpisodeReadingAudio(repository, record);
       const blob = await loadReadingAudio(repository, record);
@@ -371,7 +372,7 @@ export function ReaderSession({
       .catch((e) => {
         if (alive) {
           setAudioUrl("");
-          setAudioStatus(String(e));
+          setAudioStatus(e instanceof Error ? e.message : String(e));
         }
       });
     return () => {
@@ -827,19 +828,6 @@ export function ReaderSession({
         </div>
         {knownPercent !== null && <span>{knownPercent}% known</span>}
       </div>
-      {doc.source && (
-        <p className="reading-source-note">
-          {doc.source.transcriptScope === "captured-only"
-            ? "Available captured transcript"
-            : "Original subtitle transcript"}{" "}
-          ·{" "}
-          {doc.source.audioCoverage === "partial"
-            ? "Original audio is available for some passages"
-            : doc.source.audioCoverage === "none"
-              ? "Text only"
-              : "Original episode audio"}
-        </p>
-      )}
       {!hasAnkiFileExport() && (
         <ReadingExportQueue
           repository={repository}
@@ -890,14 +878,6 @@ export function ReaderSession({
               Read earlier passages
             </button>
           )}
-          {evidenceError && (
-            <p className="reading-evidence-status" role="status">
-              {evidenceError}{" "}
-              <button onClick={() => setEvidenceRevision((n) => n + 1)}>
-                Retry
-              </button>
-            </p>
-          )}
           {rendered.map((sentence, localIndex) => {
             const index = range.start + localIndex;
             return (
@@ -909,6 +889,7 @@ export function ReaderSession({
                 chapter={chaptersByIndex.get(index)}
                 evidence={evidenceByIndex.get(index)}
                 active={playback.active === index}
+                listen={prefs.mode === "listen"}
                 timeMs={
                   playback.active === index &&
                   (playback.playing || playback.waiting)
@@ -1014,8 +995,8 @@ export function ReaderSession({
         />
         {!audioUrl ? (
           <div className="reading-audio-missing">
-            <span role="status">{audioStatus}</span>
-            {!doc.source && (
+            <span role="status">{audioStatus ?? "Loading audio…"}</span>
+            {!doc.source && audioStatus !== null && (
               <label className="reading-file-button">
                 Choose audio
                 <input
@@ -1025,7 +1006,7 @@ export function ReaderSession({
                 />
               </label>
             )}
-            {doc.source && (
+            {doc.source && audioStatus !== null && (
               <button onClick={() => setAudioRevision((n) => n + 1)}>
                 Retry original audio
               </button>
@@ -1033,32 +1014,11 @@ export function ReaderSession({
           </div>
         ) : (
           <>
-            <div className="reading-seek">
-              <span>{time(playback.timeMs)}</span>
-              <input
-                aria-label="Audio position"
-                type="range"
-                min="0"
-                max={playback.durationMs || 1}
-                step="100"
-                value={Math.min(playback.timeMs, playback.durationMs || 1)}
-                onChange={(e) =>
-                  controller.current?.seek(Number(e.target.value))
-                }
-              />
-              <span>{time(playback.durationMs)}</span>
-            </div>
-            <div className="reading-controls">
+            <div className="reader-transport">
               {!playback.waiting && (
                 <button
                   className="reading-play"
-                  aria-label={
-                    playback.playing
-                      ? "Pause"
-                      : playback.waiting
-                        ? "Continue to next sentence"
-                        : "Play"
-                  }
+                  aria-label={playback.playing ? "Pause" : "Play"}
                   onClick={() =>
                     playback.playing
                       ? controller.current?.pause()
@@ -1068,6 +1028,22 @@ export function ReaderSession({
                   <Icon name={playback.playing ? "pause" : "play"} />
                 </button>
               )}
+              <div className="reader-timeline">
+                <input
+                  aria-label="Audio position"
+                  aria-valuetext={time(playback.timeMs)}
+                  type="range"
+                  min="0"
+                  max={playback.durationMs || 1}
+                  step="100"
+                  value={Math.min(playback.timeMs, playback.durationMs || 1)}
+                  onChange={(e) =>
+                    controller.current?.seek(Number(e.target.value))
+                  }
+                />
+                <span>{time(playback.timeMs)}</span>
+                <span>{time(playback.durationMs)}</span>
+              </div>
               <ReadingPlaybackTools
                 rate={prefs.rate}
                 onRate={(rate) => preferences({ rate })}
@@ -1156,7 +1132,6 @@ export function ReaderSession({
           onClose={() => setSettings(false)}
         >
           <div className="reading-settings">
-            <ReaderStudySettings prefs={prefs} update={preferences} />
             {(settingsError || error) && (
               <p role="alert" className="reading-study-success reading-error">
                 {settingsError || error}
@@ -1167,7 +1142,7 @@ export function ReaderSession({
                 {notice}
               </p>
             )}
-            <h3 className="reading-settings-heading">Display</h3>
+            <h3 className="reading-settings-heading">Appearance</h3>
             <label>
               <input
                 type="checkbox"
@@ -1176,12 +1151,6 @@ export function ReaderSession({
               />
               Furigana
             </label>
-            {doc.origin === "device-capture" && (
-              <p className="reading-small">
-                English subtitles send selected sentences for translation even
-                when transcript sync is off.
-              </p>
-            )}
             <label>
               <input
                 type="checkbox"
@@ -1207,58 +1176,69 @@ export function ReaderSession({
                 </select>
               </label>
             ))}
-            <h3 className="reading-settings-heading">Listening</h3>
-            <label>
-              <input
-                type="checkbox"
-                checked={prefs.intensive}
-                onChange={(e) => preferences({ intensive: e.target.checked })}
-              />
-              Pause after each sentence
-            </label>
-            <label>
-              Sleep timer
-              <select
-                aria-label="Sleep timer"
-                value={playback.sleepUntil ? "active" : ""}
-                onChange={(e) => {
-                  if (e.target.value !== "active")
-                    controller.current?.setSleep(
-                      e.target.value ? Number(e.target.value) : null,
-                    );
-                }}
-                disabled={!audioUrl}
-              >
-                <option value="">Off</option>
-                {playback.sleepUntil && (
-                  <option value="active">Timer active</option>
+            <SettingsGroup title="Word study" icon="book">
+              <div className="reading-settings">
+                <ReaderStudySettings prefs={prefs} update={preferences} />
+                {doc.origin === "device-capture" && (
+                  <p className="reading-small">
+                    Translation sends the selected passage even when transcript
+                    sync is off.
+                  </p>
                 )}
-                {[5, 10, 15, 30, 45, 60].map((n) => (
-                  <option key={n} value={n}>
-                    {n} minutes
-                  </option>
-                ))}
-              </select>
-            </label>
-            <ReadingOfflineDictionary />
-            <div className="reading-settings-section">
-              <h3>Anki exports</h3>
-              {hasAnkiFileExport() ? (
-                <p>
-                  Look up a word and choose Export to Anki to create a deck
-                  file. Open the file in Anki to import it. You can export it
-                  again if the share sheet was closed.
-                </p>
-              ) : (
+                {evidenceError && (
+                  <button onClick={() => setEvidenceRevision((n) => n + 1)}>
+                    Retry word highlighting
+                  </button>
+                )}
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="Listening" icon="headphones">
+              <div className="reading-settings">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={prefs.intensive}
+                    onChange={(e) =>
+                      preferences({ intensive: e.target.checked })
+                    }
+                  />
+                  Pause after each sentence
+                </label>
+                <label>
+                  Sleep timer
+                  <select
+                    aria-label="Sleep timer"
+                    value={playback.sleepUntil ? "active" : ""}
+                    onChange={(e) => {
+                      if (e.target.value !== "active")
+                        controller.current?.setSleep(
+                          e.target.value ? Number(e.target.value) : null,
+                        );
+                    }}
+                    disabled={!audioUrl}
+                  >
+                    <option value="">Off</option>
+                    {playback.sleepUntil && (
+                      <option value="active">Timer active</option>
+                    )}
+                    {[5, 10, 15, 30, 45, 60].map((n) => (
+                      <option key={n} value={n}>
+                        {n} minutes
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="Offline Japanese dictionary" icon="download">
+              <ReadingOfflineDictionary />
+            </SettingsGroup>
+            {!hasAnkiFileExport() && (
+              <SettingsGroup title="Anki exports" icon="cards">
                 <ReadingExportQueue repository={repository} />
-              )}
-            </div>
-            <div className="reading-settings-section">
-              <h3>Audiobook</h3>
-              <p className="reading-small">
-                {doc.title}
-                {doc.author ? ` · ${doc.author}` : ""}
-              </p>
+              </SettingsGroup>
+            )}
+            <SettingsGroup title="Audiobook" icon="waveform">
               {!doc.source && (
                 <>
                   <label className="reading-file-button">
@@ -1281,7 +1261,17 @@ export function ReaderSession({
               )}
               {doc.source && (
                 <>
-                  <p>Audio is linked to your saved episode.</p>
+                  <p className="reading-small">
+                    {doc.source.transcriptScope === "captured-only"
+                      ? "Captured transcript"
+                      : "Original subtitle transcript"}
+                    {" · "}
+                    {doc.source.audioCoverage === "partial"
+                      ? "Audio for some passages"
+                      : doc.source.audioCoverage === "none"
+                        ? "Text only"
+                        : "Original episode audio"}
+                  </p>
                   <button
                     disabled={!audioUrl || syncing}
                     onClick={() => {
@@ -1300,14 +1290,14 @@ export function ReaderSession({
                   </button>
                 </>
               )}
-              {!audioSync.enabled && (
+              {!doc.source && !audioSync.enabled && (
                 <small>
                   Enable audio sync in Savi Settings to listen on your other
                   devices.
                 </small>
               )}
-            </div>
-            <div className="reading-settings-section">
+            </SettingsGroup>
+            <SettingsGroup title="Manage book" icon="settings">
               <button disabled={exporting} onClick={() => void exportText()}>
                 {exporting ? "Preparing export…" : "Export text and alignment"}
               </button>
@@ -1323,9 +1313,8 @@ export function ReaderSession({
                 Archive book
               </button>
               <small>Archived books can be restored from the library.</small>
-            </div>
-            <details className="reading-settings-section">
-              <summary>Reading data sources</summary>
+            </SettingsGroup>
+            <SettingsGroup title="Reading data sources" icon="copies">
               <small>
                 Dictionary: JMdict / EDRDG. Kanji readings: KANJIDIC. Unofficial
                 kanji JLPT levels: David Luz Gouveia’s kanji-data (MIT), from
@@ -1343,7 +1332,7 @@ export function ReaderSession({
               >
                 Kanji data license
               </a>
-            </details>
+            </SettingsGroup>
           </div>
         </ReadingDialog>
       )}
@@ -1425,6 +1414,28 @@ export function ReaderSession({
     </div>
   );
 }
+// Native word buttons break as atomic boxes. Keep closing punctuation with
+// its word and opening brackets with the text they introduce.
+function passageRuns(tokens: ReadingToken[]) {
+  const runs: { token: ReadingToken; index: number; offset: number }[][] = [];
+  let offset = 0;
+  for (const [index, token] of tokens.entries()) {
+    const last = runs[runs.length - 1];
+    const word = { token, index, offset };
+    const previous = tokens[index - 1]?.text ?? "";
+    if (
+      last &&
+      (/^[\p{Pe}\p{Pf}、。，．！？：；…!?,.:;]+$/u.test(token.text) ||
+        /[\p{Ps}\p{Pi}]$/u.test(previous))
+    ) {
+      last.push(word);
+    } else {
+      runs.push([word]);
+    }
+    offset += token.text.length;
+  }
+  return runs;
+}
 // Only the active passage receives clock updates; a long book must not rebuild
 // thousands of word buttons on every audio tick.
 const ReadingPassage = memo(function ReadingPassage({
@@ -1434,6 +1445,7 @@ const ReadingPassage = memo(function ReadingPassage({
   chapter,
   evidence,
   active,
+  listen,
   timeMs,
   furigana,
   bookmarked,
@@ -1446,6 +1458,7 @@ const ReadingPassage = memo(function ReadingPassage({
   chapter?: string;
   evidence?: ReadingToken[];
   active: boolean;
+  listen: boolean;
   timeMs: number;
   furigana: boolean;
   bookmarked: boolean;
@@ -1457,71 +1470,83 @@ const ReadingPassage = memo(function ReadingPassage({
     [sentence, evidence],
   );
   const wordIndex = timeMs >= 0 ? activeReadingIndex(tokens, timeMs) : -1;
+  const runs = useMemo(() => passageRuns(tokens), [tokens]);
+  const start = sentence.startMs;
+  const play = listen && onSeek && start !== undefined;
   return (
     <Fragment>
       {chapter && <h2 className="reading-chapter">{chapter}</h2>}
       <section
         data-sentence={index}
+        data-bookmarked={bookmarked || undefined}
         className={`reading-passage ${active ? "is-active" : ""}`}
       >
         <div className="reading-line-tools">
           <button
-            aria-label={`Open passage ${index + 1}`}
-            title={`Study passage ${index + 1}`}
-            onClick={() => onOpen(index)}
+            aria-label={`${play ? "Play" : "Open"} passage ${index + 1}`}
+            title={`${play ? "Play" : "Study"} passage ${index + 1}`}
+            onClick={() => (play ? onSeek(start) : onOpen(index))}
           >
-            {bookmarked ? <Icon name="star" /> : index + 1}
+            <Icon name={play ? "play" : bookmarked ? "star" : "book"} />
           </button>
         </div>
         <p lang={lang}>
-          {tokens.map((token, i) => {
-            const rawReading =
-              token.reading ??
-              sentence.furigana?.find((r) => r.word === token.text)?.reading;
-            const reading =
-              rawReading && lang === "ja"
-                ? hiraganaReading(rawReading)
-                : rawReading;
-            const text =
-              furigana && reading && reading !== token.text ? (
-                <ruby>
-                  {token.text}
-                  <rt>{reading}</rt>
-                </ruby>
-              ) : (
-                token.text
-              );
-            return token.lemma ? (
-              <ReadingWordButton
-                key={i}
-                onHold={
-                  onSeek && (token.startMs ?? sentence.startMs) !== undefined
-                    ? () => onSeek(token.startMs ?? sentence.startMs!)
-                    : undefined
-                }
-                className={
-                  `reading-word ` +
-                  `${token.status ? `word-${token.status}` : ""} ` +
-                  `${wordIndex === i ? "word-speaking" : ""}`
-                }
-                onClick={() =>
-                  onOpen(index, {
-                    ...token,
-                    textOffset: tokens
-                      .slice(0, i)
-                      .reduce((n, t) => n + t.text.length, 0),
-                  })
-                }
-                aria-label={
-                  `${token.text}${reading ? ` (${reading})` : ""}` + ": look up"
-                }
-              >
-                {text}
-              </ReadingWordButton>
-            ) : (
-              <span key={i}>{text}</span>
-            );
-          })}
+          {runs.map((words) => (
+            <span
+              key={words[0].index}
+              className={words.length > 1 ? "reader-word-run" : undefined}
+            >
+              {words.map(({ token, index: i, offset }) => {
+                const rawReading =
+                  token.reading ??
+                  sentence.furigana?.find((r) => r.word === token.text)
+                    ?.reading;
+                const reading =
+                  rawReading && lang === "ja"
+                    ? hiraganaReading(rawReading)
+                    : rawReading;
+                const text =
+                  furigana && reading && reading !== token.text ? (
+                    <ruby>
+                      {token.text}
+                      <rt>{reading}</rt>
+                    </ruby>
+                  ) : (
+                    token.text
+                  );
+                return token.lemma ? (
+                  <ReadingWordButton
+                    key={i}
+                    onHold={
+                      onSeek &&
+                      (token.startMs ?? sentence.startMs) !== undefined
+                        ? () => onSeek(token.startMs ?? sentence.startMs!)
+                        : undefined
+                    }
+                    className={
+                      `reading-word ` +
+                      `${token.status ? `word-${token.status}` : ""} ` +
+                      `${wordIndex === i ? "word-speaking" : ""}`
+                    }
+                    onClick={() =>
+                      onOpen(index, {
+                        ...token,
+                        textOffset: offset,
+                      })
+                    }
+                    aria-label={
+                      `${token.text}${reading ? ` (${reading})` : ""}` +
+                      ": look up"
+                    }
+                  >
+                    {text}
+                  </ReadingWordButton>
+                ) : (
+                  <span key={i}>{text}</span>
+                );
+              })}
+            </span>
+          ))}
         </p>
       </section>
     </Fragment>

@@ -22,7 +22,7 @@ test(
     await expect(options).toContainText(/59:|60:/);
     await timer();
     await page.getByRole("button", { name: "Cancel sleep timer" }).click();
-    await expect(options).toHaveText("Playback options");
+    await expect(options).toHaveText("");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

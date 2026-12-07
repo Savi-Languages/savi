@@ -47,6 +47,8 @@ import {
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
+import ReadingDialog from "./ReadingDialog";
+import SettingsGroup from "./SettingsGroup";
 import ReaderStudySettings from "./ReaderStudySettings";
 import { episodeStudySubtitles } from "../lib/episodeReadingLibrary";
 import type { SubtitleCue } from "../lib/episodeReading";
@@ -1730,155 +1732,144 @@ export default function PlayerView({
       )}
 
       {playerSettingsOpen && (
-        <>
-          <div
-            className="drawer-backdrop"
-            aria-hidden="true"
-            onClick={() => setPlayerSettingsOpen(false)}
-          />
-          <section
-            className="drawer player-settings"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Player settings"
-          >
-            <div className="player-settings-head">
-              <h2 className="drawer-title">Player settings</h2>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close player settings"
-                onClick={() => setPlayerSettingsOpen(false)}
+        <ReadingDialog
+          title="Player settings"
+          onClose={() => setPlayerSettingsOpen(false)}
+        >
+          <div className="player-settings-body">
+            <section
+              className="player-settings-section"
+              aria-label="Playback mode"
+            >
+              <h3>Audio</h3>
+              <div
+                className="playback-mode"
+                role="group"
+                aria-label="Episode audio mode"
               >
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="player-settings-body">
+                <button
+                  type="button"
+                  className={!condensed.enabled ? "on" : ""}
+                  aria-pressed={!condensed.enabled}
+                  onClick={() => setCondensedPlayback(api, false)}
+                >
+                  Full episode
+                </button>
+                <button
+                  type="button"
+                  className={condensed.enabled ? "on" : ""}
+                  aria-pressed={condensed.enabled}
+                  onClick={() => setCondensedPlayback(api, true)}
+                >
+                  Dialogue only
+                </button>
+              </div>
+              <p className="playback-mode-hint">
+                {condensed.enabled
+                  ? "Skips long stretches without subtitles."
+                  : "Includes music, ambience, and other non-subtitled " +
+                    "audio."}
+              </p>
+            </section>
+
+            {(annotated.size > 0 || studyError) && (
               <section
                 className="player-settings-section"
-                aria-label="Playback mode"
+                aria-label="Transcript display"
               >
-                <h3>Audio</h3>
-                <div
-                  className="playback-mode"
-                  role="group"
-                  aria-label="Episode audio mode"
-                >
-                  <button
-                    type="button"
-                    className={!condensed.enabled ? "on" : ""}
-                    aria-pressed={!condensed.enabled}
-                    onClick={() => setCondensedPlayback(api, false)}
-                  >
-                    Full episode
-                  </button>
-                  <button
-                    type="button"
-                    className={condensed.enabled ? "on" : ""}
-                    aria-pressed={condensed.enabled}
-                    onClick={() => setCondensedPlayback(api, true)}
-                  >
-                    Dialogue only
-                  </button>
-                </div>
-                <p className="playback-mode-hint">
-                  {condensed.enabled
-                    ? "Skips long stretches without subtitles."
-                    : "Includes music, ambience, and other non-subtitled " +
-                      "audio."}
-                </p>
-              </section>
-
-              {(annotated.size > 0 || studyError) && (
-                <section
-                  className="player-settings-section"
-                  aria-label="Transcript display"
-                >
-                  <h3>Transcript</h3>
-                  {studyError ? (
-                    <p className="player-settings-note" role="status">
-                      {studyError}{" "}
-                      <button
-                        className="linklike"
-                        onClick={() => setStudyRevision((n) => n + 1)}
-                      >
-                        Retry word tools
-                      </button>
-                    </p>
-                  ) : (
-                    <div className="transcript-tools">
-                      {hasReadings && (
-                        <button
-                          type="button"
-                          className={["chip", furigana ? "on" : ""]
-                            .filter(Boolean)
-                            .join(" ")}
-                          aria-pressed={furigana}
-                          onClick={() => setFurigana((v) => !v)}
-                        >
-                          Furigana
-                        </button>
-                      )}
+                <h3>Transcript</h3>
+                {studyError ? (
+                  <p className="player-settings-note" role="status">
+                    {studyError}{" "}
+                    <button
+                      className="linklike"
+                      onClick={() => setStudyRevision((n) => n + 1)}
+                    >
+                      Retry word tools
+                    </button>
+                  </p>
+                ) : (
+                  <div className="transcript-tools">
+                    {hasReadings && (
                       <button
                         type="button"
-                        className={["chip", wordColor ? "on" : ""]
+                        className={["chip", furigana ? "on" : ""]
                           .filter(Boolean)
                           .join(" ")}
-                        aria-pressed={wordColor}
-                        onClick={() => setWordColor((v) => !v)}
+                        aria-pressed={furigana}
+                        onClick={() => setFurigana((v) => !v)}
                       >
-                        Colors
+                        Furigana
                       </button>
-                    </div>
-                  )}
-                </section>
-              )}
-              {episodeLang === "ja" && wordTools.enabled && (
-                <ReadingOfflineDictionary />
-              )}
-
-              <ReaderStudySettings
-                prefs={studySettings.preferences}
-                update={studySettings.update}
-              />
-              <TargetWordsPanel
-                source={`capture:${episode.captureId ?? episode.id}`}
-                title={
-                  episode.show ? `${episode.show}/${episode.title}` : episode.id
-                }
-                lang={episode.lang ?? appLang}
-                playing={playing}
-                onTargets={setTargetWords}
-              />
-
-              <section
-                className="player-settings-section player-settings-actions"
-                aria-label="Episode actions"
+                    )}
+                    <button
+                      type="button"
+                      className={["chip", wordColor ? "on" : ""]
+                        .filter(Boolean)
+                        .join(" ")}
+                      aria-pressed={wordColor}
+                      onClick={() => setWordColor((v) => !v)}
+                    >
+                      Colors
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            {episodeLang === "ja" && wordTools.enabled && (
+              <SettingsGroup
+                title="Offline Japanese dictionary"
+                icon="download"
               >
+                <ReadingOfflineDictionary />
+              </SettingsGroup>
+            )}
+
+            <SettingsGroup title="Word study" icon="book">
+              <div className="reading-settings">
+                <ReaderStudySettings
+                  prefs={studySettings.preferences}
+                  update={studySettings.update}
+                />
+              </div>
+            </SettingsGroup>
+            <TargetWordsPanel
+              source={`capture:${episode.captureId ?? episode.id}`}
+              title={
+                episode.show ? `${episode.show}/${episode.title}` : episode.id
+              }
+              lang={episode.lang ?? appLang}
+              playing={playing}
+              onTargets={setTargetWords}
+            />
+
+            <section
+              className="player-settings-section player-settings-actions"
+              aria-label="Episode actions"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setPlayerSettingsOpen(false);
+                  onSynthesis();
+                }}
+              >
+                <Icon name="book" size={18} /> Study report
+              </button>
+              {daemonBacked && episode.takeCount > 1 && onTakes && (
                 <button
                   type="button"
                   onClick={() => {
                     setPlayerSettingsOpen(false);
-                    onSynthesis();
+                    onTakes();
                   }}
                 >
-                  <Icon name="book" size={18} /> Study report
+                  <Icon name="copies" size={18} /> Choose capture
                 </button>
-                {daemonBacked && episode.takeCount > 1 && onTakes && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlayerSettingsOpen(false);
-                      onTakes();
-                    }}
-                  >
-                    <Icon name="copies" size={18} /> Choose capture
-                  </button>
-                )}
-              </section>
-            </div>
-          </section>
-        </>
+              )}
+            </section>
+          </div>
+        </ReadingDialog>
       )}
 
       {definition && sidecar && (

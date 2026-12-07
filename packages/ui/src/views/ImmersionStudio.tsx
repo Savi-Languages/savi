@@ -1,3 +1,5 @@
+import PageHeader from "./PageHeader";
+import SettingsGroup from "./SettingsGroup";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
@@ -305,42 +307,11 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   }
   return (
     <div className="mx-auto max-w-4xl p-6 flex flex-col gap-5">
-      <button className={`${btn} self-start`} onClick={onBack}>
-        Back to Review
-      </button>
-      <h1 className="text-2xl font-semibold">Keep the language close</h1>
-      <p className="text-muted">
-        Return to scenes you enjoyed. Listen, explore an expression, or try a
-        response when you feel like it.
-      </p>
-      <div className="flex flex-wrap gap-2" aria-label="Immersion mode">
-        {(["watch", "explore", "listen"] as const).map((m) => (
-          <button
-            key={m}
-            className={
-              `${btn} aria-pressed:bg-accent-dim ` +
-              `aria-pressed:text-accent aria-pressed:border-accent`
-            }
-            aria-pressed={m === mode}
-            disabled={busy}
-            onClick={() => void changeMode(m)}
-          >
-            {m[0].toUpperCase() + m.slice(1)}
-          </button>
-        ))}
-      </div>
-      <p className="text-sm text-muted">
-        {mode === "watch"
-          ? "Watch quietly. Automatic target cards and hover mining stay out " +
-            "of the way; deliberate bookmarks remain available."
-          : mode === "explore"
-            ? "Explore expressions and optionally let AI assess paused " +
-              "hovers. Your existing hover-consent setting still applies."
-            : "Listen to the original scene first. Reveal text whenever you " +
-              "want, then hear it again. No penalty for needing support."}{" "}
-        This preference also applies to the updated browser extension.
-      </p>
-      <nav className="flex flex-wrap gap-2">
+      <PageHeader title="Immersion practice" onBack={onBack} />
+      <nav
+        aria-label="Immersion activities"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      >
         {[
           ["listen", "Listen again"],
           ["discover", "What next?"],
@@ -366,6 +337,32 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           </button>
         ))}
       </nav>
+      <SettingsGroup title={`Viewing mode · ${mode}`} icon="sliders">
+        <div className="flex flex-wrap gap-2" aria-label="Immersion mode">
+          {(["watch", "explore", "listen"] as const).map((m) => (
+            <button
+              key={m}
+              className={
+                `${btn} aria-pressed:bg-accent-dim ` +
+                `aria-pressed:text-accent aria-pressed:border-accent`
+              }
+              aria-pressed={m === mode}
+              disabled={busy}
+              onClick={() => void changeMode(m)}
+            >
+              {m[0].toUpperCase() + m.slice(1)}
+            </button>
+          ))}
+        </div>
+        <p className="text-sm text-muted">
+          {mode === "watch"
+            ? "Watch with manual bookmarks and no automatic word prompts."
+            : mode === "explore"
+              ? "Explore expressions. AI uses paused hovers only with consent."
+              : "Listen first, then reveal the transcript or replay a line."}
+          {" "}This setting also applies to the browser extension.
+        </p>
+      </SettingsGroup>
       {error && (
         <p role="alert" className="text-error">
           {error}

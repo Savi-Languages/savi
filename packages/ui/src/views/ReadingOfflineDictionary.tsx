@@ -11,14 +11,9 @@ export default function ReadingOfflineDictionary() {
   }, []);
   return (
     <section
-      className="reading-settings-section"
+      className="reader-dictionary-download"
       aria-label="Offline Japanese dictionary"
     >
-      <h3>Offline Japanese dictionary</h3>
-      <p>
-        Look up words and longer expressions without a connection, including
-        words you haven’t opened before.
-      </p>
       <p className="reading-small">
         {readingDictionaryInfo.entries.toLocaleString()} entries ·{" "}
         {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB · English

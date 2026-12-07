@@ -33,6 +33,14 @@ export type PageId =
  *  they are full-bleed and own their own back affordance. */
 export type EpisodeView = "player" | "synthesis" | "takes";
 
+const REVIEW_SECTIONS = [
+  "episodes",
+  "flashcards",
+  "immersion",
+  "chat",
+] as const;
+export type ReviewSection = (typeof REVIEW_SECTIONS)[number];
+
 export type Route =
   /** The shows grid — the Re-listen landing. */
   | { page: "relisten" }
@@ -67,7 +75,7 @@ export type Route =
       showKey?: string;
       pendingShow?: string;
     }
-  | { page: "review" }
+  | { page: "review"; section?: ReviewSection }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
   | { page: "media"; tab?: MediaTab }
@@ -122,6 +130,7 @@ export function isEpisodeView(
  * is still mounted underneath it and playing).
  */
 export function backTarget(route: Route): Route | null {
+  if (route.page === "review") return route.section ? { page: "review" } : null;
   // The word list is a drill-down of the Words charts, so it owes a way back
   // to them — the only non-Re-listen route that does.
   if (route.page === "stats") {
@@ -299,7 +308,7 @@ export function routeToPath(route: Route): string {
     case "reading":
       return readingPath(route);
     case "review":
-      return "/review";
+      return route.section ? `/review/${route.section}` : "/review";
     // A default tab is the bare page: `/media` and `/media/shows` are one
     // screen and must be one URL, or switching to it adds a history entry
     // that "back" walks through without anything changing.
@@ -337,8 +346,10 @@ export function parsePath(pathname: string): Route {
   switch (head) {
     case "reading":
       return parseReadingPath(rest);
-    case "review":
-      return { page: "review" };
+    case "review": {
+      const section = REVIEW_SECTIONS.find((value) => value === rest[0]);
+      return section ? { page: "review", section } : { page: "review" };
+    }
     case "settings":
       return { page: "settings" };
     case "media": {

@@ -22,7 +22,7 @@ it(
     expect(options.map((b) => b.textContent)).toEqual([
       expect.stringContaining("Review by episode"),
       expect.stringContaining("Flashcards"),
-      expect.stringContaining("Keep the language close"),
+      expect.stringContaining("Immersion practice"),
       expect.stringContaining("Situation practice"),
     ]);
 
@@ -31,8 +31,8 @@ it(
     const classes = new Set(options.map((b) => b.className));
     expect(classes.size).toBe(1);
     const tokens = [...classes][0].split(/\s+/);
-    expect(tokens).toContain("border-border");
-    expect(tokens).toContain("hover:border-accent");
+    expect(tokens).toContain("hover:bg-surface-2");
+    expect(tokens).toContain("focus-visible:bg-surface-2");
     expect(tokens).not.toContain("border-accent");
 
     for (const b of options) {

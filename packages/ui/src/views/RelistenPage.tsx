@@ -1,3 +1,5 @@
+import { useState } from "react";
+import "./showShelf.css";
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
 import {
@@ -26,7 +28,7 @@ export default function RelistenPage({ onOpenShow }: Props) {
         subtitle={
           shows.length > 0
             ? `${shows.length} show${shows.length === 1 ? "" : "s"}`
-            : "What you've captured"
+            : undefined
         }
       />
 
@@ -52,17 +54,7 @@ export default function RelistenPage({ onOpenShow }: Props) {
               "extension and it will appear here."}
         </Empty>
       ) : (
-        /* Wider cards, fewer per row: 16:9 artwork needs the width, and a
-           show is a bigger decision than a thumbnail grid implies. Films and
-           flat legacy captures are single-episode cards in the same grid —
-           there is no "loose episodes" bucket anymore. */
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {shows.map((show) => (
-            <li key={show.key}>
-              <ShowTile show={show} onOpen={() => onOpenShow(show.key)} />
-            </li>
-          ))}
-        </ul>
+        <ShowShelf shows={shows} onOpen={onOpenShow} />
       )}
     </div>
   );
@@ -77,6 +69,52 @@ function Empty({ children }: { children: React.ReactNode }) {
       }
     >
       {children}
+    </div>
+  );
+}
+
+export function ShowShelf({
+  shows,
+  onOpen,
+}: {
+  shows: ShowEntry[];
+  onOpen(key: string): void;
+}) {
+  const [query, setQuery] = useState("");
+  const normalize = (label: string) =>
+    label
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .replace(/[\s._-]+/g, " ")
+      .trim();
+  const search = normalize(query);
+  const visible = shows.filter((show) =>
+    normalize(show.label).includes(search),
+  );
+  return (
+    <div className="show-shelf">
+      {(shows.length > 1 || query) && (
+        <input
+          type="search"
+          aria-label="Find a show"
+          placeholder="Find a show"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      <ul>
+        {visible.map((show) => (
+          <li key={show.key}>
+            <ShowTile show={show} onOpen={() => onOpen(show.key)} />
+          </li>
+        ))}
+      </ul>
+      {!!search && !visible.length && (
+        <div role="status">
+          No matching shows.{" "}
+          <button onClick={() => setQuery("")}>Clear search</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -108,79 +146,29 @@ export function ShowTile({
     art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group flex w-full flex-col gap-2 text-left"
-    >
-      <div
-        className={
-          "relative aspect-video w-full overflow-hidden rounded-card border " +
-          "border-border transition-[border-color,transform] " +
-          "group-hover:-translate-y-0.5 group-hover:border-accent"
-        }
-        style={art ? undefined : { background: tile.background }}
+    <button type="button" onClick={onOpen} className="show-tile">
+      <span
+        className="show-art"
+        aria-hidden="true"
+        style={{ background: tile.background }}
       >
         {art ? (
-          <>
-            {letterbox && (
-              <img
-                src={art}
-                alt=""
-                aria-hidden
-                className={
-                  "absolute inset-0 h-full w-full scale-110 object-cover " +
-                  "blur-xl saturate-150"
-                }
-              />
-            )}
-            <img
-              src={art}
-              alt=""
-              className={
-                letterbox
-                  ? "absolute inset-0 m-auto h-full max-w-full object-contain"
-                  : "absolute inset-0 h-full w-full object-cover"
-              }
-              loading="lazy"
-            />
-            {/* Artwork rarely carries the show name legibly at tile size, so
-                the label sits over a gradient rather than below the card. The
-                scrim is near-opaque at the base and reaches high: thumbnails
-                are frequently bright right where the text lands. `pr-10`
-                reserves the count badge's corner. */}
-            <span
-              className={
-                "absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t " +
-                "from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 " +
-                "pt-8 text-sm font-medium text-white " +
-                "[text-shadow:0_1px_3px_rgb(0_0_0/0.9)]"
-              }
-            >
-              {show.label}
-            </span>
-          </>
+          <img
+            src={art}
+            alt=""
+            loading="lazy"
+            className={letterbox ? "show-poster" : undefined}
+          />
         ) : (
-          <span
-            className={
-              "absolute inset-0 flex items-center justify-center px-3 " +
-              "text-center text-xl font-semibold text-text/80"
-            }
-          >
-            {show.label}
-          </span>
+          tile.initials
         )}
-        <span
-          className={
-            "absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 " +
-            "text-xs tabular-nums text-muted backdrop-blur-sm"
-          }
-        >
-          {show.episodeCount}
-        </span>
-      </div>
-      {/* The name lives on the artwork now; only the generated tile needs no
-          second copy, so nothing repeats. */}
+      </span>
+      <span className="show-caption">
+        <strong>{show.label}</strong>
+        <small>
+          {show.episodeCount} {show.episodeCount === 1 ? "episode" : "episodes"}
+        </small>
+      </span>
     </button>
   );
 }

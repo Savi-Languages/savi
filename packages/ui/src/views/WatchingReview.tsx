@@ -1,3 +1,4 @@
+import PageHeader from "./PageHeader";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
@@ -63,8 +64,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (!session) return;
     const back = (event: Event) => {
+      if (event.defaultPrevented) return;
       event.preventDefault();
-      setSession(null);
+      if (!busyRef.current) setSession(null);
     };
     window.addEventListener("savi:native-back", back);
     return () => window.removeEventListener("savi:native-back", back);
@@ -554,31 +556,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         "px-3 py-6 sm:px-8 sm:py-8"
       }
     >
-      <header className="flex flex-col gap-4">
-        <button
-          className="self-start text-sm font-medium text-muted hover:text-text"
-          disabled={busy}
-          onClick={() => (session ? setSession(null) : onBack())}
-        >
-          {session ? "Back to episodes" : "← Review"}
-        </button>
-        <div
-          className={
-            "flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"
-          }
-        >
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight">
-              {session ? session.title : "Review by episode"}
-            </h1>
-            <p className="mt-2 text-muted">
-              {session
-                ? session.show
-                : "Choose an episode to review its new and due items."}
-            </p>
-          </div>
-        </div>
-      </header>
+      <PageHeader
+        title={session ? session.title : "Review by episode"}
+        subtitle={session?.show}
+        backLabel={session ? "Back to episodes" : "Back to Review"}
+        onBack={() => (session ? setSession(null) : onBack())}
+        backDisabled={busy}
+      />
 
       {error && (
         <div
@@ -597,13 +581,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
       {!session ? (
         <>
-          {lang === "ja" && (
-            <EpisodeDiscoveryPanel
-              episodes={recordedEpisodes}
-              items={items}
-              onAdded={() => void load(true)}
-            />
-          )}
           <section aria-label="Episodes" className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted">
@@ -1133,6 +1110,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </span>
           </summary>
           <div className="flex flex-col gap-6 border-t border-border p-5">
+            {lang === "ja" && (
+              <EpisodeDiscoveryPanel
+                episodes={recordedEpisodes}
+                items={items}
+                onAdded={() => void load(true)}
+              />
+            )}
             <label
               className={
                 "flex flex-col gap-2 sm:flex-row sm:items-center " +

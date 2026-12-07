@@ -248,7 +248,9 @@ describe("SceneTranscript", () => {
 });
 
 describe("ChatDisclosure", () => {
-  const raw = renderToString(h(ChatDisclosure, { onAccepted: () => {} }));
+  const raw = renderToString(
+    h(ChatDisclosure, { onAccepted: () => {}, onBack: () => {} }),
+  );
   const html = text(raw);
 
   it("says what is stored and where", () => {

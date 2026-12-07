@@ -101,9 +101,7 @@ export default function ReadingPage() {
     <section className="reading-library">
       <header className="reading-library-head">
         <div>
-          <p className="reading-eyebrow">YOUR WORDS, IN CONTEXT</p>
           <h1>Reading</h1>
-          <p>Read at your pace. Listen a little closer.</p>
         </div>
         <button className="reading-primary" onClick={() => setAdding(true)}>
           ＋ Add a book
@@ -131,9 +129,6 @@ export default function ReadingPage() {
                   </small>
                   <ReadingAudioStatus repository={repository} book={book} />
                   {book.preview && <p>{book.preview}</p>}
-                  <span className="reading-resume-link">
-                    Continue reading →
-                  </span>
                 </button>
               ))}
             </div>
@@ -145,7 +140,6 @@ export default function ReadingPage() {
       >
         <span>
           <strong>Read from your shows</strong>
-          <small>Your saved shows and episodes, ready to read.</small>
         </span>
         <span aria-hidden="true">→</span>
       </button>

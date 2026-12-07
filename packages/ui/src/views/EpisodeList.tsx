@@ -435,10 +435,6 @@ export default function EpisodeList({
         <div className="center-state">
           <div>
             <FaultNotice fault={error} />
-            <p className="state-detail">
-              Re-listen episodes come from the local daemon. Check it's running,
-              or the server URL/token in settings.
-            </p>
             <button className="primary-btn" onClick={load}>
               Retry
             </button>
@@ -453,9 +449,8 @@ export default function EpisodeList({
       {error === null && settled && visibleEpisodes.length === 0 && (
         <div className="center-state">
           {unwired && !audioSync.enabled
-            ? "Re-listen isn't available on this device yet — episodes live " +
-              "on the desktop's local daemon, or turn on Google Drive audio " +
-              "sync in settings to play your synced library here."
+            ? "Turn on Google Drive audio sync in Settings to listen to " +
+              "episodes from your computer."
             : merged.length > 0
               ? `No “${lang}” episodes — the library has ${merged.length} ` +
                 `in other languages. Switch language in settings.`
@@ -466,7 +461,7 @@ export default function EpisodeList({
       )}
 
       {error === null && visibleEpisodes.length > 0 && (
-        <main className="episode-list">
+        <section className="episode-list" aria-label="Episodes">
           {offline && (
             <p className="offline-hint">
               Offline — showing downloaded episodes.{" "}
@@ -551,7 +546,7 @@ export default function EpisodeList({
               />
             </div>
           ))}
-        </main>
+        </section>
       )}
     </div>
   );

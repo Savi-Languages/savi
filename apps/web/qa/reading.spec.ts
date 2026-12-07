@@ -40,6 +40,7 @@ test(
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Listening", { exact: true }).click();
     await page.getByLabel("Pause after each sentence").check();
     await page.getByLabel("Warm night colors").check();
     await page
@@ -74,6 +75,7 @@ test(
       )
       .toBeGreaterThan(4);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Read", exact: true }).click();
     await page
       .getByRole("button", { name: "Open passage 2", exact: true })
       .click();
@@ -83,7 +85,6 @@ test(
     await page
       .getByRole("button", { name: "Close Passage 2", exact: true })
       .click();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("25");
     await page.getByRole("button", { name: "Go", exact: true }).click();

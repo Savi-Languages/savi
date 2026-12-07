@@ -13,12 +13,12 @@ async function openFirst(page: import("@playwright/test").Page, query = "") {
 }
 test("show → episode → resume preview → next episode", async ({ page }) => {
   await openFirst(page);
-  await expect(
-    page.getByText("Original subtitle transcript", { exact: false }),
-  ).toBeVisible();
-  await expect(page.locator(".reading-source-note")).toContainText(
-    "some passages",
-  );
+  const source = page.getByText(/Original subtitle transcript/);
+  await expect(source).toBeHidden();
+  await page.getByRole("button", { name: "Reader settings" }).click();
+  await page.getByText("Audiobook", { exact: true }).click();
+  await expect(source).toContainText("Audio for some passages");
+  await page.getByRole("button", { name: "Close Reader settings" }).click();
   await expect(
     page.getByRole("button", { name: "Read", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -90,6 +90,7 @@ test(
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Audiobook", { exact: true }).click();
     await page
       .getByRole("button", { name: "Save episode audio offline", exact: true })
       .click();

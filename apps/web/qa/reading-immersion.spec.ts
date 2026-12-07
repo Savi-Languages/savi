@@ -28,10 +28,10 @@ test(
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     const tools = page.locator('[data-sentence="0"] .reading-line-tools');
     await expect(tools).toMatchAriaSnapshot(`
-      - button "Open passage 1"
+      - button "Play passage 1"
     `);
     await page.getByRole("button", { name: "Playback options" }).click();
-    await page.getByLabel("Sentence mode", { exact: true }).check();
+    await page.getByLabel("Pause after each passage", { exact: true }).check();
     await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const study = page.getByRole("group", { name: "Sentence study" });
@@ -94,9 +94,7 @@ test(
   },
 );
 
-test("dictionary opens first with details on demand", async ({
-  page,
-}) => {
+test("dictionary opens first with details on demand", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page

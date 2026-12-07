@@ -771,15 +771,12 @@ export default function ReviewView({ onBack, embedded }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, applyRate, applyUndo, presentedFor, playWord, playLine]);
 
+  const Container = embedded ? "div" : "main";
   return (
-    <div className={embedded ? "flex flex-col" : "screen"}>
+    <Container className={embedded ? "flex flex-col" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader
-            title="Flashcards"
-            subtitle="Spaced retrieval practice"
-            onBack={onBack}
-          />
+          <PageHeader title="Flashcards" onBack={onBack} />
         </div>
       ) : (
         <header className="topbar">
@@ -793,7 +790,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       )}
 
       {phase.name === "setup" && (
-        <main className="review-setup">
+        <section className="review-setup">
           {/* Before the session, not during it: the learner should know the
               cards will be silent while they can still act on it, rather than
               wondering mid-review why nothing is being read aloud. */}
@@ -848,7 +845,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           <button className="primary-btn" onClick={start}>
             Start
           </button>
-        </main>
+        </section>
       )}
 
       {phase.name === "loading" && (
@@ -925,7 +922,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           onBack={onBack}
         />
       )}
-    </div>
+    </Container>
   );
 }
 
@@ -1000,7 +997,7 @@ function CardStage({
   // Front: comprehension shows the word; production shows the meaning(s).
   // Back adds the other side as the sense-card row, rated one by one.
   return (
-    <main className="review-stage">
+    <section className="review-stage">
       <div className="review-progress">
         {/* Presentations, not unique words: a lapsed sense comes back, so the
             denominator grows mid-session. Showing the original card count
@@ -1139,7 +1136,7 @@ function CardStage({
           </button>
         </div>
       )}
-    </main>
+    </section>
   );
 }
 
@@ -1163,7 +1160,7 @@ function Summary({
     });
   }, [s.total]);
   return (
-    <main className="review-summary">
+    <section className="review-summary">
       <h2>Session done</h2>
       <p className="review-summary-total">{s.total} ratings</p>
       <ul className="review-summary-grades">
@@ -1184,7 +1181,7 @@ function Summary({
           </button>
         )}
       </div>
-    </main>
+    </section>
   );
 }
 

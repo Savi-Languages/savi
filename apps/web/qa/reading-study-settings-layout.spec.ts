@@ -6,6 +6,7 @@ test("the examples checkbox and label share a touch target", async ({
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page.getByRole("button", { name: "Reader settings" }).click();
+  await page.getByText("Word study", { exact: true }).click();
   const label = page
     .locator("label")
     .filter({ hasText: "Automatically show examples and AI explanations" });
