@@ -395,17 +395,18 @@ test(
       page.getByRole("button", { name: "Choose another episode" }),
       info,
     );
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toContainText("Next review");
+    const episode = page.getByRole("button", { name: /Review Antihero/ });
+    await expect(episode).toHaveCount(0);
+    await activate(page.getByRole("button", { name: "All episodes" }), info);
+    await expect(episode).toBeDisabled();
+    await expect(episode).toContainText("Next review");
     await checkLayout(page, info, "waiting-until-due");
+    await activate(
+      page.getByRole("button", { name: "Ready", exact: true }),
+      info,
+    );
     await page.clock.fastForward(615000);
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toBeEnabled();
+    await expect(episode).toBeEnabled();
   },
 );
 
