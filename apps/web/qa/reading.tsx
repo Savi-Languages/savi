@@ -173,6 +173,8 @@ if (fixtureOptions.has("expression") && records[0]?.document.id === ID) {
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
+let failBookmark = fixtureOptions.has("failBookmarkOnce");
+let failQuestion = fixtureOptions.has("failQuestionOnce");
 let failDictionaryOnce = fixtureOptions.get("failDictionary") === "once";
 let failReadingOnce = fixtureOptions.get("failReading") === "once";
 const dictionarySamples: Record<
@@ -473,6 +475,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
         document.body.dataset.pendingQuestion = "yes";
       });
       document.body.dataset.pendingQuestion = "done";
+      if (failQuestion) {
+        failQuestion = false;
+        return respond({ error: "Fixture answer unavailable" }, 500);
+      }
     }
     const input = JSON.parse(body.messages.at(-1).content);
     const text =
@@ -529,6 +535,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
         );
   }
   if (path === "/v2/watch-review" && method === "POST") {
+    if (failBookmark) {
+      failBookmark = false;
+      return respond({ error: "Fixture bookmark outage" }, 503);
+    }
     if (wordDialog)
       sessionStorage.setItem("qa.saved-word", JSON.stringify(body));
     const item = { ...body, id: "fixture-saved", state: "bookmark" };

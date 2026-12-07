@@ -1490,6 +1490,19 @@ button.reading-primary,
   border-top: 1px solid var(--border, #2a313c);
   background: var(--surface, #171b22);
 }
+.study-action-feedback {
+  max-block-size: min(9rem, 20dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+.study-action-feedback:has(+ .reading-dictionary-actions) {
+  margin-block-end: 8px;
+}
+.study-action-feedback p {
+  margin: 0;
+}
 .reading-dialog-footer .reading-dictionary-actions {
   display: grid;
   grid-template-columns: 1fr 1.3fr 1fr;
@@ -1943,6 +1956,13 @@ button.reading-primary,
 }
 .reader-message-user { justify-self: end; border: 1px solid var(--border); }
 .reader-message-assistant { justify-self: start; }
+.reader-question-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
 .reader-message p { line-height: 1.55; margin: .25rem 0; }
 .reader-disclosure form {
   margin-block-start: .75rem; padding: .8rem;

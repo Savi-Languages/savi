@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
+import { toSaviError, type SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 import {
   rangeWords,
   readerDictionary,
@@ -136,7 +138,10 @@ export default function WordStudyDialog(props: StudyProps) {
   );
   const [translation, setTranslation] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState({ target: "", text: "", error: false });
+  const [notice, setNotice] = useState<{
+    target: string;
+    result: string | SaviError;
+  } | null>(null);
   useEffect(() => {
     let alive = true;
     setTranslation("");
@@ -172,79 +177,86 @@ export default function WordStudyDialog(props: StudyProps) {
     repository,
     contextReady,
   ]);
-  async function run(task: () => Promise<unknown>) {
+  function saved(text: string) {
+    setNotice({ target, result: text });
+    onSaved(text);
+  }
+  async function run(task: () => Promise<unknown>, code = "save_failed") {
     if (busy) return;
     setBusy(true);
-    setNotice({ target, text: "", error: false });
+    setNotice(null);
     try {
       await task();
     } catch (e) {
-      setNotice({ target, text: String(e), error: true });
+      setNotice({
+        target,
+        result: toSaviError(e, { component: "ui.wordStudy", code }),
+      });
     } finally {
       setBusy(false);
     }
   }
+  const feedback = notice?.target === target && (
+    <div className="study-action-feedback">
+      {typeof notice.result === "string" ? (
+        <p role="status">{notice.result}</p>
+      ) : (
+        <FaultNotice fault={notice.result} />
+      )}
+    </div>
+  );
+  const actions = token && (
+    <div className="reading-dictionary-actions">
+      <button
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            await saveReadingTarget(item, false);
+            saved("Saved to your Savi bookmarks.");
+          })
+        }
+      >
+        Save word
+      </button>
+      <button
+        className="reading-primary"
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            await saveReadingTarget(item, true);
+            saved("Added to Savi review.");
+          })
+        }
+      >
+        Learn this word
+      </button>
+      <button
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            await markReadingKnown(item);
+            onSaved("Marked known in your Savi vocabulary.");
+            if (current.current === target) onClose();
+          })
+        }
+      >
+        Mark known
+      </button>
+    </div>
+  );
   return (
     <ReadingDialog
       title={token?.text ?? `Passage ${index + 1}`}
       onClose={onClose}
       sheet
-      footer={
-        token ? (
-          <div className="reading-dictionary-actions">
-            <button
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await saveReadingTarget(item, false);
-                  setNotice({
-                    target,
-                    text: "Saved to your Savi bookmarks.",
-                    error: false,
-                  });
-                  onSaved("Saved to your Savi bookmarks.");
-                })
-              }
-            >
-              Save word
-            </button>
-            <button
-              className="reading-primary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await saveReadingTarget(item, true);
-                  setNotice({
-                    target,
-                    text: "Added to Savi review.",
-                    error: false,
-                  });
-                  onSaved("Added to Savi review.");
-                })
-              }
-            >
-              Learn this word
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await markReadingKnown(item);
-                  onSaved("Marked known in your Savi vocabulary.");
-                  if (current.current === target) onClose();
-                })
-              }
-            >
-              Mark known
-            </button>
-          </div>
-        ) : undefined
-      }
+      footer={(actions || feedback) && (
+        <>
+          {feedback}
+          {actions}
+        </>
+      )}
     >
       <div className="reading-dictionary">
-        {notice.target === target && notice.text && (
-          <p role={notice.error ? "alert" : "status"}>{notice.text}</p>
-        )}
         <div className="reading-quote-card">
           <p lang={item.lang} className="reading-quote">
             {tokens.map((word, i) =>
@@ -277,7 +289,10 @@ export default function WordStudyDialog(props: StudyProps) {
               aria-label="Play sentence"
               disabled={busy}
               onClick={() =>
-                void run(() => playClip(sentence.startMs!, sentence.endMs!))
+                void run(
+                  () => playClip(sentence.startMs!, sentence.endMs!),
+                  "playback_failed",
+                )
               }
             >
               <Icon name="play" />
@@ -312,7 +327,7 @@ export default function WordStudyDialog(props: StudyProps) {
             onClick={() =>
               void run(async () => {
                 await saveReadingTarget(item, false);
-                onSaved("Passage saved to your Savi bookmarks.");
+                saved("Passage saved to your Savi bookmarks.");
               })
             }
           >

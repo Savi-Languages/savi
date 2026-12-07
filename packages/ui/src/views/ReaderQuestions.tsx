@@ -17,8 +17,8 @@ export default function ReaderQuestions({
   const composer = useRef<HTMLFormElement>(null);
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
   const [question, setQuestion] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [pending, setPending] = useState("");
+  const [failed, setFailed] = useState("");
   useEffect(() => {
     const form = composer.current;
     const body = form?.closest<HTMLElement>(".reading-dialog-body");
@@ -46,6 +46,30 @@ export default function ReaderQuestions({
       form.removeEventListener("focusin", revealComposer);
     };
   }, []);
+  async function ask(text: string) {
+    if (!text || pending) return;
+    setPending(text);
+    setFailed("");
+    try {
+      const local = pronunciationAnswer(
+        text,
+        input.selected ?? "",
+        reading ?? "",
+        turns.length > 0,
+      );
+      const answer =
+        local ?? (await readerAnswer("question", input, turns, text, notes));
+      setTurns([
+        ...turns,
+        { role: "user", content: text },
+        { role: "assistant", content: answer },
+      ]);
+    } catch {
+      setFailed(text);
+    } finally {
+      setPending("");
+    }
+  }
   return (
     <details className="reader-disclosure">
       <summary>Ask a follow-up</summary>
@@ -62,41 +86,30 @@ export default function ReaderQuestions({
             </p>
           </div>
         ))}
-        {busy && (
+        {(pending || failed) && (
           <div className="reader-message reader-message-user">
             <strong>You</strong>
-            <p>{question.trim()}</p>
+            <p>{pending || failed}</p>
+          </div>
+        )}
+        {pending && <span role="status">Getting an answer…</span>}
+        {failed && (
+          <div className="reader-question-retry">
+            <span role="alert">Couldn’t get an answer.</span>
+            <button type="button" onClick={() => void ask(failed)}>
+              Retry question
+            </button>
           </div>
         )}
       </div>
       <form
         ref={composer}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           const q = question.trim();
-          if (!q || busy) return;
-          setBusy(true);
-          setError("");
-          try {
-            const local = pronunciationAnswer(
-              q,
-              input.selected ?? "",
-              reading ?? "",
-              turns.length > 0,
-            );
-            const answer =
-              local ?? (await readerAnswer("question", input, turns, q, notes));
-            setTurns([
-              ...turns,
-              { role: "user", content: q },
-              { role: "assistant", content: answer },
-            ]);
-            setQuestion("");
-          } catch {
-            setError("Couldn’t get an answer. Try again.");
-          } finally {
-            setBusy(false);
-          }
+          if (!q || pending) return;
+          setQuestion("");
+          void ask(q);
         }}
       >
         <label htmlFor={field}>
@@ -110,14 +123,14 @@ export default function ReaderQuestions({
           maxLength={600}
           rows={2}
           value={question}
-          disabled={busy}
           onChange={(e) => setQuestion(e.target.value)}
         />
-        <button className="reading-primary" disabled={!question.trim() || busy}>
-          {busy ? "Asking…" : "Ask"}
+        <button
+          className="reading-primary"
+          disabled={!question.trim() || !!pending}
+        >
+          Ask
         </button>
-        {busy && <span role="status">Reading your question…</span>}
-        {error && <p role="alert">{error}</p>}
       </form>
     </details>
   );

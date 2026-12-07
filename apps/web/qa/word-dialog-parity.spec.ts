@@ -246,6 +246,44 @@ for (const mode of ["reading", "episode"]) {
     await expect(input).toHaveValue("How is it pronounced?");
   });
 
+  test(`${mode} keeps the next draft through a failed answer and retry`,
+    async ({ page }) => {
+      const sheet = await open(page, mode, "&pendingQuestion&failQuestionOnce");
+      await sheet.getByText("Ask a follow-up").click();
+      const field = sheet.getByRole("textbox");
+      const ask = sheet.getByRole("button", { name: "Ask", exact: true });
+      const sent = "How is it used here?";
+      const draft = "What changes when the speaker repeats it?";
+      const release = () => page.evaluate(() =>
+        window.dispatchEvent(new Event("qa:finish-answer")),
+      );
+      await field.fill(sent);
+      await ask.click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-pending-question", "yes",
+      );
+      await expect(field).toBeEditable();
+      await expect(field).toHaveValue("");
+      await field.fill(draft);
+      await expect(ask).toBeDisabled();
+      await release();
+      const retry = sheet.getByRole("button", { name: "Retry question" });
+      await expect(retry).toBeVisible();
+      await expect(field).toHaveValue(draft);
+      await retry.click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-pending-question", "yes",
+      );
+      await release();
+      const thread = sheet.getByRole("log");
+      await expect(thread.getByText("Read it as ame.")).toBeVisible();
+      await expect(thread.getByText(sent, { exact: true })).toHaveCount(1);
+      await expect(retry).toHaveCount(0);
+      await expect(field).toHaveValue(draft);
+      await expect(ask).toBeEnabled();
+    },
+  );
+
   test(`${mode} drops a pending answer after changing words`, async ({
     page,
   }) => {
