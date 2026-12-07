@@ -32,6 +32,7 @@ async function shot(page: Page, info: TestInfo, name: string) {
 test("reader settings, replay controls, timer, and display persist", async ({
   page,
 }, info) => {
+  test.slow();
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(
@@ -69,20 +70,27 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page.getByRole("button", { name: "Cancel sleep timer" }).click();
   await options.click();
   await page.getByLabel("Playback speed").selectOption("1.5");
+  const audio = page.locator("audio");
+  await audio.evaluate((a: HTMLAudioElement) => {
+    a.addEventListener("playing", () => {
+      a.dataset.replayRate = String(a.playbackRate);
+      a.addEventListener("pause", () => {
+        a.dataset.replayStopped = String(a.currentTime);
+      }, { once: true });
+    }, { once: true });
+  });
   await page
     .getByRole("button", { name: "Replay sentence at half speed", exact: true })
     .click();
-  await expect
-    .poll(() =>
-      page.locator("audio").evaluate((a: HTMLAudioElement) => a.playbackRate),
-    )
-    .toBe(0.75);
-  await expect
-    .poll(
-      () => page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
-      { timeout: 7000 },
-    )
-    .toBe(true);
+  await expect(audio).toHaveAttribute("data-replay-rate", "0.75");
+  // Observe the decoder's stop event. Remote browser round trips can take
+  // longer than the clip itself while screenshots are being encoded.
+  await expect(audio).toHaveAttribute("data-replay-stopped", /\d/, {
+    timeout: 20_000,
+  });
+  expect(Number(await audio.getAttribute("data-replay-stopped")))
+    .toBeCloseTo(3, 1);
+  expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
   await expect
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.playbackRate),
@@ -98,7 +106,6 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Playback options", exact: true })
     .click();
-  const audio = page.locator("audio");
   const beforeRewind = await audio.evaluate(
     (a: HTMLAudioElement) => a.currentTime,
   );

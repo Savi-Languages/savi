@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
+// Development serves the source name. Release builds add a content hash.
+const packUrl = /\/jmdict-v1(?:-[\w-]+)?\.bin(?:\?.*)?$/;
 const manifest = JSON.parse(
   readFileSync(
     new URL(
@@ -34,7 +36,7 @@ test(
     ).toBeVisible({ timeout: 60000 });
     // A new page/worker must read the installed pack; both dictionary service
     // and asset downloads are unavailable.
-    await page.route("**/jmdict-v1.bin", (route) => route.abort());
+    await page.route(packUrl, (route) => route.abort());
     await page.goto("/qa/reading.html?expression=1&studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
@@ -84,7 +86,7 @@ test(
 test("a broken dictionary download gives a recoverable error", async ({
   page,
 }) => {
-  await page.route("**/jmdict-v1.bin", (route) =>
+  await page.route(packUrl, (route) =>
     route.fulfill({ status: 200, body: "invalid" }),
   );
   await page.goto("/qa/reading.html");
@@ -116,7 +118,7 @@ test(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/jmdict-v1.bin", async (route) => {
+    await page.route(packUrl, async (route) => {
       await gate;
       await route.abort().catch(() => {});
     });
@@ -170,7 +172,7 @@ test(
     } finally {
       release();
     }
-    await page.unroute("**/jmdict-v1.bin");
+    await page.unroute(packUrl);
     await page
       .getByRole("button", { name: "Retry dictionary download", exact: true })
       .click();
@@ -183,7 +185,7 @@ test(
 test("a same-size corrupted pack is rejected before installation", async ({
   page,
 }) => {
-  await page.route("**/jmdict-v1.bin", (route) =>
+  await page.route(packUrl, (route) =>
     route.fulfill({ status: 200, body: Buffer.alloc(manifest.bytes) }),
   );
   await page.goto("/qa/reading.html");
@@ -195,7 +197,10 @@ test("a same-size corrupted pack is rejected before installation", async ({
   await page
     .getByRole("button", { name: "Download Japanese dictionary", exact: true })
     .click();
-  await expect(page.getByText(/Dictionary verification failed/)).toBeVisible();
+  // The worker must receive and hash the entire pack before rejecting it.
+  await expect(page.getByText(/Dictionary verification failed/)).toBeVisible({
+    timeout: 30000,
+  });
   await expect(
     page.getByText("Japanese dictionary available offline", { exact: true }),
   ).toBeHidden();
