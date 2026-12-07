@@ -79,6 +79,30 @@ describe("reading imports", () => {
       });
     }
   });
+  it("keeps subtitle readings out of the sentence and skips VTT notes", () => {
+    const source = [
+      "WEBVTT",
+      "",
+      "NOTE editing reference",
+      "00:00.100 --> 00:00.500",
+      "Take two.",
+      "",
+      "00:01.100 --> 00:02.200",
+      "<ruby>雨<rt>あめ</rt></ruby> &amp; <ruby>雪<rt>ゆき</rt></ruby>。",
+    ].join("\n");
+    const doc = parseReadingImport("Weather.vtt", source, "ja");
+    expect(doc.sentences).toEqual([
+      {
+        text: "雨 & 雪。",
+        startMs: 1100,
+        endMs: 2200,
+        furigana: [
+          { word: "雨", reading: "あめ" },
+          { word: "雪", reading: "ゆき" },
+        ],
+      },
+    ]);
+  });
   it("rejects malformed, oversized, reversed and mismatched timing", () => {
     for (const value of [
       null,

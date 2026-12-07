@@ -1,3 +1,5 @@
+import { readingSubtitleText } from "./readingSubtitleText";
+
 /**
  * Original reading format. Times are milliseconds; absent times stay absent.
  */
@@ -296,6 +298,11 @@ export function parseReadingImport(
     sentences = [];
     for (const block of text.split(/\n\s*\n/)) {
       const lines = block.split("\n");
+      if (
+        /\.vtt$/i.test(filename) &&
+        /^(NOTE|STYLE|REGION)(\s|$)/.test(lines[0])
+      )
+        continue;
       const i = lines.findIndex((l) => l.includes("-->"));
       if (i < 0) continue;
       const match = lines[i].match(
@@ -305,14 +312,10 @@ export function parseReadingImport(
         ),
       );
       if (!match) throw Error("Invalid subtitle timestamp.");
-      const content = lines
-        .slice(i + 1)
-        .join("\n")
-        .replace(/<[^>]*>/g, "")
-        .trim();
-      if (content)
+      const cue = readingSubtitleText(lines.slice(i + 1).join("\n"));
+      if (cue.text)
         sentences.push({
-          text: content,
+          ...cue,
           startMs: stamp(match[1]),
           endMs: stamp(match[2]),
         });
