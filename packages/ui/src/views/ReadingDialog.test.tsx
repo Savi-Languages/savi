@@ -51,6 +51,15 @@ it("closes when the user taps the dialog backdrop", () => {
       <p>Word</p>
     </ReadingDialog>,
   );
-  fireEvent.click(screen.getByRole("dialog"));
+  const dialog = screen.getByRole("dialog");
+  vi.spyOn(dialog, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(20, 50, 200, 180));
+  const point = { bubbles: true, clientX: 10, clientY: 20, button: 0 };
+  // jsdom does not supply the primary pointer flag on a mouse event.
+  fireEvent(dialog, Object.assign(new MouseEvent("pointerdown", point), {
+    isPrimary: true,
+  }));
+  fireEvent.pointerUp(dialog, point);
+  fireEvent.click(dialog, point);
   expect(close).toHaveBeenCalledTimes(1);
 });
