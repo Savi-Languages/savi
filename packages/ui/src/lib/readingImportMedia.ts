@@ -137,6 +137,24 @@ export function readingFromTranscript(
     sentences,
   });
 }
+export function transcriptionWorkerError(detail: string): Error {
+  const cause = new Error(detail);
+  if (/failed to fetch|load failed|networkerror|network request/i.test(detail))
+    return new Error(
+      "Transcription files couldn’t download. Check your connection and retry.",
+      { cause },
+    );
+  if (/out of memory|allocation failed/i.test(detail))
+    return new Error(
+      "This model needs more memory. Choose a smaller model and retry.",
+      { cause },
+    );
+  return new Error(
+    "Local transcription couldn’t finish. Retry or add a transcript file.",
+    { cause },
+  );
+}
+
 export async function transcribeReadingAudio(
   file: File,
   lang: string,
@@ -189,7 +207,7 @@ export async function transcribeReadingAudio(
     };
     worker.onerror = (e) => {
       finish();
-      reject(Error(e.message || "Transcription worker could not start."));
+      reject(transcriptionWorkerError(e.message));
     };
     worker.onmessage = (e) => {
       const m = e.data;
@@ -198,7 +216,7 @@ export async function transcribeReadingAudio(
         resolve(m.result);
       } else if (m.type === "error") {
         finish();
-        reject(Error(m.error));
+        reject(transcriptionWorkerError(String(m.error ?? "")));
       } else if (m.type === "transcribing")
         onProgress("Transcribing on this device… Keep this page open.");
       else if (m.type === "download") {
