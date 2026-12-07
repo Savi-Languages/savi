@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import EngagementStats from "./EngagementStats";
 import type { EpisodeSummary } from "../lib/types";
 const mocks = vi.hoisted(() => ({
@@ -99,4 +105,21 @@ it("drops old labels when the current library changes", async () => {
   rerender(createElement(EngagementStats));
   expect(await screen.findByText("Netflix · 123456")).toBeTruthy();
   expect(screen.queryByText("Original Show")).toBeNull();
+});
+
+it("preserves ranges through loading and errors", async () => {
+  render(createElement(EngagementStats));
+  await screen.findByText("Netflix · 123456");
+  let reject!: (reason: Error) => void;
+  mocks.engagement.mockImplementationOnce(
+    () => new Promise((_, fail) => (reject = fail)),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  expect(await screen.findByText("Loading learning time…")).toBeTruthy();
+  expect(screen.queryByText("Netflix · 123456")).toBeNull();
+  await act(async () => reject(new Error("connection lost")));
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+  expect(await screen.findByText("Netflix · 123456")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });

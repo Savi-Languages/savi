@@ -12,7 +12,7 @@ test("Reading opens locally and retry restores cloud books", async ({
     "save progress on this device",
   );
   await expect(
-    page.getByRole("heading", { name: "A place for your next good read" }),
+    page.getByRole("heading", { name: "Your library is empty" }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Add your first book" }),

@@ -378,7 +378,7 @@ test(
     );
     await expect(
       page.getByRole("button", { name: /Review Antihero/ }),
-    ).toHaveAccessibleName(/1 items ready/);
+    ).toHaveAccessibleName(/1 item ready/);
     await activate(page.getByRole("button", { name: "Sync now" }), info);
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await expect(

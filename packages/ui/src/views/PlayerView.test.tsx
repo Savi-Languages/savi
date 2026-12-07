@@ -404,20 +404,6 @@ describe("PlayerView transcript tools", () => {
     });
     try {
       vi.spyOn(offlineReadingDictionary, "longest").mockResolvedValue(null);
-      Object.defineProperties(HTMLDialogElement.prototype, {
-        showModal: {
-          configurable: true,
-          value() {
-            this.open = true;
-          },
-        },
-        close: {
-          configurable: true,
-          value() {
-            this.open = false;
-          },
-        },
-      });
       h.state.firstLine = "少佐の許可。";
       const { container } = await mount({
         ...episode,

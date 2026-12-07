@@ -32,7 +32,6 @@ import {
 import type { ActivityKind } from "../lib/engagementClock";
 import {
   currentStreak,
-  currentTimeZone,
   foldToLocalDays,
   foldToLocalHours,
   KIND_ORDER,
@@ -42,6 +41,7 @@ import {
   type LocalDay,
   type LocalHour,
 } from "../lib/localDays";
+import { useLocalDay } from "../lib/useLocalDay";
 import FaultNotice from "./FaultNotice";
 
 /** Days of history to fetch regardless of the selected range.
@@ -71,7 +71,7 @@ export default function EngagementStats() {
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
 
-  const timeZone = useMemo(() => currentTimeZone(), []);
+  const { timeZone, start: todayStart } = useLocalDay();
   // The same account/language library used by Re-listen includes local,
   // synced and saved episodes. Names refresh when that library changes.
   const library = useShowLibrary();
@@ -83,18 +83,13 @@ export default function EngagementStats() {
   // The window is derived from the viewer's own local midnights, then sent as
   // UTC instants — "the last 30 days" is a calendar idea, and the calendar
   // lives on this side.
-  const { fromMs, toMs, todayStart } = useMemo(() => {
-    const now = Date.now();
-    const start = startOfLocalDay(now, timeZone);
-    const from = startOfLocalDay(
-      start - (rangeDays - 1) * 24 * 3_600_000,
-      timeZone,
-    );
-    // Tomorrow's local midnight, found by stepping past any DST shift and
-    // re-snapping — a fixed +24h lands an hour early or late twice a year.
-    const end = startOfLocalDay(start + 26 * 3_600_000, timeZone);
-    return { fromMs: from, toMs: end, todayStart: start };
-  }, [rangeDays, timeZone]);
+  const { fromMs, toMs } = useMemo(
+    () => ({
+      fromMs: startOfLocalDay(todayStart, timeZone, 1 - rangeDays),
+      toMs: startOfLocalDay(todayStart, timeZone, 1),
+    }),
+    [todayStart, timeZone, rangeDays],
+  );
 
   // The streak reads its OWN window, not the selected one.
   //
@@ -110,10 +105,7 @@ export default function EngagementStats() {
   const [streakDays, setStreakDays] = useState<LocalDay[]>([]);
   useEffect(() => {
     let cancelled = false;
-    const from = startOfLocalDay(
-      todayStart - (STREAK_WINDOW_DAYS - 1) * 24 * 3_600_000,
-      timeZone,
-    );
+    const from = startOfLocalDay(todayStart, timeZone, 1 - STREAK_WINDOW_DAYS);
     api
       .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
       .then((r) => {
@@ -187,20 +179,53 @@ export default function EngagementStats() {
     [report, todayStart, toMs],
   );
 
-  if (loading && !report) {
-    return <Panel>Loading…</Panel>;
-  }
-  if (error) {
+  const rangePicker = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div
+        className="grid w-full grid-cols-4 gap-1 rounded-card bg-surface p-1"
+        role="group"
+        aria-label="Time range"
+      >
+        {RANGES.map((r) => (
+          <button
+            key={r.days}
+            type="button"
+            onClick={() => setRangeDays(r.days)}
+            aria-pressed={rangeDays === r.days}
+            className={
+              "min-h-12 rounded-[10px] px-1 text-sm " +
+              "transition-colors " +
+              (rangeDays === r.days
+                ? "bg-accent-dim text-accent"
+                : "text-muted hover:bg-surface-2 " + "hover:text-text")
+            }
+          >
+            {r.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  if (loading || error) {
     return (
-      <Panel>
-        <FaultNotice fault={error} />
-        <button
-          className="mt-2 min-h-12 px-4 text-accent"
-          onClick={() => setRetry((n) => n + 1)}
-        >
-          Retry
-        </button>
-      </Panel>
+      <div className="flex flex-col gap-5">
+        {rangePicker}
+        <Panel>
+          {error ? (
+            <>
+              <FaultNotice fault={error} />
+              <button
+                className="mt-2 min-h-12 px-4 text-accent"
+                onClick={() => setRetry((n) => n + 1)}
+              >
+                Retry
+              </button>
+            </>
+          ) : (
+            <span role="status">Loading learning time…</span>
+          )}
+        </Panel>
+      </div>
     );
   }
 
@@ -222,31 +247,7 @@ export default function EngagementStats() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <div
-          className="grid w-full grid-cols-4 gap-1 rounded-card bg-surface p-1"
-          role="group"
-          aria-label="Time range"
-        >
-          {RANGES.map((r) => (
-            <button
-              key={r.days}
-              type="button"
-              onClick={() => setRangeDays(r.days)}
-              aria-pressed={rangeDays === r.days}
-              className={
-                "min-h-12 rounded-[10px] px-1 text-sm " +
-                "transition-colors " +
-                (rangeDays === r.days
-                  ? "bg-accent-dim text-accent"
-                  : "text-muted hover:bg-surface-2 " + "hover:text-text")
-              }
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {rangePicker}
 
       {/* Today collapses the two multi-day figures — a one-day average is the
           total restated, and "1 / 1 days active" says nothing. Hours active is
@@ -388,6 +389,13 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /** Stacked daily totals. Bars stack in depth order, deepest at the bottom. */
+function engagementTick(minutes: number): string {
+  if (minutes === 0) return "0";
+  if (minutes < 1) return `${Number((minutes * 60).toPrecision(2))}s`;
+  if (minutes < 60) return `${Number(minutes.toFixed(1))}m`;
+  return `${Number((minutes / 60).toFixed(1))}h`;
+}
+
 /** Today, by local hour. Stacked in the same depth order as the daily chart,
  *  so the two read identically apart from their axis.
  *
@@ -437,9 +445,7 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
               fontSize: 11,
               style: { textAnchor: "middle" },
             }}
-            tickFormatter={(m: number) =>
-              m >= 60 ? `${Number((m / 60).toFixed(1))}h` : `${Math.round(m)}m`
-            }
+            tickFormatter={engagementTick}
           />
           <Tooltip
             cursor={{ fill: "var(--color-surface-2)" }}
@@ -548,11 +554,7 @@ function DailyChart({
               fontSize: 11,
               style: { textAnchor: "middle" },
             }}
-            // Round-to-hours hid the difference between 1h00 and 1h50, and a
-            // narrow axis clipped the label; one decimal fits and reads right.
-            tickFormatter={(m: number) =>
-              m >= 60 ? `${Number((m / 60).toFixed(1))}h` : `${Math.round(m)}m`
-            }
+            tickFormatter={engagementTick}
           />
           <Tooltip
             cursor={{ fill: "var(--color-surface-2)" }}

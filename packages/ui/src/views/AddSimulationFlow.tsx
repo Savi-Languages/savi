@@ -35,6 +35,7 @@ import { FakeProgressBar } from "./FakeProgressBar";
 import Icon from "./Icon";
 import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
+import ReadingDialog from "./ReadingDialog";
 import { faultHeadline } from "./faultPresentation";
 
 interface Props {
@@ -374,145 +375,137 @@ export default function AddSimulationFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, uploadsConfirmed]);
 
+  const titles = {
+    search: mediaType === "movie" ? "Simulate a film" : "Simulate a show",
+    setup: picked?.title ?? "Set up the simulation",
+    running: `Simulating ${picked?.title ?? ""}`,
+  };
   return (
     <div
       data-testid="add-simulation-flow"
       data-phase={phase}
-      className={
-        "flex flex-col gap-4 rounded-card border border-accent/40 bg-surface " +
-        "p-4"
-      }
+      className="contents"
     >
-      <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-medium text-text">
-          {phase === "search" &&
-            (mediaType === "movie" ? "Simulate a film" : "Simulate a show")}
-          {phase === "setup" && (picked?.title ?? "Set up the simulation")}
-          {phase === "running" && `Simulating ${picked?.title ?? ""}`}
-        </h2>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md px-2 py-1 text-sm text-muted hover:text-text"
-        >
-          Close
-        </button>
-      </div>
-
-      {phase === "search" && (
-        <SearchStep
-          mediaType={mediaType}
-          query={query}
-          setQuery={setQuery}
-          results={results}
-          state={searchState}
-          error={searchError}
-          onSearch={() => {
-            const q = query.trim();
-            if (q === "") return;
-            setSearchState("busy");
-            trackAnalyticsEvent({ event: "simulation_search_submitted" });
-            api
-              .mediaSearch(q, mediaType)
-              .then((res) => {
-                setResults(res.results);
-                setSearchState("idle");
-              })
-              .catch((e) => {
-                if (e instanceof ApiError && e.status === 501) {
-                  setSearchState("unavailable");
-                } else {
-                  setSearchError(
-                    toSaviError(e, {
-                      component: "ui.addSimulationFlow",
-                      code: "save_failed",
-                    }),
-                  );
-                  setSearchState("error");
-                }
-              });
-          }}
-          onPick={(hit) => {
-            setPicked({ tmdbId: hit.tmdbId, title: hit.title });
-            setSeasonNumber(1);
-            setPhase("setup");
-          }}
-        />
-      )}
-
-      {phase === "setup" && (
-        <SetupStep
-          mediaType={mediaType}
-          setup={setup}
-          setupError={setupError}
-          seasonNumber={seasonNumber}
-          setSeasonNumber={setSeasonNumber}
-          defaultRuntime={defaultRuntime}
-          setDefaultRuntime={setDefaultRuntime}
-          reviewsPerDay={reviewsPerDay}
-          setReviewsPerDay={setReviewsPerDay}
-          reviewsEstimated={reviewsEstimated}
-          viewMinutesPerDay={viewMinutesPerDay}
-          setViewMinutesPerDay={setViewMinutesPerDay}
-          watchGlossed={watchGlossed}
-          setWatchGlossed={setWatchGlossed}
-          hasKeys={hasKeys}
-          onBack={prefill === null ? () => setPhase("search") : null}
-          onRun={startRun}
-        />
-      )}
-
-      {phase === "running" && run !== null && (
-        <RunningStep
-          mediaType={mediaType}
-          run={run}
-          lang={lang}
-          simulating={simulating}
-          simProgress={simProgress}
-          simError={simError}
-          onUpload={(episode, file) => {
-            void file.text().then((content) =>
+      <ReadingDialog
+        title={titles[phase]}
+        onClose={onClose}
+        dismissOnBackdrop={phase !== "running"}
+      >
+        {phase === "search" && (
+          <SearchStep
+            mediaType={mediaType}
+            query={query}
+            setQuery={setQuery}
+            results={results}
+            state={searchState}
+            error={searchError}
+            onSearch={() => {
+              const q = query.trim();
+              if (q === "") return;
+              setSearchState("busy");
+              trackAnalyticsEvent({ event: "simulation_search_submitted" });
               api
-                .parseSubtitles({
-                  lang,
-                  episodeNumber: episode,
-                  fileName: file.name,
-                  content,
-                  // Identity makes the upload stick server-side — a re-run of
-                  // this season fetches it instead of re-prompting. TV only:
-                  // there is no per-film cache yet, so a movie's upload stays
-                  // one-shot.
-                  ...(picked !== null && mediaType === "tv"
-                    ? { tmdbId: picked.tmdbId, seasonNumber }
-                    : {}),
+                .mediaSearch(q, mediaType)
+                .then((res) => {
+                  setResults(res.results);
+                  setSearchState("idle");
                 })
-                .then((payload) =>
-                  apply({ type: "uploaded", episode, payload }),
-                )
-                .catch((e) =>
-                  apply({
-                    type: "failed",
-                    episode,
-                    fault: toSaviError(e, {
-                      component: "ui.addSimulationFlow",
-                      code: "save_failed",
+                .catch((e) => {
+                  if (e instanceof ApiError && e.status === 501) {
+                    setSearchState("unavailable");
+                  } else {
+                    setSearchError(
+                      toSaviError(e, {
+                        component: "ui.addSimulationFlow",
+                        code: "save_failed",
+                      }),
+                    );
+                    setSearchState("error");
+                  }
+                });
+            }}
+            onPick={(hit) => {
+              setPicked({ tmdbId: hit.tmdbId, title: hit.title });
+              setSeasonNumber(1);
+              setPhase("setup");
+            }}
+          />
+        )}
+
+        {phase === "setup" && (
+          <SetupStep
+            mediaType={mediaType}
+            setup={setup}
+            setupError={setupError}
+            seasonNumber={seasonNumber}
+            setSeasonNumber={setSeasonNumber}
+            defaultRuntime={defaultRuntime}
+            setDefaultRuntime={setDefaultRuntime}
+            reviewsPerDay={reviewsPerDay}
+            setReviewsPerDay={setReviewsPerDay}
+            reviewsEstimated={reviewsEstimated}
+            viewMinutesPerDay={viewMinutesPerDay}
+            setViewMinutesPerDay={setViewMinutesPerDay}
+            watchGlossed={watchGlossed}
+            setWatchGlossed={setWatchGlossed}
+            hasKeys={hasKeys}
+            onBack={prefill === null ? () => setPhase("search") : null}
+            onRun={startRun}
+          />
+        )}
+
+        {phase === "running" && run !== null && (
+          <RunningStep
+            mediaType={mediaType}
+            run={run}
+            lang={lang}
+            simulating={simulating}
+            simProgress={simProgress}
+            simError={simError}
+            onUpload={(episode, file) => {
+              void file.text().then((content) =>
+                api
+                  .parseSubtitles({
+                    lang,
+                    episodeNumber: episode,
+                    fileName: file.name,
+                    content,
+                    // Identity makes the upload stick server-side — a re-run of
+                    // this season fetches it instead of re-prompting. TV only:
+                    // there is no per-film cache yet, so a movie's upload stays
+                    // one-shot.
+                    ...(picked !== null && mediaType === "tv"
+                      ? { tmdbId: picked.tmdbId, seasonNumber }
+                      : {}),
+                  })
+                  .then((payload) =>
+                    apply({ type: "uploaded", episode, payload }),
+                  )
+                  .catch((e) =>
+                    apply({
+                      type: "failed",
+                      episode,
+                      fault: toSaviError(e, {
+                        component: "ui.addSimulationFlow",
+                        code: "save_failed",
+                      }),
                     }),
-                  }),
-                ),
-            );
-          }}
-          onRetry={(episode) => {
-            apply({ type: "retry", episode });
-            void drive();
-          }}
-          onResume={() => {
-            apply({ type: "resume" });
-            checkKeys();
-            void drive();
-          }}
-          onConfirmUploads={() => setUploadsConfirmed(true)}
-        />
-      )}
+                  ),
+              );
+            }}
+            onRetry={(episode) => {
+              apply({ type: "retry", episode });
+              void drive();
+            }}
+            onResume={() => {
+              apply({ type: "resume" });
+              checkKeys();
+              void drive();
+            }}
+            onConfirmUploads={() => setUploadsConfirmed(true)}
+          />
+        )}
+      </ReadingDialog>
     </div>
   );
 }
@@ -549,6 +542,7 @@ function SearchStep({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          aria-label={isTv ? "Show name" : "Film name"}
           placeholder={isTv ? "Show name…" : "Film name…"}
           autoFocus
           className={

@@ -67,7 +67,7 @@ export default function AppShell({ route, badges, children }: Props) {
         aria-current={isActive ? "page" : undefined}
         className={
           layout === "side"
-            ? `${shared} w-full px-3 py-2.5 text-left text-[15px]`
+            ? `${shared} w-full shrink-0 px-3 py-2.5 text-left text-[15px]`
             : `${shared} min-h-[52px] flex-1 flex-col justify-center ` +
               `gap-0.5 px-1 text-[11px]`
         }
@@ -88,7 +88,7 @@ export default function AppShell({ route, badges, children }: Props) {
         aria-label="Main"
         className={
           "hidden w-56 shrink-0 flex-col gap-1 border-r border-border " +
-          "bg-surface p-3 md:flex"
+          "overflow-y-auto overscroll-contain bg-surface p-3 md:flex"
         }
       >
         <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">

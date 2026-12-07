@@ -21,6 +21,15 @@ const KOLKATA = "Asia/Kolkata"; // +05:30 — the half-hour case
 const NY = "America/New_York"; // DST both ways
 const KATHMANDU = "Asia/Kathmandu"; // +05:45 — the quarter-hour case
 
+it.each([
+  ["2026-03-09T04:00Z", "2026-03-08T05:00Z"],
+  ["2026-11-02T05:00Z", "2026-11-01T04:00Z"],
+])("steps back one calendar day across DST from %s", (next, before) => {
+  const midnight = Date.parse(next);
+  expect(startOfLocalDay(midnight, NY, -1)).toBe(Date.parse(before));
+  expect(startOfLocalDay(Date.parse(before), NY, 1)).toBe(midnight);
+});
+
 function bucket(bucketStartMs: number, engagedMs = 60_000): EngagementBucket {
   return { bucketStartMs, kind: "watch", engagedMs };
 }

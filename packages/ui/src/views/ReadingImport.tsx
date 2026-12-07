@@ -7,6 +7,7 @@ import {
 } from "../lib/reading";
 import {
   READING_MODELS,
+  canTranscribeReadingAudio,
   readingDefaultModel,
   readingModelDescription,
   extractReadingPdf,
@@ -118,15 +119,22 @@ export default function ReadingImport({
     [restoring, setRestoring] = useState(true);
   const abort = useRef<AbortController | null>(null),
     busy = !!phase || discard === "saving";
+  const changedFiles = useRef({ text: false, audio: false });
+  const needsTranscript = !!audio && !text && !draft?.document;
+  const needsTextFile = needsTranscript && !canTranscribeReadingAudio();
   useEffect(() => {
     let alive = true;
+    changedFiles.current = { text: false, audio: false };
+    setRestoring(true);
     void repository.cache
       .get<Draft | null>(key)
       .then((saved) => {
         if (alive && saved) {
-          setDraft(saved);
-          setText(unpack(saved.text));
-          setAudio(unpack(saved.audio));
+          // A picker or drop can finish before IndexedDB reads the draft.
+          const changed = changedFiles.current;
+          if (!changed.text && !changed.audio) setDraft(saved);
+          if (!changed.text) setText(unpack(saved.text));
+          if (!changed.audio) setAudio(unpack(saved.audio));
           setTitle(saved.title);
           setAuthor(saved.author);
           setModel(
@@ -154,15 +162,21 @@ export default function ReadingImport({
     };
   }, [repository, key]);
   function choose(files: FileList | null) {
-    if (busy || restoring || !files?.length) return;
-    setDraft(null);
-    setDiscard("none");
+    if (busy || !files?.length) return;
     setError("");
     for (const f of Array.from(files)) {
-      if (/\.(txt|md|srt|vtt|json|pdf)$/i.test(f.name)) setText(f);
-      else if (/\.(mp3|m4a|mp4|ogg|wav|flac|aac|webm)$/i.test(f.name))
+      if (/\.(txt|md|srt|vtt|json|pdf)$/i.test(f.name)) {
+        changedFiles.current.text = true;
+        setText(f);
+      } else if (/\.(mp3|m4a|mp4|ogg|wav|flac|aac|webm)$/i.test(f.name)) {
+        changedFiles.current.audio = true;
         setAudio(f);
-      else setError("Choose text, PDF, aligned JSON or an audio file.");
+      } else {
+        setError("Choose text, PDF, aligned JSON or an audio file.");
+        continue;
+      }
+      setDraft(null);
+      setDiscard("none");
     }
   }
   async function discardDraft() {
@@ -338,7 +352,7 @@ export default function ReadingImport({
           file={text}
           formats="TXT, Markdown, PDF, SRT, VTT or aligned JSON"
           accept=".txt,.md,.srt,.vtt,.json,.pdf"
-          disabled={busy || restoring}
+          disabled={busy}
           onChoose={choose}
         />
         <ImportFile
@@ -347,7 +361,7 @@ export default function ReadingImport({
           file={audio}
           formats="MP3, M4A, OGG, WAV or FLAC"
           accept="audio/*,.m4a,.flac"
-          disabled={busy || restoring}
+          disabled={busy}
           onChoose={choose}
         />
       </div>
@@ -355,7 +369,7 @@ export default function ReadingImport({
         Title
         <input
           value={title}
-          disabled={busy}
+          disabled={busy || restoring}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Use the file’s title"
           maxLength={160}
@@ -365,7 +379,7 @@ export default function ReadingImport({
         Author
         <input
           value={author}
-          disabled={busy}
+          disabled={busy || restoring}
           onChange={(e) => setAuthor(e.target.value)}
           placeholder="Optional"
           maxLength={160}
@@ -380,7 +394,12 @@ export default function ReadingImport({
           </p>
         </details>
       )}
-      {audio && (!text || align) && (
+      {needsTextFile && (
+        <p role="status">
+          This browser needs a text or subtitle file with your audiobook.
+        </p>
+      )}
+      {((needsTranscript && !needsTextFile) || (text && audio && align)) && (
         <>
           <label>
             On-device model
@@ -493,7 +512,7 @@ export default function ReadingImport({
         <div className="reading-dictionary-actions">
           <button
             className="reading-primary"
-            disabled={busy || restoring}
+            disabled={busy || restoring || needsTextFile}
             onClick={() => void add()}
           >
             {busy

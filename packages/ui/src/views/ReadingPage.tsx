@@ -5,15 +5,24 @@ import { type ReadingSummary } from "../lib/reading";
 import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
+import PageHeader from "./PageHeader";
 import ReadingAudioStatus from "./ReadingAudioStatus";
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { readingSample } from "../lib/readingSample";
-export default function ReadingPage() {
+export function useReadingLibraryFilters() {
+  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  return { filter, setFilter, query, setQuery };
+}
+export default function ReadingPage({
+  filter,
+  setFilter,
+  query,
+  setQuery,
+}: ReturnType<typeof useReadingLibraryFilters>) {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
   const [books, setBooks] = useState<ReadingSummary[]>([]),
-    [filter, setFilter] = useState("all"),
-    [query, setQuery] = useState(""),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true),
     [serviceMissing, setServiceMissing] = useState(false),
@@ -86,54 +95,30 @@ export default function ReadingPage() {
         .toLocaleLowerCase()
         .includes(query.toLocaleLowerCase()),
   );
-  const continuing = books.filter(
-    (b) =>
-      !b.progress.finished &&
-      !b.progress.archived &&
-      `${b.title} ${b.author}`
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase()) &&
-      (b.progress.startedAtMs !== undefined ||
-        b.progress.sentence > 0 ||
-        b.progress.audioMs > 0),
-  );
+  const continuing =
+    filter === "finished" || filter === "archived"
+      ? []
+      : books.filter(
+          (b) =>
+            !b.progress.finished &&
+            !b.progress.archived &&
+            `${b.title} ${b.author}`
+              .toLocaleLowerCase()
+              .includes(query.toLocaleLowerCase()) &&
+            (b.progress.startedAtMs !== undefined ||
+              b.progress.sentence > 0 ||
+              b.progress.audioMs > 0),
+        );
   return (
-    <section className="reading-library">
-      <header className="reading-library-head">
-        <div>
-          <h1>Reading</h1>
-        </div>
-        <button className="reading-primary" onClick={() => setAdding(true)}>
-          ＋ Add a book
-        </button>
-      </header>
-      {continuing.length > 0 &&
-        filter !== "finished" &&
-        filter !== "archived" && (
-          <section aria-label="Continue reading" className="reading-continue">
-            <h2>Continue reading</h2>
-            <div className="reading-continue-grid">
-              {continuing.map((book) => (
-                <button
-                  className="reading-resume-card"
-                  key={book.id}
-                  onClick={() => navigate({ page: "reading", bookId: book.id })}
-                >
-                  <strong>{book.title}</strong>
-                  <small>
-                    {book.author && `${book.author} · `}
-                    {Math.round(
-                      (book.progress.sentence / book.sentenceCount) * 100,
-                    )}
-                    % read
-                  </small>
-                  <ReadingAudioStatus repository={repository} book={book} />
-                  {book.preview && <p>{book.preview}</p>}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+    <section className="reading-library reading-home">
+      <PageHeader
+        title="Reading"
+        actions={
+          <button className="reading-primary" onClick={() => setAdding(true)}>
+            ＋ Add a book
+          </button>
+        }
+      />
       <button
         className="reading-from-shows"
         onClick={() => navigate({ page: "reading", shows: true })}
@@ -163,23 +148,30 @@ export default function ReadingPage() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      {lang === "ja" && (
-        <button
-          className="reading-sample"
-          onClick={() =>
-            void (async () => {
-              try {
-                const sample = readingSample();
-                await repository.add(sample);
-                navigate({ page: "reading", bookId: sample.id });
-              } catch (e) {
-                setError(String(e));
-              }
-            })()
-          }
-        >
-          Read an original Savi short story
-        </button>
+      {continuing.length > 0 && (
+        <section aria-label="Continue reading" className="reading-continue">
+          <h2>Continue reading</h2>
+          <div className="reading-continue-grid">
+            {continuing.map((book) => (
+              <button
+                className="reading-resume-card"
+                key={book.id}
+                onClick={() => navigate({ page: "reading", bookId: book.id })}
+              >
+                <strong>{book.title}</strong>
+                <small>
+                  {book.author && `${book.author} · `}
+                  {Math.round(
+                    (book.progress.sentence / book.sentenceCount) * 100,
+                  )}
+                  % read
+                </small>
+                <ReadingAudioStatus repository={repository} book={book} />
+                {book.preview && <p>{book.preview}</p>}
+              </button>
+            ))}
+          </div>
+        </section>
       )}
       {!error && status && (
         <div className="reading-sync">
@@ -255,14 +247,14 @@ export default function ReadingPage() {
               : filter === "all"
                 ? serviceMissing
                   ? "No books saved on this device"
-                  : "A place for your next good read"
-                : "Nothing here yet"}
+                  : "Your library is empty"
+                : filter === "reading"
+                  ? "No books to read"
+                  : `No ${filter} books`}
           </h2>
-          <p>
-            {query
-              ? "Try a different title or author, or clear your search."
-              : "Add text and its audiobook, or start with a transcript."}
-          </p>
+          {!query && filter === "all" && (
+            <p>Add a text, an audiobook, or an aligned transcript.</p>
+          )}
           {query ? (
             <button className="reading-primary" onClick={() => setQuery("")}>
               Clear search
@@ -278,6 +270,24 @@ export default function ReadingPage() {
             )
           )}
         </div>
+      )}
+      {lang === "ja" && filter === "all" && !query.trim() && (
+        <button
+          className="reading-sample"
+          onClick={() =>
+            void (async () => {
+              try {
+                const sample = readingSample();
+                await repository.add(sample);
+                navigate({ page: "reading", bookId: sample.id });
+              } catch (e) {
+                setError(String(e));
+              }
+            })()
+          }
+        >
+          Read an original Savi short story
+        </button>
       )}
       {adding && (
         <ReadingImport

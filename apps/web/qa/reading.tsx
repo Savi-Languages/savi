@@ -1,3 +1,4 @@
+import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 // Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
 import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
@@ -16,13 +17,26 @@ import {
   type ReadingRecord,
 } from "../../../packages/ui/src/lib/reading";
 import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
-import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
+import ReadingPage, { useReadingLibraryFilters } from "@ui/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import PlayerView from "@ui/views/PlayerView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 // SPA navigation changes the address while the fixture is still running.
 const fixtureOptions = new URLSearchParams(location.search);
 const wordDialog = fixtureOptions.get("wordDialog");
+if (fixtureOptions.has("transcriptionPreview")) {
+  configureReadingTranscription({
+    models: [{ id: "fixture", label: "Fixture only" }],
+    description: "Isolated fixture",
+    transcribe: async () => ({
+      id: crypto.randomUUID(),
+      lang: "ja",
+      title: "Transcript",
+      author: "",
+      sentences: [{ text: "雨です。", startMs: 0, endMs: 1000 }],
+    }),
+  });
+}
 if (fixtureOptions.get("failFileExport") === "once") {
   configureFileExport(async () => {
     configureFileExport(null);
@@ -516,6 +530,7 @@ daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
   const showSearch = useState("");
+  const readingFilters = useReadingLibraryFilters();
   if (wordDialog === "episode")
     return (
       <PlayerView
@@ -526,13 +541,13 @@ function App() {
       />
     );
   return route.page === "reading" && route.bookId ? (
-    <ReaderView id={route.bookId} onBack={goBack} />
+    <ReaderView id={route.bookId} fromShow={!!route.showKey} onBack={goBack} />
   ) : (
     <AppShell route={{ page: "reading" }}>
       {route.page === "reading" && route.shows ? (
         <ReadingShowsPage showKey={route.showKey} search={showSearch} />
       ) : (
-        <ReadingPage />
+        <ReadingPage {...readingFilters} />
       )}
     </AppShell>
   );

@@ -29,6 +29,7 @@
   text-align: start;
 }
 .show-art {
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
@@ -40,6 +41,8 @@
   font-weight: 600;
 }
 .show-art img {
+  position: absolute;
+  inset: 0;
   height: 100%;
   width: 100%;
   object-fit: cover;

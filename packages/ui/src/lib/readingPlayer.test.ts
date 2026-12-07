@@ -158,15 +158,64 @@ describe("reading audio", () => {
   it("does not leave a playing state after autoplay rejection", async () => {
     const audio = new AudioStub();
     audio.play = async () => {
-      throw Error("gesture required");
+      throw new DOMException("gesture required", "NotAllowedError");
     };
     const p = new ReadingPlayer(
       audio as unknown as HTMLAudioElement,
       sentences,
     );
-    await expect(p.play()).rejects.toThrow("gesture required");
+    await expect(p.play()).rejects.toThrow("Tap Play to start the audio.");
+    expect(p.snapshot().error).toBe("Tap Play to start the audio.");
     expect(p.snapshot().playing).toBe(false);
     p.dispose();
+  });
+  it("ignores an old play rejection after starting newer audio", async () => {
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      let reject!: (reason: Error) => void;
+      vi.spyOn(audio, "play").mockImplementationOnce(
+        () => new Promise<void>((_, fail) => (reject = fail)),
+      );
+      const first = player.play();
+      player.pause();
+      await player.play();
+      reject(new DOMException("interrupted", "AbortError"));
+      await first;
+      expect(player.snapshot()).toMatchObject({ playing: true, error: "" });
+    } finally {
+      player.dispose();
+    }
+  });
+  it("keeps cancelled clips from seeking or playing later", async () => {
+    const audio = new AudioStub();
+    let prepared!: () => void;
+    const native = Object.assign(audio, {
+      prepareClipSeek: (seek: () => void) =>
+        new Promise<void>((resolve) => {
+          prepared = () => {
+            seek();
+            resolve();
+          };
+        }),
+    });
+    const player = new ReadingPlayer(
+      native as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      const first = player.clip(1000, 3000);
+      player.pause();
+      prepared();
+      await first;
+      expect(audio.currentTime).toBe(0);
+      expect(audio.paused).toBe(true);
+    } finally {
+      player.dispose();
+    }
   });
 });
 it(

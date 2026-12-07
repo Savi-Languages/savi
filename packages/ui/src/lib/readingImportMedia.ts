@@ -26,6 +26,18 @@ export interface ReadingTranscriptionHost {
 }
 let transcriptionHost: ReadingTranscriptionHost | null = null;
 const browserModels = READING_MODELS;
+function browserAudioDecoder() {
+  const browser = globalThis as typeof globalThis & {
+    webkitOfflineAudioContext?: typeof OfflineAudioContext;
+  };
+  return browser.OfflineAudioContext ?? browser.webkitOfflineAudioContext;
+}
+export function canTranscribeReadingAudio(): boolean {
+  return (
+    !!transcriptionHost ||
+    (!!browserAudioDecoder() && typeof Worker !== "undefined")
+  );
+}
 export function configureReadingTranscription(
   host: ReadingTranscriptionHost | null,
 ) {
@@ -141,7 +153,11 @@ export async function transcribeReadingAudio(
     );
   signal.throwIfAborted();
   onProgress("Decoding audio on this device…");
-  const context = new OfflineAudioContext(1, 1, 16000),
+  const Decoder = browserAudioDecoder();
+  if (!Decoder || typeof Worker === "undefined") {
+    throw Error("Add a transcript to import audio in this browser.");
+  }
+  const context = new Decoder(1, 1, 16000),
     decoded = await context.decodeAudioData(await file.arrayBuffer());
   if (decoded.duration > 90 * 60)
     throw Error("Transcribe chapters shorter than 90 minutes.");

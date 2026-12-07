@@ -1,4 +1,5 @@
 import "./showShelf.css";
+import { useState } from "react";
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
 import {
@@ -138,11 +139,14 @@ export function ShowTile({
   // Tiles are 16:9, so the BACKDROP is the primary artwork and the portrait
   // poster is the fallback — a poster cropped to landscape usually loses the
   // title treatment, which is the part that makes a show recognisable.
-  const art = fetched?.backdropUrl ?? fetched?.posterUrl ?? thumb;
+  const [failed, setFailed] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState<string>();
+  const art = [fetched?.backdropUrl, fetched?.posterUrl, thumb].find(
+    (url): url is string => !!url && !failed.includes(url),
+  );
   // A portrait poster in a landscape frame still needs letterboxing; a
   // backdrop and a YouTube thumbnail both fill it natively.
-  const letterbox =
-    art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
+  const letterbox = art && art === fetched?.posterUrl;
 
   return (
     <button type="button" onClick={onOpen} className="show-tile">
@@ -151,19 +155,22 @@ export function ShowTile({
         aria-hidden="true"
         style={{ background: tile.background }}
       >
-        {art ? (
+        {(!art || loaded !== art) && tile.initials}
+        {art && (
           <img
+            key={art}
             src={art}
             alt=""
             loading="lazy"
             className={letterbox ? "show-poster" : undefined}
+            style={{ opacity: loaded === art ? 1 : 0 }}
+            onLoad={() => setLoaded(art)}
+            onError={() => setFailed((urls) => [...urls, art])}
           />
-        ) : (
-          tile.initials
         )}
       </span>
       <span className="show-caption">
-        <strong>{show.label}</strong>
+        <strong>{show.label}</strong>{" "}
         <small>
           {show.episodeCount} {show.episodeCount === 1 ? "episode" : "episodes"}
         </small>

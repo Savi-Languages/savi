@@ -8,12 +8,14 @@ export default function ReadingDialog({
   children,
   sheet = false,
   footer,
+  dismissOnBackdrop = true,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   sheet?: boolean;
   footer?: ReactNode;
+  dismissOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -53,7 +55,7 @@ export default function ReadingDialog({
         onClose();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (dismissOnBackdrop && e.target === e.currentTarget) onClose();
       }}
     >
       <div onClick={(e) => e.stopPropagation()}>

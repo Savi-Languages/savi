@@ -541,6 +541,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         }),
       );
   }, [items, lang, recordedEpisodes, now]);
+  const episodeCount = groupedItems.reduce((n, s) => n + s.episodes.length, 0);
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm " +
     "font-medium text-text transition-colors hover:border-accent " +
@@ -584,8 +585,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <section aria-label="Episodes" className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted">
-                {groupedItems.reduce((n, s) => n + s.episodes.length, 0)}{" "}
-                episodes · {filteredItems.length} items ready
+                {episodeCount} episode{episodeCount === 1 ? "" : "s"} ·{" "}
+                {filteredItems.length} item
+                {filteredItems.length === 1 ? "" : "s"}
+                {" ready"}
               </p>
               <button
                 className={secondaryButton}

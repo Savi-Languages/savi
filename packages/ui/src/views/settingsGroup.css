@@ -148,3 +148,9 @@
   min-width: 48px;
   width: 100%;
 }
+@media (max-width: 640px) {
+  .media-filters {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  }
+  .media-sort { grid-column: 1 / -1; }
+}

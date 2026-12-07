@@ -20,12 +20,13 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
   await page
     .getByRole("button", { name: "雨 (あめ): look up", exact: true })
     .click();
-  await expect(page.getByRole("alert")).toContainText("load the dictionary");
-  await page
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("load the dictionary");
+  await dialog
     .getByRole("button", { name: "Retry dictionary", exact: true })
     .click();
   await expect(
-    page.getByRole("listitem").filter({ hasText: /^rain$/ }),
+    dialog.getByRole("listitem").filter({ hasText: /^rain$/ }),
   ).toBeVisible();
 });
 

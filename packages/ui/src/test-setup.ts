@@ -7,3 +7,16 @@ import { configure } from "@testing-library/dom";
 // `findBy…` gives up after 1s by default, which under the same load reads
 // as "the button never appeared".
 configure({ asyncUtilTimeout: 4000 });
+
+// jsdom has dialog elements but does not implement their modal lifecycle.
+if (
+  typeof HTMLDialogElement !== "undefined" &&
+  !HTMLDialogElement.prototype.showModal
+) {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+}

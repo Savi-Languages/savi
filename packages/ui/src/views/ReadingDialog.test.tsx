@@ -2,20 +2,6 @@
 import { render, fireEvent, cleanup, screen } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import ReadingDialog from "./ReadingDialog";
-Object.defineProperties(HTMLDialogElement.prototype, {
-  showModal: {
-    configurable: true,
-    value: function () {
-      this.open = true;
-    },
-  },
-  close: {
-    configurable: true,
-    value: function () {
-      this.open = false;
-    },
-  },
-});
 afterEach(cleanup);
 it("Android Back dismisses only the most recently opened dialog", () => {
   const outer = vi.fn();

@@ -23,7 +23,11 @@ import {
   type ReadingRecord,
   type ReadingSentence,
 } from "../lib/reading";
-import { ReadingPlayer, type ReadingPlayback } from "../lib/readingPlayer";
+import {
+  ReadingPlayer,
+  ReadingPlaybackError,
+  type ReadingPlayback,
+} from "../lib/readingPlayer";
 import { useReadingPreferences } from "../lib/readingPreferences";
 import {
   readingEvidence,
@@ -90,10 +94,13 @@ function BookWordStudy({
 export default function ReaderView({
   id,
   onBack,
+  fromShow,
 }: {
   id: string;
   onBack: () => void;
+  fromShow?: boolean;
 }) {
+  const backLabel = fromShow ? "Back to episodes" : "Back to reading library";
   const repository = useMemo(() => new ReadingRepository(), []),
     [loaded, setLoaded] = useState<{
       record: ReadingRecord;
@@ -118,7 +125,7 @@ export default function ReaderView({
   if (!loaded || loaded.record.document.id !== id)
     return (
       <div className="reading-loading">
-        <button onClick={onBack}>← Reading library</button>
+        <button onClick={onBack}>{backLabel}</button>
         <p role={error ? "alert" : "status"}>{error || "Opening your book…"}</p>
         {error && (
           <button
@@ -142,6 +149,7 @@ export default function ReaderView({
       initialPending={loaded.pending}
       repository={repository}
       onBack={onBack}
+      backLabel={backLabel}
     />
   );
 }
@@ -150,11 +158,13 @@ export function ReaderSession({
   initialPending = false,
   repository,
   onBack,
+  backLabel = "Back to reading library",
 }: {
   initial: ReadingRecord;
   initialPending?: boolean;
   repository: ReadingRepository;
   onBack: () => void;
+  backLabel?: string;
 }) {
   const { document: doc } = initial;
   const [record, setRecord] = useState(initial),
@@ -441,10 +451,7 @@ export function ReaderSession({
           navigator.mediaSession.setActionHandler(action, fn);
         } catch {}
       };
-      handle(
-        "play",
-        () => void player.play().catch((e) => setError(String(e))),
-      );
+      handle("play", () => void run(() => player.play()));
       handle("pause", () => player.pause());
       handle("seekbackward", (details) =>
         player.seek(
@@ -667,6 +674,7 @@ export function ReaderSession({
     try {
       await task();
     } catch (e) {
+      if (e instanceof ReadingPlaybackError && reportError === setError) return;
       reportError(e instanceof Error ? e.message : String(e));
     }
   }
@@ -785,7 +793,7 @@ export function ReaderSession({
     >
       <header className="reading-reader-head">
         <button
-          aria-label="Back to reading library"
+          aria-label={backLabel}
           onClick={() =>
             void run(async () => {
               await flush();

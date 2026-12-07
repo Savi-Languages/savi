@@ -156,9 +156,26 @@ const identity = {
   runtimeMinutes: 54,
 };
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const morningReview = new Date().setHours(8, 0, 0, 0);
 const sampleFetch: typeof fetch = async (input, init) => {
-  const path = new URL(String(input), location.origin).pathname;
+  const url = new URL(String(input), location.origin);
+  const path = url.pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
+    const start = Number(url.searchParams.get("reviewedSinceMs"));
+    return respond({
+      histogram: [
+        { binMin: 0, binMax: 0.5, count: 5 },
+        { binMin: 0.5, binMax: 1, count: 2 },
+      ],
+      reviewedSince:
+        start <= morningReview && morningReview <= Date.now() ? 2 : 0,
+      backlogSize: 2,
+      throughputPerDay: 2,
+      throughputIsDefault: false,
+      generatedAt: Date.now(),
+    });
+  }
   if (path === "/v2/settings")
     return respond({
       settings: {

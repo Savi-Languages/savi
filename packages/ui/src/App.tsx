@@ -22,7 +22,7 @@ import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
 import ReadingShowsPage from "./views/ReadingShowsPage";
-import ReadingPage from "./views/ReadingPage";
+import ReadingPage, { useReadingLibraryFilters } from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
 import StatsPage from "./views/StatsPage";
@@ -50,6 +50,7 @@ export default function App({
   const lang = useAppLang();
   const relistenSearch = useState("");
   const readingShowSearch = useState("");
+  const readingFilters = useReadingLibraryFilters();
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -158,7 +159,14 @@ export default function App({
   }
 
   if (route.page === "reading" && route.bookId)
-    return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
+    return (
+      <ReaderView
+        key={route.bookId}
+        id={route.bookId}
+        fromShow={!!route.showKey}
+        onBack={goBack}
+      />
+    );
 
   return (
     // Remount the shell when its top-level destination changes. WKWebView can
@@ -202,7 +210,7 @@ export default function App({
             search={readingShowSearch}
           />
         ) : (
-          <ReadingPage />
+          <ReadingPage {...readingFilters} />
         ))}
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}

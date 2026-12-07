@@ -28,7 +28,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await expect(
     page.getByRole("button", { name: "Open passage 25", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await page.getByRole("button", { name: "Back to episodes" }).click();
   // Back returns to the episode list when opened through a show.
   await page.getByRole("button", { name: "← Your shows", exact: true }).click();
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
@@ -57,7 +57,7 @@ test(
   "old server retains source and " + "progress locally without lossy upload",
   async ({ page }) => {
     await openFirst(page, "&oldReadingServer");
-    await page.getByRole("button", { name: "Back to reading library" }).click();
+    await page.getByRole("button", { name: "Back to episodes" }).click();
     await page
       .getByRole("button", { name: "← Your shows", exact: true })
       .click();
@@ -122,7 +122,7 @@ test("resume previews include a show opened in another language", async ({
   page,
 }) => {
   await openFirst(page, "&showLanguage=en");
-  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await page.getByRole("button", { name: "Back to episodes" }).click();
   await page.getByRole("button", { name: "← Your shows", exact: true }).click();
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
   await expect(
@@ -183,7 +183,7 @@ test(
     await expect(
       page.getByLabel("Audio position", { exact: true }),
     ).toHaveValue("5000");
-    await page.getByRole("button", { name: "Back to reading library" }).click();
+    await page.getByRole("button", { name: "Back to episodes" }).click();
     await page
       .getByRole("button", { name: "← Your shows", exact: true })
       .click();

@@ -40,27 +40,7 @@ test("discard a failed text draft and start an audiobook", async ({ page }) => {
 test(
   "generated transcript stays local " + "until reviewed and explicitly saved",
   async ({ page }) => {
-    await page.goto("/qa/reading.html");
-    const moduleUrl =
-      "/@fs" +
-      new URL(
-        "../../../packages/ui/src/lib/readingImportMedia.ts",
-        import.meta.url,
-      ).pathname;
-    await page.evaluate(async (url) => {
-      const module = await import(/* @vite-ignore */ url);
-      module.configureReadingTranscription({
-        models: [{ id: "fixture", label: "Fixture only" }],
-        description: "Isolated fixture",
-        transcribe: async () => ({
-          id: crypto.randomUUID(),
-          lang: "ja",
-          title: "Transcript",
-          author: "",
-          sentences: [{ text: "雨です。", startMs: 0, endMs: 1000 }],
-        }),
-      });
-    }, moduleUrl);
+    await page.goto("/qa/reading.html?transcriptionPreview");
     await page.getByRole("button", { name: "＋ Add a book" }).click();
     await page
       .locator("input[type=file]")

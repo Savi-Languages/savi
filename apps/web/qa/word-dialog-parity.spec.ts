@@ -115,7 +115,7 @@ for (const mode of ["reading", "episode"]) {
     ).toHaveCount(0);
     await sheet.getByRole("button", { name: "Learn this word" }).click();
     await expect(sheet.getByText("Added to Savi review.")).toBeVisible();
-    await sheet.getByRole("button", { name: "Mark known", exact: true }).click();
+    await sheet.getByRole("button", { name: "Mark known" }).click();
     await expect(sheet).toHaveCount(0);
   });
 

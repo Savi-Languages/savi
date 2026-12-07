@@ -1,4 +1,9 @@
 import { activeReadingIndex, type ReadingSentence } from "./reading";
+
+// The player already announces these errors beside its controls.
+export class ReadingPlaybackError extends Error {}
+
+const unsupportedAudio = "This device cannot play this audio format.";
 export interface ReadingPlayback {
   timeMs: number;
   durationMs: number;
@@ -18,6 +23,7 @@ type ReaderAudio = HTMLAudioElement & {
 };
 export class ReadingPlayer {
   private listeners = new Set<() => void>();
+  private playRequest = 0;
   private state: ReadingPlayback = {
     timeMs: 0,
     durationMs: 0,
@@ -76,8 +82,9 @@ export class ReadingPlayer {
       this.update({
         playing: false,
         error:
-          "This audio could not play. Choose a supported audio file to " +
-          "replace it.",
+          audio.error?.code === 4
+            ? unsupportedAudio
+            : "Audio could not load. Try playing it again.",
       });
     });
     this.timer = setInterval(() => this.tick(), 50);
@@ -157,6 +164,7 @@ export class ReadingPlayer {
     });
   };
   async play() {
+    const request = ++this.playRequest;
     if (this.state.waiting) {
       const next = this.sentences.findIndex(
         (s, i) => i > this.waitingAfter && s.startMs !== undefined,
@@ -177,17 +185,24 @@ export class ReadingPlayer {
       await this.audio.play();
       this.tick();
     } catch (e) {
+      if (request !== this.playRequest) return;
+      const name = e instanceof Error ? e.name : "";
+      if (name === "AbortError") return;
       this.release?.();
       this.release = undefined;
       this.restore();
-      this.update({
-        playing: false,
-        error: e instanceof Error ? e.message : "Tap Play to allow audio.",
-      });
-      throw e;
+      const message =
+        name === "NotAllowedError"
+          ? "Tap Play to start the audio."
+          : name === "NotSupportedError"
+            ? unsupportedAudio
+            : "Audio could not play. Try again.";
+      this.update({ playing: false, error: message });
+      throw new ReadingPlaybackError(message, { cause: e });
     }
   }
   pause() {
+    this.playRequest++;
     this.audio.pause();
     this.restore();
     this.tick();
@@ -218,9 +233,18 @@ export class ReadingPlayer {
   async clip(startMs: number, endMs: number, slow = false) {
     if (endMs <= startMs) return;
     this.pause();
-    if (this.audio.prepareClipSeek)
-      await this.audio.prepareClipSeek(() => this.seek(startMs));
-    else this.seek(startMs);
+    if (this.audio.prepareClipSeek) {
+      const request = this.playRequest;
+      try {
+        await this.audio.prepareClipSeek(() => {
+          if (request === this.playRequest) this.seek(startMs);
+        });
+      } catch (error) {
+        if (request === this.playRequest) throw error;
+        return;
+      }
+      if (request !== this.playRequest) return;
+    } else this.seek(startMs);
     this.stopAt = endMs;
     this.audio.setPlaybackBoundary?.(endMs);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);
