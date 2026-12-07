@@ -44,6 +44,41 @@ async function openFirst(page: import("@playwright/test").Page, query = "") {
   await rows.first().click();
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 }
+test("a revised episode keeps bookmarks on the same line", async ({ page }) => {
+  await openFirst(page);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const original = new URL(page.url()).pathname;
+  await button("Book contents").click();
+  const jump = page.getByLabel("Go to passage", { exact: true });
+  await jump.fill("25");
+  await button("Go").click();
+  await button("Open passage 25").click();
+  await button("Add bookmark for passage 25").click();
+  await page.getByRole("button", { name: /^Close Passage / }).click();
+  await button("Back to episodes").click();
+  await expect(
+    page.getByRole("heading", { name: "QA Show", exact: true }),
+  ).toBeVisible();
+  await openFirst(page, "&updatedTrack");
+  expect(new URL(page.url()).pathname).not.toBe(original);
+  await button("Book contents").click();
+  await expect(jump).toHaveValue("26");
+  await expect(page.getByRole("button", { name: /^26 ·/ })).toContainText(
+    "第25節",
+  );
+  await jump.fill("1");
+  await button("Go").click();
+  const firstLine = page.locator('[data-sentence="0"]');
+  await expect(firstLine).toContainText("雨");
+  const base = await firstLine.evaluate((line) => {
+    const copy = line.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("rt").forEach((guide) => guide.remove());
+    return copy.textContent;
+  });
+  expect(base).toContain("雨が止んだ");
+});
+
 test("cold links keep the show and a book's parent", async ({ page }) => {
   test.slow();
   await openFirst(page);

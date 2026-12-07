@@ -11,6 +11,7 @@ import {
 } from "../lib/episodeReading";
 import { displayTitle, episodeLabel, showGroups } from "../lib/episodeDisplay";
 import { langName, useAppLang } from "../lib/appLang";
+import { matchesLanguage } from "../lib/languageTag";
 import { goBack, navigate } from "../lib/navigation";
 import { findShowKey } from "../lib/episodeRoute";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -85,7 +86,7 @@ export default function ReadingShowsPage({
   const all = catalog?.episodes ?? [];
   const groups = showGroups(all);
   const matchesScope = (e: LibraryEpisode) =>
-    scope === "all" || e.lang === lang || e.lang === null;
+    scope === "all" || matchesLanguage(e.lang, lang) || e.lang === null;
   const shows = buildShowLibrary(all.filter(matchesScope), groups).shows;
   const single = singleEpisodeId(showKey);
   const showEpisodes = all.filter((e) =>
@@ -95,7 +96,7 @@ export default function ReadingShowsPage({
   const first = showEpisodes[0];
   const title = first && (groups.labelFor(first) ?? displayTitle(first));
   const showScope = (inShow ? showEpisodes : all).some(
-    (ep) => ep.lang && ep.lang !== lang,
+    (ep) => ep.lang && !matchesLanguage(ep.lang, lang),
   );
   const commonLang =
     rows[0]?.lang && rows.every((e) => e.lang === rows[0].lang)

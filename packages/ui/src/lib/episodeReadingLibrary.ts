@@ -1,4 +1,5 @@
 import { withRequestTimeout } from "./requestTimeout";
+import { ApiError } from "./api";
 import { daemonApi, drive } from "./instances";
 import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import { getAudioSync } from "./audioSyncSettings";
@@ -12,6 +13,7 @@ import { buildShowLibrary } from "./showLibrary";
 import {
   buildEpisodeReading,
   episodeSidecarDigest,
+  episodeRevisionProgress,
   parseEpisodeSubtitles,
   latestEpisodeReadings,
   readingEpisodeKey,
@@ -243,30 +245,18 @@ export async function prepareEpisodeReading(
     // permanently unverifiable audio link. Playback still rechecks the source.
     return (await repository.open(old.id)).record;
   }
-  const created = await repository.add(document);
+  let progress;
   if (old) {
-    const prev = (await repository.open(old.id)).record;
-    const anchor = prev.document.sentences[prev.progress.sentence];
-    const sentence = document.sentences.findIndex(
-      (s) =>
-        s.sourceCue?.startMs === anchor?.sourceCue?.startMs &&
-        s.text === anchor?.text,
-    );
-    if (sentence >= 0)
-      return (
-        await repository.save(
-          document.id,
-          {
-            ...created.record.progress,
-            sentence,
-            startedAtMs: prev.progress.startedAtMs,
-            lastReadAtMs: prev.progress.lastReadAtMs,
-          },
-          true,
-        )
-      ).record;
+    try {
+      const { record } = await repository.open(old.id);
+      progress = episodeRevisionProgress(record, document);
+    } catch (e) {
+      // A different device can delete the old copy after the library refresh.
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
   }
-  return created.record;
+  check(repository);
+  return (await repository.add(document, undefined, progress)).record;
 }
 /** Find the same capture, verify the exact timeline/audio revision, then
  *  resolve.

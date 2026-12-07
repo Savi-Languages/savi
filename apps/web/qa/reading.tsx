@@ -115,7 +115,7 @@ const makeRecord = (): ReadingRecord => ({
     id: ID,
     title: "雨上がりの散歩",
     author: "Savi · Original QA fixture",
-    lang: "ja",
+    lang: fixtureOptions.get("bookLanguage") ?? "ja",
     sentences: [
       {
         text: "雨が止んだ。",
@@ -313,7 +313,15 @@ export const sampleFetch: typeof fetch = async (input, init) => {
   if (showFixture && path.startsWith("/v2/episodes/")) {
     if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
     if (path.split("/").length === 4) return respond(showSidecar);
-    if (path.endsWith("/subtitles")) return new Response(showSubtitles);
+    if (path.endsWith("/subtitles")) {
+      const track = fixtureOptions.has("updatedTrack")
+        ? showSubtitles
+            .replace("雨", "<ruby>雨<rt>あめ</rt></ruby>")
+            .replace("00:00:22.000 -->", "00:00:21.000 --> 00:00:21.900\n" +
+              "空を見た。\n\n00:00:22.000 -->")
+        : showSubtitles;
+      return new Response(track);
+    }
     if (path.endsWith("/sync-manifest"))
       return respond({
         capturing: false,

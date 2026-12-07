@@ -1,5 +1,28 @@
 import { test, expect } from "@playwright/test";
 
+test("a ja-JP book appears on the Japanese shelf with word study", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?bookLanguage=ja-JP");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await expect(page.locator('article p[lang="ja-JP"]').first()).toBeVisible();
+  await button("Reader settings").click();
+  await expect(
+    page.getByText("Offline Japanese dictionary", { exact: true }),
+  ).toBeVisible();
+  await button("Close Reader settings").click();
+  await button("雨 (あめ): look up").click();
+  const sheet = page.getByRole("dialog", { name: "雨", exact: true });
+  await expect(
+    sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText("Kanji and mnemonics", { exact: true }).first(),
+  ).toBeVisible();
+});
+
 for (const annotated of [false, true]) {
   test(`Spanish pronunciation settings follow the data (${annotated})`, async ({
     page,

@@ -86,6 +86,37 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("opens an offline book even if its shelf index is damaged", async () => {
+    const s = server(), cache = new Cache();
+    const repository = new ReadingRepository("phone", cache, s.request);
+    const book = await repository.add(doc);
+    await cache.put("account:phone:index", { incomplete: true });
+    s.offline = true;
+    const preview = vi.fn();
+    const { books } = await repository.list(preview);
+    expect(preview).toHaveBeenCalledWith(books);
+    expect(books.map((row) => row.id)).toEqual([doc.id]);
+    expect(await repository.open(doc.id)).toEqual(book);
+  });
+  it("keeps newer edits when adding the same revision again", async () => {
+    const s = server();
+    s.offline = true;
+    const cache = new Cache();
+    const phone = new ReadingRepository("shared", cache, s.request);
+    const initial = { ...emptyReadingProgress(), bookmarks: [0] };
+    const first = await phone.add(doc, undefined, initial);
+    expect(first.record.progress).toEqual(initial);
+    const edited = { ...initial, sentence: 1, bookmarks: [1] };
+    await phone.save(doc.id, edited, true);
+    const reopened = new ReadingRepository("shared", cache, s.request);
+    expect(
+      (await reopened.add(doc, undefined, initial)).record.progress,
+    ).toEqual(edited);
+    s.offline = false;
+    await reopened.sync(doc.id);
+    const web = new ReadingRepository("shared", new Cache(), s.request);
+    expect((await web.open(doc.id)).record.progress).toEqual(edited);
+  });
   it("opens the last synced web position offline", async () => {
     const s = server();
     const phone = new ReadingRepository("shared", new Cache(), s.request);

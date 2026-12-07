@@ -1,6 +1,7 @@
 import packUrl from "../assets/reading-dictionary/jmdict-v1.bin?url";
 import manifest from "../assets/reading-dictionary/manifest.json";
 import type { DictResponse } from "./types";
+import { matchesLanguage } from "./languageTag";
 
 export const readingDictionaryInfo = manifest;
 export interface OfflineDictionaryStatus {
@@ -145,7 +146,7 @@ export const offlineReadingDictionary = {
   },
   cancel: () => stop("Dictionary download cancelled. You can try again."),
   lookup: (lang: string, term: string) =>
-    lang === "ja" && status.state !== "downloading"
+    matchesLanguage(lang, "ja") && status.state !== "downloading"
       ? request<DictResponse | null>("lookup", term)
       : Promise.resolve(null),
   longest: (text: string) =>

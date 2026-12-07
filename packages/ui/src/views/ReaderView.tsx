@@ -30,6 +30,7 @@ import {
   type ReadingPlayback,
 } from "../lib/readingPlayer";
 import { useReadingPreferences } from "../lib/readingPreferences";
+import { matchesLanguage } from "../lib/languageTag";
 import {
   readingEvidence,
   readingTokens,
@@ -155,7 +156,7 @@ export function ReaderSession({
   backLabel?: string;
 }) {
   const { document: doc } = initial;
-  const isJapanese = /^ja(?:-|$)/i.test(doc.lang);
+  const isJapanese = matchesLanguage(doc.lang, "ja");
   const [record, setRecord] = useState(initial),
     [hasCloudCopy, setHasCloudCopy] = useState(initial.version > 0),
     [error, setError] = useState(""),
@@ -1227,7 +1228,7 @@ export function ReaderSession({
                 </label>
               </div>
             </SettingsGroup>
-            {doc.lang === "ja" && (
+            {isJapanese && (
               <SettingsGroup
                 title="Offline Japanese dictionary"
                 icon="download"
@@ -1489,6 +1490,7 @@ const ReadingPassage = memo(function ReadingPassage({
   const words = useMemo(() => passageWords(tokens), [tokens]);
   const start = sentence.startMs;
   const play = listen && onSeek && start !== undefined;
+  const isJapanese = matchesLanguage(lang, "ja");
   return (
     <Fragment>
       {chapter && <h2 className="reading-chapter">{chapter}</h2>}
@@ -1512,7 +1514,7 @@ const ReadingPassage = memo(function ReadingPassage({
               token.reading ??
               sentence.furigana?.find((r) => r.word === token.text)?.reading;
             const reading =
-              rawReading && lang === "ja"
+              rawReading && isJapanese
                 ? hiraganaReading(rawReading)
                 : rawReading;
             const text =

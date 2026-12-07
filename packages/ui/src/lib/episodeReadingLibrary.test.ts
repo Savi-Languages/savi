@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { webcrypto } from "node:crypto";
+import { ApiError } from "./api";
 import { buildEpisodeReading } from "./episodeReading";
-import { emptyReadingProgress, type ReadingRecord } from "./reading";
+import {
+  emptyReadingProgress,
+  readingSummary,
+  type ReadingDocument,
+  type ReadingRecord,
+} from "./reading";
 import type { ReadingRepository } from "./readingRepository";
 import type { LibraryEpisode } from "./driveLibrary";
 const state = vi.hoisted(() => ({
@@ -46,7 +52,10 @@ vi.mock("./audioSource", () => ({
   resolveSidecar: async () => state.sidecar,
   resolveAudioUrl: state.resolve,
 }));
-import { resolveEpisodeReadingAudio } from "./episodeReadingLibrary";
+import {
+  prepareEpisodeReading,
+  resolveEpisodeReadingAudio,
+} from "./episodeReadingLibrary";
 Object.defineProperty(globalThis, "crypto", { value: webcrypto });
 Object.defineProperty(URL, "createObjectURL", {
   value: vi.fn(),
@@ -102,6 +111,59 @@ beforeEach(async () => {
     version: 1,
     updatedAtMs: 0,
   };
+});
+it("keeps bookmarks and shelf status after a recording changes", async () => {
+  state.md5 = "b".repeat(32);
+  record.progress = {
+    ...emptyReadingProgress(),
+    bookmarks: [0],
+    audioMs: 500,
+    startedAtMs: 100,
+    lastReadAtMs: 200,
+    archived: true,
+    finished: true,
+    audioFileId: "previous-attachment",
+  };
+  let created = record;
+  const existing = {
+    ...repository,
+    list: async () => ({ books: [readingSummary(record)] }),
+    open: async () => ({ record }),
+    add: async (
+      document: ReadingDocument,
+      _audio?: Blob,
+      progress = emptyReadingProgress(),
+    ) => {
+      created = { document, progress, version: 0, updatedAtMs: 300 };
+      return { record: created };
+    },
+  } as unknown as ReadingRepository;
+  const next = await prepareEpisodeReading(existing, ep);
+  expect(next.document.id).not.toBe(record.document.id);
+  expect(next.progress).toEqual({
+    ...record.progress,
+    audioFileId: null,
+    audioMs: 0,
+  });
+});
+it("can open a new revision if the old copy was deleted", async () => {
+  state.md5 = "b".repeat(32);
+  const open = vi.fn().mockRejectedValue(new ApiError(404, "Deleted"));
+  const add = vi.fn(async (document: ReadingDocument) => ({
+    record: { ...record, document, progress: emptyReadingProgress() },
+  }));
+  const existing = {
+    ...repository,
+    list: async () => ({ books: [readingSummary(record)] }),
+    open,
+    add,
+  } as unknown as ReadingRepository;
+  const next = await prepareEpisodeReading(existing, ep);
+  expect(next.document.id).not.toBe(record.document.id);
+  expect(next.progress).toEqual(emptyReadingProgress());
+  open.mockRejectedValue(new ApiError(401, "Sign in again"));
+  await expect(prepareEpisodeReading(existing, ep)).rejects.toThrow(/sign in/i);
+  expect(add).toHaveBeenCalledTimes(1);
 });
 it(
   "resolves original audio only after " + "checking its revision and timing",

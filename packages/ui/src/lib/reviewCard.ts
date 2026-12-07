@@ -1,4 +1,5 @@
 import { studyApi } from "./studyApi";
+import { matchesLanguage } from "./languageTag";
 import { api } from "./instances";
 import { partOfSpeechLabel } from "./partOfSpeech";
 import type { WatchReviewItem } from "./watchReview";
@@ -74,7 +75,7 @@ async function fetchReviewCard(
     defaultPrompt?: boolean;
   } = {},
 ): Promise<RichReviewCard> {
-  if (item.lang && item.lang !== "ja")
+  if (item.lang && !matchesLanguage(item.lang, "ja"))
     throw Error("Rich card details currently support Japanese only.");
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(
@@ -88,7 +89,7 @@ async function fetchReviewCard(
       body: JSON.stringify({
         ...options,
         enrich,
-        lang: item.lang ?? "ja",
+        lang: "ja",
         episodeId: item.episodeId,
         lineText: item.lineText,
         term: item.focus,

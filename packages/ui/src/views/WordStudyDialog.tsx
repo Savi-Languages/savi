@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
+import { matchesLanguage } from "../lib/languageTag";
 import { toSaviError, type SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
 import {
@@ -366,6 +367,7 @@ function WordDetails({
 }) {
   const { index, token } = selection;
   const cardItem = cardEpisodeId ? { ...item, episodeId: cardEpisodeId } : item;
+  const isJapanese = matchesLanguage(item.lang, "ja");
 
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
@@ -404,7 +406,7 @@ function WordDetails({
           setDictionarySaved(true);
         }
         if (
-          item.lang === "ja" &&
+          isJapanese &&
           token.textOffset !== undefined &&
           !token.exactLookup
         ) {
@@ -477,7 +479,7 @@ function WordDetails({
   }, [item.lang, token, lookupRevision, studyCache]);
   const missing = dictionary?.entries.length === 0;
   async function lookupPieces(choice: ReadingToken) {
-    if (item.lang !== "ja") return [];
+    if (!isJapanese) return [];
     const words = await rangeWords(tokens, choice, async (term) => {
       const cached = await studyCache?.dictionary(item.lang, term);
       if (cached?.entries.length) return cached;
@@ -613,7 +615,7 @@ function WordDetails({
       {dictionary && (
         <DictionaryMeanings data={dictionary} offline={dictionaryOffline} />
       )}
-      {token && item.lang === "ja" && (
+      {token && isJapanese && (
         <OfflineKanjiDetails
           term={/\p{Script=Han}/u.test(token.text) ? token.text : word}
           mnemonics
@@ -679,7 +681,7 @@ function WordDetails({
       <ReaderQuestions
         input={selectedInput}
         reading={
-          item.lang === "ja"
+          isJapanese
             ? verifiedReading(token, dictionary ?? undefined)
             : undefined
         }

@@ -1,4 +1,5 @@
 import ReviewPromptEditor from "./ReviewPromptEditor";
+import { matchesLanguage } from "../lib/languageTag";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import { loadWordExamples, type WordExamples } from "../lib/wordExamples";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
@@ -337,11 +338,11 @@ export default function ReviewCardDetails({
   if (error)
     return (
       <>
-        {kanjiFirst && display.kanji && item.lang === "ja" && (
+        {kanjiFirst && display.kanji && matchesLanguage(item.lang, "ja") && (
           <OfflineKanjiDetails term={item.focus} />
         )}
         <div role="status" className="text-sm text-muted">
-          {kanjiFirst && item.lang === "ja"
+          {kanjiFirst && matchesLanguage(item.lang, "ja")
             ? "Online card details are unavailable."
             : error}{" "}
           <button

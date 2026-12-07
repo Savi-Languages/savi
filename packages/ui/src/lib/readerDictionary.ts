@@ -1,4 +1,5 @@
 import { api } from "./instances";
+import { matchesLanguage } from "./languageTag";
 import { reviewCardPrompt } from "./reviewCard";
 import { readingStudyApi, segmentReadingText } from "./readingStudy";
 import type { WatchReviewItem } from "./watchReview";
@@ -107,8 +108,9 @@ export async function readerDictionary(
   term: string,
 ): Promise<DictResponse> {
   const client = readingStudyApi();
-  if (client !== api || item.lang !== "ja")
-    return client.getDict(item.lang, term);
+  const language = matchesLanguage(item.lang, "ja") ? "ja" : item.lang;
+  if (client !== api || language !== "ja")
+    return client.getDict(language, term);
   const card = await reviewCardPrompt({ ...item, focus: term }, true);
   const doc = new DOMParser().parseFromString(card.html, "text/html");
   const senses = Array.from(doc.querySelectorAll(".sense")).flatMap((el) => {

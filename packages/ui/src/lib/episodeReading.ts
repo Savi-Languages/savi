@@ -8,21 +8,20 @@ import {
 import type { LibraryEpisode } from "./driveLibrary";
 import type {
   ReadingDocument,
+  ReadingRecord,
   ReadingSentence,
   ReadingSourceCue,
   ReadingSummary,
 } from "./reading";
 import { validateReadingDocument } from "./reading";
+import { readingSubtitleText } from "./readingSubtitleText";
 import type { Sidecar } from "./types";
 export interface SubtitleCue extends ReadingSourceCue {
   text: string;
+  furigana?: ReadingSentence["furigana"];
+  legacyText?: string;
 }
 const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
-function plain(text: string): string {
-  return normalize(
-    text.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>|\{\\[^}]*\}/g, ""),
-  );
-}
 function clock(s: string, tickRate = 1): number {
   const offset = s.match(/^(\d+(?:\.\d+)?)(ms|h|m|s|t)$/);
   const n = offset
@@ -81,8 +80,25 @@ export function parseEpisodeSubtitles(raw: string): SubtitleCue[] {
       if (!pair) throw Error("Invalid subtitle timestamp.");
       const startMs = clock(pair[1]),
         endMs = clock(pair[2]);
-      const value = plain(lines.slice(i + 1).join(" "));
-      if (value && endMs > startMs) cues.push({ text: value, startMs, endMs });
+      const markup = lines
+        .slice(i + 1)
+        .join(" ")
+        .replace(/\{\\[^}]*\}/g, "");
+      const sentence = readingSubtitleText(markup);
+      const value = normalize(sentence.text);
+      if (!value || endMs <= startMs) continue;
+      // Older capture sidecars flattened ruby into the surrounding text.
+      // Match that exact historical spelling only at the same cue and time.
+      const legacy = normalize(
+        markup.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>/g, ""),
+      );
+      cues.push({
+        text: value,
+        startMs,
+        endMs,
+        ...(sentence.furigana ? { furigana: sentence.furigana } : {}),
+        ...(legacy !== value ? { legacyText: legacy } : {}),
+      });
     }
   }
   if (!cues.length) throw Error("Subtitle track contains no readable cues.");
@@ -104,13 +120,63 @@ export function readingEpisodeKey(ep: LibraryEpisode): string {
 export function episodeSidecarDigest(s: Sidecar): Promise<string> {
   return readingDigest({ lines: s.lines, spans: s.spans, lang: s.lang });
 }
+
+/** Carry study state between two snapshots of the same episode. */
+export function episodeRevisionProgress(
+  old: ReadingRecord,
+  next: ReadingDocument,
+) {
+  const unchangedSidecar =
+    !!old.document.source &&
+    old.document.source.sidecarHash === next.source?.sidecarHash;
+  const sameAudio =
+    unchangedSidecar &&
+    !old.progress.audioFileId &&
+    !!old.document.source?.audioMd5 &&
+    old.document.source.audioMd5 === next.source?.audioMd5;
+  const byText = new Map<string, number>();
+  const byTime = new Map<string, number>();
+  const textKey = (s: ReadingSentence) =>
+    JSON.stringify([s.sourceCue?.startMs, s.text]);
+  const timeKey = (cue: ReadingSourceCue) => cue.startMs + "/" + cue.endMs;
+  const unique = (map: Map<string, number>, key: string, i: number) =>
+    map.set(key, map.has(key) ? -1 : i);
+  next.sentences.forEach((s, i) => {
+    unique(byText, textKey(s), i);
+    if (s.sourceCue) unique(byTime, timeKey(s.sourceCue), i);
+  });
+  const locate = (previous: number) => {
+    const s = old.document.sentences[previous];
+    if (!s) return -1;
+    const exact = byText.get(textKey(s));
+    if (exact !== undefined && exact >= 0) return exact;
+    // The same captured moment can acquire corrected subtitle spelling.
+    return unchangedSidecar && s.sourceCue
+      ? (byTime.get(timeKey(s.sourceCue)) ?? -1)
+      : -1;
+  };
+  const current = locate(old.progress.sentence);
+  const bookmarks = old.progress.bookmarks.map(locate).filter((i) => i >= 0);
+  let audioMs = 0;
+  if (current >= 0 && old.progress.audioMs > 0)
+    audioMs = sameAudio
+      ? old.progress.audioMs
+      : (next.sentences[current].startMs ?? 0);
+  return {
+    ...old.progress,
+    sentence: Math.max(0, current),
+    bookmarks: [...new Set(bookmarks)].sort((a, b) => a - b),
+    audioFileId: null,
+    audioMs,
+  };
+}
 export async function buildEpisodeReading(
   ep: LibraryEpisode,
   s: Sidecar,
   raw: string | null,
   audioMd5: string | null,
 ): Promise<ReadingDocument> {
-  const cues =
+  const cues: SubtitleCue[] =
     raw !== null
       ? parseEpisodeSubtitles(raw)
       : s.lines.map((l) => ({
@@ -123,10 +189,11 @@ export async function buildEpisodeReading(
   let last = -1;
   const sentences: ReadingSentence[] = cues.map((c) => {
     const line = byIndex.get(c.index);
+    const captured = line && normalize(line.text);
     const matches =
       line &&
       line.sourceStartMs === c.startMs &&
-      normalize(line.text) === normalize(c.text) &&
+      (captured === normalize(c.text) || captured === c.legacyText) &&
       Number.isSafeInteger(line.startMs) &&
       Number.isSafeInteger(line.endMs) &&
       line.startMs >= last &&
@@ -135,6 +202,7 @@ export async function buildEpisodeReading(
     if (matches) last = line.startMs;
     return {
       text: c.text,
+      ...(c.furigana ? { furigana: c.furigana } : {}),
       sourceCue: { index: c.index, startMs: c.startMs, endMs: c.endMs },
       ...(matches ? { startMs: line.startMs, endMs: line.endMs } : {}),
     };
@@ -152,7 +220,9 @@ export async function buildEpisodeReading(
       captureId: ep.captureId ?? null,
       showKey: showGroups([ep]).keyFor(ep) ?? `episode:${ep.id}`,
       showTitle: showOf(ep) ?? displayTitle(ep),
-      transcriptHash: await readingDigest(cues),
+      transcriptHash: await readingDigest(
+        cues.map(({ legacyText: _legacy, ...cue }) => cue),
+      ),
       sidecarHash: await episodeSidecarDigest(s),
       audioMd5,
       adapterVersion: 1,

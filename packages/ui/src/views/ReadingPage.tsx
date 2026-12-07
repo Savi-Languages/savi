@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
+import { matchesLanguage } from "../lib/languageTag";
 import { librarySearchKey } from "../lib/librarySearch";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
@@ -110,7 +111,9 @@ export default function ReadingPage({
         librarySearchKey(`${b.title} ${b.author}`).includes(needle),
       )
     : books;
-  const shelf = matching.filter((b) => b.lang === lang || inProgress(b));
+  const shelf = matching.filter((b) =>
+    matchesLanguage(b.lang, lang) || inProgress(b),
+  );
   const visible = shelf.filter(
     (b) =>
       b.progress.archived === (filter === "archived") &&
@@ -127,7 +130,7 @@ export default function ReadingPage({
         ? "No books saved on this device"
         : "Your library is empty";
   const offerSample =
-    lang === "ja" && filter === "all" && !needle &&
+    matchesLanguage(lang, "ja") && filter === "all" && !needle &&
     (books.length > 0 || !loading) &&
     !books.some((book) => book.id === READING_SAMPLE_ID);
   return (
@@ -188,7 +191,7 @@ export default function ReadingPage({
               >
                 <strong>{book.title}</strong>
                 <small>
-                  {book.lang !== lang && (
+                  {!matchesLanguage(book.lang, lang) && (
                     <span lang={book.lang}>{langName(book.lang)} · </span>
                   )}
                   {book.author && `${book.author} · `}
@@ -246,7 +249,7 @@ export default function ReadingPage({
                     max={book.sentenceCount}
                   />
                   <small>
-                    {book.lang !== lang && (
+                    {!matchesLanguage(book.lang, lang) && (
                       <span lang={book.lang}>{langName(book.lang)} · </span>
                     )}
                     {book.progress.finished

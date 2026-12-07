@@ -201,6 +201,10 @@ export class ReadingRepository {
   private key(id: string) {
     return this.prefix + "book:" + id;
   }
+  private async savedIndex(): Promise<ReadingSummary[]> {
+    const index = await this.cache.get<ReadingSummary[]>(this.prefix + "index");
+    return Array.isArray(index) ? index : [];
+  }
   private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
     return withReadingLock(this.key(id), fn);
   }
@@ -229,8 +233,6 @@ export class ReadingRepository {
     episodeSyncAvailable?: boolean;
   }> {
     const cached = await this.cache.all<Cached>(this.prefix + "book:");
-    const loadIndex = () =>
-      this.cache.get<ReadingSummary[]>(this.prefix + "index");
     const summaries = (index: ReadingSummary[], includeLocal: boolean) => {
       const books = new Map(index.map((book) => [book.id, book]));
       for (const { record, pending } of cached) {
@@ -243,8 +245,8 @@ export class ReadingRepository {
     };
     let savedIndex: ReadingSummary[] | undefined;
     if (onCached) {
-      savedIndex = await loadIndex();
-      const preview = summaries(savedIndex ?? [], true);
+      savedIndex = await this.savedIndex();
+      const preview = summaries(savedIndex, true);
       if (preview.length) onCached(preview);
     }
     try {
@@ -265,7 +267,7 @@ export class ReadingRepository {
       const serviceMissing = e instanceof ReadingServiceMissing;
       const index = serviceMissing
         ? []
-        : (savedIndex ?? (await loadIndex()) ?? []);
+        : (savedIndex ?? (await this.savedIndex()));
       return {
         books: summaries(index, true),
         offline: true,
@@ -305,10 +307,8 @@ export class ReadingRepository {
           if (local.pending) return local;
           // Documents are immutable. The last library refresh can contain a
           // newer position even if the learner hasn't reopened the full book.
-          const index = await this.cache.get<ReadingSummary[]>(
-            this.prefix + "index",
-          );
-          const summary = index?.find((book) => book.id === id);
+          const index = await this.savedIndex();
+          const summary = index.find((book) => book.id === id);
           if (!summary || summary.version <= local.record.version) return local;
           const record = {
             document: local.record.document,
@@ -327,6 +327,7 @@ export class ReadingRepository {
   async add(
     document: ReadingDocument,
     audio?: Blob | StoredReadingAudio,
+    initialProgress: ReadingProgress = emptyReadingProgress(),
   ): Promise<Cached> {
     validateReadingDocument(document);
     return this.serial(document.id, async () => {
@@ -343,7 +344,7 @@ export class ReadingRepository {
       if (existing) return this.flush(existing);
       const record: ReadingRecord = {
         document,
-        progress: emptyReadingProgress(),
+        progress: initialProgress,
         version: 0,
         updatedAtMs: Date.now(),
       };
