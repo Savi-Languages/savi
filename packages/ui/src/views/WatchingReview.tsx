@@ -19,6 +19,7 @@ import {
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
+import { librarySearchKey } from "../lib/librarySearch";
 import {
   reviewAudio,
   watchReviewRequest,
@@ -32,6 +33,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [now, setNow] = useState(Date.now);
   const reviewRevision = useRef(0);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
+  const [allEpisodes, setAllEpisodes] = useState(false);
+  const [episodeSearch, setEpisodeSearch] = useState("");
   const [decisions, setDecisions] = useState<
     Array<{
       id: string;
@@ -542,6 +545,19 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
   }, [items, lang, recordedEpisodes, now]);
   const episodeCount = groupedItems.reduce((n, s) => n + s.episodes.length, 0);
+  const hasReady = filteredItems.length > 0;
+  const query = allEpisodes ? librarySearchKey(episodeSearch) : "";
+  const visibleShows = useMemo(() => {
+    if (allEpisodes && !query) return groupedItems;
+    return groupedItems.flatMap(({ show, episodes }) => {
+      const visible = episodes.filter((e) => {
+        if (allEpisodes)
+          return librarySearchKey(show + " " + e.title).includes(query);
+        return (hasReady ? e.ready : e.items).length > 0;
+      });
+      return visible.length ? [{ show, episodes: visible }] : [];
+    });
+  }, [groupedItems, allEpisodes, query, hasReady]);
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm " +
     "font-medium text-text transition-colors hover:border-accent " +
@@ -604,6 +620,36 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             {libraryWarning && (
               <p className="text-sm text-muted">{libraryWarning}</p>
             )}
+            {!loading && episodeCount > 0 && (
+              <div
+                className="episode-review-filter"
+                role="group"
+                aria-label="Episode list filter"
+              >
+                <button
+                  aria-pressed={!allEpisodes}
+                  onClick={() => setAllEpisodes(false)}
+                >
+                  {hasReady ? "Ready" : "Saved"}
+                </button>
+                <button
+                  aria-pressed={allEpisodes}
+                  onClick={() => setAllEpisodes(true)}
+                >
+                  All episodes
+                </button>
+              </div>
+            )}
+            {allEpisodes && episodeCount > 0 && (
+              <input
+                type="search"
+                aria-label="Find a show or episode"
+                placeholder="Find a show or episode"
+                className="min-h-12 w-full rounded-xl bg-surface px-4"
+                value={episodeSearch}
+                onChange={(e) => setEpisodeSearch(e.target.value)}
+              />
+            )}
             {loading ? (
               <p className="p-8 text-center text-muted">
                 Loading your episodes…
@@ -620,8 +666,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   appear here by episode.
                 </p>
               </div>
+            ) : visibleShows.length === 0 ? (
+              <p className="rounded-xl bg-surface p-4 text-sm text-muted">
+                {query
+                  ? "No matching episodes."
+                  : "Save a word or subtitle while watching to review it here."}
+              </p>
             ) : (
-              groupedItems.map((show) => (
+              visibleShows.map((show) => (
                 <div
                   key={show.show}
                   className={
@@ -670,12 +722,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                             {episode.title}
                           </span>
                           <span className="mt-1 block text-sm text-muted">
-                            {episode.ready.length}{" "}
-                            {episode.ready.length === 1 ? "item" : "items"}{" "}
-                            ready
                             {episode.items.length === 0
-                              ? " · No saved review items yet"
-                              : ` · ${episode.items.length} saved`}
+                              ? "No saved items"
+                              : episode.ready.length > 0
+                                ? `${episode.ready.length} ` +
+                                  (episode.ready.length === 1
+                                    ? "item ready" : "items ready")
+                                : `${episode.items.length} saved`}
                           </span>
                           {Number.isFinite(episode.nextDue) && (
                             <span className="mt-1 block text-xs text-muted">

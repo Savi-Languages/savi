@@ -250,11 +250,22 @@ it(
       warnings: [],
     });
     setup([{ ...first, dismissed: true }, other]);
+    await screen.findByRole("button", { name: /Review Trillion Game/ });
+    expect(screen.queryByRole("button", { name: /Antihero/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All episodes" }));
     const empty = await screen.findByRole("button", {
       name: /Antihero.*Episode 3/,
     });
     expect((empty as HTMLButtonElement).disabled).toBe(true);
-    expect(empty.textContent).toContain("0 items");
+    expect(empty.textContent).toContain("No saved items");
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "ＡＮＴＩＨＥＲＯ" } });
+    expect(screen.queryByRole("button", { name: /Trillion Game/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Antihero/ })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No matching episodes.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+    expect(screen.queryByRole("button", { name: /Antihero/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Episode 10/ })).toBeNull();
   },
 );

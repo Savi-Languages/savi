@@ -13,6 +13,24 @@
   min-height: 48px;
   align-content: center;
 }
+.episode-review-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.episode-review-filter button {
+  min-height: 48px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.episode-review-filter button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
 @media (pointer: coarse), (max-width: 639px) {
   .watching-review button {
     max-width: 100%;
