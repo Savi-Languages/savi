@@ -61,9 +61,12 @@ export default function AppShell({
     const previous = scrollPositions?.get(path) ?? 0;
     const restore = () => {
       el.scrollTop = previous;
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && el.contains(focused)) {
-        // A newly opened book can move from the shelf into Continue reading.
+      const focused = el.querySelector<HTMLElement>(
+        "[data-scroll-anchor]:focus",
+      );
+      if (focused) {
+        // A book can move into Continue reading. A persistent Back button
+        // should leave the list at its saved offset.
         focused.scrollIntoView({ block: "nearest", inline: "nearest" });
         return true;
       }

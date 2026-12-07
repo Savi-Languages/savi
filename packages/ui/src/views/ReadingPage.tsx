@@ -78,6 +78,7 @@ export default function ReadingPage({
     const route = { page: "reading" as const, ...destination };
     const path = routeToPath(route);
     return {
+      "data-scroll-anchor": "",
       onClick() {
         returnTarget.current = path;
         navigate(route);
