@@ -29,6 +29,16 @@ async function open(page: Page, mode: string, flags = "") {
 }
 
 test("word study keeps a long transcript in place", async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () {
+      const rows = document.querySelectorAll(
+        ".transcript [data-study-offscreen]",
+      );
+      this.dataset.captionsAtOpen = String(rows.length);
+      open.call(this);
+    };
+  });
   await page.goto("/qa/reading.html?wordDialog=episode&longTranscript");
   const root = page.locator(".transcript");
   const middle = root.locator(".line").nth(61);
@@ -42,6 +52,9 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   );
   await word.click();
   if (canSkip) {
+    const atOpen = await page.getByRole("dialog")
+      .getAttribute("data-captions-at-open");
+    expect(Number(atOpen)).toBeGreaterThan(1);
     await expect.poll(() => distant.count()).toBeGreaterThan(1);
     await expect(middle).not.toHaveAttribute("data-study-offscreen", "");
   }
@@ -59,6 +72,13 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   });
   await expect(distant).toHaveCount(0);
   await close.click();
+  await expect(root.locator(".line").first()).toBeInViewport();
+  await page.getByRole("button", { name: "Player settings" }).click();
+  if (canSkip) await expect.poll(() => distant.count()).toBeGreaterThan(1);
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.height, height: size.width });
+  await expect(distant).toHaveCount(0);
+  await page.getByRole("button", { name: "Close Player settings" }).click();
   await expect(root.locator(".line").first()).toBeInViewport();
 });
 

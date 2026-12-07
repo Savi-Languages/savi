@@ -5,6 +5,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -48,7 +49,7 @@ import {
 } from "../lib/playbackPosition";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
-import { wordClass } from "../lib/annotation";
+import EpisodeTranscriptText from "./EpisodeTranscriptText";
 import ReadingDialog from "./ReadingDialog";
 import SettingsGroup from "./SettingsGroup";
 import ReaderStudySettings from "./ReaderStudySettings";
@@ -145,7 +146,10 @@ export default function PlayerView({
   onEnded,
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
-  const targetLemmas = new Set(targetWords.map((word) => word.lemma));
+  const targetLemmas = useMemo(
+    () => new Set(targetWords.map((word) => word.lemma)),
+    [targetWords],
+  );
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [transcriptError, setTranscriptError] = useState<SaviError | null>(
     null,
@@ -1537,71 +1541,18 @@ export default function PlayerView({
     }
   };
 
-  const renderLineText = (line: SidecarLine) => {
-    const local = localWords.get(line.index);
-    const tokens = local ?? annotated.get(line.index);
-    if (!tokens) return line.text;
-    let offset = 0;
-    return tokens.map((t, i) => {
-      const textOffset = offset;
-      offset += t.text.length;
-      const cls = wordColor && !local ? wordClass(t) : undefined;
-      const surface = t.parts?.length
-        ? t.parts.map((part, index) => (
-            <span
-              key={index}
-              className={
-                part.lemma && targetLemmas.has(part.lemma)
-                  ? "tok target"
-                  : undefined
-              }
-            >
-              {part.text}
-            </span>
-          ))
-        : t.text;
-      const body =
-        furigana && t.reading ? (
-          <ruby>
-            {surface}
-            <rt>{t.reading}</rt>
-          </ruby>
-        ) : (
-          surface
-        );
-      if (t.lemma) {
-        return (
-          <button
-            key={i}
-            type="button"
-            className={[
-              "tok",
-              cls,
-              targetLemmas.has(t.lemma) ? "target" : undefined,
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            onClick={() => {
-              audioRef.current?.pause();
-              setStudyNotice("");
-              setDefinition({
-                line,
-                tokens: readingTokens(line.text, undefined, tokens),
-                token: { ...t, textOffset },
-              });
-            }}
-          >
-            {body}
-          </button>
-        );
-      }
-      return (
-        <span key={i} className={cls}>
-          {body}
-        </span>
-      );
-    });
-  };
+  const openWord = useCallback(
+    (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
+      audioRef.current?.pause();
+      setStudyNotice("");
+      setDefinition({
+        line,
+        tokens: readingTokens(line.text, undefined, tokens),
+        token,
+      });
+    },
+    [],
+  );
 
   const flagButton = (line: SidecarLine, transcript: Sidecar) => (
     <LineFlagButton
@@ -1625,11 +1576,11 @@ export default function PlayerView({
     [sidecar],
   );
   const transcriptRoot = useRef<HTMLElement>(null);
-  const studyOpen = definition !== null;
-  useEffect(() => {
-    if (studyOpen && transcriptRoot.current)
+  const modalOpen = definition !== null || playerSettingsOpen;
+  useLayoutEffect(() => {
+    if (modalOpen && transcriptRoot.current)
       return suspendDistantTranscriptRows(transcriptRoot.current);
-  }, [studyOpen, transcriptGroups, furigana, annotated, localWords]);
+  }, [modalOpen, transcriptGroups, furigana, annotated, localWords]);
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
@@ -1724,14 +1675,28 @@ export default function PlayerView({
                 <span>{formatDuration(group.startMs)}</span>
               </button>
               <span className="line-text">
-                {group.lines.map((line, index) => (
-                  <Fragment key={line.index}>
-                    {index > 0
-                      ? transcriptJoiner(group.lines[index - 1].text, line.text)
-                      : null}
-                    {renderLineText(line)}
-                  </Fragment>
-                ))}
+                {group.lines.map((line, index) => {
+                  const local = localWords.get(line.index);
+                  const tokens = local ?? annotated.get(line.index);
+                  return (
+                    <Fragment key={line.index}>
+                      {index > 0 && transcriptJoiner(
+                        group.lines[index - 1].text,
+                        line.text,
+                      )}
+                      {tokens ? (
+                        <EpisodeTranscriptText
+                          line={line}
+                          tokens={tokens}
+                          wordColor={wordColor && !local}
+                          furigana={furigana}
+                          targetLemmas={targetLemmas}
+                          onWord={openWord}
+                        />
+                      ) : line.text}
+                    </Fragment>
+                  );
+                })}
               </span>
               {group.lines.length === 1 ? (
                 <div className="line-flag-action">

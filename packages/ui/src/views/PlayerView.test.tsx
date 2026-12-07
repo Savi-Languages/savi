@@ -469,6 +469,32 @@ describe("PlayerView transcript tools", () => {
     expect(screen.queryByRole("button", { name: "Furigana" })).toBeNull();
   });
 
+  it("reuses annotated words while the player controls change", async () => {
+    const annotation = await import("../lib/annotation");
+    const colors = vi.spyOn(annotation, "wordClass");
+    try {
+      h.state.annotations = {
+        lang: "es",
+        lines: Array.from({ length: 3 }, (_, index) => ({
+          index,
+          tokens: [{ text: "hola", lemma: "hola" }],
+        })),
+      };
+      await mount({ ...episode, source: "daemon" });
+      expect(colors.mock.calls.length).toBeGreaterThanOrEqual(3);
+      colors.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+      fireEvent.click(screen.getByText("Transcript display"));
+      const toggle = await screen.findByRole("button", { name: "Colors" });
+      expect(colors).not.toHaveBeenCalled();
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
+      expect(colors.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      colors.mockRestore();
+    }
+  });
+
   it("toggles readings when a later line contains kanji", async () => {
     h.state.annotations = {
       lang: "ja",
