@@ -14,9 +14,8 @@
 // audio endpoints may keep inputs up to 30 days for reliability and abuse
 // monitoring unless the account has zero data retention. Which settings a
 // given account has (a learner's own key included) is not something this
-// screen can know, so it says "may", and verifies nothing. Changing what this
-// says means bumping CHAT_CONSENT_VERSION, so it is shown again (3 was this
-// correction).
+// screen can know, so it says "may". Bump CHAT_CONSENT_VERSION when the
+// disclosed data use changes, as it did for the version 3 correction.
 
 import { useState } from "react";
 import { acceptChatConsent } from "../../lib/chat/chatConsent";
@@ -63,46 +62,46 @@ export default function ChatDisclosure({
         }
       >
         <div>
-          <h2 className="font-medium text-text">
-            Your conversations are saved in the cloud
-          </h2>
+          <h2 className="font-medium text-text">Scene transcripts</h2>
           <p className="mt-1 text-muted">
-            What you and the characters say is stored in your Savi account, so
-            you can continue a scene on a different device. You can delete any
-            scene, and deleting it removes the transcript too.
+            Your conversation with the characters is stored in your Savi
+            account so you can continue on another device. Deleting a scene
+            deletes its transcript.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">
-            Speaking sends audio to a transcription service
-          </h2>
+          <h2 className="font-medium text-text">Typing or speaking</h2>
           <p className="mt-1 text-muted">
-            If you choose to speak your turn, that recording is sent to a
-            speech-to-text provider and comes back as text: Groq first, then
-            OpenAI if Groq cannot answer, or whichever of the two you have added
-            your own key for. Savi never writes the audio anywhere; it is not
-            saved by Savi.
-          </p>
-          <p className="mt-2 text-muted">
-            Each provider handles it under its own terms, which depend on the
-            account it is sent with. Groq may keep transcription audio for up to
-            30 days for reliability and abuse monitoring, unless that account
-            has zero data retention turned on. OpenAI says its transcription
-            endpoint keeps nothing for abuse monitoring. If that is not
-            acceptable to you, type instead; you always can.
+            You can type any turn. If you speak, Savi sends your recording to
+            a speech-to-text provider and keeps only the text. Your own provider
+            key takes priority. Otherwise Savi tries Groq, then OpenAI.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">
-            This changes nothing about background listening
-          </h2>
+          <h2 className="font-medium text-text">How long audio is kept</h2>
           <p className="mt-1 text-muted">
-            Audio Savi picks up around you is still transcribed on this device
-            and still never leaves it. That promise is unchanged. This is only
-            about speech you deliberately record, in a feature whose whole point
-            is speaking.
+            Provider terms depend on the account used.
+          </p>
+          <ul className="mt-2 list-disc space-y-2 pl-5 text-muted">
+            <li>
+              <strong className="font-medium text-text">Groq</strong> may keep
+              transcription audio for up to 30 days for reliability and abuse
+              monitoring, unless the account has zero data retention enabled.
+            </li>
+            <li>
+              <strong className="font-medium text-text">OpenAI</strong> lists
+              no abuse-monitoring retention for audio transcriptions.
+            </li>
+          </ul>
+        </div>
+
+        <div>
+          <h2 className="font-medium text-text">Background listening</h2>
+          <p className="mt-1 text-muted">
+            Audio captured around you is transcribed on this device and never
+            leaves it.
           </p>
         </div>
       </section>

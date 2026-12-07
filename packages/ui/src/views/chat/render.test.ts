@@ -262,7 +262,8 @@ describe("ChatDisclosure", () => {
     // Reassurance-by-omission is the trap here: naming the second party is the
     // whole reason this screen exists.
     expect(html).toContain("speech-to-text provider");
-    expect(html).toMatch(/not saved/i);
+    expect(html).toMatch(/keeps only the text/i);
+    expect(html).toContain("You can type any turn");
   });
 
   it("names the providers and does not promise what they do not", () => {
@@ -272,6 +273,9 @@ describe("ChatDisclosure", () => {
     // for abuse monitoring, so the general-API 30-day example misled.
     expect(html).toContain("Groq");
     expect(html).toContain("OpenAI");
+    expect(html).toContain("Your own provider key takes priority");
+    expect(html).toContain("zero data retention");
+    expect(html).toMatch(/no abuse-monitoring retention/i);
     expect(html).toMatch(
       /Groq may keep transcription audio for up to\s+30 days/,
     );
