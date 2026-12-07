@@ -1,5 +1,28 @@
 import { test, expect } from "@playwright/test";
 
+test("accepting cloud progress restores it without a new write", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/qa/reading.html?conflictProgressOnce");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Use cloud progress" }).click();
+  await page.getByRole("button", { name: "Book contents" }).click();
+  await expect(page.getByLabel("Go to passage")).toHaveValue("8");
+  await expect(page.getByRole("button", { name: /^8 ·/ })).toBeVisible();
+  await page.clock.runFor(1500);
+  await page.getByRole("button", { name: "Close Book contents" }).click();
+  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+  const { savedVersion, cloudVersion } = await page.evaluate(() => ({
+    savedVersion: JSON.parse(
+      localStorage.getItem("savi.qa.reading.remote")!,
+    )[0].version,
+    cloudVersion: Number(sessionStorage.getItem("qa.cloud-version")),
+  }));
+  expect(savedVersion).toBe(cloudVersion);
+});
+
 test("Reading opens locally and retry restores cloud books", async ({
   page,
 }) => {
@@ -57,6 +80,12 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "On-device reading", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Reader settings" }).click();
+  await page.getByText("Word study", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Retry word highlighting" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Close Reader settings" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Go", exact: true }).click();

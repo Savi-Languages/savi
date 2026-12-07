@@ -103,51 +103,40 @@ export default function ReaderView({
 }) {
   const backLabel = fromShow ? "Back to episodes" : "Back to reading library";
   const repository = useMemo(() => new ReadingRepository(), []),
-    [loaded, setLoaded] = useState<{
-      record: ReadingRecord;
-      pending: boolean;
-    } | null>(null),
+    [loaded, setLoaded] = useState<ReadingRecord | null>(null),
+    [attempt, setAttempt] = useState(0),
     [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
+    setLoaded(null);
     setError("");
     repository
       .open(id)
-      .then((r) => {
-        if (alive) setLoaded(r);
+      .then(({ record }) => {
+        if (alive) setLoaded(record);
       })
       .catch((e) => {
-        if (alive) setError(String(e));
+        if (alive)
+          setError(e instanceof Error ? e.message : "Could not open the book.");
       });
     return () => {
       alive = false;
     };
-  }, [id, repository]);
-  if (!loaded || loaded.record.document.id !== id)
+  }, [id, repository, attempt]);
+  if (!loaded || loaded.document.id !== id)
     return (
       <div className="reading-loading">
         <button onClick={onBack}>{backLabel}</button>
         <p role={error ? "alert" : "status"}>{error || "Opening your book…"}</p>
         {error && (
-          <button
-            onClick={() => {
-              setError("");
-              void repository
-                .open(id)
-                .then(setLoaded)
-                .catch((e) => setError(String(e)));
-            }}
-          >
-            Retry
-          </button>
+          <button onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         )}
       </div>
     );
   return (
     <ReaderSession
-      key={loaded.record.document.id}
-      initial={loaded.record}
-      initialPending={loaded.pending}
+      key={loaded.document.id}
+      initial={loaded}
       repository={repository}
       onBack={onBack}
       backLabel={backLabel}
@@ -156,13 +145,11 @@ export default function ReaderView({
 }
 export function ReaderSession({
   initial,
-  initialPending = false,
   repository,
   onBack,
   backLabel = "Back to reading library",
 }: {
   initial: ReadingRecord;
-  initialPending?: boolean;
   repository: ReadingRepository;
   onBack: () => void;
   backLabel?: string;
@@ -170,7 +157,7 @@ export function ReaderSession({
   const { document: doc } = initial;
   const isJapanese = /^ja(?:-|$)/i.test(doc.lang);
   const [record, setRecord] = useState(initial),
-    [, setPending] = useState(initialPending),
+    [hasCloudCopy, setHasCloudCopy] = useState(initial.version > 0),
     [error, setError] = useState(""),
     [syncing, setSyncing] = useState(false),
     [exporting, setExporting] = useState(false);
@@ -259,7 +246,6 @@ export function ReaderSession({
       progress.current = { ...progress.current, audioMs: position };
       progressRevision.current++;
     }
-    const revision = progressRevision.current;
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
@@ -272,16 +258,13 @@ export function ReaderSession({
           confirmedVersion.current,
           result.record.version,
         );
-        if (mounted.current && progressRevision.current === revision) {
-          setPending(result.pending);
-        }
+        if (mounted.current && result.record.version > 0) setHasCloudCopy(true);
       })
       .catch((e) => {
         if (mounted.current) setError(String(e));
       });
     if (mounted.current) {
       setRecord({ ...saved.record, progress: progress.current });
-      if (progressRevision.current === revision) setPending(saved.pending);
       setError("");
     }
     return saved;
@@ -294,7 +277,6 @@ export function ReaderSession({
       ...(patch.sentence === undefined ? {} : { lastReadAtMs: Date.now() }),
     };
     setRecord((r) => ({ ...r, progress: progress.current }));
-    setPending(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(
       () =>
@@ -313,6 +295,15 @@ export function ReaderSession({
       true,
     );
   }, [doc.id]);
+  function applyCloudProgress(remote: ReadingRecord) {
+    confirmedVersion.current = remote.version;
+    progress.current = remote.progress;
+    setRecord(remote);
+    setHasCloudCopy(true);
+    jump(remote.progress.sentence, false, false);
+    lastAudioSave.current = remote.progress.audioMs;
+    controller.current?.restorePosition(remote.progress.audioMs);
+  }
   useEffect(() => {
     mounted.current = true;
     const save = () =>
@@ -335,14 +326,7 @@ export function ReaderSession({
             .open(doc.id, (remote) => {
               if (!idle() || remote.version <= confirmedVersion.current)
                 return false;
-              confirmedVersion.current = remote.version;
-              progress.current = remote.progress;
-              setRecord(remote);
-              setPending(false);
-              // Applying cloud progress must not schedule another write.
-              jump(remote.progress.sentence, false, false);
-              lastAudioSave.current = remote.progress.audioMs;
-              controller.current?.restorePosition(remote.progress.audioMs);
+              applyCloudProgress(remote);
               return true;
             })
             .catch((e) => {
@@ -523,6 +507,7 @@ export function ReaderSession({
   useEffect(() => {
     let alive = true;
     setEvidenceError("");
+    if (!hasCloudCopy) return;
     readingEvidence(doc.id, page * PAGE_SIZE, PAGE_SIZE)
       .then((r) => {
         if (alive)
@@ -545,7 +530,7 @@ export function ReaderSession({
     return () => {
       alive = false;
     };
-  }, [doc.id, page, evidenceRevision]);
+  }, [doc.id, page, hasCloudCopy, evidenceRevision]);
   function jump(index: number, seek = false, persist = true) {
     const n = Math.max(0, Math.min(index, doc.sentences.length - 1));
     restoringPosition.current = !persist;
@@ -849,11 +834,7 @@ export function ReaderSession({
               onClick={() =>
                 void run(async () => {
                   const r = await repository.useCloudVersion(doc.id);
-                  progress.current = r.progress;
-                  setRecord(r);
-                  setPending(false);
-                  jump(r.progress.sentence);
-                  controller.current?.seek(r.progress.audioMs);
+                  if (mounted.current) applyCloudProgress(r);
                 })
               }
             >

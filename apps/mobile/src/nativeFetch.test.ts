@@ -13,7 +13,81 @@ vi.mock("@capacitor/preferences", () => ({
   },
 }));
 import { cachedNativeFetch } from "./nativeFetch";
+import { api } from "../../../packages/ui/src/lib/instances";
+import {
+  ReadingRepository,
+} from "../../../packages/ui/src/lib/readingRepository";
+import {
+  emptyReadingProgress,
+  readingSummary,
+  type ReadingRecord,
+} from "../../../packages/ui/src/lib/reading";
 beforeEach(() => data.clear());
+it(
+  "opens the latest synced reading position after Android goes offline",
+  async () => {
+    const book: ReadingRecord = {
+      document: {
+        id: "letter",
+        title: "Letter",
+        author: "",
+        lang: "ja",
+        sentences: [{ text: "雨。" }, { text: "晴れ。" }],
+      },
+      progress: emptyReadingProgress(),
+      version: 1,
+      updatedAtMs: 1,
+    };
+    const updated = {
+      ...book,
+      version: 2,
+      updatedAtMs: 2,
+      progress: { ...book.progress, sentence: 1, bookmarks: [1] },
+    };
+    const items = new Map<string, unknown>();
+    const local = {
+      get: async <T>(key: string) => items.get(key) as T | undefined,
+      put: async (key: string, value: unknown) => {
+        items.set(key, value);
+      },
+      all: async <T>(prefix: string) =>
+        [...items]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([, value]) => value as T),
+    };
+    const transport = vi.fn<typeof fetch>();
+    const fetchReading = cachedNativeFetch(transport);
+    const scopeUrl = api.baseUrl;
+    const token = api.token;
+    const endpoint = "https://savi.example";
+    api.setBaseUrl(endpoint);
+    api.setToken("dev:reading-learner");
+    const spy = vi.spyOn(api, "fetchRaw").mockImplementation(fetchReading);
+    try {
+      const library = new ReadingRepository(undefined, local);
+      // Previous Android builds cached complete responses in Preferences.
+      transport.mockResolvedValueOnce(Response.json(book));
+      await fetchReading(endpoint + "/v2/reading/letter", {
+        headers: { authorization: "Bearer dev:reading-learner" },
+      });
+      transport.mockResolvedValueOnce(Response.json(book));
+      await library.open("letter");
+      transport.mockResolvedValueOnce(
+        Response.json({ books: [readingSummary(updated)] }),
+      );
+      await library.list();
+      transport.mockRejectedValue(Error("offline"));
+      const opened = await library.open("letter");
+      expect(opened.record.progress).toEqual(updated.progress);
+      expect(opened.record.version).toBe(2);
+      expect((await library.list()).offline).toBe(true);
+    } finally {
+      spy.mockRestore();
+      api.setToken(token ?? "");
+      api.setBaseUrl(scopeUrl);
+    }
+  },
+);
 const request = (owner = "alice", method = "GET") =>
   new Request("https://savi.example/v2/watch-review", {
     method,

@@ -53,11 +53,13 @@ export class IndexedReadingCache implements ReadingCache {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("cache");
       const req = tx.objectStore("cache").get(key);
-      req.onsuccess = () => resolve(req.result);
-      tx.oncomplete = () => db.close();
-      tx.onerror = () => {
+      tx.oncomplete = () => {
         db.close();
-        reject(tx.error);
+        resolve(req.result);
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(Error("Could not read from this device. Try again."));
       };
     });
   }
@@ -114,9 +116,9 @@ export class IndexedReadingCache implements ReadingCache {
         db.close();
         resolve(result);
       };
-      tx.onerror = () => {
+      tx.onabort = tx.onerror = () => {
         db.close();
-        reject(tx.error);
+        reject(Error("Could not open your reading library. Try again."));
       };
     });
   }
@@ -623,6 +625,9 @@ async function readingRequest<T>(
         response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
           method,
           signal,
+          // The repository reconciles offline records against a versioned
+          // index. A cached HTTP 200 would masquerade as fresh cloud progress.
+          cache: "no-store",
           headers: {
             authorization: `Bearer ${api.token}`,
             "content-type": "application/json",

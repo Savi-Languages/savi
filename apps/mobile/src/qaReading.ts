@@ -13,9 +13,13 @@ configureSpeechHost(nativeSpeech);
 // QA-only reuse of the reading task's original local fixture and real views.
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
 import { nativeAudio } from "./nativeAudio";
+import { api } from "@ui/lib/instances";
+import { cachedNativeFetch } from "./nativeFetch";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
 const { installNativeBack } = await import("./nativeBack");
 void installNativeBack();
-await import("../../web/qa/reading");
+const { sampleFetch } = await import("../../web/qa/reading");
+if (new URLSearchParams(location.search).has("nativeReadingCache"))
+  api.setFetchFn(cachedNativeFetch(sampleFetch));
 export {};

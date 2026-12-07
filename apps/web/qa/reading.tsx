@@ -179,6 +179,7 @@ let failBookmark = fixtureOptions.has("failBookmarkOnce");
 let failQuestion = fixtureOptions.has("failQuestionOnce");
 let failDictionaryOnce = fixtureOptions.get("failDictionary") === "once";
 let failReadingOnce = fixtureOptions.get("failReading") === "once";
+let conflictOnce = fixtureOptions.has("conflictProgressOnce");
 const capturePreview = fixtureOptions.has("captureSelection");
 let captures: TakeSummary[] = [1, 2, 3].map((n) => ({
   takeId: "take-" + n,
@@ -228,7 +229,7 @@ function previewTokens(text: string): Promise<unknown[]> {
   }
   return tokenCache.get(text)!;
 }
-const sampleFetch: typeof fetch = async (input, init) => {
+export const sampleFetch: typeof fetch = async (input, init) => {
   if (
     fixtureOptions.has("studyOffline") &&
     /\/v2\/(dict|ai\/translate|ai\/chat|review\/card)/.test(String(input))
@@ -241,6 +242,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
+  if (
+    fixtureOptions.get("failReading") === "offline" &&
+    (path === "/v2/reading" || path.startsWith("/v2/reading/"))
+  ) throw new TypeError("Reading fixture is offline");
   if (capturePreview && path.includes("/takes")) {
     if (path.endsWith("/takes") && method === "GET")
       return respond({ libraryId: "qa", episodeMaxMs: 12000, takes: captures });
@@ -446,6 +451,13 @@ const sampleFetch: typeof fetch = async (input, init) => {
       });
     }
     if (method === "PUT") {
+      if (conflictOnce) {
+        conflictOnce = false;
+        record.version++;
+        record.progress = { ...record.progress, sentence: 7, bookmarks: [7] };
+        localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
+        sessionStorage.setItem("qa.cloud-version", String(record.version));
+      }
       if (body.expectedVersion !== record.version)
         return respond(
           {
