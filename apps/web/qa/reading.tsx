@@ -20,6 +20,8 @@ import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
 import ReadingPage, { useReadingLibraryFilters } from "@ui/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import PlayerView from "@ui/views/PlayerView";
+import TakesView from "@ui/views/TakesView";
+import type { TakeSummary } from "@ui/lib/types";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 // SPA navigation changes the address while the fixture is still running.
 const fixtureOptions = new URLSearchParams(location.search);
@@ -177,6 +179,15 @@ let failBookmark = fixtureOptions.has("failBookmarkOnce");
 let failQuestion = fixtureOptions.has("failQuestionOnce");
 let failDictionaryOnce = fixtureOptions.get("failDictionary") === "once";
 let failReadingOnce = fixtureOptions.get("failReading") === "once";
+const capturePreview = fixtureOptions.has("captureSelection");
+let captures: TakeSummary[] = [1, 2, 3].map((n) => ({
+  takeId: "take-" + n,
+  createdAtMs: Date.UTC(2026, 0, n),
+  durationMs: n * 4000,
+  coveredRanges: [[0, n * 4000]],
+  enabled: n !== 3,
+}));
+let failRebuild = fixtureOptions.has("failRebuildOnce");
 const dictionarySamples: Record<
   string,
   { reading: string; gloss: string; pos: string }
@@ -230,6 +241,25 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
+  if (capturePreview && path.includes("/takes")) {
+    if (path.endsWith("/takes") && method === "GET")
+      return respond({ libraryId: "qa", episodeMaxMs: 12000, takes: captures });
+    if (path.endsWith("/takes/select") && method === "POST") {
+      if (failRebuild) {
+        failRebuild = false;
+        return respond({ error: "Fixture rebuild unavailable" }, 503);
+      }
+      captures = (body.order as string[]).map((id) => ({
+        ...captures.find((take) => take.takeId === id)!,
+        enabled: body.enabled[id],
+      }));
+      return respond({ ok: true, totalLines: 2, keptDurationMs: 12000 });
+    }
+    if (method === "DELETE") {
+      captures = captures.filter((t) => !path.endsWith("/" + t.takeId));
+      return respond({ ok: true, totalLines: 2, keptDurationMs: 12000 });
+    }
+  }
   if (
     wordDialog &&
     url.origin === location.origin &&
@@ -591,16 +621,28 @@ function App() {
   const route = useRoute();
   const showSearch = useState("");
   const [scrollPositions] = useState(() => new Map<string, number>());
+  const [choosingCapture, setChoosingCapture] = useState(false);
   const readingFilters = useReadingLibraryFilters();
-  if (wordDialog === "episode")
+  if (wordDialog === "episode") {
+    const episode = {
+      ...showEpisodes[0],
+      source: "daemon" as const,
+      takeCount: capturePreview ? captures.length : showEpisodes[0].takeCount,
+    };
+    if (choosingCapture)
+      return (
+        <TakesView episode={episode} onBack={() => setChoosingCapture(false)} />
+      );
     return (
       <PlayerView
-        episode={{ ...showEpisodes[0], source: "daemon" }}
+        episode={episode}
         onEnded={() => sessionStorage.setItem("qa.episode-ended", "1")}
         onBack={goBack}
         onSynthesis={goBack}
+        onTakes={capturePreview ? () => setChoosingCapture(true) : undefined}
       />
     );
+  }
   return route.page === "reading" && route.bookId ? (
     <ReaderView
       id={route.bookId}
@@ -629,6 +671,7 @@ if (showFixture || wordDialog) {
     ? new URL("../../mobile/public/qa-audio.m4a", import.meta.url).href
     : URL.createObjectURL(sampleAudio(12));
   daemonApi.audioUrl = () => audio;
+  if (capturePreview) daemonApi.takeAudioUrl = () => audio;
 }
 const repository = new ReadingRepository();
 void repository

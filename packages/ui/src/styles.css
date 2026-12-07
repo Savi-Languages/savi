@@ -1100,15 +1100,20 @@ button {
   flex-direction: column;
 }
 
-.takes-hint {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 4px 4px 10px;
+.capture-summary {
+  padding: 8px 4px 18px;
 }
-
-.takes-hint strong {
-  color: var(--text);
+.capture-summary h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.capture-summary p {
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.5;
+  margin: 4px 0 0;
 }
 
 .takes-list {
@@ -1130,28 +1135,10 @@ button {
   gap: 10px;
 }
 
-.take-card.off {
-  opacity: 0.6;
-}
-
 .take-head {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.take-rank {
-  flex-shrink: 0;
-  min-width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .take-id {
@@ -1163,6 +1150,7 @@ button {
 }
 
 .take-name {
+  margin: 0;
   font-size: 15px;
   font-weight: 650;
   display: flex;
@@ -1190,6 +1178,8 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 48px;
+  min-width: 48px;
   flex-shrink: 0;
   color: var(--muted);
   font-size: 12px;
@@ -1226,7 +1216,8 @@ button {
 }
 
 .take-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
 }
@@ -1263,9 +1254,65 @@ button {
 }
 
 .take-audio {
-  flex: 1;
+  grid-column: 1 / -1;
+  width: 100%;
   min-width: 0;
-  height: 40px;
+  height: 48px;
+}
+.take-actions .mini-btn {
+  min-height: 48px;
+  min-width: 48px;
+}
+.take-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+.take-preview[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+.take-audio[hidden] {
+  display: none;
+}
+.take-preview-fault {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+}
+.take-preview-fault button {
+  min-height: 48px;
+}
+.capture-fault {
+  overflow: auto;
+  max-height: 32vh;
+  padding: 8px;
+}
+.capture-fault .linklike {
+  min-height: 48px;
+}
+.capture-remove-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.capture-remove-actions button {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.capture-remove-actions .danger {
+  color: var(--flag);
 }
 
 .takes-foot {
