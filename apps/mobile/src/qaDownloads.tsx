@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Filesystem } from "@capacitor/filesystem";
 import { api, daemonApi, drive } from "@savi/ui";
 import { configureEpisodeDownloads } from "@ui/lib/episodeDownloads";
+import { episodeByDriveFile, immersionLibrary } from "@ui/lib/immersion";
 import {
   driveLibraryEpisode,
   type DriveEpisode,
@@ -293,6 +294,13 @@ function App() {
               throw Error("Saved file verification");
             const sidecar = await mobileSidecar(driveLibraryEpisode(ep));
             if (sidecar.lines.length !== 1) throw Error("Transcript missing");
+            if (!connected) {
+              const { episodes } = await immersionLibrary();
+              const link = await episodeByDriveFile(ep.audioFileId);
+              if (!episodes.some((item) => item.captureId === ep.captureId) ||
+                  link?.captureId !== ep.captureId)
+                throw Error("Offline recording missing from practice or link");
+            }
             const old = api.token;
             try {
               api.setToken("dev:other-download-qa");

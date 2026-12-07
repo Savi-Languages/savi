@@ -115,6 +115,10 @@ export const FAULT_SUMMARIES: Record<string, string> = {
   episode_study_unavailable:
     "Vocabulary analysis is unavailable on this server",
   audio_unloadable: "That audio could not be loaded",
+  transcript_unloadable: "The subtitles could not be loaded",
+  recordings_unloadable: "Your recordings could not be loaded",
+  reading_unloadable: "This episode could not be opened for reading",
+  simulation_unloadable: "The simulation details could not be loaded",
   consent_unsaved: "Your choice could not be recorded",
   settings_unsaved: "The setting could not be saved",
 

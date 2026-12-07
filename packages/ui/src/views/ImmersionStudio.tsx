@@ -1,6 +1,8 @@
 import PageHeader from "./PageHeader";
 import SettingsGroup from "./SettingsGroup";
-import { useEffect, useRef, useState } from "react";
+import FaultNotice from "./FaultNotice";
+import Icon from "./Icon";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import {
@@ -18,6 +20,7 @@ import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { Sidecar, SidecarLine } from "../lib/types";
 import { watchReviewRequest } from "../lib/watchReview";
 import { navigate } from "../lib/navigation";
+import { toSaviError, type SaviError } from "../lib/saviError";
 
 type RecordedLine = { id: string; episode: LibraryEpisode; line: SidecarLine };
 type Answer = {
@@ -32,6 +35,9 @@ const btn =
   "disabled:opacity-50";
 const panel =
   "rounded-xl border border-border bg-surface p-5 flex flex-col gap-4";
+const momentNav =
+  "grid size-12 shrink-0 place-items-center rounded-lg bg-surface-2 " +
+  "text-text disabled:opacity-40";
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [mode, setMode] = useState<ImmersionMode>("watch");
@@ -41,9 +47,15 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [index, setIndex] = useState(0);
   const [continueQueue, setContinueQueue] = useState(false);
-  const [resumeWhole, setResumeWhole] = useState(false);
+  const [autoplayId, setAutoplayId] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [audio, setAudio] = useState<ResolvedAudio | null>(null);
+  const [audioFault, setAudioFault] = useState<SaviError | null>(null);
+  const [captionFault, setCaptionFault] = useState<SaviError | null>(null);
+  const [libraryFault, setLibraryFault] = useState<SaviError | null>(null);
+  const [audioAttempt, retryAudio] = useState(0);
+  const [captionAttempt, retryCaptions] = useState(0);
+  const [libraryAttempt, retryLibrary] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,73 +70,139 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const player = useRef<HTMLAudioElement | null>(null);
   const rangeEnd = useRef<number | null>(null);
   const seekTo = useRef<number | null>(null);
-  const generation = useRef(0);
+  const modeRevision = useRef(0);
   const coachGeneration = useRef(0);
   const [practicePrompt, setPracticePrompt] = useState("");
   const episode = episodes.find((e) => e.id === episodeId);
+  const related = useMemo(
+    () => (episode ? relatedEpisodes(episodes, episode) : []),
+    [episodes, episode],
+  );
   const lines = sidecar?.lines ?? [];
   const line = lines[index];
   const scene = coherentScene(lines, index);
+  const canPlay = !!audio && !audioFault;
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setLibraryFault(null);
+    setEpisodes([]);
+    setEpisodeId("");
+    setNotice("");
+    setError("");
     setCorpus([]);
     setSearched([]);
     setScopeCount(0);
     setBusy(false);
-    void Promise.all([immersionLibrary(), api.getSettings()])
-      .then(([library, settings]) => {
+    void immersionLibrary()
+      .then((library) => {
         if (!live) return;
         const eps = library.episodes.filter((e) => e.lang === lang);
+        if (!eps.length && library.warnings.length) {
+          throw Error(library.warnings.join(" "));
+        }
         setEpisodes(eps);
         setEpisodeId(eps[0]?.id ?? "");
         setNotice(library.warnings.join(" "));
-        const saved = settings.settings.saviImmersionMode?.value;
-        if (saved === "watch" || saved === "explore" || saved === "listen")
-          setMode(saved);
       })
-      .catch((e) => live && setError(String(e)))
+      .catch((e) => {
+        if (live)
+          setLibraryFault(
+            toSaviError(e, {
+              component: "ui.immersion",
+              code: "recordings_unloadable",
+            }),
+          );
+      })
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
-      generation.current++;
       coachGeneration.current++;
       player.current?.pause();
     };
-  }, [lang]);
+  }, [lang, libraryAttempt]);
   useEffect(() => {
-    const gen = ++generation.current;
+    let live = true;
+    const revision = modeRevision.current;
+    void api
+      .getSettings()
+      .then(({ settings }) => {
+        if (!live || modeRevision.current !== revision) return;
+        const saved = settings.saviImmersionMode?.value;
+        if (saved === "watch" || saved === "explore" || saved === "listen")
+          setMode(saved);
+      })
+      .catch(() => {
+        // The default viewing mode also works with local recordings offline.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
     coachGeneration.current++;
     setPracticePrompt("");
     setBusy(false);
-    let resolved: ResolvedAudio | null = null;
-    player.current?.pause();
-    setAudio(null);
-    setSidecar(null);
+    setError("");
+    rangeEnd.current = null;
+    seekTo.current = null;
     setIndex(0);
     setRevealed(mode === "explore");
     setAnswer(null);
     setResponse("");
+  }, [episode]);
+  useEffect(() => {
+    let live = true;
+    let resolved: ResolvedAudio | null = null;
+    setAudio(null);
+    setAudioFault(null);
     if (episode)
-      void Promise.all([resolveSidecar(episode), resolveAudioUrl(episode)])
-        .then(([s, a]) => {
-          resolved = a;
-          if (gen !== generation.current) {
-            a.revoke?.();
+      void resolveAudioUrl(episode)
+        .then((source) => {
+          if (!live) {
+            source.revoke?.();
             return;
           }
-          setSidecar(s);
-          setAudio(a);
-          setError("");
+          resolved = source;
+          setAudio(source);
         })
-        .catch((e) => gen === generation.current && setError(String(e)));
+        .catch((e) => {
+          if (live)
+            setAudioFault(
+              toSaviError(e, {
+                component: "ui.immersion",
+                code: "audio_unloadable",
+              }),
+            );
+        });
     return () => {
-      generation.current++;
-      coachGeneration.current++;
+      live = false;
       player.current?.pause();
       resolved?.revoke?.();
     };
-  }, [episodeId]);
+  }, [episode, audioAttempt]);
+  useEffect(() => {
+    let live = true;
+    setSidecar(null);
+    setCaptionFault(null);
+    if (episode)
+      void resolveSidecar(episode)
+        .then((captions) => {
+          if (live) setSidecar(captions);
+        })
+        .catch((e) => {
+          if (live)
+            setCaptionFault(
+              toSaviError(e, {
+                component: "ui.immersion",
+                code: "transcript_unloadable",
+              }),
+            );
+        });
+    return () => {
+      live = false;
+    };
+  }, [episode, captionAttempt]);
   useEffect(() => {
     setRevealed(mode === "explore");
     setAnswer(null);
@@ -133,6 +211,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     coachGeneration.current++;
   }, [index, mode]);
   async function changeMode(next: ImmersionMode) {
+    modeRevision.current++;
     setBusy(true);
     setError("");
     try {
@@ -155,7 +234,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   }
   async function play(whole = false) {
     const p = player.current;
-    if (!p || !line) return;
+    if (!p || (!whole && !line)) return;
     const from = whole ? 0 : scene[0].startMs;
     rangeEnd.current = whole ? null : scene[scene.length - 1].endMs / 1000;
     seekTo.current = from / 1000;
@@ -237,6 +316,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               /* Report exact indexed scope below. */
             }
           }
+          if (gen !== coachGeneration.current) return;
           records = loaded;
           setCorpus(loaded);
         }
@@ -337,32 +417,6 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           </button>
         ))}
       </nav>
-      <SettingsGroup title={`Viewing mode · ${mode}`} icon="sliders">
-        <div className="flex flex-wrap gap-2" aria-label="Immersion mode">
-          {(["watch", "explore", "listen"] as const).map((m) => (
-            <button
-              key={m}
-              className={
-                `${btn} aria-pressed:bg-accent-dim ` +
-                `aria-pressed:text-accent aria-pressed:border-accent`
-              }
-              aria-pressed={m === mode}
-              disabled={busy}
-              onClick={() => void changeMode(m)}
-            >
-              {m[0].toUpperCase() + m.slice(1)}
-            </button>
-          ))}
-        </div>
-        <p className="text-sm text-muted">
-          {mode === "watch"
-            ? "Watch with manual bookmarks and no automatic word prompts."
-            : mode === "explore"
-              ? "Explore expressions. AI uses paused hovers only with consent."
-              : "Listen first, then reveal the transcript or replay a line."}
-          {" "}This setting also applies to the browser extension.
-        </p>
-      </SettingsGroup>
       {error && (
         <p role="alert" className="text-error">
           {error}
@@ -375,6 +429,13 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
       )}
       {loading ? (
         <p>Loading your recordings…</p>
+      ) : libraryFault ? (
+        <div className={panel}>
+          <FaultNotice fault={libraryFault} />
+          <button className={btn} onClick={() => retryLibrary((n) => n + 1)}>
+            Retry recordings
+          </button>
+        </div>
       ) : episodes.length === 0 ? (
         <p>
           No recordings in this language yet. Record a subtitled scene, or
@@ -389,7 +450,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               className={`savi-select ${btn}`}
               value={episodeId}
               disabled={busy}
-              onChange={(e) => setEpisodeId(e.target.value)}
+              onChange={(e) => {
+                setAutoplayId("");
+                setEpisodeId(e.target.value);
+              }}
             >
               {episodes.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -399,26 +463,36 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               ))}
             </select>
           </label>
-          {audio && (
+          {audio && !audioFault && (
             <audio
               ref={player}
               controls
               src={audio.url}
               className="w-full"
+              onError={(e) => {
+                const cause = e.currentTarget.error;
+                setAudioFault(
+                  toSaviError(cause?.message || "Media error", {
+                    component: "ui.immersion",
+                    code: "audio_unloadable",
+                    facts: { mediaCode: cause?.code ?? 0 },
+                  }),
+                );
+              }}
               onEnded={() => {
                 if (continueQueue && episode) {
-                  const next = relatedEpisodes(episodes, episode).find(
+                  const next = related.find(
                     (e) => episodes.indexOf(e) > episodes.indexOf(episode),
                   );
                   if (next) {
-                    setResumeWhole(true);
+                    setAutoplayId(next.id);
                     setEpisodeId(next.id);
                   } else setNotice("End of this familiar-show queue.");
                 }
               }}
               onLoadedMetadata={() => {
-                if (resumeWhole && player.current) {
-                  setResumeWhole(false);
+                if (autoplayId === episodeId && player.current) {
+                  setAutoplayId("");
                   rangeEnd.current = null;
                   void player.current
                     .play()
@@ -445,30 +519,43 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               }}
             />
           )}
-          <label className="text-sm flex gap-2 items-center">
-            <input
-              type="checkbox"
-              checked={continueQueue}
-              onChange={(e) => setContinueQueue(e.target.checked)}
-            />
-            Continue with the next available recording of this show when the
-            episode ends
-          </label>
+          {audioFault && (
+            <div className={panel}>
+              <FaultNotice fault={audioFault} />
+              <button className={btn} onClick={() => retryAudio((n) => n + 1)}>
+                Retry audio
+              </button>
+            </div>
+          )}
+          {captionFault && (
+            <div className={panel}>
+              <FaultNotice fault={captionFault} />
+              <button
+                className={btn}
+                onClick={() => retryCaptions((n) => n + 1)}
+              >
+                Retry subtitles
+              </button>
+            </div>
+          )}
+          {!sidecar &&
+            !captionFault &&
+            (tab === "listen" || tab === "speak") && (
+              <p role="status">Loading dialogue…</p>
+            )}
+          {sidecar && !lines.length && (
+            <p>This recording has no subtitle lines.</p>
+          )}
           {tab === "discover" && episode ? (
             <div className={panel}>
-              <h2 className="text-xl font-medium">
-                Stay with a familiar world
-              </h2>
-              <p>
-                Another episode of the same show gives you recurring characters
-                and language. These links use your recorded show metadata.
-              </p>
-              {relatedEpisodes(episodes, episode).length ? (
-                relatedEpisodes(episodes, episode).map((e) => (
+              <h2 className="text-xl font-medium">More from this show</h2>
+              {related.length ? (
+                related.map((e) => (
                   <button
                     key={e.id}
                     className={btn}
                     onClick={() => {
+                      setAutoplayId("");
                       setEpisodeId(e.id);
                       setTab("listen");
                     }}
@@ -478,24 +565,19 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 ))
               ) : (
                 <p className="text-muted">
-                  No other recorded episode from this show yet. Continue the
-                  show on your streaming service, or revisit this recording.
+                  No other recordings from this show were found.
                 </p>
               )}
               <button
                 className={btn}
+                disabled={!canPlay}
                 onClick={() => {
                   setTab("listen");
                   void play(true);
                 }}
               >
-                Comfort option: replay this familiar episode
+                Replay this episode
               </button>
-              <p>
-                For a stretch, choose a show you want to watch and use Savi's
-                existing vocabulary simulation as a guide. Word overlap alone
-                cannot measure how well you'll follow speech or the story.
-              </p>
               <button
                 className={btn}
                 onClick={() => navigate({ page: "media", tab: "shows" })}
@@ -506,33 +588,48 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           ) : null}
           {(tab === "listen" || tab === "speak") && line ? (
             <article className={panel}>
-              <div className="flex justify-between gap-3">
-                <button
-                  className={btn}
-                  disabled={index === 0 || busy}
-                  onClick={() => selectLine(index - 1)}
-                >
-                  Previous moment
-                </button>
-                <span className="text-muted">
-                  {index + 1} / {lines.length}
-                </span>
-                <button
-                  className={btn}
-                  disabled={index >= lines.length - 1 || busy}
-                  onClick={() => selectLine(index + 1)}
-                >
-                  Next moment
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto text-lg font-medium">
+                  Moment{" "}
+                  <span className="whitespace-nowrap tabular-nums">
+                    {index + 1} of {lines.length}
+                  </span>
+                </h2>
+                <div className="flex gap-1">
+                  <button
+                    className={momentNav}
+                    aria-label="Previous moment"
+                    disabled={index === 0 || busy}
+                    onClick={() => selectLine(index - 1)}
+                  >
+                    <Icon name="skip-back" size={20} />
+                  </button>
+                  <button
+                    className={momentNav}
+                    aria-label="Next moment"
+                    disabled={index >= lines.length - 1 || busy}
+                    onClick={() => selectLine(index + 1)}
+                  >
+                    <Icon name="skip-forward" size={20} />
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button className={btn} onClick={() => void play()}>
+                <button
+                  className={
+                    "min-h-12 grow rounded-lg bg-accent px-3 py-2 " +
+                    "font-medium text-bg disabled:opacity-50"
+                  }
+                  disabled={!canPlay}
+                  onClick={() => void play()}
+                >
                   Hear the scene
                 </button>
-                <button className={btn} onClick={() => void play(true)}>
-                  Play familiar episode
-                </button>
-                <button className={btn} onClick={() => setRevealed(!revealed)}>
+                <button
+                  className={`${btn} grow min-h-12`}
+                  aria-expanded={revealed}
+                  onClick={() => setRevealed(!revealed)}
+                >
                   {revealed ? "Hide dialogue" : "Reveal dialogue"}
                 </button>
               </div>
@@ -554,11 +651,11 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               )}
               <div className="flex flex-wrap gap-2">
                 <button
-                  className={btn}
+                  className="flex min-h-12 items-center gap-2 px-1 text-accent"
                   disabled={busy}
                   onClick={() => void saveMoment()}
                 >
-                  Bookmark this moment
+                  <Icon name="flag" size={16} /> Bookmark this moment
                 </button>
                 {revealed && (
                   <button
@@ -566,16 +663,14 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                     disabled={busy}
                     onClick={() => void saveMoment(undefined, true)}
                   >
-                    Meaning is clear; the sound was difficult
+                    Save for listening practice
                   </button>
                 )}
               </div>
               {tab === "speak" && (
                 <>
                   <p>
-                    Listen to the real scene first. Say a response out loud if
-                    you want, then type it for feedback. There can be several
-                    natural answers.
+                    Listen to the scene, then try a reply in your own words.
                   </p>
                   <button
                     className={btn}
@@ -594,7 +689,6 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                       value={response}
                       onChange={(e) => setResponse(e.target.value)}
                       aria-label="Your response"
-                      placeholder="Your response (optional)…"
                     />
                   </label>
                   <button
@@ -605,9 +699,8 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                     Feedback when I'm ready
                   </button>
                   <p className="text-xs text-muted">
-                    This sends the scene text and your response to Savi's strong
-                    AI provider. Speaking practice does not change your review
-                    grades.
+                    Feedback sends the scene text and your reply to Savi’s AI
+                    provider. Your review grades stay the same.
                   </p>
                 </>
               )}
@@ -616,18 +709,14 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           {tab === "search" && (
             <div className={panel}>
               <h2 className="text-xl font-medium">How did they say it?</h2>
-              <p>
-                Describe an intention, such as “politely turn down an offer” or
-                “say something took longer than expected.” Results quote your
-                recorded subtitles.
-              </p>
+              <p>Find how a speaker expresses an idea in your recordings.</p>
               <label className="flex flex-col gap-2">
                 What do you want to express?
                 <input
                   className={btn}
                   value={intention}
                   onChange={(e) => setIntention(e.target.value)}
-                  placeholder="What do you want to express?"
+                  placeholder="Politely decline an offer"
                   aria-label="Intention"
                 />
               </label>
@@ -687,6 +776,52 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           )}
         </>
       )}
+      <SettingsGroup title="Practice settings" icon="sliders">
+        <h2 className="font-medium">Viewing mode</h2>
+        <div className="flex flex-wrap gap-2" aria-label="Immersion mode">
+          {(["watch", "explore", "listen"] as const).map((m) => (
+            <button
+              key={m}
+              className={
+                `${btn} aria-pressed:bg-accent-dim ` +
+                "aria-pressed:text-accent aria-pressed:border-accent"
+              }
+              aria-pressed={m === mode}
+              disabled={busy}
+              onClick={() => void changeMode(m)}
+            >
+              {m[0].toUpperCase() + m.slice(1)}
+            </button>
+          ))}
+        </div>
+        <p className="text-sm text-muted">
+          {mode === "watch"
+            ? "Watch with manual bookmarks and no automatic word prompts."
+            : mode === "explore"
+              ? "Explore expressions. AI uses paused hovers only with consent."
+              : "Listen first, then reveal the dialogue."}{" "}
+          This also applies to the browser extension.
+        </p>
+        {episode && (
+          <>
+            <label className="flex min-h-12 items-center gap-3">
+              <input
+                type="checkbox"
+                checked={continueQueue}
+                onChange={(e) => setContinueQueue(e.target.checked)}
+              />
+              Autoplay the next episode of this show
+            </label>
+            <button
+              className={btn}
+              disabled={!canPlay}
+              onClick={() => void play(true)}
+            >
+              Play episode from the beginning
+            </button>
+          </>
+        )}
+      </SettingsGroup>
     </div>
   );
 }

@@ -2,40 +2,46 @@ import { daemonApi, drive } from "./instances";
 import { getAudioSync, isAudioSyncLoadFailed } from "./audioSyncSettings";
 import {
   assembleDriveEpisodes,
+  driveLibraryEpisode,
   episodeKey,
   loadDriveLibrary,
   mergeLibrary,
   type LibraryEpisode,
 } from "./driveLibrary";
-import { compareEpisodesLatestFirst } from "./episodeDisplay";
+import { compareEpisodesLatestFirst, showGroups } from "./episodeDisplay";
+import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import type { SidecarLine } from "./types";
 export type ImmersionMode = "watch" | "explore" | "listen";
-export async function immersionLibrary(): Promise<{
-  episodes: LibraryEpisode[];
-  warnings: string[];
-}> {
+async function recordings() {
+  const [computer, cloud, device] = await Promise.allSettled([
+    daemonApi.hasBaseUrl
+      ? daemonApi.getEpisodes().then((result) => result.episodes)
+      : Promise.resolve([]),
+    getAudioSync().enabled ? loadDriveLibrary(drive) : Promise.resolve([]),
+    nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
+  ]);
   const warnings: string[] = [];
-  const local = !daemonApi.hasBaseUrl
-    ? []
-    : await daemonApi
-        .getEpisodes()
-        .then((r) => r.episodes)
-        .catch(() => {
-          warnings.push("Local recordings are unavailable.");
-          return [];
-        });
-  const remote = getAudioSync().enabled
-    ? await loadDriveLibrary(drive).catch(() => {
-        warnings.push("Drive recordings are unavailable.");
-        return [];
-      })
-    : [];
+  if (computer.status === "rejected")
+    warnings.push("Local recordings are unavailable.");
+  if (cloud.status === "rejected")
+    warnings.push("Drive recordings are unavailable.");
+  if (device.status === "rejected")
+    warnings.push("Downloaded recordings are unavailable.");
   return {
-    episodes: mergeLibrary(local, remote).sort((a, b) =>
-      compareEpisodesLatestFirst(b, a),
+    episodes: mergeLibrary(
+      computer.status === "fulfilled" ? computer.value : [],
+      withSavedEpisodes(
+        cloud.status === "fulfilled" ? cloud.value : [],
+        device.status === "fulfilled" ? device.value : [],
+      ),
     ),
     warnings,
   };
+}
+export async function immersionLibrary() {
+  const library = await recordings();
+  library.episodes.sort((a, b) => compareEpisodesLatestFirst(b, a));
+  return library;
 }
 /** The merged library plus whether every source answered — for callers that
  *  must not mistake "a source failed" for "not in the library"
@@ -45,26 +51,10 @@ export async function libraryListing(): Promise<{
   episodes: LibraryEpisode[];
   complete: boolean;
 }> {
-  let complete = true;
-  const local = daemonApi.hasBaseUrl
-    ? await daemonApi
-        .getEpisodes()
-        .then((r) => r.episodes)
-        .catch(() => {
-          complete = false;
-          return [];
-        })
-    : [];
+  const { episodes, warnings } = await recordings();
   // The audio-sync setting itself failed to load: whether Drive should be
   // listed is unknown, so the listing can't be complete.
-  if (isAudioSyncLoadFailed()) complete = false;
-  const remote = getAudioSync().enabled
-    ? await loadDriveLibrary(drive).catch(() => {
-        complete = false;
-        return [];
-      })
-    : [];
-  return { episodes: mergeLibrary(local, remote), complete };
+  return { episodes, complete: !warnings.length && !isAudioSyncLoadFailed() };
 }
 /**
  * The library episode whose audio is this Drive file — from that episode's
@@ -76,6 +66,9 @@ export async function libraryListing(): Promise<{
 export async function episodeByDriveFile(
   fileId: string,
 ): Promise<LibraryEpisode | null> {
+  const saved = await nativeEpisodeDownloads()?.list?.().catch(() => []);
+  const copy = saved?.find((episode) => episode.audioFileId === fileId);
+  if (copy) return driveLibraryEpisode(copy);
   const meta = await drive.getFileMeta(fileId);
   const captureId = meta.appProperties?.saviCaptureId;
   if (!captureId || meta.trashed) return null;
@@ -123,11 +116,13 @@ export function relatedEpisodes(
   episodes: LibraryEpisode[],
   current: LibraryEpisode,
 ): LibraryEpisode[] {
+  const groups = showGroups(episodes);
+  const show = groups.keyFor(current);
+  if (show === null) return [];
   return episodes.filter(
     (e) =>
       e.id !== current.id &&
       e.lang === current.lang &&
-      Boolean(current.show) &&
-      e.show === current.show,
+      groups.keyFor(e) === show,
   );
 }

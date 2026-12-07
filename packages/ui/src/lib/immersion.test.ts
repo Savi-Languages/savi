@@ -65,4 +65,21 @@ describe("immersion boundaries", () => {
       relatedEpisodes(eps as never, eps[0] as never).map((e) => e.id),
     ).toEqual(["b"]);
   });
+  it("keeps different adaptations out of the same autoplay queue", () => {
+    const eps = [
+      { id: "a", show: "Drama", showId: "original", lang: "ja" },
+      { id: "b", show: "Drama", showId: "remake", lang: "ja" },
+      { id: "c", show: "ドラマ", showId: "original", lang: "ja" },
+    ];
+    expect(
+      relatedEpisodes(eps as never, eps[0] as never).map((e) => e.id),
+    ).toEqual(["c"]);
+  });
+  it("never queues unconnected recordings labelled Unknown Show", () => {
+    const eps = [
+      { id: "a", show: "Unknown Show", lang: "ja" },
+      { id: "b", show: "Unknown Show", lang: "ja" },
+    ];
+    expect(relatedEpisodes(eps as never, eps[0] as never)).toEqual([]);
+  });
 });
