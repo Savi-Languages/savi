@@ -26,7 +26,7 @@ import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
 function reviewedToday(count: number): string {
   return count === 1
     ? "1 word reviewed today"
-    : `${count} words reviewed today`;
+    : `${count.toLocaleString()} words reviewed today`;
 }
 
 interface Props {
@@ -39,7 +39,10 @@ interface Props {
  *  reads as a broken image; a pulse reads as "coming". */
 function CurveSkeleton() {
   return (
-    <section className="flex animate-pulse flex-col gap-2" aria-busy="true">
+    <section
+      className="flex flex-col gap-2 motion-safe:animate-pulse"
+      aria-busy="true"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-semibold">Estimated word recall</h2>
         <span className="h-3 w-24 rounded bg-surface-2" />
@@ -73,7 +76,7 @@ function RecallScale() {
  *  only about a third of the weight, so a genuine cliff — the founder's real
  *  data drops 240 → 19 in the last bin — was drawn as a flat line. That is not
  *  smoothing noise, it is deleting the single most informative feature of the
- *  chart. At 0.5 the centre keeps ~66% and neighbours ~25% each: single-bin
+ *  chart. At 0.5 the centre keeps ~79% and neighbours ~11% each: single-bin
  *  jitter still softens, but a real edge stays an edge.
  *
  *  The curve's `type="monotone"` interpolation does the rest of the visual
@@ -128,6 +131,14 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     if (!data) return [];
     const smoothed = smooth(data.histogram.map((b) => b.count));
     const last = Math.max(data.histogram.length - 1, 1);
+    // Older servers used a relative urgency scale. Only the fixed axis
+    // describes recall probabilities.
+    const calibrated =
+      data.histogram[0]?.binMin === 0 && data.histogram.at(-1)?.binMax === 1;
+    const percent = new Intl.NumberFormat(undefined, {
+      style: "percent",
+      maximumFractionDigits: 1,
+    });
     return data.histogram.map((bin, i) => ({
       // Bin position on the server's FIXED [0, 1] recall-deficit axis.
       //
@@ -138,6 +149,9 @@ export default function UrgencyCurve({ lang, mode }: Props) {
       x: i / last,
       density: smoothed[i],
       count: bin.count,
+      range: calibrated
+        ? percent.format(1 - bin.binMax) + "–" + percent.format(1 - bin.binMin)
+        : `Range ${i + 1} of ${data.histogram.length}`,
     }));
   }, [data]);
 
@@ -201,7 +215,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
               cursor={{ stroke: "var(--color-border)" }}
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null;
-                const p = payload[0].payload as { count: number; x: number };
+                const p = payload[0].payload as (typeof points)[number];
                 return (
                   <div
                     className={
@@ -209,11 +223,11 @@ export default function UrgencyCurve({ lang, mode }: Props) {
                       "py-1 text-xs"
                     }
                   >
-                    <span className="tabular-nums text-text">{p.count}</span>
-                    <span className="text-muted">
-                      {" "}
-                      word{p.count === 1 ? "" : "s"} in this range
-                    </span>
+                    <div className="font-medium text-text">{p.range}</div>
+                    <div className="tabular-nums text-muted">
+                      {p.count.toLocaleString()}{" "}
+                      {p.count === 1 ? "word" : "words"}
+                    </div>
                   </div>
                 );
               }}
@@ -230,6 +244,34 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         </ResponsiveContainer>
       </div>
       <RecallScale />
+      <details className="text-sm">
+        <summary className="min-h-12 cursor-pointer py-3 text-accent">
+          View recall ranges
+        </summary>
+        <table className="w-full text-left tabular-nums">
+          <caption className="pb-2 text-left text-muted">
+            Each estimate uses the word’s least familiar meaning.
+          </caption>
+          <thead className="text-muted">
+            <tr>
+              <th scope="col">Estimated recall</th>
+              <th scope="col" className="text-right">
+                Words
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.x} className="border-t border-border">
+                <th scope="row" className="py-2 font-normal">
+                  {p.range}
+                </th>
+                <td className="text-right">{p.count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </section>
   );
 }

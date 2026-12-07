@@ -431,6 +431,32 @@ test(
   },
 );
 
+test("recall ranges expose exact counts by keyboard and touch", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=menu");
+  const chart = page.getByRole("region", { name: "Estimated word recall" });
+  const toggle = chart.getByText("View recall ranges", { exact: true });
+  const table = chart.getByRole("table");
+  await expect(toggle).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await toggle.focus();
+  await toggle.press("Enter");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  const expectedRows = [
+    ["50%–100%", "5"],
+    ["0%–50%", "2"],
+  ];
+  for (const [range, count] of expectedRows) {
+    const row = table.getByRole("row").filter({
+      has: page.getByRole("rowheader", { name: range, exact: true }),
+    });
+    await expect(row.getByRole("cell")).toHaveText(count);
+  }
+  await activate(toggle, info);
+  await expect(table).toHaveCount(0);
+});
+
 test("the review menu renders every option in one card style", async ({
   page,
 }, info) => {
