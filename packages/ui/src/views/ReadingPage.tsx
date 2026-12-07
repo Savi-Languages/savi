@@ -143,16 +143,16 @@ export default function ReadingPage({
           </button>
         }
       />
-      <button
-        className="reading-from-shows"
-        onClick={() => navigate({ page: "reading", shows: true })}
-      >
-        <span>
-          <strong>Read from your shows</strong>
-        </span>
-        <span aria-hidden="true">→</span>
-      </button>
-      <h2>Your library</h2>
+      <div className="reading-shelf-heading">
+        <h2>Your library</h2>
+        <button
+          className="reading-from-shows"
+          aria-label="Read from your shows"
+          onClick={() => navigate({ page: "reading", shows: true })}
+        >
+          Your shows <span aria-hidden="true">›</span>
+        </button>
+      </div>
       <div className="reading-toolbar">
         <div className="reading-tabs" role="group" aria-label="Reading status">
           {[

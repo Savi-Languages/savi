@@ -1686,28 +1686,33 @@ button.reading-primary,
 .reading-resume-link {
   color: var(--accent);
 }
-.reading-from-shows {
+.reading-shelf-heading {
   display: flex;
-  width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  text-align: left;
-  padding: 20px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 12px;
-  margin: 20px 0 30px;
+  gap: 0 12px;
+  margin-block-end: 4px;
 }
-.reading-from-shows strong,
-.reading-from-shows small,
+.reading-shelf-heading h2 {
+  margin: 0;
+}
+.reading-from-shows {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+}
 .reading-episode-row small {
   display: block;
 }
-.reading-from-shows strong {
-  font-size: 20px;
-}
-.reading-from-shows small,
 .reading-episode-row small,
 .reading-resume-card small {
   color: var(--muted);
