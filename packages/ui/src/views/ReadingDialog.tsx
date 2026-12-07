@@ -2,6 +2,10 @@ import { useEffect, useRef, type ReactNode } from "react";
 import Icon from "./Icon";
 
 const openDialogs = new Set<HTMLDialogElement>();
+function outsidePanel(dialog: HTMLDialogElement, x: number, y: number) {
+  const { left, top, right, bottom } = dialog.getBoundingClientRect();
+  return x < left || y < top || x >= right || y >= bottom;
+}
 export default function ReadingDialog({
   title,
   onClose,
@@ -18,6 +22,7 @@ export default function ReadingDialog({
   dismissOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -54,8 +59,26 @@ export default function ReadingDialog({
         e.preventDefault();
         onClose();
       }}
+      onPointerDownCapture={(e) => {
+        backdropPress.current =
+          dismissOnBackdrop &&
+          e.isPrimary &&
+          e.button === 0 &&
+          e.target === e.currentTarget &&
+          outsidePanel(e.currentTarget, e.clientX, e.clientY);
+      }}
+      onPointerCancel={() => {
+        backdropPress.current = false;
+      }}
       onClick={(e) => {
-        if (dismissOnBackdrop && e.target === e.currentTarget) onClose();
+        const startedOutside = backdropPress.current;
+        backdropPress.current = false;
+        if (
+          startedOutside &&
+          e.target === e.currentTarget &&
+          outsidePanel(e.currentTarget, e.clientX, e.clientY)
+        )
+          onClose();
       }}
     >
       <div onClick={(e) => e.stopPropagation()}>

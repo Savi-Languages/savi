@@ -40,7 +40,7 @@ test(
       .first()
       .click();
     await page.getByText("Dictionary details", { exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText(
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
       "limited sample dictionary",
     );
     await expect(page.getByRole("dialog")).not.toContainText(

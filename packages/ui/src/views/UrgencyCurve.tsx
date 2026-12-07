@@ -39,18 +39,17 @@ interface Props {
  *  reads as a broken image; a pulse reads as "coming". */
 function CurveSkeleton() {
   return (
-    <section
-      className="flex flex-col gap-2 motion-safe:animate-pulse"
-      aria-busy="true"
-    >
+    <section className="flex flex-col gap-2" aria-busy="true">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-semibold">Estimated word recall</h2>
-        <span className="h-3 w-24 rounded bg-surface-2" />
+        <span
+          className="h-3 w-24 rounded bg-surface-2 motion-safe:animate-pulse"
+        />
       </div>
       <div
         className={
           "h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 " +
-          "to-surface-2/20"
+          "to-surface-2/20 motion-safe:animate-pulse"
         }
       />
       <RecallScale />

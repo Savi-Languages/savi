@@ -5,7 +5,7 @@ import {
   PagedReadingLexicon,
 } from "./readingLexiconPages";
 
-it("reopens only the needed dictionary page and preserves ranked meanings", async () => {
+it("reads just the needed page and preserves ranked meanings", async () => {
   const terms = ["屋根", "屋根裏", "雨", "𠮷野", "屋", "𠮷"];
   const original = new ReadingLexicon({
     version: 1,

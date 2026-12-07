@@ -28,6 +28,28 @@ async function open(page: Page, mode: string, flags = "") {
   return page.getByRole("dialog", { name: "雨", exact: true });
 }
 
+test("selecting text across the sheet edge keeps the word open", async ({
+  page,
+}) => {
+  const sheet = await open(page, "reading");
+  const title = (await sheet
+    .getByRole("heading", { name: "雨" })
+    .boundingBox())!;
+  const bounds = (await sheet.boundingBox())!;
+  const x = title.x + Math.min(8, title.width / 2);
+  const outside = Math.max(1, bounds.y - 8);
+  await page.mouse.move(x, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, outside, { steps: 4 });
+  await page.mouse.up();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(x, outside);
+  await expect(sheet).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "雨: look up" }).last(),
+  ).toBeFocused();
+});
+
 test("word study keeps a long transcript in place", async ({ page }) => {
   await page.addInitScript(() => {
     const open = HTMLDialogElement.prototype.showModal;

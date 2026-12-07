@@ -64,7 +64,10 @@ export default memo(function EpisodeTranscriptText({
           ]
             .filter(Boolean)
             .join(" ")}
-          onClick={() => onWord(line, tokens, { ...t, textOffset })}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            onWord(line, tokens, { ...t, textOffset });
+          }}
         >
           {body}
         </button>

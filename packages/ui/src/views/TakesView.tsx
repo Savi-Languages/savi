@@ -311,7 +311,8 @@ function CaptureSelection({ episode, onBack }: Props) {
                         ? "Remove capture"
                         : "Keep one saved capture enabled"
                     }
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
                       edit();
                       setRemoving(take);
                     }}
