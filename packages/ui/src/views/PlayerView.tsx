@@ -29,6 +29,7 @@ import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
+import { suspendDistantTranscriptRows } from "../lib/studyTranscriptLayout";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import {
   setCondensedPlayback,
@@ -1623,6 +1624,12 @@ export default function PlayerView({
     () => groupTranscriptLines(sidecar?.lines ?? []),
     [sidecar],
   );
+  const transcriptRoot = useRef<HTMLElement>(null);
+  const studyOpen = definition !== null;
+  useEffect(() => {
+    if (studyOpen && transcriptRoot.current)
+      return suspendDistantTranscriptRows(transcriptRoot.current);
+  }, [studyOpen, transcriptGroups, furigana, annotated, localWords]);
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
@@ -1681,6 +1688,7 @@ export default function PlayerView({
 
       {sidecar !== null && (
         <main
+          ref={transcriptRoot}
           className="transcript"
           onTouchMove={markUserScroll}
           onWheel={markUserScroll}

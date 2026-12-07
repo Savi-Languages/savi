@@ -149,6 +149,15 @@ if (wordDialog) {
     { text: "猫。", startMs: 0, endMs: 1000 },
     { text: "雨が止んだ。雨。", startMs: 2000, endMs: 3500 },
   ];
+  if (fixtureOptions.has("longTranscript")) {
+    for (let n = 1; n <= 120; n++) {
+      records[0].document.sentences.push({
+        text: n % 2 ? "猫。" : "雨が止んだ。雨。",
+        startMs: 4000 * n,
+        endMs: 4000 * n + 1500,
+      });
+    }
+  }
 }
 if (fixtureOptions.has("expression") && records[0]?.document.id === ID) {
   records[0].document.sentences[0] = {

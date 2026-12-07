@@ -28,6 +28,40 @@ async function open(page: Page, mode: string, flags = "") {
   return page.getByRole("dialog", { name: "雨", exact: true });
 }
 
+test("word study keeps a long transcript in place", async ({ page }) => {
+  await page.goto("/qa/reading.html?wordDialog=episode&longTranscript");
+  const root = page.locator(".transcript");
+  const middle = root.locator(".line").nth(61);
+  const word = middle.getByRole("button", { name: "雨", exact: true }).first();
+  await word.scrollIntoViewIfNeeded();
+  const geometry = () => root.evaluate((e) => [e.scrollTop, e.scrollHeight]);
+  const original = await geometry();
+  const distant = root.locator("[data-study-offscreen]");
+  const canSkip = await page.evaluate(() =>
+    CSS.supports("content-visibility", "hidden"),
+  );
+  await word.click();
+  if (canSkip) {
+    await expect.poll(() => distant.count()).toBeGreaterThan(1);
+    await expect(middle).not.toHaveAttribute("data-study-offscreen", "");
+  }
+  expect(await geometry()).toEqual(original);
+  const close = page.getByRole("button", { name: "Close 雨" });
+  await close.click();
+  await expect(distant).toHaveCount(0);
+  expect(await geometry()).toEqual(original);
+  await expect(word).toBeFocused();
+  await word.click();
+  await expect(close).toBeVisible();
+  if (canSkip) await expect.poll(() => distant.count()).toBeGreaterThan(1);
+  await root.evaluate((e) => {
+    e.scrollTop = 0;
+  });
+  await expect(distant).toHaveCount(0);
+  await close.click();
+  await expect(root.locator(".line").first()).toBeInViewport();
+});
+
 test("a failed audio source preserves study and the transcript", async ({
   page,
 }) => {

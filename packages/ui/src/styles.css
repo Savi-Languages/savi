@@ -457,6 +457,12 @@ button {
   border-color: var(--accent);
 }
 
+.line[data-study-offscreen] {
+  box-sizing: border-box;
+  block-size: var(--study-row-height);
+  content-visibility: hidden;
+}
+
 .line.flagged {
   border-color: var(--flag);
 }
