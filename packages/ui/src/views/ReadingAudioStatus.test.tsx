@@ -2,7 +2,6 @@
 import { afterEach, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import ReadingAudioStatus from "./ReadingAudioStatus";
-import { ReadingRepository } from "../lib/readingRepository";
 import { emptyReadingProgress, type ReadingSummary } from "../lib/reading";
 
 afterEach(cleanup);
@@ -17,44 +16,19 @@ const book: ReadingSummary = {
   version: 1,
   updatedAtMs: 1,
 };
-function repository(has: () => Promise<boolean>) {
-  return new ReadingRepository("test", {
-    has,
-    get: async <T,>() => undefined as T | undefined,
-    put: async () => {},
-    all: async <T,>() => [] as T[],
-  });
-}
 it(
   "labels a Drive link without claiming " + "the audio is stored locally",
-  async () => {
-    render(
-      <ReadingAudioStatus
-        repository={repository(async () => false)}
-        book={book}
-      />,
-    );
-    expect(await screen.findByText("Audio linked from Drive")).toBeTruthy();
+  () => {
+    render(<ReadingAudioStatus localAudio={new Set()} book={book} />);
+    expect(screen.getByText("Audio linked from Drive")).toBeTruthy();
   },
 );
-it("prefers the on-device copy over its remote link", async () => {
-  render(
-    <ReadingAudioStatus
-      repository={repository(async () => true)}
-      book={book}
-    />,
-  );
-  expect(await screen.findByText("Audio on this device")).toBeTruthy();
+it("prefers the on-device copy over its remote link", () => {
+  render(<ReadingAudioStatus localAudio={new Set([book.id])} book={book} />);
+  expect(screen.getByText("Audio on this device")).toBeTruthy();
 });
-it("does not misreport a storage error as missing audio", async () => {
-  render(
-    <ReadingAudioStatus
-      repository={repository(async () => {
-        throw Error("storage blocked");
-      })}
-      book={book}
-    />,
-  );
-  expect(await screen.findByText("Audio status unavailable")).toBeTruthy();
+it("does not misreport a storage error as missing audio", () => {
+  render(<ReadingAudioStatus localAudio="error" book={book} />);
+  expect(screen.getByText("Audio status unavailable")).toBeTruthy();
   expect(screen.queryByText("Audio needed")).toBeNull();
 });

@@ -4,12 +4,14 @@ import { matchesLanguage } from "../lib/languageTag";
 import { librarySearchKey } from "../lib/librarySearch";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
-import { navigate } from "../lib/navigation";
+import { navigate, routeToPath } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
-import ReadingAudioStatus from "./ReadingAudioStatus";
+import ReadingAudioStatus, {
+  type LocalReadingAudio,
+} from "./ReadingAudioStatus";
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { READING_SAMPLE_ID, readingSample } from "../lib/readingSample";
 
@@ -20,17 +22,22 @@ function inProgress({ progress }: ReadingSummary) {
       progress.sentence > 0 || progress.audioMs > 0)
   );
 }
-export function useReadingLibraryFilters() {
+export function useReadingLibraryState(active: boolean) {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
-  return { filter, setFilter, query, setQuery };
+  const returnTarget = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active) returnTarget.current = null;
+  }, [active]);
+  return { filter, setFilter, query, setQuery, returnTarget };
 }
 export default function ReadingPage({
   filter,
   setFilter,
   query,
   setQuery,
-}: ReturnType<typeof useReadingLibraryFilters>) {
+  returnTarget,
+}: ReturnType<typeof useReadingLibraryState>) {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
   const [books, setBooks] = useState<ReadingSummary[]>([]),
@@ -41,6 +48,39 @@ export default function ReadingPage({
     [adding, setAdding] = useState(false);
   const loadInFlight = useRef(false);
   const initialLoad = useRef(true);
+  const [localAudio, setLocalAudio] = useState<LocalReadingAudio>("checking");
+  useEffect(() => {
+    const ids = books.filter((book) => !book.source).map((book) => book.id);
+    if (!ids.length) return;
+    let active = true;
+    void repository.localAudioIds(ids).then(
+      (local) => {
+        if (active) setLocalAudio(local);
+      },
+      () => {
+        if (active) setLocalAudio("error");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [books, repository]);
+  function shelfLink(destination: { shows: true } | { bookId: string }) {
+    const route = { page: "reading" as const, ...destination };
+    const path = routeToPath(route);
+    return {
+      onClick() {
+        returnTarget.current = path;
+        navigate(route);
+      },
+      ref(button: HTMLButtonElement | null) {
+        if (!button || returnTarget.current !== path) return;
+        returnTarget.current = null;
+        if (document.activeElement === document.body)
+          button.focus({ preventScroll: true });
+      },
+    };
+  }
   async function load(sync = false) {
     if (loadInFlight.current) return;
     loadInFlight.current = true;
@@ -148,7 +188,7 @@ export default function ReadingPage({
         <button
           className="reading-from-shows"
           aria-label="Read from your shows"
-          onClick={() => navigate({ page: "reading", shows: true })}
+          {...shelfLink({ shows: true })}
         >
           Your shows <span aria-hidden="true">›</span>
         </button>
@@ -187,7 +227,7 @@ export default function ReadingPage({
               <button
                 className="reading-resume-card"
                 key={book.id}
-                onClick={() => navigate({ page: "reading", bookId: book.id })}
+                {...shelfLink({ bookId: book.id })}
               >
                 <strong>{book.title}</strong>
                 <small>
@@ -200,7 +240,7 @@ export default function ReadingPage({
                   )}
                   % read
                 </small>
-                <ReadingAudioStatus repository={repository} book={book} />
+                <ReadingAudioStatus localAudio={localAudio} book={book} />
                 {book.preview && <p lang={book.lang}>{book.preview}</p>}
               </button>
             ))}
@@ -230,7 +270,7 @@ export default function ReadingPage({
             <article key={book.id} className="reading-book">
               <button
                 className="reading-book-open"
-                onClick={() => navigate({ page: "reading", bookId: book.id })}
+                {...shelfLink({ bookId: book.id })}
               >
                 <span className="reading-cover" aria-hidden="true">
                   <Icon name="book" size={22} />
@@ -238,7 +278,7 @@ export default function ReadingPage({
                 <div className="reading-book-info">
                   <h2>{book.title}</h2>
                   {book.author && <p>{book.author}</p>}
-                  <ReadingAudioStatus repository={repository} book={book} />
+                  <ReadingAudioStatus localAudio={localAudio} book={book} />
                   <progress
                     aria-label={`Reading progress for ${book.title}`}
                     value={

@@ -22,7 +22,7 @@ import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
 import ReadingShowsPage from "./views/ReadingShowsPage";
-import ReadingPage, { useReadingLibraryFilters } from "./views/ReadingPage";
+import ReadingPage, { useReadingLibraryState } from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
 import StatsPage from "./views/StatsPage";
@@ -51,7 +51,7 @@ export default function App({
   const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
   const relistenSearch = useState("");
   const readingShowSearch = useState("");
-  const readingFilters = useReadingLibraryFilters();
+  const readingLibrary = useReadingLibraryState(route.page === "reading");
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -212,7 +212,7 @@ export default function App({
             search={readingShowSearch}
           />
         ) : (
-          <ReadingPage {...readingFilters} />
+          <ReadingPage {...readingLibrary} />
         ))}
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}

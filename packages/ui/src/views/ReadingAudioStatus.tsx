@@ -1,33 +1,14 @@
-import { useEffect, useState } from "react";
-import type { ReadingRepository } from "../lib/readingRepository";
 import type { ReadingSummary } from "../lib/reading";
 
+export type LocalReadingAudio = ReadonlySet<string> | "checking" | "error";
+
 export default function ReadingAudioStatus({
-  repository,
+  localAudio,
   book,
 }: {
-  repository: ReadingRepository;
+  localAudio: LocalReadingAudio;
   book: ReadingSummary;
 }) {
-  const [state, setState] = useState<
-    "checking" | "local" | "missing" | "error"
-  >("checking");
-  useEffect(() => {
-    if (book.source) return;
-    let alive = true;
-    setState("checking");
-    void repository
-      .hasAudio(book.id)
-      .then((has) => {
-        if (alive) setState(has ? "local" : "missing");
-      })
-      .catch(() => {
-        if (alive) setState("error");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [repository, book.id, book.source]);
   if (book.source)
     return (
       <span className="reading-audio-status">
@@ -41,6 +22,9 @@ export default function ReadingAudioStatus({
             : "Original episode audio"}
       </span>
     );
+  const state = typeof localAudio === "string"
+    ? localAudio
+    : localAudio.has(book.id) ? "local" : "missing";
   const label =
     state === "checking"
       ? "Checking audio…"

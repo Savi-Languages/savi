@@ -446,6 +446,8 @@ it(
       "account:presence-test:audio:present",
       "account:presence-test:audio:missing",
     ]);
+    expect(await repository.localAudioIds(["present", "missing"]))
+      .toEqual(new Set(["present"]));
   },
 );
 

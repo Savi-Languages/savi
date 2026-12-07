@@ -14,6 +14,7 @@ import { getTranscriptSync } from "./transcriptSyncSettings";
 
 export interface ReadingCache {
   has?(key: string): Promise<boolean>;
+  keys?(prefix: string): Promise<string[]>;
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   delete?(key: string): Promise<void>;
@@ -31,22 +32,26 @@ export class IndexedReadingCache implements ReadingCache {
         );
     });
   }
-  async has(key: string): Promise<boolean> {
+  private async matchingKeys(query: IDBValidKey | IDBKeyRange) {
     const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache");
-      const req = tx.objectStore("cache").getKey(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(req.result !== undefined);
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(
+    try {
+      return await new Promise<string[]>((resolve, reject) => {
+        const tx = db.transaction("cache");
+        const req = tx.objectStore("cache").getAllKeys(query);
+        tx.oncomplete = () => resolve(req.result.map(String));
+        tx.onabort = tx.onerror = () => reject(
           Error("Audio availability could not be checked on this device."),
         );
-      };
-    });
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async has(key: string): Promise<boolean> {
+    return (await this.matchingKeys(key)).length > 0;
+  }
+  keys(prefix: string): Promise<string[]> {
+    return this.matchingKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"));
   }
   async get<T>(key: string): Promise<T | undefined> {
     const db = await this.db();
@@ -593,6 +598,18 @@ export class ReadingRepository {
     return this.cache.has
       ? this.cache.has(key)
       : (await this.cache.get(key)) !== undefined;
+  }
+  async localAudioIds(ids: readonly string[]): Promise<Set<string>> {
+    const prefix = this.prefix + "audio:";
+    if (this.cache.keys) {
+      const keys = await this.cache.keys(prefix);
+      return new Set(keys.map((key) => key.slice(prefix.length)));
+    }
+    const local = new Set<string>();
+    await Promise.all(ids.map(async (id) => {
+      if (await this.hasAudio(id)) local.add(id);
+    }));
+    return local;
   }
   async audio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<

@@ -28,7 +28,38 @@ test("the library keeps the shows shortcut beside its heading when it fits",
     await shows.click();
     await expect(page.getByRole("heading", { name: "Read from your shows" }))
       .toBeVisible();
+    await page.getByRole("button", { name: "← Reading", exact: true }).click();
+    await expect(shows).toBeFocused();
   });
+
+test("returning from a book restores its visible keyboard position", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const books = Array.from({ length: 36 }, (_, i) => ({
+      document: {
+        id: "00000000-0000-4000-8000-" + String(i + 1).padStart(12, "0"),
+        title: "Library book " + String(i + 1).padStart(2, "0"),
+        lang: "ja", sentences: [{ text: "雨。" }],
+      },
+      progress: {
+        sentence: 0, audioMs: 0, bookmarks: [], archived: false,
+        finished: false, audioFileId: null,
+      },
+      version: 1, updatedAtMs: i + 1,
+    }));
+    localStorage.setItem("savi.qa.reading.remote", JSON.stringify(books));
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/qa/reading.html");
+  const book = page.getByRole("button", { name: /Library book 25/ });
+  await book.scrollIntoViewIfNeeded();
+  await book.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await expect(book).toBeFocused();
+  await expect(book).toBeInViewport({ ratio: 0.9 });
+});
 
 test("the empty shelf explains a different learning language", async ({
   page,

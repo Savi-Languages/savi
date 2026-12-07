@@ -1697,7 +1697,7 @@ button.reading-primary,
 .reading-shelf-heading h2 {
   margin: 0;
 }
-.reading-from-shows {
+.reading-shelf-heading .reading-from-shows {
   display: inline-flex;
   align-items: center;
   gap: 6px;

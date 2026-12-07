@@ -59,7 +59,16 @@ export default function AppShell({
     const el = main.current;
     if (!el) return;
     const previous = scrollPositions?.get(path) ?? 0;
-    el.scrollTop = previous;
+    const restore = () => {
+      el.scrollTop = previous;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && el.contains(focused)) {
+        // A newly opened book can move from the shelf into Continue reading.
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return true;
+      }
+      return el.scrollTop >= previous - 1;
+    };
     // A returning shelf can mount before its rows arrive. Wait until they
     // fit the saved offset, but let any new gesture take control immediately.
     let observer: MutationObserver | undefined;
@@ -73,10 +82,9 @@ export default function AppShell({
         else scrollPositions.delete(path);
       }
     };
-    if (el.scrollTop < previous - 1) {
+    if (!restore()) {
       observer = new MutationObserver(() => {
-        el.scrollTop = previous;
-        if (el.scrollTop >= previous - 1) stopRestoring();
+        if (restore()) stopRestoring();
       });
       observer.observe(el, { childList: true, subtree: true });
       el.addEventListener("pointerdown", stopRestoring);

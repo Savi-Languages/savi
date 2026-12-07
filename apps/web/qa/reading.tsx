@@ -17,7 +17,7 @@ import {
   type ReadingRecord,
 } from "../../../packages/ui/src/lib/reading";
 import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
-import ReadingPage, { useReadingLibraryFilters } from "@ui/views/ReadingPage";
+import ReadingPage, { useReadingLibraryState } from "@ui/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import PlayerView from "@ui/views/PlayerView";
 import TakesView from "@ui/views/TakesView";
@@ -642,7 +642,7 @@ function App() {
   const showSearch = useState("");
   const [scrollPositions] = useState(() => new Map<string, number>());
   const [choosingCapture, setChoosingCapture] = useState(false);
-  const readingFilters = useReadingLibraryFilters();
+  const readingLibrary = useReadingLibraryState(route.page === "reading");
   if (wordDialog === "episode") {
     const episode = {
       ...showEpisodes[0],
@@ -681,7 +681,7 @@ function App() {
           search={showSearch}
         />
       ) : (
-        <ReadingPage {...readingFilters} />
+        <ReadingPage {...readingLibrary} />
       )}
     </AppShell>
   );
