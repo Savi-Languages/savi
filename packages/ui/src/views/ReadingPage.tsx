@@ -15,12 +15,21 @@ import ReadingAudioStatus, {
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { READING_SAMPLE_ID, readingSample } from "../lib/readingSample";
 
-function inProgress({ progress }: ReadingSummary) {
-  return (
-    !progress.finished && !progress.archived &&
-    (progress.startedAtMs !== undefined ||
-      progress.sentence > 0 || progress.audioMs > 0)
-  );
+function started({ progress }: ReadingSummary) {
+  return progress.startedAtMs !== undefined ||
+    progress.sentence > 0 || progress.audioMs > 0;
+}
+function inProgress(book: ReadingSummary) {
+  return !book.progress.finished && !book.progress.archived && started(book);
+}
+function shelfProgress(book: ReadingSummary) {
+  const { progress, sentenceCount } = book;
+  const total = sentenceCount.toLocaleString();
+  const length = total + (sentenceCount === 1 ? " passage" : " passages");
+  if (progress.finished) return "Finished · " + length;
+  if (!sentenceCount || !started(book)) return length;
+  const current = Math.min(sentenceCount, Math.max(1, progress.sentence + 1));
+  return `Passage ${current.toLocaleString()} of ${total}`;
 }
 export function useReadingLibraryState(active: boolean) {
   const [filter, setFilter] = useState("all");
@@ -235,10 +244,7 @@ export default function ReadingPage({
                     <span lang={book.lang}>{langName(book.lang)} · </span>
                   )}
                   {book.author && `${book.author} · `}
-                  {Math.round(
-                    (book.progress.sentence / book.sentenceCount) * 100,
-                  )}
-                  % read
+                  {shelfProgress(book)}
                 </small>
                 <ReadingAudioStatus localAudio={localAudio} book={book} />
                 {book.preview && <p lang={book.lang}>{book.preview}</p>}
@@ -292,13 +298,7 @@ export default function ReadingPage({
                     {!matchesLanguage(book.lang, lang) && (
                       <span lang={book.lang}>{langName(book.lang)} · </span>
                     )}
-                    {book.progress.finished
-                      ? "Finished"
-                      : Math.round(
-                          (book.progress.sentence / book.sentenceCount) * 100,
-                        ) + "% read"}{" "}
-                    · {book.sentenceCount.toLocaleString()}{" "}
-                    {book.sentenceCount === 1 ? "passage" : "passages"}
+                    {shelfProgress(book)}
                   </small>
                 </div>
               </button>

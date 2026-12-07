@@ -53,8 +53,9 @@ test("library filters reuse audio availability within the current account",
           const tx = db.transaction("cache", "readwrite");
           const store = tx.objectStore("cache");
           const prefix = document.documentElement.dataset.audioPrefix!;
-          store.put(new Blob(["local"]), prefix + first);
-          store.put(new Blob(["other"]), "account:other:audio:" + second);
+          const audio = { bytes: new ArrayBuffer(8), type: "audio/wav" };
+          store.put(audio, prefix + first);
+          store.put(audio, "account:other:audio:" + second);
           tx.oncomplete = () => {
             db.close();
             resolve();

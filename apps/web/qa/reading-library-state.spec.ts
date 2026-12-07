@@ -53,12 +53,15 @@ test("returning from a book restores its visible keyboard position", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/reading.html");
   const book = page.getByRole("button", { name: /Library book 25/ });
+  await expect(book.locator("small")).toHaveText("1 passage");
   await book.scrollIntoViewIfNeeded();
   await book.focus();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("article", { name: "Book text" })).toBeVisible();
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await expect(book).toBeFocused();
   await expect(book).toBeInViewport({ ratio: 0.9 });
+  await expect(book.locator("small")).toHaveText("Passage 1 of 1");
 });
 
 test("the empty shelf explains a different learning language", async ({

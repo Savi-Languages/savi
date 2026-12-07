@@ -29,12 +29,14 @@ test(
       await page
         .getByRole("button", { name: "Add to my library", exact: true })
         .click();
+      await expect(page.getByRole("article", { name: "Book text" }))
+        .toBeVisible();
       await page
         .getByRole("button", { name: "Back to reading library", exact: true })
         .click();
       const resumed = page.getByRole("button", { name: new RegExp(title) });
       await expect(resumed).toContainText(label);
-      await expect(resumed.locator("small")).toHaveText("0% read");
+      await expect(resumed.locator("small")).toHaveText("Passage 1 of 1");
     }
     expect(
       await page.evaluate(
