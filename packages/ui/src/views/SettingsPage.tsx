@@ -67,6 +67,9 @@ export default function SettingsPage({
     }
   });
   const [status, setStatus] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [privacyStatus, setPrivacyStatus] = useState("");
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
@@ -109,20 +112,44 @@ export default function SettingsPage({
   };
 
   const syncNow = async () => {
-    setStatus("Syncing…");
+    if (syncing) return;
+    setSyncing(true);
+    setStatus(null);
     try {
       const result = await queue.drain(api, daemonApi);
       setQueued(result.remaining);
       setStatus(
         result.remaining === 0
-          ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
-          : `Sent ${result.posted}, ${result.remaining} still queued ` +
-              `(backend unreachable?).`,
+          ? "Activity synced."
+          : "Some activity is still on this device. Try syncing again.",
       );
     } catch {
-      setStatus("Sync failed — a backend is unreachable.");
+      setStatus("Sync failed. Your activity is still on this device.");
+    } finally {
+      setSyncing(false);
     }
   };
+
+  async function savePrivacy(enabled: boolean) {
+    setSavingPrivacy(true);
+    setPrivacyStatus("");
+    try {
+      const saved = await updateTranscriptSync(api, enabled);
+      setPrivacyStatus(
+        saved.enabled
+          ? "Captured transcripts can sync across devices."
+          : "Captured transcripts stay on this device.",
+      );
+    } catch {
+      setPrivacyStatus(
+        enabled
+          ? "Sync could not be enabled. Try again when connected."
+          : "Sync is off here. Your account still needs updating.",
+      );
+    } finally {
+      setSavingPrivacy(false);
+    }
+  }
 
   return (
     <div className="settings-page mx-auto flex max-w-2xl flex-col p-4 md:p-6">
@@ -210,72 +237,77 @@ export default function SettingsPage({
         <ScenePracticeSection />
       </SettingsGroup>
       <SettingsGroup title="Privacy and sync" icon="cloud">
-        <section
-          className={
-            "rounded-card border border-border bg-surface p-4 " + "space-y-2"
-          }
-        >
-          <h2 className="font-medium">Transcript privacy</h2>
-          <label className="flex items-start gap-3 text-sm">
+        <section className="settings-item">
+          <label className="settings-toggle">
+            <span>Sync captured transcripts</span>
             <input
               type="checkbox"
-              className="mt-1"
+              className="h-5 w-5 accent-[var(--color-accent)]"
+              aria-describedby="savi-transcript-privacy"
               checked={transcriptSync.enabled}
-              onChange={(event) => {
-                const enabled = event.currentTarget.checked;
-                setStatus("Saving transcript sync preference…");
-                void updateTranscriptSync(api, enabled)
-                  .then(() =>
-                    setStatus(
-                      enabled
-                        ? "Captured transcripts can sync across devices."
-                        : "Captured transcripts stay on this device.",
-                    ),
-                  )
-                  .catch(() =>
-                    setStatus(
-                      "Transcript sync preference could not be saved. " +
-                        "Captured transcripts remain local.",
-                    ),
-                  );
-              }}
+              disabled={savingPrivacy}
+              onChange={(event) => void savePrivacy(event.target.checked)}
             />
-            <span>
-              <span className="block text-text">
-                Sync captured transcript text
-              </span>
-              When off, new captured readings and their progress stay on this
-              device. Previously synced copies remain in your account.
-              Translation and study can send selected passages.
-            </span>
           </label>
+          <p id="savi-transcript-privacy" className="text-sm text-muted">
+            When off, new captures and their reading progress stay here.
+            Existing cloud copies remain. Translation and study can send
+            selected passages.
+          </p>
+          <p role="status" className="empty:hidden text-sm text-muted">
+            {savingPrivacy
+              ? "Saving…"
+              : privacyStatus ||
+                (transcriptSync.pendingOptOut &&
+                  "Sync is off here. Your account still needs updating.")}
+          </p>
+          {transcriptSync.pendingOptOut && !savingPrivacy && (
+            <button
+              type="button"
+              className="settings-key-trigger justify-self-start"
+              onClick={() => void savePrivacy(false)}
+            >
+              Retry account update
+            </button>
+          )}
         </section>
-        <section
-          className={
-            "flex flex-wrap items-center justify-between gap-3 rounded-card " +
-            "border border-border bg-surface p-4"
-          }
-        >
-          <span className="text-[15px]">
-            {retained > 0 && (
-              <span className="block text-sm">
-                {retained} older or other-account events remain safely stored on
-                this device. Their ownership must be established before syncing.
-              </span>
-            )}
-            {queued} event{queued === 1 ? "" : "s"} queued offline
-          </span>
-          <button
+        {(queued > 0 || retained > 0 || status) && (
+          <section
             className={
-              "min-h-11 rounded-[10px] border border-border px-4 text-accent " +
-              "hover:bg-surface-2"
+              "flex flex-wrap items-center justify-between gap-3 " +
+              "rounded-card border border-border bg-surface p-4"
             }
-            onClick={() => void syncNow()}
           >
-            Sync now
-          </button>
-          {status && <p className="w-full text-sm text-muted">{status}</p>}
-        </section>
+            <span className="text-[15px]">
+              {retained > 0 && (
+                <span className="block text-sm">
+                  {retained} older or other-account events remain safely stored
+                  on this device. Their ownership must be established before
+                  syncing.
+                </span>
+              )}
+              {queued > 0 &&
+                `${queued} event${queued === 1 ? "" : "s"} waiting to sync`}
+            </span>
+            {queued > 0 && (
+              <button
+                className={
+                  "min-h-11 rounded-[10px] border border-border px-4 " +
+                  "text-accent hover:bg-surface-2"
+                }
+                disabled={syncing}
+                onClick={() => void syncNow()}
+              >
+                {syncing ? "Syncing…" : "Sync now"}
+              </button>
+            )}
+            {status && (
+              <p role="status" className="w-full text-sm text-muted">
+                {status}
+              </p>
+            )}
+          </section>
+        )}
         {recoverable > 0 && (
           <section
             className={
@@ -387,7 +419,7 @@ export default function SettingsPage({
           />
         </section>
       </SettingsGroup>
-      <SettingsGroup title="AI providers and keys" icon="sparkles">
+      <SettingsGroup title="AI and subtitle keys" icon="sparkles">
         <AiProvidersSection />
         <ApiKeysSection />
       </SettingsGroup>
