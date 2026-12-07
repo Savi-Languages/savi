@@ -524,6 +524,11 @@ test("the player draws its controls as icons, not glyphs", async ({
     await expect(control).toBeVisible();
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
   }
+  // This fixture has one line starting at zero. Neither skip can move
+  // anywhere until playback has advanced enough to restart that line.
+  await expect(page.getByRole("button", { name: "Next line" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Previous line" }))
+    .toBeDisabled();
 });
 
 /** A microphone that always works and always records enough to send. */

@@ -28,6 +28,7 @@ import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
+import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import {
   setCondensedPlayback,
@@ -1239,15 +1240,9 @@ export default function PlayerView({
     [commitScrub],
   );
 
-  const scrollToLine = useCallback(
-    (index: number, behavior: ScrollBehavior = "smooth") => {
-      if (index < 0) return;
-      lineElsRef.current
-        .get(index)
-        ?.scrollIntoView({ block: "center", behavior });
-    },
-    [],
-  );
+  const scrollToLine = useCallback((index: number) => {
+    scrollToPlaybackLine(lineElsRef.current.get(index));
+  }, []);
 
   const seekToMs = useCallback(
     (ms: number) => {
@@ -1986,6 +1981,7 @@ export default function PlayerView({
             className="ctl-btn"
             onClick={goPrev}
             aria-label="Previous line"
+            disabled={prevLineStart(sidecar?.lines ?? [], currentMs) === null}
           >
             <Icon name="skip-back" size={22} />
           </button>
@@ -1996,7 +1992,12 @@ export default function PlayerView({
           >
             <Icon name={playing ? "pause" : "play"} size={28} />
           </button>
-          <button className="ctl-btn" onClick={goNext} aria-label="Next line">
+          <button
+            className="ctl-btn"
+            onClick={goNext}
+            aria-label="Next line"
+            disabled={nextLineStart(sidecar?.lines ?? [], currentMs) === null}
+          >
             <Icon name="skip-forward" size={22} />
           </button>
           <SleepTimerControl audioRef={audioRef} />

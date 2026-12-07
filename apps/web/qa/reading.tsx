@@ -541,11 +541,19 @@ function App() {
       />
     );
   return route.page === "reading" && route.bookId ? (
-    <ReaderView id={route.bookId} fromShow={!!route.showKey} onBack={goBack} />
+    <ReaderView
+      id={route.bookId}
+      fromShow={!!(route.showKey || route.pendingShow)}
+      onBack={goBack}
+    />
   ) : (
     <AppShell route={{ page: "reading" }}>
       {route.page === "reading" && route.shows ? (
-        <ReadingShowsPage showKey={route.showKey} search={showSearch} />
+        <ReadingShowsPage
+          showKey={route.showKey}
+          pendingShow={route.pendingShow}
+          search={showSearch}
+        />
       ) : (
         <ReadingPage {...readingFilters} />
       )}

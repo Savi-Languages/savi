@@ -578,8 +578,13 @@ button {
   background: var(--surface-2);
 }
 
-.ctl-btn:active {
+.ctl-btn:active:enabled {
   background: var(--border);
+}
+
+.ctl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .play-btn {
@@ -2081,17 +2086,29 @@ button {
     transform: rotate(360deg);
   }
 }
-/* Respect a reduced-motion preference: still clearly "busy", just not spinning
-   — a pulsing ring carries the same information without the rotation. */
 @media (prefers-reduced-motion: reduce) {
+  .dl-btn.downloading,
   .review-replay.is-loading::after {
-    animation: review-replay-pulse 1.2s ease-in-out infinite;
-    border-top-color: currentColor;
+    animation: none;
   }
-  @keyframes review-replay-pulse {
-    50% {
-      opacity: 0.25;
-    }
+}
+
+/* System palettes can map selected and unselected fills to the same color. */
+@media (forced-colors: active) {
+  :is(button, a, [role="tab"]):is(
+    [aria-current="page"],
+    [aria-current="true"],
+    [aria-pressed="true"],
+    [aria-selected="true"]
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  :is(button, a, [role="tab"]):focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
   }
 }
 

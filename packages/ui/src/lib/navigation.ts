@@ -137,11 +137,15 @@ export function backTarget(route: Route): Route | null {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
   if (route.page === "reading") {
-    if (route.bookId)
-      return route.showKey
-        ? { page: "reading", shows: true, showKey: route.showKey }
-        : { page: "reading" };
-    if (route.showKey) return { page: "reading", shows: true };
+    if (route.bookId) {
+      if (route.showKey)
+        return { page: "reading", shows: true, showKey: route.showKey };
+      if (route.pendingShow)
+        return { page: "reading", shows: true, pendingShow: route.pendingShow };
+      return { page: "reading" };
+    }
+    if (route.showKey || route.pendingShow)
+      return { page: "reading", shows: true };
     return route.shows ? { page: "reading" } : null;
   }
   if (route.page !== "relisten") return null;
@@ -462,10 +466,10 @@ function remember(route: Route): void {
 /** A pending show/episode this session already holds becomes the real route. */
 function hydrate(route: Route): Route {
   if (route.page === "reading" && route.pendingShow !== undefined) {
-    // Unknown to this session: its show list is the nearest honest screen.
     const { pendingShow, ...rest } = route;
     const showKey = knownShows.get(pendingShow);
-    return showKey !== undefined ? { ...rest, showKey } : rest;
+    // A cold session resolves the opaque token after its catalog has loaded.
+    return showKey !== undefined ? { ...rest, showKey } : route;
   }
   if (route.page !== "relisten") return route;
   if ("pendingShow" in route) {

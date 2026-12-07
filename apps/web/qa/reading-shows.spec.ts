@@ -11,6 +11,35 @@ async function openFirst(page: import("@playwright/test").Page, query = "") {
   await rows.first().click();
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 }
+test("cold links keep the show and a book's parent", async ({ page }) => {
+  test.slow();
+  await openFirst(page);
+  const bookPath = new URL(page.url()).pathname;
+  const showPath = bookPath.slice(0, bookPath.lastIndexOf("/"));
+  // Serve the isolated QA entry at the actual app URL on a fresh navigation.
+  // The normal production entry at that URL requires a signed-in account.
+  await page.route("**/reading/shows/**?shows", async (route) => {
+    const url = new URL("/qa/reading.html?shows", page.url()).href;
+    const response = await route.fetch({ url });
+    const html = (await response.text()).replace(
+      "<head>", '<head><base href="/qa/">',
+    );
+    await route.fulfill({ response, body: html });
+  });
+  await page.goto(bookPath + "?shows");
+  await page.getByRole("button", { name: "Back to episodes" }).click();
+  const show = page.getByRole("heading", { name: "QA Show", exact: true });
+  await expect(show).toBeVisible();
+  await page.goto(showPath + "?shows");
+  await expect(show).toBeVisible();
+  await expect(page.locator(".reading-episode-row")).toHaveCount(3);
+  await page.goto("/reading/shows/" + "0".repeat(16) + "?shows");
+  await expect(page.getByText("This show has no saved episodes."))
+    .toBeVisible();
+  await page.getByRole("button", { name: "← Your shows" }).click();
+  await expect(page.getByRole("button", { name: /QA Show/ })).toBeVisible();
+});
+
 test("show → episode → resume preview → next episode", async ({ page }) => {
   await openFirst(page);
   const source = page.getByText(/Original subtitle transcript/);
@@ -125,9 +154,14 @@ test("resume previews include a show opened in another language", async ({
   await page.getByRole("button", { name: "Back to episodes" }).click();
   await page.getByRole("button", { name: "← Your shows", exact: true }).click();
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
+  const search = page.getByLabel("Search reading library");
+  await search.fill("　Ｓ０１Ｅ０１　");
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
   ).toContainText("S01E01");
+  await search.fill("　Ｓａｖｉ　");
+  await expect(page.getByRole("button", { name: /雨上がりの散歩/ }))
+    .toBeVisible();
 });
 
 test(
@@ -153,16 +187,29 @@ test(
       .click();
     await page.getByRole("button", { name: "← Reading", exact: true }).click();
     await page.goto("/qa/reading.html?shows&slowAudio");
+    // Capture the first actual media seek. Sampling after a remote browser
+    // has received Pause also counts playback during the test round trip.
+    await page.evaluate(() => {
+      document.addEventListener(
+        "seeking",
+        (event) => {
+          const media = event.target as HTMLMediaElement;
+          media.dataset.firstSeek = String(media.currentTime);
+        },
+        { capture: true, once: true },
+      );
+    });
     await page
       .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect.poll(async () =>
+      Number(await page.locator("audio").getAttribute("data-first-seek")),
+    ).toBeCloseTo(5, 0);
     await expect.poll(async () => Number(await timeline.inputValue()))
       .toBeGreaterThanOrEqual(4900);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    const resumed = Number(await timeline.inputValue());
-    expect(resumed).toBeGreaterThanOrEqual(4900);
-    expect(resumed).toBeLessThan(6500);
+    expect(Number(await timeline.inputValue())).toBeGreaterThanOrEqual(4900);
   },
 );

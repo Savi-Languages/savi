@@ -163,7 +163,7 @@ export default function App({
       <ReaderView
         key={route.bookId}
         id={route.bookId}
-        fromShow={!!route.showKey}
+        fromShow={!!(route.showKey || route.pendingShow)}
         onBack={goBack}
       />
     );
@@ -207,6 +207,7 @@ export default function App({
         (route.shows ? (
           <ReadingShowsPage
             showKey={route.showKey}
+            pendingShow={route.pendingShow}
             search={readingShowSearch}
           />
         ) : (

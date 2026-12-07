@@ -530,6 +530,18 @@ describe("pendingOutcome", () => {
     }
   });
 
+  it("opens a saved single-episode URL after legacy episodes group", () => {
+    const legacy = {
+      ...episode, id: "flat", title: "Series-S01E04-ja-Netflix",
+      show: null, showId: null,
+    } as LibraryEpisode;
+    for (const key of ["episode:flat", "legacy-show:series"]) {
+      expect(pendingOutcome(listing(true, [legacy]), {
+        page: "relisten", pendingShow: showToken(key),
+      })).toEqual({ kind: "found", route: { page: "relisten", showKey: key } });
+    }
+  });
+
   it("declares something gone only when every library source answered", () => {
     const pending = {
       page: "relisten" as const,

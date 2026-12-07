@@ -2,6 +2,60 @@ import { expect, test } from "@playwright/test";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
+test("selected controls stay distinct in high contrast", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Forced-colors emulation on Chromium");
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/qa/?surface=menu");
+  const main = page.getByRole("navigation", { name: "Main" });
+  const review = main.getByRole("button", { name: "Review" });
+  await expect(review).toHaveCSS("outline-style", "solid");
+  await expect(main.getByRole("button", { name: "Media" }))
+    .not.toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  await review.focus();
+  await expect(review).toHaveCSS("outline-style", "dashed");
+  await expect(review).toHaveCSS("text-decoration-line", "underline");
+  await page.goto("/qa/reading.html");
+  const filters = page.getByRole("group", { name: "Reading status" });
+  const all = filters.getByRole("button", { name: "All", exact: true });
+  const finished = filters.getByRole("button", { name: "Finished" });
+  await expect(all).toHaveCSS("outline-style", "solid");
+  await finished.click();
+  await expect(finished).toHaveCSS("outline-style", "solid");
+  await expect(all).not.toHaveCSS("outline-style", "solid");
+});
+
+test("both transcripts follow the system motion setting", async ({ page }) => {
+  await page.route("**/v2/**", (route) => route.fulfill({ json: {} }));
+  await page.addInitScript(() => {
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (typeof options === "object" && options.block === "center")
+        document.body.dataset.followMotion = options.behavior;
+      scroll.call(this, options);
+    };
+  });
+  for (const reduce of [true, false]) {
+    await page.emulateMedia({
+      reducedMotion: reduce ? "reduce" : "no-preference",
+    });
+    const motion = reduce ? "instant" : "smooth";
+    await page.goto("/qa/reading.html");
+    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", { name: "Play passage 1", exact: true })
+      .click();
+    await expect(page.locator("body"))
+      .toHaveAttribute("data-follow-motion", motion);
+    await page.goto("/qa/?surface=player");
+    await page.getByRole("button", { name: "Play from 0:00" }).click();
+    await expect(page.locator("body"))
+      .toHaveAttribute("data-follow-motion", motion);
+  }
+});
+
 test("all six navigation labels fit when text doubles", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/?surface=menu");

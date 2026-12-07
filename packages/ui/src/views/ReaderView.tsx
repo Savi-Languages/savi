@@ -11,6 +11,7 @@ import {
   type CSSProperties,
 } from "react";
 import Icon from "./Icon";
+import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { ReadingRepository } from "../lib/readingRepository";
@@ -605,9 +606,9 @@ export function ReaderSession({
         end: Math.min(doc.sentences.length, index + PAGE_SIZE * 2),
       });
     } else
-      scroll.current
-        ?.querySelector(`[data-sentence="${index}"]`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+      scrollToPlaybackLine(
+        scroll.current?.querySelector(`[data-sentence="${index}"]`),
+      );
   }, [playback.active, playback.playing, playback.waiting, follow]);
   useEffect(() => {
     if (!scroll.current || !loadMore.current) return;

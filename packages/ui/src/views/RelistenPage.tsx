@@ -9,6 +9,7 @@ import {
 } from "../lib/showLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import PageHeader from "./PageHeader";
+import { librarySearchKey } from "../lib/librarySearch";
 
 export type ShowSearch = [query: string, setQuery: (value: string) => void];
 interface Props {
@@ -84,15 +85,9 @@ export function ShowShelf({
   search: ShowSearch;
   onOpen(key: string): void;
 }) {
-  const normalize = (label: string) =>
-    label
-      .normalize("NFKC")
-      .toLocaleLowerCase()
-      .replace(/[\s._-]+/g, " ")
-      .trim();
-  const needle = normalize(query);
+  const needle = librarySearchKey(query);
   const visible = shows.filter((show) =>
-    normalize(show.label).includes(needle),
+    librarySearchKey(show.label).includes(needle),
   );
   return (
     <div className="show-shelf">

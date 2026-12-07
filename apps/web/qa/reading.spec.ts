@@ -9,6 +9,7 @@ test(
   "reading library, dictionary, playback and persistent resume fit the " +
     "viewport",
   async ({ page }) => {
+    test.slow();
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
@@ -47,9 +48,8 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Pause", exact: true }),
-    ).toBeVisible();
+    // Listen through both passages. A fast first passage can already be
+    // paused by the time a remote WebKit client inspects the Play button.
     await expect(
       page.getByRole("button", {
         name: "Continue to next sentence",
@@ -68,13 +68,13 @@ test(
       .getByRole("button", { name: "Continue to next sentence", exact: true })
       .click();
     await expect
-      .poll(() =>
-        page
-          .locator("audio")
-          .evaluate((el: HTMLAudioElement) => el.currentTime),
+      .poll(
+        () => page.locator("audio").evaluate(
+          (el: HTMLAudioElement) => el.paused ? el.currentTime : -1,
+        ),
+        { timeout: 8000 },
       )
-      .toBeGreaterThan(4);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
+      .toBeCloseTo(7, 1);
     await page.getByRole("button", { name: "Read", exact: true }).click();
     await page
       .getByRole("button", { name: "Open passage 2", exact: true })

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import { librarySearchKey } from "../lib/librarySearch";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
 import { navigate } from "../lib/navigation";
@@ -85,26 +86,26 @@ export default function ReadingPage({
       setError(String(e));
     }
   }
-  const visible = books.filter(
+  const needle = librarySearchKey(query);
+  const matching = needle
+    ? books.filter((b) =>
+        librarySearchKey(`${b.title} ${b.author}`).includes(needle),
+      )
+    : books;
+  const visible = matching.filter(
     (b) =>
       b.lang === lang &&
       b.progress.archived === (filter === "archived") &&
       (filter !== "reading" || !b.progress.finished) &&
-      (filter !== "finished" || b.progress.finished) &&
-      `${b.title} ${b.author}`
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase()),
+      (filter !== "finished" || b.progress.finished),
   );
   const continuing =
     filter === "finished" || filter === "archived"
       ? []
-      : books.filter(
+      : matching.filter(
           (b) =>
             !b.progress.finished &&
             !b.progress.archived &&
-            `${b.title} ${b.author}`
-              .toLocaleLowerCase()
-              .includes(query.toLocaleLowerCase()) &&
             (b.progress.startedAtMs !== undefined ||
               b.progress.sentence > 0 ||
               b.progress.audioMs > 0),
@@ -249,7 +250,7 @@ export default function ReadingPage({
         <div className="reading-empty">
           <span aria-hidden="true">本</span>
           <h2>
-            {query
+            {needle
               ? "No matching books"
               : filter === "all"
                 ? serviceMissing
@@ -259,10 +260,10 @@ export default function ReadingPage({
                   ? "No books to read"
                   : `No ${filter} books`}
           </h2>
-          {!query && filter === "all" && (
+          {!needle && filter === "all" && (
             <p>Add a text, an audiobook, or an aligned transcript.</p>
           )}
-          {query ? (
+          {needle ? (
             <button className="reading-primary" onClick={() => setQuery("")}>
               Clear search
             </button>
@@ -278,7 +279,7 @@ export default function ReadingPage({
           )}
         </div>
       )}
-      {lang === "ja" && filter === "all" && !query.trim() && (
+      {lang === "ja" && filter === "all" && !needle && (
         <button
           className="reading-sample"
           onClick={() =>

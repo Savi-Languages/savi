@@ -9,19 +9,22 @@ import {
   orderedReadingEpisodes,
   readingEpisodeKey,
 } from "../lib/episodeReading";
-import { episodeLabel, showGroups } from "../lib/episodeDisplay";
+import { displayTitle, episodeLabel, showGroups } from "../lib/episodeDisplay";
 import { useAppLang } from "../lib/appLang";
 import { goBack, navigate } from "../lib/navigation";
+import { findShowKey } from "../lib/episodeRoute";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ReadingSummary } from "../lib/reading";
 import { ShowShelf, type ShowSearch } from "./RelistenPage";
-import { buildShowLibrary } from "../lib/showLibrary";
+import { buildShowLibrary, singleEpisodeId } from "../lib/showLibrary";
 import "../reading.css";
 export default function ReadingShowsPage({
-  showKey,
+  showKey: knownKey,
+  pendingShow,
   search,
 }: {
   showKey?: string;
+  pendingShow?: string;
   search: ShowSearch;
 }) {
   const alive = useRef(true);
@@ -63,6 +66,13 @@ export default function ReadingShowsPage({
       alive = false;
     };
   }, [repository, revision]);
+  const showKey = useMemo(
+    () => knownKey ?? (pendingShow && catalog
+      ? findShowKey(catalog.episodes, pendingShow)
+      : undefined),
+    [knownKey, pendingShow, catalog],
+  );
+  const inShow = Boolean(showKey || pendingShow);
   const episodes =
     catalog?.episodes.filter(
       (e) => scope === "all" || e.lang === lang || e.lang === null,
@@ -70,9 +80,13 @@ export default function ReadingShowsPage({
   const groups = showGroups(episodes),
     shows = buildShowLibrary(episodes).shows;
   const selected = showKey ? shows.find((s) => s.key === showKey) : undefined;
+  const single = singleEpisodeId(showKey);
   const rows = orderedReadingEpisodes(
-    episodes.filter((e) => (groups.keyFor(e) ?? `episode:${e.id}`) === showKey),
+    episodes.filter((e) =>
+      single !== undefined ? e.id === single : groups.keyFor(e) === showKey,
+    ),
   );
+  const title = selected?.label ?? (single && rows[0] && displayTitle(rows[0]));
   async function open(ep: LibraryEpisode) {
     if (busy) return;
     setBusy(readingEpisodeKey(ep));
@@ -93,12 +107,12 @@ export default function ReadingShowsPage({
         className="reading-show-back"
         onClick={goBack}
       >
-        ← {showKey ? "Your shows" : "Reading"}
+        ← {inShow ? "Your shows" : "Reading"}
       </button>
       <header className="reading-library-head">
         <div>
           <h1>
-            {selected?.label ?? (showKey ? "Episodes" : "Read from your shows")}
+            {title || (inShow ? "Episodes" : "Read from your shows")}
           </h1>
         </div>
         <label className="reading-show-scope">
@@ -125,7 +139,7 @@ export default function ReadingShowsPage({
         </p>
       ))}
       {!catalog && !error && <p role="status">Loading your shows…</p>}
-      {!showKey ? (
+      {!inShow ? (
         <ShowShelf
           shows={shows}
           search={search}
@@ -174,11 +188,18 @@ export default function ReadingShowsPage({
           })}
         </div>
       )}
-      {catalog && !(showKey ? rows : shows).length && (
-        <p>
-          No saved {showKey ? "episodes" : "shows"} in this view. Capture a show
-          on your computer or connect your existing Drive library in Settings.
-        </p>
+      {catalog && !(inShow ? rows : shows).length && !error && (
+        catalog.warnings.length ? (
+          <button onClick={() => setRevision((v) => v + 1)}>Retry</button>
+        ) : (
+          <p>
+            {scope === "current"
+              ? "No titles in this language. Try All languages."
+              : inShow
+                ? "This show has no saved episodes."
+                : "Capture a show on a computer or connect Drive in Settings."}
+          </p>
+        )
       )}
     </section>
   );
