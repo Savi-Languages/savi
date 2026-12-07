@@ -30,6 +30,7 @@ function ImportFile({
   accept,
   disabled,
   onChoose,
+  onRemove,
 }: {
   label: string;
   icon: IconName;
@@ -38,25 +39,46 @@ function ImportFile({
   accept: string;
   disabled: boolean;
   onChoose(files: FileList | null): void;
+  onRemove?: () => void;
 }) {
   const description = useId();
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <label className="reading-import-file">
-      <Icon name={icon} size={21} />
-      <span>
-        <strong>{label}</strong>
-        <small id={description}>{file?.name ?? formats}</small>
-      </span>
-      <span aria-hidden="true">{file ? "Change" : "Choose"}</span>
-      <input
-        type="file"
-        aria-label={label}
-        aria-describedby={description}
-        accept={accept}
-        disabled={disabled}
-        onChange={(event) => onChoose(event.target.files)}
-      />
-    </label>
+    <div className="reading-import-row">
+      <label className="reading-import-file">
+        <Icon name={icon} size={21} />
+        <span>
+          <strong>{label}</strong>
+          <small id={description}>{file?.name ?? formats}</small>
+        </span>
+        <span aria-hidden="true">{file ? "Change" : "Choose"}</span>
+        <input
+          ref={input}
+          type="file"
+          aria-label={label}
+          aria-describedby={description}
+          accept={accept}
+          disabled={disabled}
+          onChange={(event) => onChoose(event.target.files)}
+        />
+      </label>
+      {file && onRemove && (
+        <button
+          type="button"
+          className="reading-remove-attachment"
+          aria-label={`Remove ${label.toLowerCase()}`}
+          title={`Remove ${file.name}`}
+          disabled={disabled}
+          onClick={() => {
+            if (input.current) input.current.value = "";
+            onRemove();
+            input.current?.focus({ preventScroll: true });
+          }}
+        >
+          <Icon name="x" size={18} />
+        </button>
+      )}
+    </div>
   );
 }
 interface SavedFile {
@@ -120,6 +142,7 @@ export default function ReadingImport({
   const abort = useRef<AbortController | null>(null),
     busy = !!phase || discard === "saving";
   const changedFiles = useRef({ text: false, audio: false });
+  const hasFile = !!(text || audio);
   const needsTranscript = !!audio && !text && !draft?.document;
   const needsTextFile = needsTranscript && !canTranscribeReadingAudio();
   useEffect(() => {
@@ -178,6 +201,12 @@ export default function ReadingImport({
       setDraft(null);
       setDiscard("none");
     }
+  }
+  function removeFile(kind: "text" | "audio") {
+    changedFiles.current[kind] = true;
+    if (kind === "text") setText(null);
+    else setAudio(null);
+    setError("");
   }
   async function discardDraft() {
     if (busy || !draft) return;
@@ -333,7 +362,7 @@ export default function ReadingImport({
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
-          {draft.jobId
+          {draft.jobId && align
             ? "Your saved alignment will be checked when you resume."
             : ""}
         </p>
@@ -354,6 +383,7 @@ export default function ReadingImport({
           accept=".txt,.md,.srt,.vtt,.json,.pdf"
           disabled={busy}
           onChoose={choose}
+          onRemove={draft ? undefined : () => removeFile("text")}
         />
         <ImportFile
           label="Audiobook"
@@ -363,28 +393,35 @@ export default function ReadingImport({
           accept="audio/*,.m4a,.flac"
           disabled={busy}
           onChoose={choose}
+          onRemove={
+            draft || initialAudio ? undefined : () => removeFile("audio")
+          }
         />
       </div>
-      <label>
-        Title
-        <input
-          value={title}
-          disabled={busy || restoring}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Use the file’s title"
-          maxLength={160}
-        />
-      </label>
-      <label>
-        Author
-        <input
-          value={author}
-          disabled={busy || restoring}
-          onChange={(e) => setAuthor(e.target.value)}
-          placeholder="Optional"
-          maxLength={160}
-        />
-      </label>
+      {(hasFile || title || author) && (
+        <>
+          <label>
+            Title
+            <input
+              value={title}
+              disabled={busy || restoring}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Use the file’s title"
+              maxLength={160}
+            />
+          </label>
+          <label>
+            Author
+            <input
+              value={author}
+              disabled={busy || restoring}
+              onChange={(e) => setAuthor(e.target.value)}
+              placeholder="Optional"
+              maxLength={160}
+            />
+          </label>
+        </>
+      )}
       {origin !== "device-capture" && (
         <details className="reading-import-storage">
           <summary>Storage and sync</summary>
@@ -418,19 +455,19 @@ export default function ReadingImport({
           <p className="reading-small">{readingModelDescription()}</p>
         </>
       )}
-      {text && audio && (
+      {text && audio && (alignment || align || draft?.align) && (
         <label className="reading-inline-label">
           <input
             type="checkbox"
             checked={align}
-            disabled={busy || !alignment}
+            disabled={busy}
             onChange={(e) => setAlign(e.target.checked)}
           />
           <span>Align audio to this text on my computer</span>
         </label>
       )}
-      {text && audio && !alignment && (
-        <small>Alignment requires the optional desktop runtime.</small>
+      {text && audio && align && !alignment && (
+        <small>Turn off alignment to import without your computer.</small>
       )}
       {!text && draft?.document && (
         <section aria-label="Transcript preview">
@@ -512,7 +549,7 @@ export default function ReadingImport({
         <div className="reading-dictionary-actions">
           <button
             className="reading-primary"
-            disabled={busy || restoring || needsTextFile}
+            disabled={!hasFile || busy || restoring || needsTextFile}
             onClick={() => void add()}
           >
             {busy
