@@ -9,6 +9,7 @@ import { ApiError } from "./api";
 import { ReadingRepository, type ReadingCache } from "./readingRepository";
 import {
   emptyReadingProgress,
+  readingSummary,
   type ReadingDocument,
   type ReadingRecord,
 } from "./reading";
@@ -57,6 +58,8 @@ function server() {
     ): Promise<T> => {
       calls.push(method + path);
       if (offline) throw new ApiError(0, "offline");
+      if (method === "GET" && !path)
+        return { books: remote ? [readingSummary(remote)] : [] } as T;
       if (method === "POST")
         remote ??= {
           document: body as ReadingDocument,
@@ -82,6 +85,47 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("opens the last synced web position offline", async () => {
+    const s = server();
+    const phone = new ReadingRepository("shared", new Cache(), s.request);
+    const web = new ReadingRepository("shared", new Cache(), s.request);
+    const first = await phone.add(doc);
+    await web.open(doc.id);
+    const progress = { ...first.record.progress, sentence: 1, bookmarks: [1] };
+    const saved = await web.save(doc.id, progress);
+    expect((await phone.list()).books[0].progress).toEqual(progress);
+    s.offline = true;
+    expect((await phone.list()).books[0].progress).toEqual(progress);
+    const opened = await phone.open(doc.id);
+    expect(opened.record.document).toEqual(doc);
+    expect(opened.record.progress).toEqual(progress);
+    expect(opened.record.version).toBe(saved.record.version);
+    await phone.save(doc.id, { ...progress, bookmarks: [] }, true);
+    s.offline = false;
+    expect((await phone.sync(doc.id)).pending).toBe(false);
+    expect((await web.open(doc.id)).record.progress.bookmarks).toEqual([]);
+  });
+  it("keeps edits made during an offline open", async () => {
+    const cache = new Cache();
+    const s = server();
+    const phone = new ReadingRepository("shared", cache, s.request);
+    const { record } = await phone.add(doc);
+    let started!: () => void;
+    let fail!: (reason: Error) => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const opening = new ReadingRepository("shared", cache, async () => {
+      started();
+      return new Promise((_resolve, reject) => { fail = reject; });
+    }).open(doc.id);
+    await waiting;
+    const edit = { ...record.progress, sentence: 1, bookmarks: [1] };
+    await phone.save(doc.id, edit, true);
+    fail(new ApiError(0, "offline"));
+    const result = await opening;
+    expect(result.pending).toBe(true);
+    expect(result.record.progress).toEqual(edit);
+    expect((await phone.sync(doc.id)).record.progress).toEqual(edit);
+  });
   it("an idle phone preserves newer web edits", async () => {
     const s = server();
     const phone = new ReadingRepository("same-account", new Cache(), s.request);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAppLang } from "../lib/appLang";
+import { langName, useAppLang } from "../lib/appLang";
 import { librarySearchKey } from "../lib/librarySearch";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
@@ -7,9 +7,18 @@ import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
 import PageHeader from "./PageHeader";
+import Icon from "./Icon";
 import ReadingAudioStatus from "./ReadingAudioStatus";
 import { latestEpisodeReadings } from "../lib/episodeReading";
-import { readingSample } from "../lib/readingSample";
+import { READING_SAMPLE_ID, readingSample } from "../lib/readingSample";
+
+function inProgress({ progress }: ReadingSummary) {
+  return (
+    !progress.finished && !progress.archived &&
+    (progress.startedAtMs !== undefined ||
+      progress.sentence > 0 || progress.audioMs > 0)
+  );
+}
 export function useReadingLibraryFilters() {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -30,16 +39,24 @@ export default function ReadingPage({
     [status, setStatus] = useState("Loading your reading library…"),
     [adding, setAdding] = useState(false);
   const loadInFlight = useRef(false);
+  const initialLoad = useRef(true);
   async function load(sync = false) {
     if (loadInFlight.current) return;
     loadInFlight.current = true;
+    const first = initialLoad.current;
+    initialLoad.current = false;
+    let showingPreview = false;
     setLoading(true);
-    setStatus(
-      sync ? "Syncing your reading library…" : "Loading your reading library…",
-    );
+    if (sync) setStatus("Syncing your reading library…");
     setError("");
     try {
-      let r = await repository.list();
+      const showCached = (cached: ReadingSummary[]) => {
+        showingPreview = true;
+        setBooks(latestEpisodeReadings(cached));
+        setStatus("");
+      };
+      let r = await repository.list(first ? showCached : undefined);
+      showingPreview = false;
       setBooks(latestEpisodeReadings(r.books));
       if (!r.offline && r.pending && (await repository.syncAll())) {
         r = await repository.list();
@@ -55,6 +72,7 @@ export default function ReadingPage({
             : "",
       );
     } catch (e) {
+      if (showingPreview) setBooks([]);
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
       );
@@ -94,22 +112,16 @@ export default function ReadingPage({
     : books;
   const visible = matching.filter(
     (b) =>
-      b.lang === lang &&
+      (b.lang === lang || inProgress(b)) &&
       b.progress.archived === (filter === "archived") &&
       (filter !== "reading" || !b.progress.finished) &&
       (filter !== "finished" || b.progress.finished),
   );
-  const continuing =
-    filter === "finished" || filter === "archived"
-      ? []
-      : matching.filter(
-          (b) =>
-            !b.progress.finished &&
-            !b.progress.archived &&
-            (b.progress.startedAtMs !== undefined ||
-              b.progress.sentence > 0 ||
-              b.progress.audioMs > 0),
-        );
+  const continuing = visible.filter(inProgress).slice(0, 3);
+  const offerSample =
+    lang === "ja" && filter === "all" && !needle &&
+    (books.length > 0 || !loading) &&
+    !books.some((book) => book.id === READING_SAMPLE_ID);
   return (
     <section className="reading-library reading-home">
       <PageHeader
@@ -168,6 +180,9 @@ export default function ReadingPage({
               >
                 <strong>{book.title}</strong>
                 <small>
+                  {book.lang !== lang && (
+                    <span lang={book.lang}>{langName(book.lang)} · </span>
+                  )}
                   {book.author && `${book.author} · `}
                   {Math.round(
                     (book.progress.sentence / book.sentenceCount) * 100,
@@ -175,7 +190,7 @@ export default function ReadingPage({
                   % read
                 </small>
                 <ReadingAudioStatus repository={repository} book={book} />
-                {book.preview && <p>{book.preview}</p>}
+                {book.preview && <p lang={book.lang}>{book.preview}</p>}
               </button>
             ))}
           </div>
@@ -206,14 +221,12 @@ export default function ReadingPage({
                 className="reading-book-open"
                 onClick={() => navigate({ page: "reading", bookId: book.id })}
               >
-                <div className="reading-cover" aria-hidden="true">
-                  <span>{book.lang.toUpperCase()}</span>
-                  <strong>{book.title}</strong>
-                  <span>READ</span>
-                </div>
+                <span className="reading-cover" aria-hidden="true">
+                  <Icon name="book" size={22} />
+                </span>
                 <div className="reading-book-info">
                   <h2>{book.title}</h2>
-                  <p>{book.author || "Your library"}</p>
+                  {book.author && <p>{book.author}</p>}
                   <ReadingAudioStatus repository={repository} book={book} />
                   <progress
                     aria-label={`Reading progress for ${book.title}`}
@@ -225,6 +238,9 @@ export default function ReadingPage({
                     max={book.sentenceCount}
                   />
                   <small>
+                    {book.lang !== lang && (
+                      <span lang={book.lang}>{langName(book.lang)} · </span>
+                    )}
                     {book.progress.finished
                       ? "Finished"
                       : Math.round(
@@ -279,7 +295,7 @@ export default function ReadingPage({
           )}
         </div>
       )}
-      {lang === "ja" && filter === "all" && !needle && (
+      {offerSample && (
         <button
           className="reading-sample"
           onClick={() =>

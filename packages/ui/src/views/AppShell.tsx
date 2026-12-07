@@ -10,6 +10,7 @@ import ErrorBoundary from "./ErrorBoundary";
 import Icon, { type IconName } from "./Icon";
 import {
   navigate,
+  routeToPath,
   PAGE_LABELS,
   PAGES,
   type PageId,
@@ -18,6 +19,7 @@ import {
 
 interface Props {
   route: Route;
+  scrollPositions?: Map<string, number>;
   /** Optional count badge per page (e.g. cards due for review). */
   badges?: Partial<Record<PageId, number>>;
   children: ReactNode;
@@ -47,8 +49,51 @@ function Badge({ count }: { count: number }): ReactNode {
   );
 }
 
-export default function AppShell({ route, badges, children }: Props) {
+export default function AppShell({
+  route, scrollPositions, badges, children,
+}: Props) {
   const active = route.page;
+  const main = useRef<HTMLElement>(null);
+  const path = routeToPath(route);
+  useLayoutEffect(() => {
+    const el = main.current;
+    if (!el) return;
+    const previous = scrollPositions?.get(path) ?? 0;
+    el.scrollTop = previous;
+    // A returning shelf can mount before its rows arrive. Wait until they
+    // fit the saved offset, but let any new gesture take control immediately.
+    let observer: MutationObserver | undefined;
+    function stopRestoring() {
+      observer?.disconnect();
+      observer = undefined;
+    }
+    const remember = () => {
+      if (!observer && scrollPositions) {
+        if (el.scrollTop) scrollPositions.set(path, el.scrollTop);
+        else scrollPositions.delete(path);
+      }
+    };
+    if (el.scrollTop < previous - 1) {
+      observer = new MutationObserver(() => {
+        el.scrollTop = previous;
+        if (el.scrollTop >= previous - 1) stopRestoring();
+      });
+      observer.observe(el, { childList: true, subtree: true });
+      el.addEventListener("pointerdown", stopRestoring);
+      el.addEventListener("wheel", stopRestoring, { passive: true });
+      el.addEventListener("keydown", stopRestoring);
+    }
+    el.addEventListener("scroll", remember, { passive: true });
+    el.addEventListener("click", remember, true);
+    return () => {
+      stopRestoring();
+      el.removeEventListener("click", remember, true);
+      el.removeEventListener("scroll", remember);
+      el.removeEventListener("pointerdown", stopRestoring);
+      el.removeEventListener("wheel", stopRestoring);
+      el.removeEventListener("keydown", stopRestoring);
+    };
+  }, [path, scrollPositions]);
   const bottomNav = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const nav = bottomNav.current;
@@ -136,7 +181,7 @@ export default function AppShell({ route, badges, children }: Props) {
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main ref={main} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {/* Keyed on the route so navigating away from a broken page clears the
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>

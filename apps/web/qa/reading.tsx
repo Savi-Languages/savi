@@ -256,6 +256,23 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/episodes") {
     if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
+    if (fixtureOptions.has("longShelf")) {
+      const episodes = Array.from({ length: 36 }, (_, i) => {
+        const show = "Series " + String(i + 1).padStart(2, "0");
+        return Array.from({ length: i === 32 ? 24 : 1 }, (_, j) => {
+          const title = "S01E" + String(j + 1).padStart(2, "0");
+          return {
+            ...showEpisodes[0],
+            show,
+            title,
+            showId: show,
+            id: show + "/" + title,
+            captureId: "series-" + i + "-" + j,
+          };
+        });
+      }).flat();
+      return respond({ episodes });
+    }
     return respond({ episodes: showFixture ? showEpisodes : [] });
   }
   if (showFixture && path.startsWith("/v2/episodes/")) {
@@ -326,13 +343,22 @@ const sampleFetch: typeof fetch = async (input, init) => {
     (path === "/v2/reading" || path.startsWith("/v2/reading/"))
   )
     return new Response(null, { status: 404 });
-  if (path === "/v2/reading" && method === "GET")
+  if (path === "/v2/reading" && method === "GET") {
+    if (fixtureOptions.has("holdLibrary")) {
+      document.documentElement.dataset.qaHoldingLibrary = "true";
+      await new Promise<void>((resolve) =>
+        window.addEventListener("qa-release-library", () => resolve(), {
+          once: true,
+        }),
+      );
+    }
     return respond({
       books: records.map(readingSummary),
       capabilities: fixtureOptions.has("oldReadingServer")
         ? []
         : ["episode-reading-v1"],
     });
+  }
   if (path === "/v2/reading" && method === "POST") {
     const old = records.find((r) => r.document.id === body.id);
     if (old) return respond(old);
@@ -466,7 +492,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/ai/chat" && body.label?.startsWith("reader-")) {
     if (
-      body.label === "reader-question" && fixtureOptions.has("pendingQuestion")
+      body.label === "reader-question" &&
+      fixtureOptions.has("pendingQuestion")
     ) {
       await new Promise<void>((done) => {
         window.addEventListener("qa:finish-answer", () => done(), {
@@ -484,7 +511,9 @@ const sampleFetch: typeof fetch = async (input, init) => {
     const text =
       body.label === "reader-question"
         ? JSON.stringify({
-            scope: "passage", quote: "雨", answer: "Read it as ame.",
+            scope: "passage",
+            quote: "雨",
+            answer: "Read it as ame.",
           })
         : body.label === "reader-phrase"
           ? input.selected === "雨"
@@ -561,6 +590,7 @@ daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
   const showSearch = useState("");
+  const [scrollPositions] = useState(() => new Map<string, number>());
   const readingFilters = useReadingLibraryFilters();
   if (wordDialog === "episode")
     return (
@@ -578,7 +608,10 @@ function App() {
       onBack={goBack}
     />
   ) : (
-    <AppShell route={{ page: "reading" }}>
+    <AppShell
+      route={route.page === "reading" ? route : { page: "reading" }}
+      scrollPositions={scrollPositions}
+    >
       {route.page === "reading" && route.shows ? (
         <ReadingShowsPage
           showKey={route.showKey}

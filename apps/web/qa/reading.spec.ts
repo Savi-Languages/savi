@@ -186,5 +186,11 @@ test(
     await expect(
       page.getByRole("heading", { name: "二 · 駅までの道", exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Back to reading library" }).click();
+    await expect(page.getByRole("button", { name: /雨の日の手紙/ }))
+      .toBeVisible();
+    await expect(page.getByRole("button", {
+      name: "Read an original Savi short story",
+    })).toHaveCount(0);
   },
 );

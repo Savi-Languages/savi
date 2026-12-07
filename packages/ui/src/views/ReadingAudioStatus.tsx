@@ -13,6 +13,7 @@ export default function ReadingAudioStatus({
     "checking" | "local" | "missing" | "error"
   >("checking");
   useEffect(() => {
+    if (book.source) return;
     let alive = true;
     setState("checking");
     void repository
@@ -26,7 +27,7 @@ export default function ReadingAudioStatus({
     return () => {
       alive = false;
     };
-  }, [repository, book.id]);
+  }, [repository, book.id, book.source]);
   if (book.source)
     return (
       <span className="reading-audio-status">

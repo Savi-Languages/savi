@@ -1,5 +1,38 @@
 import { test, expect } from "@playwright/test";
 const heading = /S01E01/;
+test("show and episode lists keep independent scroll positions", async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("/qa/reading.html?shows&longShelf");
+  await page.getByRole("button", { name: /Read from your shows/ }).click();
+  const main = page.getByRole("main");
+  const scroll = () => main.evaluate((el) => Math.round(el.scrollTop));
+  const show = page.getByRole("button", { name: /Series 33/ });
+  await show.scrollIntoViewIfNeeded();
+  await expect.poll(scroll).toBeGreaterThan(100);
+  const shelfTop = await scroll();
+  await show.click();
+  const first = page.getByRole("button", { name: /S01E01/ });
+  await expect(first).toBeInViewport();
+  expect(await scroll()).toBe(0);
+  const episode = page.getByRole("button", { name: /S01E20/ });
+  await episode.scrollIntoViewIfNeeded();
+  await expect.poll(scroll).toBeGreaterThan(100);
+  const episodeTop = await scroll();
+  await episode.click();
+  await expect(page.getByRole("heading", { name: /S01E20/ })).toBeVisible();
+  await page.getByRole("button", { name: "Back to episodes" }).click();
+  await expect(episode).toBeInViewport();
+  await expect.poll(async () => Math.abs(await scroll() - episodeTop))
+    .toBeLessThan(3);
+  await page.getByRole("button", { name: "← Your shows" }).click();
+  await expect(show).toBeInViewport();
+  await expect.poll(async () => Math.abs(await scroll() - shelfTop))
+    .toBeLessThan(3);
+});
+
 async function openFirst(page: import("@playwright/test").Page, query = "") {
   await page.goto("/qa/reading.html?shows" + query);
   await page.getByRole("button", { name: /Read from your shows/ }).click();

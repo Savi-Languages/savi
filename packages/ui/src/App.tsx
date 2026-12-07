@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   resetAnkiKnowledgeStatus,
   startAnkiKnowledgeSync,
@@ -48,6 +48,7 @@ export default function App({
 }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
+  const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
   const relistenSearch = useState("");
   const readingShowSearch = useState("");
   const readingFilters = useReadingLibraryFilters();
@@ -172,7 +173,7 @@ export default function App({
     // Remount the shell when its top-level destination changes. WKWebView can
     // otherwise retain the previous button's painted selected state while the
     // destination content has already changed.
-    <AppShell key={route.page} route={route}>
+    <AppShell key={route.page} route={route} scrollPositions={scrollPositions}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
           <EpisodeList

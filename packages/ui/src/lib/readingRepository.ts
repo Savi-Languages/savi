@@ -219,7 +219,7 @@ export class ReadingRepository {
       .document.sentences;
   }
 
-  async list(): Promise<{
+  async list(onCached?: (books: ReadingSummary[]) => void): Promise<{
     books: ReadingSummary[];
     offline: boolean;
     serviceMissing?: boolean;
@@ -227,17 +227,32 @@ export class ReadingRepository {
     episodeSyncAvailable?: boolean;
   }> {
     const cached = await this.cache.all<Cached>(this.prefix + "book:");
+    const loadIndex = () =>
+      this.cache.get<ReadingSummary[]>(this.prefix + "index");
+    const summaries = (index: ReadingSummary[], includeLocal: boolean) => {
+      const books = new Map(index.map((book) => [book.id, book]));
+      for (const { record, pending } of cached) {
+        const id = record.document.id;
+        const known = books.get(id);
+        if (pending || (known ? record.version > known.version : includeLocal))
+          books.set(id, readingSummary(record));
+      }
+      return [...books.values()];
+    };
+    let savedIndex: ReadingSummary[] | undefined;
+    if (onCached) {
+      savedIndex = await loadIndex();
+      const preview = summaries(savedIndex ?? [], true);
+      if (preview.length) onCached(preview);
+    }
     try {
       const remote = await this.requestFn<{
         books: ReadingSummary[];
         capabilities?: string[];
       }>("", "GET", undefined, this.scope);
-      const map = new Map(remote.books.map((b) => [b.id, b]));
-      for (const c of cached)
-        if (c.pending) map.set(c.record.document.id, readingSummary(c.record));
       await this.cache.put(this.prefix + "index", remote.books);
       return {
-        books: [...map.values()],
+        books: summaries(remote.books, false),
         episodeSyncAvailable:
           remote.capabilities?.includes("episode-reading-v1") ?? false,
         offline: false,
@@ -248,13 +263,9 @@ export class ReadingRepository {
       const serviceMissing = e instanceof ReadingServiceMissing;
       const index = serviceMissing
         ? []
-        : ((await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ??
-          []);
-      const map = new Map(index.map((b) => [b.id, b]));
-      for (const c of cached)
-        map.set(c.record.document.id, readingSummary(c.record));
+        : (savedIndex ?? (await loadIndex()) ?? []);
       return {
-        books: [...map.values()],
+        books: summaries(index, true),
         offline: true,
         serviceMissing,
         pending: cached.filter((c) => c.pending).length,
@@ -283,8 +294,29 @@ export class ReadingRepository {
           return { record, pending: false };
         });
       } catch (e) {
-        if (cached && unavailable(e)) return cached;
-        throw e;
+        if (!cached || !unavailable(e)) throw e;
+        return withReadingLock(this.key(id) + ":local", async () => {
+          const local = await this.cache.get<Cached>(this.key(id));
+          if (!local) throw e;
+          if (local.pending) return local;
+          // Documents are immutable. The last library refresh can contain a
+          // newer position even if the learner hasn't reopened the full book.
+          const index = await this.cache.get<ReadingSummary[]>(
+            this.prefix + "index",
+          );
+          const summary = index?.find((book) => book.id === id);
+          if (!summary || summary.version <= local.record.version) return local;
+          const record = {
+            document: local.record.document,
+            progress: summary.progress,
+            version: summary.version,
+            updatedAtMs: summary.updatedAtMs,
+          };
+          if (acceptRemote && !acceptRemote(record)) return local;
+          const restored = { record, pending: false };
+          await this.cache.put(this.key(id), restored);
+          return restored;
+        });
       }
     });
   }

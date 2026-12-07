@@ -92,11 +92,12 @@ export function needsDesktopForRelisten(
   return unwired && !audioSyncEnabled;
 }
 
-export function buildShowLibrary(inLang: LibraryEpisode[]): {
+export function buildShowLibrary(
+  inLang: LibraryEpisode[],
+  groups = showGroups(inLang),
+): {
   shows: ShowEntry[];
 } {
-  const groups = showGroups(inLang);
-
   const byKey = new Map<string, LibraryEpisode[]>();
   const ungrouped: LibraryEpisode[] = [];
   for (const ep of inLang) {
