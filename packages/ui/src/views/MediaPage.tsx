@@ -178,9 +178,10 @@ export default function MediaPage({ tab }: Props) {
   const genres = tabSims !== null ? allGenres(tabSims) : [];
   const visible = tabSims !== null ? sortAndFilter(tabSims, sort, filters) : [];
   const filtering =
-    filters !== NO_FILTERS &&
-    tabSims !== null &&
-    visible.length !== tabSims.length;
+    filters.genres.length > 0 ||
+    filters.minRating !== null ||
+    filters.minKnownRatio !== null ||
+    filters.maxWpm !== null;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
@@ -295,28 +296,13 @@ export default function MediaPage({ tab }: Props) {
             "border-dashed border-border bg-surface p-10 text-center"
           }
         >
-          <p className="text-[15px] text-text">Nothing simulated yet.</p>
-          <p className="max-w-md text-sm text-muted">
-            {tabMediaType === "movie"
-              ? "Pick a film, and Savi will run your current vocabulary " +
-                "through its subtitles — predicting how much you'd " +
-                "understand, how many words you'd gain per hour, and how " +
-                "fast it talks."
-              : "Pick a show and season, and Savi will run your current " +
-                "vocabulary through its subtitles — predicting how much " +
-                "you'd understand, how many words you'd gain per hour, and " +
-                "how fast it talks."}
+          <p className="text-[15px] text-text">
+            {tabMediaType === "movie" ? "No films yet" : "No shows yet"}
           </p>
-          <button
-            type="button"
-            onClick={() => setFlow({ open: true, prefill: null })}
-            className={
-              "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
-              "text-accent-ink"
-            }
-          >
-            {simulateLabel}
-          </button>
+          <p className="max-w-md text-sm text-muted">
+            {tabMediaType === "movie" ? "Choose a film" : "Choose a season"} to
+            estimate how much you'd understand and how many words you'd learn.
+          </p>
         </div>
       )}
 
@@ -333,7 +319,9 @@ export default function MediaPage({ tab }: Props) {
           </SettingsGroup>
           {filtering && (
             <p className="-mt-4 text-xs text-muted">
-              {visible.length} of {tabSims.length} shown.{" "}
+              <span role="status">
+                {visible.length} of {tabSims.length} shown
+              </span>{" "}
               <button
                 type="button"
                 className="min-h-11 px-2 text-accent"

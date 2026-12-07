@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/instances";
 import type { MediaTab } from "../lib/navigation";
 import MediaPage, { SimulationExplainer } from "./MediaPage";
+import type { ShowSimulationSummary } from "../lib/types";
 
 // MediaPage pulls the watch library through the daemon; the add-simulation
 // tests below care only about the panel, so the hook is stubbed out whole.
@@ -40,6 +41,30 @@ vi.mock("../lib/showLibrary", () => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it("can clear an active filter even when every film matches", async () => {
+  const film: ShowSimulationSummary = {
+    id: "one", tmdbId: 1, mediaType: "movie", title: "Rain", lang: "ja",
+    rating: 8, genres: ["Drama"], knownRatio: 0.65, gainPerHour: 4,
+    seasonNumber: null, posterUrl: null, episodeCount: 1,
+    totalRuntimeMinutes: 90, gainedCount: 6, seededCount: 12,
+    wordsPerMinute: 60, speakingMs: 1000, tokenCount: 100,
+    reviewsPerDay: 10, viewMinutesPerDay: 30, watchGlossed: false,
+    simDays: 3, createdAtMs: 0,
+  };
+  vi.spyOn(api, "listSimulations").mockResolvedValue({ simulations: [film] });
+  vi.spyOn(api, "engagementStats").mockRejectedValue(Error("offline"));
+  render(createElement(MediaPage, { tab: "movies" }));
+  fireEvent.click(await screen.findByText("Sort and filter"));
+  const known = await screen.findByLabelText("Minimum known (%)");
+  fireEvent.change(known, { target: { value: "30" } });
+  fireEvent.click(screen.getByText("Sort and filter"));
+  expect(screen.getByRole("status").textContent).toBe("1 of 1 shown");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  fireEvent.click(screen.getByText("Sort and filter"));
+  expect((known as HTMLInputElement).value).toBe("");
 });
 
 describe("SimulationExplainer", () => {

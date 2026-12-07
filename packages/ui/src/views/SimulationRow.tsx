@@ -15,6 +15,7 @@ import type { SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
+import "./simulationRow.css";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -46,14 +47,20 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   const [targets, setTargets] = useState<SeasonTargets | null>(null);
   const [targetEpisode, setTargetEpisode] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<ShowSimulationDetail | null>(null);
+  const [loaded, setDetail] = useState<ShowSimulationDetail | null>(null);
   const [detailError, setDetailError] = useState<SaviError | null>(null);
+  const [attempt, retry] = useState(0);
+  const [failedPoster, setFailedPoster] = useState<string | null>(null);
+  // Re-running a simulation updates its timestamp and reuses the row ID.
+  const detail = loaded?.id === sim.id && loaded.createdAtMs === sim.createdAtMs
+    ? loaded : null;
 
   useEffect(() => {
     let alive = true;
     const token = api.token;
     setTargets(null);
     setTargetEpisode(null);
+    if (sim.mediaType !== "tv" || sim.seasonNumber === null) return;
     api
       .getJson<SeasonTargets>(
         `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets` +
@@ -70,29 +77,31 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     return () => {
       alive = false;
     };
-  }, [sim.tmdbId, sim.seasonNumber, sim.lang]);
+  }, [sim.tmdbId, sim.seasonNumber, sim.mediaType, sim.lang]);
 
   // The distribution loads on first expand — the list read stays light.
   useEffect(() => {
     if (!open || detail !== null) return;
     let alive = true;
+    const token = api.token;
+    setDetailError(null);
     api
       .getSimulation(sim.id)
-      .then((d) => alive && setDetail(d))
+      .then((d) => alive && api.token === token && setDetail(d))
       .catch(
         (e) =>
-          alive &&
+          alive && api.token === token &&
           setDetailError(
             toSaviError(e, {
               component: "ui.simulationRow",
-              code: "save_failed",
+              code: "simulation_unloadable",
             }),
           ),
       );
     return () => {
       alive = false;
     };
-  }, [open, detail, sim.id]);
+  }, [open, detail, sim.id, sim.createdAtMs, attempt]);
 
   const tile = generatedTile(`tmdb:${sim.tmdbId}`, sim.title);
   const tooFast = sim.wordsPerMinute > wpm.thresholdWpm;
@@ -104,17 +113,15 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className={
-          "flex w-full items-center gap-4 p-3 text-left transition-colors " +
-          "hover:bg-surface-2 md:p-4"
-        }
+        className="simulation-summary w-full text-left hover:bg-surface-2"
       >
         {/* Poster: the persisted CDN URL, else the deterministic tile. */}
-        {sim.posterUrl !== null ? (
+        {sim.posterUrl && sim.posterUrl !== failedPoster ? (
           <img
             src={sim.posterUrl}
+            onError={() => setFailedPoster(sim.posterUrl)}
             alt=""
-            className="h-20 w-14 shrink-0 rounded-md object-cover"
+            className="h-16 w-full rounded-md object-cover"
             loading="lazy"
           />
         ) : (
@@ -122,7 +129,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             aria-hidden
             style={{ background: tile.background }}
             className={
-              "flex h-20 w-14 shrink-0 items-center justify-center " +
+              "flex h-16 w-full items-center justify-center " +
               "rounded-md text-lg font-semibold text-white/80"
             }
           >
@@ -130,11 +137,11 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
         )}
 
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0">
+          <span className="simulation-title block font-semibold text-text">
+            {sim.title}
+          </span>
           <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="truncate text-[15px] font-medium text-text">
-              {sim.title}
-            </span>
             <span className="text-sm text-muted">
               {seasonLabel(sim.seasonNumber)}
             </span>
@@ -165,27 +172,6 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
           <span
             className={
-              "mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm"
-            }
-          >
-            <span className={knownPctClass(sim.knownRatio)}>
-              {knownPct}% known
-            </span>
-            <span className={wpmClass(sim.wordsPerMinute, wpm)}>
-              {Math.round(sim.wordsPerMinute)} wpm
-            </span>
-            {tooFast && (
-              <span
-                className="inline-flex items-center gap-1 text-xs text-danger"
-                role="note"
-              >
-                <Icon name="warning" size={14} />
-                fast speech
-              </span>
-            )}
-          </span>
-          <span
-            className={
               "mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted"
             }
           >
@@ -199,27 +185,30 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
                 </span>
               </>
             )}
-            {sim.genres.slice(0, 3).map((genre) => (
-              <span
-                key={genre}
-                className="rounded-full border border-border px-1.5 py-px"
-              >
-                {genre}
-              </span>
-            ))}
           </span>
         </span>
 
-        {/* The headline metric, prominent. */}
-        <span className="shrink-0 text-right">
-          <span
-            className={"block text-2xl font-semibold tabular-nums text-accent"}
-          >
-            {sim.gainPerHour.toFixed(1)}
+        <span className="simulation-metrics">
+          <span>
+            <strong className="text-accent">
+              {sim.gainPerHour.toFixed(1)}
+            </strong>
+            <span>Words gained/h</span>
           </span>
-          <span className="block text-xs text-muted">words/h gained</span>
+          <span>
+            <strong className={knownPctClass(sim.knownRatio)}>
+              {knownPct}%
+            </strong>
+            <span>Words known</span>
+          </span>
+          <span>
+            <strong className={wpmClass(sim.wordsPerMinute, wpm)}>
+              {Math.round(sim.wordsPerMinute)}
+            </strong>
+            <span>{tooFast ? "Words/min · fast" : "Words/min"}</span>
+          </span>
         </span>
-        <span className="text-xl text-muted" aria-hidden>
+        <span className="simulation-chevron text-xl text-muted" aria-hidden>
           {open ? "▾" : "›"}
         </span>
       </button>
@@ -239,8 +228,19 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
       )}
       {open && (
         <div className="flex flex-col gap-4 border-t border-border p-4">
+          {sim.genres.length > 0 && (
+            <p className="text-sm text-muted">{sim.genres.join(" · ")}</p>
+          )}
           {detailError !== null && (
-            <FaultNotice fault={detailError} tone="muted" />
+            <div className="grid justify-items-start gap-2">
+              <FaultNotice fault={detailError} />
+              <button
+                className="min-h-12 px-2 font-medium text-accent"
+                onClick={() => retry((n) => n + 1)}
+              >
+                Retry details
+              </button>
+            </div>
           )}
           {detail === null && detailError === null && (
             <p className="text-sm text-muted">Loading details…</p>
