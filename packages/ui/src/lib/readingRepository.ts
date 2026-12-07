@@ -296,6 +296,8 @@ export class ReadingRepository {
           return { record, pending: false };
         });
       } catch (e) {
+        if (!cached && e instanceof ApiError && e.status === 0)
+          throw new ApiError(0, "This book hasn’t downloaded yet.");
         if (!cached || !unavailable(e)) throw e;
         return withReadingLock(this.key(id) + ":local", async () => {
           const local = await this.cache.get<Cached>(this.key(id));

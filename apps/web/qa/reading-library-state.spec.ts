@@ -1,5 +1,23 @@
 import { expect, test } from "@playwright/test";
 
+test("an online-only title explains its first offline open", async ({
+  page,
+}) => {
+  const book = page.getByRole("button", { name: /雨上がりの散歩/ });
+  await page.goto("/qa/reading.html");
+  await expect(book).toBeVisible();
+  await page.goto("/qa/reading.html?failReading=offline");
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await book.click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "This book hasn’t downloaded yet.",
+  );
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await page.goto("/qa/reading.html");
+  await book.click();
+  await expect(page.getByRole("article", { name: "Book text" })).toBeVisible();
+});
+
 test("an interrupted library scan offers a working retry", async ({ page }) => {
   await page.addInitScript(() => {
     const openCursor = IDBObjectStore.prototype.openCursor;
