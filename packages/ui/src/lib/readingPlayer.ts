@@ -311,6 +311,10 @@ export class ReadingPlayer {
     this.restore();
     this.tick();
   }
+  seekBy(offsetMs: number) {
+    // Input and media-session actions may arrive between clock updates.
+    this.seek((this.resumeMs ?? this.audio.currentTime * 1000) + offsetMs);
+  }
   seek(ms: number, armIntensive = true) {
     const restoring = this.resumeMs !== null;
     this.resumeMs = null;

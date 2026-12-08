@@ -72,12 +72,20 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page.getByLabel("Playback speed").selectOption("1.5");
   const audio = page.locator("audio");
   await audio.evaluate((a: HTMLAudioElement) => {
-    a.addEventListener("playing", () => {
-      a.dataset.replayRate = String(a.playbackRate);
-      a.addEventListener("pause", () => {
-        a.dataset.replayStopped = String(a.currentTime);
-      }, { once: true });
-    }, { once: true });
+    a.addEventListener(
+      "playing",
+      () => {
+        a.dataset.replayRate = String(a.playbackRate);
+        a.addEventListener(
+          "pause",
+          () => {
+            a.dataset.replayStopped = String(a.currentTime);
+          },
+          { once: true },
+        );
+      },
+      { once: true },
+    );
   });
   await page
     .getByRole("button", { name: "Replay sentence at half speed", exact: true })
@@ -88,8 +96,10 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await expect(audio).toHaveAttribute("data-replay-stopped", /\d/, {
     timeout: 20_000,
   });
-  expect(Number(await audio.getAttribute("data-replay-stopped")))
-    .toBeCloseTo(3, 1);
+  expect(Number(await audio.getAttribute("data-replay-stopped"))).toBeCloseTo(
+    3,
+    1,
+  );
   expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
   await expect
     .poll(() =>
@@ -106,21 +116,49 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Playback options", exact: true })
     .click();
-  const beforeRewind = await audio.evaluate(
-    (a: HTMLAudioElement) => a.currentTime,
-  );
-  const [rewoundTo] = await Promise.all([
-    audio.evaluate(
-      (a: HTMLAudioElement) =>
-        new Promise<number>((resolve) => {
-          a.addEventListener("seeking", () => resolve(a.currentTime), {
-            once: true,
-          });
-        }),
-    ),
-    page.getByRole("button", { name: "Back 10 seconds", exact: true }).click(),
-  ]);
-  expect(rewoundTo).toBeCloseTo(Math.max(0, beforeRewind - 10), 1);
+  // WebKit delivers seeking asynchronously. By then the decoder can already
+  // be playing at 1.5×. Record the requested offset at the actual click.
+  const back = page.getByRole("button", {
+    name: "Back 10 seconds",
+    exact: true,
+  });
+  await back.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const audio = document.querySelector("audio")!;
+        const clock = Object.getOwnPropertyDescriptor(
+          HTMLMediaElement.prototype,
+          "currentTime",
+        )!;
+        audio.dataset.rewindFrom = String(audio.currentTime);
+        Object.defineProperty(audio, "currentTime", {
+          configurable: true,
+          get: () => clock.get!.call(audio),
+          set: (seconds: number) => {
+            Reflect.deleteProperty(audio, "currentTime");
+            audio.dataset.rewindTarget = String(seconds);
+            audio.addEventListener(
+              "seeked",
+              () => {
+                audio.dataset.rewindLanded = "true";
+              },
+              { once: true },
+            );
+            clock.set!.call(audio, seconds);
+          },
+        });
+      },
+      { once: true, capture: true },
+    );
+  });
+  await back.click();
+  await expect(audio).toHaveAttribute("data-rewind-target", /\d/);
+  const from = Number(await audio.getAttribute("data-rewind-from"));
+  const target = Number(await audio.getAttribute("data-rewind-target"));
+  expect(target).toBeCloseTo(Math.max(0, from - 10), 1);
+  if (Math.abs(from - target) > 0.05)
+    await expect(audio).toHaveAttribute("data-rewind-landed", "true");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Read", exact: true }).click();
   await expect(page.locator(".reading-word rt")).toHaveCount(0);

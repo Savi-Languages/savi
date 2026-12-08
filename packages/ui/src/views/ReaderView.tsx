@@ -452,14 +452,10 @@ export function ReaderSession({
       handle("play", () => void run(() => player.play()));
       handle("pause", () => player.pause());
       handle("seekbackward", (details) =>
-        player.seek(
-          player.snapshot().timeMs - (details.seekOffset ?? 10) * 1000,
-        ),
+        player.seekBy(-(details.seekOffset ?? 10) * 1000),
       );
       handle("seekforward", (details) =>
-        player.seek(
-          player.snapshot().timeMs + (details.seekOffset ?? 10) * 1000,
-        ),
+        player.seekBy((details.seekOffset ?? 10) * 1000),
       );
       handle("seekto", (details) => {
         if (details.seekTime !== undefined)
@@ -1169,7 +1165,7 @@ export function ReaderSession({
                 onBack={() =>
                   void run(async () => {
                     const player = controller.current!;
-                    player.seek(player.snapshot().timeMs - 10000);
+                    player.seekBy(-10000);
                     await player.play();
                   })
                 }
@@ -1654,6 +1650,7 @@ const ReadingPassage = memo(function ReadingPassage({
             return token.lemma ? (
               <ReadingWordButton
                 key={i}
+                aria-current={wordIndex === i || undefined}
                 onHold={
                   onSeek && (token.startMs ?? sentence.startMs) !== undefined
                     ? () => onSeek(token.startMs ?? sentence.startMs!)

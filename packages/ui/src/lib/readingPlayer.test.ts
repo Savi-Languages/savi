@@ -23,6 +23,20 @@ const sentences = [
   { text: "B", startMs: 4000, endMs: 7000 },
 ];
 afterEach(() => vi.useRealTimers());
+it("rewinds from the decoder between timeupdate events", () => {
+  const audio = new AudioStub();
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, []);
+  try {
+    audio.currentTime = 13.5;
+    expect(player.snapshot().timeMs).toBe(0);
+    player.seekBy(-10000);
+    expect(audio.currentTime).toBe(3.5);
+    player.seekBy(-10000);
+    expect(audio.currentTime).toBe(0);
+  } finally {
+    player.dispose();
+  }
+});
 it("studies the last cue when audio ends between milliseconds", async () => {
   const audio = new AudioStub();
   audio.duration = 3.71575;
