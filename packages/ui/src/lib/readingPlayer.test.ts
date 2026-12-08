@@ -101,6 +101,31 @@ it("studies dialogue through sound-only episode cues", async () => {
 });
 
 describe("reading audio", () => {
+  it("settles a clip if WebKit lands late after pausing", async () => {
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      await player.clip(1000, 1500);
+      audio.currentTime = 1.6;
+      player.tick();
+      expect(audio.paused).toBe(true);
+      expect(audio.currentTime).toBe(1.5);
+      // The setter reports success before the decoder finishes seeking.
+      audio.currentTime = 1.86;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.snapshot().timeMs).toBe(1500);
+      // A manual seek supersedes the previous clip's landing position.
+      player.seek(5000);
+      audio.dispatchEvent(new Event("seeked"));
+      expect(audio.currentTime).toBe(5);
+    } finally {
+      player.dispose();
+    }
+  });
+
   it("publishes the restored time at a passage boundary", async () => {
     const audio = Object.assign(new AudioStub(), { readyState: 4 });
     const player = new ReadingPlayer(
@@ -187,6 +212,40 @@ describe("reading audio", () => {
       audio.dispatchEvent(new Event("seeked"));
       expect(player.positionRestored).toBe(true);
       expect(player.snapshot().timeMs).toBe(5013);
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("accepts a resume that advanced before the seek event arrived", () => {
+    vi.useFakeTimers();
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      seeking: false,
+      paused: false,
+    });
+    let time = 0;
+    const seeks: number[] = [];
+    Object.defineProperty(audio, "currentTime", {
+      get: () => time,
+      set: (value) => {
+        seeks.push(value);
+        audio.seeking = true;
+      },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      vi.advanceTimersByTime(400);
+      audio.seeking = false;
+      time = 5.36;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.positionRestored).toBe(true);
+      expect(seeks).toEqual([5]);
+      expect(player.snapshot().timeMs).toBe(5360);
     } finally {
       player.dispose();
     }

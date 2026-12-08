@@ -1,3 +1,4 @@
+import { setPlaybackBoundary } from "../lib/playbackBoundary";
 import {
   captionDialoguePositions,
   isSpokenCaption,
@@ -864,7 +865,7 @@ export default function PlayerView({
       tMs >= clipEnd.current
     ) {
       clipEnd.current = null;
-      audio.setPlaybackBoundary?.(null);
+      setPlaybackBoundary(audio, null);
       audio.pause();
     }
     // Play-time condensation: jump long non-dialogue stretches when the
@@ -1300,7 +1301,7 @@ export default function PlayerView({
       studyingClip.current = false;
       if (clipEnd.current !== null) {
         clipEnd.current = null;
-        audio.setPlaybackBoundary?.(null);
+        setPlaybackBoundary(audio, null);
       }
       userSeekedRef.current = true;
       seekCountRef.current += 1;
@@ -1578,13 +1579,13 @@ export default function PlayerView({
     else seekToMs(start);
     clipEnd.current = end;
     studyingClip.current = true;
-    audio.setPlaybackBoundary?.(end);
+    setPlaybackBoundary(audio, end);
     try {
       await audio.play();
     } catch (error) {
       clipEnd.current = null;
       studyingClip.current = false;
-      audio.setPlaybackBoundary?.(null);
+      setPlaybackBoundary(audio, null);
       throw error;
     }
   };
@@ -2090,7 +2091,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
         onPause={() => {
           if (clipEnd.current !== null && audioRef.current?.paused) {
             clipEnd.current = null;
-            audioRef.current.setPlaybackBoundary?.(null);
+            setPlaybackBoundary(audioRef.current, null);
           }
           wantPlayRef.current = false;
           setPlaying(false);

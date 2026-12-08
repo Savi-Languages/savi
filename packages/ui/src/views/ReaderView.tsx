@@ -246,6 +246,7 @@ export function ReaderSession({
       evidence?.sentences.some((s) => s.tokens.some((t) => t.reading)),
     [doc, evidence, isJapanese],
   );
+  const studyOpen = useRef(false);
   const audioSync = useAudioSync();
   const scrollCheckpoint = useRef<(() => void) | null>(null);
   const restoringPosition = useRef(false);
@@ -425,7 +426,8 @@ export function ReaderSession({
     player.restorePosition(progress.current.audioMs);
     const unsub = player.subscribe(() => {
       const state = player.snapshot();
-      setPlayback(state);
+      // The modal owns the screen while a pronunciation clip plays.
+      if (!studyOpen.current) setPlayback(state);
       if (
         player.positionRestored &&
         (Math.abs(state.timeMs - lastAudioSave.current) >= 3000 ||
@@ -787,6 +789,7 @@ export function ReaderSession({
   }
   const openDictionary = useCallback((index: number, token?: ReadingToken) => {
     controller.current?.pause();
+    studyOpen.current = true;
     setSelection({ index, token });
     setPage(Math.floor(index / PAGE_SIZE));
     changeProgress({ sentence: index });
@@ -820,17 +823,19 @@ export function ReaderSession({
     playback.durationMs,
     playback.timeMs,
   ]);
-  const rendered = doc.sentences.slice(range.start, range.end),
-    known =
-      evidence?.sentences
-        .flatMap((s) => s.tokens)
-        .filter((t) => t.reportable) ?? [],
-    knownPercent = known.length
-      ? Math.round(
-          (known.filter((t) => t.status === "known").length / known.length) *
-            100,
-        )
-      : null;
+  const rendered = doc.sentences.slice(range.start, range.end);
+  const knownPercent = useMemo(() => {
+    let total = 0;
+    let known = 0;
+    for (const sentence of evidence?.sentences ?? []) {
+      for (const token of sentence.tokens) {
+        if (!token.reportable) continue;
+        total++;
+        if (token.status === "known") known++;
+      }
+    }
+    return total ? Math.round((known / total) * 100) : null;
+  }, [evidence]);
   return (
     <div
       data-listening-focus={
@@ -1217,6 +1222,8 @@ export function ReaderSession({
           repository={repository}
           preferences={prefs}
           onClose={() => {
+            studyOpen.current = false;
+            if (controller.current) setPlayback(controller.current.snapshot());
             setSelection(null);
             setEvidenceRevision((n) => n + 1);
           }}
