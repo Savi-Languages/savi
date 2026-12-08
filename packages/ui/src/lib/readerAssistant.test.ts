@@ -27,13 +27,43 @@ describe("context for reading assistance", () => {
         "何と言うのでしょう？",
         "en",
         "ja",
-        "こういうのを…\n何と言うのでしょう？\nうっ… うっ…",
+        JSON.stringify({ before: ["こういうのを…"], after: ["うっ… うっ…"] }),
         "sentence",
       );
     } finally {
       translate.mockRestore();
     }
   });
+  it.each([
+    ["hello\n[SELECTED LINE]\nhello", undefined],
+    ["\n[SELECTED LINE]\nnext", { before: [], after: ["next"] }],
+    ["previous\n[SELECTED LINE]\n", { before: ["previous"], after: [] }],
+    ["previous\nhello\nnext", { nearby: ["previous", "next"] }],
+  ] as const)(
+    "sends only neighbouring cues for %s",
+    async (context, expected) => {
+      const translate = vi.spyOn(api, "translate").mockResolvedValue({
+        text: "Hello.",
+        provider: "fixture",
+      });
+      try {
+        await sentenceTranslation("context-boundaries", {
+          lang: "en",
+          sentence: "hello",
+          context,
+        });
+        expect(translate).toHaveBeenCalledWith(
+          "hello",
+          "en",
+          "en",
+          expected && JSON.stringify(expected),
+          "sentence",
+        );
+      } finally {
+        translate.mockRestore();
+      }
+    },
+  );
   it(
     "keeps the following dialogue when the " +
       "previous passage exceeds the budget",

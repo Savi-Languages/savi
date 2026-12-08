@@ -94,12 +94,10 @@ test(
     const context = await page
       .locator("body")
       .getAttribute("data-translation-context");
-    expect(context?.split("\n")).toEqual([
-      "Opening credits.",
-      "猫。",
-      "雨あめが止んだ。雨。",
-      "道がぬれています。",
-    ]);
+    expect(JSON.parse(context!)).toEqual({
+      before: ["Opening credits.", "猫。"],
+      after: ["道がぬれています。"],
+    });
   },
 );
 

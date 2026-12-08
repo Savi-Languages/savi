@@ -776,6 +776,22 @@ const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(12))
   .then(async () => {
+    if (fixtureOptions.has("restoreV3Translation")) {
+      const key = `account:${repository.scope}:reading-study-v1:translations`;
+      const rows =
+        await repository.cache.get<Array<{ key: string; value: string }>>(key);
+      if (!rows?.length) throw Error("Expected a saved sentence");
+      await repository.cache.put(
+        key,
+        rows.map((row) => ({
+          key: row.key.replace(
+            "contextual-translation-v4",
+            "contextual-translation-v3",
+          ),
+          value: "Previous device translation.",
+        })),
+      );
+    }
     // Older installs can already have an export queued when the app updates.
     if (fixtureOptions.has("pendingAnki")) {
       const item = readingReviewItem(records[0].document, 0, {

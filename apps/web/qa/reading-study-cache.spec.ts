@@ -1,4 +1,13 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+async function openWord(page: Page, query: string) {
+  await page.goto("/qa/reading.html" + query);
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
+  return page.getByRole("dialog", { name: "雨", exact: true });
+}
 
 test("a saved word definition and contextual translation open offline", async ({
   page,
@@ -24,16 +33,8 @@ test("a saved word definition and contextual translation open offline", async ({
       },
     });
   });
-  const open = async (query: string) => {
-    await page.goto("/qa/reading.html" + query);
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
-    return page.getByRole("dialog", { name: "雨", exact: true });
-  };
   for (const query of ["", "?studyOffline=1"]) {
-    const sheet = await open(query);
+    const sheet = await openWord(page, query);
     await expect(
       sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),
     ).toBeVisible();
@@ -59,5 +60,21 @@ test("the word sheet plays both word and sentence audio", async ({ page }) => {
         page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
       )
       .toBeGreaterThan(0);
+  }
+});
+
+test("keeps earlier translations offline and refreshes them online", async ({
+  page,
+}) => {
+  for (const [query, translation] of [
+    ["", "The rain stopped."],
+    ["?studyOffline=1&restoreV3Translation", "Previous device translation."],
+    ["", "The rain stopped."],
+    ["?studyOffline=1", "The rain stopped."],
+  ]) {
+    const sheet = await openWord(page, query);
+    await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+      translation,
+    );
   }
 });

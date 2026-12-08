@@ -172,18 +172,34 @@ export default function WordStudyDialog(props: StudyProps) {
   const loadTranslation = useMemo(() => {
     if (!contextReady) return;
     const scope = repository?.scope ?? readingAccountScope();
-    const cacheKey = JSON.stringify([
-      "contextual-translation-v3",
-      item.episodeId,
-      index,
-      input,
-    ]);
+    const key = (version: number) =>
+      JSON.stringify([
+        `contextual-translation-v${version}`,
+        item.episodeId,
+        index,
+        input,
+      ]);
+    const cacheKey = key(4);
     let pending: Promise<string> | undefined;
     const load = async () => {
       const cached = await studyCache?.translation(input.lang, "en", cacheKey);
       if (readingAccountScope() !== scope) throw Error("Account changed.");
       if (cached) return cached;
-      const text = await sentenceTranslation(scope, input);
+      let text: string;
+      try {
+        text = await sentenceTranslation(scope, input);
+      } catch (error) {
+        if (readingAccountScope() !== scope) throw error;
+        // Retain older device-only study material when the service is offline.
+        // An online visit will refresh it using the separated subtitle context.
+        const previous = await studyCache?.translation(
+          input.lang,
+          "en",
+          key(3),
+        );
+        if (readingAccountScope() !== scope || !previous) throw error;
+        return previous;
+      }
       if (readingAccountScope() !== scope) throw Error("Account changed.");
       await studyCache
         ?.saveTranslation(input.lang, "en", cacheKey, text)

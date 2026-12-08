@@ -16,7 +16,8 @@ export function readingContext(
   const before: string[] = [],
     after: string[] = [];
   const encoder = new TextEncoder();
-  let remaining = 24000 - encoder.encode(marker).length;
+  // Allow for the two JSON arrays used by the sentence translator.
+  let remaining = 24_000 - 32;
   let left = index - 1,
     right = index + 1;
   const min = full ? 0 : Math.max(0, index - 4);
@@ -26,7 +27,7 @@ export function readingContext(
   // on one side must not discard the conversation on the other.
   function append(line: string, side: string[]) {
     if (!line.trim()) return true;
-    const bytes = encoder.encode(line).length + 1;
+    const bytes = encoder.encode(JSON.stringify(line.split("\n"))).length + 1;
     if (bytes > remaining) return false;
     remaining -= bytes;
     side.push(line);
@@ -429,6 +430,23 @@ function nearbyContext(context: string) {
   );
 }
 
+function translationContext(context: string, sentence: string) {
+  const parts = context.split("\n[SELECTED LINE]\n");
+  const lines = (s: string) =>
+    s
+      .split("\n")
+      .filter((line) => line.trim() && line.trim() !== sentence.trim());
+  if (parts.length === 2) {
+    const before = lines(parts[0]);
+    const after = lines(parts[1]);
+    if (before.length || after.length) return JSON.stringify({ before, after });
+  } else {
+    const nearby = lines(context);
+    if (nearby.length) return JSON.stringify({ nearby });
+  }
+  return undefined;
+}
+
 async function translateLine(input: ReaderInput): Promise<string> {
   const session = api.token;
   const translate = (context: string) =>
@@ -436,11 +454,9 @@ async function translateLine(input: ReaderInput): Promise<string> {
       input.sentence,
       "en",
       input.lang,
-      // The translator reads continuous dialogue in source order. The target
-      // is sent separately so only that sentence is translated.
-      context
-        .replace("\n[SELECTED LINE]\n", () => "\n" + input.sentence + "\n")
-        .trim(),
+      // DeepL sometimes continues into the next subtitle when the target
+      // is repeated inside a continuous block of reference dialogue.
+      translationContext(context, input.sentence),
       "sentence",
     );
   let result;
