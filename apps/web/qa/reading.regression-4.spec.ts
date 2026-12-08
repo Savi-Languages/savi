@@ -8,7 +8,8 @@ test("empty dictionary results explain the missing entry", async ({ page }) => {
     .first()
     .click();
   const phrase = page.getByRole("region", { name: "Phrase in context" });
-  await expect(phrase).toContainText("This span crosses a word boundary.");
+  await expect(phrase).toContainText("tree leaves");
+  await expect(phrase).not.toContainText(/boundary|starts inside|ends inside/);
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
 });
 

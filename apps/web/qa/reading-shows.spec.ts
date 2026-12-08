@@ -130,6 +130,11 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.getByRole("button", { name: "← Your shows", exact: true }).click();
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
   const resume = page.getByRole("region", { name: "Continue reading" });
+  await expect(
+    resume.getByRole("button", { name: "QA Show S01E01" }),
+  ).toBeVisible();
+  await expect(resume).not.toContainText("第25節");
+  await page.getByRole("button", { name: "Book details" }).click();
   await expect(resume).toContainText("第25節");
   await page.goto("/qa/reading.html?shows");
   await resume.getByRole("button", { name: /S01E01/ }).click();
@@ -244,7 +249,8 @@ test(
     await openFirst(page, "&slowAudio");
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const timeline = page.getByLabel("Audio position", { exact: true });
-    await expect.poll(async () => Number(await timeline.getAttribute("max")))
+    await expect
+      .poll(async () => Number(await timeline.getAttribute("max")))
       .toBeGreaterThan(5000);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await timeline.fill("5000");
@@ -255,16 +261,17 @@ test(
       .click();
     await page.getByRole("button", { name: "← Reading", exact: true }).click();
     await page.goto("/qa/reading.html?shows&slowAudio");
-    // Capture the first actual media seek. Sampling after a remote browser
-    // has received Pause also counts playback during the test round trip.
+    // WebKit may announce a provisional seek during startup. Verify the
+    // decoder actually finishes a seek near the saved clock.
     await page.evaluate(() => {
       document.addEventListener(
-        "seeking",
+        "seeked",
         (event) => {
           const media = event.target as HTMLMediaElement;
-          media.dataset.firstSeek = String(media.currentTime);
+          if (Math.abs(media.currentTime - 5) < 0.5)
+            media.dataset.restoredAt = String(media.currentTime);
         },
-        { capture: true, once: true },
+        true,
       );
     });
     await page
@@ -272,12 +279,112 @@ test(
       .getByRole("button", { name: /S01E01/ })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect.poll(async () =>
-      Number(await page.locator("audio").getAttribute("data-first-seek")),
-    ).toBeCloseTo(5, 0);
-    await expect.poll(async () => Number(await timeline.inputValue()))
+    await expect
+      .poll(async () =>
+        Number(await page.locator("audio").getAttribute("data-restored-at")),
+      )
+      .toBeCloseTo(5, 0);
+    await expect
+      .poll(async () => Number(await timeline.inputValue()))
       .toBeGreaterThanOrEqual(4900);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     expect(Number(await timeline.inputValue())).toBeGreaterThanOrEqual(4900);
   },
 );
+
+test(
+  "browsing during a silent passage " +
+    "can return to the last spoken " +
+    "line",
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 560 });
+    await openFirst(page, "&slowAudio");
+    const timeline = page.getByRole("slider", { name: "Audio position" });
+    await expect
+      .poll(async () => Number(await timeline.getAttribute("max")))
+      .toBeGreaterThan(8000);
+    await timeline.fill("8000");
+    const current = page.locator('.reading-passage[aria-current="true"]');
+    await expect(current).toHaveAttribute("data-sentence", "2");
+    await expect(current).toBeInViewport();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect(current).not.toHaveAttribute("data-playing", "true");
+    await page.getByRole("region", { name: "Passages", exact: true }).focus();
+    await page.keyboard.press("End");
+    const follow = page.getByRole("button", { name: "Follow audio" });
+    await expect(follow).toBeVisible();
+    await expect(current).not.toBeInViewport();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await follow.click();
+    await expect(current).toHaveAttribute("data-sentence", "2");
+    await expect(current).toBeInViewport({ ratio: 0.9 });
+    await expect(follow).toHaveCount(0);
+  },
+);
+
+test(
+  "dragging the reader timeline previews " +
+    "the time and seeks once on release",
+  async ({ page }) => {
+    await openFirst(page, "&slowAudio");
+    const timeline = page.getByRole("slider", { name: "Audio position" });
+    await expect
+      .poll(async () => Number(await timeline.getAttribute("max")))
+      .toBeGreaterThan(10000);
+    const media = page.locator("audio");
+    await media.evaluate((audio: HTMLAudioElement) => {
+      const clock = Object.getOwnPropertyDescriptor(
+        HTMLMediaElement.prototype,
+        "currentTime",
+      )!;
+      audio.dataset.seeks = "0";
+      Object.defineProperty(audio, "currentTime", {
+        get: () => clock.get!.call(audio),
+        set: (time) => {
+          audio.dataset.seeks = String(Number(audio.dataset.seeks) + 1);
+          clock.set!.call(audio, time);
+        },
+      });
+    });
+    const box = (await timeline.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 4, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.7, y, { steps: 8 });
+    await expect
+      .poll(async () => Number(await timeline.inputValue()))
+      .toBeGreaterThan(10000);
+    await expect(media).toHaveAttribute("data-seeks", "0");
+    await page.mouse.up();
+    await expect(media).toHaveAttribute("data-seeks", "1");
+    await expect
+      .poll(() =>
+        media.evaluate((audio: HTMLAudioElement) => audio.currentTime),
+      )
+      .toBeGreaterThan(10);
+  },
+);
+
+test("sound captions keep the previous spoken passage selected", async ({
+  page,
+}) => {
+  await openFirst(page, "&soundCues&slowAudio");
+  const timeline = page.getByRole("slider", { name: "Audio position" });
+  await expect
+    .poll(async () => Number(await timeline.getAttribute("max")))
+    .toBeGreaterThan(11000);
+  const current = page.locator('.reading-passage[aria-current="true"]');
+  const effect = page.locator('[data-sentence="2"]');
+  await expect(effect).toContainText("（エンジン音）");
+  await timeline.fill("6000");
+  await expect(current).toHaveAttribute("data-sentence", "0");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(current).not.toHaveAttribute("data-playing", "true");
+  await expect(effect).not.toHaveAttribute("aria-current", "true");
+  await expect(current).toHaveAttribute("data-sentence", "3");
+  await expect(current).toHaveAttribute("data-playing", "true");
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await timeline.fill("8000");
+  await expect(current).toHaveAttribute("data-sentence", "0");
+});

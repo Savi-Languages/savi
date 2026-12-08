@@ -1,3 +1,4 @@
+import { captionDialoguePositions } from "../lib/captionDialogue";
 import { matchesLanguage } from "../lib/languageTag";
 import LoadingLabel from "./LoadingLabel";
 import { setPlaybackMediaInfo } from "../lib/playbackElement";
@@ -203,6 +204,11 @@ export default function PlayerView({
     ReadonlyMap<number, AnnotatedToken[]>
   >(new Map());
   const episodeLang = episode.lang ?? sidecar?.lang;
+  const dialogue = useMemo(
+    () => sidecar && captionDialoguePositions(sidecar.lines, episodeLang),
+    [sidecar, episodeLang],
+  );
+  const displayedIndex = dialogue?.[activeIndex] ?? -1;
   const localWords = useMemo(() => {
     const words = new Map<number, AnnotatedToken[]>();
     if (matchesLanguage(episodeLang, "ja") && wordTools.enabled && sidecar) {
@@ -1526,10 +1532,10 @@ export default function PlayerView({
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
-    if (activeIndex < 0) return;
+    if (displayedIndex < 0) return;
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
-    scrollToLine(activeIndex);
-  }, [activeIndex, scrollToLine]);
+    scrollToLine(displayedIndex);
+  }, [displayedIndex, scrollToLine]);
 
   const markUserScroll = () => {
     userScrollAtRef.current = Date.now();
@@ -1694,7 +1700,7 @@ export default function PlayerView({
               }}
               className={[
                 "line",
-                group.positions.includes(activeIndex) ? "active" : "",
+                group.positions.includes(displayedIndex) ? "active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
@@ -1715,11 +1721,11 @@ export default function PlayerView({
                     <span
                       key={line.index}
                       aria-current={
-                        group.positions[index] === activeIndex || undefined
+                        group.positions[index] === displayedIndex || undefined
                       }
                       className={
                         playing &&
-                        group.positions[index] === activeIndex &&
+                        group.positions[index] === displayedIndex &&
                         currentMs >= line.startMs &&
                         currentMs < line.endMs
                           ? "speaking-cue"

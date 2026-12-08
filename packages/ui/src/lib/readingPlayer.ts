@@ -1,4 +1,8 @@
-import { activeReadingIndex, type ReadingSentence } from "./reading";
+import {
+  activeReadingIndex,
+  mostRecentReadingIndex,
+  type ReadingSentence,
+} from "./reading";
 
 // The player already announces these errors beside its controls.
 export class ReadingPlaybackError extends Error {}
@@ -38,6 +42,7 @@ export class ReadingPlayer {
   private timer?: ReturnType<typeof setInterval>;
   private sleepTimer?: ReturnType<typeof setTimeout>;
   private resumeMs: number | null = null;
+  private resumeAttempts = 0;
   private stopAt: number | null = null;
   private stoppedAtBoundary = false;
   private waitingAfter = -1;
@@ -49,6 +54,7 @@ export class ReadingPlayer {
     readonly sentences: ReadingSentence[],
     private hold: () => () => void = () => () => {},
     private onEpisodeEnded?: () => void,
+    private dialogue?: readonly number[],
   ) {
     audio.preservesPitch = true;
     const listen = (name: string, fn: () => void) => {
@@ -132,16 +138,28 @@ export class ReadingPlayer {
       this.restoreRate = null;
     }
   }
+  recentPassage(time: number) {
+    const i = mostRecentReadingIndex(this.sentences, time);
+    return this.dialogue?.[i] ?? i;
+  }
+  private nextPassage(after: number, fromMs = 0) {
+    return this.sentences.findIndex(
+      (s, i) =>
+        i > after &&
+        s.startMs !== undefined &&
+        s.startMs >= fromMs &&
+        (!this.dialogue || this.dialogue[i] === i),
+    );
+  }
+  hasNextPassage(after: number) {
+    return this.nextPassage(after) >= 0;
+  }
   private armIntensive() {
     if (!this.state.intensive) return;
     const time = this.audio.currentTime * 1000;
-    const i = activeReadingIndex(this.sentences, time);
+    const i = this.recentPassage(time);
     const next =
-      i >= 0
-        ? i
-        : this.sentences.findIndex(
-            (s) => s.startMs !== undefined && s.startMs >= time,
-          );
+      i >= 0 && time < this.sentences[i].endMs! ? i : this.nextPassage(i, time);
     if (next >= 0) {
       this.stopAt = this.sentences[next].endMs!;
       this.waitingAfter = next;
@@ -153,6 +171,7 @@ export class ReadingPlayer {
   }
   restorePosition(ms: number) {
     this.resumeMs = Math.max(0, ms);
+    this.resumeAttempts = 0;
     this.tick();
   }
   private resumeIfReady() {
@@ -185,10 +204,28 @@ export class ReadingPlayer {
         if (!available) return;
       }
     }
-    if (Math.abs(this.audio.currentTime - target) > 0.001) {
-      if (this.audio.seeking) return;
+    // WebKit can expose the requested clock immediately and then complete
+    // the first seek at zero as playback starts. Keep the saved position
+    // pending until the decoder has actually settled near the target.
+    if (this.audio.seeking) return;
+    const tolerance = this.resumeAttempts || target === 0 ? 0.125 : 0.001;
+    if (Math.abs(this.audio.currentTime - target) > tolerance) {
+      if (this.resumeAttempts >= 3) {
+        if (!this.audio.paused) this.audio.pause();
+        this.update({
+          error:
+            "Couldn’t resume here. Tap Play to retry or " +
+            "choose a time on the timeline.",
+        });
+        return;
+      }
+      this.resumeAttempts++;
       this.audio.currentTime = target;
-      if (Math.abs(this.audio.currentTime - target) > 0.001) return;
+      if (
+        this.audio.seeking ||
+        Math.abs(this.audio.currentTime - target) > 0.125
+      )
+        return;
     }
     this.resumeMs = null;
     this.stoppedAtBoundary = false;
@@ -232,10 +269,10 @@ export class ReadingPlayer {
   };
   async play() {
     const request = ++this.playRequest;
+    if (this.resumeMs !== null && this.resumeAttempts >= 3)
+      this.resumeAttempts = 0;
     if (this.state.waiting) {
-      const next = this.sentences.findIndex(
-        (s, i) => i > this.waitingAfter && s.startMs !== undefined,
-      );
+      const next = this.nextPassage(this.waitingAfter);
       this.update({ waiting: false });
       if (next >= 0)
         this.audio.currentTime = this.sentences[next].startMs! / 1000;
@@ -275,7 +312,9 @@ export class ReadingPlayer {
     this.tick();
   }
   seek(ms: number, armIntensive = true) {
+    const restoring = this.resumeMs !== null;
     this.resumeMs = null;
+    if (restoring) this.update({ error: "" });
     this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
@@ -337,21 +376,16 @@ export class ReadingPlayer {
   }
   async replay(slow = false, previous = false) {
     const time = this.audio.currentTime * 1000;
-    let i = this.state.waiting
-      ? this.waitingAfter
-      : activeReadingIndex(this.sentences, time);
-    if (i < 0) {
-      for (let n = 0; n < this.sentences.length; n++)
-        if ((this.sentences[n].startMs ?? Infinity) <= time) i = n;
-    }
+    let i = this.state.waiting ? this.waitingAfter : this.recentPassage(time);
     if (previous) {
-      for (let n = i - 1; n >= 0; n--)
-        if (this.sentences[n].startMs !== undefined) {
-          i = n;
-          break;
-        }
+      for (let n = i - 1; n >= 0; n--) {
+        if (this.sentences[n].startMs === undefined) continue;
+        const previousIndex = this.dialogue?.[n] ?? n;
+        if (previousIndex >= 0) i = previousIndex;
+        break;
+      }
     }
-    if (i < 0) i = this.sentences.findIndex((s) => s.startMs !== undefined);
+    if (i < 0) i = this.nextPassage(-1);
     if (i < 0) {
       this.seek(time - 10000);
       await this.play();

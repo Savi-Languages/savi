@@ -77,8 +77,11 @@ const showEpisodes = [1, 2, 10].map((n) => ({
   durationMs: 12000,
   takeCount: 1,
 }));
+const soundCues = fixtureOptions.has("soundCues");
 const cueText = (n: number) =>
-  `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
+  soundCues && n === 2
+    ? "（エンジン音）"
+    : `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
 const showSidecar = {
   title: "QA episode",
   source: "fixture",
@@ -99,6 +102,17 @@ const showSidecar = {
       startMs: 4000,
       endMs: 7000,
     },
+    ...(soundCues
+      ? [
+          {
+            index: 3,
+            text: cueText(3),
+            sourceStartMs: 22000,
+            startMs: 9000,
+            endMs: 11000,
+          },
+        ]
+      : []),
   ],
 };
 const showSubtitles =

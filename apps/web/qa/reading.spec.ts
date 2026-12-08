@@ -36,7 +36,10 @@ test(
     await page.getByText("Choose a word or phrase").click();
     await page.getByRole("button", { name: "Translate selection" }).click();
     await expect(
-      page.locator(".reading-text-selection p[role=status]").last(),
+      page
+        .getByRole("status", { name: "Selection translation" })
+        .locator(".reader-phrase-meaning p")
+        .first(),
     ).toHaveText("rain");
     await page.getByRole("button", { name: "Close 雨", exact: true }).click();
     await page

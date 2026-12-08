@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { captionDialoguePositions } from "./captionDialogue";
 import { ReadingPlayer } from "./readingPlayer";
 class AudioStub extends EventTarget {
   currentTime = 0;
@@ -43,6 +44,48 @@ it("studies the last cue when audio ends between milliseconds", async () => {
     player.dispose();
   }
 });
+it("studies dialogue through sound-only episode cues", async () => {
+  const audio = new AudioStub();
+  const lines = [
+    { text: "♪〜", startMs: 0, endMs: 800 },
+    { text: "行こう", startMs: 1000, endMs: 2400 },
+    { text: "（エンジン音）", startMs: 2000, endMs: 3000 },
+    { text: "読める字幕" },
+    { text: "待って", startMs: 4000, endMs: 5000 },
+  ];
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    lines,
+    undefined,
+    undefined,
+    captionDialoguePositions(lines, "ja"),
+  );
+  try {
+    expect(player.recentPassage(500)).toBe(-1);
+    expect(player.recentPassage(2300)).toBe(1);
+    expect(player.recentPassage(3700)).toBe(1);
+    expect(player.recentPassage(4100)).toBe(4);
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = 0.9;
+    player.tick();
+    expect(player.snapshot().playing).toBe(true);
+    audio.currentTime = 2.4;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: 1, waiting: true });
+    await player.play();
+    expect(audio.currentTime).toBe(4);
+    player.seek(2800);
+    await player.replay();
+    expect(audio.currentTime).toBe(1);
+    player.seek(4200);
+    await player.replay(false, true);
+    expect(audio.currentTime).toBe(1);
+  } finally {
+    player.dispose();
+  }
+});
+
 describe("reading audio", () => {
   it("publishes the restored time at a passage boundary", async () => {
     const audio = Object.assign(new AudioStub(), { readyState: 4 });
@@ -96,6 +139,81 @@ describe("reading audio", () => {
       player.dispose();
     }
   });
+  it("keeps the resume target through an optimistic browser seek", () => {
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      seeking: false,
+    });
+    const attempts: number[] = [];
+    let clock = 0;
+    Object.defineProperty(audio, "currentTime", {
+      get: () => clock,
+      set: (target: number) => {
+        clock = target;
+        audio.seeking = true;
+        attempts.push(target);
+      },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      audio.dispatchEvent(new Event("canplay"));
+      expect(player.positionRestored).toBe(false);
+      expect(attempts).toEqual([5]);
+      clock = 0.01;
+      audio.seeking = false;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(attempts).toEqual([5, 5]);
+      expect(player.positionRestored).toBe(false);
+      clock = 5.013;
+      audio.seeking = false;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.positionRestored).toBe(true);
+      expect(player.snapshot().timeMs).toBe(5013);
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it(
+    "bounds rejected resume seeks and " +
+      "lets the listener choose a new " +
+      "time",
+    () => {
+      const audio = Object.assign(new AudioStub(), { readyState: 4 });
+      const attempts: number[] = [];
+      let clock = 0;
+      Object.defineProperty(audio, "currentTime", {
+        get: () => clock,
+        set: (target: number) => {
+          attempts.push(target);
+          if (target < 3) clock = target;
+        },
+      });
+      const player = new ReadingPlayer(
+        audio as unknown as HTMLAudioElement,
+        sentences,
+      );
+      try {
+        player.restorePosition(5000);
+        for (let i = 0; i < 10; i++)
+          audio.dispatchEvent(new Event("timeupdate"));
+        expect(attempts).toEqual([5, 5, 5]);
+        expect(player.positionRestored).toBe(false);
+        expect(player.snapshot().error).toContain("choose a time");
+        player.seek(2000);
+        expect(player.positionRestored).toBe(true);
+        expect(player.snapshot().timeMs).toBe(2000);
+        expect(player.snapshot().error).toBe("");
+      } finally {
+        player.dispose();
+      }
+    },
+  );
+
   it("clamps an old bookmark once a shorter replacement has loaded", () => {
     const audio = Object.assign(new AudioStub(), {
       readyState: 4,

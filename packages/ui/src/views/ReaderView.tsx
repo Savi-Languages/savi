@@ -12,6 +12,7 @@ import {
   type CSSProperties,
 } from "react";
 import Icon from "./Icon";
+import { captionDialoguePositions } from "../lib/captionDialogue";
 import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
@@ -161,6 +162,10 @@ export function ReaderSession({
 }) {
   const { document: doc } = initial;
   const isJapanese = matchesLanguage(doc.lang, "ja");
+  const dialogue = useMemo(
+    () => doc.source && captionDialoguePositions(doc.sentences, doc.lang),
+    [doc],
+  );
   const [record, setRecord] = useState(initial),
     [hasCloudCopy, setHasCloudCopy] = useState(initial.version > 0),
     [error, setError] = useState(""),
@@ -223,6 +228,8 @@ export function ReaderSession({
     [audioRevision, setAudioRevision] = useState(0),
     [playback, setPlayback] = useState(blankPlayback);
   const [episodeEnded, setEpisodeEnded] = useState(false);
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const scrub = useRef<{ pointerId: number; ms?: number } | null>(null);
   const audio = useRef<HTMLAudioElement>(null),
     controller = useRef<ReadingPlayer | null>(null),
     scroll = useRef<HTMLDivElement>(null),
@@ -410,6 +417,7 @@ export function ReaderSession({
         );
         setEpisodeEnded(true);
       },
+      dialogue,
     );
     controller.current = player;
     player.setRate(prefs.rate);
@@ -482,7 +490,7 @@ export function ReaderSession({
         }
       }
     };
-  }, [audioUrl, doc.id]);
+  }, [audioUrl, doc, dialogue]);
   useEffect(() => {
     controller.current?.setRate(prefs.rate);
   }, [prefs.rate]);
@@ -580,12 +588,47 @@ export function ReaderSession({
       }
     }
   }, [range]);
-  const currentPassage =
+  function seekTimeline(ms: number) {
+    const player = controller.current;
+    if (!player) return;
+    const wasPlaying = player.snapshot().playing;
+    player.seek(ms);
+    setFollow(true);
+    if (!wasPlaying) {
+      const index = player.recentPassage(ms);
+      if (index >= 0) jump(index, false, false);
+    }
+  }
+  function finishScrub(pointerId: number, commit: boolean) {
+    if (scrub.current?.pointerId !== pointerId) return;
+    const ms = scrub.current.ms;
+    scrub.current = null;
+    setScrubMs(null);
+    if (commit && ms !== undefined) seekTimeline(ms);
+  }
+
+  useEffect(() => {
+    // Let the browser thumb own the drag. Capturing its pointer on the input
+    // itself prevents subsequent native thumb movement in WebKit.
+    const release = (e: PointerEvent) => finishScrub(e.pointerId, true);
+    const cancel = (e: PointerEvent) => finishScrub(e.pointerId, false);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, [doc.sentences]);
+  const timedPassage =
     playback.active >= 0
       ? playback.active
       : audioUrl && playback.durationMs > 0
         ? mostRecentReadingIndex(doc.sentences, playback.timeMs)
         : -1;
+  const currentPassage = dialogue?.[timedPassage] ?? timedPassage;
+  const spoken = doc.sentences[currentPassage];
+  const speaking =
+    !!spoken && playback.playing && playback.timeMs < spoken.endMs!;
   useEffect(() => {
     if (
       !follow ||
@@ -626,6 +669,8 @@ export function ReaderSession({
     if (!root) return;
     let timer: ReturnType<typeof setTimeout>;
     let dirty = false;
+    // Only a gesture that actually scrolls the transcript suspends follow.
+    let scrollIntentUntil = 0;
     const checkpoint = () => {
       if (!dirty || restoringPosition.current) return;
       dirty = false;
@@ -642,13 +687,38 @@ export function ReaderSession({
     scrollCheckpoint.current = checkpoint;
     const update = () => {
       if (restoringPosition.current) return;
+      if (performance.now() < scrollIntentUntil) {
+        const state = controller.current?.snapshot();
+        if (state?.playing || state?.waiting) setFollow(false);
+      }
       dirty = true;
       clearTimeout(timer);
       timer = setTimeout(checkpoint, 250);
     };
     root.addEventListener("scroll", update, { passive: true });
-    const userScroll = () => {
+    const userScroll = (event: Event) => {
       restoringPosition.current = false;
+      if (event.type === "pointerdown") {
+        const pointer = event as PointerEvent;
+        if (
+          pointer.pointerType !== "mouse" ||
+          pointer.target !== root ||
+          pointer.offsetX < root.clientWidth
+        )
+          return;
+      }
+      if (
+        event instanceof KeyboardEvent &&
+        !["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(
+          event.key,
+        )
+      )
+        return;
+      if (event instanceof WheelEvent && (!event.deltaY || event.ctrlKey))
+        return;
+      if ("touches" in event && (event as TouchEvent).touches.length !== 1)
+        return;
+      scrollIntentUntil = performance.now() + 350;
     };
     const inputs = ["pointerdown", "wheel", "touchmove", "keydown"] as const;
     for (const event of inputs)
@@ -742,11 +812,7 @@ export function ReaderSession({
   );
   const continueLabel = useMemo(() => {
     if (!playback.waiting) return "Continue to next sentence";
-    if (
-      doc.sentences.some(
-        (s, i) => i > playback.active && s.startMs !== undefined,
-      )
-    )
+    if (controller.current?.hasNextPassage(playback.active))
       return "Continue to next sentence";
     return playback.timeMs >= playback.durationMs
       ? "Finish listening"
@@ -829,7 +895,21 @@ export function ReaderSession({
             Read
           </button>
         </div>
-        {knownPercent !== null && <span>{knownPercent}% known</span>}
+        {!follow && currentPassage >= 0 ? (
+          <button
+            className="reading-follow"
+            onClick={(event) => {
+              setFollow(true);
+              jump(currentPassage, false, false);
+              if (event.detail === 0)
+                scroll.current?.focus({ preventScroll: true });
+            }}
+          >
+            Follow audio
+          </button>
+        ) : (
+          knownPercent !== null && <span>{knownPercent}% known</span>
+        )}
       </div>
       {!hasAnkiFileExport() && (
         <ReadingExportQueue
@@ -854,7 +934,27 @@ export function ReaderSession({
           )}
         </div>
       )}
-      <div className="reading-scroll" ref={scroll}>
+      <div
+        className="reading-scroll"
+        ref={scroll}
+        tabIndex={0}
+        role="region"
+        aria-label="Passages"
+        onKeyDown={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            (event.key !== "Home" && event.key !== "End") ||
+            event.altKey ||
+            event.metaKey ||
+            event.shiftKey
+          )
+            return;
+          event.preventDefault();
+          setFollow(false);
+          const index = event.key === "Home" ? 0 : doc.sentences.length - 1;
+          jump(index, false, prefs.mode === "read");
+        }}
+      >
         <article className="reading-paper" aria-label="Book text">
           {range.start > 0 && (
             <button
@@ -888,11 +988,10 @@ export function ReaderSession({
                 chapter={chaptersByIndex.get(index)}
                 evidence={evidenceByIndex.get(index)}
                 active={currentPassage === index}
-                playing={playback.active === index && playback.playing}
+                playing={currentPassage === index && speaking}
                 listen={prefs.mode === "listen"}
                 timeMs={
-                  playback.active === index &&
-                  (playback.playing || playback.waiting)
+                  currentPassage === index && (speaking || playback.waiting)
                     ? playback.timeMs
                     : -1
                 }
@@ -947,17 +1046,6 @@ export function ReaderSession({
           )}
         </article>
       </div>
-      {prefs.mode === "listen" && !follow && (
-        <button
-          className="reading-follow"
-          onClick={() => {
-            setFollow(true);
-            if (playback.active >= 0) jump(playback.active);
-          }}
-        >
-          Follow audio ↓
-        </button>
-      )}
       <footer
         className="reading-audio-bar"
         data-waiting={playback.waiting || undefined}
@@ -981,11 +1069,11 @@ export function ReaderSession({
             >
               {continueLabel === "Finish listening" ? "Done" : "Continue →"}
             </button>
-            <button
-              onClick={() => openDictionary(Math.max(0, playback.active))}
-            >
-              Study sentence
-            </button>
+            {currentPassage >= 0 && (
+              <button onClick={() => openDictionary(currentPassage)}>
+                Study sentence
+              </button>
+            )}
           </div>
         )}
         <PlaybackElement
@@ -1035,7 +1123,7 @@ export function ReaderSession({
                   aria-label="Audio position"
                   aria-valuetext={
                     playback.durationMs > 0
-                      ? time(playback.timeMs)
+                      ? time(scrubMs ?? playback.timeMs)
                       : "Waiting for audio duration"
                   }
                   type="range"
@@ -1043,12 +1131,23 @@ export function ReaderSession({
                   max={playback.durationMs || 1}
                   step="100"
                   disabled={playback.durationMs <= 0}
-                  value={Math.min(playback.timeMs, playback.durationMs || 1)}
-                  onChange={(e) =>
-                    controller.current?.seek(Number(e.target.value))
-                  }
+                  value={Math.min(
+                    scrubMs ?? playback.timeMs,
+                    playback.durationMs || 1,
+                  )}
+                  onPointerDown={(e) => {
+                    if (!e.isPrimary || e.button !== 0) return;
+                    scrub.current = { pointerId: e.pointerId };
+                  }}
+                  onChange={(e) => {
+                    const ms = Number(e.target.value);
+                    if (scrub.current) {
+                      scrub.current.ms = ms;
+                      setScrubMs(ms);
+                    } else seekTimeline(ms);
+                  }}
                 />
-                <span>{time(playback.timeMs)}</span>
+                <span>{time(scrubMs ?? playback.timeMs)}</span>
                 <span>
                   {playback.durationMs > 0 ? time(playback.durationMs) : "–:––"}
                 </span>
