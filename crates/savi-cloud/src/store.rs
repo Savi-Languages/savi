@@ -643,6 +643,43 @@ pub trait Store: Send + Sync {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn discovery_assessments(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+        keys: &[String],
+    ) -> anyhow::Result<crate::watch_discovery::AssessedCues>;
+    async fn watch_review_at_source(
+        &self,
+        user: &str,
+        cue: &crate::watch_review::SaveItem,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+    async fn discovery_focuses(
+        &self,
+        user: &str,
+        lang: &str,
+        keys: Option<&[String]>,
+    ) -> anyhow::Result<Vec<String>>;
+    async fn discovery_hovers(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+    ) -> anyhow::Result<crate::watch_discovery::HoverHistory>;
+    async fn discoveries_used(
+        &self,
+        user: &str,
+        start: i64,
+        end: i64,
+    ) -> anyhow::Result<usize> {
+        Ok(self
+            .watch_review_list(user)
+            .await?
+            .iter()
+            .filter(|i| crate::watch_review::discovery_in_day(i, start, end))
+            .count())
+    }
     async fn watch_review_get(
         &self,
         user: &str,
@@ -1493,6 +1530,134 @@ impl Store for InMemoryStore {
             .collect();
         rows.sort_by_key(|v| std::cmp::Reverse(v.1));
         Ok(rows.into_iter().take(100).map(|v| v.0).collect())
+    }
+    async fn discovery_assessments(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+        keys: &[String],
+    ) -> anyhow::Result<crate::watch_discovery::AssessedCues> {
+        let inner = self.inner.lock().unwrap();
+        let mut result = crate::watch_discovery::AssessedCues::default();
+        let requested: HashSet<_> = keys.iter().collect();
+        for ((owner, key), (raw, _)) in &inner.watch_context {
+            if owner != user || !key.starts_with("decision:") {
+                continue;
+            }
+            if requested.contains(key) {
+                result.keys.insert(key.clone());
+            } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw)
+            {
+                if v["lang"] == lang
+                    && v["episodeId"] == episode
+                    && v["textTiming"] == "untimed"
+                {
+                    if let Some(text) = v["lineText"].as_str() {
+                        result
+                            .untimed
+                            .insert(crate::watch_discovery::norm(text));
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+    async fn discovery_focuses(
+        &self,
+        user: &str,
+        lang: &str,
+        keys: Option<&[String]>,
+    ) -> anyhow::Result<Vec<String>> {
+        let inner = self.inner.lock().unwrap();
+        let focuses: std::collections::BTreeSet<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((owner, _), i)| owner == user && i.lang == lang)
+            .map(|(_, i)| &i.focus)
+            .filter(|f| {
+                !f.is_empty()
+                    && keys.is_none_or(|k| {
+                        k.contains(&crate::watch_discovery::norm(f))
+                    })
+            })
+            .cloned()
+            .collect();
+        Ok(focuses.into_iter().collect())
+    }
+    async fn discovery_hovers(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+    ) -> anyhow::Result<crate::watch_discovery::HoverHistory> {
+        let inner = self.inner.lock().unwrap();
+        let mut items: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((owner, _), i)| {
+                owner == user && i.lang == lang && i.kind == "hover"
+            })
+            .map(|(_, i)| i)
+            .collect();
+        let starts = items
+            .iter()
+            .filter(|i| i.episode_id == episode && i.text_timing == "timed")
+            .map(|i| i.line_start_ms)
+            .collect();
+        let untimed = items
+            .iter()
+            .filter(|i| i.episode_id == episode && i.text_timing == "untimed")
+            .map(|i| crate::watch_discovery::norm(&i.line_text))
+            .collect();
+        items.sort_unstable_by(|a, b| {
+            b.created_at_ms.cmp(&a.created_at_ms).then(a.id.cmp(&b.id))
+        });
+        let mut recent: Vec<_> = items.into_iter().take(100).cloned().collect();
+        crate::watch_review::fold_actions(
+            &mut recent,
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        let choices = recent
+            .iter()
+            .map(crate::watch_discovery::hover_choice)
+            .collect();
+        Ok(crate::watch_discovery::HoverHistory {
+            starts,
+            untimed,
+            choices,
+        })
+    }
+    async fn watch_review_at_source(
+        &self,
+        user: &str,
+        cue: &crate::watch_review::SaveItem,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((owner, _), row)| {
+                owner == user
+                    && row.lang == cue.lang
+                    && row.episode_id == cue.episode_id
+                    && row.line_start_ms == cue.line_start_ms
+                    && row.text_timing == cue.text_timing
+                    && (cue.text_timing != "untimed"
+                        || row.line_text.trim() == cue.line_text.trim())
+            })
+            .map(|(_, row)| row.clone())
+            .collect();
+        if let Some(actions) = inner.watch_actions.get(user) {
+            crate::watch_review::fold_actions(&mut rows, actions);
+        }
+        Ok(rows.into_iter().min_by(|a, b| {
+            a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))
+        }))
     }
     async fn watch_review_list(
         &self,
@@ -2744,6 +2909,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0034_watch_review_shelf.sql",
         include_str!("../migrations/0034_watch_review_shelf.sql"),
     ),
+    (
+        "0035_watch_discovery_usage.sql",
+        include_str!("../migrations/0035_watch_discovery_usage.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3731,6 +3900,47 @@ mod pg {
             .fetch_all(&self.pool)
             .await?)
         }
+        async fn discovery_assessments(
+            &self,
+            user: &str,
+            lang: &str,
+            episode: &str,
+            keys: &[String],
+        ) -> anyhow::Result<crate::watch_discovery::AssessedCues> {
+            shelf::discovery_assessments(self, user, lang, episode, keys).await
+        }
+        async fn discovery_focuses(
+            &self,
+            user: &str,
+            lang: &str,
+            keys: Option<&[String]>,
+        ) -> anyhow::Result<Vec<String>> {
+            shelf::discovery_focuses(self, user, lang, keys).await
+        }
+        async fn discovery_hovers(
+            &self,
+            user: &str,
+            lang: &str,
+            episode: &str,
+        ) -> anyhow::Result<crate::watch_discovery::HoverHistory> {
+            shelf::discovery_hovers(self, user, lang, episode).await
+        }
+        async fn discoveries_used(
+            &self,
+            user: &str,
+            start: i64,
+            end: i64,
+        ) -> anyhow::Result<usize> {
+            let mut connection = self.pool.acquire().await?;
+            shelf::discoveries_used(&mut connection, user, start, end).await
+        }
+        async fn watch_review_at_source(
+            &self,
+            user: &str,
+            cue: &crate::watch_review::SaveItem,
+        ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+            shelf::at_source(self, user, cue).await
+        }
         async fn watch_review_get(
             &self,
             user: &str,
@@ -3853,52 +4063,14 @@ mod pg {
                 return Ok(Some(item));
             }
             if crate::watch_review::needs_admission_check(&item, &action) {
-                // Only admission consults competing learning points and the
-                // learner's daily budget. Replaying, grading or archiving a
-                // saved line requires just that line and its own action log.
-                let rows = sqlx::query(
-                    "SELECT payload,due_at_ms,dismissed FROM \
-                 watch_review WHERE user_id=$1",
-                )
-                .bind(user)
-                .fetch_all(&mut *tx)
-                .await?;
-                let mut items: Vec<crate::watch_review::WatchItem> = rows
-                    .iter()
-                    .map(|r| -> anyhow::Result<_> {
-                        let mut i = serde_json::from_str::<
-                            crate::watch_review::WatchItem,
-                        >(
-                            r.get::<&str, _>("payload")
-                        )?;
-                        i.due_at_ms = r.get("due_at_ms");
-                        i.dismissed = r.get("dismissed");
-                        Ok(i)
-                    })
-                    .collect::<anyhow::Result<_>>()?;
-                let raw: Vec<String> = sqlx::query_scalar(
-                    "SELECT payload FROM \
-                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
-                )
-                .bind(user)
-                .fetch_all(&mut *tx)
-                .await?;
-                let actions =
-                    raw.iter()
-                        .map(|r| {
-                            serde_json::from_str::<
-                                crate::watch_review::WatchAction,
-                            >(r)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                crate::watch_review::fold_actions(&mut items, &actions);
-                crate::watch_review::check_admission(
-                    &items,
-                    &actions,
-                    &action,
+                shelf::check_admission(
+                    &mut tx,
+                    user,
+                    &item,
+                    action.at_ms,
                     daily_limit,
                 )
-                .map_err(anyhow::Error::msg)?;
+                .await?;
             }
             crate::watch_review::apply_action(&mut item, &action)
                 .map_err(anyhow::Error::msg)?;
@@ -3917,11 +4089,11 @@ mod pg {
                 "UPDATE watch_review SET shelf=$3::jsonb
                  WHERE user_id=$1 AND id=$2",
             )
-                .bind(user)
-                .bind(&action.item_id)
-                .bind(crate::watch_shelf::projection(&item).to_string())
-                .execute(&mut *tx)
-                .await?;
+            .bind(user)
+            .bind(&action.item_id)
+            .bind(crate::watch_shelf::projection(&item).to_string())
+            .execute(&mut *tx)
+            .await?;
             tx.commit().await?;
             Ok(Some(item))
         }

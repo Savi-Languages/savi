@@ -141,7 +141,8 @@ fn identity(item: &WatchItem) -> (String, String) {
             fancy_regex::Regex::new(concat!(
                 r"(?i)^(?:(.+?)\s+)?s([0-9]{1,3})e([0-9]{1,4})",
                 r"(?:\s+episode\s+([0-9]{1,4}))?$",
-            )).unwrap()
+            ))
+            .unwrap()
         });
     let show = show(item);
     let title = title(item);
@@ -180,6 +181,7 @@ pub fn projection(item: &WatchItem) -> Value {
         "sortShow": sort_key(show(item)), "sortTitle": sort_key(&title),
         "search": search_key(&format!("{} {title}", show(item))),
         "episodeTitle": title, "focus": item.focus.trim(),
+        "focusKey": crate::watch_discovery::norm(&item.focus),
         "readyAtMs": ready_at(item), "dueAtMs": item.due_at_ms,
         "state": item.state, "dismissed": item.dismissed,
         "feedback": item.feedback,

@@ -85,6 +85,33 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) context: Vec<String>,
 }
+pub(crate) fn timed_id(
+    lang: &str,
+    episode: &str,
+    start: i64,
+    focus: &str,
+) -> String {
+    let key = serde_json::to_vec(&(lang, episode, start, focus)).unwrap();
+    format!("{:x}", Sha256::digest(key))
+}
+
+pub(crate) fn untimed_id(
+    lang: &str,
+    episode: &str,
+    text: &str,
+    focus: &str,
+) -> String {
+    let key = serde_json::to_vec(&(
+        "untimed",
+        lang,
+        episode,
+        text.trim(),
+        focus.trim(),
+    ))
+    .unwrap();
+    format!("{:x}", Sha256::digest(key))
+}
+
 pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -176,30 +203,16 @@ async fn save_inner(
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
-    let key = serde_json::to_vec(&(
-        b.lang.as_str(),
-        b.episode_id.as_str(),
-        b.line_start_ms,
-        if b.kind == "hover" {
+    let id = if b.text_timing == "untimed" {
+        untimed_id(&b.lang, &b.episode_id, &b.line_text, &b.focus)
+    } else {
+        let focus = if b.kind == "hover" {
             ""
         } else {
             b.focus.trim()
-        },
-    ))
-    .unwrap();
-    let key = if b.text_timing == "untimed" {
-        serde_json::to_vec(&(
-            "untimed",
-            &b.lang,
-            &b.episode_id,
-            b.line_text.trim(),
-            b.focus.trim(),
-        ))
-        .unwrap()
-    } else {
-        key
+        };
+        timed_id(&b.lang, &b.episode_id, b.line_start_ms, focus)
     };
-    let id = format!("{:x}", Sha256::digest(key));
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -208,19 +221,8 @@ async fn save_inner(
             .target_locks
             .builder_lock(&format!("watch-interest:{user}:{id}"));
         _guard = lock.lock_owned().await;
-        if let Some(existing) = s
-            .store
-            .watch_review_list(&user)
-            .await?
-            .into_iter()
-            .find(|v| {
-                v.lang == b.lang
-                    && v.episode_id == b.episode_id
-                    && v.line_start_ms == b.line_start_ms
-                    && v.text_timing == b.text_timing
-                    && (b.text_timing != "untimed"
-                        || v.line_text.trim() == b.line_text.trim())
-            })
+        if let Some(existing) =
+            s.store.watch_review_at_source(&user, &b).await?
         {
             if let Some(image) = &screenshot {
                 s.store.watch_context_put(&user, &image_key, image).await?;
@@ -489,8 +491,23 @@ pub fn apply_action(
 }
 
 pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
+    if actions.is_empty() || items.is_empty() {
+        return;
+    }
+    if let [item] = items {
+        for action in actions {
+            if action.item_id == item.id {
+                let _ = apply_action(item, action);
+            }
+        }
+        return;
+    }
+    let mut by_id = std::collections::HashMap::with_capacity(items.len());
+    for item in items {
+        by_id.entry(item.id.clone()).or_insert(item);
+    }
     for action in actions {
-        if let Some(item) = items.iter_mut().find(|i| i.id == action.item_id) {
+        if let Some(item) = by_id.get_mut(&action.item_id) {
             let _ = apply_action(item, action);
         }
     }
@@ -506,6 +523,31 @@ pub fn needs_admission_check(item: &WatchItem, action: &WatchAction) -> bool {
                 )))
 }
 
+pub(crate) fn discovery_in_day(item: &WatchItem, start: i64, end: i64) -> bool {
+    item.kind == "discovery"
+        && item.admitted_at_ms.is_some_and(|t| start <= t && t < end)
+}
+
+pub(crate) const DUPLICATE_POINT: &str = concat!(
+    "This learning point is already in review. ",
+    "Keep this context as a bookmark."
+);
+
+pub(crate) fn competing_point(
+    candidate: &WatchItem,
+    other: &WatchItem,
+) -> bool {
+    candidate.id != other.id
+        && other.state == "scheduled"
+        && !other.dismissed
+        && candidate.lang == other.lang
+        && candidate.learning_kind == other.learning_kind
+        && !candidate.focus.trim().is_empty()
+        && candidate.meaning.trim() == other.meaning.trim()
+        && crate::watch_discovery::norm(&candidate.focus)
+            == crate::watch_discovery::norm(&other.focus)
+}
+
 pub fn check_admission(
     items: &[WatchItem],
     actions: &[WatchAction],
@@ -519,67 +561,54 @@ pub fn check_admission(
         return Ok(());
     }
     let discovery = candidate.kind == "discovery";
-    {
-        let focus: String = candidate
-            .focus
-            .split_whitespace()
-            .collect::<String>()
-            .to_lowercase();
-        if !focus.is_empty()
-            && items.iter().any(|other| {
-                other.id != candidate.id
-                    && !other.dismissed
-                    && other.state == "scheduled"
-                    && other.lang == candidate.lang
-                    && other.learning_kind == candidate.learning_kind
-                    && other
-                        .focus
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_lowercase()
-                        == focus
-                    && other.meaning.trim() == candidate.meaning.trim()
-            })
-        {
-            return Err(
-                "This learning point is already in review. Keep this context \
-                 as \
-                     a bookmark.",
-            );
-        }
+    if items.iter().any(|other| competing_point(candidate, other)) {
+        return Err(DUPLICATE_POINT);
     }
     let start = action.at_ms.div_euclid(86_400_000) * 86_400_000;
-    let admissions = actions
-        .iter()
-        .filter(|a| {
-            (a.action == "admit"
-                || (discovery
-                    && matches!(
-                        a.action.as_str(),
-                        "episode_good" | "episode_again"
-                    )
-                    && items.iter().any(|i| {
-                        i.id == a.item_id && i.admitted_at_ms == Some(a.at_ms)
-                    })))
-                && a.at_ms >= start
-                && a.at_ms < start + 86_400_000
-                && items.iter().any(|i| {
-                    i.id == a.item_id && (i.kind == "discovery") == discovery
-                })
-        })
-        .count();
+    let end = start + 86_400_000;
+    let admissions = if discovery {
+        // A grade or re-admission can touch the same discovery more than
+        // once. Match the distinct items shown in the daily allowance.
+        items
+            .iter()
+            .filter(|item| {
+                item.id != candidate.id && discovery_in_day(item, start, end)
+            })
+            .count()
+    } else {
+        let ordinary: std::collections::HashSet<_> = items
+            .iter()
+            .filter(|item| item.kind != "discovery")
+            .map(|item| item.id.as_str())
+            .collect();
+        actions
+            .iter()
+            .filter(|a| {
+                a.action == "admit"
+                    && a.at_ms >= start
+                    && a.at_ms < end
+                    && ordinary.contains(a.item_id.as_str())
+            })
+            .count()
+    };
+    admission_allowance(discovery, admissions, daily_limit)
+}
+
+pub(crate) fn admission_allowance(
+    discovery: bool,
+    admissions: usize,
+    daily_limit: usize,
+) -> Result<(), &'static str> {
     // Discovery candidates cannot bypass their automatic allowance through an
     // episode grade. Existing scheduled reviews are handled above and are free.
     let limit = if discovery { 10 } else { daily_limit.min(20) };
     if admissions >= limit {
         return Err(if discovery {
             "Today's 10 extra discoveries are already admitted (resets at \
-             00:00 \
-                 UTC)."
+             00:00 UTC)."
         } else {
             "Daily hover admission limit reached. This moment remains saved \
-             for \
-                 later (resets at 00:00 UTC)."
+             for later (resets at 00:00 UTC)."
         });
     }
     Ok(())
@@ -775,19 +804,19 @@ pub async fn add_targets(
             items.push(parent.clone());
             continue;
         }
-        let key = if parent.text_timing == "untimed" {
-            serde_json::to_vec(&("untimed", &parent.id, focus)).unwrap()
+        let mut child = parent.clone();
+        child.id = if parent.text_timing == "untimed" {
+            let key =
+                serde_json::to_vec(&("untimed", &parent.id, focus)).unwrap();
+            format!("{:x}", Sha256::digest(key))
         } else {
-            serde_json::to_vec(&(
+            timed_id(
                 &parent.lang,
                 &parent.episode_id,
                 parent.line_start_ms,
                 focus,
-            ))
-            .unwrap()
+            )
         };
-        let mut child = parent.clone();
-        child.id = format!("{:x}", Sha256::digest(key));
         child.focus = focus.into();
         child.meaning = String::new();
         child.reason = "You selected this as another unfamiliar word or \

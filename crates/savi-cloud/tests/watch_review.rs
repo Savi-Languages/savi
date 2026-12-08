@@ -11,8 +11,14 @@ fn app() -> axum::Router {
     app_with_ai(None)
 }
 fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
+    app_with_store(Arc::new(InMemoryStore::default()), ai)
+}
+fn app_with_store(
+    store: Arc<dyn savi_cloud::store::Store>,
+    ai: Option<Arc<savi_cloud::ai::AiState>>,
+) -> axum::Router {
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
@@ -1206,6 +1212,30 @@ fn discovery_and_hover_admission_budgets_are_separate() {
             "cannot bypass exhausted {id}"
         );
     }
+    // Moving one of today’s ten discoveries back to bookmarks does not
+    // make it an eleventh learning point when studied again.
+    items[20].state = "bookmark".into();
+    let same = WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: "20".into(),
+        action: "episode_good".into(),
+        at_ms: 2000,
+    };
+    assert!(check_admission(&items, &actions, &same, 20).is_ok());
+    // A repeat grade sharing its admission millisecond is not another
+    // new discovery. The tenth distinct item can still be admitted.
+    items[29].admitted_at_ms = None;
+    actions.push(WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: "21".into(),
+        action: "episode_good".into(),
+        at_ms: 1000,
+    });
+    let tenth = WatchAction {
+        item_id: "30".into(),
+        ..same
+    };
+    assert!(check_admission(&items, &actions, &tenth, 20).is_ok());
     let tomorrow = WatchAction {
         id: uuid::Uuid::new_v4(),
         item_id: "30".into(),
@@ -1253,8 +1283,8 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
         fake.clone(),
     )));
     const SUBS: &str = concat!(
-        "1\n00:00:01,000 --> 00:00:02,000\n準備が必要です。\n\n",
-        "2\n00:00:03,000 --> 00:00:04,000\n約束を守る。\n"
+        "1\n00:00:01,000 --> 00:00:02,000\n準備が必要です。本を読む。\n\n",
+        "2\n00:00:03,000 --> 00:00:04,000\n約束を守る。本を読んだ。\n"
     );
     let body = json!({
         "lang": "ja",
@@ -1300,7 +1330,11 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
         "method":"word",
         "intervalDays":60,
         "reviewed":true,
-        "suspended":false}]}),
+        "suspended":false},
+        {"text":" 読ん ","method":"word","intervalDays":40,
+        "reviewed":true,"suspended":false},
+        {"text":"読ん","method":"word","intervalDays":1,
+        "reviewed":true,"suspended":false}]}),
     )
     .await;
     let (status, result) = req(
@@ -1339,6 +1373,19 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
         .unwrap()
         .iter()
         .any(|e| e["lemma"] == "必要" && e["status"] == "known"));
+
+    // The first eligible cue uses the base form. The studied inflection
+    // occurs only in the subsequent, unwatched source context.
+    assert!(payload["wordEvidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["lemma"] == "読む" && e["status"] == "known"));
+    assert!(!payload["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["lemma"] == "読む"));
 
     // Repeat and another device share one cached result, with no second model
     // call.
@@ -1451,11 +1498,73 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
 
 #[tokio::test]
 async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
+    check_shelf(app(), "test-shelf").await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
+    use savi_cloud::store::PgStore;
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(PgStore::connect_for_tests(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let owner = format!("shelf-{}", uuid::Uuid::new_v4());
+    let app = app_with_store(store, None);
+    check_shelf(app.clone(), &owner).await;
+
+    // Simulate pre-shelf clients. Each request may project at most 128
+    // legacy rows, while a newer grade must be visible on the next page.
+    let user = format!("Bearer dev:{owner}");
+    let mut source = item();
+    source["kind"] = "bookmark".into();
+    source["episodeTitle"] = "Cold shelf".into();
+    source["episodeId"] = "legacy-batch".into();
+    source["focus"] = "".into();
+    let (_, seed) = req(&app, &user, "POST", "/v2/watch-review", source).await;
+    let seed_id = seed["id"].as_str().unwrap();
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    use sqlx::Connection;
+    sqlx::query(
+        "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
+         SELECT $1, 'old-' || i, ($2::jsonb ||
+           jsonb_build_object('id','old-' || i))::text, $3
+         FROM generate_series(1,129) i",
+    )
+    .bind(&owner)
+    .bind(seed.to_string())
+    .bind(seed["dueAtMs"].as_i64().unwrap())
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let path = "/v2/watch-review/episodes?lang=ja&q=cold";
+    let nil = serde_json::Value::Null;
+    let (status, warming) = req(&app, &user, "GET", path, nil.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{warming}");
+    assert_eq!(warming["preparing"], true);
+    assert_eq!(warming["episodes"], serde_json::json!([]));
+    let (_, ready) = req(&app, &user, "GET", path, nil.clone()).await;
+    assert_eq!(ready["episodes"][0]["ready"], 130);
+    let rate = format!("/v2/watch-review/{seed_id}");
+    let (status, graded) = req(
+        &app,
+        &user,
+        "PUT",
+        &rate,
+        serde_json::json!({"rating":"episode_good"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{graded}");
+    let (_, after) = req(&app, &user, "GET", path, nil).await;
+    assert_eq!(after["episodes"][0]["ready"], 129);
+}
+
+async fn check_shelf(app: axum::Router, owner: &str) {
     use serde_json::json;
-    let app = app();
     let shelf = "/v2/watch-review/episodes";
     let path = "/v2/watch-review";
-    let user = "Bearer dev:a";
+    let user: &str = &format!("Bearer dev:{owner}");
     let null = serde_json::Value::Null;
     assert_eq!(
         req(&app, "", "GET", &format!("{shelf}?lang=ja"), null.clone())
@@ -1519,6 +1628,26 @@ async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
     let cards = batch["items"].as_array().unwrap();
     assert_eq!(cards.len(), 32);
     assert_eq!(batch["episodes"], json!([]));
+    let selected = cards[7]["id"].as_str().unwrap();
+    let set = json!([selected, "unrelated"]).to_string();
+    let set_path =
+        get(&[("episode", key), ("show", "Antihero"), ("ids", &set)]);
+    let (status, refreshed) =
+        req(&app, user, "GET", &set_path, null.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["items"][0]["id"], selected);
+    let (_, private) =
+        req(&app, "Bearer dev:b", "GET", &set_path, null.clone()).await;
+    assert_eq!(private["items"], json!([]));
+    for invalid in ["garbage".to_string(), json!(vec!["x"; 33]).to_string()] {
+        let path =
+            get(&[("episode", key), ("show", "Antihero"), ("ids", &invalid)]);
+        assert_eq!(
+            req(&app, user, "GET", &path, null.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
     let next = batch["next"].as_str().unwrap();
     let (_, tail) = req(
         &app,
@@ -1546,4 +1675,227 @@ async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
             .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn discovery_history_scopes_cues_and_bounds_tutor_choices() {
+    check_discovery_history(&InMemoryStore::default(), "a", "b").await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_discovery_history_is_scoped_and_bounded() {
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = savi_cloud::store::PgStore::connect_for_tests(&url)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let owner = format!("discovery-{}", uuid::Uuid::new_v4());
+    let other = format!("other-{owner}");
+    check_discovery_history(&store, &owner, &other).await;
+}
+
+async fn check_discovery_history(
+    store: &dyn savi_cloud::store::Store,
+    user: &str,
+    other: &str,
+) {
+    use savi_cloud::watch_review::{WatchAction, WatchItem};
+    use serde_json::json;
+    let mut base = item();
+    base.as_object_mut().unwrap().extend(
+        json!({
+            "id":"0", "kind":"hover", "createdAtMs":0, "dueAtMs":0,
+            "dismissed":false, "state":"candidate",
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    let mut row: WatchItem = serde_json::from_value(base).unwrap();
+    for i in 0..105 {
+        row.id = i.to_string();
+        row.focus = format!("Word {i}");
+        row.created_at_ms = i;
+        row.line_start_ms = i * 100;
+        store.watch_review_save(user, row.clone()).await.unwrap();
+    }
+    row.id = "untimed".into();
+    row.text_timing = "untimed".into();
+    row.line_text = "雨 だ".into();
+    row.line_start_ms = 98_765;
+    row.created_at_ms = 110;
+    store.watch_review_save(user, row.clone()).await.unwrap();
+    row.id = "elsewhere".into();
+    row.episode_id = "another".into();
+    row.text_timing = "timed".into();
+    row.focus = "other show".into();
+    row.created_at_ms = 111;
+    store.watch_review_save(user, row.clone()).await.unwrap();
+    row.lang = "es".into();
+    row.id = "other-language".into();
+    row.focus = "Spanish".into();
+    store.watch_review_save(user, row.clone()).await.unwrap();
+    row.lang = "ja".into();
+    row.focus = "private".into();
+    store.watch_review_save(other, row).await.unwrap();
+    store
+        .watch_review_action(
+            user,
+            WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: "104".into(),
+                action: "too_hard".into(),
+                at_ms: 115,
+            },
+            20,
+        )
+        .await
+        .unwrap();
+    let history = store
+        .discovery_hovers(user, "ja", "netflix:1")
+        .await
+        .unwrap();
+    assert_eq!(history.starts.len(), 105);
+    assert!(history.starts.contains(&0) && !history.starts.contains(&98_765));
+    assert_eq!(history.untimed.into_iter().collect::<Vec<_>>(), ["雨だ"]);
+    assert_eq!(history.choices.len(), 100);
+    assert_eq!(history.choices[0]["focus"], "other show");
+    assert!(history.choices.iter().any(|v| v["feedback"] == "too_hard"));
+    assert!(history.choices.iter().all(|v| v["focus"] != "Word 0"
+        && v["focus"] != "Spanish"
+        && v["focus"] != "private"));
+    let query = |timing: &str, ms: i64, text: &str| {
+        let mut data = item();
+        data["textTiming"] = timing.into();
+        data["lineStartMs"] = ms.into();
+        data["lineText"] = text.into();
+        serde_json::from_value(data).unwrap()
+    };
+    let timed = query("timed", 10_400, "new subtitle spelling");
+    let saved = store
+        .watch_review_at_source(user, &timed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.id, "104");
+    assert_eq!(saved.feedback.as_deref(), Some("too_hard"));
+    assert!(store
+        .watch_review_at_source(other, &timed)
+        .await
+        .unwrap()
+        .is_none());
+    let spaced = query("untimed", 98_765, "\u{3000}雨 だ\u{00a0}");
+    assert_eq!(
+        store
+            .watch_review_at_source(user, &spaced)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        "untimed"
+    );
+    let different = query("untimed", 98_765, "雨だ");
+    assert!(store
+        .watch_review_at_source(user, &different)
+        .await
+        .unwrap()
+        .is_none());
+    let targets = vec!["word104".into(), "private".into(), "spanish".into()];
+    assert_eq!(
+        store
+            .discovery_focuses(user, "ja", Some(&targets))
+            .await
+            .unwrap(),
+        ["Word 104"]
+    );
+}
+
+#[tokio::test]
+async fn discovery_deferred_cues_keep_their_source_identity() {
+    use savi_cloud::store::Store;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let store = Arc::new(InMemoryStore::default());
+    let key = |episode: &str, start: i64| {
+        // Matches the durable key written by clients' older servers.
+        let bytes = serde_json::to_vec(&("ja", episode, start, "")).unwrap();
+        format!("decision:{:x}", Sha256::digest(bytes))
+    };
+    let legacy = json!({"lang":"ja","lineText":"準備する。"}).to_string();
+    store
+        .watch_context_put("a", &key("ep", 1000), &legacy)
+        .await
+        .unwrap();
+    store
+        .watch_context_put("a", &key("another", 3000), &legacy)
+        .await
+        .unwrap();
+    store
+        .watch_context_put("b", &key("ep", 3000), &legacy)
+        .await
+        .unwrap();
+    let untimed = json!({"lang":"ja","episodeId":"ep","textTiming":"untimed",
+        "lineText":" 掃除 する。"})
+    .to_string();
+    store
+        .watch_context_put("a", "decision:manual", &untimed)
+        .await
+        .unwrap();
+    let foreign = json!({"lang":"es","episodeId":"ep","textTiming":"untimed",
+        "lineText":"準備する。"})
+    .to_string();
+    store
+        .watch_context_put("a", "decision:foreign", &foreign)
+        .await
+        .unwrap();
+    let fake = Arc::new(savi_cloud::ai::FakeLlm::default().with_chat(
+        "episode-discovery-openrouter",
+        Ok(r#"{"picks":[],"summary":"None"}"#),
+    ));
+    let app = app_with_store(
+        store,
+        Some(savi_cloud::ai::AiState::from_parts(
+            vec![savi_cloud::ai::ChatProvider::new(
+                "openrouter",
+                false,
+                "openrouter/free",
+            )],
+            vec![],
+            fake.clone(),
+        )),
+    );
+    req(
+        &app,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviEpisodeDiscoveries",
+        json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let (status, body) = req(
+        &app,
+        "Bearer dev:a",
+        "POST",
+        "/v2/watch-review/discover",
+        json!({
+            "lang":"ja","episodeId":"ep","watchedStartsMs":[1000,3000,5000],
+            "subtitles":concat!(
+                "1\n00:00:01,000 --> 00:00:02,000\n準備する。\n\n",
+                "2\n00:00:03,000 --> 00:00:04,000\n準備する。\n\n",
+                "3\n00:00:05,000 --> 00:00:06,000\n掃除する。\n",
+            ),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let inputs = fake.chat_inputs();
+    assert_eq!(inputs.len(), 1);
+    let sent: serde_json::Value =
+        serde_json::from_str(&inputs[0][1].content).unwrap();
+    let candidates = sent["candidates"].as_array().unwrap();
+    assert!(!candidates.is_empty());
+    assert!(candidates.iter().all(|v| v["lineIndices"] == json!([1])));
 }

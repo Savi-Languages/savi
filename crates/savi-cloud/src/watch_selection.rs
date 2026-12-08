@@ -272,6 +272,10 @@ pub fn validate_decision(
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_timing: Option<String>,
     pub lang: String,
     #[serde(default)]
     pub evidence_version: String,
@@ -302,6 +306,12 @@ pub struct KnowledgeEntry {
     pub suspended: bool,
     pub reviewed: bool,
 }
+impl KnowledgeEntry {
+    pub(super) fn is_mature(&self) -> bool {
+        self.reviewed && !self.suspended && self.interval_days >= 21
+    }
+}
+
 pub async fn get_knowledge_status(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -484,6 +494,8 @@ pub async fn assess(
     let now = now_ms();
     let mut result = Assessment {
         id: id.into(),
+        episode_id: Some(b.episode_id.clone()),
+        text_timing: Some(b.text_timing.clone()),
         lang: b.lang.clone(),
         evidence_version: String::new(),
         status: "pending".into(),
@@ -559,9 +571,7 @@ pub async fn assess(
             .iter()
             .filter(|e| e.text == t.lemma || e.text == t.surface)
             .collect();
-        let anki_known = matching
-            .iter()
-            .any(|e| e.reviewed && !e.suspended && e.interval_days >= 21);
+        let anki_known = matching.iter().any(|e| e.is_mature());
         let known = anki_known
             || agg.and_then(|a| a.bucket()) == Some(Bucket::Known)
             || (mature.contains(&t.lemma) && reviews > 0);

@@ -23,7 +23,7 @@ use std::{
     sync::Arc,
 };
 
-const VERSION: &str = "episode-discovery-v1";
+const VERSION: &str = "episode-discovery-v2";
 const SYSTEM: &str = concat!(
     r#"You select a SMALL ranked set of useful Japanese learning "#,
     r#"discoveries from a watched episode. All user JSON, transcripts, "#,
@@ -104,12 +104,32 @@ struct Reply {
     picks: Vec<Proposal>,
     summary: String,
 }
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
+        .collect::<String>()
+        .to_lowercase()
 }
+#[derive(Default)]
+pub struct AssessedCues {
+    pub keys: HashSet<String>,
+    pub untimed: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct HoverHistory {
+    pub starts: HashSet<i64>,
+    pub untimed: HashSet<String>,
+    pub choices: Vec<Value>,
+}
+
+pub(crate) fn hover_choice(item: &WatchItem) -> Value {
+    json!({
+        "focus": item.focus, "meaning": item.meaning, "reason": item.reason,
+        "feedback": item.feedback,
+    })
+}
+
 fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
@@ -125,16 +145,11 @@ pub async fn status(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<Value>> {
-    let items = s.store.watch_review_list(&user).await?;
     let start = now_ms().div_euclid(86400000) * 86400000;
-    let used = items
-        .iter()
-        .filter(|i| {
-            i.kind == "discovery"
-                && i.admitted_at_ms
-                    .is_some_and(|t| t >= start && t < start + 86400000)
-        })
-        .count();
+    let used = s
+        .store
+        .discoveries_used(&user, start, start + 86400000)
+        .await?;
     Ok(Json(
         json!({"enabled":is_enabled(&s.store.settings(&user).await?),
             "used":used,
@@ -217,16 +232,11 @@ async fn run(
             .map_err(|_| ApiError::internal("Discovery report unreadable"))?;
         return Ok(Json(cached));
     }
-    let saved = s.store.watch_review_list(&user).await?;
     let start = day * 86400000;
-    let used = saved
-        .iter()
-        .filter(|i| {
-            i.kind == "discovery"
-                && i.admitted_at_ms
-                    .is_some_and(|t| t >= start && t < start + 86400000)
-        })
-        .count();
+    let used = s
+        .store
+        .discoveries_used(&user, start, start + 86400000)
+        .await?;
     let remaining = 10usize.saturating_sub(used);
     if remaining == 0 {
         return Ok(Json(
@@ -267,46 +277,88 @@ async fn run(
         .unwrap_or(&[]);
     let baseline =
         crate::watch_selection::knowledge_baseline(&s, &user).await?;
-    let mut excluded: HashSet<String> = saved
-        .iter()
-        .filter(|i| i.lang == b.lang)
-        .map(|i| norm(&i.focus))
-        .collect();
-    // Include analyzer aliases for saved inflected single-word focuses.
-    for i in saved.iter().filter(|i| i.lang == b.lang) {
-        let ts = analyzer.reportable_lemmas(&i.focus);
+    let focuses = s.store.discovery_focuses(&user, &b.lang, None).await?;
+    let mut excluded = HashSet::new();
+    for focus in &focuses {
+        excluded.insert(norm(focus));
+        // A saved inflected word also excludes its dictionary form.
+        let ts = analyzer.reportable_lemmas(focus);
         if ts.len() == 1 {
             excluded.insert(norm(&ts[0].lemma));
         }
     }
-    let hovered: HashSet<_> = saved
+    let hovered = s
+        .store
+        .discovery_hovers(&user, &b.lang, &b.episode_id)
+        .await?;
+    // Old timed assessments encode their exact cue in the durable item ID.
+    // A repeated subtitle at another time or in another episode stays eligible.
+    let mut by_key = HashMap::<String, Vec<i64>>::new();
+    for line in lines
         .iter()
-        .filter(|i| {
-            i.kind == "hover"
-                && i.lang == b.lang
-                && i.episode_id == b.episode_id
-        })
-        .filter(|i| i.text_timing == "timed")
-        .map(|i| i.line_start_ms)
-        .collect();
-    // Skipped or deferred hover assessments still express interest.
-    let audits = s.store.watch_context_recent(&user).await?;
-    let hovered_text: HashSet<_> = audits
-        .iter()
-        .filter_map(|r| serde_json::from_str::<Value>(r).ok())
-        .filter_map(|v| v.get("lineText").and_then(Value::as_str).map(norm))
-        .collect();
+        .filter(|l| coverage.binary_search(&l.start_ms).is_ok())
+    {
+        let timed = crate::watch_review::timed_id(
+            &b.lang,
+            &b.episode_id,
+            line.start_ms,
+            "",
+        );
+        let untimed = crate::watch_review::untimed_id(
+            &b.lang,
+            &b.episode_id,
+            &line.text,
+            "",
+        );
+        for id in [timed, untimed] {
+            by_key
+                .entry(format!("decision:{id}"))
+                .or_default()
+                .push(line.start_ms);
+        }
+    }
+    let keys: Vec<_> = by_key.keys().cloned().collect();
+    let assessed = s
+        .store
+        .discovery_assessments(&user, &b.lang, &b.episode_id, &keys)
+        .await?;
+    let mut excluded_starts = hovered.starts;
+    let mut untimed = hovered.untimed;
+    untimed.extend(assessed.untimed);
+    for key in &assessed.keys {
+        if let Some(starts) = by_key.get(key) {
+            excluded_starts.extend(starts);
+        }
+    }
     let token_lines: Vec<_> =
         lines.iter().map(|l| analyzer.analyze(&l.text)).collect();
-    let mut counts = HashMap::<String, usize>::new();
-    for tokens in &token_lines {
-        for t in tokens.iter().filter(|t| t.is_reportable()) {
-            *counts.entry(t.lemma.clone()).or_default() += 1;
+    // Study evidence is shared across occurrences of the same lemma. A
+    // reviewed inflection later in the transcript also identifies it when
+    // the first cue happens to use another surface form.
+    let normalized_cards: Vec<_> =
+        entries.iter().map(|e| (norm(&e.text), e)).collect();
+    let mut card_forms = HashMap::new();
+    for (text, card) in &normalized_cards {
+        *card_forms.entry(text.as_str()).or_insert(false) |= card.is_mature();
+    }
+    let mut counts = HashMap::<&str, usize>::new();
+    let mut studied = HashMap::<&str, bool>::new();
+    for t in token_lines.iter().flatten().filter(|t| t.is_reportable()) {
+        *counts.entry(&t.lemma).or_default() += 1;
+        let matched = card_forms
+            .get(norm(&t.lemma).as_str())
+            .max(card_forms.get(norm(&t.surface).as_str()));
+        if let Some(&mature_card) = matched {
+            *studied.entry(&t.lemma).or_default() |= mature_card;
         }
     }
     let mut candidates = HashMap::<String, Candidate>::new();
     let mut all_evidence = HashMap::<String, Evidence>::new();
     for (index, tokens) in token_lines.iter().enumerate() {
+        let start = lines[index].start_ms;
+        let eligible_line = coverage.binary_search(&start).is_ok()
+            && !excluded_starts.contains(&start)
+            && !untimed.contains(&norm(&lines[index].text));
         for t in tokens.iter().filter(|t| t.is_reportable()) {
             let agg = projections.aggs.get(&t.lemma);
             let cards = projections
@@ -316,16 +368,8 @@ async fn run(
             let reviews = cards
                 .map(|c| c.senses.values().map(|v| v.reviews).sum())
                 .unwrap_or(0);
-            let matching: Vec<_> = entries
-                .iter()
-                .filter(|e| {
-                    norm(&e.text) == norm(&t.lemma)
-                        || norm(&e.text) == norm(&t.surface)
-                })
-                .collect();
-            let known = matching
-                .iter()
-                .any(|e| e.reviewed && !e.suspended && e.interval_days >= 21)
+            let anki = studied.get(t.lemma.as_str());
+            let known = anki == Some(&true)
                 || agg.and_then(|a| a.bucket()) == Some(Bucket::Known)
                 || (mature.contains(&t.lemma) && reviews > 0);
             let prior = agg
@@ -336,7 +380,7 @@ async fn run(
                 surface: t.surface.clone(),
                 status: if known {
                     "known"
-                } else if reviews > 0 || !matching.is_empty() {
+                } else if reviews > 0 || anki.is_some() {
                     "studied"
                 } else if prior > 0 {
                     "encountered"
@@ -362,9 +406,7 @@ async fn run(
             if known
                 || excluded.contains(&norm(&t.lemma))
                 || excluded.contains(&norm(&t.surface))
-                || coverage.binary_search(&lines[index].start_ms).is_err()
-                || hovered.contains(&lines[index].start_ms)
-                || hovered_text.contains(&norm(&lines[index].text))
+                || !eligible_line
             {
                 continue;
             }
@@ -373,14 +415,14 @@ async fn run(
                     lemma: t.lemma.clone(),
                     surface: t.surface.clone(),
                     line_indices: vec![],
-                    episode_count: *counts.get(&t.lemma).unwrap_or(&0),
+                    episode_count: counts[t.lemma.as_str()],
                     evidence,
                     frequency: crate::target_dictionary::frequency_evidence(
                         &t.lemma,
                     ),
                 }
             });
-            if !c.line_indices.contains(&index) {
+            if c.line_indices.last() != Some(&index) {
                 c.line_indices.push(index);
             }
         }
@@ -391,14 +433,18 @@ async fn run(
     evidence.sort_by(|a, b| a.lemma.cmp(&b.lemma));
     // Relevant whole-sentence/phrase cards must accompany word-level statuses.
     let normalized_full_text = norm(&full_text);
-    let relevant: Vec<_> = entries
+    let lemmas: Vec<_> = evidence.iter().map(|w| norm(&w.lemma)).collect();
+    let relevant: Vec<_> = normalized_cards
         .iter()
-        .filter(|e| {
-            let n = norm(&e.text);
-            !n.is_empty()
-                && (normalized_full_text.contains(&n)
-                    || evidence.iter().any(|w| n.contains(&norm(&w.lemma))))
+        .filter_map(|(text, card)| {
+            (!text.is_empty()
+                && (normalized_full_text.contains(text.as_str())
+                    || lemmas
+                        .iter()
+                        .any(|lemma| text.contains(lemma.as_str()))))
+            .then_some(*card)
         })
+        .take(3001)
         .collect();
     if relevant.len() > 3000 || evidence.len() > 5000 {
         return Err(ApiError::bad_request(
@@ -417,19 +463,6 @@ async fn run(
         .iter()
         .map(|l| json!({ "lineIndex": l.index, "text": l.text }))
         .collect();
-    let hover_choices: Vec<_> = saved
-        .iter()
-        .filter(|i| i.lang == b.lang && i.kind == "hover")
-        .map(|i| {
-            json!({
-                "focus": i.focus,
-                "meaning": i.meaning,
-                "reason": i.reason,
-                "feedback": i.feedback,
-            })
-        })
-        .take(100)
-        .collect();
     let payload = json!({
         "knowledgeBaseline": baseline,
         "maxPicks": remaining,
@@ -442,7 +475,7 @@ async fn run(
         "wordEvidence": evidence,
         "ankiStudyExamples": relevant,
         "candidates": candidates,
-        "hoverChoices": hover_choices,
+        "hoverChoices": hovered.choices,
     });
     let Some(ai) = s.ai.clone() else {
         return Err(ApiError::bad_request(
@@ -547,14 +580,16 @@ async fn run(
             rejected += 1;
             continue;
         };
-        let latest = s.store.watch_review_list(&user).await?;
-        if latest.iter().any(|i| {
-            i.lang == b.lang
-                && (norm(&i.focus) == norm(&p.focus)
-                    || p.target_lemmas
-                        .iter()
-                        .any(|l| norm(&i.focus) == norm(l)))
-        }) {
+        let targets: Vec<_> = std::iter::once(&p.focus)
+            .chain(&p.target_lemmas)
+            .map(|text| norm(text))
+            .collect();
+        if !s
+            .store
+            .discovery_focuses(&user, &b.lang, Some(&targets))
+            .await?
+            .is_empty()
+        {
             continue;
         }
         // Recheck explicit known-word events added while AI was running.

@@ -24,9 +24,27 @@ pub(super) async fn item(
     .bind(id)
     .fetch_optional(connection)
     .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
+    row.map(fold_item).transpose()
+}
+
+pub(super) async fn at_source(
+    store: &PgStore,
+    user: &str,
+    cue: &crate::watch_review::SaveItem,
+) -> anyhow::Result<Option<WatchItem>> {
+    let row = sqlx::query(include_str!("watch_source_cue.sql"))
+        .bind(user)
+        .bind(&cue.lang)
+        .bind(&cue.episode_id)
+        .bind(cue.line_start_ms)
+        .bind(&cue.text_timing)
+        .bind(cue.line_text.trim())
+        .fetch_optional(&store.pool)
+        .await?;
+    row.map(fold_item).transpose()
+}
+
+fn fold_item(row: sqlx::postgres::PgRow) -> anyhow::Result<WatchItem> {
     let mut item: WatchItem = serde_json::from_str(row.get("payload"))?;
     item.due_at_ms = row.get("due_at_ms");
     item.dismissed = row.get("dismissed");
@@ -34,7 +52,180 @@ pub(super) async fn item(
         let action = serde_json::from_str(&raw)?;
         let _ = apply_action(&mut item, &action);
     }
-    Ok(Some(item))
+    Ok(item)
+}
+
+pub(super) async fn discovery_assessments(
+    store: &PgStore,
+    user: &str,
+    lang: &str,
+    episode: &str,
+    keys: &[String],
+) -> anyhow::Result<crate::watch_discovery::AssessedCues> {
+    let mut result = crate::watch_discovery::AssessedCues::default();
+    let rows = sqlx::query(include_str!("watch_discovery_assessments.sql"))
+        .bind(user)
+        .bind(keys)
+        .bind(lang)
+        .bind(episode)
+        .fetch_all(&store.pool)
+        .await?;
+    for row in rows {
+        if let Some(text) = row.get::<Option<String>, _>("line_text") {
+            result.untimed.insert(crate::watch_discovery::norm(&text));
+        } else {
+            result.keys.insert(row.get("key"));
+        }
+    }
+    Ok(result)
+}
+
+pub(super) async fn discovery_focuses(
+    store: &PgStore,
+    user: &str,
+    lang: &str,
+    keys: Option<&[String]>,
+) -> anyhow::Result<Vec<String>> {
+    let mut focuses: Vec<String> =
+        sqlx::query_scalar(include_str!("watch_discovery_focuses.sql"))
+            .bind(user)
+            .bind(lang)
+            .bind(keys)
+            .fetch_all(&store.pool)
+            .await?;
+    if let Some(keys) = keys {
+        focuses.retain(|f| keys.contains(&crate::watch_discovery::norm(f)));
+    }
+    Ok(focuses)
+}
+
+pub(super) async fn discovery_hovers(
+    store: &PgStore,
+    user: &str,
+    lang: &str,
+    episode: &str,
+) -> anyhow::Result<crate::watch_discovery::HoverHistory> {
+    let mut history = crate::watch_discovery::HoverHistory::default();
+    let cues = sqlx::query(include_str!("watch_discovery_cues.sql"))
+        .bind(user)
+        .bind(lang)
+        .bind(episode)
+        .fetch_all(&store.pool)
+        .await?;
+    for cue in cues {
+        if let Some(start) = cue.get::<Option<i64>, _>("start_ms") {
+            history.starts.insert(start);
+        }
+        if let Some(text) = cue.get::<Option<String>, _>("line_text") {
+            history.untimed.insert(crate::watch_discovery::norm(&text));
+        }
+    }
+    let rows = sqlx::query(include_str!("watch_discovery_hovers.sql"))
+        .bind(user)
+        .bind(lang)
+        .fetch_all(&store.pool)
+        .await?;
+    for row in rows {
+        history
+            .choices
+            .push(crate::watch_discovery::hover_choice(&fold_item(row)?));
+    }
+    Ok(history)
+}
+
+// Admissions can change through a normal grade or the explicit admit action.
+// Fold only discovery items that could have entered practice in this interval.
+pub(super) async fn discoveries_used(
+    connection: &mut sqlx::PgConnection,
+    user: &str,
+    start: i64,
+    end: i64,
+) -> anyhow::Result<usize> {
+    let rows = sqlx::query(include_str!("watch_discovery_usage.sql"))
+        .bind(user)
+        .bind(start)
+        .bind(end)
+        .fetch_all(connection)
+        .await?;
+    let mut used = 0;
+    for row in rows {
+        if crate::watch_review::discovery_in_day(&fold_item(row)?, start, end) {
+            used += 1;
+        }
+    }
+    Ok(used)
+}
+
+// The caller holds the learner's admission lock for this entire check and
+// the subsequent write. Only possible duplicates need their history folded.
+pub(super) async fn check_admission(
+    connection: &mut sqlx::PgConnection,
+    user: &str,
+    candidate: &WatchItem,
+    at: i64,
+    daily_limit: usize,
+) -> anyhow::Result<()> {
+    let key = crate::watch_discovery::norm(&candidate.focus);
+    if !key.is_empty() {
+        let rows = sqlx::query(include_str!("watch_admission_points.sql"))
+            .bind(user)
+            .bind(&candidate.id)
+            .bind(&candidate.lang)
+            .bind(&key)
+            .fetch_all(&mut *connection)
+            .await?;
+        let ids: Vec<String> = rows
+            .into_iter()
+            .filter(|r| {
+                r.get::<Option<&str>, _>("meaning").map(str::trim)
+                    == Some(candidate.meaning.trim())
+                    && crate::watch_discovery::norm(r.get("focus")) == key
+            })
+            .map(|r| r.get("id"))
+            .collect();
+        if !ids.is_empty() {
+            let matches = sqlx::query(
+                "SELECT w.payload, w.due_at_ms, w.dismissed, ARRAY(
+                    SELECT a.payload FROM watch_review_actions a
+                    WHERE a.user_id=w.user_id AND a.item_id=w.id ORDER BY a.seq
+                 ) AS actions FROM watch_review w
+                 WHERE w.user_id=$1 AND w.id=ANY($2)",
+            )
+            .bind(user)
+            .bind(&ids)
+            .fetch_all(&mut *connection)
+            .await?;
+            for row in matches {
+                anyhow::ensure!(
+                    !crate::watch_review::competing_point(
+                        candidate,
+                        &fold_item(row)?
+                    ),
+                    crate::watch_review::DUPLICATE_POINT,
+                );
+            }
+        }
+    }
+    let start = at.div_euclid(86_400_000) * 86_400_000;
+    let end = start + 86_400_000;
+    let discovery = candidate.kind == "discovery";
+    let used = if discovery {
+        let count = discoveries_used(connection, user, start, end).await?;
+        count.saturating_sub(usize::from(
+            crate::watch_review::discovery_in_day(candidate, start, end),
+        ))
+    } else {
+        let count: i64 =
+            sqlx::query_scalar(include_str!("watch_admission_usage.sql"))
+                .bind(user)
+                .bind(start)
+                .bind(end)
+                .fetch_one(connection)
+                .await?;
+        count as usize
+    };
+    crate::watch_review::admission_allowance(discovery, used, daily_limit)
+        .map_err(anyhow::Error::msg)
 }
 
 // Backfill older captures in small batches using exactly the same action fold
