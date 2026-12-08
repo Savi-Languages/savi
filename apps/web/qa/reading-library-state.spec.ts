@@ -189,6 +189,7 @@ test("returning from a book keeps the current library search", async ({
 test("empty filters explain where the books went", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await expect(page.getByRole("article", { name: "Book text" })).toBeVisible();
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
@@ -226,6 +227,10 @@ test(
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(mark).toHaveCSS("animation-name", "none");
     await expect(status).toHaveText(label);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-qa-holding-library",
+      "true",
+    );
     await page.evaluate(() =>
       window.dispatchEvent(new Event("qa-release-library")),
     );

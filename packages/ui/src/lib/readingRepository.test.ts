@@ -619,3 +619,91 @@ it("keeps a capture local when its opt-out cannot sync", async () => {
   expect(saved.pending).toBe(true);
   expect(methods).toEqual(["GET"]);
 });
+
+it(
+  "shows the first local books while " +
+    "reading the rest and checking " +
+    "the cloud",
+  async () => {
+    let halfway!: () => void;
+    let finishScan!: () => void;
+    const previewReady = new Promise<void>((resolve) => {
+      halfway = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      finishScan = resolve;
+    });
+    class SlowCache extends Cache {
+      scans = 0;
+      async scan<T>(prefix: string, visit: (row: T) => void) {
+        this.scans++;
+        const rows = await this.all<T>(prefix);
+        for (const [index, row] of rows.entries()) {
+          visit(row);
+          if (index === 7) {
+            halfway();
+            await gate;
+          }
+        }
+      }
+    }
+    const cache = new SlowCache();
+    const local: ReadingRecord[] = [];
+    for (let i = 0; i < 12; i++) {
+      const record = {
+        document: { ...doc, id: String(i), origin: "device-capture" as const },
+        version: 1,
+        progress: emptyReadingProgress(),
+        updatedAtMs: i,
+      };
+      local.push(record);
+      await cache.put("account:projection:book:" + i, {
+        record,
+        pending: i === 1,
+      });
+    }
+    const remote = local.map(readingSummary);
+    remote[0] = { ...remote[0], version: 2, title: "New cloud title" };
+    await cache.put("account:projection:index", remote);
+    const request = vi.fn(async () => ({ books: remote }));
+    const repo = new ReadingRepository("projection", cache, request as Request);
+    const preview = vi.fn();
+    const result = repo.list(preview);
+    await previewReady;
+    expect(request).toHaveBeenCalledOnce();
+    expect(preview.mock.calls[0][0]).toHaveLength(8);
+    expect(preview.mock.calls[0][0][0].title).toBe("New cloud title");
+    finishScan();
+    const list = await result;
+    expect(list.books).toHaveLength(12);
+    expect(list.pending).toBe(1);
+    expect(list.candidates.map((book) => book.id)).toEqual(["1"]);
+    const read = vi.spyOn(cache, "get");
+    expect(await repo.syncAll(list.candidates)).toBe(false);
+    expect(cache.scans).toBe(1);
+    expect(read).not.toHaveBeenCalled();
+  },
+);
+
+it(
+  "withholds local previews when the " + "cloud has already refused access",
+  async () => {
+    const cache = new Cache();
+    await cache.put("account:denied:book:" + doc.id, {
+      record: {
+        document: doc,
+        progress: emptyReadingProgress(),
+        version: 1,
+        updatedAtMs: 1,
+      },
+      pending: false,
+    });
+    const denied = new ApiError(403, "Account unavailable");
+    const repo = new ReadingRepository("denied", cache, async () => {
+      throw denied;
+    });
+    const preview = vi.fn();
+    await expect(repo.list(preview)).rejects.toBe(denied);
+    expect(preview).not.toHaveBeenCalled();
+  },
+);

@@ -90,9 +90,13 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
   await page.getByLabel("Go to passage", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Go", exact: true }).click();
   await page.getByRole("button", { name: "Back to reading library" }).click();
+  const resume = page.getByRole("region", { name: "Continue reading" });
   await expect(
-    page.getByRole("region", { name: "Continue reading" }),
-  ).toContainText("晴れです。");
+    resume.getByRole("button", { name: "On-device reading" }),
+  ).toBeVisible();
+  await expect(resume).not.toContainText("晴れです。");
+  await page.getByRole("button", { name: "Book details" }).click();
+  await expect(resume).toContainText("晴れです。");
   await page.goto(missing);
   const book = page.getByRole("button", { name: /On-device reading/ });
   await expect(book).toBeVisible();

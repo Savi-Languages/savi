@@ -19,6 +19,7 @@ export interface ReadingCache {
   put<T>(key: string, value: T): Promise<void>;
   delete?(key: string): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
+  scan?<T>(prefix: string, visit: (value: T) => void): Promise<void>;
 }
 export class IndexedReadingCache implements ReadingCache {
   private async db(): Promise<IDBDatabase> {
@@ -39,9 +40,10 @@ export class IndexedReadingCache implements ReadingCache {
         const tx = db.transaction("cache");
         const req = tx.objectStore("cache").getAllKeys(query);
         tx.oncomplete = () => resolve(req.result.map(String));
-        tx.onabort = tx.onerror = () => reject(
-          Error("Audio availability could not be checked on this device."),
-        );
+        tx.onabort = tx.onerror = () =>
+          reject(
+            Error("Audio availability could not be checked on this device."),
+          );
       });
     } finally {
       db.close();
@@ -103,23 +105,27 @@ export class IndexedReadingCache implements ReadingCache {
     });
   }
   async all<T>(prefix: string): Promise<T[]> {
+    const rows: T[] = [];
+    await this.scan<T>(prefix, (row) => rows.push(row));
+    return rows;
+  }
+  async scan<T>(prefix: string, visit: (value: T) => void): Promise<void> {
     const db = await this.db();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("cache");
-      const result: T[] = [];
       const req = tx
         .objectStore("cache")
         .openCursor(IDBKeyRange.bound(prefix, prefix + "\uffff"));
       req.onsuccess = () => {
         const c = req.result;
         if (c) {
-          result.push(c.value);
+          visit(c.value);
           c.continue();
         }
       };
       tx.oncomplete = () => {
         db.close();
-        resolve(result);
+        resolve();
       };
       tx.onabort = tx.onerror = () => {
         db.close();
@@ -230,56 +236,91 @@ export class ReadingRepository {
       .document.sentences;
   }
 
+  private async eachBook(visit: (book: Cached) => void) {
+    const prefix = this.prefix + "book:";
+    if (this.cache.scan) return this.cache.scan<Cached>(prefix, visit);
+    for (const book of await this.cache.all<Cached>(prefix)) visit(book);
+  }
+
   async list(onCached?: (books: ReadingSummary[]) => void): Promise<{
     books: ReadingSummary[];
     offline: boolean;
     serviceMissing?: boolean;
     pending: number;
+    candidates: ReadingSummary[];
     episodeSyncAvailable?: boolean;
   }> {
-    const cached = await this.cache.all<Cached>(this.prefix + "book:");
-    const summaries = (index: ReadingSummary[], includeLocal: boolean) => {
-      const books = new Map(index.map((book) => [book.id, book]));
-      for (const { record, pending } of cached) {
-        const id = record.document.id;
-        const known = books.get(id);
-        if (pending || (known ? record.version > known.version : includeLocal))
-          books.set(id, readingSummary(record));
+    // Start the cloud read while IndexedDB is opening. A long recording
+    // can take longer to decode on a phone than the network round trip.
+    let forbidden = false;
+    const fetched = this.requestFn<{
+      books: ReadingSummary[];
+      capabilities?: string[];
+    }>("", "GET", undefined, this.scope).then(
+      (remote) => ({ ok: true as const, remote }),
+      (error: unknown) => {
+        forbidden =
+          error instanceof ApiError && [401, 403].includes(error.status);
+        return { ok: false as const, error };
+      },
+    );
+    const index = await this.savedIndex();
+    const indexed = new Map(index.map((book) => [book.id, book]));
+    const cached: { book: ReadingSummary; pending: boolean }[] = [];
+    const candidates: ReadingSummary[] = [];
+    let previewed = false;
+    await this.eachBook(({ record, pending }) => {
+      const book = readingSummary(record);
+      cached.push({ book, pending });
+      if (pending) candidates.push(book);
+      // Render a usable first screen without retaining the rest of the
+      // library's sentence arrays. Every previewed row has been read.
+      if (onCached && !forbidden && !previewed && cached.length === 8) {
+        previewed = true;
+        onCached(
+          cached.map(({ book, pending }) => {
+            const prior = indexed.get(book.id);
+            return !pending && prior && prior.version >= book.version
+              ? prior
+              : book;
+          }),
+        );
+      }
+    });
+    const summaries = (rows: ReadingSummary[], includeLocal: boolean) => {
+      const books = new Map(rows.map((book) => [book.id, book]));
+      for (const { book, pending } of cached) {
+        const known = books.get(book.id);
+        if (pending || (known ? book.version > known.version : includeLocal))
+          books.set(book.id, book);
       }
       return [...books.values()];
     };
-    let savedIndex: ReadingSummary[] | undefined;
-    if (onCached) {
-      savedIndex = await this.savedIndex();
-      const preview = summaries(savedIndex, true);
+    if (onCached && !forbidden) {
+      const preview = summaries(index, true);
       if (preview.length) onCached(preview);
     }
-    try {
-      const remote = await this.requestFn<{
-        books: ReadingSummary[];
-        capabilities?: string[];
-      }>("", "GET", undefined, this.scope);
-      await this.cache.put(this.prefix + "index", remote.books);
+    const result = await fetched;
+    const queue = { pending: candidates.length, candidates };
+    if (!result.ok) {
+      if (!unavailable(result.error)) throw result.error;
+      const serviceMissing = result.error instanceof ReadingServiceMissing;
       return {
-        books: summaries(remote.books, false),
-        episodeSyncAvailable:
-          remote.capabilities?.includes("episode-reading-v1") ?? false,
-        offline: false,
-        pending: cached.filter((c) => c.pending).length,
-      };
-    } catch (e) {
-      if (!unavailable(e)) throw e;
-      const serviceMissing = e instanceof ReadingServiceMissing;
-      const index = serviceMissing
-        ? []
-        : (savedIndex ?? (await this.savedIndex()));
-      return {
-        books: summaries(index, true),
+        books: summaries(serviceMissing ? [] : index, true),
         offline: true,
         serviceMissing,
-        pending: cached.filter((c) => c.pending).length,
+        ...queue,
       };
     }
+    const { remote } = result;
+    await this.cache.put(this.prefix + "index", remote.books);
+    return {
+      books: summaries(remote.books, false),
+      episodeSyncAvailable:
+        remote.capabilities?.includes("episode-reading-v1") ?? false,
+      offline: false,
+      ...queue,
+    };
   }
   async open(
     id: string,
@@ -389,21 +430,31 @@ export class ReadingRepository {
       return this.flush(c);
     });
   }
-  async syncAll(): Promise<boolean> {
+  async syncAll(candidates?: ReadingSummary[]): Promise<boolean> {
+    if (!candidates) {
+      const pending: ReadingSummary[] = [];
+      await this.eachBook((row) => {
+        if (row.pending) pending.push(readingSummary(row.record));
+      });
+      candidates = pending;
+    }
     const failures: string[] = [];
     let synced = false;
-    for (const c of await this.cache.all<Cached>(this.prefix + "book:"))
-      if (c.pending) {
-        try {
-          const result = await this.sync(c.record.document.id);
-          if (!result.pending) synced = true;
-        } catch (e) {
-          failures.push(
-            `${c.record.document.title}: ` +
-              `${e instanceof Error ? e.message : String(e)}`,
-          );
-        }
+    for (const book of candidates) {
+      if (
+        (book.source || book.origin === "device-capture") &&
+        !getTranscriptSync().enabled
+      )
+        continue;
+      try {
+        const result = await this.sync(book.id);
+        if (!result.pending) synced = true;
+      } catch (e) {
+        failures.push(
+          book.title + ": " + (e instanceof Error ? e.message : String(e)),
+        );
       }
+    }
     if (failures.length) throw Error(failures.join("\n"));
     return synced;
   }
@@ -606,9 +657,11 @@ export class ReadingRepository {
       return new Set(keys.map((key) => key.slice(prefix.length)));
     }
     const local = new Set<string>();
-    await Promise.all(ids.map(async (id) => {
-      if (await this.hasAudio(id)) local.add(id);
-    }));
+    await Promise.all(
+      ids.map(async (id) => {
+        if (await this.hasAudio(id)) local.add(id);
+      }),
+    );
     return local;
   }
   async audio(id: string): Promise<Blob | undefined> {

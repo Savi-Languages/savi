@@ -122,7 +122,7 @@ export default function ReadingPage({
       let r = await repository.list(first ? showCached : undefined);
       showingPreview = false;
       setBooks(latestEpisodeReadings(r.books));
-      if (!r.offline && r.pending && (await repository.syncAll())) {
+      if (!r.offline && r.pending && (await repository.syncAll(r.candidates))) {
         r = await repository.list();
         setBooks(latestEpisodeReadings(r.books));
       }
@@ -291,6 +291,9 @@ export default function ReadingPage({
                 {...shelfLink({ bookId: book.id })}
               >
                 {bookLabel(book)}
+                {details && book.preview && (
+                  <p lang={book.lang}>{book.preview}</p>
+                )}
               </button>
             ))}
           </div>
