@@ -172,10 +172,28 @@ export async function episodeStudySubtitles(
       )
       .catch(() => undefined);
     check(repository);
-    if (cached)
-      return cached.flatMap((s) =>
-        s.sourceCue ? [{ ...s.sourceCue, text: s.text }] : [],
-      );
+    if (cached) {
+      // This document matched the exact sidecar digest. Its timed rows already
+      // verified the captured spelling when the reading was built.
+      const captured = new Map(sidecar.lines.map((line) => [line.index, line]));
+      return cached.flatMap((s) => {
+        if (!s.sourceCue) return [];
+        const line = captured.get(s.sourceCue.index);
+        const legacy =
+          line &&
+          s.startMs === line.startMs &&
+          s.endMs === line.endMs &&
+          line.sourceStartMs === s.sourceCue.startMs &&
+          s.text !== line.text;
+        return [
+          {
+            ...s.sourceCue,
+            text: s.text,
+            ...(legacy ? { legacyText: line.text } : {}),
+          },
+        ];
+      });
+    }
   }
   const raw = await withRequestTimeout(() => subtitleTrack(ep));
   return raw ? parseEpisodeSubtitles(raw) : [];

@@ -2058,12 +2058,34 @@ button.reading-primary,
 .reader-phrase-words dt {
   font-weight: 600;
 }
-.reader-phrase-words dt small,
-.reader-phrase-words dd span {
+.reader-range-boundary {
+  margin: 0.45rem 0;
+}
+.reader-phrase-words mark {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.reader-phrase-words dt small {
   display: block;
   font-size: 0.82em;
   color: var(--muted);
 }
 .reader-phrase-words dd {
   margin: 0;
+}
+
+.reader-phrase-words summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: 0.25rem;
+}
+.reader-phrase-words ul {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.1rem;
+  list-style: disc;
+}
+.reader-phrase-words li + li {
+  margin-top: 0.35rem;
 }

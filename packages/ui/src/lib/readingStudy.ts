@@ -13,6 +13,8 @@ export interface ReadingToken extends ReadingWord {
   /** Original tap retained so the reader can undo a longer-expression match. */
   expressionBase?: ReadingToken;
   exactLookup?: boolean;
+  /** The character picker can select an existing token or draw a new range. */
+  characterSelection?: "word" | "range";
   lemma?: string;
   status?:
     "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence";
@@ -41,6 +43,7 @@ export function readingTokens(
   text: string,
   words: ReadingWord[] | undefined,
   evidence: ReadingToken[] | undefined,
+  lang = "ja",
 ): ReadingToken[] {
   if (
     evidence?.some((t) => t.lemma) &&
@@ -58,7 +61,8 @@ export function readingTokens(
       const start = cursor;
       cursor += token.text.length;
       const matched = spans.filter((w) => w.start >= start && w.end <= cursor);
-      if (!token.lemma) return readingTokens(token.text, matched, undefined);
+      if (!token.lemma)
+        return readingTokens(token.text, matched, undefined, lang);
       const complete =
         matched.length > 0 &&
         matched.map((w) => w.text).join("") === token.text;
@@ -90,43 +94,40 @@ export function readingTokens(
     for (const word of words) {
       const at = text.indexOf(word.text, cursor);
       if (at < 0) continue;
-      if (at > cursor) out.push(...segmentReadingText(text.slice(cursor, at)));
+      if (at > cursor)
+        out.push(...segmentReadingText(text.slice(cursor, at), lang));
       out.push({ ...word, lemma: word.text });
       cursor = at + word.text.length;
     }
     if (cursor < text.length)
-      out.push(...segmentReadingText(text.slice(cursor)));
+      out.push(...segmentReadingText(text.slice(cursor), lang));
     return out;
   }
-  return segmentReadingText(text);
+  return segmentReadingText(text, lang);
 }
+// All cues in a transcript normally share a locale. Retain just that segmenter.
+let wordSegmenter: { lang: string; value?: Intl.Segmenter } | undefined;
+
 export function segmentReadingText(text: string, lang = "ja"): ReadingToken[] {
-  // Word boundaries are only a lookup fallback, never knowledge or alignment
-  // evidence.
-  const Segmenter = (
-    Intl as unknown as {
-      Segmenter?: new (
-        lang: string,
-        opts: { granularity: string },
-      ) => {
-        segment(
-          text: string,
-        ): Iterable<{ segment: string; isWordLike: boolean }>;
-      };
+  if (wordSegmenter?.lang !== lang) {
+    let value: Intl.Segmenter | undefined;
+    if (typeof Intl.Segmenter === "function") {
+      try {
+        value = new Intl.Segmenter(lang, { granularity: "word" });
+      } catch (error) {
+        // Imported books can name a language instead of using a locale tag.
+        if (!(error instanceof RangeError)) throw error;
+      }
     }
-  ).Segmenter;
-  if (Segmenter) {
-    try {
-      return [
-        ...new Segmenter(lang, { granularity: "word" }).segment(text),
-      ].map(({ segment, isWordLike }) => ({
+    wordSegmenter = { lang, value };
+  }
+  if (wordSegmenter.value) {
+    return [...wordSegmenter.value.segment(text)].map(
+      ({ segment, isWordLike }) => ({
         text: segment,
         ...(isWordLike ? { lemma: segment } : {}),
-      }));
-    } catch (error) {
-      // Imported books can carry a legacy language label instead of a locale.
-      if (!(error instanceof RangeError)) throw error;
-    }
+      }),
+    );
   }
   return (
     text.match(

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
 import LoadingLabel from "./LoadingLabel";
-import ReaderAnswerText from "./ReaderAnswerText";
+import SelectionMeaning, { type SelectionResult } from "./SelectionMeaning";
 
 export default function ReadingTextSelection({
   text,
@@ -17,7 +17,7 @@ export default function ReadingTextSelection({
   tokens: ReadingToken[];
   token?: ReadingToken;
   onSelect: (token: ReadingToken) => void;
-  onTranslate?: (token: ReadingToken) => Promise<string>;
+  onTranslate?: (token: ReadingToken) => Promise<SelectionResult>;
 }) {
   const chars = useMemo(() => [...text], [text]);
   const initial = [...text.slice(0, token?.textOffset ?? 0)].length;
@@ -32,11 +32,13 @@ export default function ReadingTextSelection({
     ? readingSelectedText(text, range[0], range[1], tokens)
     : null;
   const active = useRef(0);
-  const [translation, setTranslation] = useState("");
+  const [translation, setTranslation] = useState<SelectionResult>();
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   function choose(index: number) {
     ++active.current;
-    setTranslation("");
+    setTranslation(undefined);
+    setFailed(false);
     setLoading(false);
     if (anchor === null) {
       setAnchor(index);
@@ -125,12 +127,12 @@ export default function ReadingTextSelection({
                 if (!selected) return;
                 const generation = ++active.current;
                 setLoading(true);
+                setFailed(false);
                 try {
                   const result = await onTranslate(selected);
                   if (generation === active.current) setTranslation(result);
                 } catch {
-                  if (generation === active.current)
-                    setTranslation("Couldn’t translate this range. Try again.");
+                  if (generation === active.current) setFailed(true);
                 } finally {
                   if (generation === active.current) setLoading(false);
                 }
@@ -143,13 +145,12 @@ export default function ReadingTextSelection({
               )}
             </button>
           )}
+          {failed && (
+            <p role="alert">Couldn’t translate this range. Try again.</p>
+          )}
           {translation && (
-            <div className="reader-phrase-meaning" role="status">
-              {translation.split("\n\n").map((part, i) => (
-                <p key={i}>
-                  <ReaderAnswerText text={part} />
-                </p>
-              ))}
+            <div role="status" aria-label="Selection translation">
+              <SelectionMeaning {...translation} lang={lang} />
             </div>
           )}
         </>

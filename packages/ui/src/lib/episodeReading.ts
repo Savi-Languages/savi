@@ -15,13 +15,23 @@ import type {
 } from "./reading";
 import { validateReadingDocument } from "./reading";
 import { readingSubtitleText } from "./readingSubtitleText";
-import type { Sidecar } from "./types";
+import type { Sidecar, SidecarLine } from "./types";
 export interface SubtitleCue extends ReadingSourceCue {
   text: string;
   furigana?: ReadingSentence["furigana"];
   legacyText?: string;
 }
 const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
+export function matchesCapturedCue(line: SidecarLine, cue: SubtitleCue) {
+  if (cue.index !== line.index || cue.startMs !== line.sourceStartMs)
+    return false;
+  const captured = normalize(line.text);
+  return (
+    captured === normalize(cue.text) ||
+    (cue.legacyText !== undefined && captured === normalize(cue.legacyText))
+  );
+}
+
 function clock(s: string, tickRate = 1): number {
   const offset = s.match(/^(\d+(?:\.\d+)?)(ms|h|m|s|t)$/);
   const n = offset
@@ -189,11 +199,9 @@ export async function buildEpisodeReading(
   let last = -1;
   const sentences: ReadingSentence[] = cues.map((c) => {
     const line = byIndex.get(c.index);
-    const captured = line && normalize(line.text);
     const matches =
       line &&
-      line.sourceStartMs === c.startMs &&
-      (captured === normalize(c.text) || captured === c.legacyText) &&
+      matchesCapturedCue(line, c) &&
       Number.isSafeInteger(line.startMs) &&
       Number.isSafeInteger(line.endMs) &&
       line.startMs >= last &&

@@ -1104,6 +1104,7 @@ export function ReaderSession({
             doc.sentences[selection.index].text,
             doc.sentences[selection.index].words,
             evidenceByIndex.get(selection.index),
+            doc.lang,
           )}
           bookmarked={record.progress.bookmarks.includes(selection.index)}
           onBookmark={() =>
@@ -1506,8 +1507,8 @@ const ReadingPassage = memo(function ReadingPassage({
   onSeek?: (timeMs: number) => void;
 }) {
   const tokens = useMemo(
-    () => readingTokens(sentence.text, sentence.words, evidence),
-    [sentence, evidence],
+    () => readingTokens(sentence.text, sentence.words, evidence, lang),
+    [sentence, evidence, lang],
   );
   const wordIndex = timeMs >= 0 ? activeReadingIndex(tokens, timeMs) : -1;
   const words = useMemo(() => passageWords(tokens), [tokens]);

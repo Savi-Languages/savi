@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { SubtitleCue } from "../lib/episodeReading";
+import { matchesCapturedCue, type SubtitleCue } from "../lib/episodeReading";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import { ReadingRepository } from "../lib/readingRepository";
@@ -40,6 +40,7 @@ export default function EpisodeWordStudy({
   const [track, setTrack] = useState<SubtitleCue[]>();
   useEffect(() => {
     let alive = true;
+    setTrack(undefined);
     void loadTrack()
       .then((value) => {
         if (alive) setTrack(value);
@@ -51,14 +52,10 @@ export default function EpisodeWordStudy({
       alive = false;
     };
   }, [loadTrack]);
-  const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
-  const original =
-    track?.findIndex(
-      (c) =>
-        c.index === line.index &&
-        c.startMs === line.sourceStartMs &&
-        normalize(c.text) === normalize(line.text),
-    ) ?? -1;
+  const original = useMemo(
+    () => track?.findIndex((cue) => matchesCapturedCue(line, cue)) ?? -1,
+    [track, line],
+  );
   const lines = original >= 0 ? track! : sidecar.lines;
   const index = original >= 0 ? original : sidecar.lines.indexOf(line);
   // Review reopens a cue by its original timestamp. The active audio file

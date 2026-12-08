@@ -29,9 +29,14 @@ const state = vi.hoisted(() => ({
   fetch: vi.fn(),
   metadata: vi.fn(),
   scopedFiles: vi.fn(),
+  cachedTrack: vi.fn(),
 }));
 vi.mock("./readingRepository", () => ({
   readingAccountScope: () => state.scope,
+  ReadingRepository: class {
+    constructor(public scope: string) {}
+    cachedEpisodeTranscript = state.cachedTrack;
+  },
 }));
 vi.mock("./audioSyncSettings", () => ({
   getAudioSync: () => ({ enabled: state.enabled }),
@@ -57,6 +62,7 @@ vi.mock("./audioSource", () => ({
 }));
 import {
   prepareEpisodeReading,
+  episodeStudySubtitles,
   resolveEpisodeReadingAudio,
 } from "./episodeReadingLibrary";
 Object.defineProperty(globalThis, "crypto", { value: webcrypto });
@@ -369,3 +375,22 @@ it("verifies daemon audio on WebKit without AbortSignal.timeout", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  "retains a verified legacy cue " + "spelling with a cached original track",
+  async () => {
+    const capture = { ...state.sidecar.lines[0], text: "雨あめ。", index: 1 };
+    const sidecar = { ...state.sidecar, lines: [capture] };
+    const cue = { index: 1, startMs: capture.sourceStartMs, endMs: 2_000 };
+    const row = { text: "雨。", sourceCue: cue, startMs: 0, endMs: 1_000 };
+    state.cachedTrack.mockResolvedValueOnce([row]);
+    expect(await episodeStudySubtitles(ep, sidecar, state.scope)).toEqual([
+      { ...cue, text: row.text, legacyText: capture.text },
+    ]);
+    state.cachedTrack.mockResolvedValueOnce([{ ...row, startMs: undefined }]);
+    expect(await episodeStudySubtitles(ep, sidecar, state.scope)).toEqual([
+      { ...cue, text: row.text },
+    ]);
+    expect(state.fetch).not.toHaveBeenCalled();
+  },
+);

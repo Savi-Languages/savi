@@ -145,11 +145,16 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
+const dialogSentence = fixtureOptions.has("clippedDictionaryHit")
+  ? "雨。何と言うのでしょう？"
+  : fixtureOptions.has("legacyRuby")
+    ? "雨あめが止んだ。雨。"
+    : "雨が止んだ。雨。";
 if (wordDialog) {
   records[0].document.sentences = [
     { text: "Opening credits." },
     { text: "猫。", startMs: 0, endMs: 1000 },
-    { text: "雨が止んだ。雨。", startMs: 2000, endMs: 3500 },
+    { text: dialogSentence, startMs: 2000, endMs: 3500 },
   ];
   if (fixtureOptions.has("cloudCard")) {
     records[0].document.sentences.push({
@@ -199,6 +204,7 @@ const dictionarySamples: Record<
   { reading: string; gloss: string; pos: string }
 > = {
   雨: { reading: "あめ", gloss: "rain", pos: "noun" },
+  で: { reading: "で", gloss: "at the location of", pos: "particle" },
   猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
   ありがとう: { reading: "ありがとう", gloss: "thank you", pos: "expression" },
 };
@@ -281,9 +287,13 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       return new Response(
         "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOpening credits.\n\n" +
           "00:00:10.000 --> 00:00:11.000\n猫。\n\n" +
-          "00:00:12.000 --> 00:00:13.500\n雨が止んだ。雨。" +
-          (fixtureOptions.has("cloudCard")
-            ? "\n\n00:00:14.000 --> 00:00:15.500\n道がぬれています。" : ""),
+          "00:00:12.000 --> 00:00:13.500\n" +
+          (fixtureOptions.has("legacyRuby")
+            ? "<ruby>雨<rt>あめ</rt></ruby>が止んだ。雨。"
+            : dialogSentence) +
+          (fixtureOptions.has("cloudCard") || fixtureOptions.has("legacyRuby")
+            ? "\n\n00:00:14.000 --> 00:00:15.500\n道がぬれています。"
+            : ""),
       );
     if (path.split("/").length === 4)
       return respond({
@@ -566,6 +576,13 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       }
     }
     const input = JSON.parse(body.messages.at(-1).content);
+    if (
+      fixtureOptions.has("pendingTranslation") &&
+      body.label !== "reader-question"
+    ) {
+      document.body.dataset.selectionTranslation =
+        input.sentenceTranslation ?? "";
+    }
     const text =
       body.label === "reader-question"
         ? JSON.stringify({
@@ -576,7 +593,12 @@ export const sampleFetch: typeof fetch = async (input, init) => {
         : body.label === "reader-phrase"
           ? input.selected === "雨"
             ? "rain"
-            : input.selected
+            : input.selected === "でしょう" &&
+                fixtureOptions.has("clippedDictionaryHit")
+              ? "It softens the question to “I wonder”."
+              : input.selected === "木の葉"
+                ? "tree leaves"
+                : input.selected
           : body.label === "reader-fragment"
             ? "This span crosses a word boundary."
             : input.sentence === "雨が止んだ。"
@@ -587,7 +609,12 @@ export const sampleFetch: typeof fetch = async (input, init) => {
         body.label === "reader-phrase"
           ? JSON.stringify({ meaning: text })
           : body.label === "reader-fragment"
-            ? JSON.stringify({ meaning: input.selected, fragment: text })
+            ? JSON.stringify({
+                meaning: fixtureOptions.has("clippedDictionaryHit")
+                  ? "I wonder what it is called."
+                  : input.selected,
+                fragment: text,
+              })
             : text,
       truncated: false,
       provider: "fixture",
@@ -614,9 +641,23 @@ export const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/ai/translate") {
+    if (fixtureOptions.has("legacyRuby"))
+      document.body.dataset.translationContext = body.context;
+    if (fixtureOptions.has("pendingTranslation")) {
+      const state = document.body.dataset;
+      state.translationRequests = String(
+        Number(state.translationRequests ?? 0) + 1,
+      );
+      await new Promise<void>((resolve) =>
+        window.addEventListener("qa:finish-translation", () => resolve(), {
+          once: true,
+        }),
+      );
+    }
     const translations: Record<string, string> = {
       "雨が止んだ。": "The rain stopped.",
       "雨が止んだ。雨。": "The rain stopped, then rain again.",
+      "雨あめが止んだ。雨。": "The rain stopped, then rain again.",
       雨: "rain",
       "ありがとうございます！ よろしくお願いします":
         "Thank you! I look forward to working with you.",

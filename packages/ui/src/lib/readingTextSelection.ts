@@ -32,6 +32,7 @@ export function readingSelectedText(
   });
   return {
     ...(original ?? readingExpression(selected, offset, tokens)),
+    characterSelection: original ? "word" : "range",
     textOffset: offset,
     exactLookup: true,
   };

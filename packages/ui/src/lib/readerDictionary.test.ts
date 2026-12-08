@@ -133,6 +133,59 @@ describe("dictionary facts for a partial selection", () => {
       }
     },
   );
+  it(
+    "checks the selected kana boundaries " +
+      "before calling a range a fragment",
+    async () => {
+      const fallback = vi
+        .spyOn(readingStudy, "segmentReadingText")
+        .mockImplementation((text) => [{ text, lemma: text }]);
+      const forms = ["ないで", "ですが", "すが", "ない", "ありがとう"];
+      const longest = vi.fn(async (text: string) => {
+        const term = forms.find((form) => text.startsWith(form));
+        return term
+          ? {
+              lang: "ja",
+              term,
+              entries: [
+                {
+                  readings: [term],
+                  kanji: [],
+                  senses: [{ glosses: ["negative"], pos: [] }],
+                },
+              ],
+            }
+          : null;
+      });
+      const analyze = (text: string, selected: string, offset: number) =>
+        rangeWords(
+          [{ text, lemma: text }],
+          { text: selected, textOffset: offset },
+          vi.fn(),
+          "ja",
+          longest,
+        );
+      try {
+        const [negative] = await analyze("ないですが", "ない", 0);
+        expect(negative.word).toBe("ない");
+        expect(negative.selectedOffset).toBeUndefined();
+        expect(negative.uncertainBoundary).toBeUndefined();
+        const [inside] = await analyze("ありがとう", "りが", 1);
+        expect(inside).toMatchObject({
+          word: "ありがとう",
+          selected: "りが",
+          selectedOffset: 1,
+        });
+        const [unknown] = await analyze("もったいなさすぎる", "ったい", 1);
+        expect(unknown.uncertainBoundary).toBe(true);
+        expect(unknown.selectedOffset).toBeUndefined();
+        expect(await analyze("ないですが", "ない", 2)).toEqual([]);
+      } finally {
+        fallback.mockRestore();
+      }
+    },
+  );
+
   it("identifies incomplete words in other study languages", async () => {
     const lookup = vi.fn();
     const result = await rangeWords(
@@ -159,7 +212,13 @@ describe("dictionary facts for a partial selection", () => {
       lookup,
     );
     expect(result).toEqual([
-      { word: "少佐", selected: "佐", reading: "しょうさ", meaning: "major" },
+      {
+        word: "少佐",
+        selected: "佐",
+        selectedOffset: 1,
+        reading: "しょうさ",
+        meaning: "major",
+      },
       { word: "の", selected: "の", reading: "の", meaning: undefined },
     ]);
     expect(lookup).toHaveBeenCalledOnce();

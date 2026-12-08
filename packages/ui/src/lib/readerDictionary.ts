@@ -14,6 +14,7 @@ export interface RangeWord {
   meaning?: string;
   senses?: string[];
   uncertainBoundary?: boolean;
+  selectedOffset?: number;
 }
 
 type PrefixLookup = (text: string) => Promise<DictResponse | null>;
@@ -45,6 +46,7 @@ export async function rangeWords(
   // Audio-alignment chunks can begin in the middle of a dictionary word.
   // Segment the original sentence, reusing annotations only at exact spans.
   const text = tokens.map((token) => token.text).join("");
+  if (text.slice(start, end) !== selected.text) return [];
   let at = 0;
   const annotated = new Map(
     tokens.map((token) => {
@@ -53,21 +55,22 @@ export async function rangeWords(
       return [start, token] as const;
     }),
   );
+  const verifiedCompounds = new Set<string>();
   const copula = /^の(でしょう|でした|です)$/u;
   const lexical = japanese
     ? text.split(/(の(?:でしょう|でした|です))/u).flatMap((chunk) => {
         const ending = copula.exec(chunk)?.[1];
         // The explanatory の precedes the polite copula. Some Japanese ICU
         // versions tokenize のでしょう as ので + しょう.
+        if (ending) verifiedCompounds.add(ending);
         return ending
           ? [
               { text: "の", lemma: "の" },
               { text: ending, lemma: ending },
             ]
-          : segmentReadingText(chunk);
+          : segmentReadingText(chunk, lang);
       })
     : segmentReadingText(text, lang);
-  const verifiedCompounds = new Set<string>();
   const entries = new Map<string, DictResponse | undefined>();
   async function dictionary(term: string) {
     if (!entries.has(term))
@@ -122,33 +125,53 @@ export async function rangeWords(
     offset += token.text.length;
     const piece = token.text.slice(Math.max(0, start - at), end - at);
     return at < end && offset > start && piece.trim() && token.lemma
-      ? [{ token, piece }]
+      ? [{ token, piece, from: Math.max(0, start - at) }]
       : [];
   });
   return Promise.all(
     (covered.length <= 4
       ? covered
       : [...covered.slice(0, 3), covered[covered.length - 1]]
-    ).map(async ({ token, piece }) => {
-      // An ICU run of adjacent kanji may contain several complete words.
-      // Without dictionary segmentation, its edges cannot prove a fragment.
-      const uncertainBoundary =
-        japanese &&
-        piece !== token.text &&
-        /^\p{Script=Han}{3,}$/u.test(token.text) &&
-        !verifiedCompounds.has(token.text);
-      const surface = uncertainBoundary ? piece : token.text;
+    ).map(async ({ token, piece, from }) => {
       const kana = /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(
-        surface,
+        token.text,
       );
-      const entry =
-        japanese && !kana
-          ? await dictionary(
-              uncertainBoundary ? piece : (token.lemma ?? surface),
-            )
-          : undefined;
+      let uncertainBoundary = false;
+      let surface = token.text;
+      let entry;
+      if (japanese && piece !== surface && !verifiedCompounds.has(surface)) {
+        if (kana) {
+          // Android can put several kana words into one run (e.g. ないですが).
+          // A greedy prefix can cross the real boundary (ないで + すが).
+          // Check the complete spellings at the learner's actual endpoints.
+          const exact = async (term: string) => {
+            const hit = await longest?.(term).catch(() => null);
+            return hit?.term === term && hit.entries.length ? hit : undefined;
+          };
+          const entire = await exact(surface);
+          if (!entire) {
+            const pieces = [
+              surface.slice(0, from),
+              piece,
+              surface.slice(from + piece.length),
+            ].filter(Boolean);
+            const hits = await Promise.all(pieces.map(exact));
+            if (hits.every(Boolean))
+              entry = hits[pieces.indexOf(piece)]?.entries[0];
+            else uncertainBoundary = true;
+            surface = piece;
+          }
+        } else if (/^\p{Script=Han}{3,}$/u.test(surface)) {
+          uncertainBoundary = true;
+          surface = piece;
+        }
+      }
+      if (japanese && !kana)
+        entry = await dictionary(
+          surface === token.text ? (token.lemma ?? surface) : surface,
+        );
       const reading =
-        (!uncertainBoundary && token.reading) ||
+        (surface === token.text && token.reading) ||
         entry?.readings[0] ||
         (kana ? surface : "");
       const senses = [
@@ -164,6 +187,7 @@ export async function rangeWords(
         word: surface,
         ...(uncertainBoundary ? { uncertainBoundary: true } : {}),
         selected: piece,
+        ...(surface !== piece ? { selectedOffset: from } : {}),
         reading: reading
           ? japanese
             ? hiraganaReading(reading)

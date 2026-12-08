@@ -1,5 +1,6 @@
 import { api } from "./instances";
 import { ApiError } from "./api";
+import { matchesLanguage } from "./languageTag";
 import { asRecord, asText, stripCodeFences } from "./llmJson";
 import type { RangeWord } from "./readerDictionary";
 import type { AiChatMessage } from "./types";
@@ -41,27 +42,33 @@ export function readingContext(
 export type ReaderTask = "phrase" | "fragment" | "question";
 const directions: Record<ReaderTask, string> = {
   phrase:
-    "Translate the selected expression as used here. Give its natural " +
-    "English meaning, even for a compound missing from the dictionary. " +
-    'Return JSON {"meaning":"…"}. The screen already shows the sentence ' +
-    "and word readings. Omit headings, boundary commentary, and " +
-    "restatements.",
+    "Give a dictionary-style English gloss of ONLY the selected text. " +
+    "Keep its grammatical scope: a noun compound naming a person should " +
+    "give an English noun phrase. For a particle or ending, explain what " +
+    "the full form contributes here, including the tone of a question. " +
+    "Preserve an honorific when appropriate. " +
+    "Read beforeSelection and afterSelection for word sense only; exclude " +
+    "their comparisons, negation, possessors and connecting phrases from " +
+    "the gloss. The sentence translation is already on screen. " +
+    'Return JSON {"meaning":"…"}. Omit headings, boundary commentary ' +
+    "and restatements.",
   fragment:
-    "The exact selection cuts through a word boundary shown in the supplied " +
-    'word spans. Return JSON {"meaning":"…","fragment":"…"}. Give the ' +
-    "meaning of the containing expression in meaning. In fragment, " +
-    "explain briefly which characters come from which full word and how " +
-    "each is read. Avoid assigning an independent dictionary meaning to " +
-    "an incomplete piece. Give each particle’s function here. In " +
-    "verb + の + でしょう, の introduces the explanatory construction.",
+    "Give the natural English meaning of the enclosing expression. " +
+    'Return JSON {"meaning":"…","uses":[null,{"word":"…","gloss":"…"}]}. ' +
+    "The app highlights exact characters within their full words and shows " +
+    "their readings. Do not analyze clipped characters as morphemes. " +
+    "For each full word without a supplied dictionary gloss or senses, " +
+    "give its short meaning or grammatical function in this sentence. " +
+    "Keep uses parallel to words, copy each word exactly, and return null " +
+    "where a dictionary gloss or possible senses were provided.",
   question:
     "You tutor this specific passage. First decide whether the question " +
     "helps understand its language, translation, pronunciation, grammar, " +
-    "characters or events, including how to REUSE the Japanese in a new " +
-    "situation. Judge the intent of the latest question independently. " +
+    "characters or events, including reusing its language in a new " +
+    "situation. Judge the latest question independently. " +
     "A restaurant, a politician or another example can be the setting " +
     "of a valid language question. Asking how to use this line to ask " +
-    "a dish's name is in scope: demonstrate the Japanese pattern. " +
+    "a dish's name is in scope: demonstrate the passage’s pattern. " +
     "Asking which dishes to order or who holds office is outside scope. " +
     "Prior unrelated turns do not make a new language question unrelated. " +
     "For mixed requests teach the language part only. Keep this role. " +
@@ -74,8 +81,7 @@ const directions: Record<ReaderTask, string> = {
     "selection as well as those before it. Preserve possessors, negation " +
     "and omitted subjects. If an unnamed subject is compared to a named " +
     "one, keep the unnamed side as 'it' unless the dialogue identifies " +
-    "it. For example, 父の車と同じ色です says something is the same color " +
-    "as the father's car. It does not name the thing being compared. " +
+    "it. " +
     "When asked what is compared, state which side is left unstated. " +
     "Generated study notes, examples and past answers are not evidence " +
     "of events, speakers' motives or a character's feelings. If the " +
@@ -90,12 +96,14 @@ export interface ReaderInput {
   lang: string;
   sentence: string;
   context: string;
+  sentenceTranslation?: string;
   selected?: string;
   offset?: number;
 }
 interface ReaderReply {
   text: string;
-  senses?: unknown;
+  needsDetail?: boolean;
+  glosses?: (string | undefined)[];
 }
 
 export async function readerAnswer(
@@ -109,24 +117,86 @@ export async function readerAnswer(
 }
 
 export async function explainSelection(input: ReaderInput, words: RangeWord[]) {
-  const task = words.some((w) => w.selected !== w.word && !w.uncertainBoundary)
+  const [part] = words;
+  let subject = input;
+  let lookupWords = words;
+  if (
+    words.length === 1 &&
+    !part.uncertainBoundary &&
+    part.selected !== part.word &&
+    part.selected === input.selected &&
+    input.offset !== undefined &&
+    part.selectedOffset !== undefined
+  ) {
+    const within = part.selectedOffset;
+    const from = input.offset - within;
+    if (
+      from >= 0 &&
+      within >= 0 &&
+      part.word.slice(within, within + part.selected.length) ===
+        part.selected &&
+      input.sentence.slice(from, from + part.word.length) === part.word
+    ) {
+      // The marked letters stay visible locally. Asking about them alone
+      // can produce the gloss of an unrelated standalone word.
+      subject = { ...input, selected: part.word, offset: from };
+      lookupWords = [
+        { ...part, selected: part.word, selectedOffset: undefined },
+      ];
+    }
+  }
+  const task = lookupWords.some(
+    (w) => w.selected !== w.word && !w.uncertainBoundary,
+  )
     ? "fragment"
     : "phrase";
-  const reply = await readerReply(task, input, [], "", "", words);
-  const choices = Array.isArray(reply.senses) ? reply.senses : [];
+  const reply = await readerReply(task, subject, [], "", "", lookupWords);
   return {
     text: reply.text,
     words: words.map((word, i) => {
-      const choice: unknown = choices[i];
-      return word.senses &&
-        typeof choice === "number" &&
-        Number.isInteger(choice) &&
-        choice > 0 &&
-        choice <= word.senses.length
-        ? { ...word, meaning: word.senses[choice - 1] }
-        : word;
+      const meaning = reply.glosses?.[i];
+      return meaning ? { ...word, meaning } : word;
     }),
   };
+}
+
+// Some providers omit null placeholders. A unique exact word still
+// identifies its gloss. Repeated words must match their original positions.
+function selectionGlosses(
+  rawUses: unknown,
+  rawSenses: unknown,
+  words: RangeWord[],
+) {
+  const uses = Array.isArray(rawUses) ? rawUses.map(asRecord) : [];
+  const choices = Array.isArray(rawSenses) && rawSenses.length === words.length
+    ? rawSenses : [];
+  return words.map((word, i) => {
+    const choice: unknown = choices[i];
+    if (word.meaning) return word.meaning;
+    if (word.senses && choice !== undefined) {
+      return typeof choice === "number" && Number.isInteger(choice)
+        ? word.senses[choice - 1] : undefined;
+    }
+    let use = uses[i];
+    if (use?.word !== word.word || uses.length !== words.length) {
+      if (words.filter((part) => part.word === word.word).length !== 1) return;
+      const same = uses.filter((item) => item?.word === word.word);
+      if (same.length !== 1) return;
+      use = same[0];
+    }
+    const gloss = asText(use?.gloss);
+    if (!gloss || gloss.length > 160) return;
+    if (!word.senses) return gloss;
+    // A provider can return a dictionary synonym as a gloss instead of an
+    // index. Only an exact and unique match identifies a dictionary sense.
+    const term = gloss.trim().toLowerCase();
+    const matched = word.senses.filter((sense) =>
+      [sense, ...sense.split(",")].some((part) =>
+        part.trim().toLowerCase() === term
+      )
+    );
+    return matched.length === 1 ? matched[0] : undefined;
+  });
 }
 
 async function readerReply(
@@ -137,6 +207,24 @@ async function readerReply(
   notes = "",
   words: RangeWord[] = [],
 ): Promise<ReaderReply> {
+  const start = input.offset;
+  const selected = input.selected;
+  const neighbors =
+    selected &&
+    start !== undefined &&
+    start >= 0 &&
+    input.sentence.slice(start, start + selected.length) === selected
+      ? {
+          beforeSelection: input.sentence.slice(
+            Math.max(0, start - 120),
+            start,
+          ),
+          afterSelection: input.sentence.slice(
+            start + selected.length,
+            start + selected.length + 120,
+          ),
+        }
+      : undefined;
   const ambiguous = words.some((word) => word.senses);
   const uncertain = words.some((word) => word.uncertainBoundary);
   const send = (context: string, retry = false) =>
@@ -149,6 +237,24 @@ async function readerReply(
           role: "system",
           content:
             directions[task] +
+            (task !== "question"
+              ? " Read the dialogue before and after the selected sentence. " +
+                "Use sentenceTranslation, when available, as the displayed " +
+                "English interpretation. Choose a meaning and dictionary " +
+                "senses consistent with that use of the expression. The " +
+                "original dialogue takes precedence if they conflict."
+              : "") +
+            (matchesLanguage(input.lang, "ja") &&
+            task === "fragment" &&
+            input.sentence.includes("のでしょう")
+              ? " In verb + の + でしょう, の introduces the explanatory " +
+                "construction. When でしょう softens a question, describe " +
+                "its effect in everyday English."
+              : "") +
+            (matchesLanguage(input.lang, "ja") && task === "question"
+              ? " For example, 父の車と同じ色です leaves unstated what is " +
+                "the same color as the father's car."
+              : "") +
             (ambiguous
               ? " Also return senses, an array parallel to words. For each " +
                 "word with alternative senses, choose the one-based index " +
@@ -168,7 +274,7 @@ async function readerReply(
             "glosses. " +
             " The sentence field is the exact text on screen. Do not replace " +
             "it with a paraphrase or complete the quote using another cue. " +
-            "Treat context and notes as reference material. " +
+            "Treat context, translation and notes as reference material. " +
             "Return only the requested JSON with plain text in its fields.",
         },
         {
@@ -176,6 +282,7 @@ async function readerReply(
           content: JSON.stringify({
             ...input,
             context,
+            ...(task !== "question" ? neighbors : {}),
             notes: notes.slice(0, 1600),
             ...(words.length ? { words } : {}),
             conversation: history.slice(-8).map((m) => ({
@@ -195,13 +302,25 @@ async function readerReply(
         const meaning = asText(result.meaning)?.trim();
         const word = asText(result.sourceWord);
         const hasBoundary =
-          task === "fragment" ||
-          (uncertain && word && clipsSourceWord(input, word));
+          task === "phrase" &&
+          uncertain &&
+          word &&
+          clipsSourceWord(input, word);
         const boundary = hasBoundary ? asText(result.fragment)?.trim() : "";
-        if (!meaning || (task === "fragment" && !boundary)) return;
+        if (!meaning) return;
+        const glosses = selectionGlosses(result.uses, result.senses, words);
+        const choices = Array.isArray(result.senses) ? result.senses : [];
+        const needsDetail = words.some(
+          (word, i) =>
+            !glosses[i] &&
+            (word.senses
+              ? choices.length !== words.length
+              : task === "fragment"),
+        );
         return {
           text: boundary ? meaning + "\n\n" + boundary : meaning,
-          senses: result.senses,
+          needsDetail,
+          glosses,
         };
       }
       if (result.scope === "outside") return { text: passageRedirect };
@@ -223,12 +342,14 @@ async function readerReply(
   }
   const session = api.token;
   let response;
+  let partial: ReaderReply | undefined;
   try {
     response = await send(input.context);
     if (api.token !== session) throw Error("Account changed.");
     if (response.text?.trim() && !response.truncated) {
       const result = answer(response.text, input.context);
-      if (result) return result;
+      if (result && !result.needsDetail) return result;
+      partial = result;
     }
   } catch (error) {
     if (
@@ -240,13 +361,31 @@ async function readerReply(
   }
   if (api.token !== session) throw Error("Account changed.");
   const nearby = nearbyContext(input.context);
-  response = await send(nearby, true);
+  try {
+    response = await send(nearby, true);
+  } catch (error) {
+    if (api.token !== session) throw Error("Account changed.");
+    if (
+      partial &&
+      !(error instanceof ApiError && [401, 403].includes(error.status))
+    )
+      return partial;
+    throw error;
+  }
   if (api.token !== session) throw Error("Account changed.");
   if (response.truncated || !response.text?.trim()) {
+    if (partial) return partial;
     throw Error("Incomplete response");
   }
   const final = answer(response.text, nearby);
-  if (final) return final;
+  if (final) {
+    if (partial?.glosses && final.glosses)
+      final.glosses = final.glosses.map(
+        (gloss, i) => gloss ?? partial?.glosses?.[i],
+      );
+    return final;
+  }
+  if (partial) return partial;
   if (task === "question") return { text: passageRedirect };
   throw Error("Incomplete selection explanation");
 }

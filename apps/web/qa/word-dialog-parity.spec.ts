@@ -51,6 +51,58 @@ test("selecting text across the sheet edge keeps the word open", async ({
   ).toBeFocused();
 });
 
+for (const mode of ["reading", "episode"]) {
+  test(
+    mode + " shares a pending translation with the selected range",
+    async ({ page }) => {
+      const sheet = await open(page, mode, "&pendingTranslation");
+      const state = page.locator("body");
+      await expect(state).toHaveAttribute("data-translation-requests", "1");
+      await sheet.getByText("Choose a word or phrase").click();
+      await sheet.getByRole("button", { name: "Translate selection" }).click();
+      await expect(
+        sheet.getByRole("button", { name: "Translating…" }),
+      ).toBeDisabled();
+      await expect(state).not.toHaveAttribute(
+        "data-selection-translation",
+        /.*/,
+      );
+      await page.evaluate(() =>
+        dispatchEvent(new Event("qa:finish-translation")),
+      );
+      const translation = "The rain stopped, then rain again.";
+      await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+        translation,
+      );
+      await expect(state).toHaveAttribute(
+        "data-selection-translation",
+        translation,
+      );
+      await expect(state).toHaveAttribute("data-translation-requests", "1");
+    },
+  );
+}
+
+test(
+  "uses surrounding original cues for a " +
+    "legacy caption with flattened ruby",
+  async ({ page }) => {
+    const sheet = await open(page, "episode", "&legacyRuby");
+    await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+      "The rain stopped, then rain again.",
+    );
+    const context = await page
+      .locator("body")
+      .getAttribute("data-translation-context");
+    expect(context?.split("\n")).toEqual([
+      "Opening credits.",
+      "猫。",
+      "雨あめが止んだ。雨。",
+      "道がぬれています。",
+    ]);
+  },
+);
+
 test("word study keeps a long transcript in place", async ({ page }) => {
   await page.addInitScript(() => {
     const open = HTMLDialogElement.prototype.showModal;
@@ -227,6 +279,7 @@ for (const mode of ["reading", "episode"]) {
       JSON.parse(sessionStorage.getItem("qa.saved-word")!),
     );
     expect(saved.focus).toBe("雨");
+    expect(saved.meaning).toBe("rain");
     expect(saved.context).toEqual(["Opening credits.", "猫。"]);
     expect(saved.lineStartMs).toBe(mode === "episode" ? 12000 : 2000);
     await expect(
@@ -236,6 +289,38 @@ for (const mode of ["reading", "episode"]) {
     await expect(sheet.getByText("Added to Savi review.")).toBeVisible();
     await sheet.getByRole("button", { name: "Mark known" }).click();
     await expect(sheet).toHaveCount(0);
+  });
+
+  test(`${mode} checks a clipped range with its own dictionary entry`, async ({
+    page,
+  }) => {
+    const sheet = await open(page, mode, "&clippedDictionaryHit");
+    await sheet.getByText("Choose a word or phrase").click();
+    await sheet.getByRole("button", { name: /Character [0-9]+: で$/ }).click();
+    await sheet.getByRole("button", { name: "Study selected text" }).click();
+    const range = page.getByRole("dialog", { name: "で", exact: true });
+    const explanation = range.getByRole("region", {
+      name: "Phrase in " + "context",
+    });
+    await expect(explanation).toContainText(
+      "It softens the question to “I " + "wonder”.",
+    );
+    await expect(explanation.locator("mark")).toHaveText("で");
+    await expect(range.getByText("at the location of")).toHaveCount(0);
+    await expect(
+      range.getByRole("button", { name: "Mark known" }),
+    ).toBeDisabled();
+    await range.getByRole("button", { name: "Save selection" }).click();
+    await expect(
+      range.getByText("Saved to your Savi bookmarks."),
+    ).toBeVisible();
+    const saved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem("qa.saved-word")!),
+    );
+    expect(saved).toMatchObject({
+      focus: "で",
+      meaning: "It softens the question to “I wonder”.",
+    });
   });
 
   test(`${mode} can change occurrences, study a range, and go back`, async ({
@@ -377,3 +462,55 @@ for (const mode of ["reading", "episode"]) {
     await expect(sheet).toHaveCount(0);
   });
 }
+
+test(
+  "timed word audio shows its pending " + "action and retries a failed start",
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        HTMLMediaElement.prototype.play = play;
+        return new Promise<void>((_resolve, reject) => {
+          window.addEventListener(
+            "qa-fail-word-audio",
+            () => reject(Error("Unavailable")),
+            { once: true },
+          );
+        });
+      };
+    });
+    await page.goto("/qa/reading.html");
+    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page
+      .getByRole("button", { name: /雨.*look up/ })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog");
+    const play = dialog.getByRole("button", { name: "Play word" });
+    await play.click();
+    const busy = dialog.getByRole("button", { name: "Starting word audio…" });
+    await expect(busy).toHaveAttribute("aria-busy", "true");
+    await expect(busy).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Play sentence" }),
+    ).toBeDisabled();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa-fail-word-audio")),
+    );
+    await expect(play).toBeEnabled();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await play.click();
+    const audio = page.locator("audio");
+    await expect
+      .poll(() => audio.evaluate((el) => el.currentTime))
+      .toBeGreaterThan(0.1);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        audio.evaluate(
+          (el) => el.paused && Math.abs(el.currentTime - 1) < 0.28,
+        ),
+      )
+      .toBe(true);
+  },
+);
