@@ -237,3 +237,47 @@ test(
     await expect(mark).toHaveCount(0);
   },
 );
+
+test("online books open when the shelf index cannot be saved", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key?) {
+      if (
+        this.transaction.db.name === "savi-reading-cache" &&
+        typeof key === "string" &&
+        key.endsWith(":index")
+      )
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      return put.call(this, value, key);
+    };
+  });
+  await page.goto("/qa/reading.html");
+  const book = page.getByRole("button", { name: /雨上がりの散歩/ });
+  await expect(book).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await book.click();
+  await expect(page.getByRole("article", { name: "Book text" })).toBeVisible();
+});
+
+test("access revoked on resume hides the shelf until retry succeeds", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html");
+  const book = page.getByRole("button", { name: /雨上がりの散歩/ });
+  await expect(book).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.qaDenyLibrary = "true";
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("sign in");
+  await expect(book).toHaveCount(0);
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.qaDenyLibrary;
+  });
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(book).toBeVisible();
+  await expect(alert).toHaveCount(0);
+});

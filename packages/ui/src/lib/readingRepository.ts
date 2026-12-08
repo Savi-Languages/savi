@@ -198,6 +198,9 @@ function canonical(value: unknown): string {
   );
 }
 class ReadingServiceMissing extends ApiError {}
+export function readingAccessDenied(error: unknown) {
+  return error instanceof ApiError && [401, 403].includes(error.status);
+}
 const unavailable = (e: unknown) =>
   e instanceof ReadingServiceMissing ||
   (e instanceof ApiError && (e.status === 0 || e.status >= 500));
@@ -346,8 +349,7 @@ export class ReadingRepository {
     }>("", "GET", undefined, this.scope).then(
       (remote) => ({ ok: true as const, remote }),
       (error: unknown) => {
-        forbidden =
-          error instanceof ApiError && [401, 403].includes(error.status);
+        forbidden = readingAccessDenied(error);
         return { ok: false as const, error };
       },
     );
@@ -400,7 +402,8 @@ export class ReadingRepository {
       };
     }
     const { remote } = result;
-    await this.cache.put(this.prefix + "index", remote.books);
+    // A full offline cache must still allow reading the live shelf.
+    await this.cache.put(this.prefix + "index", remote.books).catch(() => {});
     return {
       books: summaries(remote.books, false),
       episodeSyncAvailable:

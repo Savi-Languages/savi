@@ -418,6 +418,8 @@ export const sampleFetch: typeof fetch = async (input, init) => {
   )
     return new Response(null, { status: 404 });
   if (path === "/v2/reading" && method === "GET") {
+    if (document.documentElement.dataset.qaDenyLibrary === "true")
+      return respond({ error: "Please sign in to view your books." }, 403);
     if (fixtureOptions.has("holdLibrary")) {
       document.documentElement.dataset.qaHoldingLibrary = "true";
       await new Promise<void>((resolve) =>

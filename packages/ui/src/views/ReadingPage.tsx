@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
 import { librarySearchKey } from "../lib/librarySearch";
-import { ReadingRepository } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  readingAccessDenied,
+} from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
 import { navigate, routeToPath } from "../lib/navigation";
 import "../reading.css";
@@ -136,7 +139,7 @@ export default function ReadingPage({
             : "",
       );
     } catch (e) {
-      if (showingPreview) setBooks([]);
+      if (showingPreview || readingAccessDenied(e)) setBooks([]);
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
       );
@@ -218,6 +221,7 @@ export default function ReadingPage({
         ? "No books saved on this device"
         : "Your library is empty";
   const offerSample =
+    !error &&
     matchesLanguage(lang, "ja") &&
     filter === "all" &&
     !needle &&
