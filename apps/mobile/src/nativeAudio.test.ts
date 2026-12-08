@@ -55,6 +55,34 @@ it("ends native playback even when a new WebView has no player", () => {
   expect(mock.load).not.toHaveBeenCalled();
 });
 
+it("recovers a replaced episode player when replaying a clip", async () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  mock.status.mockRejectedValueOnce(
+    Object.assign(Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }),
+  );
+  const clip = audio.prepareClipSeek(() => {
+    audio.currentTime = 23.851;
+  });
+  const ready = (position: number) => ({
+    id: audio.id,
+    position,
+    duration: 300,
+    ready: true,
+    ended: false,
+    playing: false,
+  });
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(1));
+  mock.callback!(ready(100));
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
+  expect(mock.load.mock.calls[1][0].startMs).toBe(23851);
+  mock.status.mockResolvedValueOnce(ready(23.851));
+  mock.callback!(ready(23.851));
+  await clip;
+  expect(audio.currentTime).toBe(23.851);
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
+
 it("releases a retained player that loads after sign-out", async () => {
   let finishLoad!: () => void;
   mock.load.mockImplementationOnce(

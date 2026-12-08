@@ -321,6 +321,33 @@ describe("reading audio", () => {
       player.dispose();
     }
   });
+  it("arms intensive mode after the backward clip seek", async () => {
+    const audio = new AudioStub();
+    const boundaries: (number | null)[] = [];
+    const native = Object.assign(audio, {
+      setPlaybackBoundary: (ms: number | null) => boundaries.push(ms),
+      prepareClipSeek: async (seek: () => void) => {
+        seek();
+        expect(boundaries.at(-1)).toBeNull();
+        audio.currentTime = 3;
+        audio.dispatchEvent(new Event("timeupdate"));
+        audio.currentTime = 1;
+      },
+    });
+    const player = new ReadingPlayer(
+      native as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.setIntensive(true);
+      await player.clip(1000, 3000);
+      expect(boundaries.at(-1)).toBe(3000);
+      expect(audio.paused).toBe(false);
+      expect(audio.currentTime).toBe(1);
+    } finally {
+      player.dispose();
+    }
+  });
 });
 it(
   "honors a native boundary stop even when the webview observes it after " +

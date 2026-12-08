@@ -274,7 +274,7 @@ export class ReadingPlayer {
     this.restore();
     this.tick();
   }
-  seek(ms: number) {
+  seek(ms: number, armIntensive = true) {
     this.resumeMs = null;
     this.stoppedAtBoundary = false;
     this.restore();
@@ -285,7 +285,7 @@ export class ReadingPlayer {
       0,
       Math.min(ms / 1000, this.audio.duration || Infinity),
     );
-    this.armIntensive();
+    if (armIntensive) this.armIntensive();
     this.tick();
   }
   setRate(rate: number) {
@@ -307,14 +307,16 @@ export class ReadingPlayer {
       const request = this.playRequest;
       try {
         await this.audio.prepareClipSeek(() => {
-          if (request === this.playRequest) this.seek(startMs);
+          // A paused device can still report the previous clip's end while
+          // seeking. Arm the new boundary after the seek is acknowledged.
+          if (request === this.playRequest) this.seek(startMs, false);
         });
       } catch (error) {
         if (request === this.playRequest) throw error;
         return;
       }
       if (request !== this.playRequest) return;
-    } else this.seek(startMs);
+    } else this.seek(startMs, false);
     this.stopAt = endMs;
     this.audio.setPlaybackBoundary?.(endMs);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);

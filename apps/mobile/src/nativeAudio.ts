@@ -233,7 +233,7 @@ class NativeAudio extends EventTarget {
   async play() {
     return this.playNative(true);
   }
-  async prepareClipSeek(seek: () => void) {
+  async prepareClipSeek(seek: () => void, allowRecovery = true): Promise<void> {
     if (this.disposed) throw playbackAbort("Playback was closed");
     if (!this.generation) this.load();
     const id = this.id;
@@ -249,9 +249,22 @@ class NativeAudio extends EventTarget {
     // controller arms a boundary against the newly selected position.
     seek();
     await this.lastSeek;
-    const state = await player.status({ id });
-    check();
-    this.update(state);
+    try {
+      const state = await player.status({ id });
+      check();
+      this.update(state);
+    } catch (error) {
+      check();
+      if (
+        !allowRecovery ||
+        (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE"
+      )
+        throw error;
+      // Another screen may have replaced the retained episode player.
+      // This explicit replay owns the service again at the selected line.
+      this.load(this.currentTime * 1000);
+      await this.prepareClipSeek(seek, false);
+    }
   }
   private async playNative(allowRecovery: boolean): Promise<void> {
     if (this.disposed) throw playbackAbort("Playback was closed");
