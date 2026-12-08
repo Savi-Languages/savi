@@ -528,13 +528,18 @@ class SaviBridge: CAPBridgeViewController {
  private let synth=AVSpeechSynthesizer()
  private var pending:CAPPluginCall?
  private var current:AVSpeechUtterance?
+ private var started = false
  @objc func voices(_ call:CAPPluginCall) {
   DispatchQueue.main.async {
    call.resolve(["voices":AVSpeechSynthesisVoice.speechVoices().map{["lang":$0.language,"name":$0.name,"localService":true] as [String:Any]}])
   }
  }
  private func cancel() {
-  synth.stopSpeaking(at:.immediate);pending?.resolve();pending=nil;current=nil
+  let call = pending
+  pending = nil
+  current = nil
+  synth.stopSpeaking(at: .immediate)
+  call?.resolve(["started": started])
  }
  @objc func speak(_ call:CAPPluginCall) {
   DispatchQueue.main.async { [self] in
@@ -548,10 +553,30 @@ class SaviBridge: CAPBridgeViewController {
    cancel();SaviPlayback.pauseForSpeech();synth.delegate=self
    try? AVAudioSession.sharedInstance().setActive(true)
    let utterance=AVSpeechUtterance(string:text);utterance.voice=voice
-   current=utterance;pending=call;synth.speak(utterance)
+   current=utterance;pending=call;started=false;synth.speak(utterance)
   }
  }
  @objc func stop(_ call:CAPPluginCall){DispatchQueue.main.async{self.cancel();call.resolve()}}
- public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
- public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance
+ ) {
+  guard current === utterance else { return }
+  started = true
+  if let id = pending?.getString("requestId") {
+   notifyListeners("speechStarted", data: ["requestId": id])
+  }
+ }
+ private func finish(_ utterance: AVSpeechUtterance) {
+  guard current === utterance else { return }
+  let call = pending
+  pending = nil
+  current = nil
+  call?.resolve(["started": started])
+ }
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
+ ) { finish(utterance) }
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
+ ) { finish(utterance) }
 }

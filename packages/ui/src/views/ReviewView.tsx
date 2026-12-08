@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { api, drainSoon, queue } from "../lib/instances";
+import { guardAccount } from "../lib/accountSubject";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import {
   onVoicesChanged,
@@ -182,7 +183,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       // Audio must not outlive the view. Speech was already stopped here; the
       // clip was not, which is how a finished session stayed reachable from
       // the keyboard's play/pause key.
-      clipRequest.current++;
+      clipRequest.current?.abort();
       playingClip.current?.stop();
       playingClip.current = null;
     };
@@ -261,7 +262,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     () => nativeClips || isSupported(),
     [nativeClips],
   );
-  const clipRequest = useRef(0);
+  const clipRequest = useRef<AbortController | null>(null);
   /** The line text whose real audio is being fetched, so its play button can
    *  say so. Keyed by text rather than by card: the same line can back two
    *  cards, and both buttons should show it. */
@@ -395,6 +396,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // `source` distinguishes synthesised speech from real episode audio. The
   // events are immutable, so recording which one it was is the only way to
   // keep the option of weighting them differently later.
+  const checkOwner = useMemo(() => guardAccount(api), [sidecars]);
   const recordPlay = useCallback(
     (
       text: string,
@@ -402,6 +404,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
       focusSurface?: string,
       delivery: "tts" | "clip" = "tts",
     ) => {
+      try {
+        checkOwner();
+      } catch {
+        return;
+      }
       void queue
         .enqueue("heardText", {
           lang,
@@ -415,15 +422,27 @@ export default function ReviewView({ onBack, embedded }: Props) {
         })
         .then(drainSoon);
     },
-    [lang],
+    [checkOwner, lang],
   );
+
+  const cancelAudio = useCallback(() => {
+    clipRequest.current?.abort();
+    clipRequest.current = null;
+    playingClip.current?.stop();
+    playingClip.current = null;
+    stopSpeaking();
+    setLoadingLine(null);
+    setClipError(null);
+  }, []);
 
   const playWord = useCallback(
     (text: string) => {
-      speak(text, lang);
-      recordPlay(text, "review_audio");
+      cancelAudio();
+      speak(text, lang, {
+        onStart: () => recordPlay(text, "review_audio"),
+      });
     },
-    [lang, recordPlay],
+    [cancelAudio, lang, recordPlay],
   );
 
   /** Playing a LINE exposes every word in it — but only the card's own word
@@ -440,14 +459,25 @@ export default function ReviewView({ onBack, embedded }: Props) {
    *  one of those the learner should still hear the sentence. */
   const playLine = useCallback(
     (line: ResolvedLine, focusSurface?: string) => {
-      // Record the encounter FIRST and unconditionally: which codepath made
-      // the sound is a delivery detail, and the exposure happened either way.
-      recordPlay(
-        line.text,
-        "line_incidental",
-        focusSurface,
-        clipSupported ? "clip" : "tts",
-      );
+      cancelAudio();
+      const request = new AbortController();
+      clipRequest.current = request;
+      const credit = (delivery: "tts" | "clip") => {
+        if (request.signal.aborted) return;
+        recordPlay(line.text, "line_incidental", focusSurface, delivery);
+      };
+      const speakLine = () =>
+        speak(line.text, lang, {
+          onStart: () => credit("tts"),
+        });
+      const accept = (clip: PlayingClip) => {
+        if (request.signal.aborted) {
+          clip.stop();
+          return;
+        }
+        playingClip.current = clip;
+        credit("clip");
+      };
       if (!clipSupported) {
         // Say so ONCE per session. This was the only silent route to instant
         // synthetic speech, and silence made it indistinguishable from a clip
@@ -461,44 +491,35 @@ export default function ReviewView({ onBack, embedded }: Props) {
             },
           );
         }
-        speak(line.text, lang);
+        speakLine();
         return;
       }
-      const request = ++clipRequest.current;
-      stopSpeaking();
-      playingClip.current?.stop();
-      playingClip.current = null;
       void (async () => {
         const began = Date.now();
         let indexed = began;
         setLoadingLine(line.text);
         try {
           if (nativeClips) {
-            playingClip.current = await playNativeEpisodeClip(
+            const clip = await playNativeEpisodeClip(
               line.episode,
               line.startMs,
               line.endMs,
-              () => request === clipRequest.current,
+              () => !request.signal.aborted,
             );
-            setClipError(null);
+            accept(clip);
             return;
           }
           const fetchRange = episodeRangeFetcher(line.episode);
           const key = audioCacheKey(line);
           const probe = await clipCache.get(key, fetchRange);
           indexed = Date.now();
-          if (request !== clipRequest.current) return;
+          if (request.signal.aborted) return;
           // Say which of the two happened. "not fragmented" is a claim about
           // the FILE and must not be made about a request that never arrived.
           if (probe.error) throw probe.error;
           const meta = probe.meta;
           if (!meta) throw new Error("not fragmented");
-          stopSpeaking();
-          // A second press while one is sounding would otherwise layer two
-          // clips — and leak the first element, which is what kept a finished
-          // session on the system's media target.
-          playingClip.current?.stop();
-          playingClip.current = await playLineClip(
+          const clip = await playLineClip(
             meta,
             fetchRange,
             line.startMs,
@@ -513,7 +534,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
               () =>
                 loadClip(clipCache, key, fetchRange, line.startMs, line.endMs),
             ),
+            request.signal,
           );
+          accept(clip);
+          if (request.signal.aborted) return;
           // Timing, because "it takes about five seconds" is not something the
           // code can answer from the outside: the index probe and the clip
           // fetch are separate round trips, and MediaSource setup is a third
@@ -543,7 +567,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
             });
           }
         } catch (e) {
-          if (request !== clipRequest.current) return;
+          if (request.signal.aborted) return;
           setClipError(e instanceof Error ? e.message : String(e));
           trackAnalyticsEvent({
             event: "clip_playback_failed",
@@ -567,13 +591,21 @@ export default function ReviewView({ onBack, embedded }: Props) {
             totalMs: Date.now() - began,
             error: e,
           });
-          speak(line.text, lang);
+          speakLine();
         } finally {
-          setLoadingLine((cur) => (cur === line.text ? null : cur));
+          if (!request.signal.aborted) setLoadingLine(null);
         }
       })();
     },
-    [lang, recordPlay, clipCache, clipBytes, clipSupported, nativeClips],
+    [
+      cancelAudio,
+      lang,
+      recordPlay,
+      clipCache,
+      clipBytes,
+      clipSupported,
+      nativeClips,
+    ],
   );
 
   // The rating you just gave, held back until you move on.
@@ -619,19 +651,24 @@ export default function ReviewView({ onBack, embedded }: Props) {
         // Finishing the session makes the last rating final too.
         if (isDone(state)) flushPending();
       }
+      if (state.pos !== session.pos) cancelAudio();
       setPhase({ name: "review", session: state });
     },
-    [lang, flushPending],
+    [cancelAudio, lang, flushPending],
   );
 
-  const applyUndo = useCallback((session: SessionState) => {
-    const { state, undone } = undo(session);
-    if (!undone) return;
-    // Only the held-back rating is undoable. Anything older has already been
-    // written, and rewriting history is exactly what the event log forbids.
-    pendingRef.current = null;
-    setPhase({ name: "review", session: state });
-  }, []);
+  const applyUndo = useCallback(
+    (session: SessionState) => {
+      const { state, undone } = undo(session);
+      if (!undone) return;
+      // Only the held-back rating is undoable. Anything older has already been
+      // written, and rewriting history is exactly what the event log forbids.
+      pendingRef.current = null;
+      if (state.pos !== session.pos) cancelAudio();
+      setPhase({ name: "review", session: state });
+    },
+    [cancelAudio],
+  );
 
   // Hotkeys: Space/Enter flip, 1-4 rate (Space = Good when flipped).
   useEffect(() => {

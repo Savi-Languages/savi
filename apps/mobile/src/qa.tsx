@@ -861,7 +861,6 @@ function NativeChecks() {
     setBlobStatus("Checking installed speech…");
     const plugin = registerPlugin<{
       voices(): Promise<{ voices: { lang: string }[] }>;
-      speak(options: { text: string; lang: string }): Promise<void>;
     }>("SaviSpeech");
     try {
       const result = await plugin.voices();
@@ -870,10 +869,20 @@ function NativeChecks() {
         setBlobStatus("UNAVAILABLE: no installed English voice");
         return;
       }
-      await plugin.speak({
-        text: "Savi native speech test.",
-        lang: voice.lang,
+      let starts = 0;
+      await nativeSpeech.speak("Savi native speech test.", voice.lang, () => {
+        starts++;
       });
+      if (starts !== 1) throw Error("Expected one native speech start");
+      const missing = await nativeSpeech
+        .speak("Test", "zxx", () => {
+          starts++;
+        })
+        .then(
+          () => false,
+          () => true,
+        );
+      if (!missing || starts !== 1) throw Error("Invalid missing-voice start");
       setBlobStatus("PASS: native installed voice spoken");
     } catch (error) {
       setBlobStatus("FAIL: " + String(error));
