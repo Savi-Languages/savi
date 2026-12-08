@@ -470,6 +470,13 @@ button {
   min-height: 48px;
 }
 
+/* Keep distant captions searchable and accessible without painting every
+   word whenever the playback clock advances. Remember measured row heights. */
+.transcript-long .line {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 70px;
+}
+
 .line.active {
   background: var(--surface-2);
   border-color: var(--accent);

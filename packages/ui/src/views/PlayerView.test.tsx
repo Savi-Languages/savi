@@ -1467,13 +1467,15 @@ describe("PlayerView seek bar: scrub, then commit", () => {
     },
   );
 
-  it("a cancelled touch still commits where it was", async () => {
+  it("a cancelled touch restores the playing position", async () => {
     const { media } = await mount();
     media.metadata();
+    media.at(2);
     fireEvent.pointerDown(seekBar());
     fireEvent.change(seekBar(), { target: { value: "600000" } });
     fireEvent.pointerCancel(seekBar());
-    expect(media.m.currentTime).toBe(600);
+    expect(media.m.currentTime).toBe(2);
+    expect(seekBar().value).toBe("2000");
   });
 
   it("keyboard steps (no pointer) seek at once", async () => {

@@ -52,7 +52,7 @@ import {
 } from "../lib/playbackPosition";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
-import EpisodeTranscriptText from "./EpisodeTranscriptText";
+import EpisodeTranscriptRow from "./EpisodeTranscriptRow";
 import ReadingDialog from "./ReadingDialog";
 import SettingsGroup from "./SettingsGroup";
 import ReaderStudySettings from "./ReaderStudySettings";
@@ -71,10 +71,7 @@ import {
   nextLineStart,
   prevLineStart,
 } from "../lib/sidecarSync";
-import {
-  groupTranscriptLines,
-  transcriptJoiner,
-} from "../lib/transcriptGrouping";
+import { groupTranscriptLines } from "../lib/transcriptGrouping";
 import type { AnnotatedToken, Sidecar, SidecarLine } from "../lib/types";
 
 import { episodeStudyFault, studyEpisode } from "../lib/episodeStudy";
@@ -166,11 +163,12 @@ export default function PlayerView({
   // Only instantiate a group's individual flag controls after it is opened.
   // Keep visited controls mounted so a pending save survives a collapse.
   const [groupFlags, setGroupFlags] = useState(new Map<number, number>());
-  function toggleFlags(group: number) {
-    if (!groupFlags.has(group))
-      setGroupFlags((prev) => new Map(prev).set(group, 0));
+  const toggleFlags = useCallback((group: number) => {
+    setGroupFlags((prev) =>
+      prev.has(group) ? prev : new Map(prev).set(group, 0),
+    );
     setFlagGroup((prev) => (prev === group ? null : group));
-  }
+  }, []);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const currentMsRef = useRef(0);
@@ -208,7 +206,17 @@ export default function PlayerView({
     () => sidecar && captionDialoguePositions(sidecar.lines, episodeLang),
     [sidecar, episodeLang],
   );
+  const transportLines = useMemo(() => {
+    const lines = sidecar?.lines ?? [];
+    if (!dialogue?.some((position) => position >= 0)) return lines;
+    return lines.filter((_, i) => dialogue[i] === i);
+  }, [sidecar, dialogue]);
+  const dialogueRef = useRef(dialogue);
+  dialogueRef.current = dialogue;
   const displayedIndex = dialogue?.[activeIndex] ?? -1;
+  const cue = sidecar?.lines[displayedIndex];
+  const speaking =
+    !!cue && playing && currentMs >= cue.startMs && currentMs < cue.endMs;
   const localWords = useMemo(() => {
     const words = new Map<number, AnnotatedToken[]>();
     if (matchesLanguage(episodeLang, "ja") && wordTools.enabled && sidecar) {
@@ -327,7 +335,7 @@ export default function PlayerView({
   const condensed = useCondensedPlayback();
   const condensedRef = useRef(condensed.enabled);
   condensedRef.current = condensed.enabled;
-  const lineElsRef = useRef(new Map<number, HTMLElement>());
+  const transcriptRoot = useRef<HTMLElement>(null);
   const userScrollAtRef = useRef(0);
   // Resume-at-position bookkeeping. The resume point is keyed on the episode's
   // durable identity, so its Drive copy and the other device share it.
@@ -1230,39 +1238,50 @@ export default function PlayerView({
   // each of those seeks abandoned and restarted the stream's loading; the
   // playing position kept rewriting the knob mid-drag.
   const [scrubMs, setScrubMs] = useState<number | null>(null);
-  const scrubbingRef = useRef(false);
+  const scrubPointer = useRef<number | null>(null);
   const scrubMsRef = useRef<number | null>(null);
-  // One stable function for the window listeners (added and removed across
-  // renders), reading the latest commit through a ref.
-  const commitScrubRef = useRef<() => void>(() => {});
-  const [commitScrub] = useState(() => (): void => commitScrubRef.current());
-  commitScrubRef.current = () => {
-    if (!scrubbingRef.current) return;
-    scrubbingRef.current = false;
-    window.removeEventListener("pointerup", commitScrub);
-    window.removeEventListener("pointercancel", commitScrub);
-    const ms = scrubMsRef.current;
+  const seekAfterScrub = useRef<(ms: number) => void>(() => {});
+  const finishScrub = useCallback(function finish(event: Event) {
+    if (scrubPointer.current === null) return;
+    if ("pointerId" in event && event.pointerId !== scrubPointer.current)
+      return;
+    scrubPointer.current = null;
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    window.removeEventListener("blur", finish);
+    const target = scrubMsRef.current;
     scrubMsRef.current = null;
     setScrubMs(null);
-    if (ms !== null) seekToMs(ms); // a touch that moved nothing seeks nothing
-  };
-  const startScrub = (): void => {
-    scrubbingRef.current = true;
+    if (event.type === "pointerup" && target !== null)
+      seekAfterScrub.current(target);
+  }, []);
+  const startScrub = (event: React.PointerEvent<HTMLInputElement>) => {
+    if (scrubPointer.current !== null || event.button !== 0) {
+      event.preventDefault();
+      return;
+    }
+    scrubPointer.current = event.pointerId;
     scrubMsRef.current = null;
-    // Released outside the bar still ends the scrub.
-    window.addEventListener("pointerup", commitScrub);
-    window.addEventListener("pointercancel", commitScrub);
+    window.addEventListener("pointerup", finishScrub);
+    window.addEventListener("pointercancel", finishScrub);
+    window.addEventListener("blur", finishScrub);
   };
   useEffect(
     () => () => {
-      window.removeEventListener("pointerup", commitScrub);
-      window.removeEventListener("pointercancel", commitScrub);
+      window.removeEventListener("pointerup", finishScrub);
+      window.removeEventListener("pointercancel", finishScrub);
+      window.removeEventListener("blur", finishScrub);
     },
-    [commitScrub],
+    [finishScrub],
   );
 
   const scrollToLine = useCallback((index: number) => {
-    scrollToPlaybackLine(lineElsRef.current.get(index));
+    const spoken = dialogueRef.current?.[index] ?? -1;
+    const position = spoken >= 0 ? spoken : index;
+    const cue = transcriptRoot.current?.querySelector(
+      `[data-cue-position="${position}"]`,
+    );
+    scrollToPlaybackLine(cue?.closest(".line"));
   }, []);
 
   const seekToMs = useCallback(
@@ -1305,22 +1324,23 @@ export default function PlayerView({
     },
     [scrollToLine, updatePositionState],
   );
+  seekAfterScrub.current = seekToMs;
 
   const goPrev = useCallback(() => {
     const t = prevLineStart(
-      linesRef.current,
+      transportLines,
       (audioRef.current?.currentTime ?? 0) * 1000,
     );
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [seekToMs, transportLines]);
 
   const goNext = useCallback(() => {
     const t = nextLineStart(
-      linesRef.current,
+      transportLines,
       (audioRef.current?.currentTime ?? 0) * 1000,
     );
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [seekToMs, transportLines]);
 
   const playAudio = useCallback((audio: HTMLAudioElement) => {
     return audio.play().catch((cause: unknown) => {
@@ -1573,41 +1593,86 @@ export default function PlayerView({
     [episodeLang],
   );
 
-  const flagButton = (
-    line: SidecarLine,
-    transcript: Sidecar,
-    group?: number,
-  ) => (
-    <LineFlagButton
-      key={line.index}
-      episodeId={episode.id}
-      lineId={line.index}
-      onError={setStudyNotice}
-      onFlag={async () => {
-        const result = await flagEpisodeLine(
-          episode,
-          transcript,
-          line.index,
-          flagLemmas.get(line.index),
-          studyError?.code === "episode_study_unavailable",
-        );
-        if (group !== undefined)
-          setGroupFlags((prev) =>
-            new Map(prev).set(group, (prev.get(group) ?? 0) + 1),
+  const flagButton = useCallback(
+    (line: SidecarLine, transcript: Sidecar, group?: number) => (
+      <LineFlagButton
+        key={line.index}
+        episodeId={episode.id}
+        lineId={line.index}
+        onError={setStudyNotice}
+        onFlag={async () => {
+          const result = await flagEpisodeLine(
+            episode,
+            transcript,
+            line.index,
+            flagLemmas.get(line.index),
+            studyError?.code === "episode_study_unavailable",
           );
-        setStudyNotice(
-          result === "bookmark"
-            ? "Line saved to Review by episode."
-            : "Line flagged for vocabulary review.",
-        );
-      }}
-    />
+          if (group !== undefined)
+            setGroupFlags((prev) =>
+              new Map(prev).set(group, (prev.get(group) ?? 0) + 1),
+            );
+          setStudyNotice(
+            result === "bookmark"
+              ? "Line saved to Review by episode."
+              : "Line flagged for vocabulary review.",
+          );
+        }}
+      />
+    ),
+    [episode, flagLemmas, studyError?.code],
   );
   const transcriptGroups = useMemo(
-    () => groupTranscriptLines(sidecar?.lines ?? []),
-    [sidecar],
+    () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
+    [sidecar, dialogue],
   );
-  const transcriptRoot = useRef<HTMLElement>(null);
+  const transcriptRows = useMemo(
+    () =>
+      sidecar &&
+      transcriptGroups.map((group) => {
+        const active = group.positions.includes(displayedIndex);
+        const first = group.positions[0];
+        return (
+          <EpisodeTranscriptRow
+            key={first}
+            group={group}
+            sidecar={sidecar}
+            activeIndex={active ? displayedIndex : -1}
+            speaking={active && speaking}
+            episodeLang={episodeLang}
+            flagsOpen={flagGroup === first}
+            flagCount={groupFlags.get(first)}
+            localWords={localWords}
+            annotated={annotated}
+            playFromLine={playFromLine}
+            toggleFlags={toggleFlags}
+            flagButton={flagButton}
+            wordColor={wordColor}
+            furigana={furigana}
+            targetLemmas={targetLemmas}
+            onWord={openWord}
+          />
+        );
+      }),
+    [
+      sidecar,
+      transcriptGroups,
+      displayedIndex,
+      speaking,
+      episodeLang,
+      flagGroup,
+      groupFlags,
+      localWords,
+      annotated,
+      playFromLine,
+      toggleFlags,
+      flagButton,
+      wordColor,
+      furigana,
+      targetLemmas,
+      openWord,
+    ],
+  );
   const modalOpen = definition !== null || playerSettingsOpen;
   useLayoutEffect(() => {
     if (modalOpen && transcriptRoot.current)
@@ -1679,7 +1744,11 @@ export default function PlayerView({
       {sidecar !== null && (
         <main
           ref={transcriptRoot}
-          className="transcript"
+          className={
+            transcriptGroups.length > 100
+              ? "transcript transcript-long"
+              : "transcript"
+          }
           onTouchMove={markUserScroll}
           onWheel={markUserScroll}
         >
@@ -1689,114 +1758,7 @@ export default function PlayerView({
             legacyId={episode.id}
             onRecover={(ms) => seekToMs(resumePositionMs(ms, durationMs))}
           />
-          {transcriptGroups.map((group) => (
-            <div
-              key={group.positions[0]}
-              ref={(el) => {
-                for (const position of group.positions) {
-                  if (el) lineElsRef.current.set(position, el);
-                  else lineElsRef.current.delete(position);
-                }
-              }}
-              className={[
-                "line",
-                group.positions.includes(displayedIndex) ? "active" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              <button
-                className="line-time"
-                onClick={() => playFromLine(group.lines[0])}
-                aria-label={`Play from ${formatDuration(group.startMs)}`}
-              >
-                <Icon name="play" size={12} />
-                <span>{formatDuration(group.startMs)}</span>
-              </button>
-              <span className="line-text" lang={episodeLang ?? "und"}>
-                {group.lines.map((line, index) => {
-                  const local = localWords.get(line.index);
-                  const tokens = local ?? annotated.get(line.index);
-                  return (
-                    <span
-                      key={line.index}
-                      aria-current={
-                        group.positions[index] === displayedIndex || undefined
-                      }
-                      className={
-                        playing &&
-                        group.positions[index] === displayedIndex &&
-                        currentMs >= line.startMs &&
-                        currentMs < line.endMs
-                          ? "speaking-cue"
-                          : undefined
-                      }
-                    >
-                      {index > 0 &&
-                        transcriptJoiner(
-                          group.lines[index - 1].text,
-                          line.text,
-                        )}
-                      {tokens ? (
-                        <EpisodeTranscriptText
-                          line={line}
-                          tokens={tokens}
-                          wordColor={wordColor && !local}
-                          furigana={furigana}
-                          targetLemmas={targetLemmas}
-                          onWord={openWord}
-                        />
-                      ) : (
-                        line.text
-                      )}
-                    </span>
-                  );
-                })}
-              </span>
-              {group.lines.length === 1 ? (
-                <div className="line-flag-action">
-                  {flagButton(group.lines[0], sidecar)}
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="line-flag-button"
-                    aria-label={
-                      "Flag a line at " + formatDuration(group.startMs)
-                    }
-                    data-has-flags={
-                      !!groupFlags.get(group.positions[0]) || undefined
-                    }
-                    aria-description={
-                      groupFlags.get(group.positions[0])
-                        ? `${groupFlags.get(group.positions[0])} of ` +
-                          `${group.lines.length} lines saved`
-                        : undefined
-                    }
-                    aria-controls={`flag-lines-${group.positions[0]}`}
-                    aria-expanded={flagGroup === group.positions[0]}
-                    onClick={() => toggleFlags(group.positions[0])}
-                  >
-                    <Icon name="flag" size={16} />
-                  </button>
-                  <div
-                    className="line-flag-choices"
-                    id={`flag-lines-${group.positions[0]}`}
-                    hidden={flagGroup !== group.positions[0]}
-                  >
-                    {groupFlags.has(group.positions[0]) &&
-                      group.lines.map((line) => (
-                        <div key={line.index}>
-                          <span>{line.text}</span>
-                          {flagButton(line, sidecar, group.positions[0])}
-                        </div>
-                      ))}
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
+          {transcriptRows}
         </main>
       )}
 
@@ -1985,13 +1947,11 @@ export default function PlayerView({
             onPointerDown={startScrub}
             onChange={(e) => {
               const ms = Number(e.currentTarget.value);
-              if (scrubbingRef.current) {
+              if (scrubPointer.current !== null) {
                 scrubMsRef.current = ms;
                 setScrubMs(ms);
               } else seekToMs(ms); // keyboard: no pointer, seek at once
             }}
-            onPointerUp={commitScrub}
-            onPointerCancel={commitScrub}
             aria-label="Seek"
           />
           <span>{formatDuration(shownDurationMs)}</span>
@@ -2005,7 +1965,7 @@ export default function PlayerView({
             className="ctl-btn"
             onClick={goPrev}
             aria-label="Previous line"
-            disabled={prevLineStart(sidecar?.lines ?? [], currentMs) === null}
+            disabled={prevLineStart(transportLines, currentMs) === null}
           >
             <Icon name="skip-back" size={22} />
           </button>
@@ -2020,7 +1980,7 @@ export default function PlayerView({
             className="ctl-btn"
             onClick={goNext}
             aria-label="Next line"
-            disabled={nextLineStart(sidecar?.lines ?? [], currentMs) === null}
+            disabled={nextLineStart(transportLines, currentMs) === null}
           >
             <Icon name="skip-forward" size={22} />
           </button>

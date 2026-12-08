@@ -20,6 +20,17 @@ const line = (
 });
 
 describe("groupTranscriptLines", () => {
+  it("keeps a sound cue separate from the next line of speech", () => {
+    const cues = [
+      line(1, "止まって", 0),
+      line(2, "（エンジン音）", 800),
+      line(3, "もう一度", 1600),
+    ];
+    expect(
+      groupTranscriptLines(cues, [0, 0, 2]).map((g) => g.positions),
+    ).toEqual([[0], [1], [2]]);
+  });
+
   it("keeps consecutive speakers in separate rows", () => {
     const first = line(1, "- Espera", 0);
     const second = line(2, "- Un momento", 800);

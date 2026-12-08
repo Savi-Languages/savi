@@ -51,12 +51,23 @@ function canContinue(
  */
 export function groupTranscriptLines(
   lines: readonly SidecarLine[],
+  dialogue?: readonly number[] | null,
 ): TranscriptGroup[] {
   const groups: TranscriptGroup[] = [];
   for (const [position, line] of lines.entries()) {
     const previous = groups[groups.length - 1];
     const previousLine = previous?.lines[previous.lines.length - 1];
-    if (previous && previousLine && canContinue(previousLine, line, previous)) {
+    // Sound descriptions keep their own timestamp and bookmark target.
+    const spoken =
+      !dialogue ||
+      (dialogue[position] === position &&
+        dialogue[position - 1] === position - 1);
+    if (
+      spoken &&
+      previous &&
+      previousLine &&
+      canContinue(previousLine, line, previous)
+    ) {
       previous.positions.push(position);
       previous.lines.push(line);
       previous.endMs = line.endMs;

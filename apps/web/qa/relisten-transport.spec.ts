@@ -1,0 +1,84 @@
+import { expect, test } from "@playwright/test";
+
+test("a cancelled Re-listen drag leaves playback in place", async ({
+  page,
+}) => {
+  await page.goto("/qa/?surface=player&cueGaps&cueEffects");
+  await page.getByRole("button", { name: "Play from 0:00" }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  const slider = page.getByRole("slider", { name: "Seek", exact: true });
+  const clock = () => page.locator("audio").evaluate((a) => a.currentTime);
+  const begin = (id: number) =>
+    slider.dispatchEvent("pointerdown", {
+      pointerId: id,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
+    });
+  const end = (type: string, id: number) =>
+    page.evaluate(
+      ([event, pointer]) => {
+        window.dispatchEvent(
+          new PointerEvent(String(event), {
+            bubbles: true,
+            pointerId: Number(pointer),
+            pointerType: "touch",
+          }),
+        );
+      },
+      [type, id] as const,
+    );
+  const change = (value: number) =>
+    slider.evaluate((input, ms) => {
+      const field = input as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, String(ms));
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+  const at = await clock();
+  await begin(5);
+  await change(4500);
+  await end("pointerup", 8);
+  await expect(slider).toHaveValue("4500");
+  expect(await clock()).toBeCloseTo(at, 2);
+  await end("pointercancel", 5);
+  await expect(slider).not.toHaveValue("4500");
+  expect(await clock()).toBeCloseTo(at, 2);
+  await begin(6);
+  await change(6000);
+  await end("pointerup", 6);
+  await expect.poll(clock).toBeCloseTo(6, 1);
+  await expect(page.locator(".line-text [aria-current=true]")).toContainText(
+    "弁護士",
+  );
+  await slider.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(clock).toBeCloseTo(0, 1);
+});
+
+test("next and previous follow speech across a sound-only caption", async ({
+  page,
+}) => {
+  await page.goto("/qa/?surface=player&cueEffects&cueGaps");
+  const current = page.locator(".line-text [aria-current=true]");
+  const effect = page.locator(".line").filter({ hasText: "（エンジン音）" });
+  await expect(
+    effect.getByRole("button", { name: "Play from 0:05" }),
+  ).toBeVisible();
+  await expect(
+    effect.getByRole("button", { name: /^Flag line/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Play from 0:00" }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "Next line", exact: true }).click();
+  await expect(current).toHaveText("本当ですか？");
+  await expect(
+    page.getByRole("button", { name: "Next line", exact: true }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Previous line", exact: true })
+    .click();
+  await expect(current).toContainText("弁護士");
+});

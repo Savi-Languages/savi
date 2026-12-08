@@ -328,6 +328,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
           sourceStartMs: 852000,
           text: line,
         },
+        ...(new URLSearchParams(location.search).has("cueEffects")
+          ? [
+              {
+                index: 2,
+                startMs: 5200,
+                endMs: 7200,
+                sourceStartMs: 857200,
+                text: "（エンジン音）",
+              },
+            ]
+          : []),
         ...(new URLSearchParams(location.search).has("cueGaps")
           ? [
               {
@@ -349,6 +360,15 @@ const sampleFetch: typeof fetch = async (input, init) => {
                 text: "本当ですか？",
               },
             ]
+          : []),
+        ...(new URLSearchParams(location.search).has("longPlayer")
+          ? Array.from({ length: 900 }, (_, n) => ({
+              index: 10 + n,
+              startMs: 16000 + 4000 * n,
+              endMs: 19000 + 4000 * n,
+              sourceStartMs: 868000 + 4000 * n,
+              text: `第${n + 1}節。弁護士の信用と秩序を守ります。`,
+            }))
           : []),
       ],
     });
