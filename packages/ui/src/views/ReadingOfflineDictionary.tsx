@@ -20,10 +20,19 @@ export default function ReadingOfflineDictionary() {
         {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB download ·
         English definitions
       </p>
-      {status.state === "ready" ? (
+      {status.state === "ready" || status.state === "removing" ? (
         <>
-          <p role="status">Japanese dictionary available offline</p>
-          <button onClick={() => void dictionary.remove()}>
+          <p role="status">
+            {status.state === "removing" ? (
+              <LoadingLabel>Removing dictionary…</LoadingLabel>
+            ) : (
+              "Japanese dictionary available offline"
+            )}
+          </p>
+          <button
+            disabled={status.state === "removing"}
+            onClick={() => void dictionary.remove()}
+          >
             Remove offline dictionary
           </button>
           <small>
@@ -34,11 +43,21 @@ export default function ReadingOfflineDictionary() {
       ) : status.state === "downloading" ? (
         <>
           <p role="status">
-            {status.progress > 90
-              ? "Preparing offline lookups…"
-              : status.progress === 90
-                ? "Verifying and saving dictionary…"
-                : `Downloading dictionary… ${status.progress}%`}
+            {status.progress >= 99 ? (
+              "Saving dictionary…"
+            ) : status.progress > 90 ? (
+              "Preparing offline lookups…"
+            ) : status.progress === 90 ? (
+              "Verifying dictionary…"
+            ) : (
+              <>
+                Installing dictionary…{" "}
+                <span aria-hidden="true">{status.progress}%</span>
+                <span className="sr-only">
+                  {Math.floor(status.progress / 10) * 10}% complete
+                </span>
+              </>
+            )}
           </p>
           <progress
             aria-label="Dictionary download"
@@ -55,13 +74,16 @@ export default function ReadingOfflineDictionary() {
         </p>
       ) : (
         <>
+          {status.state === "cancelled" && (
+            <p role="status">Dictionary download cancelled.</p>
+          )}
           {status.error && (
             <p role="alert" className="reading-error">
               {status.error}
             </p>
           )}
           <button onClick={() => void dictionary.install()}>
-            {status.state === "error"
+            {status.state === "error" || status.state === "cancelled"
               ? "Retry dictionary download"
               : "Download Japanese dictionary"}
           </button>

@@ -3,6 +3,27 @@ import { test, expect } from "@playwright/test";
 test("a saved word definition and contextual translation open offline", async ({
   page,
 }) => {
+  // Hold real device writes briefly, as can happen when another tab is saving.
+  // Reload the moment both results are visible.
+  await page.addInitScript(() => {
+    if (!navigator.locks) return;
+    const request = navigator.locks.request.bind(navigator.locks);
+    Object.defineProperty(navigator.locks, "request", {
+      value: (name: string, ...args: unknown[]) => {
+        if (!name.includes(":reading-study-v1:"))
+          return Reflect.apply(request, navigator.locks, [name, ...args]);
+        const action = args.pop() as (lock: Lock) => Promise<unknown>;
+        return Reflect.apply(request, navigator.locks, [
+          name,
+          ...args,
+          async (lock: Lock) => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            return action(lock);
+          },
+        ]);
+      },
+    });
+  });
   const open = async (query: string) => {
     await page.goto("/qa/reading.html" + query);
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();

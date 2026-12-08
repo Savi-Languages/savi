@@ -229,6 +229,7 @@ test(
     "preserves a range already being " +
     "edited",
   async ({ page }) => {
+    test.setTimeout(90000);
     await page.addInitScript(() => {
       const WorkerImpl = window.Worker;
       window.Worker = class extends WorkerImpl {
@@ -273,6 +274,18 @@ test(
     });
     await page.goto("/qa/reading.html?expression=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    // The prefix reply is held below, but this is an installed dictionary.
+    await page.getByRole("button", { name: "Reader settings" }).click();
+    await page
+      .getByText("Offline Japanese dictionary", { exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Download Japanese dictionary" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Remove offline dictionary" }),
+    ).toBeVisible({ timeout: 60000 });
+    await page.getByRole("button", { name: "Close Reader settings" }).click();
     await page
       .getByRole("button", { name: "屋根 (やね): look up", exact: true })
       .click();

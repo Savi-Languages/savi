@@ -185,9 +185,10 @@ export default function WordStudyDialog(props: StudyProps) {
       if (cached) return cached;
       const text = await sentenceTranslation(scope, input);
       if (readingAccountScope() !== scope) throw Error("Account changed.");
-      void studyCache
+      await studyCache
         ?.saveTranslation(input.lang, "en", cacheKey, text)
-        .catch(() => {});
+        .catch(() => false);
+      if (readingAccountScope() !== scope) throw Error("Account changed.");
       return text;
     };
     return (retry = false) => {
@@ -578,13 +579,20 @@ function WordDetails({
           (repository && readingAccountScope() !== repository.scope)
         )
           return;
+        // Finish the device write before presenting a newly fetched result.
+        // A navigation immediately after reading it can then reopen it offline.
+        const saved = await studyCache
+          ?.saveDictionary(item.lang, word, result)
+          .catch(() => false);
+        if (
+          !alive ||
+          (repository && readingAccountScope() !== repository.scope)
+        )
+          return;
         definitions.set(word, result);
         setDictionary(result);
-        const saved = await studyCache?.saveDictionary(item.lang, word, result);
-        if (alive) {
-          setDictionarySaved(!!saved);
-          setDictionaryOffline(false);
-        }
+        setDictionarySaved(!!saved);
+        setDictionaryOffline(false);
       })().catch((error) => {
         if (alive)
           setDictionaryError(

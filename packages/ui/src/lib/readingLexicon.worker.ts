@@ -1,3 +1,4 @@
+import { storage } from "./readingLexiconStorage";
 import { ReadingLexicon } from "./readingLexicon";
 import {
   buildReadingLexiconPages,
@@ -10,39 +11,6 @@ let lexicon: ReadingLexicon | PagedReadingLexicon | null = null;
 let checked = false;
 const key = manifest.sha256;
 const pagesKey = key + ":pages:1";
-async function storage<T = void>(
-  mode: IDBTransactionMode,
-  action: (store: IDBObjectStore) => IDBRequest<T> | void,
-): Promise<T | undefined> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("savi-public-reading-dictionary", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("packs");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("packs", mode);
-    let request: IDBRequest<T> | void;
-    try {
-      request = action(tx.objectStore("packs"));
-    } catch (error) {
-      tx.abort();
-      db.close();
-      reject(error);
-      return;
-    }
-    tx.oncomplete = () => {
-      db.close();
-      resolve(request?.result);
-    };
-    tx.onerror = tx.onabort = () => {
-      db.close();
-      reject(
-        Error("Device storage is unavailable. Free some space and retry."),
-      );
-    };
-  });
-}
 function replace(bytes: ArrayBuffer | null, pages?: ReadingLexiconPages) {
   return storage("readwrite", (store) => {
     store.clear();
@@ -94,19 +62,20 @@ async function loadOriginal() {
 }
 async function ensure() {
   if (checked) return;
-  checked = true;
   const pages = await storage<ReadingLexiconPages>("readonly", (store) =>
     store.get(pagesKey),
   );
   if (pages) {
     try {
       lexicon = new PagedReadingLexicon(pages);
+      checked = true;
       return;
     } catch {
       // Interrupted or older derived indexes can be rebuilt from the original.
     }
   }
   await loadOriginal();
+  checked = true;
 }
 async function handle(type: string, value: string, id: number) {
   if (type === "install") {
@@ -118,6 +87,7 @@ async function handle(type: string, value: string, id: number) {
     const reader = response.body.getReader();
     const bytes = new Uint8Array(manifest.bytes);
     let received = 0;
+    let lastProgress = 0;
     while (true) {
       const next = await reader.read();
       if (next.done) break;
@@ -127,20 +97,19 @@ async function handle(type: string, value: string, id: number) {
       }
       bytes.set(next.value, received);
       received += next.value.length;
-      self.postMessage({
-        id,
-        progress: Math.round((received / bytes.length) * 90),
-      });
+      const progress = Math.floor((received / bytes.length) * 90);
+      if (progress !== lastProgress) self.postMessage({ id, progress });
+      lastProgress = progress;
     }
     if (received !== bytes.length)
       throw Error("Dictionary download was incomplete. Try again.");
     const parsed = await parse(bytes.buffer);
-    let lastProgress = 90;
     const pages = await buildReadingLexiconPages(parsed, (fraction) => {
       const progress = 91 + Math.floor(fraction * 8);
       if (progress !== lastProgress) self.postMessage({ id, progress });
       lastProgress = progress;
     }).catch(() => undefined);
+    if (lastProgress < 99) self.postMessage({ id, progress: 99 });
     try {
       await replace(bytes.buffer, pages);
     } catch (error) {
