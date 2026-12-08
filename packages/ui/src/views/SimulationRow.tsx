@@ -528,7 +528,13 @@ function DeleteSimulationButton({
           : "border-border text-muted hover:border-danger hover:text-danger")
       }
     >
-      {busy ? "Deleting…" : armed ? "Really delete?" : "Delete"}
+      {busy ? (
+        <LoadingLabel>Deleting…</LoadingLabel>
+      ) : armed ? (
+        "Really delete?"
+      ) : (
+        "Delete"
+      )}
     </button>
   );
 }

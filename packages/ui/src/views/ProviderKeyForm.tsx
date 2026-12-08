@@ -189,7 +189,13 @@ export function RemoveProviderKey({
           aria-label={`${confirming ? "Confirm removal of" : "Remove"} ${name}`}
           onClick={() => (confirming ? void remove() : setConfirming(true))}
         >
-          {busy ? "Removing…" : confirming ? "Confirm removal" : "Remove"}
+          {busy ? (
+            <LoadingLabel>Removing…</LoadingLabel>
+          ) : confirming ? (
+            "Confirm removal"
+          ) : (
+            "Remove"
+          )}
         </button>
         {confirming && (
           <button

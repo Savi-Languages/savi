@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
@@ -92,7 +93,11 @@ export default function ReaderQuestions({
             <p>{pending || failed}</p>
           </div>
         )}
-        {pending && <span role="status">Getting an answer…</span>}
+        {pending && (
+          <span role="status">
+            <LoadingLabel>Getting an answer…</LoadingLabel>
+          </span>
+        )}
         {failed && (
           <div className="reader-question-retry">
             <span role="alert">Couldn’t get an answer.</span>

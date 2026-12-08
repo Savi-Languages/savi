@@ -384,7 +384,11 @@ function CaptureSelection({ episode, onBack }: Props) {
               onClick={() => void rebuild()}
               disabled={!!busy || !enabled.length}
             >
-              {busy === "rebuild" ? "Rebuilding…" : "Rebuild episode"}
+              {busy === "rebuild" ? (
+                <LoadingLabel>Rebuilding…</LoadingLabel>
+              ) : (
+                "Rebuild episode"
+              )}
             </button>
           )}
         </footer>
@@ -403,7 +407,11 @@ function CaptureSelection({ episode, onBack }: Props) {
                 disabled={!!busy}
                 onClick={() => void remove()}
               >
-                {busy === "delete" ? "Removing…" : "Remove capture"}
+                {busy === "delete" ? (
+                  <LoadingLabel>Removing…</LoadingLabel>
+                ) : (
+                  "Remove capture"
+                )}
               </button>
             </div>
           }

@@ -23,7 +23,6 @@ import {
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError } from "../lib/api";
 import { toSaviError } from "../lib/saviError";
-import { useFakeProgress } from "../lib/fakeProgress";
 import { api } from "../lib/instances";
 import { navigate } from "../lib/navigation";
 import { etaMs } from "../lib/showSim";
@@ -33,7 +32,6 @@ import type {
   ShowSimulationDetail,
   ShowSimulationSummary,
 } from "../lib/types";
-import { FakeProgressBar } from "./FakeProgressBar";
 import Icon from "./Icon";
 import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
@@ -136,7 +134,6 @@ export default function AddSimulationFlow({
   const [simulating, setSimulating] = useState(false);
   const simulatingRef = useRef(false);
   const [simError, setSimError] = useState<SaviError | null>(null);
-  const simProgress = useFakeProgress(simulating, 6000);
   // Set once the user has looked at the your-file episodes and said go. A
   // cached upload resolves instantly and silently, so without this pause a
   // wrong file would feed the simulation before anyone could see it named.
@@ -486,7 +483,6 @@ export default function AddSimulationFlow({
             run={run}
             lang={lang}
             simulating={simulating}
-            simProgress={simProgress}
             simError={simError}
             onUpload={(episode, file) => {
               void file.text().then((content) =>
@@ -890,7 +886,6 @@ function RunningStep({
   run,
   lang,
   simulating,
-  simProgress,
   simError,
   onUpload,
   onRetry,
@@ -901,7 +896,6 @@ function RunningStep({
   run: RunState;
   lang: string;
   simulating: boolean;
-  simProgress: number;
   simError: SaviError | null;
   onUpload(episode: number, file: File): void;
   onRetry(episode: number): void;
@@ -935,10 +929,17 @@ function RunningStep({
           {/* Real progress: one full unit per completed episode. */}
           <div
             className="h-1.5 overflow-hidden rounded-full bg-surface-2"
-            aria-hidden
+            role="progressbar"
+            aria-label="Subtitle downloads"
+            aria-valuemin={0}
+            aria-valuemax={total || 1}
+            aria-valuenow={done}
           >
             <div
-              className="h-full bg-accent transition-[width]"
+              className={
+                "h-full bg-accent transition-[width] " +
+                "motion-reduce:transition-none"
+              }
               style={{
                 width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%`,
               }}
@@ -1004,7 +1005,7 @@ function RunningStep({
                 <span className="text-muted">queued</span>
               )}
               {ep.status === "fetching" && (
-                <span className="text-text">fetching…</span>
+                <LoadingLabel>Fetching…</LoadingLabel>
               )}
               {ep.status === "done" && (
                 <span className="inline-flex items-center gap-1 text-muted">
@@ -1121,10 +1122,9 @@ function RunningStep({
         </div>
       )}
       {simulating && (
-        <div className="flex flex-col gap-1">
-          <p className="text-sm text-muted">Running the learning simulation…</p>
-          <FakeProgressBar value={simProgress} />
-        </div>
+        <p role="status" className="text-sm text-muted">
+          <LoadingLabel>Running the learning simulation…</LoadingLabel>
+        </p>
       )}
       {simError !== null && <FaultNotice fault={simError} />}
     </div>

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { createNetflixAi } from "../lib/netflixAi";
 import NetflixImportPreview from "./NetflixImportPreview";
 import {
@@ -552,7 +553,7 @@ export default function NetflixImportSection() {
       </fieldset>
       {status && (
         <p role="status" className="text-sm text-muted">
-          {status}
+          {busy ? <LoadingLabel>{status}</LoadingLabel> : status}
         </p>
       )}
       {fault !== null && <FaultNotice fault={fault} />}

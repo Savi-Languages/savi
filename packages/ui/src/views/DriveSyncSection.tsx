@@ -427,7 +427,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
               disabled={busy !== null}
               onClick={onConfirm}
             >
-              {busy === "confirming" ? "Confirming…" : "Yes, connect"}
+              {busy === "confirming" ? (
+                <LoadingLabel>Confirming…</LoadingLabel>
+              ) : (
+                "Yes, connect"
+              )}
             </button>
             <button
               className="linklike"
@@ -516,7 +520,8 @@ export default function DriveSyncSection({ openExternal }: Props) {
               there). */}
           {daemonAvailable && hasVault && !disconnectPrompt && (
             <p className="hint">
-              {syncStatus.active ? (
+              {syncStatus.active ||
+              syncStatus.fragmentMigration === "running" ? (
                 <LoadingLabel>{syncStatusText(syncStatus)}</LoadingLabel>
               ) : (
                 syncStatusText(syncStatus)
@@ -539,9 +544,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
                       disabled={busy !== null}
                       onClick={disconnectOnly}
                     >
-                      {busy === "disconnecting"
-                        ? "Disconnecting…"
-                        : "Disconnect"}
+                      {busy === "disconnecting" ? (
+                        <LoadingLabel>Disconnecting…</LoadingLabel>
+                      ) : (
+                        "Disconnect"
+                      )}
                     </button>
                     <button
                       className="linklike"
@@ -585,9 +592,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
                       disabled={busy !== null}
                       onClick={disconnectOnly}
                     >
-                      {busy === "disconnecting"
-                        ? "Disconnecting…"
-                        : "Disconnect"}
+                      {busy === "disconnecting" ? (
+                        <LoadingLabel>Disconnecting…</LoadingLabel>
+                      ) : (
+                        "Disconnect"
+                      )}
                     </button>
                     <button
                       className="linklike"
@@ -609,19 +618,28 @@ export default function DriveSyncSection({ openExternal }: Props) {
                     available.)
                   </p>
                   {restoreProgress && (
-                    <p className="drawer-status">
-                      Downloading {restoreProgress.done}/{restoreProgress.total}
-                      …
-                    </p>
+                    <div className="drawer-status">
+                      <span>
+                        Downloaded {restoreProgress.done} of{" "}
+                        {restoreProgress.total}
+                      </span>
+                      <progress
+                        aria-label="Downloading recordings"
+                        value={restoreProgress.done}
+                        max={restoreProgress.total || 1}
+                      />
+                    </div>
                   )}
                   <button
                     className="primary-btn"
                     disabled={busy !== null}
                     onClick={downloadAndDisconnect}
                   >
-                    {busy === "disconnecting"
-                      ? "Downloading…"
-                      : "Download & disconnect"}
+                    {busy === "disconnecting" ? (
+                      <LoadingLabel>Downloading…</LoadingLabel>
+                    ) : (
+                      "Download & disconnect"
+                    )}
                   </button>
                   <div className="row-between">
                     <button

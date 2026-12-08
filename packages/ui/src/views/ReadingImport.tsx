@@ -520,9 +520,13 @@ export default function ReadingImport({
         </p>
       )}
       <p role="status">
-        {restoring && "Restoring import…"}
-        {discard === "saving" && "Discarding draft…"}
-        {phase}
+        {restoring ? (
+          <LoadingLabel>Restoring import…</LoadingLabel>
+        ) : discard === "saving" ? (
+          <LoadingLabel>Discarding draft…</LoadingLabel>
+        ) : phase ? (
+          <LoadingLabel>{phase}</LoadingLabel>
+        ) : null}
       </p>
       {discard !== "none" ? (
         <div role="group" aria-label="Confirm discard">
