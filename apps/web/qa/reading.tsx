@@ -151,6 +151,11 @@ if (wordDialog) {
     { text: "猫。", startMs: 0, endMs: 1000 },
     { text: "雨が止んだ。雨。", startMs: 2000, endMs: 3500 },
   ];
+  if (fixtureOptions.has("cloudCard")) {
+    records[0].document.sentences.push({
+      text: "道がぬれています。", startMs: 4000, endMs: 5500,
+    });
+  }
   if (fixtureOptions.has("longTranscript")) {
     for (let n = 1; n <= 120; n++) {
       records[0].document.sentences.push({
@@ -276,7 +281,9 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       return new Response(
         "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOpening credits.\n\n" +
           "00:00:10.000 --> 00:00:11.000\n猫。\n\n" +
-          "00:00:12.000 --> 00:00:13.500\n雨が止んだ。雨。",
+          "00:00:12.000 --> 00:00:13.500\n雨が止んだ。雨。" +
+          (fixtureOptions.has("cloudCard")
+            ? "\n\n00:00:14.000 --> 00:00:15.500\n道がぬれています。" : ""),
       );
     if (path.split("/").length === 4)
       return respond({
@@ -529,8 +536,9 @@ export const sampleFetch: typeof fetch = async (input, init) => {
     return respond({
       html: sample
         ? `<div class="reading">${sample.reading}</div><div ` +
-          `class="section"><div class="section-title">Dictionary</div><span ` +
-          `class="gloss">${sample.gloss}</span></div>${detailSample}`
+          `class="section"><div class="section-title">Dictionary</div>` +
+          `<div class="sense"><span class="gloss">${sample.gloss}</span>` +
+          `</div></div>${detailSample}`
         : "<p>QA preview: no dictionary sample or live AI service for this " +
           "word.</p>",
       enriched: body.enrich === true,
@@ -581,12 +589,19 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       model: "qa",
     });
   }
-  if (path === "/v2/ai/chat" && fixtureOptions.has("legacyCloud")) {
+  if (path === "/v2/ai/chat" && body.label === "word-study") {
+    const input = JSON.parse(body.messages.at(-1).content);
+    const following = input.context.split("[SELECTED LINE]\n")[1];
     return respond({
       text: JSON.stringify({
         explanation: "雨 is the subject of this sentence.",
+        evidence: following?.trim().split("\n")[0] || input.sentence,
         examples: [
-          { japanese: "大雨です。", english: "It is raining heavily." },
+          {
+            japanese: "大雨です。",
+            reading: "おおあめです。",
+            english: "It is raining heavily.",
+          },
         ],
       }),
       truncated: false,
@@ -635,7 +650,11 @@ export const sampleFetch: typeof fetch = async (input, init) => {
 api.setBaseUrl(location.origin);
 api.setToken("dev:reading-qa");
 api.setFetchFn(sampleFetch);
-daemonApi.setBaseUrl(fixtureOptions.has("legacyCloud") ? "" : location.origin);
+daemonApi.setBaseUrl(
+  fixtureOptions.has("legacyCloud") || fixtureOptions.has("cloudCard")
+    ? ""
+    : location.origin,
+);
 daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();

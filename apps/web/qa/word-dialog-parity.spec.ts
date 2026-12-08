@@ -129,6 +129,35 @@ test("a failed audio source preserves study and the transcript", async ({
 });
 
 for (const mode of ["reading", "episode"]) {
+  test(`${mode} grounds cloud explanations in the surrounding passage`, async ({
+    page,
+  }) => {
+    const sheet = await open(page, mode, "&cloudCard");
+    await sheet
+      .getByRole("button", { name: "Show examples and AI explanation" })
+      .click();
+    const kana = sheet.getByText("おおあめです。");
+    await expect(kana).toBeVisible();
+    const japanese = sheet.getByText("大雨です。", { exact: true });
+    const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+    expect(await japanese.evaluate(fontSize)).toBeGreaterThan(
+      await kana.evaluate(fontSize),
+    );
+    const source = sheet.getByText("Source line", { exact: true });
+    await expect(source).toBeVisible();
+    expect((await source.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await source.click();
+    await expect(sheet.locator('details[open] > p[lang="ja"]')).toHaveText(
+      "道がぬれています。",
+    );
+    await source.focus();
+    await page.keyboard.press("Space");
+    await expect(sheet.getByText("道がぬれています。", { exact: true }))
+      .toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(sheet.getByText("道がぬれています。", { exact: true }))
+      .toBeVisible();
+  });
   test(`${mode} opens live word examples on older cloud deployments`, async ({
     page,
   }) => {

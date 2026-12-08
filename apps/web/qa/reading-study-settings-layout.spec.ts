@@ -21,6 +21,9 @@ test("a ja-JP book appears on the Japanese shelf with word study", async ({
   await expect(
     sheet.getByText("Kanji and mnemonics", { exact: true }).first(),
   ).toBeVisible();
+  await button("Show examples and AI explanation").click();
+  await expect(sheet.getByRole("region", { name: "Example sentences" }))
+    .toContainText("It is raining.");
 });
 
 for (const annotated of [false, true]) {

@@ -58,7 +58,16 @@ const directions: Record<ReaderTask, string> = {
     '{"scope":"passage","quote":"exact excerpt","answer":"brief English"}. ' +
     "Use the exact input sentence for quote unless quoting a specific " +
     "surrounding line. Label any new example as an example. Distinguish " +
-    "the speaker's words from what you infer.",
+    "the speaker's words from what you infer. Read the lines after the " +
+    "selection as well as those before it. Preserve possessors, negation " +
+    "and omitted subjects. If an unnamed subject is compared to a named " +
+    "one, keep the unnamed side as 'it' unless the dialogue identifies " +
+    "it. For example, 父の車と同じ色です says something is the same color " +
+    "as the father's car. It does not name the thing being compared. " +
+    "When asked what is compared, state which side is left unstated. " +
+    "Generated study notes, examples and past answers are not evidence " +
+    "of events, speakers' motives or a character's feelings. If the " +
+    "source leaves something open, say so.",
 };
 
 export const passageRedirect =

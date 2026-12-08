@@ -667,6 +667,7 @@ function WordDetails({
             item={cardItem}
             kanjiFirst
             onStudyNotes={setNotes}
+            studyContext={input.context}
             display={{
               ...readCardDisplay(),
               screenshot: false,
@@ -696,9 +697,7 @@ function WordDetails({
             })),
           }),
           JSON.stringify(pieces),
-          translation,
-          fragment,
-          notes,
+          JSON.stringify({ translation, fragment, generatedStudyNotes: notes }),
         ].join("\n")}
       />
     </>

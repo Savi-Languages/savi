@@ -1808,6 +1808,10 @@ button.reading-primary,
 .reader-translation button { text-decoration: underline; }
 .reader-disclosure { border-top: 1px solid var(--border); padding-top: .75rem; }
 .reader-disclosure summary { cursor: pointer; min-height: 44px; }
+.reading-dialog-sheet .reader-source-line {
+  min-height: 48px;
+  align-content: center;
+}
 .reader-disclosure textarea { width: 100%; font-size: 16px; }
 .reader-disclosure form { display: grid; gap: .6rem; }
 .reader-details-button { align-self: flex-start; min-height: 44px; }
