@@ -1,3 +1,4 @@
+import LoadingLabel from "../views/LoadingLabel";
 import { useId, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 
@@ -133,13 +134,15 @@ export default function LoginForm({
           </p>
         )}
         <button className="auth-button" type="submit" disabled={busy}>
-          {busy
-            ? signup
-              ? "Creating account…"
-              : "Signing in…"
-            : signup
-              ? "Create account"
-              : "Sign in"}
+          {busy ? (
+            <LoadingLabel>
+              {signup ? "Creating account…" : "Signing in…"}
+            </LoadingLabel>
+          ) : signup ? (
+            "Create account"
+          ) : (
+            "Sign in"
+          )}
         </button>
         <button
           type="button"

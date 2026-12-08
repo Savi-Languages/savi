@@ -22,6 +22,7 @@ import { loadAppLang, resetAppLang } from "../lib/appLang";
 import { api, positions } from "../lib/instances";
 import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
+import LoadingLabel from "../views/LoadingLabel";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
 
@@ -221,7 +222,9 @@ export default function AuthGate({ client, signedIn }: Props) {
   ) {
     return (
       <div className="auth">
-        <p className="auth-sub">Loading…</p>
+        <p className="auth-sub" role="status">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </p>
       </div>
     );
   }
@@ -254,7 +257,7 @@ export default function AuthGate({ client, signedIn }: Props) {
             disabled={retrying}
             onClick={() => retrySettings.current()}
           >
-            {retrying ? "Retrying…" : "Retry now"}
+            {retrying ? <LoadingLabel>Retrying…</LoadingLabel> : "Retry now"}
           </button>
           <button
             className="auth-switch auth-recovery-signout"
@@ -278,7 +281,9 @@ export default function AuthGate({ client, signedIn }: Props) {
   if (consent.status === "unknown") {
     return (
       <div className="auth">
-        <p className="auth-sub">Loading…</p>
+        <p className="auth-sub" role="status">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </p>
       </div>
     );
   }

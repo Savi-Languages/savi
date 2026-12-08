@@ -4,6 +4,7 @@ import { api } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import FaultNotice from "../views/FaultNotice";
+import LoadingLabel from "../views/LoadingLabel";
 
 interface Props {
   /** Sign-out is the only alternative to accepting — see the note below. */
@@ -118,7 +119,11 @@ export default function ConsentScreen({ onDecline }: Props) {
               "hover:opacity-90 disabled:opacity-60 sm:flex-1"
             }
           >
-            {busy ? "Saving…" : "Allow background listening"}
+            {busy ? (
+              <LoadingLabel>Saving…</LoadingLabel>
+            ) : (
+              "Allow background listening"
+            )}
           </button>
           <button
             type="button"
