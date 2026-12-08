@@ -481,6 +481,13 @@ button {
   content-visibility: hidden;
 }
 
+.line-text .speaking-cue {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 .line.flagged {
   border-color: var(--flag);
 }

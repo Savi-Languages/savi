@@ -878,6 +878,7 @@ export function ReaderSession({
                 chapter={chaptersByIndex.get(index)}
                 evidence={evidenceByIndex.get(index)}
                 active={playback.active === index}
+                playing={playback.active === index && playback.playing}
                 listen={prefs.mode === "listen"}
                 timeMs={
                   playback.active === index &&
@@ -1462,6 +1463,7 @@ const ReadingPassage = memo(function ReadingPassage({
   chapter,
   evidence,
   active,
+  playing,
   listen,
   timeMs,
   furigana,
@@ -1475,6 +1477,7 @@ const ReadingPassage = memo(function ReadingPassage({
   chapter?: string;
   evidence?: ReadingToken[];
   active: boolean;
+  playing: boolean;
   listen: boolean;
   timeMs: number;
   furigana: boolean;
@@ -1496,6 +1499,8 @@ const ReadingPassage = memo(function ReadingPassage({
       {chapter && <h2 className="reading-chapter">{chapter}</h2>}
       <section
         data-sentence={index}
+        aria-current={active || undefined}
+        data-playing={playing || undefined}
         data-bookmarked={bookmarked || undefined}
         className={`reading-passage ${active ? "is-active" : ""}`}
       >

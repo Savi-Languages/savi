@@ -2,7 +2,6 @@ import { setPlaybackMediaInfo } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1679,7 +1678,11 @@ export default function PlayerView({
                   const local = localWords.get(line.index);
                   const tokens = local ?? annotated.get(line.index);
                   return (
-                    <Fragment key={line.index}>
+                    <span
+                      key={line.index}
+                      aria-current={group.positions[index] === activeIndex || undefined}
+                      className={playing && group.positions[index] === activeIndex ? "speaking-cue" : undefined}
+                    >
                       {index > 0 && transcriptJoiner(
                         group.lines[index - 1].text,
                         line.text,
@@ -1694,7 +1697,7 @@ export default function PlayerView({
                           onWord={openWord}
                         />
                       ) : line.text}
-                    </Fragment>
+                    </span>
                   );
                 })}
               </span>
